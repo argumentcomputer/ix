@@ -186,6 +186,38 @@ def vec256Broadcast32Word (w : UInt32) : Vec256 :=
 def vec256Broadcast32 (a : Vec256) : Vec256 :=
   vec256Broadcast32Word (lane32 a 0)
 
+/-- Packed 32×8-bit wrapping addition (`vpaddb`). -/
+def vec256Add8 (a b : Vec256) : Vec256 :=
+  ofLanes8 fun i => lane8 a i + lane8 b i
+
+/-- Packed 32×8-bit wrapping subtraction (`vpsubb`). -/
+def vec256Sub8 (a b : Vec256) : Vec256 :=
+  ofLanes8 fun i => lane8 a i - lane8 b i
+
+/-- Packed 32×8-bit equality comparison (`vpcmpeqb`): `0xFF` per equal byte, else `0x00`. -/
+def vec256CmpEq8 (a b : Vec256) : Vec256 :=
+  ofLanes8 fun i => if lane8 a i == lane8 b i then 0xFF else 0x00
+
+/-- Packed 32×8-bit signed greater-than comparison (`vpcmpgtb`): `0xFF` where signed `a[i] > b[i]`, else `0x00`. -/
+def vec256CmpGtS8 (a b : Vec256) : Vec256 :=
+  ofLanes8 fun i => if (lane8 b i).toBitVec.slt (lane8 a i).toBitVec then 0xFF else 0x00
+
+/-- Broadcast a single byte `b` into all 32 byte lanes (`vpbroadcastb`). -/
+def vec256Broadcast8Byte (b : UInt8) : Vec256 :=
+  ofLanes8 fun _ => b
+
+/-- Broadcast the lowest byte of `a` into all 32 byte lanes (`vpbroadcastb ymm, xmm`). -/
+def vec256Broadcast8 (a : Vec256) : Vec256 :=
+  vec256Broadcast8Byte (lane8 a 0)
+
+/-- Packed 16×16-bit wrapping addition (`vpaddw`). -/
+def vec256Add16 (a b : Vec256) : Vec256 :=
+  ofLanes16 fun i => lane16 a i + lane16 b i
+
+/-- Packed 16×16-bit low wrapping multiplication (`vpmullw`). -/
+def vec256MulLo16 (a b : Vec256) : Vec256 :=
+  ofLanes16 fun i => lane16 a i * lane16 b i
+
 /-! ## 256-bit Little-Endian Memory Load / Store over `X86.Memory` -/
 
 /-- Read 32 little-endian bytes from `m` at `addr` (checking readability of all 32 bytes). -/
@@ -209,6 +241,10 @@ def write256? (m : Memory) (addr : Word) (v : Vec256) : Except MemoryFault Memor
 /-- Read 4 little-endian bytes from `m` at `addr` for `vpbroadcastd ymm, dword ptr [addr]`. -/
 def read32U? (m : Memory) (addr : Word) : Except MemoryFault UInt32 :=
   (m.read? .w32 addr).map UInt64.toUInt32
+
+/-- Read 1 byte from `m` at `addr` for `vpbroadcastb ymm, byte ptr [addr]`. -/
+def read8U? (m : Memory) (addr : Word) : Except MemoryFault UInt8 :=
+  (m.read? .w8 addr).map UInt64.toUInt8
 
 /-! ## Architectural `Avx2State` and Total Instruction Executor -/
 
@@ -301,6 +337,24 @@ def execInstr (ins : Avx2Instr) (st : Avx2State) : Except Avx2Fault Avx2State :=
       let ea := addr.eval st.core
       let w ← (read32U? st.core.memory ea).mapError Avx2Fault.memory
       pure (st.setYmm dst (vec256Broadcast32Word w))
+  | .vpaddb dst src1 src2 =>
+      .ok (st.setYmm dst (vec256Add8 (st.readYmm src1) (st.readYmm src2)))
+  | .vpsubb dst src1 src2 =>
+      .ok (st.setYmm dst (vec256Sub8 (st.readYmm src1) (st.readYmm src2)))
+  | .vpcmpeqb dst src1 src2 =>
+      .ok (st.setYmm dst (vec256CmpEq8 (st.readYmm src1) (st.readYmm src2)))
+  | .vpcmpgtb dst src1 src2 =>
+      .ok (st.setYmm dst (vec256CmpGtS8 (st.readYmm src1) (st.readYmm src2)))
+  | .vpbroadcastbRR dst src =>
+      .ok (st.setYmm dst (vec256Broadcast8 (st.readYmm src)))
+  | .vpbroadcastbMem dst addr => do
+      let ea := addr.eval st.core
+      let b ← (read8U? st.core.memory ea).mapError Avx2Fault.memory
+      pure (st.setYmm dst (vec256Broadcast8Byte b))
+  | .vpaddw dst src1 src2 =>
+      .ok (st.setYmm dst (vec256Add16 (st.readYmm src1) (st.readYmm src2)))
+  | .vpmullw dst src1 src2 =>
+      .ok (st.setYmm dst (vec256MulLo16 (st.readYmm src1) (st.readYmm src2)))
 
 end Avx2State
 

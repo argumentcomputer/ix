@@ -5,14 +5,15 @@ import IxCC.X86.Basic
 
 Defines the 256-bit AVX2 architectural register vocabulary (`Ymm`, `ymm0..ymm15`),
 exact 256-bit vector representation (`Vec256 := BitVec 256`) with 4×64-bit, 8×32-bit,
-32×8-bit, and 2×128-bit lane views + SSE2 lower-128 interoperability, and the core
+16×16-bit, 32×8-bit, and 2×128-bit lane views + SSE2 lower-128 interoperability, and the core
 AVX2 integer SIMD instruction set (`Avx2Instr`):
 - Moves: `vmovdqu` (reg/load/store), `vmovdqa` (reg/load/store)
-- Packed integer arithmetic: `vpaddd`, `vpaddq`, `vpsubd`
+- Packed integer arithmetic: `vpaddb`, `vpsubb`, `vpaddw`, `vpmullw`, `vpaddd`, `vpaddq`, `vpsubd`
+- Packed integer comparisons: `vpcmpeqb`, `vpcmpgtb`
 - Bitwise logic: `vpxor`, `vpand`, `vpor`
 - Immediate shifts: `vpslld`, `vpsrld`, `vpsllq`, `vpsrlq`
-- Shuffles, permutes, broadcast & upper-state hygiene:
-  `vpshufd`, `vpshufb`, `vperm2i128`, `vzeroupper`, `vpbroadcastd` (reg/mem).
+- Shuffles, permutes, broadcasts & upper-state hygiene:
+  `vpshufd`, `vpshufb`, `vperm2i128`, `vzeroupper`, `vpbroadcastb` (reg/mem), `vpbroadcastd` (reg/mem).
 -/
 
 set_option autoImplicit false
@@ -178,6 +179,14 @@ def lane32 (v : Vec256) (i : Fin 8) : UInt32 :=
 def ofLanes32 (f : Fin 8 → UInt32) : Vec256 :=
   concatLanes 32 8 (fun i => (f i).toBitVec)
 
+/-- Extract 16-bit lane `i ∈ {0..15}` (`bits [16*i .. 16*i + 15]`). -/
+def lane16 (v : Vec256) (i : Fin 16) : UInt16 :=
+  UInt16.ofBitVec (v.extractLsb' (16 * i.val) 16)
+
+/-- Assemble a `Vec256` from 16×16-bit lanes `f 0` (LSB) through `f 15` (MSB). -/
+def ofLanes16 (f : Fin 16 → UInt16) : Vec256 :=
+  concatLanes 16 16 (fun i => (f i).toBitVec)
+
 /-- Extract byte `i ∈ {0..31}` (`bits [8*i .. 8*i + 7]`). -/
 def lane8 (v : Vec256) (i : Fin 32) : UInt8 :=
   UInt8.ofBitVec (v.extractLsb' (8 * i.val) 8)
@@ -239,6 +248,11 @@ theorem lane32_ofLanes32 (f : Fin 8 → UInt32) (k : Fin 8) :
   apply UInt32.toBitVec_inj.mp
   simpa [lane32, ofLanes32] using extractLsb'_concatLanes 32 8 (fun i => (f i).toBitVec) k
 
+theorem lane16_ofLanes16 (f : Fin 16 → UInt16) (k : Fin 16) :
+    lane16 (ofLanes16 f) k = f k := by
+  apply UInt16.toBitVec_inj.mp
+  simpa [lane16, ofLanes16] using extractLsb'_concatLanes 16 16 (fun i => (f i).toBitVec) k
+
 theorem lane8_ofLanes8 (f : Fin 32 → UInt8) (k : Fin 32) :
     lane8 (ofLanes8 f) k = f k := by
   apply UInt8.toBitVec_inj.mp
@@ -293,12 +307,28 @@ inductive Avx2Instr where
   | vpbroadcastdRR (dst src : Ymm)
   /-- `vpbroadcastd dst, dword ptr [addr]` (`VEX.256.66.0F38.W0 58 /r`). -/
   | vpbroadcastdMem (dst : Ymm) (addr : MemAddr)
+  /-- `vpaddb dst, src1, src2` (32×8-bit wrapping add; `VEX.256.66.0F.WIG FC /r`). -/
+  | vpaddb (dst src1 src2 : Ymm)
+  /-- `vpsubb dst, src1, src2` (32×8-bit wrapping sub; `VEX.256.66.0F.WIG F8 /r`). -/
+  | vpsubb (dst src1 src2 : Ymm)
+  /-- `vpcmpeqb dst, src1, src2` (32×8-bit equality compare; `VEX.256.66.0F.WIG 74 /r`). -/
+  | vpcmpeqb (dst src1 src2 : Ymm)
+  /-- `vpcmpgtb dst, src1, src2` (32×8-bit signed greater-than compare; `VEX.256.66.0F.WIG 64 /r`). -/
+  | vpcmpgtb (dst src1 src2 : Ymm)
+  /-- `vpbroadcastb dst, src` (broadcast `lane8 src 0` to all 32 bytes; `VEX.256.66.0F38.W0 78 /r`). -/
+  | vpbroadcastbRR (dst src : Ymm)
+  /-- `vpbroadcastb dst, byte ptr [addr]` (`VEX.256.66.0F38.W0 78 /r`). -/
+  | vpbroadcastbMem (dst : Ymm) (addr : MemAddr)
+  /-- `vpaddw dst, src1, src2` (16×16-bit wrapping add; `VEX.256.66.0F.WIG FD /r`). -/
+  | vpaddw (dst src1 src2 : Ymm)
+  /-- `vpmullw dst, src1, src2` (16×16-bit low wrapping multiply; `VEX.256.66.0F.WIG D5 /r`). -/
+  | vpmullw (dst src1 src2 : Ymm)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Whether any memory operand in `i` satisfies `MemAddr.canonical` (no unused SIB scale bits). -/
 def Avx2Instr.canonical : Avx2Instr → Bool
   | .vmovdquLoad _ a | .vmovdquStore a _ | .vmovdqaLoad _ a | .vmovdqaStore a _
-  | .vpbroadcastdMem _ a => a.canonical
+  | .vpbroadcastdMem _ a | .vpbroadcastbMem _ a => a.canonical
   | _ => true
 
 /-- Normalize any memory operand in `i` so `i.normalize.canonical = true`. -/
@@ -308,6 +338,7 @@ def Avx2Instr.normalize : Avx2Instr → Avx2Instr
   | .vmovdqaLoad d a => .vmovdqaLoad d a.normalize
   | .vmovdqaStore a s => .vmovdqaStore a.normalize s
   | .vpbroadcastdMem d a => .vpbroadcastdMem d a.normalize
+  | .vpbroadcastbMem d a => .vpbroadcastbMem d a.normalize
   | i => i
 
 end IxCC.X86.Avx2

@@ -50,6 +50,10 @@ theorem negSem_ok (width : Width) (input : SemIn) : ∃ out, negSem width input 
   unfold negSem
   split <;> exact ⟨_, rfl⟩
 
+theorem decSem_ok (width : Width) (input : SemIn) : ∃ out, decSem width input = .ok out := by
+  unfold decSem
+  split <;> exact ⟨_, rfl⟩
+
 theorem bswapSem_ok (width : Width) (input : SemIn) : ∃ out, bswapSem width input = .ok out := by
   unfold bswapSem
   split <;> exact ⟨_, rfl⟩
@@ -57,6 +61,30 @@ theorem bswapSem_ok (width : Width) (input : SemIn) : ∃ out, bswapSem width in
 theorem popcntSem_ok (width : Width) (input : SemIn) : ∃ out, popcntSem width input = .ok out := by
   unfold popcntSem
   split <;> exact ⟨_, rfl⟩
+
+theorem lzcntSem_ok (width : Width) (input : SemIn) : ∃ out, lzcntSem width input = .ok out := by
+  unfold lzcntSem
+  split <;> exact ⟨_, rfl⟩
+
+theorem tzcntSem_ok (width : Width) (input : SemIn) : ∃ out, tzcntSem width input = .ok out := by
+  unfold tzcntSem
+  split <;> exact ⟨_, rfl⟩
+
+theorem signExtendToRdxSem_ok (width : Width) (input : SemIn) :
+    ∃ out, signExtendToRdxSem width input = .ok out := by
+  unfold signExtendToRdxSem
+  split <;> exact ⟨_, rfl⟩
+
+/-- `idiv` succeeds under its precondition: nonzero divisor and quotient within signed `width` bits. -/
+theorem idivSem_ok (width : Width) (input : SemIn) (safe : idivSafe width input = true) :
+    ∃ out, idivSem width input = .ok out := by
+  obtain ⟨args, flags⟩ := input
+  match args, safe with
+  | [divisor, low, high], safe =>
+      obtain ⟨⟨q, r⟩, hres⟩ := Option.isSome_iff_exists.mp safe
+      simp only [idivSem, hres]
+      exact ⟨_, rfl⟩
+  | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => exact ⟨_, rfl⟩
 
 theorem rorxSem_ok (width : Width) (input : SemIn) : ∃ out, rorxSem width input = .ok out := by
   unfold rorxSem
@@ -199,12 +227,15 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
       cases hform : o.form <;> simp only [desc, hmn, hform, testDesc] at safe ⊢ <;> exact testSem_ok _ _
   | not => simp only [desc, hmn, notDesc] at safe ⊢; exact notSem_ok _
   | neg => simp only [desc, hmn, negDesc] at safe ⊢; exact negSem_ok _ _
+  | dec => simp only [desc, hmn, decDesc] at safe ⊢; exact decSem_ok _ _
   | shl | shr | sar =>
       cases hform : o.form <;> simp only [desc, hmn, hform, shiftDesc] at safe ⊢ <;> exact shiftSem_ok _ _ _
   | rol | ror =>
       cases hform : o.form <;> simp only [desc, hmn, hform, rotateDesc] at safe ⊢ <;> exact rotateSem_ok _ _ _
   | bswap => simp only [desc, hmn, bswapDesc] at safe ⊢; exact bswapSem_ok _ _
   | bsr => simp only [desc, hmn, bsrDesc] at safe ⊢; exact bsrSem_ok _ _ safe
+  | lzcnt => simp only [desc, hmn, lzcntDesc] at safe ⊢; exact lzcntSem_ok _ _
+  | tzcnt => simp only [desc, hmn, tzcntDesc] at safe ⊢; exact tzcntSem_ok _ _
   | mov =>
       cases hform : o.form <;> simp only [desc, hmn, hform, movDesc] at safe ⊢ <;> exact moveSem_ok _
   | movzx => simp only [desc, hmn, movzxDesc] at safe ⊢; exact zeroExtendSem_ok _ _
@@ -215,6 +246,9 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
       cases hform : o.form <;> simp only [desc, hmn, hform, imulDesc] at safe ⊢ <;> exact mulSem_ok _ _
   | mul => simp only [desc, hmn, umulDesc] at safe ⊢; exact umulSem_ok _ _
   | div => simp only [desc, hmn, divDesc] at safe ⊢; exact divSem_ok _ _ safe
+  | idiv => simp only [desc, hmn, idivDesc] at safe ⊢; exact idivSem_ok _ _ safe
+  | cdq => simp only [desc, hmn, cdqDesc] at safe ⊢; exact signExtendToRdxSem_ok _ _
+  | cqo => simp only [desc, hmn, cqoDesc] at safe ⊢; exact signExtendToRdxSem_ok _ _
   | setcc => simp only [desc, hmn, setccDesc] at safe ⊢; exact setccSem_ok _ _ safe
   | cmovcc => simp only [desc, hmn, cmovDesc] at safe ⊢; exact cmovSem_ok _ _ safe
   | push => simp only [desc, hmn, pushDesc] at safe ⊢; exact moveSem_ok _
@@ -238,6 +272,7 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
       simp only [desc, hmn, aesBinDesc] at safe ⊢; exact ⟨_, rfl⟩
   | aesimc => simp only [desc, hmn, aesImcDesc] at safe ⊢; exact ⟨_, rfl⟩
   | aeskeygenassist => simp only [desc, hmn, aesKeygenAssistDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | pclmulqdq => simp only [desc, hmn, pclmulqdqDesc] at safe ⊢; exact ⟨_, rfl⟩
   | rorx => simp only [desc, hmn, rorxDesc] at safe ⊢; exact rorxSem_ok _ _
   | shlx | shrx | sarx => simp only [desc, hmn, vexShiftDesc] at safe ⊢; exact vexShiftSem_ok _ _ _
   | mulx => simp only [desc, hmn, mulxDesc] at safe ⊢; exact mulxSem_ok _ _
@@ -262,6 +297,7 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
         simp [desc, hmn, hform, Table.testDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
   | not => simp [desc, hmn, Table.notDesc, Table.rmSlot]
   | neg => simp [desc, hmn, Table.negDesc, Table.rmSlot]
+  | dec => simp [desc, hmn, Table.decDesc, Table.rmSlot]
   | shl | shr | sar =>
       cases hform : o.form <;>
         simp [desc, hmn, hform, Table.shiftDesc, Table.rmSlot, Table.immSlot]
@@ -270,6 +306,8 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
         simp [desc, hmn, hform, Table.rotateDesc, Table.rmSlot, Table.immSlot]
   | bswap => simp [desc, hmn, Table.bswapDesc, Table.regSlot]
   | bsr => simp [desc, hmn, Table.bsrDesc, Table.regSlot, Table.rmSlot]
+  | lzcnt => simp [desc, hmn, Table.lzcntDesc, Table.regSlot, Table.rmSlot]
+  | tzcnt => simp [desc, hmn, Table.tzcntDesc, Table.regSlot, Table.rmSlot]
   | mov =>
       cases hform : o.form <;>
         simp [desc, hmn, hform, Table.movDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
@@ -282,6 +320,9 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
         simp [desc, hmn, hform, Table.imulDesc, Table.regSlot, Table.rmSlot, Table.immSlot]
   | mul => simp [desc, hmn, Table.umulDesc, Table.rmSlot]
   | div => simp [desc, hmn, Table.divDesc, Table.rmSlot]
+  | idiv => simp [desc, hmn, Table.idivDesc, Table.rmSlot]
+  | cdq => simp [desc, hmn, Table.cdqDesc]
+  | cqo => simp [desc, hmn, Table.cqoDesc]
   | setcc => simp [desc, hmn, Table.setccDesc, Table.rmSlot]
   | cmovcc => simp [desc, hmn, Table.cmovDesc, Table.regSlot, Table.rmSlot]
   | push => simp [desc, hmn, Table.pushDesc, Table.regSlot]
@@ -309,6 +350,7 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
   | aesenc | aesenclast | aesdec | aesdeclast => simp [desc, hmn, Table.aesBinDesc] at h
   | aesimc => simp [desc, hmn, Table.aesImcDesc] at h
   | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc] at h
+  | pclmulqdq => simp [desc, hmn, Table.pclmulqdqDesc] at h
   | rorx => simp [desc, hmn, Table.rorxDesc, Table.regSlot, Table.rmSlot, Table.immSlot]
   | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc, Table.regSlot, Table.rmSlot]
   | mulx => simp [desc, hmn, Table.mulxDesc, Table.regSlot, Table.rmSlot]
@@ -326,10 +368,13 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | test => cases hform : o.form <;> simp [desc, hmn, hform, Table.testDesc] at h
   | not => simp [desc, hmn, Table.notDesc] at h
   | neg => simp [desc, hmn, Table.negDesc] at h
+  | dec => simp [desc, hmn, Table.decDesc] at h
   | shl | shr | sar => cases hform : o.form <;> simp [desc, hmn, hform, Table.shiftDesc] at h
   | rol | ror => cases hform : o.form <;> simp [desc, hmn, hform, Table.rotateDesc] at h
   | bswap => simp [desc, hmn, Table.bswapDesc] at h
   | bsr => simp [desc, hmn, Table.bsrDesc] at h
+  | lzcnt => simp [desc, hmn, Table.lzcntDesc] at h
+  | tzcnt => simp [desc, hmn, Table.tzcntDesc] at h
   | mov => cases hform : o.form <;> simp [desc, hmn, hform, Table.movDesc] at h
   | movzx => simp [desc, hmn, Table.movzxDesc] at h
   | movsx => simp [desc, hmn, Table.movsxDesc] at h
@@ -338,6 +383,9 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | imul => cases hform : o.form <;> simp [desc, hmn, hform, Table.imulDesc] at h
   | mul => simp [desc, hmn, Table.umulDesc] at h
   | div => simp [desc, hmn, Table.divDesc] at h
+  | idiv => simp [desc, hmn, Table.idivDesc] at h
+  | cdq => simp [desc, hmn, Table.cdqDesc] at h
+  | cqo => simp [desc, hmn, Table.cqoDesc] at h
   | setcc => simp [desc, hmn, Table.setccDesc] at h
   | cmovcc => simp [desc, hmn, Table.cmovDesc] at h
   | push => simp [desc, hmn, Table.pushDesc] at h
@@ -360,6 +408,7 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | aesenc | aesenclast | aesdec | aesdeclast => simp [desc, hmn, Table.aesBinDesc]
   | aesimc => simp [desc, hmn, Table.aesImcDesc]
   | aeskeygenassist => simp [desc, hmn, Table.aesKeygenAssistDesc]
+  | pclmulqdq => simp [desc, hmn, Table.pclmulqdqDesc]
   | rorx => simp [desc, hmn, Table.rorxDesc] at h
   | shlx | shrx | sarx => simp [desc, hmn, Table.vexShiftDesc] at h
   | mulx => simp [desc, hmn, Table.mulxDesc] at h

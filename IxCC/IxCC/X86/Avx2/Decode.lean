@@ -165,6 +165,35 @@ def decode : Decode.Parser Avx2Instr := do
             let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
             let imm ← Decode.byte
             pure (.vperm2i128 dst src1 rm imm)
+        | 1, 1, 0xFC =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpaddb dst src1 rm)
+        | 1, 1, 0xF8 =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpsubb dst src1 rm)
+        | 1, 1, 0x74 =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpcmpeqb dst src1 rm)
+        | 1, 1, 0x64 =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpcmpgtb dst src1 rm)
+        | 2, 1, 0x78 =>
+            if v.vvvv == 0 then
+              let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+              pure (.vpbroadcastbRR dst rm)
+            else Decode.fail
+        | 1, 1, 0xFD =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpaddw dst src1 rm)
+        | 1, 1, 0xD5 =>
+            let dst ← Decode.lift (Ymm.ofBits v.r regLow)
+            let src1 ← Decode.lift (Ymm.ofCode? v.vvvv)
+            pure (.vpmullw dst src1 rm)
         | _, _, _ => Decode.fail
     else
       if v.vvvv != 0 then Decode.fail
@@ -178,6 +207,7 @@ def decode : Decode.Parser Avx2Instr := do
         | 1, 1, 0x6F => pure (.vmovdqaLoad reg addr)
         | 1, 1, 0x7F => pure (.vmovdqaStore addr reg)
         | 2, 1, 0x58 => pure (.vpbroadcastdMem reg addr)
+        | 2, 1, 0x78 => pure (.vpbroadcastbMem reg addr)
         | _, _, _ => Decode.fail
 
 /-- Result of decoding an AVX2 instruction at a byte offset: instruction and byte length. -/

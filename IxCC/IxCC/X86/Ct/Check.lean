@@ -16,8 +16,9 @@ as well as `X86.Program`s compiled via `Encode.encode`.
      (`spOff : RegMap (Option Word)` tracking `r = rsp₀ + off (mod 2^64)`).
    - Precise tracked public stack byte offsets (`pubStack : List Word`), tracked
      public memory regions (`pubRegions : List (Word × Nat)`), read-only / writable
-     memory labels (`roMem`, `rwMem`), and return-address slot tracking
-     (`retSlots : List (Word × Option Nat)`, `roReturnSlot : Bool`).
+     memory labels (`roMem`, `rwMem`), return-address slot tracking
+     (`retSlots : List (Word × Option Nat)`), and explicit stack-disjoint buffer
+     provenance (`bufOff`, `stackReserve`).
 2. **Transfer Function (`checkInstr`)**:
    - Rejects with exact structured witness (`CtViolation`):
      - secret-dependent conditional branches (`jcc`),
@@ -174,6 +175,18 @@ def optWordJoin : Option Word → Option Word → Option Word
   | some a, some b => if a == b then some a else none
   | _, _ => none
 
+/-- Partial order on optional stack-disjoint buffer provenance `(off, size)`:
+`some p ≤ none` and `some p ≤ some p`. -/
+def optBufLe : Option (Word × Nat) → Option (Word × Nat) → Bool
+  | _, none => true
+  | some a, some b => a == b
+  | none, some _ => false
+
+/-- Join of two optional buffer provenances: keeps `some p` only when both agree. -/
+def optBufJoin : Option (Word × Nat) → Option (Word × Nat) → Option (Word × Nat)
+  | some a, some b => if a == b then some a else none
+  | _, _ => none
+
 /-- Abstract constant-time state at a compiled x86-64 program point. -/
 structure AbsState where
   gpr : RegMap Sec
@@ -181,6 +194,10 @@ structure AbsState where
   flag : FlagMap Sec
   /-- If `spOff.getGpr r = some off`, then in both concrete runs `r = rsp₀ + off`. -/
   spOff : RegMap (Option Word)
+  /-- If `bufOff.getGpr r = some (off, sz)`, then in both concrete runs there exists
+  a base `b` with `r = b + off`, `sz < UInt64.size`, and `[b, b + sz)` disjoint from
+  `[rsp₀ - stackReserve, rsp₀ + 8)`. -/
+  bufOff : RegMap (Option (Word × Nat))
   /-- Stack byte offsets `off` (relative to `rsp₀`) whose bytes are guaranteed `.pub`. -/
   pubStack : List Word
   /-- Explicit address ranges `(base, size)` whose bytes are guaranteed `.pub`. -/
@@ -192,13 +209,23 @@ structure AbsState where
   /-- Tracked 8-byte return address slots `(slotOffFromRsp0, target)`:
   `none` denotes the caller's `returnRip`, `some off` denotes internal `textBase + off`. -/
   retSlots : List (Word × Option Nat)
-  /-- Whether `[rsp₀ .. rsp₀ + 7]` is known non-writable (`memory.writable = false`). -/
-  roReturnSlot : Bool
+  /-- Protected stack bytes below `rsp₀` disjoint from tracked buffers in `bufOff`. -/
+  stackReserve : Nat
   deriving BEq, Repr, Inhabited
 
 /-- Whether two modular byte ranges `[a, a + na)` and `[b, b + nb)` are disjoint. -/
 def rangesDisjoint (a : Word) (na : Nat) (b : Word) (nb : Nat) : Bool :=
   (List.range na).all fun i => !inByteRange b nb (a + UInt64.ofNat i)
+
+/-- Whether stack byte offset `off` (relative to `rsp₀`) lies in the protected
+return/reserve window `[-stackReserve, 8)` (modular `2^64`). -/
+def inStackReserve (stackReserve : Nat) (off : Word) : Bool :=
+  inByteRange (0 - UInt64.ofNat stackReserve) (stackReserve + 8) off
+
+/-- Whether all 8 bytes of a return-address slot `[slotOff, slotOff + 8)` lie inside
+the protected stack reserve window `[-stackReserve, 8)`. -/
+def slotInStackReserve (stackReserve : Nat) (slotOff : Word) : Bool :=
+  (List.range 8).all fun k => inStackReserve stackReserve (slotOff + UInt64.ofNat k)
 
 /-- Insert an element into a list without duplicates. -/
 def insertDedup [BEq α] (x : α) (xs : List α) : List α :=
@@ -220,6 +247,14 @@ def initPubStack (policy : CtPolicy) : List Word :=
 def initPubRegions (policy : CtPolicy) : List (Word × Nat) :=
   policy.regions.filterMap fun r => if r.sec == .pub then some (r.base, r.size) else none
 
+/-- Initial buffer-provenance map from `policy.disjointBuffers` (only for public non-`rsp`
+registers with `size < UInt64.size`). -/
+def initBufOff (policy : CtPolicy) : RegMap (Option (Word × Nat)) :=
+  policy.disjointBuffers.foldl (init := RegMap.const none) fun acc buf =>
+    if buf.reg != .rsp && policy.gpr buf.reg == .pub && decide (buf.size < UInt64.size) then
+      acc.setGpr buf.reg (some (0, buf.size))
+    else acc
+
 namespace AbsState
 
 /-- Construct the entry abstract state from a `CtPolicy`. -/
@@ -228,12 +263,13 @@ def ofPolicy (policy : CtPolicy) : AbsState :=
     xmm := RegMap.ofXmm policy.xmm
     flag := FlagMap.ofFlag policy.flag
     spOff := (RegMap.const none).setGpr .rsp (some 0)
+    bufOff := initBufOff policy
     pubStack := initPubStack policy
     pubRegions := initPubRegions policy
     roMem := policy.roMem
     rwMem := policy.memDefault
     retSlots := [(0, none)]
-    roReturnSlot := policy.returnSlotReadOnly }
+    stackReserve := policy.stackReserve }
 
 /-- Lattice ordering `a ≤ b` (`a` is at least as precise as `b`). -/
 def le (a b : AbsState) : Bool :=
@@ -241,12 +277,13 @@ def le (a b : AbsState) : Bool :=
   RegMap.all2 Sec.le a.xmm b.xmm &&
   FlagMap.all2 Sec.le a.flag b.flag &&
   RegMap.all2 optWordLe a.spOff b.spOff &&
+  RegMap.all2 optBufLe a.bufOff b.bufOff &&
   b.pubStack.all a.pubStack.contains &&
   b.pubRegions.all a.pubRegions.contains &&
   Sec.le a.roMem b.roMem &&
   Sec.le a.rwMem b.rwMem &&
   b.retSlots.all a.retSlots.contains &&
-  (!b.roReturnSlot || a.roReturnSlot)
+  (a.stackReserve == b.stackReserve)
 
 /-- Lattice join (least upper bound) of two abstract states at a CFG merge point. -/
 def join (a b : AbsState) : AbsState :=
@@ -254,12 +291,13 @@ def join (a b : AbsState) : AbsState :=
     xmm := RegMap.zipWith Sec.join a.xmm b.xmm
     flag := FlagMap.zipWith Sec.join a.flag b.flag
     spOff := RegMap.zipWith optWordJoin a.spOff b.spOff
+    bufOff := RegMap.zipWith optBufJoin a.bufOff b.bufOff
     pubStack := a.pubStack.filter b.pubStack.contains
     pubRegions := a.pubRegions.filter b.pubRegions.contains
     roMem := a.roMem.join b.roMem
     rwMem := a.rwMem.join b.rwMem
     retSlots := a.retSlots.filter b.retSlots.contains
-    roReturnSlot := a.roReturnSlot && b.roReturnSlot }
+    stackReserve := if a.stackReserve == b.stackReserve then a.stackReserve else 0 }
 
 /-- Security level of reading `len` bytes from an unknown (non-stack) public pointer. -/
 def anyMemSec (abs : AbsState) : Sec :=
@@ -321,56 +359,136 @@ def writeStackMem (abs : AbsState) (off : Word) (len : Nat) (valSec : Sec) : Abs
   let rwMem' := abs.rwMem.join valSec
   { abs with pubStack := pubStack', retSlots := retSlots', pubRegions := pubRegions', rwMem := rwMem' }
 
+/-- Whether every byte of `[addr, addr + len)` is statically proven to lie inside a
+declared stack-disjoint buffer tracked in `bufOff` (so it cannot alias
+`[rsp₀ - stackReserve, rsp₀ + 8)`). -/
+def memAddrInDisjointBuf (abs : AbsState) (addr : MemAddr) (len : Nat) : Bool :=
+  match addr.base, addr.index with
+  | some baseReg, none =>
+      match abs.bufOff.getGpr baseReg with
+      | some (off, sz) =>
+          let startOff := off + signExtend32 addr.displacement
+          decide (startOff.toNat + len ≤ sz)
+      | none => false
+  | _, _ => false
+
 /-- Update abstract memory state after storing `len` bytes of security level `valSec`
-at a general (non-stack-offset) public address. -/
-def writeGeneralMem (abs : AbsState) (valSec : Sec) : AbsState :=
+at a store address proven inside a declared stack-disjoint buffer. Preserves tracked
+return slots and public stack bytes that lie within the protected stack reserve
+window `[-stackReserve, 8)`. -/
+def writeDisjointBufMem (abs : AbsState) (valSec : Sec) : AbsState :=
   let keptRetSlots :=
-    if abs.roReturnSlot then abs.retSlots.filter (fun entry => entry.1 == 0 && entry.2.isNone)
-    else []
+    abs.retSlots.filter fun entry => slotInStackReserve abs.stackReserve entry.1
   match valSec with
   | .pub =>
       { abs with retSlots := keptRetSlots }
   | .secret =>
       let keptStack :=
-        if abs.roReturnSlot && abs.roMem == .pub then
-          abs.pubStack.filter fun o => inByteRange 0 8 o
-        else []
+        abs.pubStack.filter fun o => inStackReserve abs.stackReserve o
       { abs with
         pubStack := keptStack
         pubRegions := []
         rwMem := .secret
         retSlots := keptRetSlots }
 
+/-- Update abstract memory state after storing `len` bytes of security level `valSec`
+at a general (non-stack-offset, non-disjoint-buffer) public address. Fail-closed:
+always invalidates all tracked return slots because the pointer may alias `rsp₀`. -/
+def writeGeneralMem (abs : AbsState) (valSec : Sec) : AbsState :=
+  match valSec with
+  | .pub =>
+      { abs with retSlots := [] }
+  | .secret =>
+      { abs with
+        pubStack := []
+        pubRegions := []
+        rwMem := .secret
+        retSlots := [] }
+
 /-- Update abstract memory state after storing `len` bytes of `valSec` at `addr`
-(using `before` for stack-offset resolution, matching `ByteEval` effective addresses). -/
+(using `before` for stack-offset and disjoint-buffer resolution, matching `ByteEval`
+effective addresses). -/
 def writeMem (before : AbsState) (abs : AbsState) (addr : MemAddr) (len : Nat) (valSec : Sec) : AbsState :=
   match before.memAddrStackOff addr with
   | some off => abs.writeStackMem off len valSec
-  | none => abs.writeGeneralMem valSec
+  | none =>
+      if before.memAddrInDisjointBuf addr len && (before.stackReserve == abs.stackReserve) then
+        abs.writeDisjointBufMem valSec
+      else
+        abs.writeGeneralMem valSec
 
 /-- Update a GPR with `valSec` under x86-64's architectural partial-register rule:
 32-bit and 64-bit writes overwrite the full 64-bit register, whereas 8-bit and 16-bit
-writes preserve upper bits (so they join with the old taint). Always clears `spOff`. -/
+writes preserve upper bits (so they join with the old taint). Always clears `spOff`
+and `bufOff`. -/
 def writeGpr (abs : AbsState) (width : Width) (r : GPR) (valSec : Sec) : AbsState :=
   let newSec := match width with
     | .w64 | .w32 => valSec
     | .w16 | .w8 => (abs.gpr.getGpr r).join valSec
   { abs with
     gpr := abs.gpr.setGpr r newSec
-    spOff := abs.spOff.setGpr r none }
+    spOff := abs.spOff.setGpr r none
+    bufOff := abs.bufOff.setGpr r none }
 
 /-- Update an XMM register with `valSec`. -/
 def writeXmm (abs : AbsState) (x : XMM) (valSec : Sec) : AbsState :=
   { abs with xmm := abs.xmm.setXmm x valSec }
 
+/-- Whether `mn` is a legacy x86-64 shift or rotate whose flag behavior depends on
+whether the masked count is `0` (all flags unchanged) or `≠ 1` (`OF` undefined). -/
+def isShiftOrRotate : Mnemonic → Bool
+  | .shl | .shr | .sar | .rol | .ror => true
+  | _ => false
+
+/-- Statically known masked shift/rotate count for an immediate shift/rotate,
+or `none` for variable (`MC` / `cl`) counts. -/
+def staticShiftCount? (o : Op) (args : List Arg) : Option Nat :=
+  if o.form == .MC then none
+  else match args with
+  | [_, .imm count] => some (X86.shiftCount o.w count)
+  | _ => none
+
 /-- Update flags according to `(desc o).flagsOut`, setting `.set` flags to `flagSec`
-and `.undefined` flags to `.pub` (both concrete runs become `none`). -/
+and `.undefined` flags to `.secret` (on real x86-64 hardware, undefined flags can
+retain stale secret values or leak operand data). -/
 def updateFlags (abs : AbsState) (effect : Flag → FlagEffect) (flagSec : Sec) : AbsState :=
   let upd (fl : Flag) : Sec :=
     match effect fl with
     | .set => flagSec
     | .unchanged => abs.flag.get fl
-    | .undefined => .pub
+    | .undefined => .secret
+  { abs with flag := FlagMap.ofFlag upd }
+
+/-- Update flags for instruction `(o, args)` under real x86-64 hardware semantics:
+- `.undefined` flags always become `.secret` (never sanitized to `.pub`).
+- For `shl`/`shr`/`sar`/`rol`/`ror`:
+  - if the count is variable (`MC`/`cl`) or statically `0 (mod width)`, hardware may
+    leave flags unchanged, so `.set` flags join with their pre-state taint;
+  - `OF` is only defined for a statically known 1-bit shift/rotate (`count == 1`)
+    and is otherwise marked `.secret`. -/
+def updateFlagsForOp (abs : AbsState) (o : Op) (args : List Arg)
+    (effect : Flag → FlagEffect) (flagSec : Sec) : AbsState :=
+  let upd (fl : Flag) : Sec :=
+    match effect fl with
+    | .unchanged => abs.flag.get fl
+    | .undefined => .secret
+    | .set =>
+        if isShiftOrRotate o.mn then
+          match staticShiftCount? o args with
+          | some c =>
+              if c == 0 then
+                (abs.flag.get fl).join flagSec
+              else if fl == .of && c != 1 then
+                .secret
+              else if c % o.w.bits == 0 then
+                (abs.flag.get fl).join flagSec
+              else
+                flagSec
+          | none =>
+              if fl == .of then .secret
+              else (abs.flag.get fl).join flagSec
+        else
+          flagSec
   { abs with flag := FlagMap.ofFlag upd }
 
 end AbsState
@@ -508,30 +626,40 @@ def isVecSelfZero (o : Op) (args : List Arg) : Bool :=
   | [.xmm x₁, .xmm x₂] => x₁ == x₂
   | _ => false
 
-/-- Restore exact `spOff` tracking for stack-pointer arithmetic idioms
+/-- Restore exact `spOff` and `bufOff` tracking for 64-bit pointer arithmetic idioms
 (`mov r64, r64`, `add/sub r64, imm`, `lea r64, [base + disp]`). -/
 def applySpOffTracking (before after : AbsState) (o : Op) (args : List Arg) : AbsState :=
   if o.w != .w64 then after
   else match args with
   | [.reg dst, .reg src] =>
       if o.mn == .mov && (o.form == .MR || o.form == .RM) then
-        { after with spOff := after.spOff.setGpr dst (before.spOff.getGpr src) }
+        { after with
+          spOff := after.spOff.setGpr dst (before.spOff.getGpr src)
+          bufOff := after.bufOff.setGpr dst (before.bufOff.getGpr src) }
       else after
   | [.reg dst, .imm imm] =>
       if o.form == .MI || o.form == .MI8 then
         if o.mn == .add then
-          { after with spOff := after.spOff.setGpr dst ((before.spOff.getGpr dst).map (· + imm)) }
+          { after with
+            spOff := after.spOff.setGpr dst ((before.spOff.getGpr dst).map (· + imm))
+            bufOff := after.bufOff.setGpr dst
+              ((before.bufOff.getGpr dst).map fun (o, sz) => (o + imm, sz)) }
         else if o.mn == .sub then
-          { after with spOff := after.spOff.setGpr dst ((before.spOff.getGpr dst).map (· - imm)) }
+          { after with
+            spOff := after.spOff.setGpr dst ((before.spOff.getGpr dst).map (· - imm))
+            bufOff := after.bufOff.setGpr dst
+              ((before.bufOff.getGpr dst).map fun (o, sz) => (o - imm, sz)) }
         else after
       else after
   | [.reg dst, .mem addr] =>
       if o.mn == .lea && o.form == .RM then
         match addr.base, addr.index with
         | some b, none =>
+            let disp := signExtend32 addr.displacement
             { after with
-              spOff := after.spOff.setGpr dst
-                ((before.spOff.getGpr b).map (· + signExtend32 addr.displacement)) }
+              spOff := after.spOff.setGpr dst ((before.spOff.getGpr b).map (· + disp))
+              bufOff := after.bufOff.setGpr dst
+                ((before.bufOff.getGpr b).map fun (o, sz) => (o + disp, sz)) }
         | _, _ => after
       else after
   | _ => after
@@ -542,7 +670,7 @@ def checkScalarMnem (off : Nat) (rip : Word) (abs : AbsState) (o : Op) (args : L
   let mkErr (k : ViolationKind) : CtViolation :=
     { offset := off, rip, operation := some (.op o args), kind := k }
   match o.mn with
-  | .div =>
+  | .div | .idiv =>
       if inSec != .pub then throw (mkErr .secretDivOperand) else pure ()
   | .bsr =>
       let srcSec := match (desc o).slots, args with
@@ -596,10 +724,12 @@ def checkLinearOp (off : Nat) (rip : Word) (abs : AbsState) (o : Op) (args : Lis
       let inSec := slotSec.join (impSec.join (flagInSec.join popSec))
       -- 3a. Variable-time & secret-shift-count checks.
       checkScalarMnem off rip abs o args inSec
-      -- 3b. Self-zeroing (`xor r, r` / `sub r, r`) and `bsr` (public source) output taint.
+      -- 3b. Self-zeroing (`xor r, r` / `sub r, r`) output taint.
+      -- Note: `bsr` is NOT exempted because on real x86-64 hardware `bsr dst, 0`
+      -- leaves `dst` unchanged (and `CF/SF/OF` undefined), so `dst`'s pre-state
+      -- taint must be preserved via `inSec`.
       let (outSec, flagSec) :=
         if isScalarSelfZero o args then (.pub, .pub)
-        else if o.mn == .bsr then (.pub, .pub)
         else (inSec, inSec)
       -- 3c. Stage stack effect (`push` / `pop`).
       let staged :=
@@ -611,19 +741,21 @@ def checkLinearOp (off : Nat) (rip : Word) (abs : AbsState) (o : Op) (args : Lis
               | none => abs.writeGeneralMem outSec
             { afterWrite with
               gpr := afterWrite.gpr.setGpr .rsp .pub
-              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8)) }
+              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+              bufOff := afterWrite.bufOff.setGpr .rsp none }
         | .pop =>
             { abs with
               gpr := abs.gpr.setGpr .rsp .pub
-              spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8)) }
+              spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+              bufOff := abs.bufOff.setGpr .rsp none }
         | .none => abs
       -- 3d. Write output slots and implicit registers.
       let afterSlots := writeScalarSlotsAbs abs outSec staged d.slots args
       let afterImps := writeImplicitsAbs outSec afterSlots d.implicit
-      -- 3e. Preserve exact `spOff` for stack arithmetic (`mov`, `add`/`sub imm`, `lea`).
+      -- 3e. Preserve exact `spOff` / `bufOff` for pointer arithmetic (`mov`, `add`/`sub imm`, `lea`).
       let afterSp := applySpOffTracking abs afterImps o args
-      -- 3f. Merge flag taint.
-      pure (afterSp.updateFlags d.flagsOut flagSec)
+      -- 3f. Merge flag taint (hardware-sound for `.undefined` flags and shifts/rotates).
+      pure (afterSp.updateFlagsForOp o args d.flagsOut flagSec)
 
 /-- Compute a relative jump/branch/call target byte offset inside `text`. -/
 def relTargetOff (off length : Nat) (displacement : Word) : Nat :=
@@ -658,7 +790,8 @@ def checkInstr (textSize : Nat) (off : Nat) (rip : Word) (abs : AbsState)
           let post :=
             { afterWrite with
               gpr := afterWrite.gpr.setGpr .rsp .pub
-              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8)) }
+              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+              bufOff := afterWrite.bufOff.setGpr .rsp none }
           pure [(targetOff, post)]
       | .jmp, [.imm displacement] =>
           let targetOff := relTargetOff off decoded.length displacement
@@ -691,7 +824,8 @@ def checkInstr (textSize : Nat) (off : Nat) (rip : Word) (abs : AbsState)
                   let post :=
                     { abs with
                       gpr := abs.gpr.setGpr .rsp .pub
-                      spOff := abs.spOff.setGpr .rsp (some (curSp + 8)) }
+                      spOff := abs.spOff.setGpr .rsp (some (curSp + 8))
+                      bufOff := abs.bufOff.setGpr .rsp none }
                   pure [(retOff, post)]
       | _, _ =>
           let post ← checkLinearOp off rip abs o args

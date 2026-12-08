@@ -79,6 +79,15 @@ def negSem (width : Width) : SemIn → Except SemFault SemOut
             flags := ByteEval.aluFlags .sub width 0 value }
   | _ => .ok { results := [] }
 
+/-- Flag-preserving decrement (`dec r/m`): decrements by 1, sets `ZF`/`SF`/`OF` as for
+`sub value 1`, and leaves `CF` unchanged. -/
+def decSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[value], _⟩ =>
+      let subF := ByteEval.aluFlags .sub width value 1
+      .ok { results := [value - 1]
+            flags := { carry := none, zero := subF.zero, sign := subF.sign, overflow := subF.overflow } }
+  | _ => .ok { results := [] }
+
 def bswapSem (width : Width) : SemIn → Except SemFault SemOut
   | ⟨[value], _⟩ => .ok { results := [width.bswap value] }
   | _ => .ok { results := [] }
@@ -192,6 +201,47 @@ def divSafe (width : Width) (input : SemIn) : Bool :=
       (width.truncate divisor).toNat != 0 && (width.truncate high).toNat < (width.truncate divisor).toNat
   | _ => true
 
+/-- Sign-extend `eax`/`rax` into `edx`/`rdx` (`CDQ` at `.w32`, `CQO` at `.w64`). -/
+def signExtendToRdxSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[raxVal], _⟩ =>
+      let neg := (raxVal.toBitVec.setWidth width.bits).msb
+      let high : Word := if neg then 0xffffffffffffffff else 0
+      .ok { results := [], implicit := [high] }
+  | _ => .ok { results := [] }
+
+/-- Signed `idiv` quotient and remainder using truncating-toward-zero division
+(`Int.tdiv` / `Int.tmod`, matching `Init/Data/SInt`), returning `none` on `#DE`
+(zero divisor or quotient outside `[-2^(bits-1), 2^(bits-1) - 1]`). -/
+def idivResult (width : Width) (divisorWord low high : Word) : Option (Word × Word) :=
+  let bits := width.bits
+  let divisor : Int := (divisorWord.toBitVec.setWidth bits).toInt
+  if divisor == 0 then none
+  else
+    let hiInt : Int := (high.toBitVec.setWidth bits).toInt
+    let loNat : Nat := (width.truncate low).toNat
+    let dividend : Int := hiInt * ((2 ^ bits : Nat) : Int) + (loNat : Int)
+    let q : Int := Int.tdiv dividend divisor
+    let r : Int := Int.tmod dividend divisor
+    let half : Int := (2 ^ (bits - 1) : Nat)
+    if -half ≤ q && q < half then
+      some (UInt64.ofBitVec (BitVec.ofInt 64 q), UInt64.ofBitVec (BitVec.ofInt 64 r))
+    else none
+
+/-- Signed `idiv`: the dividend is signed `rdx:rax` at `width`, the divisor the slot.
+`#DE` when the divisor is zero or the T-rounded quotient does not fit in signed `width` bits. -/
+def idivSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[divisor, low, high], _⟩ =>
+      match idivResult width divisor low high with
+      | some (q, r) => .ok { results := [], implicit := [q, r] }
+      | none => .error .divideError
+  | _ => .ok { results := [] }
+
+/-- `idiv` cannot fault: a nonzero divisor whose T-rounded quotient fits in signed `width` bits. -/
+def idivSafe (width : Width) (input : SemIn) : Bool :=
+  match input.args with
+  | [divisor, low, high] => (idivResult width divisor low high).isSome
+  | _ => true
+
 /-- `setcc`: one if the condition holds on the flags, else zero. -/
 def setccSem (condition : Condition) : SemIn → Except SemFault SemOut
   | ⟨_, flags⟩ =>
@@ -232,6 +282,14 @@ def cfOnlyEffect : Flag → FlagEffect
 def ofOnlyEffect : Flag → FlagEffect
   | .of => .set
   | .cf | .zf | .sf => .unchanged
+
+def decEffect : Flag → FlagEffect
+  | .cf => .unchanged
+  | .zf | .sf | .of => .set
+
+def cfZfEffect : Flag → FlagEffect
+  | .cf | .zf => .set
+  | .sf | .of => .undefined
 
 /-! ## Row families -/
 
@@ -448,6 +506,18 @@ def negDesc (width : Width) : OpDesc :=
         byteRM := width == .w8 }
     mnemonic := "neg" }
 
+/-- `dec r/m` (`FE /1` at `.w8`, `FF /1` at `.w16`/`.w32`, `REX.W FF /1` at `.w64`);
+sets `ZF`/`SF`/`OF` and leaves `CF` unchanged. -/
+def decDesc (width : Width) : OpDesc :=
+  { slots := [rmSlot width .readWrite]
+    sem := decSem width
+    flagsOut := decEffect
+    enc := sized width
+      { opcode := if width == .w8 then 0xfe else 0xff
+        modrm := .digit 1
+        byteRM := width == .w8 }
+    mnemonic := "dec" }
+
 /-- `bswap r32` (0F C8+rd) and `bswap r64` (REX.W + 0F C8+rd). -/
 def bswapDesc (width : Width) : OpDesc :=
   { slots := [regSlot width .readWrite]
@@ -591,6 +661,32 @@ def divDesc (width : Width) : OpDesc :=
     safe := divSafe width
     enc := sized width { opcode := 0xf7, modrm := .digit 6 }
     mnemonic := "div" }
+
+/-- Signed `idiv r/m` (`F7 /7`, `REX.W F7 /7`): implicit `rax` and `rdx` at the width. -/
+def idivDesc (width : Width) : OpDesc :=
+  { slots := [rmSlot width .read]
+    implicit := [⟨.rax, width, .readWrite⟩, ⟨.rdx, width, .readWrite⟩]
+    sem := idivSem width
+    flagsOut := allUndefined
+    safe := idivSafe width
+    enc := sized width { opcode := 0xf7, modrm := .digit 7 }
+    mnemonic := "idiv" }
+
+/-- `cdq` (`99`): sign-extend `eax` into `edx:eax` without modifying flags. -/
+def cdqDesc : OpDesc :=
+  { slots := []
+    implicit := [⟨.rax, .w32, .read⟩, ⟨.rdx, .w32, .write⟩]
+    sem := signExtendToRdxSem .w32
+    enc := { opcode := 0x99 }
+    mnemonic := "cdq" }
+
+/-- `cqo` (`REX.W 99`): sign-extend `rax` into `rdx:rax` without modifying flags. -/
+def cqoDesc : OpDesc :=
+  { slots := []
+    implicit := [⟨.rax, .w64, .read⟩, ⟨.rdx, .w64, .write⟩]
+    sem := signExtendToRdxSem .w64
+    enc := { rexW := true, opcode := 0x99 }
+    mnemonic := "cqo" }
 
 def pushDesc : OpDesc :=
   { slots := [regSlot .w64 .read]
@@ -836,6 +932,46 @@ def popcntSem (width : Width) : SemIn → Except SemFault SemOut
             flags := { carry := some false, zero := some (v == 0), sign := some false, overflow := some false } }
   | _ => .ok { results := [] }
 
+/-- Count leading zero bits in the low `width` bits of `w` (`LZCNT`); returns `width.bits` when zero. -/
+def lzcntWord (width : Width) (w : Word) : Word :=
+  let v := width.truncate w
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc =>
+        if ((v >>> UInt64.ofNat k) &&& 1) != 0 then acc
+        else go k (acc + 1)
+  UInt64.ofNat (go width.bits 0)
+
+/-- `LZCNT r, r/m`: counts leading zeros of truncated source; sets `CF := (src == 0)` and
+`ZF := (result == 0)`; `SF` and `OF` are undefined. -/
+def lzcntSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[src], _⟩ =>
+      let v := width.truncate src
+      let cnt := lzcntWord width v
+      .ok { results := [cnt]
+            flags := { carry := some (v == 0), zero := some (cnt == 0) } }
+  | _ => .ok { results := [] }
+
+/-- Count trailing zero bits in the low `width` bits of `w` (`TZCNT`); returns `width.bits` when zero. -/
+def tzcntWord (width : Width) (w : Word) : Word :=
+  let v := width.truncate w
+  let rec go : Nat → Word → Nat → Nat
+    | 0, _, acc => acc
+    | n + 1, x, acc =>
+        if (x &&& 1) != 0 then acc
+        else go n (x >>> 1) (acc + 1)
+  UInt64.ofNat (go width.bits v 0)
+
+/-- `TZCNT r, r/m`: counts trailing zeros of truncated source; sets `CF := (src == 0)` and
+`ZF := (result == 0)`; `SF` and `OF` are undefined. -/
+def tzcntSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[src], _⟩ =>
+      let v := width.truncate src
+      let cnt := tzcntWord width v
+      .ok { results := [cnt]
+            flags := { carry := some (v == 0), zero := some (cnt == 0) } }
+  | _ => .ok { results := [] }
+
 /-- Packed 4×`u32` logical left shift by unsigned `imm8` (`PSLLD`, saturating: `c ≥ 32 → 0`). -/
 def vecShl32 (a : Vec128) (imm : Word) : Vec128 :=
   let c := imm.toUInt8.toNat
@@ -973,6 +1109,22 @@ def popcntDesc (width : Width) : OpDesc :=
     flagsOut := allSet
     enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F, opcode := 0xb8, modrm := .reg }
     mnemonic := "popcnt" }
+
+/-- Leading zero count (`F3 [REX.W] 0F BD /r`, LZCNT) at 32-bit or 64-bit width. -/
+def lzcntDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, rmSlot width .read]
+    sem := lzcntSem width
+    flagsOut := cfZfEffect
+    enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F, opcode := 0xbd, modrm := .reg }
+    mnemonic := "lzcnt" }
+
+/-- Trailing zero count (`F3 [REX.W] 0F BC /r`, BMI1/TZCNT) at 32-bit or 64-bit width. -/
+def tzcntDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, rmSlot width .read]
+    sem := tzcntSem width
+    flagsOut := cfZfEffect
+    enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F, opcode := 0xbc, modrm := .reg }
+    mnemonic := "tzcnt" }
 
 /-! ## AES-NI (128-bit XMM, FIPS-197) and BMI2 (VEX 3-byte GPR) rows -/
 
@@ -1133,6 +1285,35 @@ def aesKeygenAssistDesc : OpDesc :=
     enc := { lprefix := .p66, map := .x0F3A, opcode := 0xdf, modrm := .reg, imm := .imm8 }
     mnemonic := "aeskeygenassist" }
 
+/-- Carryless multiplication in `GF(2)[t]` of two 64-bit words (`PCLMULQDQ`). -/
+def clmul64 (x y : Word) : Vec128 :=
+  let x128 : Vec128 := BitVec.ofNat 128 x.toNat
+  let rec go : Nat → Word → Vec128 → Vec128 → Vec128
+    | 0, _, _, acc => acc
+    | n + 1, curY, shiftedX, acc =>
+        let acc' := if (curY &&& 1) != 0 then acc ^^^ shiftedX else acc
+        go n (curY >>> 1) (shiftedX <<< 1) acc'
+  go 64 y x128 0
+
+/-- `PCLMULQDQ dst, src, imm8`: bit 0 of `imm8` selects `dst.lo`/`dst.hi`;
+bit 4 (`0x10`) selects `src.lo`/`src.hi`; remaining bits are ignored. -/
+def pclmulqdqOp (a b : Vec128) (imm : Word) : Vec128 :=
+  let x := if (imm.toUInt8 &&& 0x01) == 0 then a.lo else a.hi
+  let y := if (imm.toUInt8 &&& 0x10) == 0 then b.lo else b.hi
+  clmul64 x y
+
+def vecBinImmSem (f : Vec128 → Vec128 → Word → Vec128) : List RegVal → List RegVal
+  | [.vec a, .vec b, .word imm] => [.vec (f a b imm)]
+  | _ => []
+
+/-- Register-only 128-bit `PCLMULQDQ` (`66 0F 3A 44 /r ib`). -/
+def pclmulqdqDesc : OpDesc :=
+  { slots := [xmmSlot .readWrite, xmmSlot .read, immSlot .imm8 .w8]
+    sem := controlSem
+    vecSem := some (vecBinImmSem pclmulqdqOp)
+    enc := { lprefix := .p66, map := .x0F3A, opcode := 0x44, modrm := .reg, imm := .imm8 }
+    mnemonic := "pclmulqdq" }
+
 /-- `RORX r, r/m, imm8` (BMI2): non-destructive flag-preserving right rotate. -/
 def rorxSem (width : Width) : SemIn → Except SemFault SemOut
   | ⟨[src, imm], _⟩ =>
@@ -1244,6 +1425,7 @@ def desc (o : Op) : OpDesc :=
   | .cmp => arithDesc cmpArith o.w o.form
   | .not => notDesc o.w
   | .neg => negDesc o.w
+  | .dec => decDesc o.w
   | .mov => movDesc o.w o.form
   | .movzx => movzxDesc o.w o.src
   | .movsx => movsxDesc o.w o.src
@@ -1259,7 +1441,12 @@ def desc (o : Op) : OpDesc :=
   | .ror => rotateDesc .ror o.w o.form
   | .bswap => bswapDesc o.w
   | .bsr => bsrDesc o.w
+  | .lzcnt => lzcntDesc o.w
+  | .tzcnt => tzcntDesc o.w
   | .div => divDesc o.w
+  | .idiv => idivDesc o.w
+  | .cdq => cdqDesc
+  | .cqo => cqoDesc
   | .setcc condition => setccDesc condition
   | .cmovcc condition => cmovDesc condition o.w
   | .push => pushDesc
@@ -1296,6 +1483,7 @@ def desc (o : Op) : OpDesc :=
   | .aesdeclast => aesBinDesc 0xdf "aesdeclast" aesDecLast
   | .aesimc => aesImcDesc
   | .aeskeygenassist => aesKeygenAssistDesc
+  | .pclmulqdq => pclmulqdqDesc
   | .rorx => rorxDesc o.w
   | .shlx => vexShiftDesc .shl .p66 "shlx" o.w
   | .shrx => vexShiftDesc .shr .pF2 "shrx" o.w
@@ -1405,7 +1593,18 @@ def Op.rows : List Op :=
     { mn := .adcx, w := .w32, form := .RM },
     { mn := .adcx, w := .w64, form := .RM },
     { mn := .adox, w := .w32, form := .RM },
-    { mn := .adox, w := .w64, form := .RM }]
+    { mn := .adox, w := .w64, form := .RM },
+    { mn := .cdq, w := .w32, form := .ZO },
+    { mn := .cqo, w := .w64, form := .ZO },
+    { mn := .idiv, w := .w32, form := .M },
+    { mn := .idiv, w := .w64, form := .M },
+    { mn := .lzcnt, w := .w32, form := .RM },
+    { mn := .lzcnt, w := .w64, form := .RM },
+    { mn := .tzcnt, w := .w32, form := .RM },
+    { mn := .tzcnt, w := .w64, form := .RM },
+    { mn := .pclmulqdq, w := .w64, form := .RMI8 },
+    { mn := .dec, w := .w32, form := .M },
+    { mn := .dec, w := .w64, form := .M }]
 
 /-- Baseline SSE2 rows selected by name. -/
 def Op.movdquLoad : Op := { mn := .movdqu, w := .w64, form := .RM }
@@ -1448,6 +1647,13 @@ def Op.sarxRMV (w : Width) : Op := { mn := .sarx, w, form := .RMV }
 def Op.mulxVRM (w : Width) : Op := { mn := .mulx, w, form := .VRM }
 def Op.adcxRM (w : Width) : Op := { mn := .adcx, w, form := .RM }
 def Op.adoxRM (w : Width) : Op := { mn := .adox, w, form := .RM }
+def Op.cdqZO : Op := { mn := .cdq, w := .w32, form := .ZO }
+def Op.cqoZO : Op := { mn := .cqo, w := .w64, form := .ZO }
+def Op.idivM (w : Width) : Op := { mn := .idiv, w, form := .M }
+def Op.lzcntRM (w : Width) : Op := { mn := .lzcnt, w, form := .RM }
+def Op.tzcntRM (w : Width) : Op := { mn := .tzcnt, w, form := .RM }
+def Op.pclmulqdqRRI8 : Op := { mn := .pclmulqdq, w := .w64, form := .RMI8 }
+def Op.decM (w : Width) : Op := { mn := .dec, w, form := .M }
 
 /-- Minimum hardware ISA tier required to execute a table row.
 All portable x86-64/SSE2 rows return `.base`; extensions return their tier. -/
@@ -1455,8 +1661,8 @@ def Op.isaTier (o : Op) : IsaTier :=
   match o.mn with
   | .pshufb => .ssse3
   | .popcnt => .sse42
-  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .aesni
-  | .rorx | .shlx | .shrx | .sarx | .mulx => .bmi2
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq => .aesni
+  | .rorx | .shlx | .shrx | .sarx | .mulx | .lzcnt | .tzcnt => .bmi2
   | .adcx | .adox => .adx
   | _ => .base
 

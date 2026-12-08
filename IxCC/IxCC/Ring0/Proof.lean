@@ -1244,51 +1244,60 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
   unfold AdmittedRing0Sip
   cases hpol : sip.claim.policy with
   | immortal =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_immortal_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
+    cases hcert : Recheck.Cert.ofText sip.certText with
+    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
+    | ok cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
+        CompileClaim.verifyProgram_immortal_sound_std hpol hcert hclaimVer
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
   | zeroRc =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_zeroRc_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon,
-      hsemD.1, hsemD.2.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2.2⟩
+    cases hcert : Recheck.Cert.ofText sip.certText with
+    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
+    | ok cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
+        CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert hclaimVer
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon,
+        hsemD.1, hsemD.2.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2.2⟩
   | plainRc =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_plainRc_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, hparams, hhash, hcov, hCanon, hsemD.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
+    cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
+    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
+    | ok cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, hcov, hsem⟩ :=
+        CompileClaim.verifyProgram_plainRc_sound_std hpol hcert hclaimVer
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, hcov, hCanon, hsemD.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
 
 theorem verifyProgramRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true) :
@@ -1382,6 +1391,7 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
       | error _ => rw [hcl] at hseed; cases hseed
       | ok pair =>
         exact ⟨pair.1, pair.2, rfl, pair.2.accepted, pair.2.tableRestricted, pair.2.modesOk⟩
+    have hadm : AdmittedRing0Sip sip inp.program := verifyRing0Sip_sound hprog
     have hann :
         (match sip.claim.policy with
          | .immortal | .zeroRc =>
@@ -1395,32 +1405,28 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
              Src.Table.ofCert sip.cfg.table inp.program cert.base.table = .ok table ∧
              inp.kernel.annotateChecked { inp.program with table } =
                .ok cert.base.relevance) := by
+      have hadm' := hadm
+      unfold AdmittedRing0Sip at hadm'
       unfold CompileClaim.checkCertCanonicalRelevance at hcanon
-      cases hpol : sip.claim.policy <;> simp only [hpol] at hcanon ⊢
-      · cases hcert : Recheck.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
-      · cases hcert : Recheck.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
-      · cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.base.table
-              cert.base.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
+      cases hpol : sip.claim.policy <;> simp only [hpol] at hcanon hadm' ⊢
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.base.table
+            cert.base.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
     exact ⟨inp, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henvRoot, hrole,
-      hkf4, hcanon, hasserts, hann, verifyRing0Sip_sound hprog⟩
+      hkf4, hcanon, hasserts, hann, hadm⟩
 
 /-- What a SIP's certificate determines on `P`: the checked source, its `view` and
 `GoesWrong`, the checked stream and the linked object. -/
@@ -1813,10 +1819,20 @@ theorem verifyRing0Sip_rootShape {sip : Ring0Sip} {P : Src.Program}
       a.roots.head? = some root ∧
       CompileClaim.checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
-  have hclaim := ((verifyProgramRing0Sip_iff sip P).mp hver).1
+  obtain ⟨hclaim, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
   rcases hpol with h | h
-  · exact CompileClaim.verifyProgram_immortal_rootShape h hclaim
-  · exact CompileClaim.verifyProgram_zeroRc_rootShape h hclaim
+  · cases hcert : Recheck.Cert.ofText sip.certText with
+    | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
+    | ok cert =>
+      obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
+        CompileClaim.verifyProgram_immortal_rootShape_std h hcert hclaim
+      exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
+  · cases hcert : Recheck.Cert.ofText sip.certText with
+    | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
+    | ok cert =>
+      obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
+        CompileClaim.verifyProgram_zeroRc_rootShape_std h hcert hclaim
+      exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
 
 /-- **Admitted Two-SIP Coexistence & Frame Theorem**:
 Connecting `sip₁.verifyProgram P₁ = true` and `sip₂.verifyProgram P₂ = true`

@@ -27,17 +27,17 @@ namespace IxCC.X86
 
 inductive Mnemonic where
   | add | adc | or | and | sub | sbb | xor | cmp | test
-  | not | neg
+  | not | neg | dec
   | shl | shr | sar | rol | ror
-  | bswap | bsr
-  | mov | movzx | movsx | movsxd | lea | imul | mul | div
+  | bswap | bsr | lzcnt | tzcnt
+  | mov | movzx | movsx | movsxd | lea | imul | mul | div | idiv | cdq | cqo
   | setcc (condition : Condition) | cmovcc (condition : Condition)
   | push | pop
   | call | jmp | jcc (condition : Condition) | ret
   | movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
   | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
   | movd | movq | pshufb | popcnt
-  | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist
+  | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq
   | rorx | shlx | shrx | sarx | mulx
   | adcx | adox
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited

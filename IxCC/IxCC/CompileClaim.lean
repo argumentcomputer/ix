@@ -3,6 +3,7 @@ import IxCC.Recheck.Linked
 import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Rc.Linked
 import IxCC.Recheck.Rc.Bytes
+import IxCC.Recheck.OptReplayCore
 import IxCC.Ixon.PureHash
 import IxCC.CompileClaim.Closure
 
@@ -399,7 +400,21 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                   (Ixon.Address.blake3Pure a.object == c.elfHash)
               | none => false
             | .error _ => false
-          | .error _ => false
+          | .error _ =>
+            if Recheck.OptReplay.isOptCertText certText then
+              match Recheck.OptReplay.OptReplayCert.ofText certText with
+              | .ok cert =>
+                match Recheck.OptReplay.runOpt cfg P cert with
+                | .ok a =>
+                  match a.roots.head? with
+                  | some root =>
+                    checkImmortalRoot a.front.src root &&
+                      (root.params == c.abiArity) &&
+                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
+                  | none => false
+                | .error _ => false
+              | .error _ => false
+            else false
         | .zeroRc =>
           match Recheck.Cert.ofText certText with
           | .ok cert =>
@@ -413,7 +428,22 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                   (Ixon.Address.blake3Pure a.object == c.elfHash)
               | none => false
             | .error _ => false
-          | .error _ => false
+          | .error _ =>
+            if Recheck.OptReplay.isOptCertText certText then
+              match Recheck.OptReplay.OptReplayCert.ofText certText with
+              | .ok cert =>
+                match Recheck.OptReplay.runOptWithContracts cfg P cert with
+                | .ok a =>
+                  match a.roots.head? with
+                  | some root =>
+                    checkImmortalRoot a.front.src root &&
+                      (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
+                      (root.params == c.abiArity) &&
+                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
+                  | none => false
+                | .error _ => false
+              | .error _ => false
+            else false
         | .plainRc =>
           match Recheck.RcReplay.Cert.ofText certText with
           | .ok cert =>
@@ -426,7 +456,21 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                   (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
               | none => false
             | .error _ => false
-          | .error _ => false
+          | .error _ =>
+            if Recheck.OptReplay.isRcOptCertText certText then
+              match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+              | .ok cert =>
+                match Recheck.OptReplay.runOptRc cfg P cert with
+                | .ok a =>
+                  match a.roots.head? with
+                  | some root =>
+                    checkPlainRcRoot a.front.src root &&
+                      (root.params == c.abiArity) &&
+                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
+                  | none => false
+                | .error _ => false
+              | .error _ => false
+            else false
       else false
     | none => false
 
@@ -454,11 +498,21 @@ def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
   | .immortal | .zeroRc =>
     match Recheck.Cert.ofText certText with
     | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance
-    | .error _ => false
+    | .error _ =>
+      if Recheck.OptReplay.isOptCertText certText then
+        match Recheck.OptReplay.OptReplayCert.ofText certText with
+        | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
+        | .error _ => false
+      else false
   | .plainRc =>
     match Recheck.RcReplay.Cert.ofText certText with
     | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-    | .error _ => false
+    | .error _ =>
+      if Recheck.OptReplay.isRcOptCertText certText then
+        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+        | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
+        | .error _ => false
+      else false
 
 /-- Verify that any decoded Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`,
 `@[bounded_stack]`) in `inp.kernel.rd` and written `@borrowed`/`@unique` ownership contracts
@@ -472,14 +526,30 @@ def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
       match Recheck.run cfg inp.program cert with
       | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
       | .error _ => false
-    | .error _ => false
+    | .error _ =>
+      if Recheck.OptReplay.isOptCertText certText then
+        match Recheck.OptReplay.OptReplayCert.ofText certText with
+        | .ok cert =>
+          match Recheck.OptReplay.runOpt cfg inp.program cert with
+          | .ok a => (Recheck.OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
+          | .error _ => false
+        | .error _ => false
+      else false
   | .plainRc =>
     match Recheck.RcReplay.Cert.ofText certText with
     | .ok cert =>
       match Recheck.RcReplay.runUnified cfg inp.program cert with
       | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
       | .error _ => false
-    | .error _ => false
+    | .error _ =>
+      if Recheck.OptReplay.isRcOptCertText certText then
+        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+        | .ok cert =>
+          match Recheck.OptReplay.runOptRc cfg inp.program cert with
+          | .ok a => (Recheck.OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
+          | .error _ => false
+        | .error _ => false
+      else false
 
 /-- Extract the `TableCert` from a serialized certificate text according to policy. -/
 def tableCertOfText (policy : CompilePolicy) (certText : String) :
@@ -488,11 +558,21 @@ def tableCertOfText (policy : CompilePolicy) (certText : String) :
   | .immortal | .zeroRc =>
     match Recheck.Cert.ofText certText with
     | .ok cert => .ok cert.table
-    | .error e => .error e.render
+    | .error e =>
+      if Recheck.OptReplay.isOptCertText certText then
+        match Recheck.OptReplay.OptReplayCert.ofText certText with
+        | .ok cert => .ok cert.base.table
+        | .error oe => .error oe
+      else .error e.render
   | .plainRc =>
     match Recheck.RcReplay.Cert.ofText certText with
     | .ok cert => .ok cert.base.table
-    | .error e => .error e
+    | .error e =>
+      if Recheck.OptReplay.isRcOptCertText certText then
+        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+        | .ok cert => .ok cert.rc.base.table
+        | .error oe => .error oe
+      else .error e
 
 /-- Verify the seed closure `S = {target} ∪ theorems(table)` for `certText` via
 the pure logical certified kernel entry `Ix.Kernel.Admission.checkBytes` under

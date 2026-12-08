@@ -141,11 +141,13 @@ theorem op_stage_sound {abs : AbsState} {textBase returnRip rsp₀ : Word}
             | none => abs.writeGeneralMem outSec
           { afterWrite with
             gpr := afterWrite.gpr.setGpr .rsp .pub
-            spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8)) }
+            spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+            bufOff := afterWrite.bufOff.setGpr .rsp none }
       | .pop =>
           { abs with
             gpr := abs.gpr.setGpr .rsp .pub
-            spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8)) }
+            spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+            bufOff := abs.bufOff.setGpr .rsp none }
       | .none => abs
     ExceptCoreRel staged textBase returnRip rsp₀ (o.stage c₁ out₁) (o.stage c₂ out₂) := by
   dsimp only
@@ -180,6 +182,12 @@ theorem op_stage_sound {abs : AbsState} {textBase returnRip rsp₀ : Word}
           · rw [RegMap.getGpr_setGpr_ne _ _ heq] at hoff
             simp [Core.setReg, Core.readReg, Registers.set, heq]
             exact hc.spOff r off hoff
+        bufOff := fun r off sz hbo => by
+          by_cases heq : r = .rsp
+          · subst heq; simp at hbo
+          · rw [RegMap.getGpr_setGpr_ne _ _ heq] at hbo
+            simp [Core.setReg, Core.readReg, Registers.set, heq]
+            exact hc.bufOff r off sz hbo
         xmm := hc.xmm
         readable := hc.readable
         writable := hc.writable
@@ -187,7 +195,6 @@ theorem op_stage_sound {abs : AbsState} {textBase returnRip rsp₀ : Word}
         rwMem := hc.rwMem
         pubStack := hc.pubStack
         pubRegions := hc.pubRegions
-        roReturnSlot := hc.roReturnSlot
         retSlots := hc.retSlots
       }
   | push =>
@@ -252,6 +259,12 @@ theorem op_stage_sound {abs : AbsState} {textBase returnRip rsp₀ : Word}
                   · rw [RegMap.getGpr_setGpr_ne _ _ heq] at hoff
                     simp [Core.setReg, Core.readReg, Registers.set, heq]
                     exact hmemCore.spOff r off hoff
+                bufOff := fun r off sz hbo => by
+                  by_cases heq : r = .rsp
+                  · subst heq; simp at hbo
+                  · rw [RegMap.getGpr_setGpr_ne _ _ heq] at hbo
+                    simp [Core.setReg, Core.readReg, Registers.set, heq]
+                    exact hmemCore.bufOff r off sz hbo
                 xmm := hmemCore.xmm
                 readable := hmemCore.readable
                 writable := hmemCore.writable
@@ -259,7 +272,6 @@ theorem op_stage_sound {abs : AbsState} {textBase returnRip rsp₀ : Word}
                 rwMem := hmemCore.rwMem
                 pubStack := hmemCore.pubStack
                 pubRegions := hmemCore.pubRegions
-                roReturnSlot := hmemCore.roReturnSlot
                 retSlots := hmemCore.retSlots
               }
 
@@ -305,9 +317,9 @@ private theorem vecSem_flagsOut_unchanged {o : Op} {f : List RegVal → List Reg
   | movq => rw [desc, hmn, movqDesc_flagsOut]
   | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
   | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
-  | pshufb | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist =>
+  | pshufb | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq =>
       rw [desc, hmn]; rfl
-  | not | neg | movzx | movsx | movsxd | lea | mul | bswap | bsr | div
+  | not | neg | dec | movzx | movsx | movsxd | lea | mul | bswap | bsr | lzcnt | tzcnt | div | idiv | cdq | cqo
   | setcc _ | cmovcc _ | push | pop | call | jcc _ | ret | popcnt
   | rorx | shlx | shrx | sarx | mulx | adcx | adox =>
       rw [desc, hmn] at hvec; cases hvec
@@ -319,6 +331,7 @@ private theorem vecSem_not_varTime {o : Op} {f : List RegVal → List RegVal}
   constructor
   · unfold opVarTimeOperands
     cases hmn : o.mn <;> try rfl
+    · rw [desc, hmn] at hvec; cases hvec
     · rw [desc, hmn] at hvec; cases hvec
     · rw [desc, hmn] at hvec; cases hvec
   · unfold opShiftCount
@@ -382,7 +395,7 @@ private theorem vexShift_mnem_check_ok {off : Nat} {rip : Word} {abs : AbsState}
 private theorem checkScalarMnem_sound {off : Nat} {rip : Word} {abs : AbsState}
     {o : Op} {args : List Arg} {inSec : Sec}
     (h : checkScalarMnem off rip abs o args inSec = .ok ()) :
-    (o.mn = .div → inSec = .pub) ∧
+    ((o.mn = .div ∨ o.mn = .idiv) → inSec = .pub) ∧
     (o.mn = .bsr →
       (match (desc o).slots, args with
        | [_, srcSlot], [_, srcArg] => readSlotsSec abs [srcSlot] [srcArg]
@@ -395,8 +408,8 @@ private theorem checkScalarMnem_sound {off : Nat} {rip : Word} {abs : AbsState}
       inSec = .pub) := by
   unfold checkScalarMnem at h
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro hmn; rw [hmn] at h; dsimp only at h
-    exact sec_ne_pub_throw_ok h
+  · intro hmn
+    rcases hmn with hmn | hmn <;> (rw [hmn] at h; dsimp only at h; exact sec_ne_pub_throw_ok h)
   · intro hmn; rw [hmn] at h; dsimp only at h
     exact sec_ne_pub_throw_ok h
   · intro hmn
@@ -422,10 +435,37 @@ private theorem writeScalarSlotsAbs_flag (before : AbsState) (outSec : Sec)
             dsimp only [AbsState.writeMem]
             cases before.memAddrStackOff _ with
             | some _ => rfl
-            | none => cases outSec <;> rfl
+            | none => dsimp only; split <;> cases outSec <;> rfl
+
+private theorem writeScalarSlotsAbs_stackReserve (before : AbsState) (outSec : Sec)
+    (a : AbsState) (ss : List Slot) (as : List Arg) :
+    (writeScalarSlotsAbs before outSec a ss as).stackReserve = a.stackReserve := by
+  induction ss generalizing a as with
+  | nil => rfl
+  | cons s ss ih =>
+      cases as with
+      | nil => rfl
+      | cons arg as =>
+          unfold writeScalarSlotsAbs
+          rw [ih]
+          cases s.role <;> cases arg <;> try rfl
+          all_goals
+            dsimp only [AbsState.writeMem]
+            cases before.memAddrStackOff _ with
+            | some _ => rfl
+            | none => dsimp only; split <;> cases outSec <;> rfl
 
 private theorem writeImplicitsAbs_flag (outSec : Sec) (a : AbsState) (is : List Implicit) :
     (writeImplicitsAbs outSec a is).flag = a.flag := by
+  induction is generalizing a with
+  | nil => rfl
+  | cons i is ih =>
+      unfold writeImplicitsAbs
+      rw [ih]
+      cases i.role.writes <;> rfl
+
+private theorem writeImplicitsAbs_stackReserve (outSec : Sec) (a : AbsState) (is : List Implicit) :
+    (writeImplicitsAbs outSec a is).stackReserve = a.stackReserve := by
   induction is generalizing a with
   | nil => rfl
   | cons i is ih =>
@@ -449,7 +489,7 @@ private theorem writeVecSlotsAbs_flag (before : AbsState) (outSec : Sec)
             dsimp only [AbsState.writeMem]
             cases before.memAddrStackOff _ with
             | some _ => rfl
-            | none => cases outSec <;> rfl
+            | none => dsimp only; split <;> cases outSec <;> rfl
 
 private theorem shiftDesc_mc_info (op : ShiftOp) (w : Width) :
     (Table.shiftDesc op w .MC).slots = [Table.rmSlot w .readWrite] ∧
@@ -481,14 +521,19 @@ private theorem scalar_opVarTimeOperands_eq {abs : AbsState}
     (hinSplit : inSec = .pub →
       (readSlotsSec abs (desc o).slots args).join
         ((readImplicitsSec abs (desc o).implicit).join popSec) = .pub)
-    (hdiv : o.mn = .div → inSec = .pub)
+    (hdiv : (o.mn = .div ∨ o.mn = .idiv) → inSec = .pub)
     (hbsrDrop : o.mn = .bsr → ∀ {vs₁ vs₂ : List Word},
       o.inputs args c₁ = .ok vs₁ → o.inputs args c₂ = .ok vs₂ → vs₁.drop 1 = vs₂.drop 1) :
     opVarTimeOperands o args c₁ = opVarTimeOperands o args c₂ := by
   unfold opVarTimeOperands
   cases hmn : o.mn with
   | div =>
-      have hp := hinSplit (hdiv hmn)
+      have hp := hinSplit (hdiv (Or.inl hmn))
+      cases hi₁ : o.inputs args c₁ <;> cases hi₂ : o.inputs args c₂ <;>
+        simp only [hi₁, hi₂, ExceptMemRel] at hinputs ⊢
+      exact hinputs hp
+  | idiv =>
+      have hp := hinSplit (hdiv (Or.inr hmn))
       cases hi₁ : o.inputs args c₁ <;> cases hi₂ : o.inputs args c₂ <;>
         simp only [hi₁, hi₂, ExceptMemRel] at hinputs ⊢
       exact hinputs hp
@@ -548,7 +593,7 @@ private theorem scalar_semSafeInputs {abs : AbsState} {textBase returnRip rsp₀
     (hinSplit : inSec = .pub →
       (readSlotsSec abs (desc o).slots args).join
         ((readImplicitsSec abs (desc o).implicit).join popSec) = .pub)
-    (hdiv : o.mn = .div → inSec = .pub)
+    (hdiv : (o.mn = .div ∨ o.mn = .idiv) → inSec = .pub)
     (hbsrDrop : o.mn = .bsr → vs₁.drop 1 = vs₂.drop 1)
     (hshCheck : (o.mn = .shl ∨ o.mn = .shr ∨ o.mn = .sar ∨ o.mn = .rol ∨ o.mn = .ror) →
       (o.form = .MC → abs.gpr.getGpr .rcx = .pub) ∧
@@ -680,13 +725,13 @@ private theorem bsr_drop_sound {abs : AbsState} {textBase returnRip rsp₀ : Wor
       simp only [hmn, desc, Table.bsrDesc, hargs] at hsrc
       rw [hi₁, hi₂] at hinputs; rw [hinputs (hinSplit hsrc)]
 
-private theorem coreLowEquiv_updateFlags {a : AbsState} {textBase returnRip rsp₀ : Word}
-    {c₁ c₂ : Core} {eff : Flag → FlagEffect} {s : Sec}
+private theorem coreLowEquiv_updateFlagsForOp {a : AbsState} {textBase returnRip rsp₀ : Word}
+    {c₁ c₂ : Core} {o : Op} {args : List Arg} {eff : Flag → FlagEffect} {s : Sec}
     (h : CoreLowEquiv a textBase returnRip rsp₀ c₁ c₂) :
-    CoreLowEquiv (a.updateFlags eff s) textBase returnRip rsp₀ c₁ c₂ :=
-  { gpr := h.gpr, spOff := h.spOff, xmm := h.xmm, readable := h.readable,
+    CoreLowEquiv (a.updateFlagsForOp o args eff s) textBase returnRip rsp₀ c₁ c₂ :=
+  { gpr := h.gpr, spOff := h.spOff, bufOff := h.bufOff, xmm := h.xmm, readable := h.readable,
     writable := h.writable, roMem := h.roMem, rwMem := h.rwMem, pubStack := h.pubStack,
-    pubRegions := h.pubRegions, roReturnSlot := h.roReturnSlot, retSlots := h.retSlots }
+    pubRegions := h.pubRegions, retSlots := h.retSlots }
 
 private theorem except_bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
@@ -824,7 +869,7 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
           refine ⟨hreads, hwrites, hvt, hsc, ?_⟩
           unfold Op.exec Op.run
           simp only [hvec, bind, Except.bind, pure, Except.pure, Except.mapError]
-          let outSec := if isScalarSelfZero o args then .pub else if o.mn == .bsr then .pub else inSec
+          let outSec := if isScalarSelfZero o args then .pub else inSec
           cases hi₁ : o.inputs args s₁.core <;> cases hi₂ : o.inputs args s₂.core <;>
             simp only [hi₁, hi₂, ExceptMemRel] at hinputs ⊢
           · rw [hinputs]
@@ -848,20 +893,9 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
                 rw [hi1'] at hi₁; cases hi₁
                 rw [hi2'] at hi₂; cases hi₂
                 rw [hs1', hs2']
-              · by_cases hbsr : o.mn = .bsr
-                · have hdrop := hbsrDrop hbsr hi₁ hi₂
-                  have hlen := op_inputs_length_eq hi₁ hi₂
-                  simp only [desc, hbsr, Table.bsrDesc, Table.bsrSem]
-                  rcases vs₁ with _ | ⟨_, _ | ⟨x₁, _ | _⟩⟩ <;>
-                    rcases vs₂ with _ | ⟨_, _ | ⟨x₂, _ | _⟩⟩ <;>
-                    try (simp at hlen) <;> try rfl
-                  simp only [List.drop_succ_cons, List.drop_zero, List.cons.injEq] at hdrop
-                  obtain ⟨rfl, _⟩ := hdrop
-                  rfl
-                · have hneBsr : (o.mn == .bsr) = false := beq_false_of_ne hbsr
-                  simp only [outSec, hsz, hneBsr, Bool.false_eq_true, ↓reduceIte] at hp
-                  obtain ⟨h1, h2⟩ := hinSplit hp
-                  rw [hinputs h1, flags_restrict_eq_of_pub heq.flagPub h2]
+              · simp only [outSec, hsz, Bool.false_eq_true, ↓reduceIte] at hp
+                obtain ⟨h1, h2⟩ := hinSplit hp
+                rw [hinputs h1, flags_restrict_eq_of_pub heq.flagPub h2]
             cases hs₁ : (desc o).sem ⟨vs₁, s₁.flags.restrict (desc o).flagsIn⟩ <;>
               cases hs₂ : (desc o).sem ⟨vs₂, s₂.flags.restrict (desc o).flagsIn⟩ <;>
               simp only [hs₁, hs₂, ExceptSemRel] at hsemRel ⊢
@@ -895,7 +929,49 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
                       .ok (writeImplicits w₂ (desc o).implicit out₂.implicit, out₂) := by
                     simp [Op.run, hvec, hi₂, hs₂, hst₂, hw₂, bind, Except.bind, pure, Except.pure,
                       Except.mapError]
-                  have hsp := applySpOffTracking_sound heq.core hwi hrun₁ hrun₂
+                  have hstageRes : (match (desc o).stack with
+                    | .push =>
+                        let afterWrite :=
+                          match abs.spOff.getGpr .rsp with
+                          | some curSp => abs.writeStackMem (curSp - 8) 8 outSec
+                          | none => abs.writeGeneralMem outSec
+                        { afterWrite with
+                          gpr := afterWrite.gpr.setGpr .rsp .pub
+                          spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+                          bufOff := afterWrite.bufOff.setGpr .rsp none }
+                    | .pop =>
+                        { abs with
+                          gpr := abs.gpr.setGpr .rsp .pub
+                          spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+                          bufOff := abs.bufOff.setGpr .rsp none }
+                    | .none => abs).stackReserve = abs.stackReserve := by
+                    cases (desc o).stack with
+                    | none | pop => rfl
+                    | push =>
+                        cases abs.spOff.getGpr .rsp with
+                        | some _ => rfl
+                        | none => cases outSec <;> rfl
+                  have hresEq : abs.stackReserve =
+                      (writeImplicitsAbs outSec (writeScalarSlotsAbs abs outSec
+                        (match (desc o).stack with
+                          | .push =>
+                              let afterWrite :=
+                                match abs.spOff.getGpr .rsp with
+                                | some curSp => abs.writeStackMem (curSp - 8) 8 outSec
+                                | none => abs.writeGeneralMem outSec
+                              { afterWrite with
+                                gpr := afterWrite.gpr.setGpr .rsp .pub
+                                spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+                                bufOff := afterWrite.bufOff.setGpr .rsp none }
+                          | .pop =>
+                              { abs with
+                                gpr := abs.gpr.setGpr .rsp .pub
+                                spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+                                bufOff := abs.bufOff.setGpr .rsp none }
+                          | .none => abs)
+                        (desc o).slots args) (desc o).implicit).stackReserve := by
+                    rw [writeImplicitsAbs_stackReserve, writeScalarSlotsAbs_stackReserve, hstageRes]
+                  have hsp := applySpOffTracking_sound heq.core hwi hresEq hrun₁ hrun₂
                   have hflDef' := flags_merge_sameDefined heq.flagDef hsemRel (desc o).flagsOut
                   have hstageFl : (match (desc o).stack with
                     | .push =>
@@ -905,11 +981,13 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
                           | none => abs.writeGeneralMem outSec
                         { afterWrite with
                           gpr := afterWrite.gpr.setGpr .rsp .pub
-                          spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8)) }
+                          spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+                          bufOff := afterWrite.bufOff.setGpr .rsp none }
                     | .pop =>
                         { abs with
                           gpr := abs.gpr.setGpr .rsp .pub
-                          spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8)) }
+                          spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+                          bufOff := abs.bufOff.setGpr .rsp none }
                     | .none => abs).flag = abs.flag := by
                     cases (desc o).stack with
                     | none | pop => rfl
@@ -926,26 +1004,27 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
                               | none => abs.writeGeneralMem outSec
                             { afterWrite with
                               gpr := afterWrite.gpr.setGpr .rsp .pub
-                              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8)) }
+                              spOff := afterWrite.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· - 8))
+                              bufOff := afterWrite.bufOff.setGpr .rsp none }
                         | .pop =>
                             { abs with
                               gpr := abs.gpr.setGpr .rsp .pub
-                              spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8)) }
+                              spOff := abs.spOff.setGpr .rsp ((abs.spOff.getGpr .rsp).map (· + 8))
+                              bufOff := abs.bufOff.setGpr .rsp none }
                         | .none => abs
                       let afterSlots := writeScalarSlotsAbs abs outSec staged (desc o).slots args
                       let afterImps := writeImplicitsAbs outSec afterSlots (desc o).implicit
                       let afterSp := applySpOffTracking abs afterImps o args
-                      afterSp.updateFlags (desc o).flagsOut outSec := by
+                      afterSp.updateFlagsForOp o args (desc o).flagsOut outSec := by
                     rw [← hchk]
                     by_cases h1 : isScalarSelfZero o args = true
                     · simp only [outSec, h1, ↓reduceIte]; rfl
-                    · by_cases h2 : (o.mn == .bsr) = true <;>
-                        (simp only [outSec, h1, h2, Bool.false_eq_true, ↓reduceIte]; rfl)
+                    · simp only [outSec, h1, Bool.false_eq_true, ↓reduceIte]; rfl
                   rw [hpostEq]
-                  refine ⟨coreLowEquiv_updateFlags hsp, hflDef', fun fl hfl => ?_⟩
-                  apply flags_merge_pub (abs := abs) heq.flagPub
+                  refine ⟨coreLowEquiv_updateFlagsForOp hsp, hflDef', fun fl hfl => ?_⟩
+                  apply flags_merge_pub_forOp (abs := abs) heq.flagPub
                     (fun hp => by rw [houtEq hp]) (desc o).flagsOut fl
-                  simpa only [AbsState.updateFlags, FlagMap.get_ofFlag, applySpOffTracking_flag,
+                  simpa only [AbsState.updateFlagsForOp, FlagMap.get_ofFlag, applySpOffTracking_flag,
                     writeImplicitsAbs_flag, writeScalarSlotsAbs_flag, hstageFl] using hfl
 
 end IxCC.X86.Ct

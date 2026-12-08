@@ -105,14 +105,48 @@ theorem flags_merge_pub {abs : AbsState} {f₁ f₂ c₁ c₂ : ByteEval.Flags}
   cases heff : eff fl with
   | set => rw [heff] at hfl; simp only [FlagEffect.pick, hc hfl]
   | unchanged => rw [heff] at hfl; simp only [FlagEffect.pick]; exact hf fl hfl
-  | undefined => rfl
+  | undefined => rw [heff] at hfl; cases hfl
+
+theorem flags_merge_pub_forOp {abs : AbsState} {o : Op} {args : List Arg}
+    {f₁ f₂ c₁ c₂ : ByteEval.Flags}
+    (hf : ∀ fl, abs.flag.get fl = .pub → f₁.get fl = f₂.get fl)
+    {flagSec : Sec} (hc : flagSec = .pub → c₁ = c₂)
+    (eff : Flag → FlagEffect) :
+    ∀ fl, (abs.updateFlagsForOp o args eff flagSec).flag.get fl = .pub →
+      (f₁.merge eff c₁).get fl = (f₂.merge eff c₂).get fl := by
+  intro fl hfl
+  simp only [AbsState.updateFlagsForOp, FlagMap.get_ofFlag] at hfl
+  have hget : ∀ (b c : ByteEval.Flags), (b.merge eff c).get fl = (eff fl).pick (b.get fl) (c.get fl) := by
+    intro b c; cases fl <;> rfl
+  rw [hget, hget]
+  cases heff : eff fl with
+  | unchanged => rw [heff] at hfl; simp only [FlagEffect.pick]; exact hf fl hfl
+  | undefined => rw [heff] at hfl; cases hfl
+  | set =>
+      rw [heff] at hfl
+      dsimp only at hfl
+      have hsec : flagSec = .pub := by
+        split at hfl
+        · split at hfl
+          · split at hfl
+            · exact (Sec.join_eq_pub hfl).2
+            · split at hfl
+              · cases hfl
+              · split at hfl
+                · exact (Sec.join_eq_pub hfl).2
+                · exact hfl
+          · split at hfl
+            · cases hfl
+            · exact (Sec.join_eq_pub hfl).2
+        · exact hfl
+      simp only [FlagEffect.pick, hc hsec]
 
 /-! ## Exhaustive Constant-Time Semantic Lemma (`sem_ct_sound`) -/
 
 /-- Constant-time input agreement precondition for a scalar row's semantic function. -/
 def SemSafeInputs (o : Op) (inputs₁ inputs₂ : List Word) : Prop :=
   inputs₁.length = inputs₂.length ∧
-  (o.mn = .div → inputs₁ = inputs₂) ∧
+  ((o.mn = .div ∨ o.mn = .idiv) → inputs₁ = inputs₂) ∧
   (o.mn = .bsr → inputs₁.drop 1 = inputs₂.drop 1) ∧
   ((o.mn = .shl ∨ o.mn = .shr ∨ o.mn = .sar ∨ o.mn = .rol ∨ o.mn = .ror) →
     inputs₁[1]? = inputs₂[1]?) ∧
@@ -299,8 +333,23 @@ theorem sem_ct_sound (o : Op) {inputs₁ inputs₂ : List Word} {obs₁ obs₂ :
         try (simp at hlen) <;> try exact flagsSameDefined_refl _
       dsimp only [ExceptSemRel]
       apply aluFlags_sameDefined
+  | dec =>
+      simp only [desc, hmn, Table.decDesc, Table.decSem]
+      rcases inputs₁ with _ | ⟨_, _ | _⟩ <;> rcases inputs₂ with _ | ⟨_, _ | _⟩ <;>
+        try (simp at hlen) <;> try exact flagsSameDefined_refl _
+      intro fl; cases fl <;> simp [ByteEval.Flags.get, ByteEval.aluFlags, ByteEval.subFlags, ByteEval.resultFlags]
   | popcnt =>
       simp only [desc, hmn, Table.popcntDesc, Table.popcntSem]
+      rcases inputs₁ with _ | ⟨_, _ | _⟩ <;> rcases inputs₂ with _ | ⟨_, _ | _⟩ <;>
+        try (simp at hlen) <;> try exact flagsSameDefined_refl _
+      intro fl; cases fl <;> rfl
+  | lzcnt =>
+      simp only [desc, hmn, Table.lzcntDesc, Table.lzcntSem]
+      rcases inputs₁ with _ | ⟨_, _ | _⟩ <;> rcases inputs₂ with _ | ⟨_, _ | _⟩ <;>
+        try (simp at hlen) <;> try exact flagsSameDefined_refl _
+      intro fl; cases fl <;> rfl
+  | tzcnt =>
+      simp only [desc, hmn, Table.tzcntDesc, Table.tzcntSem]
       rcases inputs₁ with _ | ⟨_, _ | _⟩ <;> rcases inputs₂ with _ | ⟨_, _ | _⟩ <;>
         try (simp at hlen) <;> try exact flagsSameDefined_refl _
       intro fl; cases fl <;> rfl
@@ -308,7 +357,7 @@ theorem sem_ct_sound (o : Op) {inputs₁ inputs₂ : List Word} {obs₁ obs₂ :
       rw [desc, hmn, movDesc_sem]
       exact flagless_sem_ct (fun x => by
         rcases x with ⟨_ | ⟨v, _ | _⟩, fl⟩ <;> exact ⟨_, _, _, rfl⟩) ..
-  | movzx | movsx | movsxd | lea | bswap | push | pop =>
+  | movzx | movsx | movsxd | lea | bswap | cdq | cqo | push | pop =>
       simp only [desc, hmn]
       exact flagless_sem_ct (fun x => by
         rcases x with ⟨_ | ⟨v, _ | _⟩, fl⟩ <;> exact ⟨_, _, _, rfl⟩) ..
@@ -334,8 +383,14 @@ theorem sem_ct_sound (o : Op) {inputs₁ inputs₂ : List Word} {obs₁ obs₂ :
   | rol => rw [desc, hmn, rotateDesc_sem]; exact rotateSem_ct .rol o.w hlen (hsh (by simp [hmn]))
   | ror => rw [desc, hmn, rotateDesc_sem]; exact rotateSem_ct .ror o.w hlen (hsh (by simp [hmn]))
   | div =>
-      have heq := hdiv hmn; subst heq
+      have heq := hdiv (Or.inl hmn); subst heq
       simp only [desc, hmn, Table.divDesc, Table.divSem]
+      rcases inputs₁ with _ | ⟨d, _ | ⟨lo, _ | ⟨hi, _ | _⟩⟩⟩ <;> try exact flagsSameDefined_refl _
+      dsimp only
+      split <;> first | exact rfl | exact flagsSameDefined_refl _
+  | idiv =>
+      have heq := hdiv (Or.inr hmn); subst heq
+      simp only [desc, hmn, Table.idivDesc, Table.idivSem]
       rcases inputs₁ with _ | ⟨d, _ | ⟨lo, _ | ⟨hi, _ | _⟩⟩⟩ <;> try exact flagsSameDefined_refl _
       dsimp only
       split <;> first | exact rfl | exact flagsSameDefined_refl _
@@ -370,7 +425,7 @@ theorem sem_ct_sound (o : Op) {inputs₁ inputs₂ : List Word} {obs₁ obs₂ :
   | movq => rw [desc, hmn, movqDesc_sem]; exact flagsSameDefined_refl _
   | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
   | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
-  | pshufb | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist =>
+  | pshufb | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq =>
       simp only [desc, hmn]
       exact flagsSameDefined_refl _
 
@@ -509,6 +564,7 @@ theorem applySpOffTracking_sound {abs after : AbsState} {textBase returnRip rsp�
     {out₁ out₂ : SemOut}
     (hc : CoreLowEquiv abs textBase returnRip rsp₀ c₁ c₂)
     (hafter : CoreLowEquiv after textBase returnRip rsp₀ final₁ final₂)
+    (hres : abs.stackReserve = after.stackReserve)
     (hrun₁ : o.run args c₁ obs₁ = .ok (final₁, out₁))
     (hrun₂ : o.run args c₂ obs₂ = .ok (final₂, out₂)) :
     CoreLowEquiv (applySpOffTracking abs after o args) textBase returnRip rsp₀ final₁ final₂ := by
@@ -521,16 +577,26 @@ theorem applySpOffTracking_sound {abs after : AbsState} {textBase returnRip rsp�
       split
       · rename_i hcond
         simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond
-        refine { hafter with spOff := fun r off hoff => ?_ }
-        by_cases hdr : r = dst
-        · subst hdr
-          rw [RegMap.getGpr_setGpr_same] at hoff
-          obtain ⟨hs₁, hs₂⟩ := hc.spOff src off hoff
-          rw [op_run_mov64_rr hcond.1 hw hcond.2 hrun₁,
-              op_run_mov64_rr hcond.1 hw hcond.2 hrun₂]
-          exact ⟨hs₁, hs₂⟩
-        · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
-          exact hafter.spOff r off hoff
+        refine { hafter with spOff := fun r off hoff => ?_, bufOff := fun r off sz hbo => ?_ }
+        · by_cases hdr : r = dst
+          · subst hdr
+            rw [RegMap.getGpr_setGpr_same] at hoff
+            obtain ⟨hs₁, hs₂⟩ := hc.spOff src off hoff
+            rw [op_run_mov64_rr hcond.1 hw hcond.2 hrun₁,
+                op_run_mov64_rr hcond.1 hw hcond.2 hrun₂]
+            exact ⟨hs₁, hs₂⟩
+          · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
+            exact hafter.spOff r off hoff
+        · by_cases hdr : r = dst
+          · subst hdr
+            rw [RegMap.getGpr_setGpr_same] at hbo
+            obtain ⟨b, hb₁, hb₂, hsz, hdisj⟩ := hc.bufOff src off sz hbo
+            rw [op_run_mov64_rr hcond.1 hw hcond.2 hrun₁,
+                op_run_mov64_rr hcond.1 hw hcond.2 hrun₂]
+            rw [← hres]
+            exact ⟨b, hb₁, hb₂, hsz, hdisj⟩
+          · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hbo
+            exact hafter.bufOff r off sz hbo
       · exact hafter
     · rename_i dst imm
       split
@@ -539,26 +605,8 @@ theorem applySpOffTracking_sound {abs after : AbsState} {textBase returnRip rsp�
         split
         · rename_i hadd
           have hmn : o.mn = .add := beq_iff_eq.mp hadd
-          refine { hafter with spOff := fun r off hoff => ?_ }
-          by_cases hdr : r = dst
-          · subst hdr
-            rw [RegMap.getGpr_setGpr_same] at hoff
-            cases hsp : abs.spOff.getGpr r with
-            | none => simp [hsp] at hoff
-            | some baseOff =>
-                rw [hsp] at hoff; simp only [Option.map_some, Option.some.injEq] at hoff
-                subst hoff
-                obtain ⟨hs₁, hs₂⟩ := hc.spOff r baseOff hsp
-                rw [op_run_add64_imm hmn hw hfm hrun₁, op_run_add64_imm hmn hw hfm hrun₂,
-                    hs₁, hs₂, word_add_assoc]
-                exact ⟨rfl, rfl⟩
-          · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
-            exact hafter.spOff r off hoff
-        · split
-          · rename_i hsub
-            have hmn : o.mn = .sub := beq_iff_eq.mp hsub
-            refine { hafter with spOff := fun r off hoff => ?_ }
-            by_cases hdr : r = dst
+          refine { hafter with spOff := fun r off hoff => ?_, bufOff := fun r off sz hbo => ?_ }
+          · by_cases hdr : r = dst
             · subst hdr
               rw [RegMap.getGpr_setGpr_same] at hoff
               cases hsp : abs.spOff.getGpr r with
@@ -567,11 +615,59 @@ theorem applySpOffTracking_sound {abs after : AbsState} {textBase returnRip rsp�
                   rw [hsp] at hoff; simp only [Option.map_some, Option.some.injEq] at hoff
                   subst hoff
                   obtain ⟨hs₁, hs₂⟩ := hc.spOff r baseOff hsp
-                  rw [op_run_sub64_imm hmn hw hfm hrun₁, op_run_sub64_imm hmn hw hfm hrun₂,
-                      hs₁, hs₂, word_add_sub_assoc]
+                  rw [op_run_add64_imm hmn hw hfm hrun₁, op_run_add64_imm hmn hw hfm hrun₂,
+                      hs₁, hs₂, word_add_assoc]
                   exact ⟨rfl, rfl⟩
             · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
               exact hafter.spOff r off hoff
+          · by_cases hdr : r = dst
+            · subst hdr
+              rw [RegMap.getGpr_setGpr_same] at hbo
+              cases hbp : abs.bufOff.getGpr r with
+              | none => simp [hbp] at hbo
+              | some p =>
+                  rcases p with ⟨baseOff, baseSz⟩
+                  rw [hbp] at hbo; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hbo
+                  obtain ⟨rfl, rfl⟩ := hbo
+                  obtain ⟨b, hb₁, hb₂, hsz, hdisj⟩ := hc.bufOff r baseOff baseSz hbp
+                  rw [op_run_add64_imm hmn hw hfm hrun₁, op_run_add64_imm hmn hw hfm hrun₂,
+                      hb₁, hb₂, word_add_assoc, ← hres]
+                  exact ⟨b, rfl, rfl, hsz, hdisj⟩
+            · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hbo
+              exact hafter.bufOff r off sz hbo
+        · split
+          · rename_i hsub
+            have hmn : o.mn = .sub := beq_iff_eq.mp hsub
+            refine { hafter with spOff := fun r off hoff => ?_, bufOff := fun r off sz hbo => ?_ }
+            · by_cases hdr : r = dst
+              · subst hdr
+                rw [RegMap.getGpr_setGpr_same] at hoff
+                cases hsp : abs.spOff.getGpr r with
+                | none => simp [hsp] at hoff
+                | some baseOff =>
+                    rw [hsp] at hoff; simp only [Option.map_some, Option.some.injEq] at hoff
+                    subst hoff
+                    obtain ⟨hs₁, hs₂⟩ := hc.spOff r baseOff hsp
+                    rw [op_run_sub64_imm hmn hw hfm hrun₁, op_run_sub64_imm hmn hw hfm hrun₂,
+                        hs₁, hs₂, word_add_sub_assoc]
+                    exact ⟨rfl, rfl⟩
+              · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
+                exact hafter.spOff r off hoff
+            · by_cases hdr : r = dst
+              · subst hdr
+                rw [RegMap.getGpr_setGpr_same] at hbo
+                cases hbp : abs.bufOff.getGpr r with
+                | none => simp [hbp] at hbo
+                | some p =>
+                    rcases p with ⟨baseOff, baseSz⟩
+                    rw [hbp] at hbo; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hbo
+                    obtain ⟨rfl, rfl⟩ := hbo
+                    obtain ⟨b, hb₁, hb₂, hsz, hdisj⟩ := hc.bufOff r baseOff baseSz hbp
+                    rw [op_run_sub64_imm hmn hw hfm hrun₁, op_run_sub64_imm hmn hw hfm hrun₂,
+                        hb₁, hb₂, word_add_sub_assoc, ← hres]
+                    exact ⟨b, rfl, rfl, hsz, hdisj⟩
+              · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hbo
+                exact hafter.bufOff r off sz hbo
           · exact hafter
       · exact hafter
     · rename_i dst addr
@@ -584,22 +680,38 @@ theorem applySpOffTracking_sound {abs after : AbsState} {textBase returnRip rsp�
             cases hi : addr.index with
             | some _ => exact hafter
             | none =>
-                refine { hafter with spOff := fun r off hoff => ?_ }
-                by_cases hdr : r = dst
-                · subst hdr
-                  rw [RegMap.getGpr_setGpr_same] at hoff
-                  cases hsp : abs.spOff.getGpr b with
-                  | none => simp [hsp] at hoff
-                  | some baseOff =>
-                      rw [hsp] at hoff; simp only [Option.map_some, Option.some.injEq] at hoff
-                      subst hoff
-                      obtain ⟨hs₁, hs₂⟩ := hc.spOff b baseOff hsp
-                      rw [op_run_lea64 hlea.1 hw hb hi hrun₁,
-                          op_run_lea64 hlea.1 hw hb hi hrun₂,
-                          hs₁, hs₂, word_add_assoc]
-                      exact ⟨rfl, rfl⟩
-                · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
-                  exact hafter.spOff r off hoff
+                refine { hafter with spOff := fun r off hoff => ?_, bufOff := fun r off sz hbo => ?_ }
+                · by_cases hdr : r = dst
+                  · subst hdr
+                    rw [RegMap.getGpr_setGpr_same] at hoff
+                    cases hsp : abs.spOff.getGpr b with
+                    | none => simp [hsp] at hoff
+                    | some baseOff =>
+                        rw [hsp] at hoff; simp only [Option.map_some, Option.some.injEq] at hoff
+                        subst hoff
+                        obtain ⟨hs₁, hs₂⟩ := hc.spOff b baseOff hsp
+                        rw [op_run_lea64 hlea.1 hw hb hi hrun₁,
+                            op_run_lea64 hlea.1 hw hb hi hrun₂,
+                            hs₁, hs₂, word_add_assoc]
+                        exact ⟨rfl, rfl⟩
+                  · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hoff
+                    exact hafter.spOff r off hoff
+                · by_cases hdr : r = dst
+                  · subst hdr
+                    rw [RegMap.getGpr_setGpr_same] at hbo
+                    cases hbp : abs.bufOff.getGpr b with
+                    | none => simp [hbp] at hbo
+                    | some p =>
+                        rcases p with ⟨baseOff, baseSz⟩
+                        rw [hbp] at hbo; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hbo
+                        obtain ⟨rfl, rfl⟩ := hbo
+                        obtain ⟨baseW, hb₁, hb₂, hsz, hdisj⟩ := hc.bufOff b baseOff baseSz hbp
+                        rw [op_run_lea64 hlea.1 hw hb hi hrun₁,
+                            op_run_lea64 hlea.1 hw hb hi hrun₂,
+                            hb₁, hb₂, word_add_assoc, ← hres]
+                        exact ⟨baseW, rfl, rfl, hsz, hdisj⟩
+                  · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hbo
+                    exact hafter.bufOff r off sz hbo
       · exact hafter
     · exact hafter
   · have hnw : (o.w != .w64) = true := by simp [hw]

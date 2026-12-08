@@ -281,7 +281,40 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectRefused a "embedded .ix.cert with mismatched external --closure" fibBytes (some (envBytes.push 0)) none
   out := out.push "detached .ix.cert mode + external mismatch refusal passed"
 
-  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (`--no-opt` unoptimized baseline)
+  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (default `--opt` + `--rc on` + `--no-opt`)
+  let eqJson ← IO.ofExcept (Lean.Json.parse (String.fromUTF8! eqBytes))
+  let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
+  -- 6a. Default `--opt` executable (`fibBytes`, `"ixcc/opt-cert/1"`)
+  let optCertText := String.fromUTF8! payload.certBytes
+  expect a (Recheck.OptReplay.isOptCertText optCertText)
+    "default --opt fib executable carries ixcc/opt-cert/1 certificate"
+  let cfgOpt : Recheck.Config := ({ names := vFib.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim optCertText)
+    "CompileClaim.verifyBytes accepts default --opt fib claim with KF-4 + SP-0 + N5"
+  let hkOpt := CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim optCertText
+  expect a hkOpt.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on default --opt fib"
+  let bogusOptCert := optCertText ++ " bogus"
+  expect a (!CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim bogusOptCert)
+    "FE-4: tampered --opt certText refused by verifyBytes"
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim bogusOptCert).isOk)
+    "FE-4: tampered --opt certText yields no KernelAccepted witness"
+  -- 6b. Default `--opt` + `--rc on` executable (`fibRcBytes`, `"ixcc/rc-opt-cert/1"`)
+  let (_, rcOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibRcBytes).mapError (·.render))
+  let rcOptPayload ← IO.ofExcept ((Payload.decode rcOptPayloadBytes).mapError (·.render))
+  let rcOptCertText := String.fromUTF8! rcOptPayload.certBytes
+  expect a (Recheck.OptReplay.isRcOptCertText rcOptCertText)
+    "default --opt --rc on fib executable carries ixcc/rc-opt-cert/1 certificate"
+  let cfgRcOpt : Recheck.Config := ({ names := vFibRc.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptCertText)
+    "CompileClaim.verifyBytes accepts default --opt --rc on fib claim with KF-4 + SP-0 + N5"
+  let hkRcOpt := CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptCertText
+  expect a hkRcOpt.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on --opt --rc on fib"
+  let bogusRcOptCert := rcOptCertText ++ " bogus"
+  expect a (!CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim bogusRcOptCert)
+    "FE-4: tampered --rc on --opt certText refused by verifyBytes"
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim bogusRcOptCert).isOk)
+    "FE-4: tampered --rc on --opt certText yields no KernelAccepted witness"
+  -- 6c. Unoptimized `--no-opt` executable (`fibNoOptBytes`, `"ixcc/cert/1"`)
   let fibNoOptExe := work / "fib_noopt_cert"
   let cNoOpt ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--no-opt", "--exe", fibNoOptExe.toString, "--embed-cert"]
@@ -292,20 +325,20 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | .error e => throw (IO.userError s!"verifyExeBytes (fib --no-opt): {e.render}")
   let (_, noOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibNoOptBytes).mapError (·.render))
   let noOptPayload ← IO.ofExcept ((Payload.decode noOptPayloadBytes).mapError (·.render))
-  let eqJson ← IO.ofExcept (Lean.Json.parse (String.fromUTF8! eqBytes))
   let certText := String.fromUTF8! noOptPayload.certBytes
-  let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
+  expect a (!Recheck.OptReplay.isOptCertText certText)
+    "--no-opt fib executable carries standard ixcc/cert/1 certificate"
   let cfg : Recheck.Config := ({ names := vFibNoOpt.rootNames } : Recheck.Config).forInput inp
   expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim certText)
-    "CompileClaim.verifyBytes accepts honest fib claim with KF-4 + SP-0 + N5"
+    "CompileClaim.verifyBytes accepts --no-opt fib claim with KF-4 + SP-0 + N5"
   let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim certText
-  expect a hk.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on honest fib"
+  expect a hk.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on --no-opt fib"
   -- FE-4 negative control: tampered certText with bogus theorem / corrupted proof cannot pass verifyBytes!
   let bogusCert := certText ++ " bogus"
   expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert)
-    "FE-4: tampered certText refused by verifyBytes"
+    "FE-4: tampered --no-opt certText refused by verifyBytes"
   expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert).isOk)
-    "FE-4: tampered certText yields no KernelAccepted witness"
+    "FE-4: tampered --no-opt certText yields no KernelAccepted witness"
   -- KF-4 negative control: tampered role table binding a role to a non-default address is refused!
   let defBinding ← IO.ofExcept (Ix.Kernel.Admission.defaultBinding.mapError fun _ => "defaultBinding")
   let defTable ← IO.ofExcept ((Ix.Kernel.Admission.admitBinding Src.KernelFront.hash defBinding).mapError fun _ => "admit")
@@ -317,7 +350,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       bound := inp.kernel.acc.table.bound.push (Ix.Kernel.Role.nat, bogusAddr) }
   expect a (!CompileClaim.tableRestrictsDefault tamperedTable defTable)
     "KF-4: tampered roleTable binding Role.nat to non-default address is REFUSED"
-  out := out.push "KF-4 / SP-0 / FE-4 positive & negative controls passed"
+  out := out.push "KF-4 / SP-0 / FE-4 positive & negative controls passed (--opt, --opt --rc on, --no-opt)"
 
   -- 7. Hardened `.ix.cert` Mode `0x02` (`--embed-cert --cert-mode 02`, with & without `--opt`)
   let fibM2Exe := work / "fib_opt_m02_cert"

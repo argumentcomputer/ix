@@ -435,6 +435,102 @@ private theorem decode_encode_vpbroadcastdMem (dst : Ymm) (addr : MemAddr) (hcan
     Bool.not_true, hne3, bne_self_eq_false, hmem, hreg, Decode.lift, Ymm.ofBits_hi_lo]
   rfl
 
+private theorem decode_encode_vpaddb (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpaddb dst src1 src2) ++ rest) = some (.vpaddb dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpaddb dst src1 src2) ++ rest = encodeVex v ++ (0xFC :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
+private theorem decode_encode_vpsubb (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpsubb dst src1 src2) ++ rest) = some (.vpsubb dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpsubb dst src1 src2) ++ rest = encodeVex v ++ (0xF8 :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
+private theorem decode_encode_vpcmpeqb (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpcmpeqb dst src1 src2) ++ rest) = some (.vpcmpeqb dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpcmpeqb dst src1 src2) ++ rest = encodeVex v ++ (0x74 :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
+private theorem decode_encode_vpcmpgtb (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpcmpgtb dst src1 src2) ++ rest) = some (.vpcmpgtb dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpcmpgtb dst src1 src2) ++ rest = encodeVex v ++ (0x64 :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
+private theorem decode_encode_vpbroadcastbRR (dst src : Ymm) (rest : List UInt8) :
+    decode (encode (.vpbroadcastbRR dst src) ++ rest) = some (.vpbroadcastbRR dst src, rest) := by
+  let v : VexSpec := { map := .m0F38, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src.hiBit, vvvv := 0 }
+  have heq : encode (.vpbroadcastbRR dst src) ++ rest = encodeVex v ++ (0x78 :: modRM 3 dst.loBit src.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v zero_lt_16, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, beq_self_eq_true]
+  rfl
+
+private theorem decode_encode_vpbroadcastbMem (dst : Ymm) (addr : MemAddr) (hcan : addr.canonical = true)
+    (rest : List UInt8) :
+    decode (encode (.vpbroadcastbMem dst addr) ++ rest) = some (.vpbroadcastbMem dst addr, rest) := by
+  obtain ⟨modrm, more, heq, hmode, hreg, hmem⟩ := decode_mem_helper .m0F38 .p66 0x78 dst addr hcan rest
+  let v : VexSpec := { map := .m0F38, pp := .p66, l := true, w := false, r := dst.hiBit, x := (memoryTail dst.loBit addr).rexX, b := (memoryTail dst.loBit addr).rexB, vvvv := 0 }
+  unfold encode decode; rw [heq]
+  have hne3 : (Decode.modMode modrm == 3) = false := beq_false_of_ne hmode
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v zero_lt_16, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, hne3, bne_self_eq_false, hmem, hreg, Decode.lift, Ymm.ofBits_hi_lo]
+  rfl
+
+private theorem decode_encode_vpaddw (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpaddw dst src1 src2) ++ rest) = some (.vpaddw dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpaddw dst src1 src2) ++ rest = encodeVex v ++ (0xFD :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
+private theorem decode_encode_vpmullw (dst src1 src2 : Ymm) (rest : List UInt8) :
+    decode (encode (.vpmullw dst src1 src2) ++ rest) = some (.vpmullw dst src1 src2, rest) := by
+  let v : VexSpec := { map := .m0F, pp := .p66, l := true, w := false, r := dst.hiBit, x := false, b := src2.hiBit, vvvv := src1.code }
+  have heq : encode (.vpmullw dst src1 src2) ++ rest = encodeVex v ++ (0xD5 :: modRM 3 dst.loBit src2.loBit :: rest) := by
+    simp [encode, encodeRegReg, v, List.append_assoc]
+  unfold decode; rw [heq]
+  simp only [bind, StateT.bind, pure, parseVex_encodeVex v src1.code_lt, v,
+    Option.bind_some, Decode.byte, VexMap.code, VexPP.code, Bool.false_eq_true, ↓reduceIte,
+    Bool.not_true, modRM_mode_3, modRM_reg_eq, modRM_rm_eq, ymm_loBit_mod, Decode.lift,
+    Ymm.ofBits_hi_lo, Ymm.ofCode_code]
+  rfl
+
 /-- **Master VEX Encode/Decode Round-Trip Theorem (`decode_encode`)**:
 for EVERY canonical 256-bit `Avx2Instr` (all 22 instruction forms across all 16 `ymm0..ymm15`
 registers and arbitrary canonical ModRM/SIB/disp memory operands) and ANY trailing byte list
@@ -464,6 +560,14 @@ theorem decode_encode (i : Avx2Instr) (hcan : i.canonical = true) (rest : List U
   | vzeroupper => exact decode_encode_vzeroupper rest
   | vpbroadcastdRR dst src => exact decode_encode_vpbroadcastdRR dst src rest
   | vpbroadcastdMem dst addr => exact decode_encode_vpbroadcastdMem dst addr hcan rest
+  | vpaddb dst src1 src2 => exact decode_encode_vpaddb dst src1 src2 rest
+  | vpsubb dst src1 src2 => exact decode_encode_vpsubb dst src1 src2 rest
+  | vpcmpeqb dst src1 src2 => exact decode_encode_vpcmpeqb dst src1 src2 rest
+  | vpcmpgtb dst src1 src2 => exact decode_encode_vpcmpgtb dst src1 src2 rest
+  | vpbroadcastbRR dst src => exact decode_encode_vpbroadcastbRR dst src rest
+  | vpbroadcastbMem dst addr => exact decode_encode_vpbroadcastbMem dst addr hcan rest
+  | vpaddw dst src1 src2 => exact decode_encode_vpaddw dst src1 src2 rest
+  | vpmullw dst src1 src2 => exact decode_encode_vpmullw dst src1 src2 rest
 
 private theorem byteArray_toList_loop (bs : ByteArray) :
     ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
@@ -648,6 +752,52 @@ theorem vperm2i128_hi (a b : Vec256) (imm : UInt8) :
     hi128 (vec256Perm2i128 a b imm) = perm2i128Select a b (imm.toNat / 16) :=
   hi128_ofHalves128 _ _
 
+/-- 32-lane 8-bit packed addition (`vpaddb`). -/
+theorem lane8_vpaddb (a b : Vec256) (k : Fin 32) :
+    lane8 (vec256Add8 a b) k = lane8 a k + lane8 b k :=
+  lane8_ofLanes8 (fun i => lane8 a i + lane8 b i) k
+
+/-- 32-lane 8-bit packed subtraction (`vpsubb`). -/
+theorem lane8_vpsubb (a b : Vec256) (k : Fin 32) :
+    lane8 (vec256Sub8 a b) k = lane8 a k - lane8 b k :=
+  lane8_ofLanes8 (fun i => lane8 a i - lane8 b i) k
+
+/-- 32-lane 8-bit equality comparison (`vpcmpeqb`). -/
+theorem lane8_vpcmpeqb (a b : Vec256) (k : Fin 32) :
+    lane8 (vec256CmpEq8 a b) k = if lane8 a k == lane8 b k then 0xFF else 0x00 :=
+  lane8_ofLanes8 (fun i => if lane8 a i == lane8 b i then 0xFF else 0x00) k
+
+/-- Self-equality produces `0xFF` in every byte lane (`vpcmpeqb dst, r, r`). -/
+theorem lane8_vpcmpeqb_self (a : Vec256) (k : Fin 32) :
+    lane8 (vec256CmpEq8 a a) k = 0xFF := by
+  rw [lane8_vpcmpeqb]; simp
+
+/-- 32-lane 8-bit signed greater-than comparison (`vpcmpgtb`). -/
+theorem lane8_vpcmpgtb (a b : Vec256) (k : Fin 32) :
+    lane8 (vec256CmpGtS8 a b) k = if (lane8 b k).toBitVec.slt (lane8 a k).toBitVec then 0xFF else 0x00 :=
+  lane8_ofLanes8 (fun i => if (lane8 b i).toBitVec.slt (lane8 a i).toBitVec then 0xFF else 0x00) k
+
+/-- Signed greater-than is irreflexive: `vpcmpgtb dst, r, r` zeroes every byte lane. -/
+theorem lane8_vpcmpgtb_irrefl (a : Vec256) (k : Fin 32) :
+    lane8 (vec256CmpGtS8 a a) k = 0x00 := by
+  rw [lane8_vpcmpgtb]; simp [BitVec.slt]
+
+/-- Byte broadcast soundness (`vpbroadcastb ymm, xmm`): every byte lane `k : Fin 32` equals
+lane `0` of the source operand. -/
+theorem lane8_vpbroadcastb (a : Vec256) (k : Fin 32) :
+    lane8 (vec256Broadcast8 a) k = lane8 a 0 :=
+  lane8_ofLanes8 (fun _ => lane8 a 0) k
+
+/-- 16-lane 16-bit packed addition (`vpaddw`). -/
+theorem lane16_vpaddw (a b : Vec256) (k : Fin 16) :
+    lane16 (vec256Add16 a b) k = lane16 a k + lane16 b k :=
+  lane16_ofLanes16 (fun i => lane16 a i + lane16 b i) k
+
+/-- 16-lane 16-bit packed low multiplication (`vpmullw`). -/
+theorem lane16_vpmullw (a b : Vec256) (k : Fin 16) :
+    lane16 (vec256MulLo16 a b) k = lane16 a k * lane16 b k :=
+  lane16_ofLanes16 (fun i => lane16 a i * lane16 b i) k
+
 /-- **Broadcast soundness (`lane32_vpbroadcastd`)**: every 32-bit lane `k : Fin 8` equals
 lane `0` of the source operand. -/
 theorem lane32_vpbroadcastd (a : Vec256) (k : Fin 8) :
@@ -724,6 +874,13 @@ theorem execInstr_preserves_gprs_flags {i : Avx2Instr} {st st' : Avx2State}
   | vpbroadcastdMem dst addr =>
       simp only [Avx2State.execInstr, Avx2State.setYmm, Core.setXmm] at h
       cases hr : read32U? st.core.memory (addr.eval st.core) with
+      | error _ => simp [hr, Except.mapError, bind, Except.bind] at h
+      | ok _ =>
+          simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure] at h
+          cases h; exact ⟨fun _ => rfl, rfl⟩
+  | vpbroadcastbMem dst addr =>
+      simp only [Avx2State.execInstr, Avx2State.setYmm, Core.setXmm] at h
+      cases hr : read8U? st.core.memory (addr.eval st.core) with
       | error _ => simp [hr, Except.mapError, bind, Except.bind] at h
       | ok _ =>
           simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure] at h

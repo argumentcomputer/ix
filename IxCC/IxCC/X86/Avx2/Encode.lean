@@ -158,6 +158,22 @@ def encode : Avx2Instr → List UInt8
       encodeRegReg .m0F38 .p66 0x58 dst.loBit dst.hiBit 0 src
   | .vpbroadcastdMem dst addr =>
       encodeMem .m0F38 .p66 0x58 dst addr
+  | .vpaddb dst src1 src2 =>
+      encodeRegReg .m0F .p66 0xFC dst.loBit dst.hiBit src1.code src2
+  | .vpsubb dst src1 src2 =>
+      encodeRegReg .m0F .p66 0xF8 dst.loBit dst.hiBit src1.code src2
+  | .vpcmpeqb dst src1 src2 =>
+      encodeRegReg .m0F .p66 0x74 dst.loBit dst.hiBit src1.code src2
+  | .vpcmpgtb dst src1 src2 =>
+      encodeRegReg .m0F .p66 0x64 dst.loBit dst.hiBit src1.code src2
+  | .vpbroadcastbRR dst src =>
+      encodeRegReg .m0F38 .p66 0x78 dst.loBit dst.hiBit 0 src
+  | .vpbroadcastbMem dst addr =>
+      encodeMem .m0F38 .p66 0x78 dst addr
+  | .vpaddw dst src1 src2 =>
+      encodeRegReg .m0F .p66 0xFD dst.loBit dst.hiBit src1.code src2
+  | .vpmullw dst src1 src2 =>
+      encodeRegReg .m0F .p66 0xD5 dst.loBit dst.hiBit src1.code src2
 
 /-- Encode a sequence of `Avx2Instr` into a contiguous `ByteArray`. -/
 def encodeSeq (ins : List Avx2Instr) : ByteArray :=

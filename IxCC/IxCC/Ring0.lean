@@ -104,12 +104,12 @@ namespace Mnemonic
 /-- Classify each `X86.Mnemonic` into its unprivileged computation or control-flow family. -/
 def category : Mnemonic → MnemonicCategory
   | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test
-  | .not | .neg | .imul | .mul | .mulx | .div
+  | .not | .neg | .dec | .imul | .mul | .mulx | .div | .idiv
   | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd | .pcmpeqb | .pcmpeqd
-  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .alu
-  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .popcnt | .rorx | .shlx | .shrx | .sarx
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq => .alu
+  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .lzcnt | .tzcnt | .popcnt | .rorx | .shlx | .shrx | .sarx
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pmovmskb | .pshufb => .bitShiftRotate
-  | .mov | .movzx | .movsx | .movsxd | .lea
+  | .mov | .movzx | .movsx | .movsxd | .cdq | .cqo | .lea
   | .movdqu | .movdqa | .movd | .movq => .dataMoveAddress
   | .setcc _ | .cmovcc _ => .conditionalData
   | .push | .pop => .stackTransfer
@@ -122,17 +122,17 @@ exclusion check is `EncDesc.isPrivilegedOrSystemOpcode` over `(X86.desc o).enc`.
 def isUnprivileged (m : Mnemonic) : Bool :=
   match m with
   | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test
-  | .not | .neg
+  | .not | .neg | .dec
   | .shl | .shr | .sar | .rol | .ror
-  | .bswap | .bsr
-  | .mov | .movzx | .movsx | .movsxd | .lea | .imul | .mul | .div
+  | .bswap | .bsr | .lzcnt | .tzcnt
+  | .mov | .movzx | .movsx | .movsxd | .lea | .imul | .mul | .div | .idiv | .cdq | .cqo
   | .setcc _ | .cmovcc _
   | .push | .pop
   | .call | .jmp | .jcc _ | .ret
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
   | .movd | .movq | .pshufb | .popcnt
-  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq
   | .rorx | .shlx | .shrx | .sarx | .mulx | .adcx | .adox => true
 
 /-- Every constructor in `X86.Mnemonic` satisfies `isUnprivileged`. -/

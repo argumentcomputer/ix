@@ -125,6 +125,22 @@ theorem word_add_zero (a : Word) : a + 0 = a := by
 theorem word_sub_zero (a : Word) : a - 0 = a := by
   apply UInt64.toNat_inj.mp; simp
 
+theorem word_add_zero_sub (a b : Word) : a + (0 - b) = a - b := by
+  apply UInt64.toBitVec_inj.mp
+  apply BitVec.eq_of_toNat_eq
+  have ha := a.toBitVec.isLt
+  have hb := b.toBitVec.isLt
+  have h0 : (0 : Word).toBitVec.toNat = 0 := rfl
+  simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub, BitVec.toNat_add, BitVec.toNat_sub, h0]
+  omega
+
+theorem inStackReserve_eq {stackReserve : Nat} {rsp₀ off : Word}
+    (h : inStackReserve stackReserve off = true) :
+    ∃ j < stackReserve + 8, rsp₀ + off = (rsp₀ - UInt64.ofNat stackReserve) + UInt64.ofNat j := by
+  simp only [inStackReserve, inByteRange, decide_eq_true_eq] at h
+  refine ⟨(off - (0 - UInt64.ofNat stackReserve)).toNat, h, ?_⟩
+  rw [word_ofNat_toNat, ← word_add_zero_sub, word_add_assoc, word_add_sub_cancel_right]
+
 theorem word_add_8_ofNat (a : Word) (i : Nat) :
     (a + 8) + UInt64.ofNat i = a + UInt64.ofNat (8 + i) := by
   rw [word_add_assoc, word_ofNat_add]
@@ -177,6 +193,13 @@ structure CoreLowEquiv (abs : AbsState) (textBase returnRip rsp₀ : Word)
   gpr : ∀ r : GPR, abs.gpr.getGpr r = .pub → c₁.readReg r = c₂.readReg r
   spOff : ∀ (r : GPR) (off : Word), abs.spOff.getGpr r = some off →
     c₁.readReg r = rsp₀ + off ∧ c₂.readReg r = rsp₀ + off
+  bufOff : ∀ (r : GPR) (off : Word) (sz : Nat), abs.bufOff.getGpr r = some (off, sz) →
+    ∃ b : Word,
+      c₁.readReg r = b + off ∧
+      c₂.readReg r = b + off ∧
+      sz < UInt64.size ∧
+      ∀ i < sz, ∀ j < abs.stackReserve + 8,
+        b + UInt64.ofNat i ≠ (rsp₀ - UInt64.ofNat abs.stackReserve) + UInt64.ofNat j
   xmm : ∀ x : XMM, abs.xmm.getXmm x = .pub → c₁.readXmm x = c₂.readXmm x
   readable : c₁.memory.readable = c₂.memory.readable
   writable : c₁.memory.writable = c₂.memory.writable
@@ -188,8 +211,6 @@ structure CoreLowEquiv (abs : AbsState) (textBase returnRip rsp₀ : Word)
     c₁.memory.bytes (rsp₀ + off) = c₂.memory.bytes (rsp₀ + off)
   pubRegions : ∀ reg ∈ abs.pubRegions,
     ∀ a : Word, inByteRange reg.1 reg.2 a = true → c₁.memory.bytes a = c₂.memory.bytes a
-  roReturnSlot : abs.roReturnSlot = true →
-    ∀ i < 8, c₁.memory.writable (rsp₀ + UInt64.ofNat i) = false
   retSlots : ∀ entry ∈ abs.retSlots,
     c₁.memory.read64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2 ∧
     c₂.memory.read64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2
@@ -251,6 +272,54 @@ theorem lowEquiv_of_initial {policy : CtPolicy} {textBase : Word} {entryOff : Na
         simp [hinit.rsp₁, hinit.rsp₂]
       · rw [RegMap.getGpr_setGpr_ne _ _ hrsp, RegMap.getGpr_const] at hoff
         cases hoff
+    bufOff := by
+      simp only [AbsState.ofPolicy, initBufOff]
+      suffices hgen : ∀ (bufs : List DisjointBuffer) (acc : RegMap (Option (Word × Nat))),
+          (∀ (r : GPR) (off : Word) (sz : Nat), acc.getGpr r = some (off, sz) →
+            ∃ b : Word,
+              s₁.core.readReg r = b + off ∧ s₂.core.readReg r = b + off ∧
+              sz < UInt64.size ∧
+              ∀ i < sz, ∀ j < policy.stackReserve + 8,
+                b + UInt64.ofNat i ≠ (rsp₀ - UInt64.ofNat policy.stackReserve) + UInt64.ofNat j) →
+          (∀ buf ∈ bufs, ∀ i < buf.size, ∀ j < policy.stackReserve + 8,
+            s₁.core.readReg buf.reg + UInt64.ofNat i ≠
+              (rsp₀ - UInt64.ofNat policy.stackReserve) + UInt64.ofNat j) →
+          ∀ (r : GPR) (off : Word) (sz : Nat),
+            (bufs.foldl (init := acc) fun acc buf =>
+              if buf.reg != .rsp && policy.gpr buf.reg == .pub && decide (buf.size < UInt64.size) then
+                acc.setGpr buf.reg (some (0, buf.size))
+              else acc).getGpr r = some (off, sz) →
+            ∃ b : Word,
+              s₁.core.readReg r = b + off ∧ s₂.core.readReg r = b + off ∧
+              sz < UInt64.size ∧
+              ∀ i < sz, ∀ j < policy.stackReserve + 8,
+                b + UInt64.ofNat i ≠ (rsp₀ - UInt64.ofNat policy.stackReserve) + UInt64.ofNat j by
+        exact hgen policy.disjointBuffers (RegMap.const none)
+          (fun _ _ _ h => by simp at h) hinit.disjointBufs
+      intro bufs
+      induction bufs with
+      | nil => intro acc hacc _; exact hacc
+      | cons buf rest ih =>
+          intro acc hacc hbufs
+          dsimp only [List.foldl_cons]
+          apply ih
+          · split
+            · rename_i hcond
+              simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+              obtain ⟨⟨_, hpub⟩, hsz⟩ := hcond
+              intro r off sz hget
+              by_cases hr : r = buf.reg
+              · subst hr
+                rw [RegMap.getGpr_setGpr_same] at hget
+                cases hget
+                refine ⟨s₁.core.readReg buf.reg, (word_add_zero _).symm, ?_, hsz,
+                  hbufs buf (List.mem_cons_self ..)⟩
+                rw [word_add_zero]
+                exact (hinit.gpr buf.reg hpub).symm
+              · rw [RegMap.getGpr_setGpr_ne _ _ hr] at hget
+                exact hacc r off sz hget
+            · exact hacc
+          · intro b hb; exact hbufs b (List.mem_cons_of_mem _ hb)
     xmm := fun x hx => by
       simp only [AbsState.ofPolicy, RegMap.getXmm_ofXmm] at hx
       exact hinit.xmm x hx
@@ -302,7 +371,6 @@ theorem lowEquiv_of_initial {policy : CtPolicy} {textBase : Word} {entryOff : Na
         cases hsome
         exact hinit.regionPub r hr (beq_iff_eq.mp hsec) a ha
       · cases hsome
-    roReturnSlot := hinit.retSlotRO
     retSlots := by
       intro entry hentry
       simp only [AbsState.ofPolicy, List.mem_singleton] at hentry
@@ -320,8 +388,8 @@ theorem lowEquiv_mono {a b : AbsState} {textBase returnRip rsp₀ : Word}
     (heq : LowEquiv a textBase returnRip rsp₀ s₁ s₂) :
     LowEquiv b textBase returnRip rsp₀ s₁ s₂ := by
   simp only [AbsState.le, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem,
-    Bool.or_eq_true, Bool.not_eq_true'] at hle
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hgpr, hxmm⟩, hflag⟩, hsp⟩, hstack⟩, hreg⟩, hro⟩, hrw⟩, hret⟩, hroRet⟩ := hle
+    beq_iff_eq] at hle
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hgpr, hxmm⟩, hflag⟩, hsp⟩, hbuf⟩, hstack⟩, hreg⟩, hro⟩, hrw⟩, hret⟩, hres⟩ := hle
   refine ⟨heq.rip, ?_, heq.flagDef, ?_⟩
   · exact {
       gpr := fun r hr =>
@@ -336,6 +404,17 @@ theorem lowEquiv_mono {a b : AbsState} {textBase returnRip rsp₀ : Word}
             simp only [optWordLe, beq_iff_eq] at h
             subst h
             exact heq.core.spOff r offA ha
+      bufOff := fun r off sz hbo => by
+        have h := RegMap.all2_getGpr hbuf r
+        rw [hbo] at h
+        cases ha : a.bufOff.getGpr r with
+        | none => simp [ha, optBufLe] at h
+        | some pA =>
+            rw [ha] at h
+            simp only [optBufLe, beq_iff_eq] at h
+            subst h
+            rw [← hres]
+            exact heq.core.bufOff r off sz ha
       xmm := fun x hx =>
         heq.core.xmm x (Sec.eq_pub_of_le_pub (RegMap.all2_getXmm hxmm x) hx)
       readable := heq.core.readable
@@ -344,10 +423,6 @@ theorem lowEquiv_mono {a b : AbsState} {textBase returnRip rsp₀ : Word}
       rwMem := fun h => heq.core.rwMem (Sec.eq_pub_of_le_pub hrw h)
       pubStack := fun off hoff => heq.core.pubStack off (hstack off hoff)
       pubRegions := fun reg hregMem => heq.core.pubRegions reg (hreg reg hregMem)
-      roReturnSlot := fun hb => by
-        rcases hroRet with hfalse | htrue
-        · simp [hb] at hfalse
-        · exact heq.core.roReturnSlot htrue
       retSlots := fun entry hentry => heq.core.retSlots entry (hret entry hentry)
     }
   · intro fl hfl
@@ -641,6 +716,7 @@ theorem writeStackMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀
   refine {
     gpr := hc.gpr
     spOff := hc.spOff
+    bufOff := hc.bufOff
     xmm := hc.xmm
     readable := by rw [hrel.readable₁, hrel.readable₂, hc.readable]
     writable := by rw [hrel.writable₁, hrel.writable₂, hc.writable]
@@ -682,9 +758,6 @@ theorem writeStackMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀
       | secret =>
           intro reg hreg
           cases hreg
-    roReturnSlot := fun hro i hi => by
-      rw [hrel.writable₁]
-      exact hc.roReturnSlot hro i hi
     retSlots := by
       intro entry hentry
       simp only [AbsState.writeStackMem, List.mem_filter] at hentry
@@ -702,42 +775,82 @@ theorem writeStackMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀
                     Memory.readLittle_congr m₂' c₂.memory _ 8 hbytes₂]; exact hr₂⟩
   }
 
-theorem writeGeneralMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀ addr : Word}
+theorem memAddrInDisjointBuf_disjoint {before : AbsState} {textBase returnRip rsp₀ : Word}
+    {bc₁ bc₂ : Core} {addr : MemAddr} {len : Nat}
+    (hbc : CoreLowEquiv before textBase returnRip rsp₀ bc₁ bc₂)
+    (hbuf : before.memAddrInDisjointBuf addr len = true) :
+    ∀ k < len, ∀ j < before.stackReserve + 8,
+      addr.eval bc₁ + UInt64.ofNat k ≠
+        (rsp₀ - UInt64.ofNat before.stackReserve) + UInt64.ofNat j := by
+  unfold AbsState.memAddrInDisjointBuf at hbuf
+  cases hb : addr.base with
+  | none => simp [hb] at hbuf
+  | some baseReg =>
+      cases hi : addr.index with
+      | some _ => simp [hb, hi] at hbuf
+      | none =>
+          simp only [hb, hi] at hbuf
+          cases hget : before.bufOff.getGpr baseReg with
+          | none => simp [hget] at hbuf
+          | some p =>
+              rcases p with ⟨off, sz⟩
+              rw [hget] at hbuf
+              simp only [decide_eq_true_eq] at hbuf
+              obtain ⟨b, hb₁, _, hsz, hdisj⟩ := hbc.bufOff baseReg off sz hget
+              intro k hk j hj
+              have heval : addr.eval bc₁ = b + (off + signExtend32 addr.displacement) := by
+                simp only [MemAddr.eval, hb, hi, hb₁, word_add_zero, word_add_assoc]
+              rw [heval, word_add_assoc]
+              have hsum : (off + signExtend32 addr.displacement) + UInt64.ofNat k =
+                  UInt64.ofNat ((off + signExtend32 addr.displacement).toNat + k) := by
+                rw [word_ofNat_add, word_ofNat_toNat]
+              rw [hsum]
+              exact hdisj _ (by omega) j hj
+
+theorem writeDisjointBufMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀ addr : Word}
     {len : Nat} {valSec : Sec} {c₁ c₂ : Core} {m₁' m₂' : Memory}
     (hc : CoreLowEquiv abs textBase returnRip rsp₀ c₁ c₂)
-    (hrel : MemWriteRel c₁.memory c₂.memory m₁' m₂' addr len valSec) :
-    CoreLowEquiv (abs.writeGeneralMem valSec) textBase returnRip rsp₀
+    (hrel : MemWriteRel c₁.memory c₂.memory m₁' m₂' addr len valSec)
+    (hdisj : ∀ k < len, ∀ j < abs.stackReserve + 8,
+      addr + UInt64.ofNat k ≠ (rsp₀ - UInt64.ofNat abs.stackReserve) + UInt64.ofNat j) :
+    CoreLowEquiv (abs.writeDisjointBufMem valSec) textBase returnRip rsp₀
       { c₁ with memory := m₁' } { c₂ with memory := m₂' } := by
-  have hkeptRet : ∀ entry ∈ (if abs.roReturnSlot then
-        abs.retSlots.filter (fun e => e.1 == 0 && e.2.isNone) else []),
+  have houtsideRes : ∀ (w : Word), inStackReserve abs.stackReserve w = true →
+      m₁'.bytes (rsp₀ + w) = c₁.memory.bytes (rsp₀ + w) ∧
+      m₂'.bytes (rsp₀ + w) = c₂.memory.bytes (rsp₀ + w) := by
+    intro w hw
+    obtain ⟨j, hj, heq⟩ := inStackReserve_eq hw
+    apply hrel.outside
+    intro k hk hcontra
+    rw [heq] at hcontra
+    exact hdisj k hk j hj hcontra.symm
+  have hkeptRet : ∀ entry ∈ abs.retSlots.filter (fun e => slotInStackReserve abs.stackReserve e.1),
       m₁'.read64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2 ∧
       m₂'.read64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2 := by
     intro entry hentry
-    split at hentry
-    · rename_i hro
-      simp only [List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hentry
-      obtain ⟨hmem, hzero, _⟩ := hentry
-      obtain ⟨hr₁, hr₂⟩ := hc.retSlots entry hmem
-      have hbytes₁ : ∀ i < 8, m₁'.bytes ((rsp₀ + entry.1) + UInt64.ofNat i) =
-          c₁.memory.bytes ((rsp₀ + entry.1) + UInt64.ofNat i) := by
-        intro i hi
-        rw [hzero, word_add_zero]
-        exact (memWriteRel_preserves_ro hrel (hc.roReturnSlot hro i hi)).1
-      have hbytes₂ : ∀ i < 8, m₂'.bytes ((rsp₀ + entry.1) + UInt64.ofNat i) =
-          c₂.memory.bytes ((rsp₀ + entry.1) + UInt64.ofNat i) := by
-        intro i hi
-        rw [hzero, word_add_zero]
-        exact (memWriteRel_preserves_ro hrel (hc.roReturnSlot hro i hi)).2
-      exact ⟨by rw [Memory.read64, Memory.read, Width.bytes,
-                    Memory.readLittle_congr m₁' c₁.memory _ 8 hbytes₁]; exact hr₁,
-             by rw [Memory.read64, Memory.read, Width.bytes,
-                    Memory.readLittle_congr m₂' c₂.memory _ 8 hbytes₂]; exact hr₂⟩
-    · cases hentry
+    simp only [List.mem_filter, slotInStackReserve, List.all_eq_true, List.mem_range] at hentry
+    obtain ⟨hmem, hslot⟩ := hentry
+    obtain ⟨hr₁, hr₂⟩ := hc.retSlots entry hmem
+    have hbytes₁ : ∀ k < 8, m₁'.bytes ((rsp₀ + entry.1) + UInt64.ofNat k) =
+        c₁.memory.bytes ((rsp₀ + entry.1) + UInt64.ofNat k) := by
+      intro k hk
+      rw [word_add_assoc]
+      exact (houtsideRes (entry.1 + UInt64.ofNat k) (hslot k hk)).1
+    have hbytes₂ : ∀ k < 8, m₂'.bytes ((rsp₀ + entry.1) + UInt64.ofNat k) =
+        c₂.memory.bytes ((rsp₀ + entry.1) + UInt64.ofNat k) := by
+      intro k hk
+      rw [word_add_assoc]
+      exact (houtsideRes (entry.1 + UInt64.ofNat k) (hslot k hk)).2
+    exact ⟨by rw [Memory.read64, Memory.read, Width.bytes,
+                  Memory.readLittle_congr m₁' c₁.memory _ 8 hbytes₁]; exact hr₁,
+           by rw [Memory.read64, Memory.read, Width.bytes,
+                  Memory.readLittle_congr m₂' c₂.memory _ 8 hbytes₂]; exact hr₂⟩
   cases valSec with
   | pub =>
       exact {
         gpr := hc.gpr
         spOff := hc.spOff
+        bufOff := hc.bufOff
         xmm := hc.xmm
         readable := by rw [hrel.readable₁, hrel.readable₂, hc.readable]
         writable := by rw [hrel.writable₁, hrel.writable₂, hc.writable]
@@ -751,15 +864,65 @@ theorem writeGeneralMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp�
           memWriteRel_bytes_eq_of_pub hrel (hc.pubStack off hoff)
         pubRegions := fun reg hreg a ha =>
           memWriteRel_bytes_eq_of_pub hrel (hc.pubRegions reg hreg a ha)
-        roReturnSlot := fun hro i hi => by
-          rw [hrel.writable₁]
-          exact hc.roReturnSlot hro i hi
         retSlots := hkeptRet
       }
   | secret =>
       exact {
         gpr := hc.gpr
         spOff := hc.spOff
+        bufOff := hc.bufOff
+        xmm := hc.xmm
+        readable := by rw [hrel.readable₁, hrel.readable₂, hc.readable]
+        writable := by rw [hrel.writable₁, hrel.writable₂, hc.writable]
+        roMem := fun hro a hwa => by
+          rw [hrel.writable₁] at hwa
+          obtain ⟨h1, h2⟩ := memWriteRel_preserves_ro hrel hwa
+          rw [h1, h2]
+          exact hc.roMem hro a hwa
+        rwMem := fun hrw => by simp [AbsState.writeDisjointBufMem] at hrw
+        pubStack := by
+          intro off hoff
+          simp only [AbsState.writeDisjointBufMem, List.mem_filter] at hoff
+          obtain ⟨hmem, hres⟩ := hoff
+          obtain ⟨h1, h2⟩ := houtsideRes off hres
+          rw [h1, h2]
+          exact hc.pubStack off hmem
+        pubRegions := fun reg hreg => by simp [AbsState.writeDisjointBufMem] at hreg
+        retSlots := hkeptRet
+      }
+
+theorem writeGeneralMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp₀ addr : Word}
+    {len : Nat} {valSec : Sec} {c₁ c₂ : Core} {m₁' m₂' : Memory}
+    (hc : CoreLowEquiv abs textBase returnRip rsp₀ c₁ c₂)
+    (hrel : MemWriteRel c₁.memory c₂.memory m₁' m₂' addr len valSec) :
+    CoreLowEquiv (abs.writeGeneralMem valSec) textBase returnRip rsp₀
+      { c₁ with memory := m₁' } { c₂ with memory := m₂' } := by
+  cases valSec with
+  | pub =>
+      exact {
+        gpr := hc.gpr
+        spOff := hc.spOff
+        bufOff := hc.bufOff
+        xmm := hc.xmm
+        readable := by rw [hrel.readable₁, hrel.readable₂, hc.readable]
+        writable := by rw [hrel.writable₁, hrel.writable₂, hc.writable]
+        roMem := fun hro a hwa => by
+          rw [hrel.writable₁] at hwa
+          exact memWriteRel_bytes_eq_of_pub hrel (hc.roMem hro a hwa)
+        rwMem := fun hrw a hwa => by
+          rw [hrel.writable₁] at hwa
+          exact memWriteRel_bytes_eq_of_pub hrel (hc.rwMem hrw a hwa)
+        pubStack := fun off hoff =>
+          memWriteRel_bytes_eq_of_pub hrel (hc.pubStack off hoff)
+        pubRegions := fun reg hreg a ha =>
+          memWriteRel_bytes_eq_of_pub hrel (hc.pubRegions reg hreg a ha)
+        retSlots := fun _ h => by cases h
+      }
+  | secret =>
+      exact {
+        gpr := hc.gpr
+        spOff := hc.spOff
+        bufOff := hc.bufOff
         xmm := hc.xmm
         readable := by rw [hrel.readable₁, hrel.readable₂, hc.readable]
         writable := by rw [hrel.writable₁, hrel.writable₂, hc.writable]
@@ -769,28 +932,9 @@ theorem writeGeneralMem_of_memWriteRel {abs : AbsState} {textBase returnRip rsp�
           rw [h1, h2]
           exact hc.roMem hro a hwa
         rwMem := fun hrw => by simp [AbsState.writeGeneralMem] at hrw
-        pubStack := by
-          intro off hoff
-          simp only [AbsState.writeGeneralMem] at hoff
-          split at hoff
-          · rename_i hcond
-            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-            obtain ⟨hroRet, hroMem⟩ := hcond
-            simp only [List.mem_filter, inByteRange, word_sub_zero, decide_eq_true_eq] at hoff
-            have hlt : off.toNat < 8 := hoff.2
-            have hoffEq : off = UInt64.ofNat off.toNat := (word_ofNat_toNat off).symm
-            rw [hoffEq]
-            have hwa : c₁.memory.writable (rsp₀ + UInt64.ofNat off.toNat) = false :=
-              hc.roReturnSlot hroRet off.toNat hlt
-            obtain ⟨h1, h2⟩ := memWriteRel_preserves_ro hrel hwa
-            rw [h1, h2]
-            exact hc.roMem hroMem _ hwa
-          · cases hoff
-        pubRegions := fun reg hreg => by simp [AbsState.writeGeneralMem] at hreg
-        roReturnSlot := fun hro i hi => by
-          rw [hrel.writable₁]
-          exact hc.roReturnSlot hro i hi
-        retSlots := hkeptRet
+        pubStack := fun _ h => by cases h
+        pubRegions := fun _ h => by cases h
+        retSlots := fun _ h => by cases h
       }
 
 theorem writeGpr_sound {abs : AbsState} {textBase returnRip rsp₀ : Word} {c₁ c₂ : Core}
@@ -844,6 +988,14 @@ theorem writeGpr_sound {abs : AbsState} {textBase returnRip rsp₀ : Word} {c₁
         rw [RegMap.getGpr_setGpr_ne _ _ heq] at hoff
         rw [hreadNe c₁ r' v₁ heq, hreadNe c₂ r' v₂ heq]
         exact hc.spOff r' off hoff
+    bufOff := fun r' off sz hbo => by
+      by_cases heq : r' = r
+      · subst heq
+        simp [AbsState.writeGpr] at hbo
+      · simp only [AbsState.writeGpr] at hbo
+        rw [RegMap.getGpr_setGpr_ne _ _ heq] at hbo
+        rw [hreadNe c₁ r' v₁ heq, hreadNe c₂ r' v₂ heq]
+        exact hc.bufOff r' off sz hbo
     xmm := fun x hx => by
       rw [hxmm, hxmm]
       exact hc.xmm x hx
@@ -853,7 +1005,6 @@ theorem writeGpr_sound {abs : AbsState} {textBase returnRip rsp₀ : Word} {c₁
     rwMem := by rw [hmem, hmem]; exact hc.rwMem
     pubStack := by rw [hmem, hmem]; exact hc.pubStack
     pubRegions := by rw [hmem, hmem]; exact hc.pubRegions
-    roReturnSlot := by rw [hmem]; exact hc.roReturnSlot
     retSlots := by rw [hmem, hmem]; exact hc.retSlots
   }
 
@@ -865,6 +1016,7 @@ theorem writeXmm_sound {abs : AbsState} {textBase returnRip rsp₀ : Word} {c₁
       (c₁.setXmm x v₁) (c₂.setXmm x v₂) := {
   gpr := hc.gpr
   spOff := hc.spOff
+  bufOff := hc.bufOff
   xmm := fun x' hx' => by
     by_cases heq : x' = x
     · subst heq
@@ -881,7 +1033,6 @@ theorem writeXmm_sound {abs : AbsState} {textBase returnRip rsp₀ : Word} {c₁
   rwMem := hc.rwMem
   pubStack := hc.pubStack
   pubRegions := hc.pubRegions
-  roReturnSlot := hc.roReturnSlot
   retSlots := hc.retSlots
 }
 
@@ -1241,7 +1392,15 @@ theorem writeMem_sound {before abs : AbsState} {textBase returnRip rsp₀ : Word
       rw [he₁] at hrel
       exact writeStackMem_of_memWriteRel hc hrel
   | none =>
-      exact writeGeneralMem_of_memWriteRel hc hrel
+      dsimp only
+      split
+      · rename_i hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨hbuf, hres⟩ := hcond
+        have hdisj := memAddrInDisjointBuf_disjoint hbc hbuf
+        rw [hres] at hdisj
+        exact writeDisjointBufMem_of_memWriteRel hc hrel hdisj
+      · exact writeGeneralMem_of_memWriteRel hc hrel
 
 private def writeScalarArgAbs (before abs : AbsState) (slot : Slot) (outSec : Sec) : Arg → AbsState
   | .reg r => abs.writeGpr slot.width r outSec

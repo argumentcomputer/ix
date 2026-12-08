@@ -138,7 +138,7 @@ def opShiftCount (o : Op) (args : List Arg) (core : Core) : Option Nat :=
 or `bsr` (source operand). -/
 def opVarTimeOperands (o : Op) (args : List Arg) (core : Core) : List Word :=
   match o.mn with
-  | .div =>
+  | .div | .idiv =>
       match o.inputs args core with
       | .ok inputs => inputs
       | .error _ => []
@@ -227,6 +227,13 @@ structure MemRegion where
 def inByteRange (base : Word) (size : Nat) (addr : Word) : Bool :=
   (addr - base).toNat < size
 
+/-- An entry-register memory buffer `[reg₀, reg₀ + size)` guaranteed disjoint
+from the protected stack/return-address region `[rsp₀ - stackReserve, rsp₀ + 8)`. -/
+structure DisjointBuffer where
+  reg : GPR
+  size : Nat
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
 /-- Constant-time security policy for a compiled x86-64 function entry point. -/
 structure CtPolicy where
   /-- Initial security level of each GPR (`rsp` must be `.pub`). -/
@@ -243,10 +250,14 @@ structure CtPolicy where
   regions : List MemRegion := []
   /-- Explicit stack slot classifications `(offsetFromRsp0, byteLen, sec)`. -/
   stackSlots : List (Word × Nat × Sec) := []
-  /-- When `true`, the caller's 8-byte return address slot `[rsp₀ .. rsp₀ + 7]` is
-  non-writable (`memory.writable = false`), guaranteeing that secret stores through
-  general pointers cannot silently overwrite the return address without faulting. -/
-  returnSlotReadOnly : Bool := true
+  /-- Explicit entry-register buffers guaranteed disjoint from
+  `[rsp₀ - stackReserve .. rsp₀ + 8)`. Empty by default (fail-closed: stores
+  through general pointers invalidate tracked return slots unless proven within
+  a declared disjoint buffer). -/
+  disjointBuffers : List DisjointBuffer := []
+  /-- Number of stack bytes below `rsp₀` protected alongside `[rsp₀ .. rsp₀ + 7]`
+  against aliasing with declared `disjointBuffers`. -/
+  stackReserve : Nat := 0
 
 /-- Two flag registers have identical definedness (`isSome`) on every modeled flag. -/
 def FlagsSameDefined (f₁ f₂ : ByteEval.Flags) : Prop :=
@@ -261,8 +272,9 @@ Two states are low-equivalent when they agree on:
 - every public GPR, public XMM register, and public condition flag (plus identical
   definedness on all flags);
 - memory read/write permission maps;
-- the 8-byte return address `returnRip` stored at `[rsp₀ .. rsp₀ + 7]` (which is
-  also non-writable when `policy.returnSlotReadOnly = true`);
+- the 8-byte return address `returnRip` stored at `[rsp₀ .. rsp₀ + 7]`;
+- explicit non-aliasing between each declared `DisjointBuffer` and the stack
+  return/reserve region `[rsp₀ - policy.stackReserve .. rsp₀ + 8)`;
 - every byte classified as public by `policy` (read-only memory when `roMem = .pub`,
   writable memory when `memDefault = .pub`, explicit public `stackSlots`, and
   explicit public `regions`).
@@ -291,8 +303,10 @@ structure InitialLowEquiv (policy : CtPolicy) (textBase : Word) (entryOff : Nat)
   retSlot₂ : s₂.core.memory.read64 rsp₀ = returnRip
   retSlotBytes : ∀ i < 8,
     s₁.core.memory.bytes (rsp₀ + UInt64.ofNat i) = s₂.core.memory.bytes (rsp₀ + UInt64.ofNat i)
-  retSlotRO : policy.returnSlotReadOnly = true →
-    ∀ i < 8, s₁.core.memory.writable (rsp₀ + UInt64.ofNat i) = false
+  disjointBufs : ∀ buf ∈ policy.disjointBuffers,
+    ∀ i < buf.size, ∀ j < policy.stackReserve + 8,
+      s₁.core.readReg buf.reg + UInt64.ofNat i ≠
+        (rsp₀ - UInt64.ofNat policy.stackReserve) + UInt64.ofNat j
   stackPub : ∀ slot ∈ policy.stackSlots, slot.2.2 = .pub →
     ∀ i < slot.2.1,
       s₁.core.memory.bytes (rsp₀ + (slot.1 + UInt64.ofNat i)) =

@@ -109,9 +109,9 @@ private theorem coreLowEquiv_consRetSlot {a : AbsState} {textBase returnRip rsp�
     (he : c₁.memory.read .w64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2 ∧
           c₂.memory.read .w64 (rsp₀ + entry.1) = targetRip textBase returnRip entry.2) :
     CoreLowEquiv { a with retSlots := entry :: a.retSlots } textBase returnRip rsp₀ c₁ c₂ :=
-  { gpr := h.gpr, spOff := h.spOff, xmm := h.xmm, readable := h.readable,
+  { gpr := h.gpr, spOff := h.spOff, bufOff := h.bufOff, xmm := h.xmm, readable := h.readable,
     writable := h.writable, roMem := h.roMem, rwMem := h.rwMem, pubStack := h.pubStack,
-    pubRegions := h.pubRegions, roReturnSlot := h.roReturnSlot,
+    pubRegions := h.pubRegions,
     retSlots := fun e hm => by
       rcases List.mem_cons.mp hm with rfl | ht
       · exact he
@@ -121,7 +121,11 @@ private theorem coreLowEquiv_setRsp {a : AbsState} {textBase returnRip rsp₀ ne
     {newOff : Option Word} {c₁ c₂ : Core}
     (h : CoreLowEquiv a textBase returnRip rsp₀ c₁ c₂)
     (hoff : ∀ off, newOff = some off → newRsp = rsp₀ + off) :
-    CoreLowEquiv { a with gpr := a.gpr.setGpr .rsp .pub, spOff := a.spOff.setGpr .rsp newOff }
+    CoreLowEquiv
+      { a with
+        gpr := a.gpr.setGpr .rsp .pub
+        spOff := a.spOff.setGpr .rsp newOff
+        bufOff := a.bufOff.setGpr .rsp none }
       textBase returnRip rsp₀ (c₁.setReg .rsp newRsp) (c₂.setReg .rsp newRsp) :=
   { gpr := fun r hr => by
       by_cases hdr : r = .rsp
@@ -138,6 +142,12 @@ private theorem coreLowEquiv_setRsp {a : AbsState} {textBase returnRip rsp₀ ne
       · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hsoff
         simp [Core.setReg, Core.readReg, Registers.set, hdr]
         exact h.spOff r soff hsoff
+    bufOff := fun r off sz hbo => by
+      by_cases hdr : r = .rsp
+      · subst hdr; simp at hbo
+      · rw [RegMap.getGpr_setGpr_ne _ _ hdr] at hbo
+        simp [Core.setReg, Core.readReg, Registers.set, hdr]
+        exact h.bufOff r off sz hbo
     xmm := h.xmm
     readable := h.readable
     writable := h.writable
@@ -145,7 +155,6 @@ private theorem coreLowEquiv_setRsp {a : AbsState} {textBase returnRip rsp₀ ne
     rwMem := h.rwMem
     pubStack := h.pubStack
     pubRegions := h.pubRegions
-    roReturnSlot := h.roReturnSlot
     retSlots := h.retSlots }
 
 /-- Single-step soundness of `checkInstr`: whenever `decoded` at `(off, textBase + off)`

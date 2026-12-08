@@ -227,13 +227,13 @@ def Form.InV0 : Form → Prop
 /-- The fragment vocabulary of a table mnemonic. The table has no
 floating-point, atomic, indirect-call, system-call or TLS rows. -/
 def Mnemonic.form : Mnemonic → Form
-  | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr | .popcnt => .arithmetic
+  | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .dec | .bswap | .bsr | .lzcnt | .tzcnt | .popcnt => .arithmetic
   | .shl | .shr | .sar | .rol | .ror | .rorx | .shlx | .shrx | .sarx => .shift
   | .mov => .move
-  | .movzx | .movsx | .movsxd => .load
+  | .movzx | .movsx | .movsxd | .cdq | .cqo => .load
   | .lea => .address
   | .imul | .mul | .mulx => .multiply
-  | .div => .scalarDivision
+  | .div | .idiv => .scalarDivision
   | .setcc _ => .conditionSet
   | .cmovcc _ => .conditionalMove
   | .push | .pop => .stack
@@ -244,7 +244,7 @@ def Mnemonic.form : Mnemonic → Form
   | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
   | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
   | .movd | .movq | .pshufb
-  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => .simd
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq => .simd
 
 def Instr.form : Instr → Form
   | .op o _ => o.mn.form

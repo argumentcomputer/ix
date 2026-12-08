@@ -253,6 +253,22 @@ theorem popcntSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : 
   simp only [Table.popcntSem, ha']
   exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
 
+theorem lzcntSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : List Width)
+    {vs₁ vs₂ : List Word} (h : RelW [x] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.lzcntSem w ⟨vs₁, obs⟩) (Table.lzcntSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, a₂, rfl, rfl, ha⟩ := h.one
+  have ha' := ha.truncate hx
+  simp only [Table.lzcntSem, ha']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
+theorem tzcntSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : List Width)
+    {vs₁ vs₂ : List Word} (h : RelW [x] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.tzcntSem w ⟨vs₁, obs⟩) (Table.tzcntSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, a₂, rfl, rfl, ha⟩ := h.one
+  have ha' := ha.truncate hx
+  simp only [Table.tzcntSem, ha']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
 theorem rorxSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth .w8 y)
     (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
     SemRelW outs [] (Table.rorxSem w ⟨vs₁, obs⟩) (Table.rorxSem w ⟨vs₂, obs⟩) := by
@@ -338,6 +354,22 @@ theorem negSem_rel (w : Width) (outs : List Width) {vs₁ vs₂ : List Word} (h 
   simp only [TruncEq] at ha
   subst ha
   exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
+theorem decSem_rel (w : Width) (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [none] vs₁ vs₂)
+    (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.decSem w ⟨vs₁, obs⟩) (Table.decSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, a₂, rfl, rfl, ha⟩ := h.one
+  simp only [TruncEq] at ha
+  subst ha
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
+theorem signExtendToRdxSem_rel (w : Width) (outs imps : List Width) {vs₁ vs₂ : List Word}
+    (h : RelW [none] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs imps (Table.signExtendToRdxSem w ⟨vs₁, obs⟩) (Table.signExtendToRdxSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, a₂, rfl, rfl, ha⟩ := h.one
+  simp only [TruncEq] at ha
+  subst ha
+  exact ⟨rfl, rfl, fun _ _ _ => rfl, ResW.same _ _⟩
 
 theorem bswapSem_rel (w : Width) (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [none] vs₁ vs₂)
     (obs : ByteEval.Flags) :
@@ -453,6 +485,19 @@ theorem divSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : Lis
   · rfl
   · exact ⟨rfl, rfl, fun _ _ _ => rfl, ResW.same _ _⟩
 
+theorem idivSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : List Width) {imps : List Width}
+    (_himps : ∀ v ∈ imps, v = w) {vs₁ vs₂ : List Word} (h : RelW [x, none, none] vs₁ vs₂)
+    (obs : ByteEval.Flags) :
+    SemRelW outs imps (Table.idivSem w ⟨vs₁, obs⟩) (Table.idivSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, b₁, c₁, a₂, b₂, c₂, rfl, rfl, ha, hb, hc⟩ := h.three
+  simp only [TruncEq] at hb hc
+  subst hb hc
+  have ha' := setWidth_of_truncate (ha.truncate hx)
+  simp only [Table.idivSem, Table.idivResult, ha']
+  split
+  · exact ⟨rfl, rfl, fun _ _ _ => rfl, ResW.same _ _⟩
+  · rfl
+
 theorem setccSem_rel (c : Condition) (outs imps : List Width) {vs₁ vs₂ : List Word} (obs : ByteEval.Flags) :
     SemRelW outs imps (Table.setccSem c ⟨vs₁, obs⟩) (Table.setccSem c ⟨vs₂, obs⟩) := by
   simp only [Table.setccSem]
@@ -550,6 +595,11 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
       List.filterMap_cons, List.filterMap_nil, Role.writes, ↓reduceIte,
       List.filter_nil, List.map_nil, List.append_nil] at h ⊢
     exact negSem_rel w _ h obs
+  case dec =>
+    simp only [rowInWidths, desc, Table.decDesc, inWidths, outWidths, implicitOutWidths, Table.rmSlot,
+      List.filterMap_cons, List.filterMap_nil, Role.writes, ↓reduceIte,
+      List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact decSem_rel w _ h obs
   case bswap =>
     simp only [rowInWidths, desc, Table.bswapDesc, inWidths, outWidths, implicitOutWidths, Table.regSlot,
       List.filterMap_cons, List.filterMap_nil, Role.writes, ↓reduceIte,
@@ -623,6 +673,21 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
       List.filterMap_cons, List.filterMap_nil, Role.writes, Role.reads, ↓reduceIte, Bool.false_eq_true,
       List.filter_cons, List.filter_nil, List.map_cons, List.map_nil, List.cons_append, List.nil_append] at h ⊢
     exact divSem_rel w (aw w) _ (by simp) h obs
+  case idiv =>
+    simp only [rowInWidths, desc, Table.idivDesc, inWidths, outWidths, implicitOutWidths, Table.rmSlot,
+      List.filterMap_cons, List.filterMap_nil, Role.writes, Role.reads, ↓reduceIte, Bool.false_eq_true,
+      List.filter_cons, List.filter_nil, List.map_cons, List.map_nil, List.cons_append, List.nil_append] at h ⊢
+    exact idivSem_rel w (aw w) _ (by simp) h obs
+  case cdq =>
+    simp only [rowInWidths, desc, Table.cdqDesc, inWidths, outWidths, implicitOutWidths,
+      List.filterMap_nil, Role.writes, Role.reads, ↓reduceIte, Bool.false_eq_true,
+      List.filter_cons, List.filter_nil, List.map_cons, List.map_nil, List.nil_append] at h ⊢
+    exact signExtendToRdxSem_rel .w32 _ _ h obs
+  case cqo =>
+    simp only [rowInWidths, desc, Table.cqoDesc, inWidths, outWidths, implicitOutWidths,
+      List.filterMap_nil, Role.writes, Role.reads, ↓reduceIte, Bool.false_eq_true,
+      List.filter_cons, List.filter_nil, List.map_cons, List.map_nil, List.nil_append] at h ⊢
+    exact signExtendToRdxSem_rel .w64 _ _ h obs
   case setcc c =>
     simp only [desc, Table.setccDesc, outWidths, implicitOutWidths]
     exact setccSem_rel c _ _ obs
@@ -637,16 +702,27 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
   case movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
       | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
       | movd | movq | pshufb
-      | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist =>
+      | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq =>
     cases form <;> simp only [desc, Table.movdquDesc, Table.movdqaDesc, Table.vecBinDesc,
       Table.vecShift32Desc, Table.pshufdDesc, Table.pmovmskbDesc, Table.movdDesc, Table.movqDesc,
-      Table.pshufbDesc, Table.aesBinDesc, Table.aesImcDesc, Table.aesKeygenAssistDesc] <;>
+      Table.pshufbDesc, Table.aesBinDesc, Table.aesImcDesc, Table.aesKeygenAssistDesc,
+      Table.pclmulqdqDesc] <;>
       exact controlSem_rel _ _ vs₁ vs₂ obs
   case popcnt =>
     simp only [rowInWidths, desc, Table.popcntDesc, inWidths, outWidths, implicitOutWidths,
       Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
       ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
     exact popcntSem_rel w (aw w) _ h obs
+  case lzcnt =>
+    simp only [rowInWidths, desc, Table.lzcntDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact lzcntSem_rel w (aw w) _ h obs
+  case tzcnt =>
+    simp only [rowInWidths, desc, Table.tzcntDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact tzcntSem_rel w (aw w) _ h obs
   case rorx =>
     simp only [rowInWidths, desc, Table.rorxDesc, inWidths, outWidths, implicitOutWidths,
       Table.rmSlot, Table.regSlot, Table.immSlot, List.filterMap_cons, List.filterMap_nil,
