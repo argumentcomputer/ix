@@ -3360,7 +3360,7 @@ theorem KernelPrimLowerBridgeGen.backward_fields
 open BytesPrimSpec (BytesPrimContracts)
 open BytesPrimLink
   (BytesPrimBinding BytesPrimConfig BytesPrimOp BytesPrimOpSpec
-   activeBytesPrimBindings bytesPrimOpExpr bytesPrimOpBody
+   activeBytesPrimBindings demandedBytesPrimAdapters bytesPrimOpExpr bytesPrimOpBody
    lowerBytesPrimCall lowerBytesPrimExpr lowerBytesPrimExprList lowerBytesPrimArms
    lowerBytesPrimFn lowerBytesPrimOpsCore lowerBytesPrimOps
    evalFn_bytesPrimOp_sound lowerBytesPrimFn_plain)
@@ -3381,13 +3381,19 @@ structure BytesPrimIntrinsicWorldSafe (wOrig : World F) (active : List BytesPrim
   contracts : active ≠ [] → BytesPrimContracts wOrig
   bindings_ok : ∀ b ∈ active, BytesPrimBindingSpecSafe wOrig b
 
+def bytesPrimAdapters (cfg : BytesPrimConfig) (fns : List Fn) : List Fn :=
+  let active := activeBytesPrimBindings cfg
+  if active.isEmpty then []
+  else if cfg.useIxvmStreamAdapters then demandedBytesPrimAdapters cfg.enums true active fns
+  else []
+
 /-- Cross-world simulation for enum/struct-adapted `BytesPrim` bodies (`cfg.enums ≠ []`). -/
 def BytesPrimEnumBindSim (wOpt wOrig : World F) (cfg : BytesPrimConfig) (fns : List Fn) : Prop :=
   let active := activeBytesPrimBindings cfg
   ∀ f ∈ fns, ∀ b, active.find? (·.fnName == f.name) = some b →
     f.typeParams.isEmpty = true →
     ¬ (f.params.map Prod.snd = b.op.canonicalParamTys ∧ f.result = b.op.canonicalResultTy) →
-    ∀ body', bytesPrimOpBody b.op f.params f.result cfg.enums = some body' →
+    ∀ body', bytesPrimOpBody b.op f.params f.result cfg.enums cfg.useIxvmStreamAdapters = some body' →
     ∀ (argsOpt argsOrig : List (SourceValue F)) (hOpt hOrig hOpt' : Heap F) (rOpt : SourceValue F) (d : Nat),
       argsOpt.length = f.params.length →
       ValEqList hOpt hOrig hOpt.length argsOpt argsOrig →
@@ -3482,16 +3488,17 @@ private theorem callRewArms_lowerBytesPrimArms (bindings : List BytesPrimBinding
 end
 
 private theorem lowerBytesPrimFn_name_params (bindings : List BytesPrimBinding) (inlineOps : Bool)
-    (f : Fn) (enums : List Aiur.Generic.EnumDecl) :
-    (lowerBytesPrimFn bindings inlineOps f enums).name = f.name ∧
-    (lowerBytesPrimFn bindings inlineOps f enums).params = f.params := by
+    (f : Fn) (enums : List Aiur.Generic.EnumDecl) (useIxvm : Bool := false) :
+    (lowerBytesPrimFn bindings inlineOps f enums useIxvm).name = f.name ∧
+    (lowerBytesPrimFn bindings inlineOps f enums useIxvm).params = f.params := by
   unfold lowerBytesPrimFn
   cases bindings.find? (·.fnName == f.name) with
   | none => exact ⟨rfl, rfl⟩
   | some b => dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl⟩
 
 /-- **Enum-Preserving & Heap-Modulo `BytesPrim` Bridge (`S5-13`)**:
-NO `noEnums : cfg.enums = []` restriction (supports arbitrary `cfg.enums ≠ []`). -/
+NO `noEnums : cfg.enums = []` restriction (supports arbitrary `cfg.enums ≠ []` and optional
+`WitnessIO` stream adapters when `cfg.useIxvmStreamAdapters = true`). -/
 structure BytesPrimLowerBridgeGen
     (wPruned : World F) (cfg : BytesPrimConfig) (fns : List Fn) (wOrig : World F) where
   wMid : World F
@@ -3508,6 +3515,21 @@ structure BytesPrimLowerBridgeGen
     (∀ f ∈ lowerBytesPrimOps cfg fns, qualified f.name ≠ nm) →
     wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res
   extMO : ExtPrepareValEq wMid wOrig (lowerBytesPrimOpsCore cfg fns)
+  constOk : ∀ nm ty pat body, wMid.constant nm ty = .ok pat →
+    Aiur.Generic.Consts.toExpr pat = .ok body →
+    exprCallsOk [] (notAdapterCall (bytesPrimAdapters cfg fns)) body = true
+  extCallsOk : ∀ nm args types locals body,
+    (∀ g ∈ lowerBytesPrimOpsCore cfg fns, qualified g.name ≠ nm) →
+    wMid.prepare nm args = .ok (types, locals, body) →
+    exprCallsOk types (notAdapterCall (bytesPrimAdapters cfg fns)) body = true
+  fnCallsOk : ∀ f ∈ fns,
+    let active := activeBytesPrimBindings cfg
+    (∀ b, active.find? (·.fnName == f.name) = some b →
+      f.typeParams.isEmpty = true →
+      (bytesPrimOpBody b.op f.params f.result cfg.enums cfg.useIxvmStreamAdapters).isSome →
+      f.params.map Prod.snd = b.op.canonicalParamTys ∧ f.result = b.op.canonicalResultTy) →
+    exprCallsOk [] (notAdapterCall (bytesPrimAdapters cfg fns))
+      (qualifyExprF F (lowerBytesPrimFn active cfg.inlineOps f cfg.enums cfg.useIxvmStreamAdapters).body) = true
   intrinsicWorld : BytesPrimIntrinsicWorldSafe wOrig (activeBytesPrimBindings cfg)
   enumBindSim : BytesPrimEnumBindSim wMid wOrig cfg fns
 
@@ -3516,6 +3538,7 @@ theorem BytesPrimLowerBridgeGen.backward
     (bridge : BytesPrimLowerBridgeGen wPruned cfg fns wOrig)
     {nm : String} {argsOpt argsOrig : List (SourceValue F)}
     {hOpt hOrig hOpt' : Heap F} {rOpt : SourceValue F}
+    (hNotAdap : notAdapterCall (bytesPrimAdapters cfg fns) nm = true)
     (hArgs : ValEqList hOpt hOrig hOpt.length argsOpt argsOrig)
     (ev : EvalFn wPruned nm argsOpt hOpt rOpt hOpt') :
     ∃ rOrig hOrig',
@@ -3537,17 +3560,22 @@ theorem BytesPrimLowerBridgeGen.backward
     | some roots =>
       rw [hroots] at hPH hEPM
       exact pruneUnreachable_backward_same bridge.auxPM bridge.midSame hEPM hPH ev
-  have hConst0 : ∀ nm ty pat body, bridge.wMid.constant nm ty = .ok pat →
-      Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] (notAdapterCall []) body = true :=
-    fun _ _ _ _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _
-  have hMH := bridge.midHas; have hEMO := bridge.extMO
-  unfold lowerBytesPrimOpsCore at hMH hEMO
+  have hMH := bridge.midHas; have hEMO := bridge.extMO; have hECO := bridge.extCallsOk
+  unfold lowerBytesPrimOpsCore at hMH hEMO hECO
   by_cases hempty : (activeBytesPrimBindings cfg).isEmpty = true
-  · simp only [hempty, ↓reduceIte] at hMH hEMO
+  · simp only [hempty, ↓reduceIte] at hMH hEMO hECO
+    have hNoAdap : bytesPrimAdapters cfg fns = [] := by simp [bytesPrimAdapters, hempty]
+    have hConst0 : ∀ nm ty pat body, bridge.wMid.constant nm ty = .ok pat →
+        Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] (notAdapterCall []) body = true :=
+      fun nm' ty pat bod hc ht => by simpa [hNoAdap] using bridge.constOk nm' ty pat bod hc ht
+    have hECO0 : ∀ nm args types locals body,
+        (∀ g ∈ fns ++ [], qualified g.name ≠ nm) →
+        bridge.wMid.prepare nm args = .ok (types, locals, body) →
+        exprCallsOk types (notAdapterCall []) body = true :=
+      fun nm' a ts l b hn hp => by simpa [hNoAdap] using hECO nm' a ts l b (by simpa using hn) hp
     refine world_transformBodies_withAdapters_valEq_backward bridge.auxMO
       (List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl⟩) (by simpa using hMH) (by simpa using hEMO)
-      hConst0 (fun _ _ _ _ _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _)
-      bridge.plain ?_ rfl hArgs evMid
+      hConst0 hECO0 bridge.plain ?_ (by simpa [hNoAdap] using hNotAdap) hArgs evMid
     intro f f' hf hf' hnm _ aOpt aOrig h1 h2 h1' r1 d resOpt prepOpt _ hvs hcall evBody
     obtain rfl : f = f' := unique_fn_of_nodup bridge.ndNames f f' hf hf' hnm.symm
     obtain ⟨rOrig, hOrig', evOrig, hr⟩ :=
@@ -3556,23 +3584,31 @@ theorem BytesPrimLowerBridgeGen.backward
         (EnvValEq.zip hvs) evBody
     exact ⟨rOrig, hOrig', .intro (bridge.origSim f hf aOpt aOrig h1 h2 resOpt prepOpt hvs) evOrig, hr⟩
   · have hemptyF : (activeBytesPrimBindings cfg).isEmpty = false := Bool.eq_false_iff.mpr hempty
-    simp only [hemptyF, Bool.false_eq_true, ↓reduceIte] at hMH hEMO
+    simp only [hemptyF, Bool.false_eq_true, ↓reduceIte] at hMH hEMO hECO
     set active := activeBytesPrimBindings cfg
-    set fns' := fns.map fun f => lowerBytesPrimFn active cfg.inlineOps f cfg.enums
+    set adapters := bytesPrimAdapters cfg fns
+    set fns' := fns.map fun f => lowerBytesPrimFn active cfg.inlineOps f cfg.enums cfg.useIxvmStreamAdapters
+    have hCoreEq :
+        (if cfg.useIxvmStreamAdapters = true then
+            fns' ++ demandedBytesPrimAdapters cfg.enums true active fns
+          else fns') = fns' ++ adapters := by
+      cases hu : cfg.useIxvmStreamAdapters with
+      | false => simp [adapters, bytesPrimAdapters, active, hemptyF, hu]
+      | true => simp [adapters, bytesPrimAdapters, active, hemptyF, hu]
+    rw [hCoreEq] at hMH hEMO hECO
     have hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params) fns fns' := by
       rw [List.forall₂_map_right_iff]
-      exact List.forall₂_same.mpr fun f _ => lowerBytesPrimFn_name_params active cfg.inlineOps f cfg.enums
+      exact List.forall₂_same.mpr fun f _ =>
+        lowerBytesPrimFn_name_params active cfg.inlineOps f cfg.enums cfg.useIxvmStreamAdapters
     have hPlainOpt : ∀ f' ∈ fns', isPlainExpr f'.body = true := by
       intro f' hf'; obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
-      exact lowerBytesPrimFn_plain active cfg.inlineOps cfg.enums (bridge.plain f hf)
+      exact lowerBytesPrimFn_plain active cfg.inlineOps cfg.enums cfg.useIxvmStreamAdapters (bridge.plain f hf)
     refine world_transformBodies_withAdapters_valEq_backward bridge.auxMO hrel
-      (by simpa using hMH) (by simpa using hEMO) hConst0
-      (fun _ _ _ _ _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _)
-      hPlainOpt ?_ rfl hArgs evMid
+      hMH hEMO bridge.constOk hECO hPlainOpt ?_ hNotAdap hArgs evMid
     intro f f' hf hf' hnm _ aOpt aOrig h1 h2 h1' r1 d resOpt prepOpt hlenOpt hvs hcall evBody
     obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf'
     have hgnm : g.name = f.name :=
-      (lowerBytesPrimFn_name_params active cfg.inlineOps g cfg.enums).1.symm.trans hnm
+      (lowerBytesPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.useIxvmStreamAdapters).1.symm.trans hnm
     have hgf : g = f := unique_fn_of_nodup bridge.ndNames g f hg hf hgnm
     subst hgf
     have hRewSym : ∀ {symOrig symOpt : String} {arity : Nat} {args : List (SourceValue F)}
@@ -3586,30 +3622,42 @@ theorem BytesPrimLowerBridgeGen.backward
       exact (bridge.intrinsicWorld.bindings_ok b hbMem).canonical args ha hb rv hlen evCal hopSpec
     have hNoCol : ∀ b ∈ active, hasDoubleColon b.fnName.toList = false :=
       fun b hb => (bridge.intrinsicWorld.bindings_ok b hb).noColon
-    have hFallback : (lowerBytesPrimFn active cfg.inlineOps g cfg.enums).body =
+    have hFallback : (∀ b, active.find? (·.fnName == g.name) = some b →
+        g.typeParams.isEmpty = true →
+        (bytesPrimOpBody b.op g.params g.result cfg.enums cfg.useIxvmStreamAdapters).isSome →
+        g.params.map Prod.snd = b.op.canonicalParamTys ∧ g.result = b.op.canonicalResultTy) →
+        (lowerBytesPrimFn active cfg.inlineOps g cfg.enums cfg.useIxvmStreamAdapters).body =
           lowerBytesPrimExpr active cfg.inlineOps g.body →
         ∃ rOrig hOrig', EvalFn wOrig (qualified g.name) aOrig h2 rOrig hOrig' ∧
           ValEq h1' hOrig' h1'.length r1 rOrig := by
-      intro hEqBody
+      intro hCond hEqBody
+      have hok : exprCallsOk [] (notAdapterCall adapters)
+          (qualifyExprF F (lowerBytesPrimExpr active cfg.inlineOps g.body)) = true := by
+        rw [← hEqBody]; exact bridge.fnCallsOk g hg hCond
       rw [hEqBody] at evBody
       obtain ⟨rOrig, hOrig', evOrig, hr⟩ :=
-        evalExprN_callRew_valEq_backward bridge.auxMO hConst0 hcall hRewSym
+        evalExprN_callRew_valEq_backward bridge.auxMO bridge.constOk hcall hRewSym
           (callRewRel_lowerBytesPrimExpr active cfg.inlineOps hNoCol g.body)
-          (CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _)
-          (EnvValEq.zip hvs) evBody
+          hok (EnvValEq.zip hvs) evBody
       have hprepG : bridge.wMid.prepare (qualified g.name) aOpt = .ok resOpt := by
-        simpa [(lowerBytesPrimFn_name_params active cfg.inlineOps g cfg.enums).1] using prepOpt
+        simpa [(lowerBytesPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.useIxvmStreamAdapters).1] using prepOpt
       exact ⟨rOrig, hOrig', .intro (bridge.origSim g hg aOpt aOrig h1 h2 resOpt hprepG hvs) evOrig, hr⟩
     cases hfind : active.find? (·.fnName == g.name) with
-    | none => exact hFallback (by simp [lowerBytesPrimFn, hfind])
+    | none =>
+      exact hFallback (fun _ hb => by rw [hfind] at hb; cases hb) (by simp [lowerBytesPrimFn, hfind])
     | some b =>
       cases htp : g.typeParams.isEmpty with
-      | false => exact hFallback (by simp [lowerBytesPrimFn, hfind, htp])
+      | false =>
+        exact hFallback (fun _ _ h => by rw [htp] at h; cases h)
+          (by simp [lowerBytesPrimFn, hfind, htp])
       | true =>
-        cases hbody : bytesPrimOpBody b.op g.params g.result cfg.enums with
-        | none => exact hFallback (by simp [lowerBytesPrimFn, hfind, htp, hbody])
+        cases hbody : bytesPrimOpBody b.op g.params g.result cfg.enums cfg.useIxvmStreamAdapters with
+        | none =>
+          exact hFallback (fun b' hb' _ hs => by
+              rw [hfind] at hb'; injection hb' with hEq; subst hEq; rw [hbody] at hs; simp at hs)
+            (by simp [lowerBytesPrimFn, hfind, htp, hbody])
         | some body' =>
-          have hBodyEq : (lowerBytesPrimFn active cfg.inlineOps g cfg.enums).body = body' := by
+          have hBodyEq : (lowerBytesPrimFn active cfg.inlineOps g cfg.enums cfg.useIxvmStreamAdapters).body = body' := by
             simp [lowerBytesPrimFn, hfind, htp, hbody]
           have hbMem : b ∈ active := List.mem_of_find?_eq_some hfind
           have hneNil : active ≠ [] := List.ne_nil_of_mem hbMem
@@ -3617,10 +3665,13 @@ theorem BytesPrimLowerBridgeGen.backward
             have := List.find?_some hfind; simpa [beq_iff_eq] using this
           have hbSpec := bridge.intrinsicWorld.bindings_ok b hbMem
           by_cases hCanon : g.params.map Prod.snd = b.op.canonicalParamTys ∧ g.result = b.op.canonicalResultTy
-          · rw [hBodyEq] at evBody
+          · have hok : exprCallsOk [] (notAdapterCall adapters) (qualifyExprF F body') = true := by
+              rw [← hBodyEq]
+              exact bridge.fnCallsOk g hg (fun b' hb' _ _ => by
+                rw [hfind] at hb'; injection hb' with hEq; subst hEq; exact hCanon)
+            rw [hBodyEq] at evBody
             obtain ⟨rMid, hOrigMid, evOrig, hrMid⟩ :=
-              evalExprN_valEq_transfer_guarded bridge.auxMO hConst0 hcall
-                (CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _)
+              evalExprN_valEq_transfer_guarded bridge.auxMO bridge.constOk hcall hok
                 (EnvValEq.zip hvs) evBody
             have hbodyC : body' = callE b.op.qualifiedCall (g.params.map fun p => vE p.1) := by
               unfold bytesPrimOpBody at hbody
@@ -3661,11 +3712,12 @@ theorem BytesPrimLowerBridgeGen.backward_fields
     {wPruned wOrig : World F} {cfg : BytesPrimConfig} {fns : List Fn}
     (bridge : BytesPrimLowerBridgeGen wPruned cfg fns wOrig)
     {nm : String} {xs : List F} {hOpt hOrig hOpt' : Heap F} {y : F}
+    (hNotAdap : notAdapterCall (bytesPrimAdapters cfg fns) nm = true)
     (ev : EvalFn wPruned nm (xs.map Value.field) hOpt (.field y) hOpt') :
     ∃ hOrig', EvalFn wOrig nm (xs.map Value.field) hOrig (.field y) hOrig' := by
   have hArgs : ValEqList hOpt hOrig hOpt.length (xs.map Value.field) (xs.map Value.field) :=
     PartialEvalProof.ValEqList.refl_of_pointerFree (by simp [Value.pointerFree])
-  obtain ⟨rOrig, hOrig', evOrig, hr⟩ := bridge.backward hArgs ev
+  obtain ⟨rOrig, hOrig', evOrig, hr⟩ := bridge.backward hNotAdap hArgs ev
   have hrEq : Value.field y = rOrig :=
     PartialEvalProof.ValEq.eq_of_pointerFree (by simp [Value.pointerFree]) hr
   subst hrEq
@@ -3699,14 +3751,15 @@ structure CodecPrimIntrinsicWorldSafe (wOrig : World F) (active : List CodecPrim
 
 def codecPrimAdapters (cfg : CodecPrimConfig) (fns : List Fn) : List Fn :=
   let active := activeCodecPrimBindings cfg
-  if active.isEmpty then [] else demandedCodecPrimAdapters cfg.enums active fns
+  if active.isEmpty then []
+  else demandedCodecPrimAdapters cfg.enums active fns cfg.useIxvmStreamAdapters
 
 def CodecPrimEnumBindSim (wOpt wOrig : World F) (cfg : CodecPrimConfig) (fns : List Fn) : Prop :=
   let active := activeCodecPrimBindings cfg
   ∀ f ∈ fns, ∀ b, active.find? (·.fnName == f.name) = some b →
     f.typeParams.isEmpty = true →
     ¬ (f.params.map Prod.snd = b.op.canonicalParamTys ∧ f.result = b.op.canonicalResultTy) →
-    ∀ body', codecPrimOpBody b.op f.params f.result cfg.enums cfg.splitTagToU32 = some body' →
+    ∀ body', codecPrimOpBody b.op f.params f.result cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters = some body' →
     ∀ (argsOpt argsOrig : List (SourceValue F)) (hOpt hOrig hOpt' : Heap F) (rOpt : SourceValue F) (d : Nat),
       argsOpt.length = f.params.length →
       ValEqList hOpt hOrig hOpt.length argsOpt argsOrig →
@@ -3801,9 +3854,9 @@ private theorem callRewArms_lowerCodecPrimArms (bindings : List CodecPrimBinding
 end
 
 private theorem lowerCodecPrimFn_name_params (bindings : List CodecPrimBinding) (inlineOps : Bool)
-    (f : Fn) (enums : List Aiur.Generic.EnumDecl) (splitTag : Bool) :
-    (lowerCodecPrimFn bindings inlineOps f enums splitTag).name = f.name ∧
-    (lowerCodecPrimFn bindings inlineOps f enums splitTag).params = f.params := by
+    (f : Fn) (enums : List Aiur.Generic.EnumDecl) (splitTag : Bool) (useIxvm : Bool := false) :
+    (lowerCodecPrimFn bindings inlineOps f enums splitTag useIxvm).name = f.name ∧
+    (lowerCodecPrimFn bindings inlineOps f enums splitTag useIxvm).params = f.params := by
   unfold lowerCodecPrimFn
   cases bindings.find? (·.fnName == f.name) with
   | none => exact ⟨rfl, rfl⟩
@@ -3838,10 +3891,10 @@ structure CodecPrimLowerBridgeGen
     let active := activeCodecPrimBindings cfg
     (∀ b, active.find? (·.fnName == f.name) = some b →
       f.typeParams.isEmpty = true →
-      (codecPrimOpBody b.op f.params f.result cfg.enums cfg.splitTagToU32).isSome →
+      (codecPrimOpBody b.op f.params f.result cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).isSome →
       f.params.map Prod.snd = b.op.canonicalParamTys ∧ f.result = b.op.canonicalResultTy) →
     exprCallsOk [] (notAdapterCall (codecPrimAdapters cfg fns))
-      (qualifyExprF F (lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32).body) = true
+      (qualifyExprF F (lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).body) = true
   intrinsicWorld : CodecPrimIntrinsicWorldSafe wOrig (activeCodecPrimBindings cfg)
   enumBindSim : CodecPrimEnumBindSim wMid wOrig cfg fns
 
@@ -3898,17 +3951,17 @@ theorem CodecPrimLowerBridgeGen.backward
   · have hemptyF : (activeCodecPrimBindings cfg).isEmpty = false := Bool.eq_false_iff.mpr hempty
     simp only [hemptyF, Bool.false_eq_true, ↓reduceIte] at hMH hEMO hECO
     set active := activeCodecPrimBindings cfg
-    set adapters := demandedCodecPrimAdapters cfg.enums active fns
-    set fns' := fns.map fun f => lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32
+    set adapters := demandedCodecPrimAdapters cfg.enums active fns cfg.useIxvmStreamAdapters
+    set fns' := fns.map fun f => lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters
     have hAdapEq : codecPrimAdapters cfg fns = adapters := by
       simp [codecPrimAdapters, active, adapters, hemptyF]
     have hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params) fns fns' := by
       rw [List.forall₂_map_right_iff]
       exact List.forall₂_same.mpr fun f _ =>
-        lowerCodecPrimFn_name_params active cfg.inlineOps f cfg.enums cfg.splitTagToU32
+        lowerCodecPrimFn_name_params active cfg.inlineOps f cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters
     have hPlainOpt : ∀ f' ∈ fns', isPlainExpr f'.body = true := by
       intro f' hf'; obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
-      exact lowerCodecPrimFn_plain active cfg.inlineOps cfg.enums cfg.splitTagToU32 (bridge.plain f hf)
+      exact lowerCodecPrimFn_plain active cfg.inlineOps cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters (bridge.plain f hf)
     have hConst0 := hAdapEq ▸ bridge.constOk
     have hECO0 := hAdapEq ▸ hECO
     refine world_transformBodies_withAdapters_valEq_backward bridge.auxMO hrel hMH hEMO
@@ -3916,7 +3969,7 @@ theorem CodecPrimLowerBridgeGen.backward
     intro f f' hf hf' hnm _ aOpt aOrig h1 h2 h1' r1 d resOpt prepOpt hlenOpt hvs hcall evBody
     obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf'
     have hgnm : g.name = f.name :=
-      (lowerCodecPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.splitTagToU32).1.symm.trans hnm
+      (lowerCodecPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).1.symm.trans hnm
     have hgf : g = f := unique_fn_of_nodup bridge.ndNames g f hg hf hgnm
     subst hgf
     have hRewSym : ∀ {symOrig symOpt : String} {arity : Nat} {args : List (SourceValue F)}
@@ -3932,9 +3985,9 @@ theorem CodecPrimLowerBridgeGen.backward
       fun b hb => (bridge.intrinsicWorld.bindings_ok b hb).noColon
     have hFallback : (∀ b, active.find? (·.fnName == g.name) = some b →
         g.typeParams.isEmpty = true →
-        (codecPrimOpBody b.op g.params g.result cfg.enums cfg.splitTagToU32).isSome →
+        (codecPrimOpBody b.op g.params g.result cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).isSome →
         g.params.map Prod.snd = b.op.canonicalParamTys ∧ g.result = b.op.canonicalResultTy) →
-        (lowerCodecPrimFn active cfg.inlineOps g cfg.enums cfg.splitTagToU32).body =
+        (lowerCodecPrimFn active cfg.inlineOps g cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).body =
           lowerCodecPrimExpr active cfg.inlineOps g.body →
         ∃ rOrig hOrig', EvalFn wOrig (qualified g.name) aOrig h2 rOrig hOrig' ∧
           ValEq h1' hOrig' h1'.length r1 rOrig := by
@@ -3948,7 +4001,7 @@ theorem CodecPrimLowerBridgeGen.backward
           (callRewRel_lowerCodecPrimExpr active cfg.inlineOps hNoCol g.body)
           hok (EnvValEq.zip hvs) evBody
       have hprepG : bridge.wMid.prepare (qualified g.name) aOpt = .ok resOpt := by
-        simpa [(lowerCodecPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.splitTagToU32).1] using prepOpt
+        simpa [(lowerCodecPrimFn_name_params active cfg.inlineOps g cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).1] using prepOpt
       exact ⟨rOrig, hOrig', .intro (bridge.origSim g hg aOpt aOrig h1 h2 resOpt hprepG hvs) evOrig, hr⟩
     cases hfind : active.find? (·.fnName == g.name) with
     | none =>
@@ -3959,13 +4012,13 @@ theorem CodecPrimLowerBridgeGen.backward
         exact hFallback (fun _ _ h => by rw [htp] at h; cases h)
           (by simp [lowerCodecPrimFn, hfind, htp])
       | true =>
-        cases hbody : codecPrimOpBody b.op g.params g.result cfg.enums cfg.splitTagToU32 with
+        cases hbody : codecPrimOpBody b.op g.params g.result cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters with
         | none =>
           exact hFallback (fun b' hb' _ hs => by
               rw [hfind] at hb'; injection hb' with hEq; subst hEq; rw [hbody] at hs; simp at hs)
             (by simp [lowerCodecPrimFn, hfind, htp, hbody])
         | some body' =>
-          have hBodyEq : (lowerCodecPrimFn active cfg.inlineOps g cfg.enums cfg.splitTagToU32).body = body' := by
+          have hBodyEq : (lowerCodecPrimFn active cfg.inlineOps g cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters).body = body' := by
             simp [lowerCodecPrimFn, hfind, htp, hbody]
           have hbMem : b ∈ active := List.mem_of_find?_eq_some hfind
           have hneNil : active ≠ [] := List.ne_nil_of_mem hbMem
@@ -4447,13 +4500,14 @@ theorem downstreamPrimLinks_gen_backward_fields
     {nm : String}
     (hNoAdapT : notAdapterCall (containerPrimAdapters tCfg tFns) nm = true)
     (hNoAdapC : notAdapterCall (codecPrimAdapters cCfg cFns) nm = true)
+    (hNoAdapB : notAdapterCall (bytesPrimAdapters bCfg bFns) nm = true)
     (hNoAdapK : notAdapterCall (kernelPrimAdapters kCfg kFns) nm = true)
     {xs : List F} {hFinal hComp hFinal' : Heap F} {y : F}
     (ev : EvalFn wFinal nm (xs.map Value.field) hFinal (.field y) hFinal') :
     ∃ hComp', EvalFn wComp nm (xs.map Value.field) hComp (.field y) hComp' := by
   obtain ⟨hC, evC⟩ := hCont.backward_fields (hOrig := hComp) hNoAdapT ev
   obtain ⟨hB, evB⟩ := hCodec.backward_fields (hOrig := hComp) hNoAdapC evC
-  obtain ⟨hK, evK⟩ := hBytes.backward_fields (hOrig := hComp) evB
+  obtain ⟨hK, evK⟩ := hBytes.backward_fields (hOrig := hComp) hNoAdapB evB
   exact hKern.backward_fields (hOrig := hComp) hNoAdapK evK
 
 end AllFourPrimLinksGen
@@ -7106,6 +7160,9 @@ def witness_bytesPrimBridgeGen :
   origSim := witness_self_providesSim witnessOrigProg witness_orig_ndNames witness_orig_tp
   extPM := fun _ _ _ _ hp => hp
   extMO := extPrepareValEq_of_sources rfl rfl (fun _ _ => rfl)
+  constOk := fun _ _ _ _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _
+  extCallsOk := fun _ _ _ _ _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _
+  fnCallsOk := fun _ _ _ => CompressionIntrinsicsProof.exprCallsOk_true_of_all (fun _ => rfl) _
   intrinsicWorld := ⟨fun h => absurd rfl h, fun _ h => by simp [witnessBytesCfg, BytesPrimLink.activeBytesPrimBindings] at h⟩
   enumBindSim := fun _ _ _ h => by simp [witnessBytesCfg, BytesPrimLink.activeBytesPrimBindings] at h
 
@@ -7227,7 +7284,8 @@ theorem primLinks_nonvacuous_with_enums :
       (xs := [3, 4]) (hType := []) (hOrig := []) witness_eval_typeRew_main
   obtain ⟨hC, evC⟩ := witness_codecPrimBridgeGen.backward_fields (hOrig := [])
     (by simp [codecPrimAdapters, witnessCodecCfg, CodecPrimLink.activeCodecPrimBindings, notAdapterCall]) evMid
-  obtain ⟨hB, evB⟩ := witness_bytesPrimBridgeGen.backward_fields (hOrig := []) evC
+  obtain ⟨hB, evB⟩ := witness_bytesPrimBridgeGen.backward_fields (hOrig := [])
+    (by simp [bytesPrimAdapters, witnessBytesCfg, BytesPrimLink.activeBytesPrimBindings, notAdapterCall]) evC
   obtain ⟨hK, evK⟩ := witness_kernelPrimBridgeGen.backward_fields (hOrig := [])
     (by simp [kernelPrimAdapters, witnessKernCfg, KernelPrimLink.activeKernelPrimBindings, notAdapterCall]) evB
   obtain ⟨hOrig', evOrig⟩ := witness_compressionBridgeExt.backward_fields (hOrig := [])
