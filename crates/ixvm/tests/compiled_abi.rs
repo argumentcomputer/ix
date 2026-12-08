@@ -718,10 +718,11 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
   .unwrap();
   assert!(report.checked && report.certified_policy_enforced);
 
-  // Certified --const-fold + --inline-fuse is accepted when S8-04 clock and 8x depth bounds hold.
+  // Certified --const-fold + --inline-fuse is accepted when S8-04 clock, 8x depth, and u32_d >= 16 bounds hold.
   let mut fused_pin = pin_json.clone();
   fused_pin["const_fold"] = serde_json::json!(true);
   fused_pin["inline_fuse"] = serde_json::json!(true);
+  fused_pin["u32_d"] = serde_json::json!(16u64);
   let fused_report = ixvm::pin::check_pin_bytes(
     "fused.pin.json",
     &serde_json::to_vec(&fused_pin).unwrap(),
@@ -735,6 +736,21 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
       && fused_report.certified_policy_enforced
       && fused_report.const_fold == Some(true)
       && fused_report.inline_fuse == Some(true)
+  );
+
+  // Tamper: inline_fuse=true with u32_d < 16 fails closed.
+  let mut low_u32d_fused = fused_pin.clone();
+  low_u32d_fused["u32_d"] = serde_json::json!(0u64);
+  assert!(
+    ixvm::pin::check_pin_bytes(
+      "low-u32d-fused.pin.json",
+      &serde_json::to_vec(&low_u32d_fused).unwrap(),
+      &pkg_bytes,
+      pkg_digest,
+      Some(ixvm::IXVM_ENTRY),
+    )
+    .unwrap_err()
+    .contains("u32_d")
   );
 
   // Tamper: fused pin violating the 8x 2^56 depth cap or omitting inline_fuse fails closed.

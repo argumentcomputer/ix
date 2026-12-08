@@ -1014,7 +1014,7 @@ impl Formal {
   }
 
   fn role_maps(&self, env: &ixon::Env) -> Arc<crate::lazy_assumed::RoleMaps> {
-    let key = env.role_binding.as_ref().map(|b| b.address);
+    let key = env.role_binding.as_ref().map(|b| b.address.clone());
     {
       let cache =
         self.role_maps_cache.lock().unwrap_or_else(PoisonError::into_inner);

@@ -1566,17 +1566,17 @@ fn host_only_two_field_hints_are_not_classified_as_arena_reads() {
       "version":1,"modulus":Val::ORDER_U64,"enums":[],"maps":[],"tables":[],
       "functions":[{"name":"root","params":[f(),f()],"result":f(),"registers":3,"code":[
         {"op":"hint","channel":channel,"type":f(),"key_type":pair,"key":[0,1],"dest":[2]},
-        {"op":"ret","value":[2]}]}],
+        {"op":"ret","value":[0]}]}],
       "entries":[{"name":"root","function":0,"inputs":[f(),f()],"output":f()}]
     }))
     .unwrap();
     let artifact = activate(raw_artifact(json!({
       "version":1,"modulus":Val::ORDER_U64,
-      "functions":[{"name":"root","chip":"root","witnesses":3,"inputs":[0,1],"output":[2],
+      "functions":[{"name":"root","chip":"root","witnesses":3,"inputs":[0,1],"output":[0],
         "steps":[step(json!({"op":"hint","channel":channel,"instruction":0,
           "type":f(),"key_type":pair,"key":[v(0),v(1)],"dest":[2]}))],
         "writes":writes(3)}],
-      "chips":[{"name":"root","width":3,"inputs":[0,1],"output":[v(2)],
+      "chips":[{"name":"root","width":3,"inputs":[0,1],"output":[v(0)],
         "constraints":[],"sends":[],"memory":[]}]
     })));
     let checked = program.check().unwrap();

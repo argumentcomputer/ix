@@ -58,10 +58,14 @@ pub const NAT_LIMIT_56: u128 = 1u128 << 56;
 /// matching `ConstFoldProof.constFoldFuelSlack true = 1024`.
 pub const CONST_FOLD_FUEL_SLACK: u128 = 1024;
 
+/// Minimum `u32_d` specialization depth required when `--inline-fuse` is
+/// enabled, matching `InlineFuseDriverBridge.u32SpecDepth = 16`.
+pub const U32_SPEC_DEPTH: u64 = 16;
+
 /// Overflow-safe `S8-04` grouped call-depth ceiling check (`natLimit = 2^56`),
 /// matching `CertifiedBuild.checkGroupedCallDepthCap`:
 /// - Unfused (`inline_fuse == false`): `grouped + 1 <= 2^56`,
-/// - Fused (`inline_fuse == true`):
+/// - Fused (`inline_fuse == true`): `u32_d >= U32_SPEC_DEPTH` (16) and
 ///   `8 * grouped + 15 * u32_d + 22 + 1 <= 2^56`,
 ///
 /// where `grouped = (row_cap * inlined_fn_count) * (max_expand_depth + 1) +
@@ -73,6 +77,9 @@ pub fn check_grouped_call_depth_cap(
   inline_fuse: bool,
   u32_d: u64,
 ) -> bool {
+  if inline_fuse && u32_d < U32_SPEC_DEPTH {
+    return false;
+  }
   let rc = u128::from(row_cap);
   let ifc = u128::from(inlined_fn_count);
   let med = u128::from(max_expand_depth);
@@ -96,6 +103,31 @@ pub fn check_grouped_call_depth_cap(
   eff_depth
     .and_then(|v| v.checked_add(1))
     .is_some_and(|depth_plus_1| depth_plus_1 <= NAT_LIMIT_56)
+}
+
+/// Checks consistency of optional `rom_depth_per_row` with `rom_depth` and
+/// `row_cap` in overflow-safe `u128` arithmetic, covering both `ptr_slope == 0`
+/// (`rom_depth == 0, rom_depth_per_row == 0`) and `ptr_slope > 0`
+/// (`rom_depth == row_cap * rom_depth_per_row`).
+pub fn check_rom_depth_per_row(
+  row_cap: u64,
+  ptr_slope: u64,
+  rom_depth: u64,
+  rom_depth_per_row: Option<u64>,
+) -> bool {
+  if row_cap == 0 {
+    return false;
+  }
+  match rom_depth_per_row {
+    None => true,
+    Some(rdpr) => {
+      if ptr_slope == 0 && rom_depth == 0 && rdpr == 0 {
+        return true;
+      }
+      u128::from(row_cap).checked_mul(u128::from(rdpr))
+        == Some(u128::from(rom_depth))
+    },
+  }
 }
 
 /// Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
@@ -574,10 +606,19 @@ pub fn check_pin_bytes_with_policy(
         mismatches.push(msg);
       }
     }
+    if inline_fuse == Some(true)
+      && let Some(ud) = u32_d
+      && ud < U32_SPEC_DEPTH
+    {
+      mismatches.push(format!(
+        "u32_d: inline_fuse=true requires u32_d >= {U32_SPEC_DEPTH}, pin {ud}"
+      ));
+    }
     if let (Some(rc), Some(ifc), Some(med), Some(inf), Some(ud)) =
       (row_cap, inlined_fn_count, max_expand_depth, inline_fuse, u32_d)
       && rc > 0
       && rc <= GOLDILOCKS_MAX_ROW_CAP
+      && (!inf || ud >= U32_SPEC_DEPTH)
       && !check_grouped_call_depth_cap(rc, ifc, med, inf, ud)
     {
       mismatches.push(format!(
@@ -586,14 +627,14 @@ pub fn check_pin_bytes_with_policy(
          natLimit {NAT_LIMIT_56} (2^56)",
       ));
     }
-    if let (Some(rc), Some(rd), Some(rdpr)) =
-      (row_cap, rom_depth, rom_depth_per_row)
-      && u128::from(rc).checked_mul(u128::from(rdpr)) != Some(u128::from(rd))
+    if let (Some(rc), Some(psl), Some(rd), Some(rdpr)) =
+      (row_cap, ptr_slope, rom_depth, rom_depth_per_row)
+      && !check_rom_depth_per_row(rc, psl, rd, Some(rdpr))
     {
       let expected = u128::from(rc).saturating_mul(u128::from(rdpr));
       mismatches.push(format!(
         "rom_depth_per_row: {rdpr} inconsistent with rom_depth={rd} at \
-         row_cap={rc} (expected {expected})",
+         row_cap={rc} (ptr_slope={psl}, expected {expected})",
       ));
     }
     if let (
@@ -1961,7 +2002,7 @@ mod tests {
     assert!(err_ovf.contains("rom_depth_per_row"), "{err_ovf}");
 
     // Non-u64 rom_depth_per_row fails closed.
-    let mut bad_type = consistent_pin;
+    let mut bad_type = consistent_pin.clone();
     bad_type["rom_depth_per_row"] = json!("not-a-u64");
     let err_ty = check_pin_bytes_with_policy(
       "rdpr-bad-type",
@@ -1973,6 +2014,43 @@ mod tests {
     )
     .expect_err("non-u64 rom_depth_per_row must fail closed");
     assert!(err_ty.contains("rom_depth_per_row"), "{err_ty}");
+
+    // ptr_slope == 0 with rom_depth == 0 and rom_depth_per_row == 0 passes,
+    // while mismatched non-zero rom_depth_per_row or rom_depth fails closed.
+    let mut zero_rom = consistent_pin;
+    zero_rom["ptr_slope"] = json!(0u64);
+    zero_rom["rom_depth"] = json!(0u64);
+    zero_rom["rom_depth_per_row"] = json!(0u64);
+    check_pin_bytes_with_policy(
+      "rdpr-zero-ok",
+      &serde_json::to_vec(&zero_rom).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect("ptr_slope=0 with rom_depth=0, rom_depth_per_row=0 must pass");
+    assert!(check_rom_depth_per_row(rc, 0, 0, Some(0)));
+    assert!(!check_rom_depth_per_row(rc, 0, 0, Some(1)));
+    assert!(!check_rom_depth_per_row(rc, 0, 1, Some(0)));
+    assert!(!check_rom_depth_per_row(0, 0, 0, Some(0)));
+
+    let mut zero_rom_bad = zero_rom;
+    zero_rom_bad["rom_depth_per_row"] = json!(1u64);
+    let err_zero = check_pin_bytes_with_policy(
+      "rdpr-zero-bad",
+      &serde_json::to_vec(&zero_rom_bad).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+      PinPolicy::CertifiedIxvm,
+    )
+    .expect_err("ptr_slope=0 with mismatched rom_depth_per_row must fail");
+    assert!(
+      err_zero.contains("rom_depth_per_row")
+        && err_zero.contains("inconsistent"),
+      "{err_zero}"
+    );
   }
 
   #[test]
@@ -2061,6 +2139,44 @@ mod tests {
     assert!(
       err.contains("grouped_call_depth") && err.contains("2^56"),
       "unexpected error: {err}"
+    );
+
+    // Negative control: inline_fuse = true with u32_d < U32_SPEC_DEPTH (16)
+    // must be refused by both check_grouped_call_depth_cap and CertifiedIxvm.
+    assert!(!check_grouped_call_depth_cap(row_cap_37, 3394, 5, true, 0));
+    assert!(!check_grouped_call_depth_cap(
+      row_cap_37,
+      3394,
+      5,
+      true,
+      U32_SPEC_DEPTH - 1
+    ));
+    assert!(check_grouped_call_depth_cap(
+      row_cap_37,
+      3394,
+      5,
+      true,
+      U32_SPEC_DEPTH
+    ));
+    let mut low_u32_d =
+      make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let lobj = low_u32_d.as_object_mut().unwrap();
+    lobj.insert("const_fold".into(), json!(true));
+    lobj.insert("inline_fuse".into(), json!(true));
+    lobj.insert("row_cap".into(), json!(row_cap_37));
+    lobj.insert("fuel_erase_min".into(), json!(1u64 << 61));
+    lobj.insert("u32_d".into(), json!(U32_SPEC_DEPTH - 1));
+    let err_u32 = check_pin_bytes(
+      "fused-low-u32-d",
+      &serde_json::to_vec(&low_u32_d).unwrap(),
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+    )
+    .expect_err("inline_fuse=true with u32_d < 16 must be rejected");
+    assert!(
+      err_u32.contains("u32_d") && err_u32.contains("16"),
+      "unexpected error: {err_u32}"
     );
 
     // Exact +1024 const_fold fuel-slack boundary check.

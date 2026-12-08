@@ -1714,8 +1714,8 @@ impl DevicePlans {
       .enumerate()
       .map(|(s, shard)| {
         let rows = image.shard_rows(&sharding, record, shard, |_| true)?;
-        let bound = u64::try_from(shards.shard_bytes(s, &supported))
-          .unwrap_or(u64::MAX);
+        let bound =
+          u64::try_from(shards.shard_bytes(s, &supported)).unwrap_or(u64::MAX);
         Ok((bound, rows.bytes, rows.seconds))
       })
       .collect::<Result<_, String>>()?;

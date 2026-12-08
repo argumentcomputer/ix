@@ -420,6 +420,11 @@ impl System {
     if proof.to_bytes().map_err(|e| e.to_string())? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
+    if let Some(cap) = self.0.program.row_cap() {
+      let weights =
+        ixvm::pin::circuit_row_weights(&self.0.verifier.system().circuits);
+      ixvm::pin::check_proof_row_cap_weighted(&weights, &proof, Some(cap))?;
+    }
     self.0.verifier.verify_batch(entry, &args, &[], &proof)?;
     Ok(proof.proofs.len())
   }

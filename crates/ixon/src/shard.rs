@@ -5597,12 +5597,11 @@ mod tests {
     let mut unmeasured = base.shards[0].clone();
     unmeasured.measured_record_bytes = 0;
     unmeasured.measured_peak_bytes = 0;
-    let expected_scaled = (predicted_record_bytes(
-      unmeasured.own_size,
-      unmeasured.cross_ingress,
-    ) as f64
-      * RECORD_STORAGE_FACTOR)
-      .round() as u64;
+    let expected_scaled =
+      (predicted_record_bytes(unmeasured.own_size, unmeasured.cross_ingress)
+        as f64
+        * RECORD_STORAGE_FACTOR)
+        .round() as u64;
     assert_eq!(
       ShardManifest::shard_work_estimate(&unmeasured),
       expected_scaled

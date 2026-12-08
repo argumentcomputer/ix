@@ -434,11 +434,19 @@ fn validate_circuit<F: Field>(
           .unwrap_or(0)
       })
       .collect();
-    let sum: u64 = degrees.iter().sum();
-    lookup_degree = lookup_degree.max(sum + 1);
+    let sum = degrees
+      .iter()
+      .try_fold(0u64, |acc, &d| acc.checked_add(d))
+      .ok_or("lookup degree overflow")?;
+    lookup_degree =
+      lookup_degree.max(sum.checked_add(1).ok_or("lookup degree overflow")?);
     for (l, &degree) in group.iter().zip(&degrees) {
-      lookup_degree = lookup_degree
-        .max(u64::from(g.degrees[l.multiplicity.index()]) + sum - degree);
+      let mult = u64::from(g.degrees[l.multiplicity.index()]);
+      let term = sum
+        .checked_sub(degree)
+        .and_then(|rest| mult.checked_add(rest))
+        .ok_or("lookup degree overflow")?;
+      lookup_degree = lookup_degree.max(term);
     }
   }
   let lookup_degree = u32::try_from(lookup_degree)

@@ -552,15 +552,21 @@ impl L3VerifierPins {
           crate::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
-      let allowed_prefixes = [
-        crate::statement::RELEASE_STATEMENT_PREFIX,
-        crate::statement::IXVM_A_STATEMENT_PREFIX,
-      ];
-      if !allowed_prefixes.contains(&self.root_statement_prefix) {
-        return Err(
-          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefixes (ceremony bundles must bind a release statement prefix even with --dev-srs)"
-            .into(),
-        );
+      match self.matched_release_backend() {
+        Some(backend) => {
+          tracing::info!(
+            backend,
+            curve = self.curve.as_str(),
+            setup = self.setup.label(),
+            "L3 root_statement_prefix matched release backend"
+          );
+        },
+        None => {
+          return Err(
+            "L3 root_statement_prefix differs from this release's compiled-in aggregation prefixes (ceremony bundles must bind a release statement prefix even with --dev-srs)"
+              .into(),
+          );
+        },
       }
     }
     validate_wrap_policy(&self.wrap_policy)?;
@@ -596,6 +602,24 @@ impl L3VerifierPins {
       },
     }
     Ok(())
+  }
+
+  /// Returns the release IxVM backend label matched by
+  /// `self.root_statement_prefix` (`Some("IxVM-C")` for
+  /// [`crate::statement::RELEASE_STATEMENT_PREFIX`], `Some("IxVM-A")` for
+  /// [`crate::statement::IXVM_A_STATEMENT_PREFIX`], or `None` for custom or
+  /// development prefixes).
+  pub fn matched_release_backend(&self) -> Option<&'static str> {
+    if self.root_statement_prefix == crate::statement::RELEASE_STATEMENT_PREFIX
+    {
+      Some("IxVM-C")
+    } else if self.root_statement_prefix
+      == crate::statement::IXVM_A_STATEMENT_PREFIX
+    {
+      Some("IxVM-A")
+    } else {
+      None
+    }
   }
 
   /// Recompute the 32-byte terminal statement `S` for `claim_bytes`.
@@ -1161,12 +1185,21 @@ mod tests {
       anchors: ignition_anchors.clone(),
     };
     pins.validate(false).unwrap();
+    assert_eq!(pins.matched_release_backend(), Some("IxVM-C"));
 
     // Ceremony bundles also accept the Aiur-authored IxVM-A release prefix.
     let mut ixvm_a_pins = pins.clone();
     ixvm_a_pins.root_statement_prefix =
       crate::statement::IXVM_A_STATEMENT_PREFIX;
     ixvm_a_pins.validate(false).unwrap();
+    let expected_a = if crate::statement::IXVM_A_STATEMENT_PREFIX
+      == crate::statement::RELEASE_STATEMENT_PREFIX
+    {
+      Some("IxVM-C")
+    } else {
+      Some("IxVM-A")
+    };
+    assert_eq!(ixvm_a_pins.matched_release_backend(), expected_a);
 
     // Ceremony bundles must reject a non-release root VK or non-release
     // statement prefix even when `--dev-srs` (`allow_development = true`) is
@@ -1178,6 +1211,7 @@ mod tests {
 
     let mut spoofed_prefix = pins.clone();
     spoofed_prefix.root_statement_prefix[0] ^= 1;
+    assert_eq!(spoofed_prefix.matched_release_backend(), None);
     assert!(spoofed_prefix.validate(false).is_err());
     assert!(spoofed_prefix.validate(true).is_err());
 

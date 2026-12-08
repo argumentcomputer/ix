@@ -60,7 +60,6 @@ struct RuntimeArtifact {
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
   println!("cargo:rerun-if-changed=../../tools/formal-aiur.keys");
-  println!("cargo:rerun-if-changed=../../tools/ixvm-c.pin.json");
   generate_release_pins();
   for source in SOURCES {
     println!("cargo:rerun-if-changed={source}");
