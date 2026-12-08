@@ -414,17 +414,26 @@ private def schedProg : Lir.Program :=
   }
   { funcs := #[{ name := "sched_test", conv := .sysvExport "sched_test", params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
+private def selectPreSchedule (p : Lir.Program) : Except Select.Error VProgram := do
+  let (funcs, _) ← (Select.selectFuncs false p.funcs.toList.zipIdx).run {}
+  let funcs' := funcs.map fun vf =>
+    CarryChain.optFunc (LoopXmm.optFunc (RegSimdU64.optFunc (RegSimdU8.optFunc (RegSimdMulti.optFunc (RegSimd.optFunc (SinkJump.optFunc (Vec16.optFuncLinear vf)))))))
+  return { funcs := funcs'.toArray, main := p.main }
+
 private def checkSchedule : Bool :=
-  match Select.select schedProg with
-  | .error _ => false
-  | .ok vp =>
-      let vpSched := Schedule.optProgram vp
+  match selectPreSchedule schedProg, Select.select schedProg with
+  | .ok vpPre, .ok vpLive =>
+      let vpSched := Schedule.optProgram vpPre
       let mem := memFromWords [0x123456789ABCDEF0, 0x0FEDCBA987654321]
       let ref := Lir.eval schedProg 200 [Region.heap] mem Region.ctx
-      -- Scheduler actively reorders independent load 2 earlier without changing instruction count
-      vpSched != vp &&
+      -- Scheduler actively reorders independent load 2 earlier without changing instruction count,
+      -- and runs live inside `Select.select`.
+      vpSched != vpPre &&
+      vpLive == vpSched &&
       lowerAndCheck vpSched 1 &&
-      sameDone (Xv.eval vpSched 200 [Region.heap] mem Region.ctx) ref
+      sameDone (Xv.eval vpSched 200 [Region.heap] mem Region.ctx) ref &&
+      sameDone (Xv.eval vpLive 200 [Region.heap] mem Region.ctx) ref
+  | _, _ => false
 
 #guard checkSchedule == true
 

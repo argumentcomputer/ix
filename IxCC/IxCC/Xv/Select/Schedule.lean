@@ -139,101 +139,122 @@ original program order and `!canSwap i j`). -/
 private def mustPrecede (i j : Inst VReg) : Bool :=
   !canSwap i j
 
+private def listSet {α : Type} : List α → Nat → α → List α
+  | [], _, _ => []
+  | _ :: xs, 0, v => v :: xs
+  | x :: xs, i + 1, v => x :: listSet xs i v
+
+private def listModify {α : Type} : List α → Nat → (α → α) → List α
+  | [], _, _ => []
+  | x :: xs, 0, f => f x :: xs
+  | x :: xs, i + 1, f => x :: listModify xs i f
+
+private def interleaveBonus (lastCls cls : SchedClass) : Nat :=
+  match lastCls, cls with
+  | .chain, .mulx => 40
+  | .chain, .load => 35
+  | .mulx, .chain => 40
+  | .load, .chain => 25
+  | .load, .mulx => 30
+  | _, .load => 20
+  | _, .mulx => 18
+  | _, .store => 0
+  | _, _ => 10
+
 /-- Compute a list-scheduled target permutation (list of original indices `0..n-1`)
-for a schedulable segment `seg` (capped at `maxSegLen = 48` for compile-time speed). -/
-private def planOrder (seg : Array (Inst VReg)) : Array Nat := Id.run do
-  let n := seg.size
+for a schedulable segment `seg` (capped at `maxSegLen = 48` for compile-time speed).
+Uses pure structural list recursion so Lean's kernel reduces it cleanly (`D17`). -/
+private def planOrder (seg : List (Inst VReg)) : List Nat :=
+  let n := seg.length
   if n ≤ 1 || n > 48 then
-    return Array.ofFn (n := n) fun i => i.val
-  -- Build DAG edges `u → v` (`u < v` and `mustPrecede seg[u] seg[v]`).
-  let mut succs : Array (Array Nat) := Array.replicate n #[]
-  let mut indeg : Array Nat := Array.replicate n 0
-  for u in [:n] do
-    for v in [u + 1 : n] do
-      if mustPrecede seg[u]! seg[v]! then
-        succs := succs.modify u (·.push v)
-        indeg := indeg.modify v (· + 1)
-  -- Bottom-up critical-path height.
-  let mut height : Array Nat := Array.replicate n 0
-  for k in [:n] do
-    let u := n - 1 - k
-    let mut best := 0
-    for v in succs[u]! do
-      if height[v]! > best then best := height[v]!
-    height := height.set! u (instLatency seg[u]! + best)
-  -- Greedy list scheduling with `mulx`/load ↔ `chain` interleaving.
-  let mut scheduled : Array Bool := Array.replicate n false
-  let mut out : Array Nat := #[]
-  let mut lastCls : SchedClass := .other
-  for _ in [:n] do
-    let mut bestIdx : Option Nat := none
-    let mut bestScore : Nat := 0
-    for u in [:n] do
-      if !scheduled[u]! && indeg[u]! == 0 then
-        let cls := classify seg[u]!
-        let interleaveBonus : Nat :=
-          match lastCls, cls with
-          | .chain, .mulx => 40
-          | .chain, .load => 35
-          | .mulx, .chain => 40
-          | .load, .chain => 25
-          | .load, .mulx => 30
-          | _, .load => 20
-          | _, .mulx => 18
-          | _, .store => 0
-          | _, _ => 10
-        let score := height[u]! * 16 + interleaveBonus
-        match bestIdx with
-        | none => bestIdx := some u; bestScore := score
-        | some b =>
-            if score > bestScore || (score == bestScore && u < b) then
-              bestIdx := some u; bestScore := score
-    match bestIdx with
-    | none => break
-    | some u =>
-        scheduled := scheduled.set! u true
-        out := out.push u
-        lastCls := classify seg[u]!
-        for v in succs[u]! do
-          indeg := indeg.modify v (· - 1)
-  if out.size == n then out else Array.ofFn (n := n) fun i => i.val
+    List.range n
+  else
+    let idxs := List.range n
+    -- Build DAG edges `u → v` (`u < v` and `mustPrecede seg[u] seg[v]`).
+    let (succs, indeg0) :=
+      idxs.foldl (init := (List.replicate n ([] : List Nat), List.replicate n 0))
+        fun (succs, indeg) u =>
+          match seg[u]? with
+          | none => (succs, indeg)
+          | some iu =>
+              (List.range (n - (u + 1))).foldl (init := (succs, indeg)) fun (s, d) off =>
+                let v := u + 1 + off
+                match seg[v]? with
+                | some iv =>
+                    if mustPrecede iu iv then
+                      (listModify s u (v :: ·), listModify d v (· + 1))
+                    else (s, d)
+                | none => (s, d)
+    -- Bottom-up critical-path height.
+    let height :=
+      idxs.foldl (init := List.replicate n 0) fun h k =>
+        let u := n - 1 - k
+        let best := (succs.getD u []).foldl (init := 0) fun acc v =>
+          let hv := h.getD v 0
+          if hv > acc then hv else acc
+        let lat := match seg[u]? with | some iu => instLatency iu | none => 1
+        listSet h u (lat + best)
+    -- Greedy list scheduling with `mulx`/load ↔ `chain` interleaving.
+    let (_, _, outRev, _) :=
+      idxs.foldl (init := (List.replicate n false, indeg0, ([] : List Nat), SchedClass.other))
+        fun (scheduled, indeg, outRev, lastCls) _ =>
+          let best :=
+            idxs.foldl (init := (none : Option (Nat × Nat))) fun cur u =>
+              if !(scheduled.getD u false) && indeg.getD u 0 == 0 then
+                let cls := match seg[u]? with | some iu => classify iu | none => .other
+                let score := height.getD u 0 * 16 + interleaveBonus lastCls cls
+                match cur with
+                | none => some (u, score)
+                | some (b, bScore) =>
+                    if score > bScore || (score == bScore && u < b) then some (u, score) else cur
+              else cur
+          match best with
+          | none => (scheduled, indeg, outRev, lastCls)
+          | some (u, _) =>
+              let scheduled' := listSet scheduled u true
+              let indeg' := (succs.getD u []).foldl (init := indeg) fun d v =>
+                listModify d v (· - 1)
+              let cls := match seg[u]? with | some iu => classify iu | none => .other
+              (scheduled', indeg', u :: outRev, cls)
+    let out := outRev.reverse
+    if out.length == n then out else idxs
+
+private def findIndexFrom : List Nat → Nat → Nat → Nat → Nat
+  | [], _, _, dflt => dflt
+  | x :: xs, pos, want, dflt =>
+      if x == want then pos else findIndexFrom xs (pos + 1) want dflt
+
+private def bubbleLeft : Nat → List Nat → Nat → List Nat → List Nat × List Nat
+  | 0, cur, _, swapsRev => (cur, swapsRev)
+  | fuel + 1, cur, j, swapsRev =>
+      let k := j - 1
+      let a := cur.getD k 0
+      let b := cur.getD j 0
+      let cur' := listSet (listSet cur k b) j a
+      bubbleLeft fuel cur' k (k :: swapsRev)
 
 /-- Convert a target permutation `target` of `[0..n-1]` into a sequence of
 adjacent swap indices transforming `[0..n-1]` into `target` (each step bubbles
 the next desired original index leftward into its slot). -/
-private def orderToSwaps (target : Array Nat) : List Nat := Id.run do
-  let n := target.size
-  let mut cur : Array Nat := Array.ofFn (n := n) fun i => i.val
-  let mut swaps : Array Nat := #[]
-  for pos in [:n] do
-    let want := target[pos]!
-    let mut found := pos
-    for j in [pos : n] do
-      if cur[j]! == want then
-        found := j
-        break
-    let mut j := found
-    for _ in [:n] do
-      if j ≤ pos then break
-      let k := j - 1
-      let a := cur[k]!
-      let b := cur[j]!
-      cur := (cur.set! k b).set! j a
-      swaps := swaps.push k
-      j := k
-  return swaps.toList
+private def orderToSwaps (target : List Nat) : List Nat :=
+  let n := target.length
+  let (_, swapsRev) :=
+    (List.range n).foldl (init := (List.range n, ([] : List Nat))) fun (cur, swapsRev) pos =>
+      let want := target.getD pos pos
+      let found := findIndexFrom (cur.drop pos) pos want pos
+      bubbleLeft (found - pos) cur found swapsRev
+  swapsRev.reverse
 
 /-- Schedule one contiguous schedulable segment, gated by `applyValidSwaps`. -/
 def scheduleSeg (seg : List (Inst VReg)) : List (Inst VReg) :=
   if seg.length ≤ 1 then seg
   else
-    let arr := seg.toArray
     -- Fast skip: only schedule segments containing at least one load, `mulx`, or `.chain`.
-    let interesting := arr.any fun i =>
+    let interesting := seg.any fun i =>
       match classify i with | .load | .mulx | .chain => true | _ => false
     if !interesting then seg
     else
-      let target := planOrder arr
+      let target := planOrder seg
       let swaps := orderToSwaps target
       if swaps.isEmpty then seg
       else applyValidSwaps seg swaps
@@ -256,10 +277,10 @@ def scheduleBody (is : List (Inst VReg)) : List (Inst VReg) :=
 
 /-- Schedule every block of a function. -/
 def optFunc (f : Func VReg) : Func VReg :=
-  { f with blocks := f.blocks.map fun b => { b with body := (scheduleBody b.body.toList).toArray } }
+  { f with blocks := (f.blocks.toList.map fun b => { b with body := (scheduleBody b.body.toList).toArray }).toArray }
 
 /-- Schedule every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=
-  { p with funcs := p.funcs.map optFunc }
+  { p with funcs := (p.funcs.toList.map optFunc).toArray }
 
 end IxCC.Xv.Select.Schedule

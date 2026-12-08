@@ -673,10 +673,12 @@ def Replayed.checkDefAsserts (rd : Src.KernelFront.Reading)
     let asserts := rd.assertsMap a.front.src
     do
       Recheck.DefAsserts.checkMidNoUnsafeInline asserts a.front.src a.front.lam c.rc.base.mid
+      let gcMap := (Lir.Gc.compactExports a.optLir).2
+      let preGcFrames := Lir.Gc.unmapList gcMap default c.rc.base.frames
       let preCtx := Recheck.DefAsserts.ctxOfRcFront
-        a.front a.front.lowered.program c.rc.base.frames
+        a.front a.front.lowered.program preGcFrames
       Recheck.DefAsserts.check preCtx asserts none
-      let postCtx := Recheck.DefAsserts.ctxOfRcFront a.front a.optLir c.rc.base.frames
+      let postCtx := Recheck.DefAsserts.ctxOfRcFront a.front a.optLir preGcFrames
       Recheck.DefAsserts.check postCtx asserts witness?
 
 /-- `Replayed.checkDefAsserts` on `.plainRc` agrees definitionally with

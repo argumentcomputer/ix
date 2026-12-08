@@ -124,4 +124,41 @@ def compact (roots : List FunId) (P : Program) : Program × Array (Option FunId)
 def compactExports (P : Program) : Program × Array (Option FunId) :=
   compact (exportRoots P) P
 
+/-- Recover the dense inverse mapping `newId ↦ oldId` from a compaction map
+`map : Array (Option FunId)` produced by `buildRemap`: retained functions appear
+in ascending order of `oldId`, so `inv[newId]? = some oldId` iff
+`map[oldId]? = some (some newId)`. -/
+def invertMap (map : Array (Option FunId)) : Array FunId :=
+  (List.range map.size).foldl (init := #[]) fun inv oldId =>
+    match map[oldId]? with
+    | some (some _) => inv.push oldId
+    | _ => inv
+
+/-- Pull back a per-function environment / clobber table `env : FunId → α` across
+a compaction map `map`, falling back to `defaultVal` for out-of-bounds indices. -/
+def remapEnv {α : Type} (map : Array (Option FunId)) (defaultVal : α)
+    (env : FunId → α) : FunId → α :=
+  let inv := invertMap map
+  fun newId =>
+    match inv[newId]? with
+    | some oldId => env oldId
+    | none => defaultVal
+
+/-- Pull back an optional per-function representation table
+`reps : FunId → Option α` across a compaction map `map`. -/
+def remapReps {α : Type} (map : Array (Option FunId))
+    (reps : FunId → Option α) : FunId → Option α :=
+  remapEnv map none reps
+
+/-- Lift compacted per-function data (`compactItems[newId]`) back to pre-GC
+`FunId` indices via `map`: retained function `oldId` (where `map[oldId]? =
+some (some newId)`) receives `compactItems[newId]?.getD defaultVal`, while
+pruned functions receive `defaultVal`. -/
+def unmapList {α : Type} (map : Array (Option FunId)) (defaultVal : α)
+    (compactItems : List α) : List α :=
+  let arr := compactItems.toArray
+  map.toList.map fun
+    | some newId => arr[newId]?.getD defaultVal
+    | none => defaultVal
+
 end IxCC.Lir.Gc

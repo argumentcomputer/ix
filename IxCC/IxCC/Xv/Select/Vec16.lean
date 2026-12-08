@@ -2,12 +2,16 @@ import IxCC.Xv.Select.Basic
 import IxCC.Xv.Select.SinkJump
 import IxCC.Xv.Select.RegSimd
 import IxCC.Xv.Select.RegSimdMulti
+import IxCC.Xv.Select.RegSimdU8
+import IxCC.Xv.Select.RegSimdU64
+import IxCC.Xv.Select.LoopXmm
 import IxCC.Xv.Select.CarryChain
+import IxCC.Xv.Select.Schedule
 
 /-!
-# Post-selection 16-byte SSE2 zero-coalescing, SIMD, and carry-chain pipeline (`Xv.Select.Vec16`)
+# Post-selection portable `.base` SIMD, carry-chain, and scheduling pipeline (`Xv.Select.Vec16`)
 
-Orchestrates the five certified post-selection passes on `Xv.Func VReg` while
+Orchestrates the nine certified post-selection passes on `Xv.Func VReg` while
 preserving the exact identity clock map (`optProgram_eval_eq`, `optProgram_sim`):
 
 1. **`optFuncLinear` (`zero16`)**: coalesces `N` contiguous zero-immediate stores
@@ -19,7 +23,11 @@ preserving the exact identity clock map (`optProgram_eval_eq`, `optProgram_sim`)
 4. **`RegSimdMulti.optFunc`**: multi-base / indexed / overlapping-read-window
    128-bit SSE2 SLP vectorization (zero-guard fast path + 3-inst strict-SSA
    non-overlap guard when needed).
-5. **`CarryChain.optFunc`**: multi-limb carry/borrow chain fusion up to `X86.maxChain`. -/
+5. **`RegSimdU8.optFunc`**: 16-lane `u8` 128-bit SSE2 SLP vectorization.
+6. **`RegSimdU64.optFunc`**: 2-lane `u64` 128-bit SSE2 SLP vectorization.
+7. **`LoopXmm.optFunc`**: cross-block `XMM` loop promotion for invariant 16-byte rows.
+8. **`CarryChain.optFunc`**: multi-limb carry/borrow chain fusion up to `X86.maxChain`.
+9. **`Schedule.optFunc`**: translation-validated intra-block DAG instruction scheduling. -/
 
 namespace IxCC.Xv.Select.Vec16
 
@@ -106,11 +114,19 @@ def optProgramLinear (p : VProgram) : VProgram :=
 /-! ## Combined entry points -/
 
 /-- Rewrite a single function: `zero16` coalescing, sole-predecessor block
-sinking (`SinkJump`), register-resident 128-bit SLP (`RegSimd`), multi-base /
-indexed 128-bit SLP (`RegSimdMulti`), then multi-limb carry-chain fusion
-(`CarryChain`). -/
+sinking (`SinkJump`), register-resident 128-bit SLP (`RegSimd`, `RegSimdMulti`,
+`RegSimdU8`, `RegSimdU64`), cross-block `XMM` loop promotion (`LoopXmm`),
+multi-limb carry-chain fusion (`CarryChain`), and DAG scheduling (`Schedule`). -/
 def optFunc (f : Func VReg) : Func VReg :=
-  CarryChain.optFunc (RegSimdMulti.optFunc (RegSimd.optFunc (SinkJump.optFunc (optFuncLinear f))))
+  Schedule.optFunc
+    (CarryChain.optFunc
+      (LoopXmm.optFunc
+        (RegSimdU64.optFunc
+          (RegSimdU8.optFunc
+            (RegSimdMulti.optFunc
+              (RegSimd.optFunc
+                (SinkJump.optFunc
+                  (optFuncLinear f))))))))
 
 /-- Rewrite every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=

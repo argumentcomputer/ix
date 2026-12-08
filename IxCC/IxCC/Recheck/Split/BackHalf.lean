@@ -657,9 +657,10 @@ def runOptSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.OptReplayCert
   let f ← Recheck.runLir cfg P cert.base
   let structLir := Lir.Opt.run f.lowered.program
   let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
-  let bcfg := OptReplay.optBackendConfig cfg f cert.base
+  let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+  let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
   let (xv, xl, stacked, program, exports) ←
-    backHalfSplit optLir cert.base.alloc cert.base.frames cert.base.order bcfg.reps bcfg.env
+    backHalfSplit compactLir cert.base.alloc cert.base.frames cert.base.order bcfg.reps bcfg.env
       Err.ofBackend
   Recheck.checkSymbols stacked.exports
   let backend ← (Backend.finish xl.main stacked program exports
@@ -679,9 +680,10 @@ def runOptSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
       match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
       | .error e => (.error e, memo)
       | .ok optLir =>
-          let bcfg := OptReplay.optBackendConfig cfg f cert.base
+          let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+          let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
           let (res, memo') :=
-            backHalfSplitMemo memo optLir cert.base.alloc cert.base.frames cert.base.order
+            backHalfSplitMemo memo compactLir cert.base.alloc cert.base.frames cert.base.order
               bcfg.reps bcfg.env Err.ofBackend
           let out : Except Err OptReplay.OptArtifact := do
             let (xv, xl, stacked, program, exports) ← res
@@ -700,9 +702,10 @@ def runOptRcSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOptReplay
   let f ← RcReplay.runFrontUnified cfg P cert.rc
   let structLir := Lir.Opt.run f.lowered.program
   let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
-  let bcfg := OptReplay.rcOptBackendConfig cfg f cert.rc.base
+  let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+  let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
   let (xv, xl, stacked, program, exports) ←
-    backHalfSplit optLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+    backHalfSplit compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
       bcfg.reps bcfg.env Err.ofBackend
   Recheck.checkSymbols stacked.exports
   let backend ← (Backend.finish xl.main stacked program exports
@@ -722,9 +725,10 @@ def runOptRcSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
       match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
       | .error e => (.error e, memo)
       | .ok optLir =>
-          let bcfg := OptReplay.rcOptBackendConfig cfg f cert.rc.base
+          let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+          let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
           let (res, memo') :=
-            backHalfSplitMemo memo optLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+            backHalfSplitMemo memo compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
               bcfg.reps bcfg.env Err.ofBackend
           let out : Except Err OptReplay.RcOptArtifact := do
             let (xv, xl, stacked, program, exports) ← res

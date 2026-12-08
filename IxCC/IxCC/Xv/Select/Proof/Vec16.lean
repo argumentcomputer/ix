@@ -2,14 +2,18 @@ import IxCC.Xv.Select.Vec16
 import IxCC.Xv.Select.Proof.SinkJump
 import IxCC.Xv.Select.Proof.RegSimd
 import IxCC.Xv.Select.Proof.RegSimdMulti
+import IxCC.Xv.Select.Proof.RegSimdU8
+import IxCC.Xv.Select.Proof.RegSimdU64
+import IxCC.Xv.Select.Proof.LoopXmm
 import IxCC.Xv.Select.Proof.CarryChain
+import IxCC.Xv.Select.Proof.Schedule
 import IxCC.Xv.Select.Proof.XvSteps
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.XvRow
 import IxCC.Xv.Validate.Proof.Fuel
 
 /-!
-# Correctness of post-selection 16-byte SSE2 zero-coalescing (`Xv.Select.Proof.Vec16`)
+# Correctness of post-selection portable `.base` SIMD, carry-chain, and scheduling pipeline (`Xv.Select.Proof.Vec16`)
 
 Proves that `Vec16.optProgram` refines its input `Xv.VProgram` with the
 identity clock map (`optProgram_eval_eq`, `optProgram_sim`):
@@ -26,7 +30,8 @@ identity clock map (`optProgram_eval_eq`, `optProgram_sim`):
    the target stutters (`Star.refl`, 0 steps) for the first `K - 1` source steps
    and fires the single `Inst.vec16` on the `K`-th source step.
 4. **Composition (`optFunc_spec`, `optProgram_eval_eq`, `optProgram_sim`)**:
-   composes `optProgramLinear` with `SinkJump` and `RegSimd`. -/
+   composes `optProgramLinear` with `SinkJump`, `RegSimd`, `RegSimdMulti`,
+   `RegSimdU8`, `RegSimdU64`, `LoopXmm`, `CarryChain`, and `Schedule`. -/
 
 namespace IxCC.Xv.Select.Proof.Vec16
 
@@ -1561,36 +1566,78 @@ structure FuncOpt (f f' : Func VReg) where
   conv : f'.conv = f.conv
 
 theorem optFunc_spec (f : Func VReg) : FuncOpt f (optFunc f) :=
+  let f1 := optFuncLinear f
+  let f2 := Select.SinkJump.optFunc f1
+  let f3 := Select.RegSimd.optFunc f2
+  let f4 := Select.RegSimdMulti.optFunc f3
+  let f5 := Select.RegSimdU8.optFunc f4
+  let f6 := Select.RegSimdU64.optFunc f5
+  let f7 := Select.LoopXmm.optFunc f6
+  let f8 := Select.CarryChain.optFunc f7
   let h1 := optFuncLinear_spec f
-  let h2 := SinkJump.optFunc_spec (optFuncLinear f)
-  let h3 := RegSimd.optFunc_spec (Select.SinkJump.optFunc (optFuncLinear f))
-  let h4 := RegSimdMulti.optFunc_spec (Select.RegSimd.optFunc (Select.SinkJump.optFunc (optFuncLinear f)))
-  let h5 := CarryChain.optFunc_spec (Select.RegSimdMulti.optFunc (Select.RegSimd.optFunc (Select.SinkJump.optFunc (optFuncLinear f))))
-  ⟨h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params))),
-   h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results))),
-   h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv)))⟩
+  let h2 := SinkJump.optFunc_spec f1
+  let h3 := RegSimd.optFunc_spec f2
+  let h4 := RegSimdMulti.optFunc_spec f3
+  let h5 := RegSimdU8.optFunc_spec f4
+  let h6 := RegSimdU64.optFunc_spec f5
+  let h7 := LoopXmm.optFunc_spec f6
+  let h8 := CarryChain.optFunc_spec f7
+  let h9 := Schedule.optFunc_spec f8
+  ⟨h9.1.trans (h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params))))))),
+   h9.2.1.trans (h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results))))))),
+   h9.2.2.trans (h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv)))))))⟩
 
 private theorem optProgram_eq_compose (q : VProgram) :
-    optProgram q = Select.CarryChain.optProgram (Select.RegSimdMulti.optProgram (Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramLinear q)))) := by
-  unfold optProgram Select.CarryChain.optProgram Select.RegSimdMulti.optProgram Select.RegSimd.optProgram Select.SinkJump.optProgram optProgramLinear optFunc
-  cases q
-  congr 1
-  apply Array.ext'
-  simp [List.map_map, Function.comp_def]
+    optProgram q =
+      Select.Schedule.optProgram
+        (Select.CarryChain.optProgram
+          (Select.LoopXmm.optProgram
+            (Select.RegSimdU64.optProgram
+              (Select.RegSimdU8.optProgram
+                (Select.RegSimdMulti.optProgram
+                  (Select.RegSimd.optProgram
+                    (Select.SinkJump.optProgram
+                      (optProgramLinear q)))))))) := by
+  cases q with
+  | mk funcs main =>
+    simp only [optProgram, Select.Schedule.optProgram, Select.CarryChain.optProgram,
+      Select.LoopXmm.optProgram, Select.RegSimdU64.optProgram, Select.RegSimdU8.optProgram,
+      Select.RegSimdMulti.optProgram, Select.RegSimd.optProgram, Select.SinkJump.optProgram,
+      optProgramLinear]
+    refine congrArg (fun fs => ({ funcs := fs, main := main } : VProgram)) ?_
+    apply Array.ext'
+    simp only [List.map_map, Function.comp_def]
+    exact List.map_congr_left fun _ _ => rfl
 
 theorem optProgram_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
     (hk : Xv.eval q k args mem ctx ≠ .stuck) :
     Xv.eval (optProgram q) k args mem ctx = Xv.eval q k args mem ctx := by
   rw [optProgram_eq_compose]
+  let q1 := optProgramLinear q
+  let q2 := Select.SinkJump.optProgram q1
+  let q3 := Select.RegSimd.optProgram q2
+  let q4 := Select.RegSimdMulti.optProgram q3
+  let q5 := Select.RegSimdU8.optProgram q4
+  let q6 := Select.RegSimdU64.optProgram q5
+  let q7 := Select.LoopXmm.optProgram q6
+  let q8 := Select.CarryChain.optProgram q7
   have h1 := optProgramLinear_eval_eq q hk
-  have hk1 : Xv.eval (optProgramLinear q) k args mem ctx ≠ .stuck := by rwa [h1]
-  have h2 := (SinkJump.optProgram_eval_eq (optProgramLinear q) hk1).trans h1
-  have hk2 : Xv.eval (Select.SinkJump.optProgram (optProgramLinear q)) k args mem ctx ≠ .stuck := by rwa [h2]
-  have h3 := (RegSimd.optProgram_eval_eq (Select.SinkJump.optProgram (optProgramLinear q)) hk2).trans h2
-  have hk3 : Xv.eval (Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramLinear q))) k args mem ctx ≠ .stuck := by rwa [h3]
-  have h4 := (RegSimdMulti.optProgram_eval_eq (Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramLinear q))) hk3).trans h3
-  have hk4 : Xv.eval (Select.RegSimdMulti.optProgram (Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramLinear q)))) k args mem ctx ≠ .stuck := by rwa [h4]
-  exact (CarryChain.optProgram_eval_eq (Select.RegSimdMulti.optProgram (Select.RegSimd.optProgram (Select.SinkJump.optProgram (optProgramLinear q)))) hk4).trans h4
+  have hk1 : Xv.eval q1 k args mem ctx ≠ .stuck := by rwa [h1]
+  have h2 := (SinkJump.optProgram_eval_eq q1 hk1).trans h1
+  have hk2 : Xv.eval q2 k args mem ctx ≠ .stuck := by rwa [h2]
+  have h3 := (RegSimd.optProgram_eval_eq q2 hk2).trans h2
+  have hk3 : Xv.eval q3 k args mem ctx ≠ .stuck := by rwa [h3]
+  have h4 := (RegSimdMulti.optProgram_eval_eq q3 hk3).trans h3
+  have hk4 : Xv.eval q4 k args mem ctx ≠ .stuck := by rwa [h4]
+  have h5 := (RegSimdU8.optProgram_eval_eq q4 hk4).trans h4
+  have hk5 : Xv.eval q5 k args mem ctx ≠ .stuck := by rwa [h5]
+  have h6 := (RegSimdU64.optProgram_eval_eq q5 hk5).trans h5
+  have hk6 : Xv.eval q6 k args mem ctx ≠ .stuck := by rwa [h6]
+  have h7 := (LoopXmm.optProgram_eval_eq q6 hk6).trans h6
+  have hk7 : Xv.eval q7 k args mem ctx ≠ .stuck := by rwa [h7]
+  have h8 := (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+  have hk8 : Xv.eval q8 k args mem ctx ≠ .stuck := by rwa [h8]
+  exact (Schedule.optProgram_eval_eq q8 hk8).trans h8
 
 theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx) (fun k => Xv.eval (optProgram q) k args mem ctx) where

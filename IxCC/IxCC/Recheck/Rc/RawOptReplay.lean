@@ -42,12 +42,12 @@ def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (lir 
     (plan : Option Lir.Opt.ProgPlan) : Except Err RcOptArtifact := do
   let structLir := Lir.Opt.run f.lowered.program
   let optLir ← checkOptCert structLir lir plan
-  let rcEnv := rcOptEnv cfg f base
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
-  (Xv.Validate.program rcEnv xv base.alloc).mapError Err.ofValidate
+  let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+  let bcfg := rcOptCompactBackendConfig cfg f base gcMap
+  let xv ← (Xv.Select.select compactLir).mapError Err.ofSelect
+  (Xv.Validate.program bcfg.env xv base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
-  let bcfg := rcOptBackendConfig cfg f base
   let (stacked, program, exports) ← (Backend.lay xl bcfg).mapError Err.ofBackend
   Recheck.checkSymbols stacked.exports
   let backend ← (Backend.finish xl.main stacked program exports (rcOptProvenance cfg f)).mapError

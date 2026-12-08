@@ -937,4 +937,149 @@ theorem compact_sim_root {roots : List FunId} {P : Program} {r r' : FunId}
         exact compact_forward roots P
       exact hfwd.sim hrel (runs_eval hinit) (runs_eval hinitQ)
 
+/-! ## Inverse mapping, metadata pullback, and `compactExports` lemmas -/
+
+private theorem foldl_range_ext {α : Type} {f₁ f₂ : α → Nat → α} :
+    ∀ k : Nat, ∀ init : α, (∀ acc i, i < k → f₁ acc i = f₂ acc i) →
+    (List.range k).foldl f₁ init = (List.range k).foldl f₂ init
+  | 0, _, _ => rfl
+  | k + 1, init, h => by
+      simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
+      rw [foldl_range_ext k init (fun acc i hi => h acc i (by omega)), h _ k (by omega)]
+
+/-- `invertMap` recovers the exact `kept` array of `buildRemap`. -/
+theorem invertMap_buildRemap (seen : NatSet) :
+    ∀ n : Nat, invertMap (buildRemap n seen).2 = (buildRemap n seen).1
+  | 0 => rfl
+  | n + 1 => by
+      have hstep : buildRemap (n + 1) seen =
+          let (kept, map) := buildRemap n seen
+          if seen.contains n then (kept.push n, map.push (some kept.size)) else (kept, map.push none) := by
+        simp [buildRemap, List.range_succ, List.foldl_append]
+      rw [hstep]
+      have hmsz : (buildRemap n seen).2.size = n := (buildRemap_range_inv seen n).2.1
+      have ih := invertMap_buildRemap seen n
+      dsimp only
+      by_cases hsn : seen.contains n = true
+      · simp only [hsn, ↓reduceIte]
+        unfold invertMap at ih ⊢
+        rw [Array.size_push, hmsz]
+        simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
+        have hpush : ((buildRemap n seen).2.push (some (buildRemap n seen).1.size))[n]? =
+            some (some (buildRemap n seen).1.size) := by
+          simpa [hmsz] using
+            (Array.getElem?_push_size (xs := (buildRemap n seen).2) (x := some (buildRemap n seen).1.size))
+        rw [hpush]
+        dsimp only
+        have hfold :
+            (List.range n).foldl (init := (#[] : Array FunId)) (fun inv oldId =>
+              match ((buildRemap n seen).2.push (some (buildRemap n seen).1.size))[oldId]? with
+              | some (some _) => inv.push oldId
+              | _ => inv) =
+            (List.range n).foldl (init := (#[] : Array FunId)) (fun inv oldId =>
+              match (buildRemap n seen).2[oldId]? with
+              | some (some _) => inv.push oldId
+              | _ => inv) :=
+          foldl_range_ext n #[] fun acc i hi => by
+            have hlt : i < (buildRemap n seen).2.size := by omega
+            rw [Array.getElem?_push_lt hlt, Array.getElem?_eq_getElem hlt]
+        rw [hmsz] at ih
+        exact congrArg (fun a => a.push n) (hfold.trans ih)
+      · have hsnf : seen.contains n = false := Bool.eq_false_iff.mpr hsn
+        simp only [hsnf, Bool.false_eq_true, ↓reduceIte]
+        unfold invertMap at ih ⊢
+        rw [Array.size_push, hmsz]
+        simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
+        have hpush : ((buildRemap n seen).2.push none)[n]? = some none := by
+          simpa [hmsz] using
+            (Array.getElem?_push_size (xs := (buildRemap n seen).2) (x := none))
+        rw [hpush]
+        dsimp only
+        have hfold :
+            (List.range n).foldl (init := (#[] : Array FunId)) (fun inv oldId =>
+              match ((buildRemap n seen).2.push none)[oldId]? with
+              | some (some _) => inv.push oldId
+              | _ => inv) =
+            (List.range n).foldl (init := (#[] : Array FunId)) (fun inv oldId =>
+              match (buildRemap n seen).2[oldId]? with
+              | some (some _) => inv.push oldId
+              | _ => inv) :=
+          foldl_range_ext n #[] fun acc i hi => by
+            have hlt : i < (buildRemap n seen).2.size := by omega
+            rw [Array.getElem?_push_lt hlt, Array.getElem?_eq_getElem hlt]
+        rw [hmsz] at ih
+        exact hfold.trans ih
+
+/-- For every retained function `oldId ↦ newId`, `invertMap` maps `newId` back to `oldId`. -/
+theorem invertMap_compact_at {roots : List FunId} {P : Program} {oldId newId : FunId}
+    (hmap : (compact roots P).2[oldId]? = some (some newId)) :
+    (invertMap (compact roots P).2)[newId]? = some oldId := by
+  dsimp only [compact] at hmap ⊢
+  rw [invertMap_buildRemap]
+  exact (buildRemap_range_inv (reachable roots P) P.funcs.size).2.2.2 oldId newId hmap |>.2.2.2
+
+/-- Pulling back `env` via `remapEnv` preserves `env oldId` at `newId`. -/
+theorem remapEnv_at {α : Type} {roots : List FunId} {P : Program} {oldId newId : FunId}
+    {defaultVal : α} {env : FunId → α}
+    (hmap : (compact roots P).2[oldId]? = some (some newId)) :
+    remapEnv (compact roots P).2 defaultVal env newId = env oldId := by
+  unfold remapEnv
+  rw [invertMap_compact_at hmap]
+
+/-- Pulling back `reps` via `remapReps` preserves `reps oldId` at `newId`. -/
+theorem remapReps_at {α : Type} {roots : List FunId} {P : Program} {oldId newId : FunId}
+    {reps : FunId → Option α}
+    (hmap : (compact roots P).2[oldId]? = some (some newId)) :
+    remapReps (compact roots P).2 reps newId = reps oldId :=
+  remapEnv_at hmap
+
+/-- Lifting compacted list entries via `unmapList` recovers `items[newId]` at `oldId`. -/
+theorem unmapList_at {α : Type} {map : Array (Option FunId)} {oldId newId : FunId}
+    {defaultVal : α} {items : List α} {x : α}
+    (hmap : map[oldId]? = some (some newId))
+    (hx : items[newId]? = some x) :
+    (unmapList map defaultVal items)[oldId]? = some x := by
+  unfold unmapList
+  rw [List.getElem?_map]
+  have htl : map.toList[oldId]? = some (some newId) := by simpa using hmap
+  rw [htl]
+  simp [hx]
+
+/-- Any `.sysvExport` function in `P` is a member of `exportRoots P`. -/
+theorem mem_exportRoots_of_sysvExport {P : Program} {g : FunId} {F : Func} {sym : String}
+    (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym) :
+    g ∈ exportRoots P := by
+  unfold exportRoots
+  rw [List.mem_cons]
+  right
+  rw [List.mem_filterMap]
+  have hget : P.funcs.toList[g]? = some F := by simpa using hF
+  refine ⟨(F, g), ?_, ?_⟩
+  · have hzi : (P.funcs.toList.zipIdx)[g]? = some (F, g) := by
+      simp [List.getElem?_zipIdx, hget]
+    exact List.mem_of_getElem? hzi
+  · simp [hconv]
+
+/-- `compactExports` retains every `.sysvExport` function, preserving its calling
+convention, name, parameters, and result count. -/
+theorem compactExports_preserves_sysvExport {P : Program} {g : FunId} {F : Func} {sym : String}
+    (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym) :
+    ∃ g' F', (compactExports P).2[g]? = some (some g') ∧
+      (compactExports P).1.funcs[g']? = some F' ∧
+      F'.conv = .sysvExport sym ∧ F'.name = F.name ∧ F'.params = F.params ∧ F'.results = F.results := by
+  obtain ⟨g', F', hmap, hF', hc, hn, hp, hr⟩ :=
+    compact_preserves_root (mem_exportRoots_of_sysvExport hF hconv) hF
+  exact ⟨g', F', hmap, hF', hc.trans hconv, hn, hp, hr⟩
+
+/-- `compactExports` simulates `P` with exact value/memory equality and identity clock
+starting from any `.sysvExport` function `g` remapped to `g'`. -/
+theorem compactExports_sim_sysvExport {P : Program} {g g' : FunId} {F : Func} {sym : String}
+    (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym)
+    (hmap : (compactExports P).2[g]? = some (some g'))
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id
+      (fun k => Lir.eval { P with main := g } k args mem ctx)
+      (fun k => Lir.eval { (compactExports P).1 with main := g' } k args mem ctx) :=
+  compact_sim_root (mem_exportRoots_of_sysvExport hF hconv) hmap args mem ctx
+
 end IxCC.Lir.Gc

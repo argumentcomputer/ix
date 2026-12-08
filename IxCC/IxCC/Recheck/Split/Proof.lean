@@ -1775,14 +1775,16 @@ theorem runOptSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.OptRep
       | error _ => rfl
       | ok optLir =>
           dsimp only
-          let bcfg := OptReplay.optBackendConfig cfg f cert.base
-          have hb := backHalfSplit_eq optLir cert.base.alloc cert.base.frames cert.base.order
+          let compactLir := (Lir.Gc.compactExports optLir).1
+          let gcMap := (Lir.Gc.compactExports optLir).2
+          let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
+          have hb := backHalfSplit_eq compactLir cert.base.alloc cert.base.frames cert.base.order
             bcfg.reps bcfg.env bcfg.provenance Err.ofBackend
           have hcfg : ({ layouts := some cert.base.frames, order := some cert.base.order,
                          reps := bcfg.reps, provenance := bcfg.provenance, env := bcfg.env } : Backend.Config) = bcfg :=
             backendConfig_reconstruct bcfg cert.base.frames cert.base.order rfl rfl rfl
           rw [hb, hcfg]
-          exact backHalf_bind_flat optLir cert.base.alloc bcfg Err.ofBackend _
+          exact backHalf_bind_flat compactLir cert.base.alloc bcfg Err.ofBackend _
 
 /-- Exact equality + cache coherence for `runOptSplitMemo`. -/
 theorem runOptSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
@@ -1800,8 +1802,10 @@ theorem runOptSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
       | error _ => exact ⟨rfl, hm⟩
       | ok optLir =>
           dsimp only
-          let bcfg := OptReplay.optBackendConfig cfg f cert.base
-          have h := backHalfSplitMemo_eq hm optLir cert.base.alloc cert.base.frames cert.base.order
+          let compactLir := (Lir.Gc.compactExports optLir).1
+          let gcMap := (Lir.Gc.compactExports optLir).2
+          let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
+          have h := backHalfSplitMemo_eq hm compactLir cert.base.alloc cert.base.frames cert.base.order
             bcfg.reps bcfg.env Err.ofBackend
           exact ⟨by rw [h.1], h.2⟩
 
@@ -1817,14 +1821,16 @@ theorem runOptRcSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOp
       | error _ => rfl
       | ok optLir =>
           dsimp only
-          let bcfg := OptReplay.rcOptBackendConfig cfg f cert.rc.base
-          have hb := backHalfSplit_eq optLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+          let compactLir := (Lir.Gc.compactExports optLir).1
+          let gcMap := (Lir.Gc.compactExports optLir).2
+          let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
+          have hb := backHalfSplit_eq compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
             bcfg.reps bcfg.env bcfg.provenance Err.ofBackend
           have hcfg : ({ layouts := some cert.rc.base.frames, order := some cert.rc.base.order,
                          reps := bcfg.reps, provenance := bcfg.provenance, env := bcfg.env } : Backend.Config) = bcfg :=
             backendConfig_reconstruct bcfg cert.rc.base.frames cert.rc.base.order rfl rfl rfl
           rw [hb, hcfg]
-          exact backHalf_bind_flat optLir cert.rc.base.alloc bcfg Err.ofBackend _
+          exact backHalf_bind_flat compactLir cert.rc.base.alloc bcfg Err.ofBackend _
 
 /-- Exact equality + cache coherence for `runOptRcSplitMemo`. -/
 theorem runOptRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
@@ -1842,8 +1848,10 @@ theorem runOptRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
       | error _ => exact ⟨rfl, hm⟩
       | ok optLir =>
           dsimp only
-          let bcfg := OptReplay.rcOptBackendConfig cfg f cert.rc.base
-          have h := backHalfSplitMemo_eq hm optLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+          let compactLir := (Lir.Gc.compactExports optLir).1
+          let gcMap := (Lir.Gc.compactExports optLir).2
+          let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
+          have h := backHalfSplitMemo_eq hm compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
             bcfg.reps bcfg.env Err.ofBackend
           exact ⟨by rw [h.1], h.2⟩
 

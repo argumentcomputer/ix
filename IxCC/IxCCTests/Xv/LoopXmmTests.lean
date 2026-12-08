@@ -216,13 +216,19 @@ private def sampleState16 : X86.Memory :=
     0x00000001, 0x09000000, 0x4a000000, 0x00000000
   ]
 
--- Test 2a: Direct `Select.select` → `LoopXmm.optProgram` on 4-row 10-iteration loop:
+-- Select and run all pre-`LoopXmm` passes (`zero16 → SinkJump → RegSimd → RegSimdMulti → RegSimdU8 → RegSimdU64`).
+private def selectPreLoopXmm (p : Lir.Program) : Except Select.Error VProgram := do
+  let (funcs, _) ← (Select.selectFuncs false p.funcs.toList.zipIdx).run {}
+  let funcs' := funcs.map fun vf =>
+    RegSimdU64.optFunc (RegSimdU8.optFunc (RegSimdMulti.optFunc (RegSimd.optFunc (SinkJump.optFunc (Vec16.optFuncLinear vf)))))
+  return { funcs := funcs'.toArray, main := p.main }
+
+-- Test 2a: Pre-`LoopXmm` → `LoopXmm.optProgram` on 4-row 10-iteration loop, plus live `Select.select`:
 -- verifies `80 → 8` dynamic vload128+vstore128 ops, `validateLoopXmm`, full backend lowering + encode,
 -- and bit-exact `Xv.eval == Lir.eval` across all 16 `u32` state words.
 #guard
-  match Select.select chacha4RowLir with
-  | .error _ => false
-  | .ok vp0 =>
+  match selectPreLoopXmm chacha4RowLir, Select.select chacha4RowLir with
+  | .ok vp0, .ok vpLive =>
       let vpOpt := LoopXmm.optProgram vp0
       let planOk :=
         match vp0.funcs[0]? >>= LoopXmm.findPlan? with
@@ -233,19 +239,26 @@ private def sampleState16 : X86.Memory :=
         | none => false
       let dynBefore := countDynVecMem vp0 [Region.heap, 10] sampleState16 Region.ctx
       let dynAfter := countDynVecMem vpOpt [Region.heap, 10] sampleState16 Region.ctx
+      let dynLive := countDynVecMem vpLive [Region.heap, 10] sampleState16 Region.ctx
       planOk &&
       dynBefore == some (40, 40) &&
       dynAfter == some (4, 4) &&
+      dynLive == some (4, 4) &&
       lowerAndCheck vpOpt 2 &&
+      lowerAndCheck vpLive 2 &&
       sameDoneMem Region.heap 16
         (Xv.eval vpOpt 500 [Region.heap, 10] sampleState16 Region.ctx)
+        (Lir.eval chacha4RowLir 500 [Region.heap, 10] sampleState16 Region.ctx) &&
+      sameDoneMem Region.heap 16
+        (Xv.eval vpLive 500 [Region.heap, 10] sampleState16 Region.ctx)
         (Lir.eval chacha4RowLir 500 [Region.heap, 10] sampleState16 Region.ctx)
+  | _, _ => false
 
 -- Test 2b: Same 4-row 10-iteration loop with body scratch shifted off `xmm0..xmm3`:
 -- verifies `findPlan?` assigns dedicated physical registers `[xmm0, xmm1, xmm2, xmm3]`,
 -- `80 → 8` dynamic memory ops, full backend lowering + encode, and bit-exact `Xv.eval == Lir.eval`.
 #guard
-  match Select.select chacha4RowLir with
+  match selectPreLoopXmm chacha4RowLir with
   | .error _ => false
   | .ok vpRaw =>
       let vp0 := shiftProgXmms 4 vpRaw
@@ -316,11 +329,11 @@ private def aes1RowWhileLir : Lir.Program :=
                  params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
 -- Test 3a: Guarded 1-row 9-iteration loop with `xmm0` promoted (`18 → 2`), full lowering + encode,
--- bit-exact `Xv.eval == Lir.eval` at `N = 9`, AND zero-trip `N = 0` on unmapped pointer `0xdead0000`!
+-- bit-exact `Xv.eval == Lir.eval` at `N = 9`, AND zero-trip `N = 0` on unmapped pointer `0xdead0000`
+-- (both standalone pre-`LoopXmm` and live `Select.select`).
 #guard
-  match Select.select aes1RowWhileLir with
-  | .error _ => false
-  | .ok vpRaw =>
+  match selectPreLoopXmm aes1RowWhileLir, Select.select aes1RowWhileLir with
+  | .ok vpRaw, .ok vpLive =>
       let vp0 := shiftProgXmms 1 vpRaw
       let vpOpt := LoopXmm.optProgram vp0
       let planOk :=
@@ -332,20 +345,32 @@ private def aes1RowWhileLir : Lir.Program :=
         | none => false
       let dynBefore := countDynVecMem vp0 [Region.heap, 9] sampleState16 Region.ctx
       let dynAfter := countDynVecMem vpOpt [Region.heap, 9] sampleState16 Region.ctx
+      let dynLive := countDynVecMem vpLive [Region.heap, 9] sampleState16 Region.ctx
       let unmappedPtr : Word := 0xdead0000
       let zeroTripOpt := Xv.eval vpOpt 500 [unmappedPtr, 0] sampleState16 Region.ctx
+      let zeroTripLive := Xv.eval vpLive 500 [unmappedPtr, 0] sampleState16 Region.ctx
       let zeroTripLir := Lir.eval aes1RowWhileLir 500 [unmappedPtr, 0] sampleState16 Region.ctx
       let dynZeroTrip := countDynVecMem vpOpt [unmappedPtr, 0] sampleState16 Region.ctx
+      let dynZeroTripLive := countDynVecMem vpLive [unmappedPtr, 0] sampleState16 Region.ctx
       planOk &&
       dynBefore == some (9, 9) &&
       dynAfter == some (1, 1) &&
+      dynLive == some (1, 1) &&
       dynZeroTrip == some (0, 0) &&
+      dynZeroTripLive == some (0, 0) &&
       lowerAndCheck vpOpt 2 &&
+      lowerAndCheck vpLive 2 &&
       sameDoneMem Region.heap 4
         (Xv.eval vpOpt 500 [Region.heap, 9] sampleState16 Region.ctx)
         (Lir.eval aes1RowWhileLir 500 [Region.heap, 9] sampleState16 Region.ctx) &&
+      sameDoneMem Region.heap 4
+        (Xv.eval vpLive 500 [Region.heap, 9] sampleState16 Region.ctx)
+        (Lir.eval aes1RowWhileLir 500 [Region.heap, 9] sampleState16 Region.ctx) &&
       isOkOutcome zeroTripOpt &&
-      sameDoneMem Region.heap 4 zeroTripOpt zeroTripLir
+      isOkOutcome zeroTripLive &&
+      sameDoneMem Region.heap 4 zeroTripOpt zeroTripLir &&
+      sameDoneMem Region.heap 4 zeroTripLive zeroTripLir
+  | _, _ => false
 
 /-! ## 4. Negative Rejection Controls (Call, Aliasing Store, Overlapping Store, `.vec16`, Mutated Base) -/
 
@@ -353,7 +378,7 @@ private def aes1RowWhileLir : Lir.Program :=
 and assert `LoopXmm.findPlan? == none`, `optFunc f == f`, and `validateLoopXmm` rejects the
 original valid plan on the mutated function. -/
 private def checkRejectedWithInst (extra : Inst VReg) : Bool :=
-  match Select.select aes1RowWhileLir with
+  match selectPreLoopXmm aes1RowWhileLir with
   | .error _ => false
   | .ok vpRaw =>
       let vp0 := shiftProgXmms 1 vpRaw

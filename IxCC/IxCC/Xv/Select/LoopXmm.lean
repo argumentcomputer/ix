@@ -571,10 +571,18 @@ def tryHeader (f : Func VReg) (preds : Array (List Label)) (h : Label) : Option 
       }
       if validateLoopXmm f plan then some plan else none
 
+private def hasVecMem (f : Func VReg) : Bool :=
+  f.blocks.toList.any fun b =>
+    b.body.toList.any fun
+      | .vec (.vload128 _ _) | .vec (.vstore128 _ _) => true
+      | _ => false
+
 /-- Find the first valid cross-block XMM loop promotion plan in `f`. -/
 def findPlan? (f : Func VReg) : Option LoopPlan :=
-  let preds := buildPreds f
-  (List.range f.blocks.size).findSome? (tryHeader f preds)
+  if !hasVecMem f then none
+  else
+    let preds := buildPreds f
+    (List.range f.blocks.size).findSome? (tryHeader f preds)
 
 /-- Promote loop-invariant 16-byte SIMD rows to dedicated `XMM` registers in `f`,
 gated unconditionally on `validateLoopXmm`. -/
