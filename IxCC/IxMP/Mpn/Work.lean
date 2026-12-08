@@ -88,9 +88,8 @@ termination_by e - a
 
 /-! ## Addition and subtraction of two windows -/
 
-/-- **`addW w d a b e c`**: `w[d, n) := w[a, e) + w[b, n) + c` (`n = e - a`), the carry out into
-`w[d + n]`. -/
-def addW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+/-- Loop fallback of `addW`: `w[d, n) := w[a, e) + w[b, n) + c` (`n = e - a`), carry out into `w[d + n]`. -/
+def addWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d < w.size then
       if ha : a < w.size then
@@ -99,16 +98,42 @@ def addW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
           let y := w[b]
           let r := IxMP.Word.addCarryLo x y c
           let c' := IxMP.Word.addCarryOut x y c
-          addW (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
+          addWLoop (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
         else w
       else w
     else w
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
-/-- **`subW w d a b e c`**: `w[d, n) := w[a, e) - w[b, n) - c` modulo `(2^64)^n` (`n = e - a`), the
-borrow out into `w[d + n]`. -/
-def subW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+/-- Proof-indexed fast loop of `addW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`,
+`b + n ≤ w.size`) and single invariant loop index `i`. -/
+def addWFast (w : Array UInt64) (d a b n : Nat)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
+    (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := w[a + i]'(by omega)
+    let y := w[b + i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addWFast (w.set (d + i) r (by omega)) d a b n
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
+      (by rw [Array.size_set]; exact hb) (i + 1) c'
+  else w.set (d + n) c hd
+termination_by n - i
+
+/-- **`addW w d a b e c`**: `w[d, n) := w[a, e) + w[b, n) + c` (`n = e - a`), the carry out into
+`w[d + n]`. Dispatches to proof-indexed `addWFast` when all window bounds hold. -/
+def addW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + n < w.size then
+    if ha : a + n ≤ w.size then
+      if hb : b + n ≤ w.size then addWFast w d a b n hd ha hb 0 c
+      else addWLoop w d a b e c
+    else addWLoop w d a b e c
+  else addWLoop w d a b e c
+
+/-- Loop fallback of `subW`: `w[d, n) := w[a, e) - w[b, n) - c` modulo `(2^64)^n`, borrow out into `w[d + n]`. -/
+def subWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d < w.size then
       if ha : a < w.size then
@@ -117,12 +142,39 @@ def subW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
           let y := w[b]
           let r := IxMP.Word.subBorrowLo x y c
           let c' := IxMP.Word.subBorrowOut x y c
-          subW (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
+          subWLoop (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
         else w
       else w
     else w
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
+
+/-- Proof-indexed fast loop of `subW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`,
+`b + n ≤ w.size`) and single invariant loop index `i`. -/
+def subWFast (w : Array UInt64) (d a b n : Nat)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
+    (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := w[a + i]'(by omega)
+    let y := w[b + i]'(by omega)
+    let r := IxMP.Word.subBorrowLo x y c
+    let c' := IxMP.Word.subBorrowOut x y c
+    subWFast (w.set (d + i) r (by omega)) d a b n
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
+      (by rw [Array.size_set]; exact hb) (i + 1) c'
+  else w.set (d + n) c hd
+termination_by n - i
+
+/-- **`subW w d a b e c`**: `w[d, n) := w[a, e) - w[b, n) - c` modulo `(2^64)^n` (`n = e - a`), the
+borrow out into `w[d + n]`. Dispatches to proof-indexed `subWFast` when all window bounds hold. -/
+def subW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + n < w.size then
+    if ha : a + n ≤ w.size then
+      if hb : b + n ≤ w.size then subWFast w d a b n hd ha hb 0 c
+      else subWLoop w d a b e c
+    else subWLoop w d a b e c
+  else subWLoop w d a b e c
 
 /-! ## In place -/
 
@@ -150,9 +202,8 @@ def decW (w : Array UInt64) (d f : Nat) : Array UInt64 :=
   else w
 termination_by f - d
 
-/-- **`addInW w d b e f c`**: `w[d, f) := w[d, f) + w[b, e) + c` modulo `(2^64)^(f - d)`, for
-`e - b ≤ f - d`; past the source the carry is run by `incW` and stops when absorbed. -/
-def addInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+/-- Loop fallback of `addInW`: `w[d, f) += w[b, e) + c` modulo `(2^64)^(f - d)`. -/
+def addInWLoop (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   if b < e then
     if hd : d < w.size then
       if hb : b < w.size then
@@ -160,15 +211,37 @@ def addInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
         let y := w[b]
         let r := IxMP.Word.addCarryLo x y c
         let c' := IxMP.Word.addCarryOut x y c
-        addInW (w.set d r hd) (d + 1) (b + 1) e f c'
+        addInWLoop (w.set d r hd) (d + 1) (b + 1) e f c'
       else w
     else w
   else if c = 0 then w else incW w d f
 termination_by e - b
 
-/-- **`subInW w d b e f c`**: `w[d, f) := w[d, f) - w[b, e) - c` modulo `(2^64)^(f - d)`, for
-`e - b ≤ f - d`; past the source the borrow is run by `decW` and stops when absorbed. -/
-def subInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+/-- Proof-indexed fast loop of `addInW` with hoisted bounds (`d + n ≤ w.size`, `b + n ≤ w.size`)
+and single invariant loop index `i`. -/
+def addInWFast (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := w[d + i]'(by omega)
+    let y := w[b + i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addInWFast (w.set (d + i) r (by omega)) d b n f
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c'
+  else if c = 0 then w else incW w (d + n) f
+termination_by n - i
+
+/-- **`addInW w d b e f c`**: `w[d, f) := w[d, f) + w[b, e) + c` modulo `(2^64)^(f - d)`, for
+`e - b ≤ f - d`; past the source the carry is run by `incW` and stops when absorbed. -/
+def addInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - b
+  if hd : d + n ≤ w.size then
+    if hb : b + n ≤ w.size then addInWFast w d b n f hd hb 0 c
+    else addInWLoop w d b e f c
+  else addInWLoop w d b e f c
+
+/-- Loop fallback of `subInW`: `w[d, f) -= w[b, e) + c` modulo `(2^64)^(f - d)`. -/
+def subInWLoop (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   if b < e then
     if hd : d < w.size then
       if hb : b < w.size then
@@ -176,11 +249,34 @@ def subInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
         let y := w[b]
         let r := IxMP.Word.subBorrowLo x y c
         let c' := IxMP.Word.subBorrowOut x y c
-        subInW (w.set d r hd) (d + 1) (b + 1) e f c'
+        subInWLoop (w.set d r hd) (d + 1) (b + 1) e f c'
       else w
     else w
   else if c = 0 then w else decW w d f
 termination_by e - b
+
+/-- Proof-indexed fast loop of `subInW` with hoisted bounds (`d + n ≤ w.size`, `b + n ≤ w.size`)
+and single invariant loop index `i`. -/
+def subInWFast (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := w[d + i]'(by omega)
+    let y := w[b + i]'(by omega)
+    let r := IxMP.Word.subBorrowLo x y c
+    let c' := IxMP.Word.subBorrowOut x y c
+    subInWFast (w.set (d + i) r (by omega)) d b n f
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c'
+  else if c = 0 then w else decW w (d + n) f
+termination_by n - i
+
+/-- **`subInW w d b e f c`**: `w[d, f) := w[d, f) - w[b, e) - c` modulo `(2^64)^(f - d)`, for
+`e - b ≤ f - d`; past the source the borrow is run by `decW` and stops when absorbed. -/
+def subInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - b
+  if hd : d + n ≤ w.size then
+    if hb : b + n ≤ w.size then subInWFast w d b n f hd hb 0 c
+    else subInWLoop w d b e f c
+  else subInWLoop w d b e f c
 
 /-! ## Tests and the absolute difference -/
 
@@ -218,9 +314,8 @@ def absDiffW (w : Array UInt64) (d a na b nb : Nat) (lt : Bool) : Array UInt64 :
 
 /-! ## Schoolbook rows and product -/
 
-/-- **`mulRowW w d a e m c`**: `w[d, n) := w[a, e) * m + c` (`n = e - a`), the carry limb into
-`w[d + n]`. -/
-def mulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+/-- Loop fallback of `mulRowW`: `w[d, n) := w[a, e) * m + c`, carry limb into `w[d + n]`. -/
+def mulRowWLoop (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d < w.size then
       if ha : a < w.size then
@@ -230,15 +325,39 @@ def mulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
         let r := IxMP.Word.addCarryLo lw c 0
         let k := IxMP.Word.addCarryOut lw c 0
         let c' := hw + k
-        mulRowW (w.set d r hd) (d + 1) (a + 1) e m c'
+        mulRowWLoop (w.set d r hd) (d + 1) (a + 1) e m c'
       else w
     else w
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
-/-- **`addMulRowW w d a e m c`**: `w[d, n) := w[d, n) + w[a, e) * m + c` (`n = e - a`), the carry
-limb into `w[d + n]` (the old limb there is overwritten). -/
-def addMulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+/-- Proof-indexed fast loop of `mulRowW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`)
+and single invariant loop index `i`. -/
+def mulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := w[a + i]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let r := IxMP.Word.addCarryLo lw c 0
+    let k := IxMP.Word.addCarryOut lw c 0
+    let c' := hw + k
+    mulRowWFast (w.set (d + i) r (by omega)) d a n m
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c'
+  else w.set (d + n) c hd
+termination_by n - i
+
+/-- **`mulRowW w d a e m c`**: `w[d, n) := w[a, e) * m + c` (`n = e - a`), the carry limb into
+`w[d + n]`. Dispatches to proof-indexed `mulRowWFast` when window bounds hold. -/
+def mulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + n < w.size then
+    if ha : a + n ≤ w.size then mulRowWFast w d a n m hd ha 0 c
+    else mulRowWLoop w d a e m c
+  else mulRowWLoop w d a e m c
+
+/-- Loop fallback of `addMulRowW`: `w[d, n) := w[d, n) + w[a, e) * m + c`, carry limb into `w[d + n]`. -/
+def addMulRowWLoop (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d < w.size then
       if ha : a < w.size then
@@ -251,11 +370,39 @@ def addMulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
         let r := IxMP.Word.addCarryLo s c 0
         let k2 := IxMP.Word.addCarryOut s c 0
         let c' := hw + k1 + k2
-        addMulRowW (w.set d r hd) (d + 1) (a + 1) e m c'
+        addMulRowWLoop (w.set d r hd) (d + 1) (a + 1) e m c'
       else w
     else w
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
+
+/-- Proof-indexed fast loop of `addMulRowW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`)
+and single invariant loop index `i`. -/
+def addMulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let t := w[d + i]'(by omega)
+    let x := w[a + i]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let s := IxMP.Word.addCarryLo lw t 0
+    let k1 := IxMP.Word.addCarryOut lw t 0
+    let r := IxMP.Word.addCarryLo s c 0
+    let k2 := IxMP.Word.addCarryOut s c 0
+    let c' := hw + k1 + k2
+    addMulRowWFast (w.set (d + i) r (by omega)) d a n m
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c'
+  else w.set (d + n) c hd
+termination_by n - i
+
+/-- **`addMulRowW w d a e m c`**: `w[d, n) := w[d, n) + w[a, e) * m + c` (`n = e - a`), the carry
+limb into `w[d + n]` (the old limb there is overwritten). -/
+def addMulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + n < w.size then
+    if ha : a + n ≤ w.size then addMulRowWFast w d a n m hd ha 0 c
+    else addMulRowWLoop w d a e m c
+  else addMulRowWLoop w d a e m c
 
 /-- Rows `b ..< f` of a schoolbook product: row `j` adds `w[a, e) * w[b + j]` at `d + j`. -/
 def addRowsW (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
@@ -267,11 +414,8 @@ def addRowsW (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
   else w
 termination_by f - b
 
-/-- **`addMul2RowW w d a e m0 m1 c0 c1`**: two schoolbook rows in one pass over `w[a, e)`:
-`w[d, n + 2) := w[d, n) + w[a, e) * (m0 + 2^64 * m1) + (c0 + 2^64 * c1)` (`n = e - a`),
-overwriting `w[d + n]` and `w[d + n + 1]` with the two carry limbs. Halves operand/accumulator
-loads, stores, and loop overhead in schoolbook products. -/
-def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array UInt64 :=
+/-- Loop fallback of `addMul2RowW`. -/
+def addMul2RowWLoop (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d < w.size then
       if ha : a < w.size then
@@ -291,13 +435,50 @@ def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array 
         let c0' := IxMP.Word.addCarryLo s1 mid 0
         let k4 := IxMP.Word.addCarryOut s1 mid 0
         let c1' := h1 + k3 + k4
-        addMul2RowW (w.set d r hd) (d + 1) (a + 1) e m0 m1 c0' c1'
+        addMul2RowWLoop (w.set d r hd) (d + 1) (a + 1) e m0 m1 c0' c1'
       else w
     else w
   else if hd1 : d + 1 < w.size then
     (w.set d c0 (by omega)).set (d + 1) c1 (by rw [Array.size_set]; exact hd1)
   else w
 termination_by e - a
+
+/-- Proof-indexed fast loop of `addMul2RowW` with hoisted bounds (`d + n + 1 < w.size`,
+`a + n ≤ w.size`) and single invariant loop index `i`. -/
+def addMul2RowWFast (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
+    (hd : d + n + 1 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let t := w[d + i]'(by omega)
+    let x := w[a + i]'(by omega)
+    let h0 := IxMP.Word.mulWideHi x m0
+    let l0 := IxMP.Word.mulWideLo x m0
+    let s0 := IxMP.Word.addCarryLo l0 t 0
+    let k1 := IxMP.Word.addCarryOut l0 t 0
+    let r := IxMP.Word.addCarryLo s0 c0 0
+    let k2 := IxMP.Word.addCarryOut s0 c0 0
+    let mid := h0 + k1 + k2
+    let h1 := IxMP.Word.mulWideHi x m1
+    let l1 := IxMP.Word.mulWideLo x m1
+    let s1 := IxMP.Word.addCarryLo l1 c1 0
+    let k3 := IxMP.Word.addCarryOut l1 c1 0
+    let c0' := IxMP.Word.addCarryLo s1 mid 0
+    let k4 := IxMP.Word.addCarryOut s1 mid 0
+    let c1' := h1 + k3 + k4
+    addMul2RowWFast (w.set (d + i) r (by omega)) d a n m0 m1
+      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c0' c1'
+  else
+    (w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; exact hd)
+termination_by n - i
+
+/-- **`addMul2RowW w d a e m0 m1 c0 c1`**: two schoolbook rows in one pass over `w[a, e)`:
+`w[d, n + 2) := w[d, n) + w[a, e) * (m0 + 2^64 * m1) + (c0 + 2^64 * c1)` (`n = e - a`),
+overwriting `w[d + n]` and `w[d + n + 1]` with the two carry limbs. -/
+def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + n + 1 < w.size then
+    if ha : a + n ≤ w.size then addMul2RowWFast w d a n m0 m1 hd ha 0 c0 c1
+    else addMul2RowWLoop w d a e m0 m1 c0 c1
+  else addMul2RowWLoop w d a e m0 m1 c0 c1
 
 /-- Rows `b ..< f` of a schoolbook product, two rows per pass (`addMul2RowW`) with a one-row tail
 (`addMulRowW`). -/

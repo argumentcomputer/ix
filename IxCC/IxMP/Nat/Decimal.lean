@@ -330,7 +330,518 @@ def toDecimalChars (x : Natural) : List Char :=
       let tab := buildPowTable lv
       decTopT lv tab v x []
 
-/-- **Decimal printing**: `toDecimal x = Nat.repr x.toNat` (`toDecimal_eq_repr`). -/
-def toDecimal (x : Natural) : String := String.ofList (toDecimalChars x)
+/-! ## Direct-`ByteArray` decimal formatting (`10^9`-split `div100` + zero-copy window splits)
+
+Formats right-to-left in place into a single pre-sized `ByteArray` initialized with ASCII `'0'`
+(`48 : UInt8`), eliminating `List Char` heap-cons allocation and `String.ofList`. Each 19-digit
+chunk is split by `10^9` (`div1e9`) into two independent 9-digit halves formatted in parallel via
+32-bit `div100Small` pairs, and D&C splits below `bzThreshold` read directly from the flat power
+table slice (`divModPow`) without allocating a temporary `getPow` copy. -/
+
+/-- Magic multiplier `⌈2^84 / 5^9⌉ = 9903520314283042200`, built from 32-bit halves so no `Nat`
+literal is at or above `2^63`. -/
+@[inline] def div1e9Magic : UInt64 :=
+  ((2305843009 : UInt64) <<< 32) ||| 917808536
+
+/-- Exact `x / 10^9` on any `UInt64` (`(x >>> 9) / 5^9`), zero hardware `DIV`. -/
+@[inline] def div1e9 (x : UInt64) : UInt64 :=
+  (IxMP.Word.mulWideHi (x >>> 9) div1e9Magic) >>> 20
+
+/-- Exact `x / 100` for `x < 10^9` using a single 64-bit multiply by `⌈2^37 / 100⌉` and shift. -/
+@[inline] def div100Small (x : UInt64) : UInt64 :=
+  (x * 1374389535) >>> 37
+
+/-- Exact `x / 10` for `x < 100` using a single multiply by `⌈2^11 / 10⌉` and shift. -/
+@[inline] def div10Small (x : UInt64) : UInt64 :=
+  (x * 205) >>> 11
+
+/-- Branchless ASCII decimal digit byte `'0' + (d &&& 15)` (always in `[48, 63] ⊂ [0, 128)`). -/
+@[inline] def decByte (d : UInt64) : UInt8 :=
+  (48 + (d &&& 15)).toUInt8
+
+theorem ba_size_set (b : ByteArray) (i : Nat) (v : UInt8) (h : i < b.size) :
+    (b.set i v h).size = b.size := by
+  cases b; exact Array.size_set ..
+
+/-- Write a 2-digit value `p < 100` as two ASCII bytes at `out[i]` and `out[i + 1]`. -/
+@[inline] def writePairB (out : ByteArray) (i : Nat) (h : i + 1 < out.size) (p : UInt64) :
+    ByteArray :=
+  let t := div10Small p
+  let u := p - t * 10
+  let out := out.set i (decByte t) (by omega)
+  out.set (i + 1) (decByte u) (by rw [ba_size_set]; exact h)
+
+theorem size_writePairB (out : ByteArray) (i : Nat) (h : i + 1 < out.size) (p : UInt64) :
+    (writePairB out i h p).size = out.size := by
+  unfold writePairB
+  rw [ba_size_set, ba_size_set]
+
+/-- Write the 19 decimal digits of `r < 10^19` into `out[pos - 19 ..< pos)` by splitting at `10^9`
+and extracting the two 9-digit halves in parallel via `div100Small` pairs. -/
+def writeChunk19B (out : ByteArray) (pos : Nat) (r : UInt64)
+    (hlo : 19 ≤ pos) (hhi : pos ≤ out.size) : ByteArray :=
+  let hi := div1e9 r
+  let lo0 := r - hi * 1000000000
+  let d18 := div1e9 hi
+  let mid0 := hi - d18 * 1000000000
+  let lo1 := div100Small lo0
+  let mid1 := div100Small mid0
+  let pLo0 := lo0 - lo1 * 100
+  let pMid0 := mid0 - mid1 * 100
+  let lo2 := div100Small lo1
+  let mid2 := div100Small mid1
+  let pLo1 := lo1 - lo2 * 100
+  let pMid1 := mid1 - mid2 * 100
+  let lo3 := div100Small lo2
+  let mid3 := div100Small mid2
+  let pLo2 := lo2 - lo3 * 100
+  let pMid2 := mid2 - mid3 * 100
+  let lo4 := div100Small lo3
+  let mid4 := div100Small mid3
+  let pLo3 := lo3 - lo4 * 100
+  let pMid3 := mid3 - mid4 * 100
+  let out := out.set (pos - 19) (decByte d18) (by omega)
+  let out := out.set (pos - 18) (decByte mid4) (by rw [ba_size_set]; omega)
+  let out := writePairB out (pos - 17) (by rw [ba_size_set, ba_size_set]; omega) pMid3
+  let out := writePairB out (pos - 15) (by rw [size_writePairB, ba_size_set, ba_size_set]; omega) pMid2
+  let out := writePairB out (pos - 13) (by rw [size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pMid1
+  let out := writePairB out (pos - 11) (by rw [size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pMid0
+  let out := out.set (pos - 9) (decByte lo4) (by rw [size_writePairB, size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega)
+  let out := writePairB out (pos - 8) (by rw [ba_size_set, size_writePairB, size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pLo3
+  let out := writePairB out (pos - 6) (by rw [size_writePairB, ba_size_set, size_writePairB, size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pLo2
+  let out := writePairB out (pos - 4) (by rw [size_writePairB, size_writePairB, ba_size_set, size_writePairB, size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pLo1
+  writePairB out (pos - 2) (by rw [size_writePairB, size_writePairB, size_writePairB, ba_size_set, size_writePairB, size_writePairB, size_writePairB, size_writePairB, ba_size_set, ba_size_set]; omega) pLo0
+
+theorem size_writeChunk19B (out : ByteArray) (pos : Nat) (r : UInt64)
+    (hlo : 19 ≤ pos) (hhi : pos ≤ out.size) :
+    (writeChunk19B out pos r hlo hhi).size = out.size := by
+  unfold writeChunk19B
+  simp only [size_writePairB, ba_size_set]
+
+/-- Write the 20 decimal digits of any `UInt64` `w` (`w < 2^64 < 2 · 10^19`) into
+`out[pos - 20 ..< pos)`. -/
+def writeWordB (out : ByteArray) (pos : Nat) (w : UInt64)
+    (hlo : 20 ≤ pos) (hhi : pos ≤ out.size) : ByteArray :=
+  if chunk ≤ w then
+    let out := out.set (pos - 20) (decByte 1) (by omega)
+    writeChunk19B out pos (w - chunk) (by omega) (by rw [ba_size_set]; exact hhi)
+  else
+    let out := out.set (pos - 20) (decByte 0) (by omega)
+    writeChunk19B out pos w (by omega) (by rw [ba_size_set]; exact hhi)
+
+theorem size_writeWordB (out : ByteArray) (pos : Nat) (w : UInt64)
+    (hlo : 20 ≤ pos) (hhi : pos ≤ out.size) :
+    (writeWordB out pos w hlo hhi).size = out.size := by
+  unfold writeWordB
+  split <;> rw [size_writeChunk19B, ba_size_set]
+
+/-- Append `n` ASCII `'0'` (`48 : UInt8`) bytes onto `out`. -/
+def fillAsciiZero : Nat → ByteArray → ByteArray
+  | 0, out => out
+  | n + 1, out => fillAsciiZero n (out.push 48)
+
+theorem size_fillAsciiZero : ∀ (n : Nat) (out : ByteArray),
+    (fillAsciiZero n out).size = out.size + n
+  | 0, out => by rw [fillAsciiZero, Nat.add_zero]
+  | n + 1, out => by rw [fillAsciiZero, size_fillAsciiZero n, ByteArray.size_push]; omega
+
+/-- Index of the first non-`'0'` byte in `b[i ..< b.size)`, or `b.size - 1` if all bytes are `'0'`. -/
+def skipZeros (b : ByteArray) (i : Nat) : Nat :=
+  if h : i + 1 < b.size then
+    if b[i] = 48 then skipZeros b (i + 1) else i
+  else i
+termination_by b.size - i
+
+/-- Trimmed length of a power-table window `tab[off ..< off + len)`. -/
+def trimWindowLen (tab : Array UInt64) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | len + 1 =>
+    if h : off + len < tab.size then
+      if tab[off + len] = 0 then trimWindowLen tab off len else len + 1
+    else trimWindowLen tab off len
+
+/-- Left-shift `tab[off + i ..< off + len)` by `s < 64` bits (`sh = 63 - s`) directly into `dst`,
+reading the power table in place without allocating an intermediate `getPow` copy. -/
+def lshiftWindowLoop (dst tab : Array UInt64) (off len : Nat) (s sh : UInt64)
+    (h : off + len ≤ tab.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < len then
+    let x := tab[off + i]'(by omega)
+    let r := (x <<< s) + c
+    let c' := (x >>> 1) >>> sh
+    lshiftWindowLoop (dst.push r) tab off len s sh h (i + 1) c'
+  else dst.push c
+termination_by len - i
+
+/-- Schoolbook long division of `a` by the slice `tab[off ..< off + len)` (`2 ≤ len`), avoiding
+copying `tab[off ..< off + len)` before shifting. -/
+def divModCoreWindow (a tab : Array UInt64) (off len : Nat)
+    (hlen : 2 ≤ len) (h : off + len ≤ tab.size) : Array UInt64 :=
+  let t := tab[off + len - 1]'(by omega)
+  let s := IxMP.Word.clz t
+  let sh := 63 - s
+  let t2 := tab[off + len - 2]'(by omega)
+  let lo := (t2 >>> 1) >>> sh
+  let v := (t <<< s) + lo
+  let bn := (lshiftWindowLoop (Array.emptyWithCapacity (len + 1)) tab off len s sh h 0 0).pop
+  Mpn.divLoop (Mpn.lshiftPush a s) bn (Mpn.recip v) (a.size + 1 - len)
+
+/-- Divide `x` by power `P_k` stored in `tab` at `[2^k - 1, 2^(k+1) - 1)`:
+- O(1) zero-copy short-circuit when `x.limbs.size < len`;
+- zero-`getPow`-copy windowed schoolbook division when `2 ≤ len < bzThreshold`;
+- Burnikel-Ziegler `divModFast` when `bzThreshold ≤ len`. -/
+def divModPow (x : Natural) (tab : Array UInt64) (k : Nat) : QR :=
+  let w := chunkCount k
+  let off := w - 1
+  let len := trimWindowLen tab off w
+  if x.limbs.size < len then
+    ⟨ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x⟩
+  else if len < bzThreshold then
+    if h2 : 2 ≤ len then
+      if hsz : off + len ≤ tab.size then
+        if x.limbs.size = 2 then
+          let y := getPow tab k
+          ⟨div22 x y, mod22 x y⟩
+        else
+          let wm := divModCoreWindow x.limbs tab off len h2 hsz
+          let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - len)) wm len
+          let t := tab[off + len - 1]'(by omega)
+          let s := IxMP.Word.clz t
+          let r := Mpn.rshiftPush (popTo wm len) s
+          ⟨ofLimbs q, ofLimbs r⟩
+      else divModFast x (getPow tab k)
+    else divModFast x (getPow tab k)
+  else divModFast x (getPow tab k)
+
+/-- Write `19 * c` decimal digits of `buf[0, len)` right-to-left into `out[pos - 19 * c ..< pos)`,
+using `Mpn.divRem1NFast` and `writeChunk19B`. Leading zero chunks are a no-op because `out` is
+pre-filled with `'0'`. -/
+def padLoopB (buf : Array UInt64) (len c : Nat) (v : UInt64) (out : ByteArray) (pos : Nat) :
+    ByteArray :=
+  if hc : c = 0 then out
+  else
+    let n := trimLen buf len
+    if h0 : n = 0 then out
+    else if hs : n < buf.size then
+      let q := Mpn.divRem1NFast buf chunk v n hs 0
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      if hp1 : 19 ≤ pos then
+        if hp2 : pos ≤ out.size then
+          let out := writeChunk19B out pos r hp1 hp2
+          padLoopB q n (c - 1) v out (pos - 19)
+        else out
+      else out
+    else out
+termination_by c
+
+/-- Write the decimal digits of `buf[0, len)` right-aligned ending at `pos` in `out`, leaving
+leading bytes as `'0'`. -/
+def decLoopB (fuel : Nat) (buf : Array UInt64) (len : Nat) (v : UInt64) (out : ByteArray)
+    (pos : Nat) : ByteArray :=
+  if hf : fuel = 0 then out
+  else
+    let n := trimLen buf len
+    if h1 : n ≤ 1 then
+      if h0 : 0 < n then
+        if hb : 0 < buf.size then
+          if hp1 : 20 ≤ pos then
+            if hp2 : pos ≤ out.size then writeWordB out pos buf[0] hp1 hp2
+            else out
+          else out
+        else out
+      else out
+    else if hs : n < buf.size then
+      let q := Mpn.divRem1NFast buf chunk v n hs 0
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      if hp1 : 19 ≤ pos then
+        if hp2 : pos ≤ out.size then
+          let out := writeChunk19B out pos r hp1 hp2
+          decLoopB (fuel - 1) q n v out (pos - 19)
+        else out
+      else out
+    else out
+termination_by fuel
+
+/-- D&C fixed-width `19 · 2^k` digits of `x` written right-to-left into
+`out[pos - 19 · 2^k ..< pos)`. Linearly threads `out` with no pair return (rule R2). -/
+def decPadB (k : Nat) (tab : Array UInt64) (v : UInt64) (x : Natural) (out : ByteArray)
+    (pos : Nat) : ByteArray :=
+  if k = 0 then padLoopB (x.limbs.push 0) x.limbs.size 1 v out pos
+  else if k ≤ decPadBase then padLoopB (x.limbs.push 0) x.limbs.size (chunkCount k) v out pos
+  else
+    let qr := divModPow x tab (k - 1)
+    let half := 19 * chunkCount (k - 1)
+    let out := decPadB (k - 1) tab v qr.r out pos
+    if qr.q.limbs.size = 0 then out
+    else decPadB (k - 1) tab v qr.q out (pos - half)
+termination_by k
+
+/-- D&C top-level decimal digits of `x` written right-aligned ending at `pos` in `out`. -/
+def decTopB (k : Nat) (tab : Array UInt64) (v : UInt64) (x : Natural) (out : ByteArray)
+    (pos : Nat) : ByteArray :=
+  if k = 0 then decLoopB (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v out pos
+  else if x.limbs.size ≤ decTopBase then
+    decLoopB (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v out pos
+  else
+    let qr := divModPow x tab (k - 1)
+    if qr.q.limbs.size = 0 then decTopB (k - 1) tab v qr.r out pos
+    else
+      let half := 19 * chunkCount (k - 1)
+      let out := decPadB (k - 1) tab v qr.r out pos
+      decTopB (k - 1) tab v qr.q out (pos - half)
+termination_by k
+
+/-- Direct-`ByteArray` decimal ASCII bytes of `x`, most significant first, with no leading zeros. -/
+def toDecimalBytes (x : Natural) : ByteArray :=
+  if h1 : x.limbs.size ≤ 1 then
+    if h0 : 0 < x.limbs.size then
+      let out := fillAsciiZero 20 (ByteArray.emptyWithCapacity 20)
+      let out := writeWordB out 20 x.limbs[0] (by decide) (by rw [size_fillAsciiZero]; omega)
+      out.extract (skipZeros out 0) out.size
+    else (ByteArray.emptyWithCapacity 1).push 48
+  else
+    let cap := 20 * x.limbs.size + 20
+    let out := fillAsciiZero cap (ByteArray.emptyWithCapacity cap)
+    let v := Mpn.recip chunk
+    let out :=
+      if x.limbs.size ≤ decTopBase then
+        decLoopB (2 * x.limbs.size + 2) (x.limbs.push 0) x.limbs.size v out cap
+      else
+        let lv := decLevel x.limbs.size 64 1 + 1
+        let tab := buildPowTable lv
+        decTopB lv tab v x out cap
+    out.extract (skipZeros out 0) out.size
+
+/-! ### 7-bit ASCII UTF-8 validity for `toDecimalBytes` -/
+
+/-- Every byte in `b` is 7-bit ASCII (`< 128`). -/
+def AllAscii (b : ByteArray) : Prop :=
+  ∀ i (h : i < b.size), b[i].toNat < 128
+
+private theorem decByte_lt_128 (d : UInt64) : (decByte d).toNat < 128 := by
+  unfold decByte
+  have h1 : (d &&& 15).toNat < 16 := by
+    rw [UInt64.toNat_and]
+    have h15 : (15 : UInt64).toNat = 2 ^ 4 - 1 := rfl
+    rw [h15, Nat.and_two_pow_sub_one_eq_mod]
+    exact Nat.mod_lt _ (by decide)
+  rw [UInt64.toNat_toUInt8, UInt64.toNat_add]
+  have h48 : (48 : UInt64).toNat = 48 := rfl
+  rw [h48]
+  omega
+
+private theorem allAscii_set {b : ByteArray} {i : Nat} {v : UInt8} (h : i < b.size)
+    (hb : AllAscii b) (hv : v.toNat < 128) : AllAscii (b.set i v h) := by
+  intro j hj
+  cases b with | mk data =>
+  have hj' : j < (data.set i v h).size := hj
+  show ((data.set i v h)[j]'hj').toNat < 128
+  rw [Array.getElem_set]
+  split
+  · exact hv
+  · exact hb j (by rw [Array.size_set] at hj'; exact hj')
+
+private theorem allAscii_writePairB {out : ByteArray} {i : Nat} (h : i + 1 < out.size) (p : UInt64)
+    (ho : AllAscii out) : AllAscii (writePairB out i h p) := by
+  unfold writePairB
+  exact allAscii_set _ (allAscii_set (by omega) ho (decByte_lt_128 _)) (decByte_lt_128 _)
+
+private theorem allAscii_writeChunk19B {out : ByteArray} {pos : Nat} (r : UInt64)
+    (hlo : 19 ≤ pos) (hhi : pos ≤ out.size) (ho : AllAscii out) :
+    AllAscii (writeChunk19B out pos r hlo hhi) := by
+  unfold writeChunk19B
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_set _ _ (decByte_lt_128 _)
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_writePairB
+  apply allAscii_set _ _ (decByte_lt_128 _)
+  apply allAscii_set _ ho (decByte_lt_128 _)
+
+private theorem allAscii_writeWordB {out : ByteArray} {pos : Nat} (w : UInt64)
+    (hlo : 20 ≤ pos) (hhi : pos ≤ out.size) (ho : AllAscii out) :
+    AllAscii (writeWordB out pos w hlo hhi) := by
+  unfold writeWordB
+  split <;> exact allAscii_writeChunk19B _ _ _ (allAscii_set _ ho (decByte_lt_128 _))
+
+private theorem allAscii_push {b : ByteArray} {v : UInt8} (hb : AllAscii b) (hv : v.toNat < 128) :
+    AllAscii (b.push v) := by
+  intro j hj
+  cases b with | mk data =>
+  change (data.push v)[j].toNat < 128
+  rw [Array.getElem_push]
+  split
+  · exact hb j ‹_›
+  · exact hv
+
+private theorem allAscii_fillAsciiZero : ∀ (n : Nat) (out : ByteArray),
+    AllAscii out → AllAscii (fillAsciiZero n out)
+  | 0, out, ho => ho
+  | n + 1, out, ho => allAscii_fillAsciiZero n (out.push 48) (allAscii_push ho (by decide))
+
+private theorem allAscii_extract {b : ByteArray} (start stop : Nat) (hb : AllAscii b) :
+    AllAscii (b.extract start stop) := by
+  intro i hi
+  rw [ByteArray.getElem_extract]
+  exact hb (start + i) (by have := ByteArray.size_extract (a := b) (b := start) (e := stop); omega)
+
+private theorem allAscii_padLoopB (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (v : UInt64)
+    (out : ByteArray) (pos : Nat), AllAscii out → AllAscii (padLoopB buf len c v out pos) := by
+  induction c with
+  | zero => intro _ _ _ out _ ho; rw [padLoopB, dite_eq_left rfl]; exact ho
+  | succ c ih =>
+    intro buf len v out pos ho
+    rw [padLoopB, dite_eq_right (Nat.succ_ne_zero c)]
+    dsimp only
+    split
+    · exact ho
+    · split
+      · split
+        · split
+          · exact ih _ _ v _ _ (allAscii_writeChunk19B _ _ _ ho)
+          · exact ho
+        · exact ho
+      · exact ho
+
+private theorem allAscii_decLoopB (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (v : UInt64)
+    (out : ByteArray) (pos : Nat), AllAscii out → AllAscii (decLoopB fuel buf len v out pos) := by
+  induction fuel with
+  | zero => intro _ _ _ out _ ho; rw [decLoopB, dite_eq_left rfl]; exact ho
+  | succ fuel ih =>
+    intro buf len v out pos ho
+    rw [decLoopB, dite_eq_right (Nat.succ_ne_zero fuel)]
+    dsimp only
+    split
+    · split
+      · split
+        · split
+          · split
+            · exact allAscii_writeWordB _ _ _ ho
+            · exact ho
+          · exact ho
+        · exact ho
+      · exact ho
+    · split
+      · split
+        · split
+          · exact ih _ _ v _ _ (allAscii_writeChunk19B _ _ _ ho)
+          · exact ho
+        · exact ho
+      · exact ho
+
+private theorem allAscii_decPadB (k : Nat) : ∀ (tab : Array UInt64) (v : UInt64) (x : Natural)
+    (out : ByteArray) (pos : Nat), AllAscii out → AllAscii (decPadB k tab v x out pos) := by
+  induction k with
+  | zero =>
+    intro tab v x out pos ho
+    rw [decPadB, ite_eq_left rfl]
+    exact allAscii_padLoopB 1 _ _ v out pos ho
+  | succ k ih =>
+    intro tab v x out pos ho
+    rw [decPadB, ite_eq_right (Nat.succ_ne_zero k)]
+    split
+    · exact allAscii_padLoopB _ _ _ v out pos ho
+    · dsimp only
+      simp only [Nat.add_sub_cancel]
+      have ho1 := ih tab v (divModPow x tab k).r out pos ho
+      split
+      · exact ho1
+      · exact ih tab v (divModPow x tab k).q _ _ ho1
+
+private theorem allAscii_decTopB (k : Nat) : ∀ (tab : Array UInt64) (v : UInt64) (x : Natural)
+    (out : ByteArray) (pos : Nat), AllAscii out → AllAscii (decTopB k tab v x out pos) := by
+  induction k with
+  | zero =>
+    intro tab v x out pos ho
+    rw [decTopB, ite_eq_left rfl]
+    exact allAscii_decLoopB _ _ _ v out pos ho
+  | succ k ih =>
+    intro tab v x out pos ho
+    rw [decTopB, ite_eq_right (Nat.succ_ne_zero k)]
+    split
+    · exact allAscii_decLoopB _ _ _ v out pos ho
+    · dsimp only
+      simp only [Nat.add_sub_cancel]
+      split
+      · exact ih tab v (divModPow x tab k).r out pos ho
+      · exact ih tab v (divModPow x tab k).q _ _ (allAscii_decPadB k tab v (divModPow x tab k).r out pos ho)
+
+theorem toDecimalBytes_allAscii (x : Natural) : AllAscii (toDecimalBytes x) := by
+  unfold toDecimalBytes
+  have hEmpty : AllAscii (ByteArray.emptyWithCapacity 1) := fun i hi => by
+    have : (ByteArray.emptyWithCapacity 1).size = 0 := rfl; omega
+  have hEmpty20 : AllAscii (ByteArray.emptyWithCapacity 20) := fun i hi => by
+    have : (ByteArray.emptyWithCapacity 20).size = 0 := rfl; omega
+  have hEmptyCap : ∀ c, AllAscii (ByteArray.emptyWithCapacity c) := fun c i hi => by
+    have : (ByteArray.emptyWithCapacity c).size = 0 := rfl; omega
+  split
+  · split
+    · exact allAscii_extract _ _ (allAscii_writeWordB _ _ _ (allAscii_fillAsciiZero 20 _ hEmpty20))
+    · exact allAscii_push hEmpty (by decide)
+  · dsimp only
+    apply allAscii_extract
+    split
+    · exact allAscii_decLoopB _ _ _ _ _ _ (allAscii_fillAsciiZero _ _ (hEmptyCap _))
+    · exact allAscii_decTopB _ _ _ _ _ _ (allAscii_fillAsciiZero _ _ (hEmptyCap _))
+
+private theorem byteArray_valid_of_push_ascii : ∀ (ls : List UInt8) (acc : ByteArray),
+    acc.IsValidUTF8 → (∀ u ∈ ls, u.toNat < 128) →
+    (ls.foldl ByteArray.push acc).IsValidUTF8
+  | [], acc, hacc, _ => hacc
+  | u :: us, acc, hacc, hall => by
+    have hu : u.toNat < 128 := hall u (List.mem_cons_self)
+    let c : Char := ⟨u.toUInt32, Or.inl (by rw [UInt8.toNat_toUInt32]; omega)⟩
+    have hc1 : c.utf8Size = 1 := by
+      simp only [Char.utf8Size, c]
+      split
+      · rfl
+      · exfalso
+        rename_i hgt
+        apply hgt
+        rw [UInt32.le_iff_toNat_le, UInt8.toNat_toUInt32]
+        show u.toNat ≤ 127
+        omega
+    have hcu : c.val.toUInt8 = u := by
+      apply UInt8.toNat_inj.mp
+      rw [UInt32.toNat_toUInt8, UInt8.toNat_toUInt32, Nat.mod_eq_of_lt (by omega)]
+    have hpush : (acc.push u).IsValidUTF8 := by
+      rw [← hcu]; exact ByteArray.IsValidUTF8.push hacc hc1
+    exact byteArray_valid_of_push_ascii us (acc.push u) hpush
+      (fun v hv => hall v (List.mem_cons_of_mem u hv))
+
+private theorem foldl_push_eq : ∀ (ls : List UInt8) (acc : ByteArray),
+    ls.foldl ByteArray.push acc = ⟨(acc.data.toList ++ ls).toArray⟩
+  | [], acc => by cases acc; simp
+  | u :: us, acc => by
+    rw [List.foldl_cons, foldl_push_eq us (acc.push u)]
+    cases acc with | mk data =>
+    simp [ByteArray.push, List.append_assoc]
+
+theorem allAscii_isValidUTF8 (b : ByteArray) (h : AllAscii b) : b.IsValidUTF8 := by
+  have hall : ∀ u ∈ b.data.toList, u.toNat < 128 := by
+    intro u hu
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hu
+    have hi' : i < b.size := by cases b; exact hi
+    have hget : b.data.toList[i]'hi = b[i]'hi' := by
+      cases b; rfl
+    rw [hget]
+    exact h i hi'
+  have hv := byteArray_valid_of_push_ascii b.data.toList ByteArray.empty ByteArray.isValidUTF8_empty hall
+  rw [foldl_push_eq] at hv
+  have heq : (⟨(ByteArray.empty.data.toList ++ b.data.toList).toArray⟩ : ByteArray) = b := by
+    cases b with | mk data =>
+    congr 1
+  rwa [heq] at hv
+
+theorem toDecimalBytes_valid (x : Natural) : (toDecimalBytes x).IsValidUTF8 :=
+  allAscii_isValidUTF8 (toDecimalBytes x) (toDecimalBytes_allAscii x)
+
+/-- **Decimal printing**: `toDecimal x = Nat.repr x.toNat` (`toDecimal_eq_repr`). Formats directly
+into a single pre-sized `ByteArray` without `List Char` heap allocation. -/
+def toDecimal (x : Natural) : String :=
+  String.ofByteArray (toDecimalBytes x) (toDecimalBytes_valid x)
 
 end IxMP.Natural

@@ -274,6 +274,38 @@ theorem sqrRows2W_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat), e = a +
         omega
 /-! ## The diagonal -/
 
+theorem addDiagWFast_eq_loop (d a e : Nat) :
+    ∀ (k : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : d + 2 * (e - a) ≤ w.size) (ha : a + (e - a) ≤ w.size),
+      (e - a) - i = k → i ≤ e - a →
+      addDiagWFast w d a (e - a) hd ha i c = addDiagWLoop w (d + 2 * i) (a + i) e c
+  | 0, w, i, c, hd, ha, hk, hi => by
+    have hni : ¬ i < e - a := by omega
+    have hna : ¬ a + i < e := by omega
+    rw [addDiagWFast, dite_eq_right hni, addDiagWLoop, ite_eq_right hna]
+  | k + 1, w, i, c, hd, ha, hk, hi => by
+    have hin : i < e - a := by omega
+    have hae : a + i < e := by omega
+    have hdi1 : d + 2 * i + 1 < w.size := by omega
+    have hai : a + i < w.size := by omega
+    rw [addDiagWFast, dite_eq_left hin, addDiagWLoop, ite_eq_left hae, dite_eq_left hdi1,
+      dite_eq_left hai]
+    dsimp only
+    rw [show d + 2 * i + 2 = d + 2 * (i + 1) by omega, show a + i + 1 = a + (i + 1) by omega]
+    exact addDiagWFast_eq_loop d a e k _ (i + 1) _
+      (by rw [Array.size_set, Array.size_set]; exact hd)
+      (by rw [Array.size_set, Array.size_set]; exact ha) (by omega) hin
+
+theorem addDiagW_eq_loop (w : Array UInt64) (d a e : Nat) (c : UInt64) :
+    addDiagW w d a e c = addDiagWLoop w d a e c := by
+  unfold addDiagW
+  dsimp only
+  split
+  · split
+    · exact addDiagWFast_eq_loop d a e (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · rfl
+  · rfl
+
 theorem addDiagW_step (w : Array UInt64) (d a e : Nat) (c : UInt64) (hae : a < e)
     (hd : d + 1 < w.size) (ha : a < w.size) :
     addDiagW w d a e c =
@@ -285,7 +317,8 @@ theorem addDiagW_step (w : Array UInt64) (d a e : Nat) (c : UInt64) (hae : a < e
         (d + 2) (a + 1) e
         (IxMP.Word.addCarryOut w[d + 1] (IxMP.Word.mulWideHi w[a] w[a])
           (IxMP.Word.addCarryOut (w[d]'(by omega)) (IxMP.Word.mulWideLo w[a] w[a]) c)) := by
-  conv => lhs; rw [addDiagW]
+  rw [addDiagW_eq_loop, addDiagW_eq_loop]
+  conv => lhs; rw [addDiagWLoop]
   rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
 
 /-- **`addDiagW` adds the diagonal**: for some carry out `β ≤ 1`,
@@ -300,7 +333,7 @@ theorem addDiagW_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat) (c : UInt
   induction k with
   | zero =>
     intro w d a e c he hc _ _ _
-    rw [addDiagW, ite_eq_right (by omega : ¬ a < e)]
+    rw [addDiagW_eq_loop, addDiagWLoop, ite_eq_right (by omega : ¬ a < e)]
     refine ⟨rfl, fun _ _ => rfl, c.toNat, hc, ?_⟩
     simp only [Nat.mul_zero, natOfWindow_zero, Nat.pow_zero, Nat.mul_one, diagSq, Nat.zero_add]
   | succ k ih =>

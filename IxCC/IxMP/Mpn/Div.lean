@@ -107,8 +107,9 @@ def divR (d v r u0 : UInt64) : UInt64 :=
   let b2 := 1 - IxMP.Word.subBorrowOut t2 d 0
   t2 - b2 * d
 
-/-- The loop of `divRem1N`: divides `a[0, k)` (in place) with the remainder `r` carried in from above,
-then writes the remainder into the last limb of `a`. Branchless via `subBorrowOut`. -/
+/-- The loop fallback of `divRem1N`: divides `a[0, k)` in place with the remainder `r` carried in
+from above, then writes the remainder into the last limb of `a`. Branchless bitmask corrections
+(`neg`/`and`) avoid serial `imul`s on the remainder dependency chain. -/
 def divRem1NLoop (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64) : Array UInt64 :=
   if hk : 0 < k then
     if h : k - 1 < a.size then
@@ -120,18 +121,44 @@ def divRem1NLoop (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64) : Arra
       let q1 := p1 + (r + 1) + c
       let t := u0 - q1 * d
       let b1 := IxMP.Word.subBorrowOut q0 t 0
-      let t2 := t + b1 * d
-      let b2 := 1 - IxMP.Word.subBorrowOut t2 d 0
-      let q := q1 - b1 + b2
-      let r' := t2 - b2 * d
+      let m1 := 0 - b1
+      let t2 := t + (m1 &&& d)
+      let nb2 := IxMP.Word.subBorrowOut t2 d 0
+      let m2 := nb2 - 1
+      let q := q1 - b1 + (1 - nb2)
+      let r' := t2 - (m2 &&& d)
       divRem1NLoop (a.set (k - 1) q h) d v (k - 1) r'
     else a
   else if h : 0 < a.size then a.set (a.size - 1) r (by omega) else a
 termination_by k
 
+/-- Proof-indexed fast loop of `divRem1N` with hoisted bound `hk : k < a.size` and branchless
+bitmask remainder corrections (zero serial `imul`s on the remainder chain, zero per-limb size checks). -/
+def divRem1NFast (a : Array UInt64) (d v : UInt64) (k : Nat) (hk : k < a.size) (r : UInt64) :
+    Array UInt64 :=
+  if h0 : 0 < k then
+    let p1 := IxMP.Word.mulWideHi v r
+    let p0 := IxMP.Word.mulWideLo v r
+    let u0 := a[k - 1]'(by omega)
+    let q0 := IxMP.Word.addCarryLo p0 u0 0
+    let c := IxMP.Word.addCarryOut p0 u0 0
+    let q1 := p1 + (r + 1) + c
+    let t := u0 - q1 * d
+    let b1 := IxMP.Word.subBorrowOut q0 t 0
+    let m1 := 0 - b1
+    let t2 := t + (m1 &&& d)
+    let nb2 := IxMP.Word.subBorrowOut t2 d 0
+    let m2 := nb2 - 1
+    let q := q1 - b1 + (1 - nb2)
+    let r' := t2 - (m2 &&& d)
+    divRem1NFast (a.set (k - 1) q (by omega)) d v (k - 1) (by rw [Array.size_set]; omega) r'
+  else a.set (a.size - 1) r (by omega)
+termination_by k
+
 /-- **`divRem1N`** (in place): `a[0, k) := a[0, k) / d` and `a[a.size - 1] := a[0, k) % d`, for a
 normalized `d` (`2^63 ≤ d`) and `k < a.size`; the limbs `a[k, a.size - 1)` are unchanged. -/
 def divRem1N (a : Array UInt64) (k : Nat) (d : UInt64) : Array UInt64 :=
-  divRem1NLoop a d (recip d) k 0
+  if hk : k < a.size then divRem1NFast a d (recip d) k hk 0
+  else divRem1NLoop a d (recip d) k 0
 
 end IxMP.Mpn

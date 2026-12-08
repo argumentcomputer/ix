@@ -61,10 +61,8 @@ def sqrRows2W (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
     else w
   else w
 termination_by e - a
-/-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
-the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
-written. -/
-def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+/-- Loop fallback of `addDiagW`. -/
+def addDiagWLoop (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d + 1 < w.size then
       if ha : a < w.size then
@@ -77,12 +75,43 @@ def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
         let k0 := IxMP.Word.addCarryOut t0 lo c
         let r1 := IxMP.Word.addCarryLo t1 hi k0
         let k1 := IxMP.Word.addCarryOut t1 hi k0
-        addDiagW ((w.set d r0 (by omega)).set (d + 1) r1 (by rw [Array.size_set]; exact hd))
+        addDiagWLoop ((w.set d r0 (by omega)).set (d + 1) r1 (by rw [Array.size_set]; exact hd))
           (d + 2) (a + 1) e k1
       else w
     else w
   else w
 termination_by e - a
+
+/-- Proof-indexed fast loop of `addDiagW` with hoisted bounds (`d + 2 * n ≤ w.size`,
+`a + n ≤ w.size`) and single invariant loop index `i`. -/
+def addDiagWFast (w : Array UInt64) (d a n : Nat)
+    (hd : d + 2 * n ≤ w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let t0 := w[d + 2 * i]'(by omega)
+    let t1 := w[d + 2 * i + 1]'(by omega)
+    let x := w[a + i]'(by omega)
+    let hiW := IxMP.Word.mulWideHi x x
+    let loW := IxMP.Word.mulWideLo x x
+    let r0 := IxMP.Word.addCarryLo t0 loW c
+    let k0 := IxMP.Word.addCarryOut t0 loW c
+    let r1 := IxMP.Word.addCarryLo t1 hiW k0
+    let k1 := IxMP.Word.addCarryOut t1 hiW k0
+    addDiagWFast ((w.set (d + 2 * i) r0 (by omega)).set (d + 2 * i + 1) r1
+        (by rw [Array.size_set]; omega))
+      d a n (by rw [Array.size_set, Array.size_set]; exact hd)
+      (by rw [Array.size_set, Array.size_set]; exact ha) (i + 1) k1
+  else w
+termination_by n - i
+
+/-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
+the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
+written. Dispatches to proof-indexed `addDiagWFast` when window bounds hold. -/
+def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + 2 * n ≤ w.size then
+    if ha : a + n ≤ w.size then addDiagWFast w d a n hd ha 0 c
+    else addDiagWLoop w d a e c
+  else addDiagWLoop w d a e c
 
 /-- **`sqrBaseW w d a n`**: `w[d, 2n) := w[a, n)²` (schoolbook squaring). -/
 def sqrBaseW (w : Array UInt64) (d a n : Nat) : Array UInt64 :=

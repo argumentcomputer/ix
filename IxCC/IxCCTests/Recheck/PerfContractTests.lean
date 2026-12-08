@@ -1,0 +1,404 @@
+import IxCC.Own.Plain.Proof.InPlace
+import IxCC.Recheck.Proof.UnboxedCheck
+
+/-!
+# Wave-4 Performance Contract Tests (`@[in_place]` & `@[unboxed]`)
+
+Verifies:
+1. Standard-axiom fences (`#guard_msgs in #print axioms`) on
+   `checkInPlace_sound`, `checkInPlaceCode_safe`, `checkInPlace_rejects_none_rcOwn`,
+   `checkUnboxed_sound`, `funUnboxedFir_spec`, and
+   `funcHasBoxedOrTaggedFallback_false_spec`.
+2. Positive and fail-closed negative `#guard` suites for `@[in_place]`:
+   - accepts static unique `reset`/`reuse` (`uniq = true`) and `isUniq` array
+     `set`/`push`/`pop`/`copySlice` + 0-arity `ctor`,
+   - rejects dynamic `reset`/`reuse` (`uniq = false`), `ensureUnique`,
+     non-unique array `set`, allocating array constructors (`replicate`,
+     `extract`, `ofList`, `toList`, `append`), fresh non-0-arity `ctor` alloc,
+     non-`@[in_place]` callee, LIR dynamic fallback call (`isUniqueProc` /
+     `ensureUniqId` / dynamic `resetWrapper`), and immortal `rcOwn? = none`.
+3. Positive and fail-closed negative `#guard` suites for `@[unboxed]`:
+   - `shapeUnboxed` admits `.irr`/`.word`/bounded `.natLt`/`.enum`/packed `.arr`
+     and rejects `.nat`/over-64-bit `.natLt`/`.data`/`.fn`/`.inter`/`.any`/boxed `.arr`,
+   - accepts raw `.w64` / `.w32` / bounded `natLt` loop + packed array fixture
+     passing real `arrLayoutOk` + `funUnboxedFir` + `checkUnboxed`,
+   - rejects unbounded `.nat`, boxed `.arr`, `tagged ↔ raw` boundary coercion,
+     `.fail .natOverflow`, boxed ctor allocator / boxed array op LIR call,
+     and missing `arrLayout? = none` or `rcOwn? = none`.
+-/
+
+set_option autoImplicit false
+
+namespace IxCCTests.Recheck.PerfContractTests
+
+open IxCC
+open IxCC.Own.Plain
+open IxCC.Own.Plain.InPlace
+open IxCC.Recheck.UnboxedCheck
+
+/-! ## 1. Standard-axiom fences -/
+
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Own.Plain.InPlace.checkInPlace_sound
+
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlaceCode_safe' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Own.Plain.InPlace.checkInPlaceCode_safe
+
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn
+
+/-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.UnboxedCheck.checkUnboxed_sound
+
+/-- info: 'IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec
+
+/-- info: 'IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec
+
+/-! ## 2. `@[in_place]` positive & fail-closed negative controls -/
+
+private def pairKey : Key.CtorKey := Key.CtorKey.src 100
+private def pairLamInfo : Lam.CtorInfo := { key := pairKey, tag := 0, arity := 2 }
+private def pairFirInfo : Fir.CtorInfo :=
+  { key := pairKey, tag := 0, nobj := 2, fieldKinds := [.shared, .shared] }
+private def unitKey : Key.CtorKey := Key.CtorKey.src 101
+private def unitLamInfo : Lam.CtorInfo := { key := unitKey, tag := 0, arity := 0 }
+private def unitFirInfo : Fir.CtorInfo :=
+  { key := unitKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def testCtors : List Lam.CtorInfo := [pairLamInfo, unitLamInfo]
+private def inPlaceSet0 : Src.NatSet := Src.NatSet.insert .leaf 0
+
+/-- Context with a single statically-unique owned variable `v0` (known constructor `pairKey`). -/
+private def ctxUniqPair : DeepCtx :=
+  ((DeepCtx.entryWith [0] [false] [true] [true]).setCtor 0 pairKey)
+
+/-- Context with a single statically-unique owned array `v0` + immediate index `v1` and value `v2`. -/
+private def ctxUniqArr : DeepCtx :=
+  let Γ := DeepCtx.entryWith [0, 1, 2] [false, false, false] [true, true, true] [true, true, true]
+  (Γ.setImmDun 1).setImmDun 2
+
+/-- Context with a shared (non-unique) owned array `v0` + immediate index `v1` and value `v2`. -/
+private def ctxSharedArr : DeepCtx :=
+  let Γ := DeepCtx.entryWith [0, 1, 2] [false, false, false] [false, true, true] [false, true, true]
+  (Γ.setImmDun 1).setImmDun 2
+
+-- (IP-1) Positive: static unique `reset` (uniq=true) + `reuse` (uniq=true) swapping pair fields
+private def codeStaticResetReuse : Own.Plain.Code :=
+  .bind 1 (.proj 0 pairKey 0) <|
+  .bind 2 (.proj 0 pairKey 1) <|
+  .reset 0 0 pairFirInfo [some 1, some 2] true <|
+  .reuse 3 0 pairFirInfo [.var 2, .var 1] true <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqPair codeStaticResetReuse
+  .leaf .leaf .leaf false false testCtors {}).isOk == true
+
+-- (IP-2) Positive: statically unique `isUniq` array `.set`, `.push`, `.pop`, `.copySlice`
+private def codeArrSetUniq : Own.Plain.Code :=
+  .bind 3 (.prim (.arr .set) [.var 0, .var 1, .var 2]) <|
+  .ret (.var 3)
+
+private def codeArrPushUniq : Own.Plain.Code :=
+  .bind 3 (.prim (.arr .push) [.var 0, .var 2]) <|
+  .ret (.var 3)
+
+private def codeArrPopUniq : Own.Plain.Code :=
+  .bind 3 (.prim (.arr .pop) [.var 0]) <|
+  .ret (.var 3)
+
+private def codeArrCopySliceUniq : Own.Plain.Code :=
+  .bind 3 (.prim (.arr .copySlice) [.var 0, .lit (.nat 0), .var 1, .lit (.nat 0), .lit (.nat 4)]) <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrSetUniq
+  .leaf .leaf .leaf false false testCtors {}).isOk == true
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPushUniq
+  .leaf .leaf .leaf false false testCtors {}).isOk == true
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPopUniq
+  .leaf .leaf .leaf false false testCtors {}).isOk == true
+#guard
+  let Γ := DeepCtx.entryWith [0, 1] [true, false] [false, true] [false, true]
+  (checkInPlaceCode inPlaceSet0 .leaf Γ codeArrCopySliceUniq
+    .leaf .leaf .leaf false false testCtors {}).isOk == true
+
+-- (IP-3) Positive: 0-arity constructor is immediate (no heap allocation), accepted
+private def codeCtor0 : Own.Plain.Code :=
+  .bind 1 (.ctor unitFirInfo []) <|
+  .ret (.var 1)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf (DeepCtx.entryWith [] [] [] []) codeCtor0
+  .leaf .leaf .leaf false false testCtors {}).isOk == true
+
+-- (IP-4) Negative: dynamic `reset` (`uniq = false`) rejected
+private def codeDynReset : Own.Plain.Code :=
+  .bind 1 (.proj 0 pairKey 0) <|
+  .bind 2 (.proj 0 pairKey 1) <|
+  .reset 0 0 pairFirInfo [some 1, some 2] false <|
+  .reuse 3 0 pairFirInfo [.var 2, .var 1] false <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqPair codeDynReset
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-5) Negative: dynamic `reuse` (`uniq = false`) rejected even after static `reset`
+private def codeDynReuse : Own.Plain.Code :=
+  .bind 1 (.proj 0 pairKey 0) <|
+  .bind 2 (.proj 0 pairKey 1) <|
+  .reset 0 0 pairFirInfo [some 1, some 2] true <|
+  .reuse 3 0 pairFirInfo [.var 2, .var 1] false <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqPair codeDynReuse
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-6) Negative: `.ensureUnique` rejected
+private def codeEnsureUniq : Own.Plain.Code :=
+  .ensureUnique 3 0 <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxSharedArr codeEnsureUniq
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-7) Negative: non-unique array `.set` (not `isUniq`) rejected
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxSharedArr codeArrSetUniq
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-8) Negative: fresh non-0-arity `.ctor` allocation rejected
+private def codeFreshCtor2 : Own.Plain.Code :=
+  .bind 3 (.ctor pairFirInfo [.var 1, .var 2]) <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeFreshCtor2
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-9) Negative: allocating array constructors (`replicate`, `extract`, `ofList`, `toList`, `append`) rejected
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr
+  (.bind 3 (.prim (.arr .replicate) [.var 1, .var 2]) (.ret (.var 3)))
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr
+  (.bind 3 (.prim (.arr .extract) [.var 0, .var 1, .var 2]) (.ret (.var 3)))
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr
+  (.bind 3 (.prim (.arr .ofList) [.var 0]) (.ret (.var 3)))
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr
+  (.bind 3 (.prim (.arr .toList) [.var 0]) (.ret (.var 3)))
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr
+  (.bind 3 (.prim (.arr .append) [.var 0, .var 0]) (.ret (.var 3)))
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-10) Negative: call to non-`@[in_place]` callee rejected
+private def codeCallOutside : Own.Plain.Code :=
+  .bind 3 (.call 1 [.var 0]) <|
+  .ret (.var 3)
+
+#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeCallOutside
+  .leaf .leaf .leaf false false testCtors {}).isOk == false
+
+-- (IP-11) Full `checkInPlaceLir`: positive pass, LIR fallback call rejection, immortal `none` rejection
+private def ipFirBody : Fir.Code :=
+  .bind 1 (.proj 0 pairKey 0) <|
+  .bind 2 (.proj 0 pairKey 1) <|
+  .bind 3 (.ctor pairFirInfo [.var 2, .var 1]) <|
+  .ret (.var 3)
+
+private def ipFirProg : Fir.Program :=
+  { funs := Src.NatMap.insert .leaf 0
+      { key := .const 1 [], params := [(0, .tobj)], body := ipFirBody, vars := 4, joins := 0 }
+    size := 1
+    exports := []
+    ctors := testCtors
+    known := {} }
+
+private def ipOwnProg : Own.Plain.Program :=
+  { source := ipFirProg
+    bodies := Src.NatMap.insert .leaf 0 codeStaticResetReuse
+    borrows := Src.NatMap.insert .leaf 0 [false]
+    uniqs := Src.NatMap.insert .leaf 0 ([true], true) }
+
+private def ipCleanLir : Lir.Program :=
+  { funcs := #[
+      { name := "f0", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] },
+      { name := "rt_is_unique", params := [0], results := 1, blocks := #[{ term := .ret [.imm 1] }] }
+    ]
+    main := 0 }
+
+private def ipBadFallbackLir : Lir.Program :=
+  { funcs := #[
+      { name := "f0", params := [0], results := 1,
+        blocks := #[{ body := #[.call [1] 1 [.v 0]], term := .ret [.v 1] }] },
+      { name := "rt_is_unique", params := [0], results := 1, blocks := #[{ term := .ret [.imm 1] }] }
+    ]
+    main := 0 }
+
+private def ipOwnCtx : InPlaceOwnCtx :=
+  { fir := ipFirProg, own := ipOwnProg, forbiddenProcs := [1] }
+
+-- Full `checkInPlaceLir` accepts clean static-unique reuse program
+#guard (checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 ipCleanLir 0 [0]).isOk == true
+
+-- Full `checkInPlaceLir` rejects LIR call to forbidden `isUniqueProc` (id 1)
+#guard (checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 ipBadFallbackLir 0 [0, 1]).isOk == false
+
+-- Full `checkInPlaceLir` fails closed on immortal/zero-RC route (`rcOwn? = none`)
+#guard (checkInPlaceLir 1 none inPlaceSet0 ipCleanLir 0 [0]).isOk == false
+
+/-! ## 3. `@[unboxed]` positive & fail-closed negative controls -/
+
+-- (UB-1) `shapeUnboxed` boundary checks
+#guard shapeUnboxed .irr == true
+#guard shapeUnboxed (.word .w8) == true
+#guard shapeUnboxed (.word .w16) == true
+#guard shapeUnboxed (.word .w32) == true
+#guard shapeUnboxed (.word .w64) == true
+#guard shapeUnboxed (.natLt 256) == true
+#guard shapeUnboxed (.natLt (2 ^ 64)) == true
+#guard shapeUnboxed (.enum 7) == true
+#guard shapeUnboxed (.arr (.word .w64) none) == true
+#guard shapeUnboxed (.arr (.natLt 256) (some 32)) == true
+
+#guard shapeUnboxed .nat == false
+#guard shapeUnboxed (.natLt (2 ^ 64 + 1)) == false
+#guard shapeUnboxed (.data 0) == false
+#guard shapeUnboxed (.fn (.word .w64) (.word .w64)) == false
+#guard shapeUnboxed (.inter (.word .w64) .nat) == false
+#guard shapeUnboxed .any == false
+#guard shapeUnboxed (.arr .nat none) == false
+#guard shapeUnboxed (.arr .any (some 8)) == false
+#guard shapeUnboxed (.arr (.data 0) none) == false
+
+-- (UB-2) Real FIR + verified `ArrLayout` (`arrLayoutOk = true`) fixture:
+-- `f0(a : Array UInt64, i : UInt64, x : UInt64) -> UInt64`:
+--   v3 := a[i]
+--   v4 := word .w64 .add v3 x
+--   v5 := a.set i v4
+--   v6 := v5[i]
+--   ret v6
+private def ubFirBody : Fir.Code :=
+  .bind 3 (.prim (.arr .get) [.var 0, .var 1]) <|
+  .bind 4 (.prim (.word .w64 .add) [.var 3, .var 2]) <|
+  .bind 5 (.prim (.arr .set) [.var 0, .var 1, .var 4]) <|
+  .bind 6 (.prim (.arr .get) [.var 5, .var 1]) <|
+  .ret (.var 6)
+
+private def ubFirProg : Fir.Program :=
+  { funs := Src.NatMap.insert .leaf 0
+      { key := .const 10 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)],
+        body := ubFirBody, vars := 7, joins := 0 }
+    size := 1
+    exports := []
+    ctors := []
+    known := {} }
+
+private def ubFunShapes : Fir.Shape.FunShapes :=
+  { params := [.arr (.word .w64) none, .word .w64, .word .w64]
+    ret := .word .w64
+    vars := Src.NatMap.ofList [
+      (0, .arr (.word .w64) none),
+      (1, .word .w64),
+      (2, .word .w64),
+      (3, .word .w64),
+      (4, .word .w64),
+      (5, .arr (.word .w64) none),
+      (6, .word .w64)
+    ] }
+
+private def ubArrLayout : Cfg.Rc.Raw.ArrLayout :=
+  { cert := { funs := Src.NatMap.insert .leaf 0 ubFunShapes }
+    vars := Src.NatMap.insert .leaf 0 (Src.NatMap.ofList [
+      (1, .w64), (2, .w64), (3, .w64), (4, .w64), (6, .w64)
+    ])
+    rets := Src.NatMap.insert .leaf 0 .w64 }
+
+private def ubRcOwn : Recheck.DefAsserts.RcOwnCtx :=
+  { fir := ubFirProg
+    own := { source := ubFirProg, bodies := .leaf } }
+
+private def ubCleanLir : Lir.Program :=
+  { funcs := #[
+      { name := "f0", params := [0, 1, 2], results := 1,
+        blocks := #[{ body := #[.assign 3 (.bin .add .w64 (.v 1) (.v 2))], term := .ret [.v 3] }] },
+      { name := "rt_boxed_alloc", params := [0], results := 1,
+        blocks := #[{ term := .ret [.imm 0] }] }
+    ]
+    main := 0 }
+
+-- Verified `arrLayoutOk`, `funUnboxedFir`, and full `checkUnboxed` PASS!
+#guard Cfg.Rc.Raw.arrLayoutOk ubFirProg ubArrLayout == true
+#guard funUnboxedFir ubFirProg ubArrLayout 0 == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == true
+
+-- (UB-3) Negative: unbounded `.nat` return/var rejected by `funUnboxedFir`
+private def ubBadNatLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with
+    cert := { funs := Src.NatMap.insert .leaf 0 { ubFunShapes with ret := .nat } }
+    rets := .leaf }
+
+#guard funUnboxedFir ubFirProg ubBadNatLayout 0 == false
+#guard (checkUnboxed 1 (some ubBadNatLayout) (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
+
+-- (UB-4) Negative: boxed `.arr .nat none` rejected by `funUnboxedFir`
+private def ubBoxedArrShapes : Fir.Shape.FunShapes :=
+  { ubFunShapes with
+    params := [.arr .nat none, .word .w64, .word .w64]
+    vars := Src.NatMap.ofList [
+      (0, .arr .nat none), (1, .word .w64), (2, .word .w64),
+      (3, .word .w64), (4, .word .w64), (5, .arr .nat none), (6, .word .w64)
+    ] }
+
+private def ubBoxedArrLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with cert := { funs := Src.NatMap.insert .leaf 0 ubBoxedArrShapes } }
+
+#guard funUnboxedFir ubFirProg ubBoxedArrLayout 0 == false
+
+-- (UB-5) Negative: `tagged ↔ raw` boundary coercion (dropping raw width on local `v4` while keeping raw shape)
+private def ubCoercedLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with
+    vars := Src.NatMap.insert .leaf 0 (Src.NatMap.ofList [
+      (1, .w64), (2, .w64), (3, .w64), (6, .w64)
+    ]) }
+
+#guard funUnboxedFir ubFirProg ubCoercedLayout 0 == false
+#guard unboxedNoCoercions ubFirProg ubCoercedLayout 0 .leaf ubFirBody == false
+
+-- (UB-6) Negative: `.fail .natOverflow` in LIR rejected
+private def ubOvfLir : Lir.Program :=
+  { funcs := #[
+      { name := "f0", params := [0, 1, 2], results := 1,
+        blocks := #[
+          { term := .br .eq .w64 (.v 1) (.imm 0) { target := 1 } { target := 2 } },
+          { term := .ret [.v 2] },
+          { term := .fail .natOverflow, cold := true }
+        ] }
+    ]
+    main := 0 }
+
+#guard funcHasBoxedOrTaggedFallback [1] ubOvfLir 0 == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubOvfLir 0 [0]).isOk == false
+
+-- (UB-7) Negative: call to boxed ctor/array allocator (id 1) in LIR rejected
+private def ubBoxedCallLir : Lir.Program :=
+  { funcs := #[
+      { name := "f0", params := [0, 1, 2], results := 1,
+        blocks := #[{ body := #[.call [3] 1 [.v 0]], term := .ret [.v 3] }] },
+      { name := "rt_boxed_alloc", params := [0], results := 1,
+        blocks := #[{ term := .ret [.imm 0] }] }
+    ]
+    main := 0 }
+
+#guard funcHasBoxedOrTaggedFallback [1] ubBoxedCallLir 0 == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubBoxedCallLir 0 [0, 1]).isOk == false
+
+-- (UB-8) Negative: missing `arrLayout? = none` or `rcOwn? = none` fails closed
+#guard (checkUnboxed 1 none (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
+#guard (checkUnboxed 1 (some ubArrLayout) none [1] ubCleanLir 0 [0]).isOk == false
+
+end IxCCTests.Recheck.PerfContractTests

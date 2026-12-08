@@ -1,0 +1,211 @@
+import IxMP.Matrix.Frodo1344
+import IxMP.Matrix.Proof.Frodo1344
+
+/-!
+# Tests for `IxMP.Matrix.Frodo1344`
+
+Compile-time `#guard` tests and `#print axioms` fences covering:
+1. Canonical `frodoEncode` / `frodoDecode` round-trip and exact `±2047` vs `+2048`/`-2049`
+   noise boundaries across all 16 nibble values and 32-byte messages.
+2. Full-scan branchless `sampleCdt1344` across every threshold boundary of `T_χ`
+   and both sign bits (`+` and `-` mod `2^16`).
+3. Little-endian `pack16` / `unpack16` wire codecs.
+4. End-to-end FrodoKEM algebraic key-agreement and decryption check:
+   `B = A*S + E`, `B' = S'*A + E'`, `V = S'*B + E''` vs `B'*S`, wire-packed
+   and decoded back to the exact 32-byte message.
+5. Standard-axiom fences for every exported theorem.
+-/
+
+namespace IxCCTests.IxMP.Frodo1344Tests
+
+open IxMP.Matrix.Frodo1344
+
+/-! ## 1. Parameter & CDT boundary checks -/
+
+#guard n == 1344
+#guard mBar == 8
+#guard nBar == 8
+#guard logQ == 16
+#guard extractedBits == 4
+#guard msgBytes == 32
+#guard msgEntries == 64
+#guard cdtTable == [9142, 23462, 30338, 32361, 32725, 32765, 32767]
+
+private def mkRandWord (t : UInt16) (neg : Bool) : UInt16 :=
+  (t <<< 1) ||| (if neg then 1 else 0)
+
+-- Every CDT table boundary (both sign = 0 and sign = 1)
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 0 false)) == 0
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 0 true)) == 0
+#guard sampleCdt1344 (mkRandWord 0 true) == 0
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 9142 false)) == 0
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 9142 true)) == 0
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 9143 false)) == 1
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 9143 true)) == -1
+#guard sampleCdt1344 (mkRandWord 9143 true) == (0 - 1 : UInt16)
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 23462 false)) == 1
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 23462 true)) == -1
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 23463 false)) == 2
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 23463 true)) == -2
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 30338 false)) == 2
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 30338 true)) == -2
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 30339 false)) == 3
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 30339 true)) == -3
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32361 false)) == 3
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32361 true)) == -3
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32362 false)) == 4
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32362 true)) == -4
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32725 false)) == 4
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32725 true)) == -4
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32726 false)) == 5
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32726 true)) == -5
+
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32765 false)) == 5
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32765 true)) == -5
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32766 false)) == 6
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32766 true)) == -6
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32767 false)) == 6
+#guard centeredInt16 (sampleCdt1344 (mkRandWord 32767 true)) == -6
+#guard sampleCdt1344 0xFFFF == (0 - 6 : UInt16)
+#guard centeredAbs16 (sampleCdt1344 0xFFFF) == 6
+
+/-! ## 2. `frodoEncode` / `frodoDecode` round-trip & noise boundaries -/
+
+private def mkMsg (f : Nat → UInt8) : ByteArray :=
+  ByteArray.mk (Array.ofFn (n := msgBytes) fun i => f i.val)
+
+private def msgZero : ByteArray := mkMsg fun _ => 0x00
+private def msgOnes : ByteArray := mkMsg fun _ => 0xFF
+private def msgSeq : ByteArray := mkMsg fun i => UInt8.ofNat (i * 7 + 13)
+private def msgAlt : ByteArray := mkMsg fun i => if i % 2 == 0 then 0x5A else 0xA5
+
+#guard frodoDecode (frodoEncode msgZero) == msgZero
+#guard frodoDecode (frodoEncode msgOnes) == msgOnes
+#guard frodoDecode (frodoEncode msgSeq) == msgSeq
+#guard frodoDecode (frodoEncode msgAlt) == msgAlt
+
+-- Exhaustive nibble-level boundary check: all 16 nibbles recover at ±2047 and flip at +2048 / -2049
+#guard (List.range 16).all fun k =>
+  let nib := UInt8.ofNat k
+  let enc := encodeNibble nib
+  decodeNibble (enc + 2047) == nib &&
+  decodeNibble (enc + (0 - 2047 : UInt16)) == nib &&
+  decodeNibble (enc + 2048) != nib &&
+  decodeNibble (enc + (0 - 2049 : UInt16)) != nib
+
+-- Full 32-byte message recovers under alternating +2047 / -2047 max-amplitude noise
+#guard
+  let maxNoise : Array UInt16 :=
+    Array.ofFn (n := msgEntries) fun i =>
+      if i.val % 2 == 0 then 2047 else (0 - 2047 : UInt16)
+  frodoDecode (addMat mBar nBar (frodoEncode msgSeq) maxNoise) == msgSeq
+
+-- Flipping a single entry by +2048 or -2049 flips the decoded message
+#guard
+  let overPos : Array UInt16 := (zeroMat mBar nBar).set! 17 2048
+  let overNeg : Array UInt16 := (zeroMat mBar nBar).set! 42 (0 - 2049 : UInt16)
+  frodoDecode (addMat mBar nBar (frodoEncode msgSeq) overPos) != msgSeq &&
+  frodoDecode (addMat mBar nBar (frodoEncode msgSeq) overNeg) != msgSeq
+
+/-! ## 3. Little-endian `pack16` / `unpack16` wire codecs -/
+
+private def sampleWords : Array UInt16 :=
+  #[0, 1, 255, 256, 0x1234, 0x7FFF, 0x8000, 0xABCD, 0xFFFF]
+
+#guard unpack16 (pack16 #[]) == #[]
+#guard unpack16 (pack16 sampleWords) == sampleWords
+#guard (pack16 #[0x1234]).data == #[0x34, 0x12]
+#guard pack16 (unpack16 msgSeq) == msgSeq
+#guard unpack16 (pack16 (frodoEncode msgSeq)) == frodoEncode msgSeq
+
+/-! ## 4. End-to-end FrodoKEM algebraic key-agreement & decryption check -/
+
+-- Deterministic LCG for reproducible test matrices (no PRNG claims; pure algebraic KAT)
+private def lcgWords (seed count : Nat) : Array UInt16 :=
+  Array.ofFn (n := count) fun i =>
+    let x := (seed * 6364136223846793005 + (i.val + 1) * 1442695040888963407) >>> 16
+    UInt16.ofNat (x % 65536)
+
+private def testKeyAgreement (dim : Nat) (seed : Nat) (msg : ByteArray) : Bool :=
+  let a := lcgWords (seed + 1) (dim * dim)
+  let s := sampleMatrix (lcgWords (seed + 2) (dim * nBar))
+  let e := sampleMatrix (lcgWords (seed + 3) (dim * nBar))
+  let s' := sampleMatrix (lcgWords (seed + 4) (mBar * dim))
+  let e' := sampleMatrix (lcgWords (seed + 5) (mBar * dim))
+  let e'' := sampleMatrix (lcgWords (seed + 6) (mBar * nBar))
+  -- KeyGen: B = A * S + E
+  let b := mulAddAsPlusE a s e dim nBar
+  -- Wire round-trip on public key matrix B
+  let bWire := unpack16 (pack16 b)
+  -- Encaps: B' = S' * A + E', V = S' * B + E'', C = V + Encode(msg)
+  let b' := mulAddSaPlusE s' a e' mBar dim
+  let v := mulAddSbPlusE s' bWire e'' mBar dim nBar
+  let c := addMat mBar nBar v (frodoEncode msg)
+  -- Wire round-trip on ciphertext (B', C)
+  let b'Wire := unpack16 (pack16 b')
+  let cWire := unpack16 (pack16 c)
+  -- Decaps: W = C - B' * S, msg' = Decode(W)
+  let b's := mulMat mBar dim nBar b'Wire s
+  let w := subMat mBar nBar cWire b's
+  let dec := frodoDecode w
+  -- Algebraic noise identity: V - B'*S == (S'*E + E'') - E'*S
+  let lhsDiff := subMat mBar nBar v b's
+  let rhsDiff := subMat mBar nBar (mulAddMat mBar dim nBar s' e e'') (mulMat mBar dim nBar e' s)
+  let noiseBounded := lhsDiff.toList.all fun x => centeredAbs16 x < 2048
+  b.size == dim * nBar &&
+  b'.size == mBar * dim &&
+  v.size == mBar * nBar &&
+  lhsDiff == rhsDiff &&
+  noiseBounded &&
+  dec == msg
+
+#guard testKeyAgreement 16 101 msgZero
+#guard testKeyAgreement 16 202 msgOnes
+#guard testKeyAgreement 32 303 msgSeq
+#guard testKeyAgreement 32 404 msgAlt
+
+-- Matrix associativity & distributivity concrete spot checks
+#guard
+  let a := lcgWords 11 (8 * 12)
+  let b := lcgWords 22 (12 * 10)
+  let c := lcgWords 33 (10 * 8)
+  let b2 := lcgWords 44 (12 * 10)
+  mulMat 8 10 8 (mulMat 8 12 10 a b) c == mulMat 8 12 8 a (mulMat 12 10 8 b c) &&
+  mulMat 8 12 10 a (addMat 12 10 b b2) ==
+    addMat 8 10 (mulMat 8 12 10 a b) (mulMat 8 12 10 a b2)
+
+/-! ## 5. Standard-axiom fences -/
+
+/-- info: 'IxMP.Matrix.Frodo1344.sampleCdt1344_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.sampleCdt1344_spec
+
+/-- info: 'IxMP.Matrix.Frodo1344.sampleCdt1344_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.sampleCdt1344_bounded
+
+/-- info: 'IxMP.Matrix.Frodo1344.frodoDecode_frodoEncode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.frodoDecode_frodoEncode
+
+/-- info: 'IxMP.Matrix.Frodo1344.frodoDecode_frodoEncode_noisy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.frodoDecode_frodoEncode_noisy
+
+/-- info: 'IxMP.Matrix.Frodo1344.unpack16_pack16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.unpack16_pack16
+
+/-- info: 'IxMP.Matrix.Frodo1344.pack16_unpack16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.pack16_unpack16
+
+/-- info: 'IxMP.Matrix.Frodo1344.mulMat_assoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.mulMat_assoc
+
+/-- info: 'IxMP.Matrix.Frodo1344.frodo_key_agreement_diff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.frodo_key_agreement_diff
+
+/-- info: 'IxMP.Matrix.Frodo1344.frodo_kem_decaps_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Matrix.Frodo1344.frodo_kem_decaps_exact
+
+end IxCCTests.IxMP.Frodo1344Tests

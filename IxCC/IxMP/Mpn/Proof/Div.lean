@@ -280,13 +280,111 @@ theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
       omega
 /-! ## The loop -/
 
+private theorem testBit_two_pow_sub_one_lt : ∀ k j, j < k → (2 ^ k - 1).testBit j = true
+  | 0, _, hj => False.elim (Nat.not_lt_zero _ hj)
+  | k + 1, 0, _ => by
+    rw [Nat.testBit_zero]
+    have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+    have hmod : (2 ^ (k + 1) - 1) % 2 = 1 := by rw [Nat.pow_succ]; omega
+    rw [hmod]; rfl
+  | k + 1, j + 1, hj => by
+    rw [Nat.testBit_succ]
+    have hdiv : (2 ^ (k + 1) - 1) / 2 = 2 ^ k - 1 := by
+      have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+      rw [Nat.pow_succ]; omega
+    rw [hdiv]
+    exact testBit_two_pow_sub_one_lt k j (Nat.lt_of_succ_lt_succ hj)
+
+private theorem testBit_of_lt_two_pow {n j : Nat} (h : n < 2 ^ j) : n.testBit j = false := by
+  unfold Nat.testBit
+  rw [Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt h]
+  rfl
+
+private theorem u64_zero_and (d : UInt64) : ((0 : UInt64) &&& d) = 0 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and, UInt64.toNat_zero]
+  apply Nat.eq_of_testBit_eq
+  intro j
+  rw [Nat.testBit_and, Nat.zero_testBit, Bool.false_and]
+
+private theorem u64_allOnes_and (d : UInt64) : (((0 : UInt64) - 1) &&& d) = d := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and]
+  apply Nat.eq_of_testBit_eq
+  intro j
+  rw [Nat.testBit_and]
+  have hff : ((0 : UInt64) - 1).toNat = 2 ^ 64 - 1 := rfl
+  rw [hff]
+  exact if hj : j < 64 then by
+    rw [testBit_two_pow_sub_one_lt 64 j hj, Bool.true_and]
+  else by
+    have hle : 64 ≤ j := Nat.le_of_not_lt hj
+    have hlt1 : 2 ^ 64 - 1 < 2 ^ j :=
+      Nat.lt_of_lt_of_le (by decide : 2 ^ 64 - 1 < 2 ^ 64) (Nat.pow_le_pow_right (by decide) hle)
+    have hlt2 : d.toNat < 2 ^ j :=
+      Nat.lt_of_lt_of_le (u64_toNat_lt d) (Nat.pow_le_pow_right (by decide) hle)
+    rw [testBit_of_lt_two_pow hlt1, testBit_of_lt_two_pow hlt2, Bool.false_and]
+
+private theorem u64_zero_mul (d : UInt64) : (0 : UInt64) * d = 0 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_mul, UInt64.toNat_zero, Nat.zero_mul, Nat.zero_mod]
+
+private theorem u64_one_mul (d : UInt64) : (1 : UInt64) * d = d := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_mul, UInt64.toNat_one, Nat.one_mul, Nat.mod_eq_of_lt (u64_toNat_lt d)]
+
+private theorem neg_bit_and_eq_mul (b d : UInt64) (hb : b = 0 ∨ b = 1) :
+    ((0 - b) &&& d) = b * d := by
+  rcases hb with rfl | rfl
+  · change ((0 : UInt64) &&& d) = (0 : UInt64) * d
+    rw [u64_zero_and, u64_zero_mul]
+  · rw [u64_allOnes_and, u64_one_mul]
+
+private theorem sub_one_bit_and_eq_mul (nb d : UInt64) (hb : nb = 0 ∨ nb = 1) :
+    ((nb - 1) &&& d) = (1 - nb) * d := by
+  rcases hb with rfl | rfl
+  · exact neg_bit_and_eq_mul 1 d (Or.inr rfl)
+  · change ((0 : UInt64) &&& d) = (0 : UInt64) * d
+    rw [u64_zero_and, u64_zero_mul]
+
+private theorem subBorrowOut_zero_or_one (x y : UInt64) :
+    IxMP.Word.subBorrowOut x y 0 = 0 ∨ IxMP.Word.subBorrowOut x y 0 = 1 := by
+  have hle : (IxMP.Word.subBorrowOut x y 0).toNat ≤ 1 := (subBorrow_limb x y 0 (by decide)).2
+  match hv : (IxMP.Word.subBorrowOut x y 0).toNat with
+  | 0 => exact Or.inl (UInt64.toNat_inj.mp hv)
+  | 1 => exact Or.inr (UInt64.toNat_inj.mp hv)
+  | _ + 2 => exact False.elim (by omega)
+
 theorem divRem1NLoop_step (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64)
     (hk : k < a.size) :
     divRem1NLoop a d v (k + 1) r =
       divRem1NLoop (a.set k (divQ d v r (a[k]'hk)) hk) d v k (divR d v r (a[k]'hk)) := by
   conv => lhs; rw [divRem1NLoop]
   rw [dite_eq_left (Nat.succ_pos k), dite_eq_left (show k + 1 - 1 < a.size by omega)]
+  dsimp only [divQ, divR]
+  rw [neg_bit_and_eq_mul _ d (subBorrowOut_zero_or_one _ _),
+    sub_one_bit_and_eq_mul _ d (subBorrowOut_zero_or_one _ _)]
   rfl
+
+theorem divRem1NFast_eq_loop (d v : UInt64) :
+    ∀ (k : Nat) (a : Array UInt64) (hk : k < a.size) (r : UInt64),
+      divRem1NFast a d v k hk r = divRem1NLoop a d v k r
+  | 0, a, hk, r => by
+    rw [divRem1NFast, dite_eq_right (Nat.lt_irrefl 0),
+      divRem1NLoop, dite_eq_right (Nat.lt_irrefl 0), dite_eq_left hk]
+  | k + 1, a, hk, r => by
+    have hka : k + 1 - 1 < a.size := by omega
+    rw [divRem1NFast, dite_eq_left (Nat.succ_pos k),
+      divRem1NLoop, dite_eq_left (Nat.succ_pos k), dite_eq_left hka]
+    dsimp only
+    exact divRem1NFast_eq_loop d v k _ (by rw [Array.size_set]; omega) _
+
+theorem divRem1N_eq_loop (a : Array UInt64) (k : Nat) (d : UInt64) :
+    divRem1N a k d = divRem1NLoop a d (recip d) k 0 := by
+  unfold divRem1N
+  split
+  · exact divRem1NFast_eq_loop d (recip d) k a ‹_› 0
+  · rfl
 
 /-- What the loop of `divRem1N` from `k` limbs establishes about its result `res`. -/
 def DivPost (a res : Array UInt64) (d : UInt64) (k : Nat) (r : UInt64) : Prop :=
@@ -355,6 +453,15 @@ theorem divRem1NLoop_post (d v : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
       have e2 : r.toNat * (B * 2 ^ 64) = B * (r.toNat * 2 ^ 64) := Nat.mul_left_comm _ _ _
       omega
 
+/-- **`divRem1NFast` divides by a normalized limb** (same postcondition as `divRem1NLoop_post`). -/
+theorem divRem1NFast_post (d v : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
+    (hv1 : v.toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128)
+    (hv2 : 2 ^ 128 ≤ v.toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat)
+    (k : Nat) (a : Array UInt64) (hk : k < a.size) (r : UInt64) (hr : r.toNat < d.toNat) :
+    DivPost a (divRem1NFast a d v k hk r) d k r := by
+  rw [divRem1NFast_eq_loop]
+  exact divRem1NLoop_post d v hd hv1 hv2 k a r hk hr
+
 /-- **`divRem1N` divides by a normalized limb.** For `2^63 ≤ d` and `k < a.size`: the result has the
 size of `a`; its limbs `[k, a.size - 1)` are those of `a`; and with the remainder
 `ρ = a'[a.size - 1]`, `a'[0, k) * d + ρ = a[0, k)` and `ρ < d`. -/
@@ -365,6 +472,7 @@ theorem divRem1N_spec (a : Array UInt64) (k : Nat) (d : UInt64) (hd : 2 ^ 63 ≤
     natOfWindow (divRem1N a k d) 0 k * d.toNat + (limbAt (divRem1N a k d) (a.size - 1)).toNat =
       natOfWindow a 0 k ∧
     (limbAt (divRem1N a k d) (a.size - 1)).toNat < d.toNat := by
+  rw [divRem1N_eq_loop]
   obtain ⟨hv1, hv2⟩ := recip_spec d hd
   have h := divRem1NLoop_post d (recip d) hd hv1 hv2 k a 0 hk (by rw [UInt64.toNat_zero]; omega)
   unfold DivPost at h
