@@ -214,12 +214,12 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     s!"XorZero verified policy is immortal/zeroRc (got {repr vXor.claim.policy})"
   expect a (vgXor.abi.convention matches .stdinBytes _)
     "XorZero grounded ABI convention is stdinBytes"
-  match verifyExeBytesCertified .replayOnly xorBytes with
+  match Exe.Cert.verifyExeBytesCertified .replayOnly xorBytes with
   | .ok vc =>
     expect a (vc.enforcedLevel == .grounded && vc.abi?.isSome)
-      s!"anti-downgrade: verifyExeBytesCertified .replayOnly on grounded stdin must enforce .grounded (got {vc.enforcedLevel.render})"
+      s!"anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on grounded stdin must enforce .grounded (got {vc.enforcedLevel.render})"
   | .error e =>
-    expect a false s!"verifyExeBytesCertified .replayOnly on grounded stdin failed: {e.render}"
+    expect a false s!"Exe.Cert.verifyExeBytesCertified .replayOnly on grounded stdin failed: {e.render}"
   let vXorAny ← match verifyExeBytesAny xorBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytesAny (XorZero): {e.render}")
@@ -266,9 +266,9 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   expectEq a cStdinNoExe 2
     "negative control: ixcc compile --stdin without --exe rejected as usage error (exit 2)"
   let xorRcOptBytes ← IO.FS.readBinFile xorRcOptExe
-  let vcXorRc ← match verifyExeBytesCertified .grounded xorRcOptBytes with
+  let vcXorRc ← match Exe.Cert.verifyExeBytesCertified .grounded xorRcOptBytes with
     | .ok vc => pure vc
-    | .error e => throw (IO.userError s!"verifyExeBytesCertified .grounded (XorZero rc+opt mode 02): {e.render}")
+    | .error e => throw (IO.userError s!"Exe.Cert.verifyExeBytesCertified .grounded (XorZero rc+opt mode 02): {e.render}")
   expect a (vcXorRc.enforcedLevel == .grounded && vcXorRc.abi?.isSome)
     "XorZero rc+opt mode 02 enforcedLevel == grounded with stdinBytes ABI"
   expect a (vcXorRc.verified.exeKind == .bytes && vcXorRc.verified.claim.policy == .plainRc &&
@@ -279,13 +279,129 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   expectEq a vcXorRcCli 0 s!"default grounded ixcc verify-exe (XorZero --rc on --opt --stdin mode 02): {vcXorRcCliOut}"
   -- Tamper a single core byte and verify grounded stdin verifier refuses it
   let badXorRcBytes := xorRcOptBytes.set! 16 (xorRcOptBytes.get! 16 ^^^ 0xff)
-  expect a (!(verifyExeBytesCertified .grounded badXorRcBytes).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded badXorRcBytes).isOk)
     "tamper control: flipping a core byte in XorZero rc+opt mode 02 refused by verifyExeBytesCertified .grounded"
   if o.run then
     runCheckedStdin a "xor_stdin_rc_opt_cert empty" xorRcOptExe [] ByteArray.empty 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AA" xorRcOptExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AB" xorRcOptExe [] (ByteArray.mk #[0x41, 0x42]) 0 "#0\n" ""
   out := out.push s!"xor_stdin_rc_opt_cert (stdin rc+opt mode 02 grounded): core {vcXorRc.verified.coreSize} B, total {xorRcOptBytes.size} B"
+  return out
+
+/-- `CertLevel` defaults, anti-downgrade and shape/grounding refusal controls (S7-5), over
+executables built earlier in `part`. -/
+private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
+    (fibRcBytes fibBnBytes : ByteArray) (fibBnExe fibM2Exe machExe : FilePath)
+    (bnDig : Ixon.Address) : IO (Array String) := do
+  let mut out : Array String := #[]
+  -- 9. S7-5: Default grounded `--certified`, `CertLevel` anti-downgrade, & shape/grounding negative controls (R4H1-8)
+  let fibTargetHex := "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
+  let fibCertExe := work / "fib_certified_default"
+  let (cCertOut, cCertDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt", "--exe", fibCertExe.toString, "--embed-cert"])
+  expectEq a cCertDef 0 s!"S7-5: default-level ixcc compile --no-opt --exe --embed-cert (fib default path): {cCertOut}"
+  expect a ((cCertOut.splitOn "certification: grounded").length > 1)
+    s!"S7-5: default compile stdout must report grounded certification: {cCertOut}"
+  let fibCertBytes ← IO.FS.readBinFile fibCertExe
+  let vgFib ← match Exe.Cert.verifyExeBytesGrounded fibCertBytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
+  expect a (!vgFib.verified.isBigNat && vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
+    "S7-5: verifyExeBytesGrounded verified fib (non-BigNat, plain, grounded)"
+  let vgFibRc ← match Exe.Cert.verifyExeBytesGrounded fibRcBytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib plainRc): {e.render}")
+  expect a (vgFibRc.verified.claim.policy == .plainRc && vgFibRc.verified.certLevel == .grounded)
+    "S7-5: verifyExeBytesGrounded verified fib --rc on (plainRc, grounded)"
+  -- Mode 0x02 default grounded roundtrip
+  let fibCertM2Exe := work / "fib_certified_m02"
+  let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
+    "--exe", fibCertM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cCertM2 0 "S7-5: default ixcc compile --exe --embed-cert --cert-mode 02 (fib)"
+  let fibCertM2Bytes ← IO.FS.readBinFile fibCertM2Exe
+  let vgFibM2 ← match Exe.Cert.verifyExeBytesGrounded fibCertM2Bytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded Mode 0x02 (fib): {e.render}")
+  expect a (vgFibM2.verified.certMode == modeSuccinct && vgFibM2.verified.certLevel == .grounded)
+    "S7-5: Mode 0x02 grounded fib verified"
+  let (vcOut, vcCert) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibCertM2Exe.toString])
+  expectEq a vcCert 0 s!"S7-5: default ixcc verify-exe Mode 0x02 (fib): {vcOut}"
+  expect a ((vcOut.splitOn "certification: grounded").length > 1)
+    s!"S7-5: default verify-exe stdout must report grounded certification: {vcOut}"
+  -- Anti-downgrade controls: verify-exe --grounded rejects .shaped, default verify-exe rejects .replayOnly;
+  -- --uncertified cannot downgrade .grounded
+  let vcDownOpt ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString, "--grounded"]
+  expectEq a vcDownOpt 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--opt) exe (exit 3)"
+  let vcDownMach ← IxCC.Cli.main ["verify-exe", machExe.toString, "--grounded"]
+  expectEq a vcDownMach 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--machine) exe (exit 3)"
+  let vcDownBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
+  expectEq a vcDownBn 3 "S7-5 anti-downgrade: default verify-exe refuses .replayOnly (--bignat) exe (exit 3)"
+  let vcShapeBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--shape-only"]
+  expectEq a vcShapeBn 3 "S7-5 anti-downgrade: verify-exe --shape-only refuses .replayOnly exe (exit 3)"
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibCertBytes with
+  | .ok vc =>
+    expect a (vc.enforcedLevel == .grounded)
+      s!"S7-5 anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on .grounded must enforce .grounded (got {vc.enforcedLevel.render})"
+  | .error e =>
+    expect a false s!"S7-5 anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
+  -- Forged Mode 0x01 byte [9] downgrade (.grounded 0x20 -> .shaped 0x10) refused by default verify-exe!
+  let certPageEnd := X86.Exe.alignUp vgFib.verified.coreSize certPageSize
+  let forgedDownBytes := fibCertBytes.set! (certPageEnd + 9) ((fibCertBytes.get! (certPageEnd + 9)) ^^^ 0x30)
+  let forgedDownExe := work / "fib_forged_downgrade"
+  IO.FS.writeBinFile forgedDownExe forgedDownBytes
+  let vcForgedDown ← IxCC.Cli.main ["verify-exe", forgedDownExe.toString, "--grounded"]
+  expectEq a vcForgedDown 3 "S7-5 anti-downgrade: forged Mode 0x01 certLevel byte downgrade refused by verify-exe --grounded (exit 3)"
+  -- R4H1-8 Shape-refusal negative control (`Resource.trapEmpty`: parameter is `Empty`, not `Nat`)
+  let resDir := "fixtures/corpus/phase1-resource"
+  let trapDefaultObj := work / "trap_default.o"
+  let cTrapDef ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "-o", trapDefaultObj.toString]
+  expectEq a cTrapDef 1 "S7-5 shape refusal: default compile declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapDefaultObj.pathExists)) "S7-5 shape refusal: default compile wrote nothing on Resource.trapEmpty"
+  let trapShapeObj := work / "trap_shape.o"
+  let cTrapShape ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--shape-only", "-o", trapShapeObj.toString]
+  expectEq a cTrapShape 1 "S7-5 shape refusal: --shape-only declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapShapeObj.pathExists)) "S7-5 shape refusal: --shape-only wrote nothing on Resource.trapEmpty"
+  let trapUncertObj := work / "trap_uncert.o"
+  let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
+  expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
+  -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
+  let diagDir := "fixtures/ixon-v4/src-diag"
+  let opqDefExe := work / "opaque_id_default"
+  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--no-opt", "--exe", opqDefExe.toString, "--embed-cert"]
+  expectEq a cOpqDef 1 "S7-5 grounding refusal: default-level --no-opt compile declines SrcDiag.rootOpaqueId (exit 1)"
+  expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default-level --no-opt compile wrote nothing on SrcDiag.rootOpaqueId"
+  let opqShapeExe := work / "opaque_id_shaped"
+  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
+  expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
+  let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString, "--grounded"]
+  expectEq a vcOpqDef 3 "S7-5 grounding refusal: verify-exe --grounded refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
+  let (vcOpqShapeOut, vcOpqShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", opqShapeExe.toString, "--shape-only"])
+  expectEq a vcOpqShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts SrcDiag.rootOpaqueId: {vcOpqShapeOut}"
+  expect a ((vcOpqShapeOut.splitOn "grounding not run").length > 1)
+    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcOpqShapeOut}"
+  if o.run then
+    runChecked a "opaque_id_shaped 41" opqShapeExe ["41"] 0 "42\n" ""
+  -- Fail-closed usage controls (exit 2)
+  let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
+    "--exe", (work / "fib_cert_bn_refused").toString]
+  expectEq a cCertBn 2 "S7-5: default ixcc compile --bignat rejected as usage error (exit 2)"
+  expect a (!(verifyExeBytesShaped fibBnBytes).isOk && !(Exe.Cert.verifyExeBytesGrounded fibBnBytes).isOk)
+    "S7-5: verifyExeBytesShaped & verifyExeBytesGrounded refuse BigNat exe"
+  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--expect-bignat-digest", bnDig.toHex]
+  expectEq a vcCertBnDig 2 "S7-5: default ixcc verify-exe --expect-bignat-digest rejected (exit 2)"
+  let cConflict ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--uncertified",
+    "-o", (work / "conflict.o").toString]
+  expectEq a cConflict 2 "S7-5: conflicting --certified --uncertified rejected (exit 2)"
+  if o.run then
+    runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
+  out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
+    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
   return out
 
 def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
@@ -743,114 +859,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a ((IxCC.verifyExeBytesCertified .replayOnly fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
     "CertLevel control: .replayOnly BigNat exe accepted at minLevel=.replayOnly with valid BigNatTrust"
   out := out.push "CertLevel anti-downgrade (Mode 01/02, --opt, BigNat floor): positive & negative controls passed"
-  -- 9. S7-5: Default grounded `--certified`, `CertLevel` anti-downgrade, & shape/grounding negative controls (R4H1-8)
-  let fibTargetHex := "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
-  let fibCertExe := work / "fib_certified_default"
-  let (cCertOut, cCertDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt", "--exe", fibCertExe.toString, "--embed-cert"])
-  expectEq a cCertDef 0 s!"S7-5: default-level ixcc compile --no-opt --exe --embed-cert (fib default path): {cCertOut}"
-  expect a ((cCertOut.splitOn "certification: grounded").length > 1)
-    s!"S7-5: default compile stdout must report grounded certification: {cCertOut}"
-  let fibCertBytes ← IO.FS.readBinFile fibCertExe
-  let vgFib ← match verifyExeBytesGrounded fibCertBytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
-  expect a (!vgFib.verified.isBigNat && vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib (non-BigNat, plain, grounded)"
-  let vgFibRc ← match verifyExeBytesGrounded fibRcBytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib plainRc): {e.render}")
-  expect a (vgFibRc.verified.claim.policy == .plainRc && vgFibRc.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib --rc on (plainRc, grounded)"
-  -- Mode 0x02 default grounded roundtrip
-  let fibCertM2Exe := work / "fib_certified_m02"
-  let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
-    "--exe", fibCertM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
-  expectEq a cCertM2 0 "S7-5: default ixcc compile --exe --embed-cert --cert-mode 02 (fib)"
-  let fibCertM2Bytes ← IO.FS.readBinFile fibCertM2Exe
-  let vgFibM2 ← match verifyExeBytesGrounded fibCertM2Bytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded Mode 0x02 (fib): {e.render}")
-  expect a (vgFibM2.verified.certMode == modeSuccinct && vgFibM2.verified.certLevel == .grounded)
-    "S7-5: Mode 0x02 grounded fib verified"
-  let (vcOut, vcCert) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibCertM2Exe.toString])
-  expectEq a vcCert 0 s!"S7-5: default ixcc verify-exe Mode 0x02 (fib): {vcOut}"
-  expect a ((vcOut.splitOn "certification: grounded").length > 1)
-    s!"S7-5: default verify-exe stdout must report grounded certification: {vcOut}"
-  -- Anti-downgrade controls: verify-exe --grounded rejects .shaped, default verify-exe rejects .replayOnly;
-  -- --uncertified cannot downgrade .grounded
-  let vcDownOpt ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString, "--grounded"]
-  expectEq a vcDownOpt 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--opt) exe (exit 3)"
-  let vcDownMach ← IxCC.Cli.main ["verify-exe", machExe.toString, "--grounded"]
-  expectEq a vcDownMach 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--machine) exe (exit 3)"
-  let vcDownBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
-  expectEq a vcDownBn 3 "S7-5 anti-downgrade: default verify-exe refuses .replayOnly (--bignat) exe (exit 3)"
-  let vcShapeBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--shape-only"]
-  expectEq a vcShapeBn 3 "S7-5 anti-downgrade: verify-exe --shape-only refuses .replayOnly exe (exit 3)"
-  match verifyExeBytesCertified .replayOnly fibCertBytes with
-  | .ok vc =>
-    expect a (vc.enforcedLevel == .grounded)
-      s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded must enforce .grounded (got {vc.enforcedLevel.render})"
-  | .error e =>
-    expect a false s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
-  -- Forged Mode 0x01 byte [9] downgrade (.grounded 0x20 -> .shaped 0x10) refused by default verify-exe!
-  let certPageEnd := X86.Exe.alignUp vgFib.verified.coreSize certPageSize
-  let forgedDownBytes := fibCertBytes.set! (certPageEnd + 9) ((fibCertBytes.get! (certPageEnd + 9)) ^^^ 0x30)
-  let forgedDownExe := work / "fib_forged_downgrade"
-  IO.FS.writeBinFile forgedDownExe forgedDownBytes
-  let vcForgedDown ← IxCC.Cli.main ["verify-exe", forgedDownExe.toString, "--grounded"]
-  expectEq a vcForgedDown 3 "S7-5 anti-downgrade: forged Mode 0x01 certLevel byte downgrade refused by verify-exe --grounded (exit 3)"
-  -- R4H1-8 Shape-refusal negative control (`Resource.trapEmpty`: parameter is `Empty`, not `Nat`)
-  let resDir := "fixtures/corpus/phase1-resource"
-  let trapDefaultObj := work / "trap_default.o"
-  let cTrapDef ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "-o", trapDefaultObj.toString]
-  expectEq a cTrapDef 1 "S7-5 shape refusal: default compile declines Resource.trapEmpty (exit 1)"
-  expect a (!(← trapDefaultObj.pathExists)) "S7-5 shape refusal: default compile wrote nothing on Resource.trapEmpty"
-  let trapShapeObj := work / "trap_shape.o"
-  let cTrapShape ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--shape-only", "-o", trapShapeObj.toString]
-  expectEq a cTrapShape 1 "S7-5 shape refusal: --shape-only declines Resource.trapEmpty (exit 1)"
-  expect a (!(← trapShapeObj.pathExists)) "S7-5 shape refusal: --shape-only wrote nothing on Resource.trapEmpty"
-  let trapUncertObj := work / "trap_uncert.o"
-  let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
-  expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
-  -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
-  let diagDir := "fixtures/ixon-v4/src-diag"
-  let opqDefExe := work / "opaque_id_default"
-  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--no-opt", "--exe", opqDefExe.toString, "--embed-cert"]
-  expectEq a cOpqDef 1 "S7-5 grounding refusal: default-level --no-opt compile declines SrcDiag.rootOpaqueId (exit 1)"
-  expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default-level --no-opt compile wrote nothing on SrcDiag.rootOpaqueId"
-  let opqShapeExe := work / "opaque_id_shaped"
-  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
-  expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
-  let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString, "--grounded"]
-  expectEq a vcOpqDef 3 "S7-5 grounding refusal: verify-exe --grounded refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
-  let (vcOpqShapeOut, vcOpqShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["verify-exe", opqShapeExe.toString, "--shape-only"])
-  expectEq a vcOpqShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts SrcDiag.rootOpaqueId: {vcOpqShapeOut}"
-  expect a ((vcOpqShapeOut.splitOn "grounding not run").length > 1)
-    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcOpqShapeOut}"
-  if o.run then
-    runChecked a "opaque_id_shaped 41" opqShapeExe ["41"] 0 "42\n" ""
-  -- Fail-closed usage controls (exit 2)
-  let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
-    "--exe", (work / "fib_cert_bn_refused").toString]
-  expectEq a cCertBn 2 "S7-5: default ixcc compile --bignat rejected as usage error (exit 2)"
-  expect a (!(verifyExeBytesShaped fibBnBytes).isOk && !(verifyExeBytesGrounded fibBnBytes).isOk)
-    "S7-5: verifyExeBytesShaped & verifyExeBytesGrounded refuse BigNat exe"
-  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--expect-bignat-digest", bnDig.toHex]
-  expectEq a vcCertBnDig 2 "S7-5: default ixcc verify-exe --expect-bignat-digest rejected (exit 2)"
-  let cConflict ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--uncertified",
-    "-o", (work / "conflict.o").toString]
-  expectEq a cConflict 2 "S7-5: conflicting --certified --uncertified rejected (exit 2)"
-  if o.run then
-    runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
-  out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
-    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
+  out := out ++ (← s75Part a o work fx fibRcBytes fibBnBytes fibBnExe fibM2Exe machExe bnDig)
 
   out := out ++ (← stdinPart a o work)
   return out
