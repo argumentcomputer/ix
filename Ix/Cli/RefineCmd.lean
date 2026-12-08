@@ -39,7 +39,8 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     (ixvmCompiled : Option String := none) (ixvmCompiledPin : Option String := none)
     (ixvmCompiledDigest : Option String := none) (ixvmCompiledVkDigest : Option String := none)
     (ixvmCompiledEntry : Option Nat := none) (allowUncertifiedIxvm : Bool := false)
-    (devKeys : Bool := false) (ixvmCompiledPinDigest : Option String := none) :
+    (devKeys : Bool := false) (ixvmCompiledPinDigest : Option String := none)
+    (ixvmA : Bool := false) :
     Array String :=
   #["check", "--ixe", ixe, "--ixes", manifest, "--out-ixes", out,
     "--ram-budget", toString budgetGib, "--jobs", toString concurrent,
@@ -48,6 +49,7 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     ++ (match report with | some r => #["--report", r] | none => #[])
     ++ (match execRam with | some n => #["--exec-ram", toString n] | none => #[])
     ++ (if index then #["--skip-proven"] else #[])
+    ++ (if ixvmA then #["--ixvm-a"] else #[])
     ++ (match ixvmCompiled with | some s => #["--ixvm-compiled", s] | none => #[])
     ++ (match ixvmCompiledPin with | some s => #["--ixvm-compiled-pin", s] | none => #[])
     ++ (match ixvmCompiledPinDigest with | some s => #["--ixvm-compiled-pin-digest", s] | none => #[])
@@ -61,6 +63,11 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
     "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven"]
 
+#guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true (ixvmA := true) ==
+  #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
+    "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven",
+    "--ixvm-a"]
+
 #guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true none
     (some "c.ixa") (some "c.pin") (some "pkghex") (some "vkhex") (some 0) true true ==
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
@@ -70,8 +77,11 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"]
 
 def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
-  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
-    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.checkDevKeysIxvmGuard p
+  catch e =>
+    IO.eprintln s!"{e}"; return 1
   let some pathArg := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe file"; return 1
   let ixePath := pathArg.as! String
@@ -96,6 +106,7 @@ def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
     (p.hasFlag "allow-uncertified-ixvm")
     (p.hasFlag "dev-keys")
     ((p.flag? "ixvm-compiled-pin-digest").map (·.as! String))
+    (p.hasFlag "ixvm-a")
   FormalAiur.commandStatus (← IO.appPath).toString args
 
 end Ix.Cli.RefineCmd
@@ -114,7 +125,8 @@ def shardRefineCmd : Cli.Cmd := `[Cli|
     "exec-ram" : Nat;    "Shared execution-memory budget in GiB (default: MemTotal less 20%), independent of the per-leaf --max-ram."
     report     : String; "Write the ix-formal-run/1 report (per-leaf parts, status, plans) to this path."
     "no-index";          "Do not consult the shard-proof index (`~/.ix/cache/formal-shard-proofs`): execute and split leaves even when a verified proof of their claim exists."
-    "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact forwarded to `ix check`."
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend (forwarded to `ix check`)."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact forwarded to `ix check`."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file forwarded to `ix check`."
     "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file forwarded to `ix check`."
     "ixvm-compiled-digest" : String; "Pin the BLAKE3 digest of --ixvm-compiled forwarded to `ix check`."

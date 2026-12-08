@@ -206,6 +206,11 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
 def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+  catch e =>
+    IO.eprintln s!"error: {e}"
+    return 1
   if p.hasFlag "ixe" then
     IO.eprintln "error: --ixc takes the members from the catalog; drop --ixe"
     return 1
@@ -218,7 +223,6 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     IO.eprintln "error: --aggregate requires at least one aggregate proof address"
     return 1
   let compiledMode := FormalAiur.compiledIxvmSelected p
-  let vctx? ← if compiledMode then some <$> FormalAggregate.verifyContext p else pure none
   let structuralAbove := ((p.flag? "structural-above").map (·.as! Nat)).getD
     defaultStructuralAbove
   let members ← match ← catalogMembers ixc structuralAbove with
@@ -228,21 +232,29 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     | .ok r => pure r
     | .error e => IO.eprintln s!"error: {e}"; return 1
   printStatements members plan
-  let route := (vctx?.map (·.route false)).getD .aggregate
-  -- The root's conditions are its members': each is admitted under the claim
-  -- policy, its table over the member's own piece, read only if needed.
+  let prelimRoute : ClaimPolicy.Route :=
+    if compiledMode then .compiledAggregated else .aggregate
+  -- Enforce ClaimPolicy on every member before loading any STARK artifact or verifying key.
+  let mut memberStatements : Array (String × Ix.Claim × String) := #[]
   for (m, _, _) in members do
     let piece := (System.FilePath.mk ixc / s!"{m.label}.ixe").toString
     try
       let statement ← ClaimPolicy.admit p m.claim
-        (envs := do return [← TableAdmission.readEnv piece]) (route := route)
-      IO.println s!"[catalog] member {m.label} admitted, claim {Ix.Claim.commit m.claim}:\n{statement}"
+        (envs := do return [← TableAdmission.readEnv piece]) (route := prelimRoute)
+      memberStatements := memberStatements.push (m.label, m.claim, statement)
     catch e =>
       IO.eprintln s!"error: member {m.label}: {e}"
       return 1
-  let vctx ← match vctx? with
-    | some c => pure c
-    | none => FormalAggregate.verifyContext p
+  let vctx ← FormalAggregate.verifyContext p
+  let liveRoute := vctx.route false
+  for (label, claim, prelimStmt) in memberStatements do
+    let statement ← if liveRoute == prelimRoute then
+        pure prelimStmt
+      else
+        let piece := (System.FilePath.mk ixc / s!"{label}.ixe").toString
+        ClaimPolicy.admit p claim (envs := do return [← TableAdmission.readEnv piece])
+          (route := liveRoute)
+    IO.println s!"[catalog] member {label} admitted, claim {Ix.Claim.commit claim}:\n{statement}"
   let constants := members.foldl (fun n m => n + m.2.2) 0
   let mut rc : UInt32 := 0
   for hex in hexes do
@@ -281,6 +293,7 @@ where
       catch e =>
         return .error s!"shrunk STARK catalog verification of {address} failed: {e}"
     try
+      FormalAiur.checkDevKeysIxvmGuard p
       FormalAggregate.verifyAggrWrapper vctx root.wrapper
       return .ok s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
         {count} members, {constants} constants, each member's under its own role binding\n  \
@@ -316,6 +329,8 @@ recomputes the plan from the members and must reach this plan's root claim,
 then persists every join's proof wrapper. The root is printed only after
 `acceptCatalog`. -/
 def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+  FormalAiur.rejectIxvmACompiledConflict p
+  FormalAiur.checkDevKeysIxvmGuard p
   let structuralAbove := ((p.flag? "structural-above").map (·.as! Nat)).getD
     defaultStructuralAbove
   let members ← match ← catalogMembers ixc structuralAbove with

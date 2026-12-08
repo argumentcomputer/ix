@@ -341,13 +341,35 @@ def saveBaseline (out : String) (params : String) : IO Unit := do
     IO.FS.writeFile s!"{dir}/{params}.prev.json" (← IO.FS.readFile base)
   IO.FS.writeFile base (← IO.FS.readFile out)
 
+/-- Forward IxVM backend selection flags (`--ixvm-a`, `--ixvm-compiled*`,
+`--allow-uncertified-ixvm`, `--dev-keys`) from `ix bench run` to child `ix` / `bench-ixvm`
+invocations, failing closed if `--ixvm-a` is combined with compiled-IxVM flags. -/
+def ixvmBackendArgs (p : Cli.Parsed) : Except String (Array String) := do
+  if p.hasFlag "ixvm-a" then
+    for flag in #["ixvm-compiled", "ixvm-compiled-pin", "ixvm-compiled-pin-digest",
+        "ixvm-compiled-digest", "ixvm-compiled-vk-digest", "ixvm-compiled-entry",
+        "allow-uncertified-ixvm"] do
+      if p.hasFlag flag then
+        throw s!"--ixvm-a cannot be combined with --{flag}"
+  let mut out : Array String := #[]
+  if p.hasFlag "ixvm-a" then out := out.push "--ixvm-a"
+  for flag in #["ixvm-compiled", "ixvm-compiled-pin", "ixvm-compiled-pin-digest",
+      "ixvm-compiled-digest", "ixvm-compiled-vk-digest"] do
+    if let some v := (p.flag? flag).map (·.as! String) then
+      out := out ++ #[s!"--{flag}", v]
+  if let some n := (p.flag? "ixvm-compiled-entry").map (·.as! Nat) then
+    out := out ++ #["--ixvm-compiled-entry", toString n]
+  if p.hasFlag "allow-uncertified-ixvm" then out := out.push "--allow-uncertified-ixvm"
+  if p.hasFlag "dev-keys" then out := out.push "--dev-keys"
+  return out
+
 /-- The `ixvm` env row: seed the partition for the runner's default host
     budget (`MemTotal` less 20%) from the env's static block-shape score (setup, outside the measured window),
     then one `ix check` executes every shard's claim, one job per core.
     `execute-time` is the wall clock of that concurrent execution, which
     `ix check --batch-time` records after the env load with the constants
     the shards own; `throughput` is those constants over that time. -/
-def runIxvmEnv (ix ixe out env : String) : IO Unit := do
+def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO Unit := do
   let manifest := s!"{env}-exec.ixes"
   let exit ← runTool ix #["shard", ixe, "--out", manifest]
   if exit != 0 then
@@ -358,8 +380,8 @@ def runIxvmEnv (ix ixe out env : String) : IO Unit := do
     | .error _ => 0
   let batchTime := out ++ ".batch-time"
   if ← FilePath.pathExists batchTime then IO.FS.removeFile batchTime
-  let (exit, _, peak) ← runMeasured ix
-    #["check", "--ixe", ixe, "--ixes", manifest, "--jobs", "0", "--batch-time", batchTime]
+  let (exit, _, peak) ← runMeasured ix <|
+    #["check", "--ixe", ixe, "--ixes", manifest, "--jobs", "0", "--batch-time", batchTime] ++ ixvmArgs
   let execute ← do
     if !(← FilePath.pathExists batchTime) then pure none else
     let text ← IO.FS.readFile batchTime
@@ -448,6 +470,7 @@ structure EnvProofOptions where
   device : Option Nat := none
   maxRam : Option Nat := none
   aiurArgs : Array String := #[]
+  ixvmArgs : Array String := #[]
 
 def EnvProofOptions.hostArgs (opts : EnvProofOptions) : Array String :=
   (opts.device.map (fun n => #["--gpu-device", toString n])).getD #[] ++
@@ -509,6 +532,7 @@ def envProofOptions (p : Cli.Parsed) (backend : String) (envRow : Bool) : Except
     let some pin := p.flag? "aiur-chain-blake3"
       | throw "--env-compression aiur-bn requires --aiur-chain-blake3"
     aiurArgs := #["--aiur-chain", manifest.as! String, "--aiur-chain-blake3", pin.as! String]
+  let ixvmArgs ← ixvmBackendArgs p
   return {
     mode := mode
     compression := compression
@@ -517,7 +541,8 @@ def envProofOptions (p : Cli.Parsed) (backend : String) (envRow : Bool) : Except
     root
     device := (p.flag? "gpu-device").map (·.as! Nat)
     maxRam := (p.flag? "max-ram").map (·.as! Nat)
-    aiurArgs }
+    aiurArgs
+    ixvmArgs }
 
 /-- Prove the entire environment with fresh witnesses, verify the root against
 its refined manifest, and optionally compress and verify that same claim.
@@ -552,7 +577,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
       if ← FilePath.pathExists path then IO.FS.removeFile path
     let (exit, seconds, provePeak, _) ← runCaptured ix <|
       #["prove", "--ixe", ixe, "--ixes", initial, "--aggregate", "--fresh", "--no-cache", "--no-index",
-        "--out-ixes", refined, "--report", report] ++ opts.hostArgs
+        "--out-ixes", refined, "--report", report] ++ opts.hostArgs ++ opts.ixvmArgs
     if exit != 0 then return ← failed "prove" exit
     nativePeak := provePeak
     let result ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile report))
@@ -568,7 +593,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   else
     IO.eprintln s!"[bench] compression-only diagnostic for root {root}; no proving or end-to-end measurements"
     addFields out env [("input-root", .str root)]
-  let verifyArgs := #["verify", "--aggregate", "--ixe", ixe, "--ixes", refined]
+  let verifyArgs := #["verify", "--aggregate", "--ixe", ixe, "--ixes", refined] ++ opts.ixvmArgs
   let (exit, seconds, verifyPeak, _) ← runCaptured ix (verifyArgs.push root)
   if exit != 0 then return ← failed "verify root" exit
   addFields out env [("verify-time", jsonRound 6 seconds)]
@@ -576,7 +601,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   if opts.mode == .compress then
     let (exit, seconds, peak, stdout) ← runCaptured ix <|
       #["compress", root, "--fresh", "--out", dir ++ "/compression"] ++
-        opts.compressArgs
+        opts.compressArgs ++ opts.ixvmArgs
     if exit != 0 then return ← failed "compress" exit
     let some compressed := lastAddress stdout | return ← failed "missing compressed proof" 1
     addFields out env <| [("compress-time", jsonRound 6 seconds), ("compress-peak-rss", Lean.toJson peak)] ++
@@ -605,9 +630,11 @@ def proveShards : Nat := 2
     beyond execute mode, proving and root verification, each stage's fields
     merged into the row as it completes. A kill marks the row `oom` or
     `crash`, keeping what was measured. Returns the process's exit. -/
-def runIxvmConstant (benchIxvm ixe out name root : String) (mode : IxvmMode) : IO UInt32 := do
+def runIxvmConstant (benchIxvm ixe out name root : String) (mode : IxvmMode)
+    (ixvmArgs : Array String := #[]) : IO UInt32 := do
   let exit ← runTool benchIxvm <| #["--ixe", ixe, "--const", name, "--json", out]
     ++ (if mode == .execute then #[] else #["--mode", "prove", "--root-out", root])
+    ++ ixvmArgs
   if isKill exit then markKilled out name (killStatus exit)
   return exit
 
@@ -703,6 +730,9 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
       if !ok exit then
         IO.eprintln s!"[bench] per-constant checks failed (exit {exit})"
   | "ixvm" =>
+    let ixvmArgs ← match ixvmBackendArgs p with
+      | .ok a => pure a
+      | .error e => p.printError s!"error: {e}"; return exitUsage
     let ixe ← ensureIxe repo info ((p.flag? "ixe").map (·.as! String))
     let benchIxvm ← resolveBin repo "bench-ixvm"
     if mode != .execute && envRow && envOptions.mode == .execute then
@@ -712,7 +742,7 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
       let dir := s!"{out}.prove/{slug}"
       IO.FS.createDirAll dir
       let root := s!"{dir}/root"
-      let exit ← runIxvmConstant benchIxvm ixe out name root mode
+      let exit ← runIxvmConstant benchIxvm ixe out name root mode ixvmArgs
       -- A killed or rejected constant has nothing more to measure.
       if isKill exit || exit == exitRejected then continue
       if exit == exitStageFailed then
@@ -724,7 +754,7 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
         IO.eprintln s!"[bench] bench-ixvm failed on '{name}' (exit {exit}); aborting the remaining names"
         break
     if envRow then
-      if envOptions.mode == .execute then runIxvmEnv ix ixe out env
+      if envOptions.mode == .execute then runIxvmEnv ix ixe out env ixvmArgs
       else
         try
           if !(← runIxvmEnvProof ix ixe out env envOptions) then
@@ -778,4 +808,13 @@ def benchRunCmd : Cli.Cmd := `[Cli|
     out          : String; "Benchmark results JSON output path (default: bench.json)"
     repo         : String; "Checkout to benchmark: tools resolve from <repo>/.lake/build/bin first, then PATH (default: .)"
     ixe          : String; "Path to an existing .ixe env to use (default: compile <env> fresh; ignored by the compile backend)"
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes."
+    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With an explicit custom IxVM artifact (or outer shrinker): allow unpinned development keys (not production-secure)."
 ]

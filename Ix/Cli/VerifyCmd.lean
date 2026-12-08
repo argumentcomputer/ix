@@ -156,6 +156,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
         let _ ← FormalAggregate.verifyShrunkRawProofWith p input proofBytes claimBytes
           stmtWithNote (some vctx)
       else
+        FormalAiur.checkDevKeysIxvmGuard p
         for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
           if p.hasFlag flag then
             throw <| IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes"
@@ -171,6 +172,11 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     return 1
 
 def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+  catch err =>
+    IO.eprintln s!"verify: {err}"
+    return 1
   if let .error err := ClaimPolicy.ofParsedChecked p then
     IO.eprintln s!"verify: {err}"
     return 1
@@ -192,10 +198,14 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   if FormalAiur.compiledIxvmSelected p then
     for flag in #["l3-verifier", "l3-verifier-blake3", "aiur-gl", "aiur-chain"] do
       if p.hasFlag flag then
-        IO.eprintln s!"verify: compiled IxVM flags cannot be combined with --{flag}"
+        IO.eprintln s!"verify: legacy pairing flag --{flag} cannot be combined with the default \
+          compiled IxVM (IxVM-C) backend; pass --ixvm-a (alongside --allow-legacy) \
+          for legacy pairing proofs"
         return 1
     if AiurCompression.selected p then
-      IO.eprintln "verify: compiled IxVM flags cannot be combined with legacy Aiur pairing compression flags"
+      IO.eprintln "verify: legacy Aiur pairing compression flags cannot be combined with the \
+        default compiled IxVM (IxVM-C) backend; pass --ixvm-a (alongside --allow-legacy) \
+        for legacy pairing proofs"
       return 1
   if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
   if p.hasFlag "dynamic-claim" then
@@ -265,13 +275,14 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
-    "ixvm-compiled" : String; "Verify direct IXAIUR2, --aggregate IXAGGR2, or shrunk IXSTARK6 proofs against a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks any `ixvm-c` pin in tools/formal-aiur.keys."
-    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`), or paired with --ixvm-vk (and --aggr-vk with --aggregate) on the pure-Lean zero-FFI compiled path."
-    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST); required for certified compiled-IxVM acceptance and S8-04 aggregation checks."
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks the `ixvm-c` pin in tools/formal-aiur.keys."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json` or embedded tools/ixvm-c.pin.json for the committed `ixvm-c` artifact), or paired with --ixvm-vk (and --aggr-vk with --aggregate) on the pure-Lean zero-FFI compiled path."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST); required for non-committed external pin files."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
     "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST); checked against the derived VK or required with --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin."
     "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact, pin JSON `entry_index`, and/or `ixvm-c` pin; required alongside --ixvm-compiled-vk-digest on --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin)."
-    "allow-uncertified-ixvm"; "With --ixvm-compiled or --ixvm-compiled-pin: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled or --ixvm-compiled-pin: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `params_entry: false`, `static_hfuel_ok: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
     "ixvm-vk" : String; "Verify IxVM proofs on the pure-Lean production path with this raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address), which must be the key pinned in tools/formal-aiur.keys: no .ixa is loaded and no Rust verifier runs; the pure-Lean production verifier (PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier of the default path must both accept, and the key check on the program's fixed traces does not run."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
@@ -298,7 +309,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "structural-above" : Nat; "For --aggregate + --ixes, reproduce structural joins above N subject leaves (default 0; must match proving)."
     "record";         "With --ixe + --ixes and proof(s): after a proof binds to its shard and verifies, record it in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>` → address) so `ix prove --skip-proven` and `ix shard refine` reuse it."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
-    "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s) or IXSTARK6 shrunk STARK envelope(s) (supports handwritten IxVM and --ixvm-compiled)."
+    "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s) or IXSTARK6 shrunk STARK envelope(s) (supports default compiled IxVM-C and --ixvm-a)."
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
     "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table (when no verified --binding-proof discharges it), or to a literal class (which no theorem covers)."

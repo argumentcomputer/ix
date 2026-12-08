@@ -167,8 +167,10 @@ the manifest BLAKE3 pin and running full `ClaimPolicy.admit` kernel admission be
 writing the raw inputs to `<out>/aiur-root/` and proving. -/
 def runOnProof (p : Cli.Parsed) : IO UInt32 := do
   try
+    Ix.Cli.FormalAiur.rejectIxvmACompiledConflict p
     if Ix.Cli.FormalAiur.compiledIxvmSelected p then
-      throw (IO.userError "compiled IxVM flags cannot be combined with --aiur-stages")
+      throw (IO.userError "legacy pairing flag --aiur-stages cannot be combined with the default \
+        compiled IxVM (IxVM-C) backend; pass --ixvm-a for legacy pairing compression")
     let req (name : String) : IO String := do
       let some f := p.flag? name | throw (IO.userError s!"--aiur-stages requires --{name}")
       return f.as! String

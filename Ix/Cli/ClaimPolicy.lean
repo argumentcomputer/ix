@@ -9,13 +9,14 @@ public import Ix.Cert.MultiStark.StarkKey
 /-! # The claims `ix verify` and `ix compress` accept by default
 
 A verified proof establishes its claim only as far as a theorem states it, and a
-claim can be conditional or state something other than typing. For handwritten IxVM,
-`IxVM.Refinement.Endpoint.circuitComposed` states `check` and `checkEnv` claims with
-no user axioms, no assumed leaves, and no literal class, each together with an
-accepted `binding` claim for the same role table; for certified compiled IxVM
-(`--ixvm-compiled`), `IxCCAiur.IxVM.CompiledEndToEnd`, `Refine.H3.CompiledIxVMAggrE2E`,
-`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, and
-`Refine.H3.CompiledIxVMDlcOuterE2E` cover direct, aggregated, and shrunk outer proofs
+claim can be conditional or state something other than typing. For the default
+certified compiled IxVM (`IxVM-C`), `IxCCAiur.IxVM.CompiledEndToEnd`,
+`Refine.H3.CompiledIxVMAggrE2E`, `Refine.H3.CompiledIxVMOuterE2E`,
+`Refine.H3.ConstructiveMultiHopE2E`, and `Refine.H3.CompiledIxVMDlcOuterE2E` cover
+direct, aggregated, and shrunk outer proofs; for the isolated independent-TCB
+Aiur-authored IxVM-A (`--ixvm-a`), `IxVM.Refinement.Endpoint.circuitComposed`
+states `check` and `checkEnv` claims with no user axioms, no assumed leaves, and no
+literal class, each together with an accepted `binding` claim for the same role table
 (`statement` prints what each route gives). These commands accept the typing claims
 `check` and `checkEnv`, and by default refuse one
 
@@ -412,7 +413,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
         (--allow-uncertified-ixvm); IxCCAiur.IxVM.CompiledEndToEnd covers only certified \
         --params-entry builds (certified_build=true, certified_artifact=true, params_entry=true, \
-        const_fold=false, inline_fuse=false, fuel_erase_min>=2^55)"
+        fuel_erase_min>=2^55, static_hfuel_ok=true)"
     else if ctx.axioms.isSome || ctx.literalClass then
       "theorem: none; IxCCAiur.IxVM.CompiledEndToEnd / CompiledChain state unconditional model \
         existence only for check and check-env claims with no user axioms and no literal class"
@@ -472,8 +473,8 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       s!"theorem: none; WARNING: verified against an UNCERTIFIED compiled IxVM artifact \
         (--allow-uncertified-ixvm or unpinned --dev-keys), which is outside the proved theorem \
         envelope; {theoremName} covers only certified --params-entry builds with authoritative \
-        pins (certified_build=true, certified_artifact=true, params_entry=true, const_fold=false, \
-        inline_fuse=false, fuel_erase_min>=2^55)"
+        pins (certified_build=true, certified_artifact=true, params_entry=true, \
+        fuel_erase_min>=2^55, static_hfuel_ok=true)"
     else if ctx.axioms.isSome || ctx.literalClass then
       s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
         only for check and check-env claims with no user axioms and no literal class"

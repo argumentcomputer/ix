@@ -50,13 +50,33 @@ def measured {α : Type} (act : IO α) : IO (α × Float × Nat) := do
   return (result, seconds, ← TracingTexray.peakTreeRssBytes)
 
 /-- The aggregation context over already loaded programs: the same systems
-and pinned identity `FormalAggregate.context` builds. -/
-def aggregateContext (ixvm aggregation : Selected) : IO FormalAggregate.Context := do
+and pinned identity `FormalAggregate.context` builds (supporting both default
+compiled `IxVM-C` and isolated `--ixvm-a`). -/
+def aggregateContext (p : Cli.Parsed) (ixvm aggregation : Selected) : IO FormalAggregate.Context := do
   let ixvmSystem ← ixvm.system
   let aggrSystem ← aggregation.system
   let aggr ← FormalAggregate.identity aggrSystem true
   let ixvmId ← FormalAggregate.identity ixvmSystem false
-  let allowed ← Ix.Cli.FormalKeys.pinnedAllowed ixvmId.key ixvmId.index aggr.key aggr.index
+  if compiledIxvmSelected p then
+    let some pin := ixvm.compiledPin?
+      | throw (IO.userError "bench-ixvm: missing compiled IxVM pin metadata")
+    let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
+    let allowDevKeys ← devKeysForIxvm p
+    let aggrUncertified ← FormalAggregate.checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
+    let explicitPkg? ← resolveExplicitCompiledPkgDigest p
+    let explicitVk? ← resolveExplicitCompiledVkDigest p
+    let expectedEntry? ← resolveCompiledEntryIndex p pin.entryIndex?
+    let allowed ← Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
+      ixvmId.key ixvmId.index aggr.key aggr.index
+      (explicitVkDigest? := explicitVk?) (explicitEntry? := expectedEntry?)
+      (explicitPkgDigest? := explicitPkg?) (pinVkDigest? := pin.vkBlake3?.map toString)
+      (allowDevKeys := allowDevKeys)
+    let uncertified := allowUncertified || allowDevKeys || !pin.certifiedOk ||
+      !pin.pinAuthenticated || aggrUncertified
+    return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
+             aggrSystem, ixvm := ixvmId, aggr, allowed, compiledIxvm := true,
+             uncertified, rowCap? := pin.rowCap? }
+  let allowed ← Ix.Cli.FormalKeys.pinnedAllowedIxvmA ixvmId.key ixvmId.index aggr.key aggr.index
   return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
            aggrSystem, ixvm := ixvmId, aggr, allowed }
 
@@ -109,6 +129,11 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   return address
 
 def run (p : Cli.Parsed) : IO UInt32 := do
+  try
+    rejectIxvmACompiledConflict p
+    checkDevKeysIxvmGuard p
+  catch e =>
+    p.printError s!"error: {e}"; return exitUsage
   let some ixe := (p.flag? "ixe").map (·.as! String)
     | p.printError "error: --ixe is required"; return exitUsage
   let some name := (p.flag? "const").map (·.as! String)
@@ -129,6 +154,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
         | throw (IO.userError "missing selected programs")
       pure (ixvm, some aggregation)
     else pure (← artifact p registry, none)
+  checkCompiledProvingIdentity p ixvm
   let (ixonEnv, handle) ← Ix.Check.loadBoundIxe ixe
   let some addr := Ix.Cli.NameResolve.resolveIxeAddr ixonEnv name
     | p.printError s!"error: {name} not found in {ixe}"; return exitUsage
@@ -151,7 +177,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
     return exitRejected
   writeEntry out name row
   let some aggregation := aggregation | return 0
-  let ctx ← aggregateContext ixvm aggregation
+  let ctx ← aggregateContext p ixvm aggregation
   try
     let root ← IO.FS.withTempDir fun dir => prove p ctx ixe name out constants dir
     if let some path := (p.flag? "root-out").map (·.as! String) then
@@ -176,6 +202,15 @@ def benchIxvmCmd : Cli.Cmd := `[Cli|
     "root-out"      : String; "With --mode prove: write the verified root's store address here"
     "max-ram"       : Nat;    "Total RAM budget in GiB for execution and the controller's lanes (default: MemTotal less 20%)"
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources"
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes."
+    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
+    "dev-keys"; "With an explicit custom IxVM artifact: allow unpinned development keys (not production-secure)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources"
 ]
 

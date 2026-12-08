@@ -21,8 +21,11 @@ public section
 namespace Ix.Cli.ProveBindingCmd
 
 def runProveBinding (p : Cli.Parsed) : IO UInt32 := do
-  if p.hasFlag "dev-keys" && !FormalAiur.compiledIxvmSelected p then
-    IO.eprintln "--dev-keys requires --ixvm-compiled"; return 1
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.checkDevKeysIxvmGuard p
+  catch e =>
+    IO.eprintln s!"{e}"; return 1
   let some ixeArg := p.positionalArg? "ixe"
     | p.printError "error: must specify <ixe>"; return 1
   let path := ixeArg.as! String
@@ -72,7 +75,8 @@ def proveBindingCmd : Cli.Cmd := `[Cli|
     "max-ram" : Nat; "Prover RAM budget in GiB (default 0: MemTotal less 20%); over-budget executions prove as trace shards."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
-    "ixvm-compiled" : String; "Use a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed."
     "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`)."
     "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST)."
     "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
