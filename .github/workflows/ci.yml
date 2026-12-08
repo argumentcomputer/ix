@@ -62,6 +62,7 @@ jobs:
       run_ixcc_aiur: ${{ steps.plan.outputs.run_ixcc_aiur }}
       run_kernel_bridge: ${{ steps.plan.outputs.run_kernel_bridge }}
       ixa_key: ${{ steps.plan.outputs.ixa_key }}
+      ixvmc_key: ${{ steps.plan.outputs.ixvmc_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,6 +94,7 @@ jobs:
               - 'Tests/Fixtures/**'
               - 'Ix/Aiur/Parameters.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
             contracts:
               - 'contracts/**'
             cuda:
@@ -121,10 +123,12 @@ jobs:
               - 'IxCCAiur/**'
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckVerifierLinkage.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
               - '.github/fixtures/**'
             kernel:
               # The bootstrap check runs `ix compile`, so everything `ix` is built
@@ -139,6 +143,7 @@ jobs:
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
               - 'Models/SetTheory/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
@@ -252,6 +257,7 @@ jobs:
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
@@ -286,6 +292,7 @@ jobs:
               - 'Tests/Ix/IOIngress.lean'
               - 'Tests/AggrBindingReuse.lean'
               - 'Scripts/CheckFormalKeys.lean'
+              - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckAiurCompressionFixtures.lean'
               - 'Scripts/CheckVerifierLinkage.lean'
               - 'IxSharingVerify.lean'
@@ -369,6 +376,8 @@ jobs:
               - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
               - 'Tests/Fixtures/pipeline-closure-manifest.txt'
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
+              - 'Tests/Fixtures/fri-security/ixvm-c-2p23.json'
+              - 'tools/ixvm-c.pin.json'
               - 'Ix/AiurArtifact.lean'
               - 'Ix/AiurInvocation.lean'
               - 'Ix/Benchmark/Results.lean'
@@ -414,6 +423,7 @@ jobs:
               - 'crates/ixvm/**'
               - 'Scripts/KernelReplay.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'Scripts/CheckTcbDisjointness.lean'
               - 'lean-toolchain'
               - 'lakefile.lean'
               - 'lake-manifest.json'
@@ -541,11 +551,19 @@ jobs:
             fi
           fi
 
-          # Deterministic content-addressed key for `.ixa` exports from git
+          # Deterministic content-addressed keys for `.ixa` exports from git
           # trees alone (immune to sticky-disk `.lake/` or `target/` files).
           ixa_hash=$(git rev-parse \
             HEAD:lean-toolchain HEAD:lake-manifest.json \
             HEAD:Aiur HEAD:IxVM HEAD:MultiStark | sha256sum | cut -d' ' -f1)
+          ixvmc_trees=(
+            HEAD:lean-toolchain HEAD:lake-manifest.json
+            HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+          )
+          if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
+            ixvmc_trees+=(HEAD:tools/ixvm-c.pin.json)
+          fi
+          ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
           {
             echo "is_push=$is_push"
             echo "is_draft=$is_draft"
@@ -566,6 +584,7 @@ jobs:
             echo "run_ixcc_aiur=$run_ixcc_aiur"
             echo "run_kernel_bridge=$run_kernel_bridge"
             echo "ixa_key=ixa-v2-${ixa_hash}"
+            echo "ixvmc_key=ixvmc-v1-${ixvmc_hash}"
           } >> "$GITHUB_OUTPUT"
 
   lints:
@@ -770,6 +789,22 @@ jobs:
         run: |
           lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
           lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
+      - name: Restore cached IxVM-C artifact if available
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+      - name: Stage cached IxVM-C artifact into .lake/aiur
+        env:
+          IXVMC_DIR: ${{ runner.temp }}/ci-ixvmc
+        run: |
+          if [ -s "$IXVMC_DIR/ixvm-c.ixa" ]; then
+            mkdir -p .lake/aiur
+            cp "$IXVMC_DIR/ixvm-c.ixa" .lake/aiur/ixvm-c.ixa
+            if [ -s "$IXVMC_DIR/ixvm-c.ixa.pin.json" ]; then
+              cp "$IXVMC_DIR/ixvm-c.ixa.pin.json" .lake/aiur/ixvm-c.ixa.pin.json
+            fi
+          fi
       - name: Record built revision
         env:
           BUILT_SHA: ${{ github.sha }}
@@ -808,10 +843,11 @@ jobs:
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail IxTests ixon-primitives ixon-tests
           fi
-      - name: Check CI path-filter coverage of closure manifests
+      - name: Check CI path-filter coverage of closure manifests and TCB disjointness
         run: |
           lake env lean --run Scripts/CheckCiFilters.lean --self-test
           lake env lean --run Scripts/CheckCiFilters.lean
+          lean --run Scripts/CheckTcbDisjointness.lean
       - name: Run primary IxTests
         run: lake env .lake/build/bin/IxTests -j 16
       - name: Test Ixon contracts and primitives
@@ -852,8 +888,21 @@ jobs:
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail IxTests
           fi
+      - name: Restore cached IxVM-C artifact if available
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
       - name: Test Ix CLI
-        run: lake env .lake/build/bin/IxTests --tier ci:cli
+        env:
+          IXVMC_DIR: ${{ runner.temp }}/ci-ixvmc
+        run: |
+          if [ -s "$IXVMC_DIR/ixvm-c.ixa" ]; then
+            export IX_IXVM_COMPILED_ARTIFACT="$IXVMC_DIR/ixvm-c.ixa"
+          elif [ -s ".lake/aiur/ixvm-c.ixa" ]; then
+            export IX_IXVM_COMPILED_ARTIFACT="$PWD/.lake/aiur/ixvm-c.ixa"
+          fi
+          lake env .lake/build/bin/IxTests --tier ci:cli
 
   host-audits-lint:
     name: Host lint, module coverage & hygiene
@@ -884,6 +933,7 @@ jobs:
       - name: Run host-only batched lint, module coverage and source hygiene
         run: |
           lake lint -- --host-only --wfail
+          lean --run Scripts/CheckTcbDisjointness.lean
           # The trust-surface fence's kernel-bypass scan covers every certified
           # library, so it runs wherever their sources change.
           lake env .lake/build/bin/kernel-trust-surface
@@ -1169,7 +1219,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1243,6 +1293,41 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-artifacts
           key: ${{ needs.changes.outputs.ixa_key }}
+      - name: Restore certified IxVM-C artifact from S3 cache
+        id: ixvmc-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+      - name: Export certified IxVM-C artifact on cache miss
+        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/ci-ixvmc
+        run: |
+          lake -d IxCCAiur build IxCCAiur.IxVM.PureVerify ixcc-aiur
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf 'import IxCCAiur.IxVM.PureVerify\n' > "$tmp/ExportRoot.lean"
+          base_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
+          LEAN_PATH="$base_lean_path" .lake/build/bin/ix compile --no-build "$tmp/ExportRoot.lean" \
+            --consts IxCCAiur.IxVM.verify \
+            --equations --word-equations \
+            --out "$tmp/pureVerify.ixe" \
+            --equations-out "$tmp/pureVerify.eq.json"
+          mkdir -p "$OUT_DIR"
+          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
+            "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
+            --preset ixvm --certified-build \
+            --root IxCCAiur.IxVM.verify \
+            -o "$OUT_DIR/ixvm-c.ixa"
+          test -s "$OUT_DIR/ixvm-c.ixa"
+          test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+      - name: Save certified IxVM-C artifact to S3 cache
+        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
       - name: Record built revision
         env:
           BUILT_SHA: ${{ github.sha }}
@@ -1274,6 +1359,17 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
+      - name: Restore certified IxVM-C artifact and Rust formal hosts from S3 cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-hosts
+          key: formal-hosts-v1-x86-64-v4-${{ github.sha }}
+          fail-on-cache-miss: true
       - name: Ensure formal binaries and packages match revision
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -1282,11 +1378,12 @@ jobs:
             lake build --wfail \
               fri-security verify-multistark aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
               aiur/trace_tests aiur/u32_tests ixvm/ixvm
-            cargo build --release --locked -p ixvm --features parallel --bin ixvm
+            cargo build --release --locked -p ixvm --features parallel --bin ixvm --bin ixvm-proof
           fi
       - name: Check formal-only root modules, 128-bit/PQ fri-security gate, pinned verifier and param mirrors
         run: |
           lake run check-formal-modules --wfail
+          lean --run Scripts/CheckTcbDisjointness.lean
           lake env lean --run Scripts/CheckFormal.lean --self-test
           lake env lean --run Scripts/CheckFormalKeys.lean --self-test
           lake env lean --run Scripts/CheckAiurCompressionFixtures.lean --self-test
@@ -1317,6 +1414,10 @@ jobs:
           target/release/ixvm "$tmp/ixvm-execution.ixa" validate IxVM/IxVM/fixtures/nat-add-comm.ixf
           rm -rf "$tmp"
       - name: Check the formal verifying keys match their pins
+        env:
+          IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
+          IX_AIUR_HOST: ${{ runner.temp }}/ci-hosts/ixvm-proof
+          IX_REQUIRE_IXVM_C_PARITY: "1"
         run: lake env lean --run Scripts/CheckFormalKeys.lean
 
   # Dedicated lineage for the IxVMRefinement library and the derived IxVM
@@ -1475,10 +1576,17 @@ jobs:
           path: ${{ runner.temp }}/ci-artifacts
           key: ${{ needs.changes.outputs.ixa_key }}
           fail-on-cache-miss: true
+      - name: Restore certified IxVM-C artifact from S3 cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+          fail-on-cache-miss: true
       - name: Run CheckFormal gate
         env:
           EXPECTED_SHA: ${{ github.sha }}
           IX_TEST_OUTPUT_DIR: ${{ runner.temp }}/formal
+          IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
           IX_AIUR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/ixvm.ixa
           IX_RECURSION_ARTIFACT: ${{ runner.temp }}/ci-artifacts/recursion.ixa
           IX_AGGR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/aggregate.ixa
@@ -1523,6 +1631,11 @@ jobs:
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: ${{ runner.temp }}/ci-hosts
           key: formal-hosts-v1-x86-64-v4-${{ github.sha }}
           fail-on-cache-miss: true
@@ -1530,6 +1643,7 @@ jobs:
         run: lake build --wfail IxVMTests
       - name: Run ci:ixvm tier
         env:
+          IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
           IX_AIUR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/ixvm.ixa
           IX_AIUR_HOST: ${{ runner.temp }}/ci-hosts/ixvm-proof
           IX_PROVER_HOST: ${{ runner.temp }}/ci-hosts/ix-prover
@@ -1570,6 +1684,11 @@ jobs:
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: ${{ runner.temp }}/ci-hosts
           key: formal-hosts-v1-x86-64-v4-${{ github.sha }}
           fail-on-cache-miss: true
@@ -1582,6 +1701,7 @@ jobs:
           fi
       - name: Run ci:binding-proof tier
         env:
+          IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
           IX_AIUR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/ixvm.ixa
           IX_AGGR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/aggregate.ixa
           IX_AIUR_HOST: ${{ runner.temp }}/ci-hosts/ixvm-proof
@@ -1677,9 +1797,45 @@ jobs:
         run: bash IxCCAiur/tests/general-certified-gate.sh
       - name: Exercise the certified compiled-IxVM gate
         run: bash IxCCAiur/tests/certified-ixvm-gate.sh
-      - name: Check CI filter coverage, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
+      - name: Restore certified IxVM-C artifact from S3 cache
+        id: ixvmc-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+      - name: Export certified IxVM-C artifact on cache miss
+        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/ci-ixvmc
+        run: |
+          lake build --wfail ix
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf 'import IxCCAiur.IxVM.PureVerify\n' > "$tmp/ExportRoot.lean"
+          base_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
+          LEAN_PATH="$base_lean_path" .lake/build/bin/ix compile --no-build "$tmp/ExportRoot.lean" \
+            --consts IxCCAiur.IxVM.verify \
+            --equations --word-equations \
+            --out "$tmp/pureVerify.ixe" \
+            --equations-out "$tmp/pureVerify.eq.json"
+          mkdir -p "$OUT_DIR"
+          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
+            "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
+            --preset ixvm --certified-build \
+            --root IxCCAiur.IxVM.verify \
+            -o "$OUT_DIR/ixvm-c.ixa"
+          test -s "$OUT_DIR/ixvm-c.ixa"
+          test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+      - name: Save certified IxVM-C artifact to S3 cache
+        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-ixvmc
+          key: ${{ needs.changes.outputs.ixvmc_key }}
+      - name: Check CI filter coverage, TCB disjointness, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean
+          lean --run Scripts/CheckTcbDisjointness.lean
           pinned_ixvmc=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/ClosureManifest.lean)
           test -n "$pinned_ixvmc"
           printf '%s  Tests/Fixtures/ixvm-c-closure-manifest.txt\n' "$pinned_ixvmc" | sha256sum -c -
