@@ -873,9 +873,22 @@ pub(super) fn verify_with_htensor_cap(
 
 /// Default cap (24 GiB) on host RAM used to cache Round-1 host-populated 1×
 /// trace matrices across the challenge barrier (also capped to 25% of the
-/// process's default host RAM budget). Override with
-/// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
+/// caller's host workspace budget when set, or 25% of the process's default
+/// host RAM budget). Override with `AIUR_HOST_TRACE_CACHE_BYTES` (`0`
+/// disables).
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
+
+/// Default total host-RAM cap (4 GiB) across all shards of a streamed batch
+/// for Stage-1 truncated Merkle trees retained across the challenge barrier
+/// (also capped to 25% of the caller's host workspace budget when set, or
+/// 1/16 of default system RAM budget). Prevents `retained_trees` from scaling
+/// unboundedly with shard count (e.g. 121 shards × 512 MiB = 60.5 GiB).
+/// Override with `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES` (`0` disables).
+const DEFAULT_STAGE1_TREE_TOTAL_CAP_BYTES: u64 = 4 << 30;
+
+/// Default per-shard Stage-1 truncated Merkle tree cap in `multi-stark`
+/// (`512 MiB`), overridden by `MULTI_STARK_STAGE1_TREE_CAP_BYTES`.
+const DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES: usize = 512 << 20;
 
 /// Default VRAM safety cushion (4 GiB) preserved above each shard's estimated
 /// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
@@ -935,19 +948,155 @@ pub(super) fn configured_retain_1x_reserve_bytes() -> Result<usize, String> {
   }
 }
 
-pub(super) fn configured_host_trace_cache_bytes() -> Result<usize, String> {
+pub(super) fn default_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> usize {
+  let basis = host_workspace_bytes.or_else(planning::default_budget);
+  let cap = basis.map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
+    (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
+  });
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+pub(super) fn configured_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> Result<usize, String> {
   match std::env::var("AIUR_HOST_TRACE_CACHE_BYTES") {
     Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
       format!("AIUR_HOST_TRACE_CACHE_BYTES must be a non-negative integer: {e}")
     }),
     Err(std::env::VarError::NotPresent) => {
-      let cap = planning::default_budget()
-        .map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
-          (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
-        });
-      Ok(usize::try_from(cap).unwrap_or(usize::MAX))
+      Ok(default_host_trace_cache_bytes(host_workspace_bytes))
     },
     Err(e) => Err(format!("AIUR_HOST_TRACE_CACHE_BYTES: {e}")),
+  }
+}
+
+pub(super) fn default_stage1_tree_total_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> usize {
+  let cap = match host_workspace_bytes {
+    Some(ws) => (ws / 4).min(DEFAULT_STAGE1_TREE_TOTAL_CAP_BYTES),
+    None => planning::default_budget()
+      .map_or(DEFAULT_STAGE1_TREE_TOTAL_CAP_BYTES, |b| {
+        (b / 16).min(DEFAULT_STAGE1_TREE_TOTAL_CAP_BYTES)
+      }),
+  };
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+pub(super) fn configured_stage1_tree_total_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> Result<usize, String> {
+  match std::env::var("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!(
+        "AIUR_STAGE1_TREE_TOTAL_CAP_BYTES must be a non-negative integer: {e}"
+      )
+    }),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(default_stage1_tree_total_cap_bytes(host_workspace_bytes))
+    },
+    Err(e) => Err(format!("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES: {e}")),
+  }
+}
+
+fn configured_multi_stark_stage1_tree_cap_bytes() -> Result<usize, String> {
+  match std::env::var("MULTI_STARK_STAGE1_TREE_CAP_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!(
+        "MULTI_STARK_STAGE1_TREE_CAP_BYTES must be a non-negative integer: {e}"
+      )
+    }),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES)
+    },
+    Err(e) => Err(format!("MULTI_STARK_STAGE1_TREE_CAP_BYTES: {e}")),
+  }
+}
+
+/// Host-RAM bytes `multi-stark`'s `TruncatedMerkleTree` allocates for a shard
+/// whose tallest active trace has `tallest_trace_height` rows (mirroring
+/// `TruncatedMerkleTree::choose_drop_levels`).
+pub(super) fn estimated_stage1_tree_bytes(
+  tallest_trace_height: usize,
+  log_blowup: usize,
+  cap_height: usize,
+  per_shard_cap: usize,
+) -> usize {
+  if per_shard_cap == 0 || tallest_trace_height == 0 {
+    return 0;
+  }
+  let Ok(shift) = u32::try_from(log_blowup) else {
+    return per_shard_cap;
+  };
+  let Some(row_count) = tallest_trace_height.checked_shl(shift) else {
+    return per_shard_cap;
+  };
+  if !row_count.is_power_of_two() {
+    return per_shard_cap;
+  }
+  let levels = row_count.trailing_zeros() as usize;
+  let max_drop = levels.saturating_sub(cap_height);
+  for drop_levels in 0..=max_drop {
+    let base = row_count >> drop_levels;
+    let bytes = (2 * base - 1).saturating_mul(32);
+    if bytes <= per_shard_cap {
+      return bytes;
+    }
+  }
+  let base = row_count >> max_drop;
+  (2 * base - 1).saturating_mul(32)
+}
+
+/// Batch-wide host-RAM budget bounding the sum of retained Stage-1 truncated
+/// Merkle trees across all unretained shards of a streamed proof.
+pub(super) struct Stage1TreeBudget {
+  remaining_bytes: usize,
+  per_shard_cap: usize,
+  log_blowup: usize,
+  cap_height: usize,
+}
+
+impl Stage1TreeBudget {
+  pub(super) fn new(
+    total_cap_bytes: usize,
+    per_shard_cap: usize,
+    log_blowup: usize,
+    cap_height: usize,
+  ) -> Self {
+    Self {
+      remaining_bytes: total_cap_bytes,
+      per_shard_cap,
+      log_blowup,
+      cap_height,
+    }
+  }
+
+  pub(super) fn try_reserve(
+    &mut self,
+    tallest_trace_height: usize,
+  ) -> Option<usize> {
+    let bytes = estimated_stage1_tree_bytes(
+      tallest_trace_height,
+      self.log_blowup,
+      self.cap_height,
+      self.per_shard_cap,
+    );
+    if bytes == 0 || bytes > self.remaining_bytes {
+      return None;
+    }
+    self.remaining_bytes -= bytes;
+    Some(bytes)
+  }
+
+  pub(super) fn refund(&mut self, bytes: usize) {
+    self.remaining_bytes = self.remaining_bytes.saturating_add(bytes);
+  }
+
+  #[cfg(test)]
+  pub(super) const fn remaining_bytes(&self) -> usize {
+    self.remaining_bytes
   }
 }
 
@@ -1437,6 +1586,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut retained_trees: Vec<
       Option<multi_stark::config::RetainedStage1Tree>,
     > = (0..plan.shards).map(|_| None).collect();
+    let mut stage1_tree_budget = Stage1TreeBudget::new(
+      configured_stage1_tree_total_cap_bytes(self.host_workspace_bytes)?,
+      configured_multi_stark_stage1_tree_cap_bytes()?,
+      self.parameters.log_blowup,
+      self.parameters.commitment().cap_height,
+    );
     let mut retained_1x: Vec<
       Option<multi_stark::config::RetainedStage1Traces>,
     > = (0..plan.shards).map(|_| None).collect();
@@ -1472,7 +1627,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     for shard in (0..plan.shards).rev() {
       let witness = supply(shard)?;
       self.check_prepared_shape(&witness)?;
+      let mut tallest_trace = 0usize;
       for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
+        tallest_trace = tallest_trace.max(trace.height());
         lookup_budget +=
           trace.height() as u128 * circuit.num_lookups.max(1) as u128;
       }
@@ -1507,7 +1664,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       if retained_flags[shard] {
         retained[shard] = Some(stage);
       } else {
-        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+        if let Some(reserved_tree_bytes) =
+          stage1_tree_budget.try_reserve(tallest_trace)
+        {
+          retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+          if retained_trees[shard].is_none() {
+            stage1_tree_budget.refund(reserved_tree_bytes);
+          }
+        }
         if want_all_1x || want_host_1x {
           retained_1x[shard] = self.system.take_stage_1_device_traces(
             &mut stage,

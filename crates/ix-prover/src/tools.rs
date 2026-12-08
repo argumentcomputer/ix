@@ -897,7 +897,14 @@ pub fn prove(
   options.validate()?;
   let program = system.program();
   ixvm::register_compiled_trace();
-  let backend = system.prover(options.device)?;
+  let mut backend = system.prover(options.device)?;
+  backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
+  if let Some(dir) = crate::aggregate::resolve_prover_spill_dir(
+    options.max_ram_bytes.is_some(),
+    cfg!(feature = "cuda"),
+  )? {
+    backend.set_spill_dir(Some(dir));
+  }
   let start = Instant::now();
   let ExecutedRequest { entry, args, report: bound_report, record, ran } =
     bind_and_run(program, Kind::Ixvm, request)?;

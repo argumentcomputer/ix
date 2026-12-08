@@ -27,6 +27,26 @@ pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 /// of 1.5e9 cells took 30–32 s at 2^23 rows and 34.5–36 s at 2^24.
 pub const DEFAULT_DEVICE_ROWS: usize = 1 << 23;
 
+/// Default VRAM reserve (8 GiB, capped at 1/8 of total VRAM on smaller GPUs)
+/// deducted from total device memory by `gpu::memory_budget` when
+/// `MULTI_STARK_CUDA_MIN_FREE_BYTES` is unset. Covers CUDA driver/context
+/// overhead, stream memory-pool warmup, and allocation page rounding so plans
+/// never target 100% of physical VRAM.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) const DEFAULT_CUDA_MEMORY_RESERVE_BYTES: u64 = 8 << 30;
+
+/// Computes the plannable VRAM budget from `total` device bytes and an
+/// optional explicit reserve (`MULTI_STARK_CUDA_MIN_FREE_BYTES`).
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) fn cuda_memory_budget_from_total(
+  total: u64,
+  reserve_override: Option<u64>,
+) -> u64 {
+  let reserve = reserve_override
+    .unwrap_or_else(|| DEFAULT_CUDA_MEMORY_RESERVE_BYTES.min(total / 8));
+  total.saturating_sub(reserve)
+}
+
 /// Minimum spare VRAM headroom required to prefer `ShardedMode::Prefetch`
 /// (which holds two adjacent shard images concurrently) over
 /// `ShardedMode::SingleImage`. Without generous headroom, concurrent shard

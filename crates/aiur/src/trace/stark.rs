@@ -279,6 +279,10 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   segmented_memory: bool,
   gpu_lookup_only: bool,
   committed: bool,
+  /// Optional host workspace budget (bytes) configured by the caller (e.g.
+  /// `HostBudget.workspace` under `--max-ram`) to bound prover-side host
+  /// caches (`HostTraceCache`, batch-wide Stage-1 `retained_trees`).
+  host_workspace_bytes: Option<u64>,
   /// The device a CUDA backend proves on, and its device population plans
   /// when `AIUR_GPU_TRACE=generated`.
   #[cfg(feature = "cuda")]
@@ -923,6 +927,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       segmented_memory: self.segmented_memory,
       gpu_lookup_only,
       committed: true,
+      host_workspace_bytes: self.host_workspace_bytes,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1386,6 +1391,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       segmented_memory,
       gpu_lookup_only,
       committed: commit,
+      host_workspace_bytes: None,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1620,6 +1626,17 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   pub fn spill_dir(&self) -> Option<&std::path::Path> {
     self.system.config.spill_dir()
+  }
+
+  /// Bound prover-side host caches (`HostTraceCache`, batch-wide Stage-1
+  /// retained Merkle trees) against the caller's host workspace budget
+  /// (e.g. `HostBudget.workspace` respecting `--max-ram`).
+  pub fn set_host_workspace_bytes(&mut self, bytes: Option<u64>) {
+    self.host_workspace_bytes = bytes;
+  }
+
+  pub const fn host_workspace_bytes(&self) -> Option<u64> {
+    self.host_workspace_bytes
   }
 
   pub const fn rom_layout(&self) -> RomLayout {

@@ -406,17 +406,110 @@ impl DynamicCircuitRegistry {
   }
 }
 
+/// Environment variable selecting a directory for disk-backed LDE spilling
+/// (`multi-stark`'s `with_disk_spill`) on formal prover lanes. Set to `"0"`,
+/// `"off"`, or `"none"` to disable spilling; when unset, CUDA provers with an
+/// explicit `--max-ram` budget auto-enable a temporary spill directory so LDE
+/// evictions never spill unboundedly into host RAM.
+pub const PROVER_SPILL_DIR_ENV: &str = "IX_PROVER_SPILL_DIR";
+
+/// Parsed [`PROVER_SPILL_DIR_ENV`] setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProverSpillDirEnv {
+  Unset,
+  Disabled,
+  Path(PathBuf),
+}
+
+/// Parse an optional [`PROVER_SPILL_DIR_ENV`] value.
+pub(crate) fn parse_prover_spill_dir_env(
+  raw: Option<&str>,
+) -> ProverSpillDirEnv {
+  let Some(value) = raw.map(str::trim) else {
+    return ProverSpillDirEnv::Unset;
+  };
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+  {
+    ProverSpillDirEnv::Disabled
+  } else {
+    ProverSpillDirEnv::Path(PathBuf::from(value))
+  }
+}
+
+fn default_prover_spill_dir() -> PathBuf {
+  if let Some(home) = std::env::var_os("HOME") {
+    PathBuf::from(home).join(".ix").join("cache").join("prover-spill")
+  } else {
+    std::env::temp_dir().join("ix-prover-spill")
+  }
+}
+
+/// Resolve the prover LDE spill directory from [`PROVER_SPILL_DIR_ENV`] or,
+/// when unset on a CUDA build with an explicit host RAM cap (`--max-ram`),
+/// default to `~/.ix/cache/prover-spill`.
+pub(crate) fn resolve_prover_spill_dir(
+  explicit_max_ram: bool,
+  cuda_build: bool,
+) -> Result<Option<PathBuf>, String> {
+  let raw = match std::env::var(PROVER_SPILL_DIR_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{PROVER_SPILL_DIR_ENV}: {err}")),
+  };
+  let chosen = match parse_prover_spill_dir_env(raw.as_deref()) {
+    ProverSpillDirEnv::Path(dir) => Some(dir),
+    ProverSpillDirEnv::Unset if explicit_max_ram && cuda_build => {
+      Some(default_prover_spill_dir())
+    },
+    ProverSpillDirEnv::Disabled | ProverSpillDirEnv::Unset => None,
+  };
+  if let Some(dir) = &chosen {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create prover spill directory {}: {err}", dir.display())
+    })?;
+  }
+  Ok(chosen)
+}
+
+#[derive(Clone, Default)]
+struct ProverHostConfig {
+  workspace_bytes: Option<u64>,
+  spill_dir: Option<PathBuf>,
+}
+
+impl ProverHostConfig {
+  fn apply(&self, prover: &mut Prover) {
+    prover.set_host_workspace_bytes(self.workspace_bytes);
+    if let Some(dir) = &self.spill_dir {
+      prover.set_spill_dir(Some(dir.clone()));
+    }
+  }
+}
+
 /// Per-lane LRU-bounded cache of device-placed dynamic [`Prover`] backends,
 /// lazily instantiated on the lane's device and sharing its thread pool and
 /// shard feed.
 pub struct DynamicProverCache {
   device: Option<i32>,
+  host_config: ProverHostConfig,
   provers: Mutex<LruCache<Digest, Arc<Prover>>>,
 }
 
 impl DynamicProverCache {
   pub fn new(device: Option<i32>, capacity: usize) -> Result<Self, String> {
-    Ok(Self { device, provers: Mutex::new(LruCache::new(capacity)?) })
+    Ok(Self {
+      device,
+      host_config: ProverHostConfig::default(),
+      provers: Mutex::new(LruCache::new(capacity)?),
+    })
+  }
+
+  fn with_host_config(mut self, host_config: ProverHostConfig) -> Self {
+    self.host_config = host_config;
+    self
   }
 
   pub fn capacity(&self) -> usize {
@@ -456,7 +549,9 @@ impl DynamicProverCache {
         return Ok(Arc::clone(prover));
       }
     }
-    let built = Arc::new(system.prover(self.device)?);
+    let mut prover = system.prover(self.device)?;
+    self.host_config.apply(&mut prover);
+    let built = Arc::new(prover);
     let (selected, evicted) = {
       let mut guard = self
         .provers
@@ -592,6 +687,7 @@ struct DeferredProver {
   kind: ChildKind,
   system: System,
   device: Option<i32>,
+  host_config: ProverHostConfig,
   gpu_use: Arc<Mutex<()>>,
   cell: OnceLock<Result<Prover, String>>,
   init: Mutex<ProverInitState>,
@@ -602,6 +698,7 @@ impl DeferredProver {
     lane: usize,
     system: &System,
     device: Option<i32>,
+    host_config: &ProverHostConfig,
     gpu_use: &Mutex<()>,
   ) -> Result<Prover, String> {
     let _gpu_guard = device.map(|_| {
@@ -610,7 +707,10 @@ impl DeferredProver {
       multi_stark::cuda::release_device_memory();
       guard
     });
-    system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+    let mut prover =
+      system.prover(device).map_err(|e| format!("lane {lane}: {e}"))?;
+    host_config.apply(&mut prover);
+    Ok(prover)
   }
 
   fn spawn_thread(
@@ -618,6 +718,7 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    host_config: ProverHostConfig,
     gpu_use: Arc<Mutex<()>>,
   ) -> Result<JoinHandle<Result<Prover, String>>, String> {
     let tag = match kind {
@@ -626,12 +727,15 @@ impl DeferredProver {
     };
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
-      .spawn(move || Self::build_for(lane, &system, device, &gpu_use))
+      .spawn(move || {
+        Self::build_for(lane, &system, device, &host_config, &gpu_use)
+      })
       .map_err(|e| {
         format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
       })
   }
 
+  #[cfg(test)]
   fn spawn_background(
     lane: usize,
     kind: ChildKind,
@@ -639,11 +743,30 @@ impl DeferredProver {
     device: Option<i32>,
     gpu_use: Arc<Mutex<()>>,
   ) -> Result<Self, String> {
+    Self::spawn_background_with(
+      lane,
+      kind,
+      system,
+      device,
+      ProverHostConfig::default(),
+      gpu_use,
+    )
+  }
+
+  fn spawn_background_with(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+    host_config: ProverHostConfig,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Result<Self, String> {
     let handle = Self::spawn_thread(
       lane,
       kind,
       system.clone(),
       device,
+      host_config.clone(),
       Arc::clone(&gpu_use),
     )?;
     Ok(Self {
@@ -651,12 +774,14 @@ impl DeferredProver {
       kind,
       system,
       device,
+      host_config,
       gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Spawning(handle)),
     })
   }
 
+  #[cfg(test)]
   fn lazy(
     lane: usize,
     kind: ChildKind,
@@ -664,11 +789,30 @@ impl DeferredProver {
     device: Option<i32>,
     gpu_use: Arc<Mutex<()>>,
   ) -> Self {
+    Self::lazy_with(
+      lane,
+      kind,
+      system,
+      device,
+      ProverHostConfig::default(),
+      gpu_use,
+    )
+  }
+
+  fn lazy_with(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+    host_config: ProverHostConfig,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Self {
     Self {
       lane,
       kind,
       system,
       device,
+      host_config,
       gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Idle),
@@ -689,6 +833,7 @@ impl DeferredProver {
       self.kind,
       self.system.clone(),
       self.device,
+      self.host_config.clone(),
       Arc::clone(&self.gpu_use),
     ) {
       *guard = ProverInitState::Spawning(handle);
@@ -731,7 +876,13 @@ impl DeferredProver {
         },
         ProverInitState::Idle | ProverInitState::Taken => (
           "on-demand",
-          Self::build_for(self.lane, &self.system, self.device, &self.gpu_use),
+          Self::build_for(
+            self.lane,
+            &self.system,
+            self.device,
+            &self.host_config,
+            &self.gpu_use,
+          ),
         ),
       };
       if res.is_ok() {
@@ -889,8 +1040,10 @@ pub struct Formal {
   options: Options,
   device: Option<i32>,
   shared_devices: bool,
+  lanes_count: usize,
   threads_per_prover: usize,
   workspace: usize,
+  spill_dir: Option<PathBuf>,
   /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
   /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
@@ -997,7 +1150,16 @@ impl Formal {
       Ok(_) | Err(std::env::VarError::NotPresent) => None,
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
+    let spill_dir = resolve_prover_spill_dir(
+      options.max_ram_bytes.is_some(),
+      cfg!(feature = "cuda"),
+    )?;
     ixvm::register_compiled_trace();
+    eprintln!(
+      "[lanes] active executors: ixvm={}, aggr={}",
+      ixvm.program().executor().name(),
+      aggr.program().executor().name(),
+    );
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
       ixvm_entry,
@@ -1011,12 +1173,36 @@ impl Formal {
       device,
       shared_devices: std::env::var("IX_PROVER_SHARED_DEVICES").as_deref()
         == Ok("1"),
+      lanes_count: lanes.max(1),
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
+      spill_dir,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// Apply an explicit process-wide `--max-ram` budget (bytes; `0` means
+  /// default host RAM) so per-lane workspace, prover host caches, and CUDA
+  /// disk spilling respect `--max-ram`.
+  pub fn with_max_ram_bytes(
+    mut self,
+    max_ram_bytes: usize,
+  ) -> Result<Self, String> {
+    if max_ram_bytes > 0 {
+      if std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
+        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+      {
+        let min_ws = cell_workspace(1).unwrap_or(1);
+        let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+        if cap >= min_ws && self.workspace > cap {
+          self.workspace = cap;
+        }
+      }
+      self.spill_dir = resolve_prover_spill_dir(true, cfg!(feature = "cuda"))?;
+    }
+    Ok(self)
   }
 
   fn role_maps(&self, env: &ixon::Env) -> Arc<crate::lazy_assumed::RoleMaps> {
@@ -1829,23 +2015,29 @@ impl Backend for Formal {
           .transpose()?;
         validate_lane_device(lane, device)?;
         let gpu_use = Arc::new(Mutex::new(()));
+        let host_config = ProverHostConfig {
+          workspace_bytes: Some(self.workspace as u64),
+          spill_dir: self.spill_dir.clone(),
+        };
         let make_deferred =
           |kind: ChildKind| -> Result<DeferredProver, String> {
             let system = self.systems[index(kind)].clone();
             if kind == self.eager_prover {
-              DeferredProver::spawn_background(
+              DeferredProver::spawn_background_with(
                 lane,
                 kind,
                 system,
                 device,
+                host_config.clone(),
                 Arc::clone(&gpu_use),
               )
             } else {
-              Ok(DeferredProver::lazy(
+              Ok(DeferredProver::lazy_with(
                 lane,
                 kind,
                 system,
                 device,
+                host_config.clone(),
                 Arc::clone(&gpu_use),
               ))
             }
@@ -1853,7 +2045,8 @@ impl Backend for Formal {
         let provers =
           [make_deferred(ChildKind::Ixvm)?, make_deferred(ChildKind::Aggr)?];
         let dynamic_provers =
-          DynamicProverCache::new(device, self.dynamic.capacity())?;
+          DynamicProverCache::new(device, self.dynamic.capacity())?
+            .with_host_config(host_config);
         let pool = rayon::ThreadPoolBuilder::new()
           .num_threads(self.threads_per_prover)
           .build()
@@ -1878,6 +2071,10 @@ impl Backend for Formal {
 
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
     Some(self.workspace)
+  }
+
+  fn record_storage_factor(&self) -> f64 {
+    ixon::shard::record_storage_factor(self.ixvm_entry == ixvm::IXVM_ENTRY)
   }
 
   fn bind(&self, _reservation: &RecordReservation) {}
@@ -2218,12 +2415,13 @@ impl Backend for Formal {
       } else {
         let pre_eager_bytes = reservation.bytes();
         let t_demand = Instant::now();
-        let (eager_res, _) = self.systems[0].program().executor().execute(
-          &bound_eager.hints,
-          &bound_eager.entry,
-          bound_eager.args.clone(),
-          reservation,
-        );
+        let (eager_res, eager_exec_name) =
+          self.systems[0].program().executor().execute(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            reservation,
+          );
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
         let eager_record = match eager_res {
           Ok(rec) => rec,
@@ -2293,18 +2491,19 @@ impl Backend for Formal {
           .map_err(prep_failure)?;
           let pre_lean_bytes = reservation.bytes();
           let t_lean = Instant::now();
-          let (lean_res, _) = self.systems[0].program().executor().execute(
-            &bound_lean.hints,
-            &bound_lean.entry,
-            bound_lean.args.clone(),
-            reservation,
-          );
+          let (lean_res, lean_exec_name) =
+            self.systems[0].program().executor().execute(
+              &bound_lean.hints,
+              &bound_lean.entry,
+              bound_lean.args.clone(),
+              reservation,
+            );
           let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
           let total_exec_ms = demand_exec_ms + lean_exec_ms;
           match lean_res {
             Ok(lean_rec) if lean_rec.output.is_empty() => {
               eprintln!(
-                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
               );
               let lean_args = bound_lean.args.clone();
               let charged = bound_lean.charged;
@@ -2335,7 +2534,7 @@ impl Backend for Formal {
               drop(bound_lean);
               reservation.release(lean_exec_bytes.saturating_add(lean_meta));
               eprintln!(
-                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}): {msg}"
               );
               let bound_retry = bind_advice(
                 program,
@@ -2360,7 +2559,7 @@ impl Backend for Formal {
             .checked_div(scope_constants)
             .unwrap_or(100);
           eprintln!(
-            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
             closed_count,
@@ -2861,7 +3060,8 @@ pub fn prove_lanes(
     config.lanes,
     config.device,
     config.options.clone(),
-  )?;
+  )?
+  .with_max_ram_bytes(config.max_ram_bytes)?;
   let mut controller = lanes::Config::new(
     config.lanes,
     config.max_ram_bytes,
@@ -4046,5 +4246,30 @@ mod tests {
     let verify_err =
       formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
     assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
+  }
+
+  #[test]
+  fn prover_spill_dir_env_parser_handles_unset_disable_and_paths() {
+    assert_eq!(parse_prover_spill_dir_env(None), ProverSpillDirEnv::Unset);
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("0")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("OFF")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("none")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some(" /tmp/ix-prover-spill-test ")),
+      ProverSpillDirEnv::Path(PathBuf::from("/tmp/ix-prover-spill-test"))
+    );
   }
 }

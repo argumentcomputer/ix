@@ -1464,7 +1464,15 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
     .into_iter()
     .find(|&ci| layout.shards[0].circuits[ci].height > 0)
     .expect("shard 0 has an active device circuit");
-  let probe_trace = DeviceTrace {
+  let probe_trace_0 = DeviceTrace {
+    record: std::sync::Arc::clone(&device),
+    circuit: probe_ci,
+    base: layout.shards[0].circuits[probe_ci].first,
+    height: layout.shards[0].circuits[probe_ci].height,
+    real_rows: layout.shards[0].circuits[probe_ci].rows,
+    rows: Some(std::sync::Arc::clone(&rows0)),
+  };
+  let probe_trace_1 = DeviceTrace {
     record: std::sync::Arc::clone(&device),
     circuit: probe_ci,
     base: layout.shards[0].circuits[probe_ci].first,
@@ -1473,8 +1481,12 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
     rows: Some(std::sync::Arc::clone(&rows1)),
   };
   assert!(
-    probe_trace.device_state_resident(),
-    "prefetched state.next must report device_state_resident() == true"
+    probe_trace_0.device_state_resident(),
+    "matching prefetched shard in state.next must report device_state_resident() == true"
+  );
+  assert!(
+    !probe_trace_1.device_state_resident(),
+    "different shard when state.next holds shard 0 must report device_state_resident() == false"
   );
 
   // Prefetching shard 1 before shard 0 is consumed must NOT overwrite shard 0
@@ -1542,7 +1554,11 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
   device.release(0);
   assert!(!device.is_resident());
   assert!(
-    !probe_trace.device_state_resident(),
+    !probe_trace_0.device_state_resident(),
+    "released device record must report device_state_resident() == false"
+  );
+  assert!(
+    !probe_trace_1.device_state_resident(),
     "released device record must report device_state_resident() == false"
   );
 }

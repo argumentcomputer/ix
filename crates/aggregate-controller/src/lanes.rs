@@ -27,7 +27,8 @@ mod memory_trace;
 mod queue;
 use admission::{
   AdmissionStats, Basis, Prediction, admission_buffer_ratio_from_env,
-  aggregation_prediction, claim_prediction, overshoot_buffer, scale_prediction,
+  aggregation_prediction, claim_prediction_with_factor, overshoot_buffer,
+  scale_prediction,
 };
 use limits::HostBudget;
 use queue::WorkQueue;
@@ -960,12 +961,15 @@ pub fn run<B: Backend>(
     && let Some(keep_levels) = reshape_top_levels
     && let Some(tree) = &manifest.tree
   {
+    let storage_factor = backend.record_storage_factor();
     let leaf_cost: FxHashMap<u32, u64> = manifest
       .shards
       .iter()
       .map(|shard| {
-        let pred =
-          u64::try_from(claim_prediction(shard).bytes).unwrap_or(u64::MAX);
+        let pred = u64::try_from(
+          claim_prediction_with_factor(shard, storage_factor).bytes,
+        )
+        .unwrap_or(u64::MAX);
         let cost = if pred > 0 { pred } else { shard.own_size.max(1) };
         (shard.id, cost)
       })
@@ -1388,11 +1392,16 @@ const LIVE_RSS_GUARD_MIN_BUDGET: usize = 1usize << 30;
 /// or proving on a lane).
 ///
 /// Always admits when `in_flight == 0` so the pipeline can never deadlock,
-/// and skips synthetic sub-GiB test budgets. When real OS RSS plus the next
-/// execution's predicted record would exceed `host_limit`, defers admission
-/// until an active proof/execution drains and releases host memory.
+/// and skips synthetic sub-GiB test budgets. When real OS RSS plus already
+/// admitted but not-yet-materialized predictions (`pending_predicted_bytes`),
+/// the prover lanes' host workspace (`workspace_bytes`), and the next
+/// execution's predicted record (`prediction_bytes`) would exceed
+/// `host_limit`, defers admission until active work drains and releases host
+/// memory.
 fn rss_admits(
   current_rss: Option<usize>,
+  pending_predicted_bytes: usize,
+  workspace_bytes: usize,
   prediction_bytes: usize,
   host_limit: usize,
   in_flight: usize,
@@ -1401,7 +1410,13 @@ fn rss_admits(
     return true;
   }
   match current_rss {
-    Some(rss) => rss.saturating_add(prediction_bytes) <= host_limit,
+    Some(rss) => {
+      rss
+        .saturating_add(pending_predicted_bytes)
+        .saturating_add(workspace_bytes)
+        .saturating_add(prediction_bytes)
+        <= host_limit
+    },
     None => true,
   }
 }
@@ -1436,10 +1451,6 @@ struct Pass<B: Backend> {
   share: usize,
   /// Calibrated overshoot buffer kept free by predicted admission.
   buffer: usize,
-  /// Executor threads that are admitted as the fixed policy admitted them,
-  /// whatever their predictions: [`ixon::shard::EXECUTIONS_PER_GPU`] per
-  /// lane, at most the executor threads.
-  guaranteed: usize,
   /// Each shard's predicted record, by prepared shard index.
   claim_predictions: Vec<Prediction>,
   /// The process-wide host limit, the prover budget of every slot.
@@ -1572,13 +1583,14 @@ fn plan_pass<B: Backend>(
   )?;
   let by_id: FxHashMap<u32, &ixon::shard::ShardInfo> =
     manifest.shards.iter().map(|shard| (shard.id, shard)).collect();
+  let storage_factor = backend.record_storage_factor();
   let claim_predictions = prepared
     .shards
     .iter()
     .map(|shard| {
       by_id
         .get(&shard.original_id)
-        .map(|info| claim_prediction(info))
+        .map(|info| claim_prediction_with_factor(info, storage_factor))
         .ok_or_else(|| {
           format!("claim {} is not in the manifest", shard.original_id)
         })
@@ -1600,8 +1612,6 @@ fn plan_pass<B: Backend>(
   )
   .with_record_limit(record_max_bytes)
   .with_buffer(buffer);
-  let guaranteed =
-    (ixon::shard::EXECUTIONS_PER_GPU * cfg.lanes).min(executions);
   let startup_note = match startup_exec_cap {
     Some(cap) if cap < executions => {
       format!(" (startup cap {cap} until first prepared)")
@@ -1609,7 +1619,7 @@ fn plan_pass<B: Backend>(
     _ => String::new(),
   };
   say(&format!(
-    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with {} GiB overshoot buffer, on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
+    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); concurrent executions admitted by predicted record with {} GiB overshoot buffer (deadlock escape only when idle), on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
       format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
@@ -1625,7 +1635,6 @@ fn plan_pass<B: Backend>(
     },
     format_gib(share),
     ixon::shard::EXECUTIONS_PER_GPU,
-    guaranteed,
     format_gib(buffer),
     prepared_queue_capacity(cfg.lanes),
   ));
@@ -1652,7 +1661,6 @@ fn plan_pass<B: Backend>(
     host_limit: host.limit,
     share,
     buffer,
-    guaranteed,
     claim_predictions,
     wrap_budget: Some(host.limit),
     claims_only: cfg.claims_only,
@@ -2387,9 +2395,17 @@ fn run_manifest<B: Backend>(
         };
         let mut prediction = scheduler.predict(work);
         let live_rss = memory_trace::current_rss_bytes();
-        let busy = scheduler.busy_executors();
+        let pending_predicted = pass.pool.pending_predicted_bytes();
+        let workspace_bytes = pass.accounted.workspace;
         let in_flight = scheduler.in_flight;
-        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, in_flight) {
+        if !rss_admits(
+          live_rss,
+          pending_predicted,
+          workspace_bytes,
+          prediction.bytes,
+          pass.host_limit,
+          in_flight,
+        ) {
           // If a heavy backfilled join would push OS RSS past `host_limit`,
           // fall back to checking whether the next queued claim fits.
           let fallback = matches!(work, Work::Join(_))
@@ -2399,6 +2415,8 @@ fn run_manifest<B: Backend>(
             .filter(|&claim_work| {
               rss_admits(
                 live_rss,
+                pending_predicted,
+                workspace_bytes,
                 scheduler.predict(claim_work).bytes,
                 pass.host_limit,
                 in_flight,
@@ -2410,10 +2428,11 @@ fn run_manifest<B: Backend>(
           work = claim_work;
           prediction = scheduler.predict(work);
         }
-        let guaranteed_limit =
-          pass.guaranteed.saturating_add(cfg.lanes.saturating_mul(2));
-        let guaranteed =
-          busy < pass.guaranteed && scheduler.in_flight < guaranteed_limit;
+        // Only allow the pool's floor bypass as a deadlock escape when nothing
+        // is in flight; concurrent work must obey the pool's committed +
+        // charge + buffer limit and freeze state so concurrent shards cannot
+        // push RSS above `--max-ram`.
+        let guaranteed = in_flight == 0;
         let reservation = match pass
           .pool
           .admit(prediction.bytes, guaranteed)
@@ -2422,7 +2441,8 @@ fn run_manifest<B: Backend>(
           Some(reservation) => reservation,
           None => {
             // If a backfilled join exceeds available pool capacity while
-            // claims are still queued, fall back to admitting the next claim.
+            // claims are still queued, fall back to admitting the next claim
+            // if both live RSS and pool capacity admit it.
             let Some(shard) = matches!(work, Work::Join(_))
               .then(|| scheduler.claim_queue.front().copied())
               .flatten()
@@ -2431,6 +2451,16 @@ fn run_manifest<B: Backend>(
             };
             work = Work::Claim(shard);
             prediction = scheduler.predict(work);
+            if !rss_admits(
+              live_rss,
+              pending_predicted,
+              workspace_bytes,
+              prediction.bytes,
+              pass.host_limit,
+              in_flight,
+            ) {
+              break;
+            }
             let Some(reservation) = pass
               .pool
               .admit(prediction.bytes, guaranteed)
@@ -2551,17 +2581,84 @@ mod tests {
   fn live_rss_guard_bounds_concurrency_without_deadlock() {
     let gib = 1usize << 30;
     let limit = 188 * gib;
+    let workspace = 24 * gib;
     // With zero in-flight records, admission always proceeds to prevent deadlock.
-    assert!(rss_admits(Some(200 * gib), 40 * gib, limit, 0));
+    assert!(rss_admits(
+      Some(200 * gib),
+      80 * gib,
+      workspace,
+      40 * gib,
+      limit,
+      0
+    ));
     // While any record is in flight (executing, queued, or proving), admission
-    // requires live RSS + prediction <= host_limit.
-    assert!(rss_admits(Some(120 * gib), 40 * gib, limit, 1));
-    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 1));
-    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 2));
+    // requires live RSS + pending un-materialized predictions + workspace +
+    // next prediction <= host_limit.
+    assert!(rss_admits(Some(100 * gib), 0, workspace, 40 * gib, limit, 1));
+    assert!(!rss_admits(
+      Some(100 * gib),
+      30 * gib,
+      workspace,
+      40 * gib,
+      limit,
+      1
+    ));
+    assert!(!rss_admits(Some(130 * gib), 0, workspace, 40 * gib, limit, 1));
+    assert!(!rss_admits(Some(155 * gib), 0, 0, 40 * gib, limit, 2));
     // Synthetic sub-GiB test budgets bypass the live RSS guard.
-    assert!(rss_admits(Some(200 * gib), 512, 1024, 2));
+    assert!(rss_admits(Some(200 * gib), 100 * gib, workspace, 512, 1024, 2));
     // Hosts without /proc/self/status RSS data allow admission.
-    assert!(rss_admits(None, 40 * gib, limit, 2));
+    assert!(rss_admits(None, 80 * gib, workspace, 40 * gib, limit, 2));
+  }
+
+  #[test]
+  fn live_rss_guard_blocks_burst_with_pending_predictions_and_workspace() {
+    let gib = 1usize << 30;
+    let host_limit = 180 * gib;
+    let workspace = 24 * gib;
+    let baseline_rss = 16 * gib;
+
+    // Simulate a synchronous dispatch burst against stale `baseline_rss`:
+    // Shard 0 (45 GiB) starts when `in_flight == 0`.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      0,
+      workspace,
+      45 * gib,
+      host_limit,
+      0
+    ));
+    // Shard 1 (45 GiB) sees shard 0's 45 GiB un-materialized pending bytes +
+    // 24 GiB workspace -> 16 + 45 + 24 + 45 = 130 GiB <= 180 GiB -> fits.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      45 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      1
+    ));
+    // Shard 2 (45 GiB) sees 90 GiB pending + 24 GiB workspace ->
+    // 16 + 90 + 24 + 45 = 175 GiB <= 180 GiB -> fits.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      90 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      2
+    ));
+    // Shard 3 (45 GiB) sees 135 GiB pending + 24 GiB workspace ->
+    // 16 + 135 + 24 + 45 = 220 GiB > 180 GiB -> blocked even while live RSS
+    // has not risen yet!
+    assert!(!rss_admits(
+      Some(baseline_rss),
+      135 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      3
+    ));
   }
 
   #[test]

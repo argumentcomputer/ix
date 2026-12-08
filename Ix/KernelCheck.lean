@@ -51,6 +51,18 @@ opaque rsShardEnvStaticFFI :
     @& String →                          -- .ixes output path ("" = skip)
     IO Unit
 
+/-- Like `rsShardEnvStaticFFI`, selecting the backend-calibrated execution-record
+    storage factor (`ixvmA = true` for `--ixvm-a`, `false` for compiled `IxVM-C`). -/
+@[extern "rs_shard_env_static_for_backend"]
+opaque rsShardEnvStaticForBackendFFI :
+    @& String →                          -- .ixe path
+    USize →                              -- num_shards (N; 0 = score seed)
+    UInt64 →                             -- process RAM budget GiB (0 = default; used when N = 0)
+    UInt64 →                             -- balance percent
+    @& String →                          -- .ixes output path ("" = skip)
+    @& Bool →                            -- ixvm_a
+    IO Unit
+
 /-- FFI: dump the static block-level reference graph of a `.ixe` as text:
     `block <hex> <bytes> <consts>` per ingress unit and
     `edge <consumer> <producer>` per deduped claim-walk edge at block

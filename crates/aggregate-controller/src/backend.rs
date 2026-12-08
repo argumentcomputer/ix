@@ -201,6 +201,13 @@ pub trait Backend: Identity + Sync {
     crate::lanes::cell_workspace(cells)
   }
 
+  /// Execution-record storage factor for model-predicted claim records
+  /// (defaults to compiled `IxVM-C`; `--ixvm-a` uses
+  /// [`ixon::shard::IXVM_A_RECORD_STORAGE_FACTOR`]).
+  fn record_storage_factor(&self) -> f64 {
+    ixon::shard::RECORD_STORAGE_FACTOR
+  }
+
   /// Routes the records the current thread executes to `reservation`.
   fn bind(&self, reservation: &RecordReservation) -> Self::Binding;
 

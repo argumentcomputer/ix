@@ -116,24 +116,26 @@ def runShardCmd (p : Cli.Parsed) : IO UInt32 := do
       base ++ ".ixes"
   let shardsFlag : Option Nat := (p.flag? "shards").map (·.as! Nat)
   let maxRam     : Option Nat := (p.flag? "max-ram").map (·.as! Nat)
+  let ixvmA      : Bool       := p.hasFlag "ixvm-a"
+  let backendTag : String     := if ixvmA then "IxVM-A" else "IxVM-C"
 
   match shardsFlag, maxRam with
   | some n, _ =>
     if n == 0 then
       p.printError "error: --shards must be positive"; return 1
     IO.println s!"Sharding {envPath} into {n} shards \
-      (static strategy, balance ±{balancePct}%)"
-    rsShardEnvStaticFFI envPath n.toUSize 0 balancePct.toUInt64 outPath
+      (static strategy, {backendTag}, balance ±{balancePct}%)"
+    rsShardEnvStaticForBackendFFI envPath n.toUSize 0 balancePct.toUInt64 outPath ixvmA
   | none, some gib =>
     if gib == 0 then
       p.printError "error: --max-ram must be positive"; return 1
     IO.println s!"Sharding {envPath} for a {gib} GiB process budget \
-      (static block-shape seed, balance ±{balancePct}%)"
-    rsShardEnvStaticFFI envPath 0 gib.toUInt64 balancePct.toUInt64 outPath
+      (static block-shape seed, {backendTag}, balance ±{balancePct}%)"
+    rsShardEnvStaticForBackendFFI envPath 0 gib.toUInt64 balancePct.toUInt64 outPath ixvmA
   | none, none =>
     IO.println s!"Sharding {envPath} for the default process budget, \
-      MemTotal less 20% (static block-shape seed, balance ±{balancePct}%)"
-    rsShardEnvStaticFFI envPath 0 0 balancePct.toUInt64 outPath
+      MemTotal less 20% (static block-shape seed, {backendTag}, balance ±{balancePct}%)"
+    rsShardEnvStaticForBackendFFI envPath 0 0 balancePct.toUInt64 outPath ixvmA
   if !outPath.isEmpty then
     IO.println s!"[shard] wrote {outPath}"
   return 0
@@ -148,6 +150,7 @@ def shardCmd : Cli.Cmd := `[Cli|
   FLAGS:
     shards       : Nat;    "Fixed number of shards N (overrides budget sizing)"
     "max-ram"    : Nat;    "Process RAM budget in GiB to size the partition for, with the same meaning as `ix prove --max-ram` (default: MemTotal less 20%). Pass it only when proving under a different budget, such as a harness's cgroup limit."
+    "ixvm-a";              "Size shards for the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
     balance      : Nat;    "Per-bisection balance tolerance, percent (default 5)"
     out          : String; "Output .ixes manifest path (default: env base name + `.ixes`, e.g. init.ixe → init.ixes)"
 

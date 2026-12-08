@@ -1618,3 +1618,126 @@ fn pinned_batches_bind_their_values_at_z0() {
   let error = prove(&plain, &layout).err().unwrap();
   assert!(error.contains("without stage-1 pinning"), "{error}");
 }
+
+#[test]
+fn stage1_retention_subtracts_pinned_non_sharded_device_record_vram() {
+  use super::super::streaming::{
+    select_retained_shards_with_r1, stage1_retention_vram_limit,
+  };
+  let gib = 1u128 << 30;
+  // 96 GiB device with 8 GiB reserve -> 88 GiB budget; 74% is ~65.12 GiB.
+  let budget = (88u64) << 30;
+  let fixed_vram = gib;
+  let pinned_record = 28 * gib;
+
+  // Without subtracting the pinned non-sharded DeviceRecord, ~64 GiB of
+  // retention budget would appear available and retain multiple shards on top
+  // of the 28 GiB pinned record, overflowing 96 GiB in Round 1.
+  let unadjusted = stage1_retention_vram_limit(budget, fixed_vram, 0);
+  let adjusted = stage1_retention_vram_limit(budget, fixed_vram, pinned_record);
+  assert_eq!(unadjusted - adjusted, pinned_record);
+  assert!(adjusted < 37 * gib);
+
+  // Shards with s1=20 GiB, s1_commit=24 GiB, extra=18 GiB:
+  // Unadjusted (~64 GiB) retains shards 1 and 2 on top of shard 0 -> R1 peak
+  // 28 (pinned) + 40 (retained) + 24 (commit) = 92 GiB!
+  // Adjusted (~36 GiB) rejects retaining extra shards so only shard 0 stays.
+  let s1 = [20 * gib, 20 * gib, 20 * gib];
+  let s1_commit = [24 * gib, 24 * gib, 24 * gib];
+  let extra = [18 * gib, 18 * gib, 18 * gib];
+  let (unadj_mask, _) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, unadjusted);
+  assert!(
+    unadj_mask.iter().filter(|&&r| r).count() > 1,
+    "sanity check: unadjusted budget retains multiple shards"
+  );
+  let (adj_mask, adj_order) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, adjusted);
+  assert_eq!(adj_mask, vec![true, false, false]);
+  assert_eq!(adj_order, vec![0]);
+
+  // Saturates cleanly to 0 if pinned record + fixed exceeds 74% of budget.
+  assert_eq!(stage1_retention_vram_limit(budget, fixed_vram, 80 * gib), 0);
+}
+
+#[test]
+fn cuda_memory_budget_deducts_default_reserve_and_honors_override() {
+  use super::super::planning::{
+    DEFAULT_CUDA_MEMORY_RESERVE_BYTES, cuda_memory_budget_from_total,
+  };
+  let gib = 1u64 << 30;
+  // 96 GiB GPU deducts the full 8 GiB default reserve.
+  assert_eq!(
+    cuda_memory_budget_from_total(96 * gib, None),
+    96 * gib - DEFAULT_CUDA_MEMORY_RESERVE_BYTES
+  );
+  // Smaller 24 GiB GPU caps default reserve at total / 8 (3 GiB).
+  assert_eq!(cuda_memory_budget_from_total(24 * gib, None), 21 * gib);
+  // Explicit overrides (including 0) take precedence cleanly.
+  assert_eq!(cuda_memory_budget_from_total(96 * gib, Some(0)), 96 * gib);
+  assert_eq!(cuda_memory_budget_from_total(96 * gib, Some(10 * gib)), 86 * gib);
+  assert_eq!(cuda_memory_budget_from_total(16 * gib, Some(32 * gib)), 0);
+}
+
+#[test]
+fn host_trace_cache_default_respects_workspace_budget() {
+  use super::super::batch::default_host_trace_cache_bytes;
+  let gib = 1u64 << 30;
+  // 24 GiB lane workspace caps HostTraceCache to 25% = 6 GiB (not 24 GiB).
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(24 * gib)),
+    usize::try_from(6 * gib).unwrap()
+  );
+  // Tight 8 GiB workspace scales down further to 2 GiB.
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(8 * gib)),
+    usize::try_from(2 * gib).unwrap()
+  );
+  // Very large workspace still respects the 24 GiB global ceiling.
+  assert_eq!(
+    default_host_trace_cache_bytes(Some(200 * gib)),
+    usize::try_from(24 * gib).unwrap()
+  );
+}
+
+#[test]
+fn stage1_tree_budget_enforces_total_batch_cap_across_many_shards() {
+  use super::super::batch::{
+    Stage1TreeBudget, default_stage1_tree_total_cap_bytes,
+    estimated_stage1_tree_bytes,
+  };
+  let mib = 1usize << 20;
+  let gib = 1usize << 30;
+  let per_shard_cap = 512 * mib;
+  // A 2^21-row shard with log_blowup=2 has 2^23 LDE leaves -> ~512 MiB tree.
+  let shard_bytes = estimated_stage1_tree_bytes(1 << 21, 2, 0, per_shard_cap);
+  assert_eq!(shard_bytes, (2 * (1 << 23) - 1) * 32);
+  assert!(shard_bytes <= per_shard_cap);
+
+  // Under a 24 GiB workspace, total batch cap is 4 GiB (min(4 GiB, 24/4)).
+  let total_cap = default_stage1_tree_total_cap_bytes(Some(24u64 << 30));
+  assert_eq!(total_cap, 4 * gib);
+  // Smaller 8 GiB workspace tightens total batch cap to 2 GiB.
+  assert_eq!(default_stage1_tree_total_cap_bytes(Some(8u64 << 30)), 2 * gib);
+
+  // Across 121 shards (which previously accumulated up to 60.5 GiB), the
+  // batch budget admits at most 8 shards (<= 4 GiB total).
+  let mut budget = Stage1TreeBudget::new(total_cap, per_shard_cap, 2, 0);
+  let mut admitted = 0usize;
+  let mut total_reserved = 0usize;
+  for _ in 0..121 {
+    if let Some(bytes) = budget.try_reserve(1 << 21) {
+      admitted += 1;
+      total_reserved += bytes;
+    }
+  }
+  assert_eq!(admitted, 8);
+  assert!(total_reserved <= total_cap);
+  assert!(budget.remaining_bytes() < shard_bytes);
+
+  // Refunding a declined extraction restores capacity for a subsequent shard.
+  let rem_before = budget.remaining_bytes();
+  budget.refund(shard_bytes);
+  assert_eq!(budget.remaining_bytes(), rem_before + shard_bytes);
+  assert_eq!(budget.try_reserve(1 << 21), Some(shard_bytes));
+}

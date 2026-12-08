@@ -358,7 +358,12 @@ target formal_generated pkg : FilePath := do
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
-    IO.FS.writeFile inputsPath manifest
+    let existing ← try pure (some (← IO.FS.readFile inputsPath)) catch _ => pure none
+    unless existing == some manifest do
+      if let some parent := inputsPath.parent then IO.FS.createDirAll parent
+      let temporary := inputsPath.addExtension "tmp"
+      IO.FS.writeFile temporary manifest
+      IO.FS.rename temporary inputsPath
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
 executors generated from the certified programs (unless disabled by
