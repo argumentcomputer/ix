@@ -1414,32 +1414,52 @@ impl FinalTrieLocator {
       });
     }
 
-    let pure_verify_store = locate_pure_verify_store(
-      functions,
-      &callees,
-      &enums,
-      &enum_index,
-      &enum_widths,
-    );
-    if demand_stats_enabled() {
-      let pv_desc = match &pure_verify_store {
-        Some(pv) => format!(
-          "collect_owned={}, verify_witnesses={}, preload_block_refs={}",
-          pv.collect_owned_fn
-            .as_ref()
-            .map_or("none", |(f, _)| functions[*f].name.as_str()),
-          pv.verify_witnesses_fn
-            .as_ref()
-            .map_or("none", |(f, _)| functions[*f].name.as_str()),
-          pv.preload_block_refs_fn
-            .as_ref()
-            .map_or("none", |(f, _, _, _)| functions[*f].name.as_str()),
-        ),
-        None => "none".to_string(),
-      };
+    let uses_params = functions.iter().any(|f| {
+      f.code.iter().any(|op| {
+        matches!(op, Instruction::Hint { channel, .. } if channel.starts_with("ixvm.params."))
+      })
+    });
+    let pure_verify_store = if uses_params {
+      locate_pure_verify_store(
+        functions,
+        &callees,
+        &enums,
+        &enum_index,
+        &enum_widths,
+      )
+    } else {
+      None
+    };
+    let pv_count = pure_verify_store.as_ref().map_or(0, |pv| {
+      usize::from(pv.collect_owned_fn.is_some())
+        + usize::from(pv.verify_witnesses_fn.is_some())
+        + usize::from(pv.preload_block_refs_fn.is_some())
+    });
+    let pv_desc = || match &pure_verify_store {
+      Some(pv) => format!(
+        "collect_owned={}, verify_witnesses={}, preload_block_refs={}",
+        pv.collect_owned_fn
+          .as_ref()
+          .map_or("none", |(f, _)| functions[*f].name.as_str()),
+        pv.verify_witnesses_fn
+          .as_ref()
+          .map_or("none", |(f, _)| functions[*f].name.as_str()),
+        pv.preload_block_refs_fn
+          .as_ref()
+          .map_or("none", |(f, _, _, _)| functions[*f].name.as_str()),
+      ),
+      None => "none".to_string(),
+    };
+    if uses_params && pv_count < 3 {
       eprintln!(
-        "[lazy-assumed] FinalTrieLocator: {} KeyTrie handle(s), pure_verify_store=({pv_desc})",
+        "[lazy-assumed] warning: ixvm.params.* program matched only {pv_count}/3 PureVerify Store collector handles ({}); lean pass may fall back to eager",
+        pv_desc(),
+      );
+    } else if demand_stats_enabled() {
+      eprintln!(
+        "[lazy-assumed] FinalTrieLocator: {} KeyTrie handle(s), pure_verify_store=({})",
         handles.len(),
+        pv_desc(),
       );
     }
 
@@ -7816,5 +7836,82 @@ mod tests {
     assert!(sb.contains(ev_blob.as_bytes()));
     assert!(!sc.contains(ev_sibling_dprj.as_bytes()));
     assert!(!sc.contains(unrelated.as_bytes()));
+  }
+
+  #[test]
+  fn pinned_ixvm_c_artifact_locates_all_pure_verify_store_handles() {
+    use std::path::{Path, PathBuf};
+
+    let require_pinned = matches!(
+      std::env::var("IX_REQUIRE_PINNED_IXVM_C").ok().as_deref(),
+      Some("1" | "true" | "TRUE")
+    );
+    let explicit = std::env::var("IX_IXVM_COMPILED_ARTIFACT")
+      .ok()
+      .filter(|s| !s.is_empty())
+      .map(PathBuf::from);
+    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .parent()
+      .and_then(Path::parent)
+      .expect("workspace root");
+
+    let artifact_path = if let Some(path) = explicit {
+      assert!(
+        path.is_file(),
+        "IX_IXVM_COMPILED_ARTIFACT points to missing file: {}",
+        path.display()
+      );
+      path
+    } else {
+      let pin_path = workspace_root.join("tools/ixvm-c.pin.json");
+      let pin_text = std::fs::read_to_string(&pin_path).unwrap_or_else(|e| {
+        panic!("failed to read {}: {e}", pin_path.display())
+      });
+      let pin_json: serde_json::Value =
+        serde_json::from_str(&pin_text).expect("valid tools/ixvm-c.pin.json");
+      let pkg_blake3 = pin_json
+        .get("package_blake3")
+        .and_then(serde_json::Value::as_str)
+        .expect("package_blake3 in tools/ixvm-c.pin.json");
+      let staged = workspace_root
+        .join(".lake/aiur")
+        .join(format!("ixvm-c-{pkg_blake3}.ixa"));
+      let fallback = workspace_root.join(".lake/aiur/ixvm-c.ixa");
+      if staged.is_file() {
+        staged
+      } else if fallback.is_file() {
+        fallback
+      } else {
+        assert!(
+          !require_pinned,
+          "IX_REQUIRE_PINNED_IXVM_C=1 but neither {} nor {} exists",
+          staged.display(),
+          fallback.display()
+        );
+        return;
+      }
+    };
+
+    let program = crate::load_program(&artifact_path).unwrap_or_else(|e| {
+      panic!("failed to load {}: {e}", artifact_path.display())
+    });
+    let locator = FinalTrieLocator::locate_verbose(program.checked())
+      .unwrap_or_else(|e| {
+        panic!(
+          "FinalTrieLocator failed on pinned artifact {}: {e}",
+          artifact_path.display()
+        )
+      });
+    assert!(
+      locator.handle_count() >= 1,
+      "expected >=1 KeyTrie handle on {}",
+      artifact_path.display()
+    );
+    assert_eq!(
+      locator.pure_verify_store_handle_count(),
+      3,
+      "pinned compiled IxVM artifact {} must match all 3 PureVerify Store collector handles",
+      artifact_path.display()
+    );
   }
 }
