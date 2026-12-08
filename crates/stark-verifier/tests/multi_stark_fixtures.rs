@@ -1158,7 +1158,8 @@ fn generate_and_verify_multi_stark_fixtures() {
         active_col.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
         count_col.clone() * (Expr::constant(Val::ONE) - active_col.clone()),
         transition.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
-        transition * (Expr::main_next(2) - addr_col.clone() - Expr::constant(Val::ONE)),
+        transition
+          * (Expr::main_next(2) - addr_col.clone() - Expr::constant(Val::ONE)),
       ],
       lookups: vec![
         Lookup::pull(
@@ -1181,10 +1182,22 @@ fn generate_and_verify_multi_stark_fixtures() {
   let w_ms0 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::ZERO, Val::ONE,  Val::from_u64(0), Val::ZERO,
-        Val::ZERO, Val::ONE,  Val::from_u64(1), Val::ZERO,
-        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
-        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(0),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(1),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
       ],
       4,
     )],
@@ -1193,10 +1206,22 @@ fn generate_and_verify_multi_stark_fixtures() {
   let w_ms1 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::ZERO, Val::ONE,  Val::from_u64(2), Val::ZERO,
-        Val::ZERO, Val::ONE,  Val::from_u64(3), Val::ZERO,
-        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
-        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(2),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(3),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
+        Val::ZERO,
       ],
       4,
     )],

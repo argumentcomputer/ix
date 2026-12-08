@@ -436,10 +436,7 @@ fn validate_circuit<F: Field>(
   if g.nodes[..g.lookup_prefix_len].iter().any(|n| {
     matches!(
       n,
-      Node::Public(_)
-        | Node::IsFirstRow
-        | Node::IsLastRow
-        | Node::IsTransition
+      Node::Public(_) | Node::IsFirstRow | Node::IsLastRow | Node::IsTransition
     ) || matches!(n, Node::Var(col) if col.source == Source::Stage2)
   }) {
     return Err("non-plain lookup prefix");
@@ -656,16 +653,10 @@ mod tests {
       VerifyingKey::from_bytes(&bytes, blake3::hash(&bytes).as_bytes()).is_ok()
     );
 
-    let main0 = ColRef {
-      source: Source::Main,
-      offset: RowOffset::Current,
-      index: 0,
-    };
-    let stage2_0 = ColRef {
-      source: Source::Stage2,
-      offset: RowOffset::Current,
-      index: 0,
-    };
+    let main0 =
+      ColRef { source: Source::Main, offset: RowOffset::Current, index: 0 };
+    let stage2_0 =
+      ColRef { source: Source::Stage2, offset: RowOffset::Current, index: 0 };
 
     // 1. `Public(0)` directly in `zeros` (violates `constraintsPlainOk`).
     let mut c_public_zero = copy_circuit(&system.circuits[1]);
@@ -726,10 +717,8 @@ mod tests {
     c_lookup_stage2.graph.nodes = vec![Node::Var(main0), Node::Var(stage2_0)];
     c_lookup_stage2.graph.degrees = vec![1, 1];
     c_lookup_stage2.graph.zeros = vec![];
-    c_lookup_stage2.graph.lookups = vec![Lookup {
-      multiplicity: NodeId(0),
-      args: vec![NodeId(1)],
-    }];
+    c_lookup_stage2.graph.lookups =
+      vec![Lookup { multiplicity: NodeId(0), args: vec![NodeId(1)] }];
     c_lookup_stage2.graph.lookup_prefix_len = 2;
     c_lookup_stage2.graph.max_constraint_degree = 0;
     c_lookup_stage2.max_constraint_degree = 2;

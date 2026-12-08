@@ -193,9 +193,7 @@ fn codegen_cmd(
   Ok(())
 }
 
-fn parse_wrap_check_row_cap(
-  arg: Option<&str>,
-) -> Result<Option<u64>, String> {
+fn parse_wrap_check_row_cap(arg: Option<&str>) -> Result<Option<u64>, String> {
   match arg {
     Some(raw) => raw
       .parse::<u64>()

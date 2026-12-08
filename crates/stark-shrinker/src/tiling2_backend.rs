@@ -3796,8 +3796,9 @@ impl Tiling2OuterBackend {
       sys.vk_digest = compute_vk_digest::<Val, ExtVal3>(&sys.circuits);
       if config.stage_1_pinning {
         let budget = if config.enforce_security_floor {
-          stark_key::admission::admitted_budget(&sys)
-            .map_err(|e| format!("tiling2 pinned system failed admission: {e}"))?
+          stark_key::admission::admitted_budget(&sys).map_err(|e| {
+            format!("tiling2 pinned system failed admission: {e}")
+          })?
         } else {
           stark_key::admission::row_budget_for_params(&sys.circuits, cp, fp)
         };
@@ -6472,7 +6473,7 @@ mod tests {
   /// (`L = 10`) with `stage_1_pinning = true` and exact preset row budgets.
   #[test]
   fn tiling2_pinned_rejects_fast_and_accepts_balanced_ultra_while_unpinned_accepts_fast()
-  {
+   {
     let rows = 1usize << 9;
     let mk_layout = || Tiling2Layout {
       shard_width: 20,

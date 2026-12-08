@@ -4435,7 +4435,10 @@ mod tests {
       reg.system(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
     let tighter = ixvm_prog_cap5.with_tighter_row_cap(Some(4)).unwrap();
     assert_eq!(tighter.row_cap(), Some(4));
-    assert_eq!(tighter.with_tighter_row_cap(Some(10)).unwrap().row_cap(), Some(4));
+    assert_eq!(
+      tighter.with_tighter_row_cap(Some(10)).unwrap().row_cap(),
+      Some(4)
+    );
     assert!(tighter.with_tighter_row_cap(Some(0)).is_err());
     let reg_cap4 = reg.system(&tighter, ProtocolParameters::default()).unwrap();
     assert_eq!(

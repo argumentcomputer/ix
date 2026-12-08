@@ -2612,8 +2612,7 @@ fn ep1_pinned_builders_reject_fast_and_accept_balanced_ultra() {
   assert!(err_prover.contains("compact400KBFast"), "{err_prover}");
   let err_vk = bal
     .verifying_key_bytes_with_fri(fast_fp, wide)
-    .err()
-    .expect("verifying_key_bytes_with_fri accepted pinned fast");
+    .expect_err("verifying_key_bytes_with_fri accepted pinned fast");
   assert!(err_vk.contains("compact400KBFast"), "{err_vk}");
 
   let ult_derived = bal
@@ -2699,11 +2698,14 @@ fn admission_spec_zero_false_positives_on_honest_programs() {
           );
           let expected_weight = match layout {
             RomLayout::Scalar => 1,
-            RomLayout::Vectorized => rom_lanes(memseg_w.unwrap() as usize) as u64,
+            RomLayout::Vectorized => {
+              rom_lanes(usize::try_from(memseg_w.unwrap()).unwrap()) as u64
+            },
           };
           let actual_weight = batch::circuit_row_weight(c);
           assert_eq!(
-            actual_weight, expected_weight,
+            actual_weight,
+            expected_weight,
             "{} ({layout:?}): ROM {name} row weight mismatch",
             path.display()
           );

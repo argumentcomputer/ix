@@ -2024,8 +2024,7 @@ mod tests {
     assert!(err.contains("constraintsPlainOk"), "{err}");
 
     // Unused `Public(0)` placed at node 0 before a plain zero root at node 1.
-    let bytes =
-      raw_single_circuit_vk(1, 1, &[(2, &pub0), (12, &idx0)], &[1]);
+    let bytes = raw_single_circuit_vk(1, 1, &[(2, &pub0), (12, &idx0)], &[1]);
     let err = from_bytes(&bytes)
       .err()
       .expect("accepted unused Public(0) before plain zero root");
@@ -2033,8 +2032,7 @@ mod tests {
     assert!(err.contains("constraintsPlainOk"), "{err}");
 
     // Unused `Stage2(0)` placed at node 0 before a plain zero root at node 1.
-    let bytes =
-      raw_single_circuit_vk(1, 1, &[(14, &idx0), (12, &idx0)], &[1]);
+    let bytes = raw_single_circuit_vk(1, 1, &[(14, &idx0), (12, &idx0)], &[1]);
     let err = from_bytes(&bytes)
       .err()
       .expect("accepted unused Stage2(0) before plain zero root");
@@ -2051,8 +2049,7 @@ mod tests {
       &[2],
     );
     from_bytes(&bytes).unwrap();
-    let bytes =
-      raw_single_circuit_vk(1, 1, &[(12, &idx0), (2, &pub0)], &[0]);
+    let bytes = raw_single_circuit_vk(1, 1, &[(12, &idx0), (2, &pub0)], &[0]);
     from_bytes(&bytes).unwrap();
   }
 
@@ -2193,31 +2190,35 @@ mod tests {
   #[test]
   fn from_bytes_with_shape_rejects_pinned_fast_and_enforces_preset_row_budgets()
   {
-    let wide = security::ShapeLimits {
-      max_log_arity: 3,
-      max_log_final_poly_len: 8,
-    };
-    let encode_pinned_preset =
-      |(lb, lfp, mla, q, cpow, qpow): (usize, usize, usize, usize, usize, usize)| {
-        let cp = CommitmentParameters { log_blowup: lb, cap_height: 0 };
-        let fp = FriParameters {
-          log_final_poly_len: lfp,
-          max_log_arity: mla,
-          num_queries: q,
-          commit_proof_of_work_bits: cpow,
-          query_proof_of_work_bits: qpow,
-        };
-        let system = System::new(
-          AiurConfig::new(cp, fp).with_stage_1_pinning(true),
-          [CircuitInputs {
-            main_width: 3,
-            constraints: vec![Expr::main(0) * Expr::main(1) - Expr::main(2)],
-            ..Default::default()
-          }],
-        )
-        .0;
-        to_bytes(&system, cp, fp)
+    let wide =
+      security::ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    let encode_pinned_preset = |(lb, lfp, mla, q, cpow, qpow): (
+      usize,
+      usize,
+      usize,
+      usize,
+      usize,
+      usize,
+    )| {
+      let cp = CommitmentParameters { log_blowup: lb, cap_height: 0 };
+      let fp = FriParameters {
+        log_final_poly_len: lfp,
+        max_log_arity: mla,
+        num_queries: q,
+        commit_proof_of_work_bits: cpow,
+        query_proof_of_work_bits: qpow,
       };
+      let system = System::new(
+        AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+        [CircuitInputs {
+          main_width: 3,
+          constraints: vec![Expr::main(0) * Expr::main(1) - Expr::main(2)],
+          ..Default::default()
+        }],
+      )
+      .0;
+      to_bytes(&system, cp, fp)
+    };
 
     // Pinned COMPACT_400KB_FAST MUST be rejected by from_bytes_with_shape.
     let fast_bytes = encode_pinned_preset(security::EP1_FAST_PRESET);
@@ -2230,10 +2231,8 @@ mod tests {
     let balanced_bytes = encode_pinned_preset(security::EP1_BALANCED_PRESET);
     let (balanced_sys, _, _) =
       from_bytes_with_shape(&balanced_bytes, wide).expect("balanced pinned");
-    let balanced_budget = balanced_sys
-      .config
-      .batch_row_budget()
-      .expect("balanced pinned budget");
+    let balanced_budget =
+      balanced_sys.config.batch_row_budget().expect("balanced pinned budget");
     assert_eq!(balanced_budget.rows, admission::ROUND_BUDGET / 28);
     assert_eq!(
       balanced_budget.rows,

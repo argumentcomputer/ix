@@ -3075,30 +3075,31 @@ mod tests {
       lookup::Lookup,
     };
 
-    let make_circ = |nodes: Vec<Node<Val>>, degrees: Vec<u32>, zeros: Vec<NodeId>| {
-      let user_max =
-        zeros.iter().map(|z| degrees[z.index()]).max().unwrap_or(0);
-      Circuit {
-        graph: ConstraintGraph {
-          nodes,
-          degrees,
-          zeros: zeros.clone(),
-          lookups: vec![],
-          lookup_prefix_len: 0,
-          max_constraint_degree: user_max,
-        },
-        main_width: 1,
-        preprocessed: None,
-        preprocessed_width: 0,
-        preprocessed_height: 0,
-        num_lookups: 0,
-        stage_2_width: 5,
-        num_publics: 20,
-        lookup_group_size: 1,
-        constraint_count: zeros.len() + 5,
-        max_constraint_degree: usize::try_from(user_max).unwrap().max(1),
-      }
-    };
+    let make_circ =
+      |nodes: Vec<Node<Val>>, degrees: Vec<u32>, zeros: Vec<NodeId>| {
+        let user_max =
+          zeros.iter().map(|z| degrees[z.index()]).max().unwrap_or(0);
+        Circuit {
+          graph: ConstraintGraph {
+            nodes,
+            degrees,
+            zeros: zeros.clone(),
+            lookups: vec![],
+            lookup_prefix_len: 0,
+            max_constraint_degree: user_max,
+          },
+          main_width: 1,
+          preprocessed: None,
+          preprocessed_width: 0,
+          preprocessed_height: 0,
+          num_lookups: 0,
+          stage_2_width: 5,
+          num_publics: 20,
+          lookup_group_size: 1,
+          constraint_count: zeros.len() + 5,
+          max_constraint_degree: usize::try_from(user_max).unwrap().max(1),
+        }
+      };
     let main0 = Node::Var(ColRef {
       source: Source::Main,
       offset: RowOffset::Current,
@@ -3209,7 +3210,9 @@ mod tests {
       false,
       V7_INNER_LINEAR_TENSOR_CAP,
     )
-    .expect_err("v7 must reject 2-shard unsegmented ROM spoofed with inert MEMSEG");
+    .expect_err(
+      "v7 must reject 2-shard unsegmented ROM spoofed with inert MEMSEG",
+    );
     assert!(
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
       "{err}"

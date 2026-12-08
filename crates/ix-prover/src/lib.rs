@@ -425,10 +425,8 @@ mod tests {
     let (ixa_path, pin_path, pin_digest) =
       write_synthetic_certified_ixvm_and_pin(&dir, 12345);
     let mut wrong_digest = pin_digest.clone();
-    wrong_digest.replace_range(
-      0..1,
-      if pin_digest.starts_with('0') { "1" } else { "0" },
-    );
+    wrong_digest
+      .replace_range(0..1, if pin_digest.starts_with('0') { "1" } else { "0" });
     let pin_str = pin_path.to_str().unwrap();
 
     // 1. Unsigned pin via `load_program_with_options` fails closed by default.

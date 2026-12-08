@@ -317,8 +317,8 @@ pub const EP1_PINNED_PRESETS: [(usize, usize, usize, usize, usize, usize); 2] =
 /// as `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
 /// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
 /// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`.
-pub const EP1_UNPINNED_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] =
-  [EP1_BALANCED_PRESET, EP1_FAST_PRESET, EP1_ULTRA_ZK_PRESET];
+pub const EP1_UNPINNED_PRESETS: [(usize, usize, usize, usize, usize, usize);
+  3] = [EP1_BALANCED_PRESET, EP1_FAST_PRESET, EP1_ULTRA_ZK_PRESET];
 
 /// CertiFRI proved Protocol `v6` parameter preset (`CertiFri.Stark.Preset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1456,7 +1456,10 @@ mod tests {
         let err = check_with_shape(&cp, &off, wide).unwrap_err();
         assert!(err.contains("Endpoint 1 presets"), "{err}");
         let err_pinned = check_with_shape_pinned(&cp, &off, wide).unwrap_err();
-        assert!(err_pinned.contains("pinned Endpoint 1 presets"), "{err_pinned}");
+        assert!(
+          err_pinned.contains("pinned Endpoint 1 presets"),
+          "{err_pinned}"
+        );
       }
     }
   }

@@ -951,9 +951,8 @@ mod tests {
           Some(cur) => {
             let id = NodeId(u32::try_from(nodes.len()).unwrap());
             nodes.push(Node::Mul(cur, pid));
-            degrees.push(
-              degrees[cur.index()].saturating_add(degrees[pid.index()]),
-            );
+            degrees
+              .push(degrees[cur.index()].saturating_add(degrees[pid.index()]));
             id
           },
         });
@@ -997,12 +996,13 @@ mod tests {
       query_proof_of_work_bits: qpow,
     };
     let circuits = vec![circuit];
-    let vk_digest =
-      multi_stark::system::compute_vk_digest::<Val, multi_stark::types::ExtVal3>(
-        &circuits,
-      );
+    let vk_digest = multi_stark::system::compute_vk_digest::<
+      Val,
+      multi_stark::types::ExtVal3,
+    >(&circuits);
     System {
-      config: GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
+      config: GoldilocksBlake3V6Config::new(cp, fp)
+        .with_stage_1_pinning(pinned),
       circuits,
       preprocessed_commit: None,
       preprocessed_indices: vec![None],
@@ -1069,7 +1069,10 @@ mod tests {
       circuit_with_node_degree_mult(2),
     );
     let fast_unpin_adm = admission(&fast_unpin);
-    assert!(fast_unpin_adm.numeric_ok, "unpinned fast must pass numeric_ok at L=8");
+    assert!(
+      fast_unpin_adm.numeric_ok,
+      "unpinned fast must pass numeric_ok at L=8"
+    );
     assert!(fast_unpin_adm.accepted(), "unpinned fast must be accepted");
     assert!(admitted_budget(&fast_unpin).is_ok());
 
@@ -1077,7 +1080,8 @@ mod tests {
     //    zeta_bound = 2 * 4e9 * 2^28 = 2_147_483_648_000_000_000.
     //    5 * zeta + coset <= ROUND_BUDGET (would pass hardcoded L = 5!),
     //    but 8 * zeta + coset > ROUND_BUDGET (MUST fail L = 8 and L = 10!).
-    let zb_4e9 = zeta_bound(&[circuit_with_node_degree_mult(4_000_000_000)], 28);
+    let zb_4e9 =
+      zeta_bound(&[circuit_with_node_degree_mult(4_000_000_000)], 28);
     let cb = coset_bound(1, 28, 4);
     assert!(5 * zb_4e9 + cb <= ROUND_BUDGET, "must pass under L=5");
     assert!(8 * zb_4e9 + cb > ROUND_BUDGET, "must fail under L=8");
@@ -1117,7 +1121,8 @@ mod tests {
     // 3. Sharp L = 8 vs L = 10 separation: M = 3_000_000_000 has
     //    8 * zeta + coset <= ROUND_BUDGET < 10 * zeta + coset.
     //    Passes balanced (L = 8) & unpinned fast (L = 8), FAILS ultraZk (L = 10)!
-    let zb_3e9 = zeta_bound(&[circuit_with_node_degree_mult(3_000_000_000)], 28);
+    let zb_3e9 =
+      zeta_bound(&[circuit_with_node_degree_mult(3_000_000_000)], 28);
     assert!(8 * zb_3e9 + cb <= ROUND_BUDGET, "must pass under L=8");
     assert!(10 * zb_3e9 + cb > ROUND_BUDGET, "must fail under L=10");
 
@@ -1201,7 +1206,8 @@ mod tests {
     });
 
     // 1. `Public(0)` directly in `zeros`: rejected (`plain_prefix_len == 0`).
-    let sys_pub_zero = make_sys(vec![Node::Public(0)], vec![0], vec![NodeId(0)]);
+    let sys_pub_zero =
+      make_sys(vec![Node::Public(0)], vec![0], vec![NodeId(0)]);
     assert!(!admission(&sys_pub_zero).admissible);
     assert!(admitted_budget(&sys_pub_zero).is_err());
 

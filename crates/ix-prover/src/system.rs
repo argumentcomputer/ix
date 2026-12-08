@@ -435,7 +435,10 @@ impl System {
   /// Enforce this system's `S8-04` weighted trace row cap
   /// (`program.row_cap()`, defaulting to `GOLDILOCKS_MAX_ROW_CAP = 2^39`) on
   /// `proof`. Returns the `C6`-weighted shard trace row sum on success.
-  pub fn check_proof_row_cap(&self, proof: &BatchProof) -> Result<u128, String> {
+  pub fn check_proof_row_cap(
+    &self,
+    proof: &BatchProof,
+  ) -> Result<u128, String> {
     ixvm::pin::check_proof_row_cap_weighted(
       &self.0.row_weights,
       proof,
@@ -570,8 +573,10 @@ impl Registry {
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<System, String> {
-    let entry =
-      slot(&self.systems, (*program.identity(), parameters, program.row_cap()))?;
+    let entry = slot(
+      &self.systems,
+      (*program.identity(), parameters, program.row_cap()),
+    )?;
     get_or_init(&entry, || System::prepare(program, parameters))
   }
 }

@@ -595,27 +595,23 @@ fn compute_affines(
       Node::Neg(x) if (x.0 as usize) < i => {
         out[x.0 as usize].as_ref().map(Affine::neg)
       },
-      Node::Add(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => {
-        out[x.0 as usize]
-          .as_ref()
-          .zip(out[y.0 as usize].as_ref())
-          .map(|(l, r)| l.add(r))
-      },
-      Node::Sub(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => {
-        out[x.0 as usize]
-          .as_ref()
-          .zip(out[y.0 as usize].as_ref())
-          .map(|(l, r)| l.sub(r))
-      },
+      Node::Add(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => out
+        [x.0 as usize]
+        .as_ref()
+        .zip(out[y.0 as usize].as_ref())
+        .map(|(l, r)| l.add(r)),
+      Node::Sub(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => out
+        [x.0 as usize]
+        .as_ref()
+        .zip(out[y.0 as usize].as_ref())
+        .map(|(l, r)| l.sub(r)),
       Node::Mul(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => {
         match (out[x.0 as usize].as_ref(), out[y.0 as usize].as_ref()) {
           (Some(l), Some(r)) => {
             if let Some(c) = l.as_const() {
               Some(r.scale(c))
-            } else if let Some(c) = r.as_const() {
-              Some(l.scale(c))
             } else {
-              None
+              r.as_const().map(|c| l.scale(c))
             }
           },
           _ => None,
@@ -714,13 +710,19 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
   let mut candidate_w: Option<u64> = None;
   for lk in &circuit.graph.lookups {
     if lk.args.len() == 3 {
-      let ch = affs.get(lk.args[0].0 as usize).and_then(|o| o.as_ref()).and_then(Affine::as_const);
-      let w = affs.get(lk.args[1].0 as usize).and_then(|o| o.as_ref()).and_then(Affine::as_const);
-      if ch == Some(MEMSEG) {
-        if let Some(wv) = w {
-          candidate_w = Some(wv);
-          break;
-        }
+      let ch = affs
+        .get(lk.args[0].0 as usize)
+        .and_then(|o| o.as_ref())
+        .and_then(Affine::as_const);
+      let w = affs
+        .get(lk.args[1].0 as usize)
+        .and_then(|o| o.as_ref())
+        .and_then(Affine::as_const);
+      if ch == Some(MEMSEG)
+        && let Some(wv) = w
+      {
+        candidate_w = Some(wv);
+        break;
       }
     }
   }
@@ -837,8 +839,11 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
   // 1. K ROM pulls
   for l in 0..lanes {
     let c_col = count_col(l)?;
-    let lane_addr =
-      if l == 0 { base_addr.clone() } else { base_addr.add(&Affine::constant(l as u64)) };
+    let lane_addr = if l == 0 {
+      base_addr.clone()
+    } else {
+      base_addr.add(&Affine::constant(l as u64))
+    };
     let mut rom_args = Vec::with_capacity(3 + w_usize);
     rom_args.push(rom_ch.clone());
     rom_args.push(w_aff.clone());
@@ -861,8 +866,10 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
   for l in 0..lanes {
     end_addr = end_addr.add(&Affine::main_cur(active_col(l)?));
   }
-  if !match_one(&active_0, &[memseg_ch.clone(), w_aff.clone(), base_addr.clone()])
-  {
+  if !match_one(
+    &active_0,
+    &[memseg_ch.clone(), w_aff.clone(), base_addr.clone()],
+  ) {
     return None;
   }
   if !match_one(&active_0.neg(), &[memseg_ch, w_aff, end_addr]) {
@@ -970,7 +977,7 @@ impl BoolAnalysis {
     let is_single_var = |a: &Affine| -> Option<u32> {
       if a.c == 0
         && a.terms.len() == 1
-        && a.terms[0].0 % 2 == 0
+        && a.terms[0].0.is_multiple_of(2)
         && (a.terms[0].1 == 1 || a.terms[0].1 == GOLDILOCKS_P_MINUS_1)
       {
         u32::try_from(a.terms[0].0 / 2).ok()
@@ -980,7 +987,7 @@ impl BoolAnalysis {
     };
     let is_one_minus_var = |a: &Affine| -> Option<u32> {
       if a.terms.len() == 1
-        && a.terms[0].0 % 2 == 0
+        && a.terms[0].0.is_multiple_of(2)
         && ((a.c == 1 && a.terms[0].1 == GOLDILOCKS_P_MINUS_1)
           || (a.c == GOLDILOCKS_P_MINUS_1 && a.terms[0].1 == 1))
       {
@@ -1006,10 +1013,10 @@ impl BoolAnalysis {
                        prod_set: &mut HashSet<(usize, usize)>|
      -> bool {
       let mut added = false;
-      if a == b || *a == b.neg() {
-        if let Some(v) = is_single_var(a) {
-          added |= zero_vars.insert(v);
-        }
+      if (a == b || *a == b.neg())
+        && let Some(v) = is_single_var(a)
+      {
+        added |= zero_vars.insert(v);
       }
       // Check boolean patterns `a * (a - 1) = 0`, `a * (1 - a) = 0`, etc.
       let mut mark_bool = |x: Affine| {
@@ -1056,8 +1063,13 @@ impl BoolAnalysis {
     for z in zeros {
       let mut tc = 0usize;
       let mut fs = Vec::new();
-      if collect_mul_factors_ext(nodes, z.0 as usize, node_affs, &mut tc, &mut fs)
-        && tc == 0
+      if collect_mul_factors_ext(
+        nodes,
+        z.0 as usize,
+        node_affs,
+        &mut tc,
+        &mut fs,
+      ) && tc == 0
         && fs.iter().all(Affine::is_cur_only)
       {
         if fs.len() == 1 {
@@ -1080,7 +1092,11 @@ impl BoolAnalysis {
         } else if fs.len() == 3 {
           let mut lifted = false;
           if let Some(s) = assumed_one {
-            for (sf, af, bf) in [(&fs[0], &fs[1], &fs[2]), (&fs[1], &fs[0], &fs[2]), (&fs[2], &fs[0], &fs[1])] {
+            for (sf, af, bf) in [
+              (&fs[0], &fs[1], &fs[2]),
+              (&fs[1], &fs[0], &fs[2]),
+              (&fs[2], &fs[0], &fs[1]),
+            ] {
               if is_single_var(sf) == Some(s) {
                 record_pair(
                   af,
@@ -1098,9 +1114,12 @@ impl BoolAnalysis {
             }
           }
           if !lifted {
-            let i0 = intern(fs[0].clone(), &mut intern_map, &mut affs, &mut is_bool);
-            let i1 = intern(fs[1].clone(), &mut intern_map, &mut affs, &mut is_bool);
-            let i2 = intern(fs[2].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            let i0 =
+              intern(fs[0].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            let i1 =
+              intern(fs[1].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            let i2 =
+              intern(fs[2].clone(), &mut intern_map, &mut affs, &mut is_bool);
             triple_zeros.push((i0, i1, i2));
           }
         }
@@ -1184,9 +1203,11 @@ impl BoolAnalysis {
             && cand.terms.iter().all(|&(k, coeff)| {
               k % 2 == 0
                 && coeff == GOLDILOCKS_P_MINUS_1
-                && intern_map
-                  .get(&Affine::main_cur((k / 2) as u32))
-                  .is_some_and(|&id| is_bool[id])
+                && u32::try_from(k / 2).is_ok_and(|col| {
+                  intern_map
+                    .get(&Affine::main_cur(col))
+                    .is_some_and(|&id| is_bool[id])
+                })
             })
           {
             let b = one.sub(&cand);
@@ -1221,33 +1242,34 @@ impl BoolAnalysis {
                 break;
               }
             }
-            if ok && !neg_cols.is_empty() {
-              if let Some(s) = pos_single {
-                let sid_opt = intern_map
-                  .get(&Affine::main_cur(s))
-                  .copied()
-                  .filter(|&id| is_bool[id]);
-                let all_neg_bool = neg_cols.iter().all(|&c| {
-                  intern_map
-                    .get(&Affine::main_cur(c))
-                    .is_some_and(|&id| is_bool[id])
-                });
-                if let (Some(sid), true) = (sid_opt, all_neg_bool) {
-                  let b = Affine::main_cur(s).sub(&cand);
-                  let bid = intern(b, &mut intern_map, &mut affs, &mut is_bool);
-                  if !is_bool[bid] {
-                    is_bool[bid] = true;
+            if ok
+              && !neg_cols.is_empty()
+              && let Some(s) = pos_single
+            {
+              let sid_opt = intern_map
+                .get(&Affine::main_cur(s))
+                .copied()
+                .filter(|&id| is_bool[id]);
+              let all_neg_bool = neg_cols.iter().all(|&c| {
+                intern_map
+                  .get(&Affine::main_cur(c))
+                  .is_some_and(|&id| is_bool[id])
+              });
+              if let (Some(sid), true) = (sid_opt, all_neg_bool) {
+                let b = Affine::main_cur(s).sub(&cand);
+                let bid = intern(b, &mut intern_map, &mut affs, &mut is_bool);
+                if !is_bool[bid] {
+                  is_bool[bid] = true;
+                  changed = true;
+                }
+                if le_edges.entry(bid).or_default().insert(sid) {
+                  changed = true;
+                }
+                for &c in &neg_cols {
+                  if let Some(&cid) = intern_map.get(&Affine::main_cur(c))
+                    && le_edges.entry(cid).or_default().insert(sid)
+                  {
                     changed = true;
-                  }
-                  if le_edges.entry(bid).or_default().insert(sid) {
-                    changed = true;
-                  }
-                  for &c in &neg_cols {
-                    if let Some(&cid) = intern_map.get(&Affine::main_cur(c)) {
-                      if le_edges.entry(cid).or_default().insert(sid) {
-                        changed = true;
-                      }
-                    }
                   }
                 }
               }
@@ -1279,9 +1301,14 @@ impl BoolAnalysis {
         };
         if let Some(pa) = p_pos {
           let q_aff = &affs[qi];
-          let r =
-            if qc == 1 { one.sub(&pa).sub(q_aff) } else { one.sub(&pa).add(q_aff) };
-          if r.c == 0 && !r.terms.is_empty() && r.terms.len() < q_aff.terms.len()
+          let r = if qc == 1 {
+            one.sub(&pa).sub(q_aff)
+          } else {
+            one.sub(&pa).add(q_aff)
+          };
+          if r.c == 0
+            && !r.terms.is_empty()
+            && r.terms.len() < q_aff.terms.len()
           {
             let already = intern_map
               .get(&pa)
@@ -1354,9 +1381,7 @@ impl BoolAnalysis {
         };
         if b_aff.c != 0
           || b_aff.terms.len() < 2
-          || !b_aff.terms.iter().all(|&(k, coeff)| {
-            k % 2 == 0 && coeff == 1
-          })
+          || !b_aff.terms.iter().all(|&(k, coeff)| k % 2 == 0 && coeff == 1)
         {
           continue;
         }
@@ -1381,18 +1406,18 @@ impl BoolAnalysis {
           })
         });
         if all_ok {
-          let bid = intern(b_aff.clone(), &mut intern_map, &mut affs, &mut is_bool);
+          let bid =
+            intern(b_aff.clone(), &mut intern_map, &mut affs, &mut is_bool);
           if !is_bool[bid] {
             is_bool[bid] = true;
             changed = true;
           }
           for &(k, _) in &b_aff.terms {
-            if let Ok(col) = u32::try_from(k / 2) {
-              if let Some(&vid) = intern_map.get(&Affine::main_cur(col)) {
-                if le_edges.entry(vid).or_default().insert(bid) {
-                  changed = true;
-                }
-              }
+            if let Ok(col) = u32::try_from(k / 2)
+              && let Some(&vid) = intern_map.get(&Affine::main_cur(col))
+              && le_edges.entry(vid).or_default().insert(bid)
+            {
+              changed = true;
             }
           }
         }
@@ -1411,9 +1436,8 @@ impl BoolAnalysis {
             &mut prod_set,
           );
         }
-        prod_pairs.sort_by_key(|&(pi, qi)| {
-          affs[pi].terms.len() + affs[qi].terms.len()
-        });
+        prod_pairs
+          .sort_by_key(|&(pi, qi)| affs[pi].terms.len() + affs[qi].terms.len());
       }
 
       // 3. Disjoint boolean sums (`a*b = 0 => a+b ∈ bools, a ≤ a+b, b ≤ a+b`)
@@ -1458,48 +1482,47 @@ impl BoolAnalysis {
           // Inverse split (`A * B = 0` and `A + B ∈ bools` => `A, B ∈ bools`,
           // `A ≤ A+B`, `B ≤ A+B`, since over a field either `A = 0` or `B = 0`).
           let sum_ab = affs[pi].add(&affs[qi]);
-          if sum_ab.c == 0 && !sum_ab.terms.is_empty() {
-            if let Some(&sid) = intern_map.get(&sum_ab) {
-              if is_bool[sid] {
-                if !is_bool[pi] {
-                  is_bool[pi] = true;
-                  changed = true;
-                }
-                if !is_bool[qi] {
-                  is_bool[qi] = true;
-                  changed = true;
-                }
-                if le_edges.entry(pi).or_default().insert(sid) {
-                  changed = true;
-                }
-                if le_edges.entry(qi).or_default().insert(sid) {
-                  changed = true;
-                }
-              }
+          if sum_ab.c == 0
+            && !sum_ab.terms.is_empty()
+            && let Some(&sid) = intern_map.get(&sum_ab)
+            && is_bool[sid]
+          {
+            if !is_bool[pi] {
+              is_bool[pi] = true;
+              changed = true;
+            }
+            if !is_bool[qi] {
+              is_bool[qi] = true;
+              changed = true;
+            }
+            if le_edges.entry(pi).or_default().insert(sid) {
+              changed = true;
+            }
+            if le_edges.entry(qi).or_default().insert(sid) {
+              changed = true;
             }
           }
           let diff_ab = affs[pi].sub(&affs[qi]);
-          if diff_ab.c == 0 && !diff_ab.terms.is_empty() {
-            if let Some(&sid) = intern_map.get(&diff_ab) {
-              if is_bool[sid] {
-                let nq = affs[qi].neg();
-                let nqid =
-                  intern(nq, &mut intern_map, &mut affs, &mut is_bool);
-                if !is_bool[pi] {
-                  is_bool[pi] = true;
-                  changed = true;
-                }
-                if !is_bool[nqid] {
-                  is_bool[nqid] = true;
-                  changed = true;
-                }
-                if le_edges.entry(pi).or_default().insert(sid) {
-                  changed = true;
-                }
-                if le_edges.entry(nqid).or_default().insert(sid) {
-                  changed = true;
-                }
-              }
+          if diff_ab.c == 0
+            && !diff_ab.terms.is_empty()
+            && let Some(&sid) = intern_map.get(&diff_ab)
+            && is_bool[sid]
+          {
+            let nq = affs[qi].neg();
+            let nqid = intern(nq, &mut intern_map, &mut affs, &mut is_bool);
+            if !is_bool[pi] {
+              is_bool[pi] = true;
+              changed = true;
+            }
+            if !is_bool[nqid] {
+              is_bool[nqid] = true;
+              changed = true;
+            }
+            if le_edges.entry(pi).or_default().insert(sid) {
+              changed = true;
+            }
+            if le_edges.entry(nqid).or_default().insert(sid) {
+              changed = true;
             }
           }
         }
@@ -1508,74 +1531,74 @@ impl BoolAnalysis {
           && !affs[qi].terms.is_empty()
         {
           let a = if pc == 1 { one.sub(&affs[pi]) } else { one.add(&affs[pi]) };
-          if a.c == 0 && !a.terms.is_empty() {
-            if let Some(&aid) = intern_map.get(&a) {
-              if is_bool[aid] {
-                let q_orig = affs[qi].clone();
-                let q_neg = q_orig.neg();
-                for q_cand in [q_orig, q_neg] {
-                  let all_neg = q_cand
-                    .terms
-                    .iter()
-                    .all(|&(_, c)| c == GOLDILOCKS_P_MINUS_1);
-                  if all_neg {
-                    continue;
+          if a.c == 0
+            && !a.terms.is_empty()
+            && let Some(&aid) = intern_map.get(&a)
+            && is_bool[aid]
+          {
+            let q_orig = affs[qi].clone();
+            let q_neg = q_orig.neg();
+            for q_cand in [q_orig, q_neg] {
+              let all_neg =
+                q_cand.terms.iter().all(|&(_, c)| c == GOLDILOCKS_P_MINUS_1);
+              if all_neg {
+                continue;
+              }
+              let b = a.sub(&q_cand);
+              if b.c == 0
+                && let Some(&bid) = intern_map.get(&b)
+                && is_bool[bid]
+              {
+                let qid = intern(
+                  q_cand.clone(),
+                  &mut intern_map,
+                  &mut affs,
+                  &mut is_bool,
+                );
+                if !is_bool[qid] {
+                  is_bool[qid] = true;
+                  changed = true;
+                }
+                if le_edges.entry(qid).or_default().insert(aid) {
+                  changed = true;
+                }
+                if le_edges.entry(bid).or_default().insert(aid) {
+                  changed = true;
+                }
+                if !affs[bid].terms.is_empty() {
+                  if prod_set.insert((qid, bid)) {
+                    prod_pairs.push((qid, bid));
+                    changed = true;
                   }
-                  let b = a.sub(&q_cand);
-                  if b.c == 0 {
-                    if let Some(&bid) = intern_map.get(&b) {
-                      if is_bool[bid] {
-                        let qid =
-                          intern(q_cand.clone(), &mut intern_map, &mut affs, &mut is_bool);
-                        if !is_bool[qid] {
-                          is_bool[qid] = true;
-                          changed = true;
-                        }
-                        if le_edges.entry(qid).or_default().insert(aid) {
-                          changed = true;
-                        }
-                        if le_edges.entry(bid).or_default().insert(aid) {
-                          changed = true;
-                        }
-                        if !affs[bid].terms.is_empty() {
-                          if prod_set.insert((qid, bid)) {
-                            prod_pairs.push((qid, bid));
-                            changed = true;
-                          }
-                          if prod_set.insert((bid, qid)) {
-                            prod_pairs.push((bid, qid));
-                            changed = true;
-                          }
-                        }
-                      }
-                    }
+                  if prod_set.insert((bid, qid)) {
+                    prod_pairs.push((bid, qid));
+                    changed = true;
                   }
-                  if let Some(&qid) = intern_map.get(&q_cand) {
-                    if is_bool[qid] {
-                      let d = a.sub(&q_cand);
-                      if d.c == 0 && !d.terms.is_empty() {
-                        let did =
-                          intern(d, &mut intern_map, &mut affs, &mut is_bool);
-                        if !is_bool[did] {
-                          is_bool[did] = true;
-                          changed = true;
-                        }
-                        if le_edges.entry(qid).or_default().insert(aid) {
-                          changed = true;
-                        }
-                        if le_edges.entry(did).or_default().insert(aid) {
-                          changed = true;
-                        }
-                        if prod_set.insert((qid, did)) {
-                          prod_pairs.push((qid, did));
-                          changed = true;
-                        }
-                        if prod_set.insert((did, qid)) {
-                          prod_pairs.push((did, qid));
-                          changed = true;
-                        }
-                      }
-                    }
+                }
+              }
+              if let Some(&qid) = intern_map.get(&q_cand)
+                && is_bool[qid]
+              {
+                let d = a.sub(&q_cand);
+                if d.c == 0 && !d.terms.is_empty() {
+                  let did = intern(d, &mut intern_map, &mut affs, &mut is_bool);
+                  if !is_bool[did] {
+                    is_bool[did] = true;
+                    changed = true;
+                  }
+                  if le_edges.entry(qid).or_default().insert(aid) {
+                    changed = true;
+                  }
+                  if le_edges.entry(did).or_default().insert(aid) {
+                    changed = true;
+                  }
+                  if prod_set.insert((qid, did)) {
+                    prod_pairs.push((qid, did));
+                    changed = true;
+                  }
+                  if prod_set.insert((did, qid)) {
+                    prod_pairs.push((did, qid));
+                    changed = true;
                   }
                 }
               }
@@ -1698,11 +1721,11 @@ impl BoolAnalysis {
           all_bool_vars = false;
           break;
         };
-        if let Some(&bid) = intern_map.get(&Affine::main_cur(col)) {
-          if is_bool[bid] {
-            term_ids.push(bid);
-            continue;
-          }
+        if let Some(&bid) = intern_map.get(&Affine::main_cur(col))
+          && is_bool[bid]
+        {
+          term_ids.push(bid);
+          continue;
         }
         all_bool_vars = false;
         break;
@@ -1775,12 +1798,11 @@ impl BoolAnalysis {
       }
       if a.c == 0
         && a.terms.len() == 1
-        && a.terms[0].0 % 2 == 0
+        && a.terms[0].0.is_multiple_of(2)
         && a.terms[0].1 == 1
+        && let Ok(col) = u32::try_from(a.terms[0].0 / 2)
       {
-        if let Ok(col) = u32::try_from(a.terms[0].0 / 2) {
-          var_bool.insert(col);
-        }
+        var_bool.insert(col);
       }
       if a.c == 0
         && a.terms.len() >= 2
@@ -1796,10 +1818,10 @@ impl BoolAnalysis {
     if assumed_one.is_none() {
       for &(i0, i1, i2) in &triple_zeros {
         for idx in [i0, i1, i2] {
-          if let Some(s) = is_single_var(&affs[idx]) {
-            if var_bool.contains(&s) {
-              gate_set.insert(s);
-            }
+          if let Some(s) = is_single_var(&affs[idx])
+            && var_bool.contains(&s)
+          {
+            gate_set.insert(s);
           }
         }
       }
@@ -1832,10 +1854,10 @@ impl BoolAnalysis {
         if c == s {
           continue;
         }
-        if let Some(&cid) = intern_map.get(&Affine::main_cur(c)) {
-          if is_bool[cid] {
-            le_edges.entry(cid).or_default().insert(sid);
-          }
+        if let Some(&cid) = intern_map.get(&Affine::main_cur(c))
+          && is_bool[cid]
+        {
+          le_edges.entry(cid).or_default().insert(sid);
         }
       }
     }
@@ -1864,14 +1886,12 @@ impl BoolAnalysis {
         let a = &affs[aid];
         if a.c == 0
           && a.terms.len() == 1
-          && a.terms[0].0 % 2 == 0
+          && a.terms[0].0.is_multiple_of(2)
           && a.terms[0].1 == 1
+          && let Ok(col) = u32::try_from(a.terms[0].0 / 2)
+          && col != v
         {
-          if let Ok(col) = u32::try_from(a.terms[0].0 / 2) {
-            if col != v {
-              var_le.entry(v).or_default().insert(col);
-            }
-          }
+          var_le.entry(v).or_default().insert(col);
         }
       }
       var_anc.insert(v, anc_vec);
@@ -1954,8 +1974,10 @@ impl BoolAnalysis {
   }
 
   fn contains_prod_up_to_sign(&self, p: &Affine, q: &Affine) -> bool {
-    let p_ids = [self.intern_map.get(p).copied(), self.intern_map.get(&p.neg()).copied()];
-    let q_ids = [self.intern_map.get(q).copied(), self.intern_map.get(&q.neg()).copied()];
+    let p_ids =
+      [self.intern_map.get(p).copied(), self.intern_map.get(&p.neg()).copied()];
+    let q_ids =
+      [self.intern_map.get(q).copied(), self.intern_map.get(&q.neg()).copied()];
     for pi in p_ids.into_iter().flatten() {
       for qi in q_ids.into_iter().flatten() {
         if self.prod_set.contains(&(pi, qi)) {
@@ -2088,9 +2110,10 @@ impl BoolAnalysis {
     }
     if a.c == 1
       && !a.terms.is_empty()
-      && a.terms.iter().all(|&(k, coeff)| {
-        k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1
-      })
+      && a
+        .terms
+        .iter()
+        .all(|&(k, coeff)| k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1)
     {
       let Ok(neg): Result<Vec<u32>, _> =
         a.terms.iter().map(|&(k, _)| u32::try_from(k / 2)).collect()
@@ -2253,10 +2276,11 @@ impl BoolAnalysis {
           });
           if let Some(&aid) = found {
             for &(k, _) in &self.affs[aid].terms {
-              if let Ok(col) = u32::try_from(k / 2) {
-                if avail_pos.contains(&col) && !self.vars_disjoint(n, col) {
-                  used_in_cl.insert(col);
-                }
+              if let Ok(col) = u32::try_from(k / 2)
+                && avail_pos.contains(&col)
+                && !self.vars_disjoint(n, col)
+              {
+                used_in_cl.insert(col);
               }
             }
           } else {
@@ -2376,13 +2400,13 @@ impl BoolAnalysis {
           ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
         });
       }
-      if let Some(&rid) = self.intern_map.get(&rem) {
-        if self.is_bool[rid] {
-          parts.push(rid);
-          return (0..parts.len()).all(|i| {
-            ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
-          });
-        }
+      if let Some(&rid) = self.intern_map.get(&rem)
+        && self.is_bool[rid]
+      {
+        parts.push(rid);
+        return (0..parts.len()).all(|i| {
+          ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
+        });
       }
       // Peel the largest `multi_bool_ids` whose terms all match `rem`.
       let mut found_id: Option<usize> = None;
@@ -2546,7 +2570,9 @@ impl BoolAnalysis {
                 unexplained_hits += 1;
               }
             },
-            Some(ac) if (1..=64).contains(&coeff) && ac >= coeff && ac <= 128 => {
+            Some(ac)
+              if (1..=64).contains(&coeff) && ac >= coeff && ac <= 128 =>
+            {
               if is_unexplained_in_a(ac) {
                 unexplained_hits += 1;
               }
@@ -2586,7 +2612,8 @@ impl BoolAnalysis {
       a = a.sub(&self.affs[nb_id]);
       peeled_count = peeled_count.checked_add(1)?;
       if let Some(rem) = self.nonneg_bool_aff_bound_unpeeled(&a) {
-        let tight_rem = self.tight_clique_upper_bound(&a).unwrap_or(rem).min(rem);
+        let tight_rem =
+          self.tight_clique_upper_bound(&a).unwrap_or(rem).min(rem);
         return peeled_count
           .checked_add(tight_rem)
           .filter(|&m| m <= Self::MAX_NONNEG_SEND_BOUND);
@@ -2667,13 +2694,15 @@ impl BoolAnalysis {
             memo[id] = Some(Some(m));
             continue;
           }
-          if let Some(m) = self.nonneg_under_gate_bound(nodes, zeros, node_affs, a) {
+          if let Some(m) =
+            self.nonneg_under_gate_bound(nodes, zeros, node_affs, a)
+          {
             memo[id] = Some(Some(m));
             continue;
           }
         }
         match nodes.get(id) {
-          Some(Node::Add(x, y)) | Some(Node::Mul(x, y)) => {
+          Some(Node::Add(x, y) | Node::Mul(x, y)) => {
             let (xi, yi) = (x.0 as usize, y.0 as usize);
             if xi < id && yi < id {
               stack.push((id, true));
@@ -2722,9 +2751,7 @@ impl BoolAnalysis {
     id: usize,
     node_affs: &[Option<Affine>],
   ) -> bool {
-    self
-      .proven_nonneg_upper_bound(nodes, zeros, id, node_affs)
-      .is_some()
+    self.proven_nonneg_upper_bound(nodes, zeros, id, node_affs).is_some()
   }
 }
 
@@ -2765,7 +2792,8 @@ pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
       return None;
     }
     let m_id = lookup.multiplicity.0 as usize;
-    let m_const = affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
     if m_const == Some(0) || m_const == Some(1) {
       return None;
     }
@@ -2962,7 +2990,7 @@ pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
       ch_id,
       &affs,
     ) {
-      Some(ub) if ub < MEMSEG => continue,
+      Some(ub) if ub < MEMSEG => {},
       _ => return true,
     }
   }
@@ -3018,10 +3046,10 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
     let ch_id = lookup.args[0].0 as usize;
     let ch_aff = affs.get(ch_id).and_then(|o| o.as_ref());
     let ch_const = ch_aff.and_then(Affine::as_const);
-    if let Some(ch_val) = ch_const {
-      if ch_val != ROM {
-        continue;
-      }
+    if let Some(ch_val) = ch_const
+      && ch_val != ROM
+    {
+      continue;
     }
     if m_const == Some(1) {
       rom_row_send_sum = rom_row_send_sum.saturating_add(1);
@@ -3051,7 +3079,7 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
         if rom_row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
           return true;
         }
-      }
+      },
       None => return true,
     }
   }
@@ -3104,7 +3132,8 @@ pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
   for lookup in &circuit.graph.lookups {
     if !is_canon_rom
       && lookup.args.len() == 3
-      && lookup.args.first().and_then(|id| lit_const(id.0 as usize)) == Some(MEMSEG)
+      && lookup.args.first().and_then(|id| lit_const(id.0 as usize))
+        == Some(MEMSEG)
     {
       return true;
     }
@@ -3120,10 +3149,11 @@ pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
       .and_then(|id| affs.get(id.0 as usize))
       .and_then(|o| o.as_ref())
       .and_then(Affine::as_const);
-    if let Some(tag) = ch_const {
-      if tag != CALL && tag != ROM {
-        continue;
-      }
+    if let Some(tag) = ch_const
+      && tag != CALL
+      && tag != ROM
+    {
+      continue;
     }
     if m_const == Some(1) {
       row_send_sum = row_send_sum.saturating_add(1);
@@ -3140,7 +3170,7 @@ pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
             return true;
           }
           continue;
-        }
+        },
         _ => {
           // Honest grouped chips use a single boolean `sel` (`ch_const = None`) receive pull
           // with `wt == 1`, matching legacy in-circuit `wt == 1` with zero undercount.
@@ -3149,7 +3179,7 @@ pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
             continue;
           }
           return true;
-        }
+        },
       }
     }
     let analysis = ba.get_or_insert_with(|| {
@@ -3166,7 +3196,7 @@ pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
         if row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
           return true;
         }
-      }
+      },
       None => return true,
     }
   }
@@ -3207,10 +3237,11 @@ pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
       .and_then(|id| affs.get(id.0 as usize))
       .and_then(|o| o.as_ref())
       .and_then(Affine::as_const);
-    if let Some(tag) = ch_const {
-      if tag != CALL && tag != ROM {
-        continue;
-      }
+    if let Some(tag) = ch_const
+      && tag != CALL
+      && tag != ROM
+    {
+      continue;
     }
     if m_const == Some(1) {
       row_send_sum = row_send_sum.saturating_add(1);
@@ -3231,10 +3262,10 @@ pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
       ) {
         Some(ub) => {
           row_send_sum = row_send_sum.saturating_add(ub);
-        }
+        },
         None => {
           lane_pulls += 1;
-        }
+        },
       }
     }
   }
@@ -6222,6 +6253,7 @@ mod tests {
   ///    `circuit_memseg_width` with exact weights and zero false positives,
   ///    while any tampering of canonical structure flips back to `None`.
   #[test]
+  #[allow(clippy::cast_possible_truncation)]
   fn finding_31_memseg_spoof_algebraic_rom_pull_and_row_weight_controls() {
     use multi_stark::{
       batch::ShardInput,
@@ -6245,8 +6277,13 @@ mod tests {
     };
     let build_sys = |circuits: Vec<CircuitInputs<Val>>| {
       System::new(
-        GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
-          .with_stage_1_pinning(true),
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
         circuits,
       )
     };
@@ -6339,10 +6376,7 @@ mod tests {
       lookups: vec![
         Lookup::push(
           Expr::preprocessed(0) * Expr::main(0),
-          vec![
-            Expr::preprocessed(0),
-            Expr::constant(Val::ONE) + Expr::main(2),
-          ],
+          vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
         ),
         inert_memseg(),
       ],
@@ -6719,6 +6753,7 @@ mod tests {
   /// bypass vectors AND honest canonical scalar/vectorized `rom.rs` segmented
   /// ROMs + grouped circuit + read-only fixed table.
   #[test]
+  #[allow(clippy::cast_possible_truncation)]
   fn move2_admission_differential_parity_vectors() {
     use multi_stark::{
       expr::{ColRef, Expr, RowOffset, Source},
@@ -6741,8 +6776,13 @@ mod tests {
     };
     let build_one = |ci: CircuitInputs<Val>| {
       let (sys, _) = System::new(
-        GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
-          .with_stage_1_pinning(true),
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
         vec![ci],
       );
       sys.circuits.into_iter().next().unwrap()
@@ -6906,11 +6946,15 @@ mod tests {
       vec_zeros.push(Expr::main(nxt_a) * (one_e() - Expr::main(cur_a)));
     }
     let last_a = (1 + (k - 1) * stride + 1) as u32;
-    vec_zeros.push(Expr::IsTransition * Expr::main_next(2) * (Expr::main(last_a) - one_e()));
+    vec_zeros.push(
+      Expr::IsTransition * Expr::main_next(2) * (Expr::main(last_a) - one_e()),
+    );
     vec_zeros.push(
       Expr::IsTransition
         * Expr::main_next(2)
-        * (Expr::main_next(0) - Expr::main(0) - Expr::constant(Val::from_usize(k))),
+        * (Expr::main_next(0)
+          - Expr::main(0)
+          - Expr::constant(Val::from_usize(k))),
     );
     let v4 = build_one(CircuitInputs {
       main_width: 1 + k * stride,

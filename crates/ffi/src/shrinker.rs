@@ -1341,14 +1341,12 @@ mod tests {
       .expect_err("Attack 5a (Public(0) in zeros) must be rejected");
     assert!(err5a.contains("constraintsPlainOk"), "{err5a}");
 
-    let atk5b =
-      build_raw_v6_vk(1, 0, 0, 1, &[(2, &pub0), (12, &idx0)], &[1]);
+    let atk5b = build_raw_v6_vk(1, 0, 0, 1, &[(2, &pub0), (12, &idx0)], &[1]);
     let err5b = validate_external_vk_v6(&atk5b)
       .expect_err("Attack 5b (unused Public(0) before zeros) must be rejected");
     assert!(err5b.contains("constraintsPlainOk"), "{err5b}");
 
-    let atk5c =
-      build_raw_v6_vk(1, 0, 0, 1, &[(14, &idx0), (12, &idx0)], &[1]);
+    let atk5c = build_raw_v6_vk(1, 0, 0, 1, &[(14, &idx0), (12, &idx0)], &[1]);
     let err5c = validate_external_vk_v6(&atk5c)
       .expect_err("Attack 5c (unused Stage2(0) before zeros) must be rejected");
     assert!(err5c.contains("constraintsPlainOk"), "{err5c}");
@@ -1541,10 +1539,7 @@ mod tests {
       lookups: vec![
         Lookup::push(
           Expr::preprocessed(0) * Expr::main(0),
-          vec![
-            Expr::preprocessed(0),
-            Expr::constant(Val::ONE) + Expr::main(2),
-          ],
+          vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
         ),
         inert_memseg(),
       ],
