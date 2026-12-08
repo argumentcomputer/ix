@@ -1182,16 +1182,28 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
   let inl := Cfg.Rc.ArrayInline.inlineProgram (layoutOf P) raw
   have hrt : Cfg.Rc.ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrRuntimeFuncs hlen target ll
+  have hrtReuse : Cfg.Rc.ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) raw :=
+    rawPublicArrProgram_arrReuseRuntimeFuncs hlen target ll
   have hsplitEq : { lowered.runtime.program with main := target } = inl.splitCriticalEdges :=
     arr_inlined_program_eq accepted hca hfn target
-  have hfuel : ∀ k, k + 4 * Lir.fuelFor inl k ≤ Cfg.Rc.ArrayInline.arrInlineClock lowered.runtime.program k := by
+  have hfuel : ∀ k, Cfg.Rc.ArrayInline.arrInlineClock inl k ≤
+      Cfg.Rc.ArrayInline.arrInlineClock lowered.runtime.program k := by
     intro k
+    have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
+      have h1 := Cfg.Rc.Inline.fuelFor_le_split inl n
+      have hsame : Lir.fuelFor inl.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
+        rw [← hsplitEq]; rfl
+      omega
+    have hmono : ∀ {a b}, a ≤ b →
+        Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
+      fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
     unfold Cfg.Rc.ArrayInline.arrInlineClock
-    have hle := Cfg.Rc.Inline.fuelFor_le_split inl k
-    have hsame : Lir.fuelFor inl.splitCriticalEdges k = Lir.fuelFor lowered.runtime.program k := by
-      rw [← hsplitEq]; rfl
+    dsimp only
+    have h0 := hle k
+    have hk1 : k + 4 * Lir.fuelFor inl k ≤ k + 4 * Lir.fuelFor lowered.runtime.program k := by omega
+    have h1 := Nat.le_trans (hle (k + 4 * Lir.fuelFor inl k)) (hmono hk1)
     omega
-  have hsimInl := Cfg.Rc.ArrayInline.inlineProgram_sim_clock hrt words memory context hfuel
+  have hsimInl := Cfg.Rc.ArrayInline.inlineProgram_sim_clock hrt hrtReuse words memory context hfuel
   have hsim2 : Sem.Sim Eq id
       (fun clock => Lir.eval inl clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := target } clock words memory context) := {
@@ -1384,7 +1396,7 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
   obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
   have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
       f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnified, harr] using hlow
+    simpa [Cfg.Rc.Public.lowerUnifiedAuto, harr] using hlow
   obtain ⟨_, pairs, funcs, admission, _⟩ := ArrCodeAdmission.of_public harrPub
   have hlen : funcs.length = (layoutOf f.cfg).sourceCount := by
     simpa [layoutOf] using (functionsRaw_spec admission.lowering).1
@@ -2130,14 +2142,12 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
         (fun clock => Lir.eval { prog' with main := entryFn } clock [w] mem1 D.ctx) := by
   intro mem1 entry
   obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
-  have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+  have hpubAuto : Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir f.own.bodies f.cfg
       f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnified, hnoArr] using hlow
-  obtain ⟨original, native, _, _⟩ := Cfg.Rc.Public.Spec.lower_parts hpub
-  obtain ⟨_, pairs, functions, _, switches, _, _, consuming, rawChecked, lowering, _⟩ :=
-    Cfg.Rc.Native.Spec.lower_parts native
-  have admission : CodeAdmission f.fir f.own.bodies f.cfg { names := cfg.names } pairs functions
-      f.own.borrows f.own.uniqs := ⟨checked, consuming, lowering, switches, rawChecked⟩
+    simpa [Cfg.Rc.Public.lowerUnifiedAuto, hnoArr] using hlow
+  obtain ⟨_, native, _, _⟩ := Cfg.Rc.Public.Spec.lowerAuto_parts hpubAuto
+  obtain ⟨_, pairs, _, _, _, _, _, consuming, rawChecked, _⟩ :=
+    Cfg.Rc.Native.Spec.lowerAuto_parts native
   obtain ⟨rootFn', sym', rf, hr0', _, _, hrf, hrfParams, _, _, _, hEntryFunc, _, hRoot', _⟩ :=
     wrapBytesProgram_spec hwrap
   rw [hr0] at hr0'; simp only [Option.some.injEq, Prod.mk.injEq] at hr0'
@@ -2501,6 +2511,32 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
           have : 0 < bs.length := by omega
           simp [this])
     | false => rw [(hBrwF hhd).2.1] at hu; cases hu
+  have hNilOfKey : ∀ info, Fir.CtorInfo.ofKey f.fir.ctors nilInfo.key = some info → info.arity = 0 := by
+    intro info hofKey
+    rw [← Cfg.Rc.generate_ctors generated] at hofKey
+    have hEqInfo : info = nilInfo := Option.some.inj (hofKey.symm.trans hNilKey)
+    subst hEqInfo; exact hNilArity
+  have hUniqV : (f.own.borrows.getD rootFn []).headD false = false →
+      Own.Plain.UniqVal f.fir.ctors H ext
+        (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [v]) v := by
+    intro hhd
+    rw [hvForm']
+    split
+    · intro _ info hofKey
+      exact hNilOfKey info hofKey
+    · rename_i hne0
+      have hlt : bs.length - 1 < bs.length := by omega
+      have hcl := hHcell (bs.length - 1)
+      simp only [hlt, ↓reduceDIte] at hcl
+      refine ⟨_, hcl, ?_, ?_, ?_⟩
+      · show (if (f.own.borrows.getD rootFn []).headD false = true
+          then fun l => Own.Rc.refsIn l [v] else fun _ => 0) (bs.length - 1) = 0
+        rw [hhd]; rfl
+      · rw [hEdge (bs.length - 1)]; simp [show ¬ (bs.length - 1 + 1 < bs.length) by omega]
+      · have hownV := (hBrwF hhd).1
+        rw [hvForm'] at hownV
+        simp only [hne0, ↓reduceIte] at hownV
+        rw [hownV]; simp [Own.Rc.refsIn]
   have hUniq : ∀ u ∈ Own.Plain.selectUniqueVals (f.own.borrows.getD rootFn [])
       (f.own.uniqs.getD rootFn ([], false)).1 [v],
       Own.Plain.UniqVal f.fir.ctors H ext
@@ -2511,25 +2547,59 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     | false =>
       have hueq : u = v := (hBrwF hhd).2.2 _ u hu
       subst hueq
-      rw [hvForm']
-      split
-      · intro _ info hofKey
-        rw [← Cfg.Rc.generate_ctors generated] at hofKey
-        have hEqInfo : info = nilInfo := Option.some.inj (hofKey.symm.trans hNilKey)
-        subst hEqInfo; exact hNilArity
+      exact hUniqV hhd
+  -- Every cell reachable from the list head is one of the `bs.length` stamped cons cells.
+  have hReachLt : ∀ k, Own.Plain.ReachFromVal H v k → k < bs.length := by
+    intro k hr
+    induction hr with
+    | root hv =>
+      rw [hvForm'] at hv
+      split at hv
+      · cases hv
       · rename_i hne0
-        have hlt : bs.length - 1 < bs.length := by omega
-        have hcl := hHcell (bs.length - 1)
-        simp only [hlt, ↓reduceDIte] at hcl
-        refine ⟨_, hcl, ?_, ?_, ?_⟩
-        · show (if (f.own.borrows.getD rootFn []).headD false = true
-            then fun l => Own.Rc.refsIn l [v] else fun _ => 0) (bs.length - 1) = 0
-          rw [hhd]; rfl
-        · rw [hEdge (bs.length - 1)]; simp [show ¬ (bs.length - 1 + 1 < bs.length) by omega]
-        · have hownV := (hBrwF hhd).1
-          rw [hvForm'] at hownV
-          simp only [hne0, ↓reduceIte] at hownV
-          rw [hownV]; simp [Own.Rc.refsIn]
+        cases hv
+        omega
+    | @step l rc m body k _ hc hm _ =>
+      rw [hHcell l] at hc
+      split at hc
+      · rename_i hlt
+        simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
+        obtain ⟨_, _, rfl⟩ := hc
+        rcases List.mem_cons.mp hm with h1 | h2
+        · cases h1
+        · rcases List.mem_cons.mp h2 with h3 | h4
+          · split at h3
+            · cases h3
+            · cases h3
+              omega
+          · cases h4
+      · omega
+  have hDun : ∀ us : List Bool, ∀ u ∈ Own.Plain.selectUniqueVals (f.own.borrows.getD rootFn []) us [v],
+      Own.Plain.DeepUniqVal f.fir.ctors H ext
+        (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [v]) u := by
+    intro us u hu
+    cases hhd : (f.own.borrows.getD rootFn []).headD false with
+    | true => rw [(hBrwT hhd).2.2] at hu; cases hu
+    | false =>
+      have hueq : u = v := (hBrwF hhd).2.2 _ u hu
+      subst hueq
+      refine ⟨hUniqV hhd, fun k hr => ?_⟩
+      have hlt := hReachLt k hr
+      have hcl := hHcell k
+      simp only [hlt, ↓reduceDIte] at hcl
+      refine ⟨_, hcl, ?_, ?_⟩
+      · show (if (f.own.borrows.getD rootFn []).headD false = true
+          then fun l => Own.Rc.refsIn l [v] else fun _ => 0) k = 0
+        rw [hhd]; rfl
+      · intro c hc _ info hofKey
+        rcases List.mem_cons.mp hc with h1 | h2
+        · cases h1
+        · rcases List.mem_cons.mp h2 with h3 | h4
+          · split at h3
+            · cases h3
+              exact hNilOfKey info hofKey
+            · cases h3
+          · cases h4
   have hRepV : valueWord addresses v = some w := by
     rw [hvForm', hwEq]
     split
@@ -2543,14 +2613,33 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     rw [hvForm']; split
     · exact ⟨hNilCtorOk, hNilFl⟩
     · trivial
-  have hEntrySim := public_entry_eval_sim admission hpub sourceLookup
-    (.cons hDenV .nil) hBal hBrw hUniq (.cons hRepV .nil)
-    (entry_of_export admission.rawOk hExported) hValCtorOk
-    (by simp [hparam1]) hHeapState
-  have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
-  have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
-  exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
-    obtain ⟨ret, rfl⟩ := hret
-    exact returned_view_arr ret entry rfl⟩
+  have hEntryRaw := entry_of_export rawChecked hExported
+  rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, hsh⟩ | ⟨_, _, hdeep⟩
+  · have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+        f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
+      rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower_of_not_deep hno (Cfg.Rc.checkScopedProgram_parts hsh).1]
+      exact hpubAuto
+    obtain ⟨_, pairs', _, admission, _⟩ := CodeAdmission.of_public hsh hpub
+    have hsame : pairs' = pairs := Except.ok.inj (admission.consuming.symm.trans consuming)
+    subst hsame
+    have hEntrySim := public_entry_eval_sim admission hpub sourceLookup
+      (.cons hDenV .nil) hBal hBrw hUniq (.cons hRepV .nil) hEntryRaw hValCtorOk
+      (by simp [hparam1]) hHeapState
+    have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
+    have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
+    exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
+      obtain ⟨ret, rfl⟩ := hret
+      exact returned_view_arr ret entry rfl⟩
+  · obtain ⟨_, pairs', _, admission, _⟩ := DeepCodeAdmission.of_publicAuto hdeep hpubAuto
+    have hsame : pairs' = pairs := Except.ok.inj (admission.consuming.symm.trans consuming)
+    subst hsame
+    have hEntrySim := deep_public_entry_eval_sim admission hpubAuto sourceLookup
+      (.cons hDenV .nil) hBal hBrw hUniq (hDun _) (.cons hRepV .nil) hEntryRaw hValCtorOk
+      (by simp [hparam1]) hHeapState
+    have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
+    have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
+    exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
+      obtain ⟨ret, rfl⟩ := hret
+      exact returned_view_arr ret entry rfl⟩
 
 end IxCC.Rt.Rc.Proof
