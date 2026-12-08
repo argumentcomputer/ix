@@ -2984,8 +2984,8 @@ def getEnvVerifiedLazy (maxDepth : Nat := loadMaxDepth) : GetM LazyEnvParts := d
       | .ok () => pure ()
       | .error err => throw err
 
-  let (env, circuitMeta) ← getEnvVerifiedTail env p.storedRoot p.merkleTask
-  pure { env, namedRows, rowIdx, nameRev, backing, circuitMeta }
+  let (env', circuitMeta) ← getEnvVerifiedTail env p.storedRoot p.merkleTask
+  pure { env := env', namedRows, rowIdx, nameRev, backing, circuitMeta }
 
 /-- Run the streaming verified lazy load over an image. -/
 def deEnvVerifiedLazy (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
