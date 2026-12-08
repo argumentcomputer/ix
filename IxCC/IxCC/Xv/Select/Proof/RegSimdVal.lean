@@ -41,6 +41,313 @@ private theorem row4_beq_eq {a b : Row4 Nat} (h : (a == b) = true) : a = b := by
   simp only [Bool.and_eq_true, beq_iff_eq] at h'
   rw [h'.1, h'.2.1, h'.2.2.1, h'.2.2.2]
 
+private theorem evalConst?_sound {dag : LaneDag} (hwf : DagWF dag) (init : Nat → Fin 4 → UInt32) :
+    ∀ (fuel id : Nat) (v : UInt32),
+      dag.evalConst? fuel id = some v → (LaneDag.eval dag init).getD id 0 = v
+  | 0, _, _, h => by simp [LaneDag.evalConst?] at h
+  | fuel + 1, id, v, h => by
+      unfold LaneDag.evalConst? at h
+      cases hget : dag[id]? with
+      | none => simp [hget] at h
+      | some nd =>
+          rw [hget] at h
+          rw [eval_getD_at hwf init hget]
+          cases nd with
+          | row _ _ => cases h
+          | const c => simp only [Option.some.injEq] at h; subst h; rfl
+          | bin op a b =>
+              simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+              obtain ⟨va, ha, vb, hb, rfl⟩ := h
+              simp [LaneDag.evalNode, evalConst?_sound hwf init fuel a va ha,
+                evalConst?_sound hwf init fuel b vb hb]
+          | shl a k =>
+              simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+              obtain ⟨va, ha, rfl⟩ := h
+              simp [LaneDag.evalNode, evalConst?_sound hwf init fuel a va ha]
+          | shr a k =>
+              simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+              obtain ⟨va, ha, rfl⟩ := h
+              simp [LaneDag.evalNode, evalConst?_sound hwf init fuel a va ha]
+          | ror a k =>
+              simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+              obtain ⟨va, ha, rfl⟩ := h
+              simp [LaneDag.evalNode, evalConst?_sound hwf init fuel a va ha]
+
+private theorem vecEq32_self (v : Vec128) :
+    X86.Table.vecEq32 v v = pack4U32 0xffffffff 0xffffffff 0xffffffff 0xffffffff := by
+  simp [X86.Table.vecEq32]
+
+private theorem vecUnpackLo32_pack4U32 (a0 a1 a2 a3 b0 b1 b2 b3 : UInt32) :
+    X86.Table.vecUnpackLo32 (pack4U32 a0 a1 a2 a3) (pack4U32 b0 b1 b2 b3) =
+      pack4U32 a0 b0 a1 b1 := by
+  unfold X86.Table.vecUnpackLo32
+  rw [vecLane32_pack4U32 _ _ _ _ ⟨0, by decide⟩, vecLane32_pack4U32 _ _ _ _ ⟨1, by decide⟩,
+      vecLane32_pack4U32 _ _ _ _ ⟨0, by decide⟩, vecLane32_pack4U32 _ _ _ _ ⟨1, by decide⟩]
+  rfl
+
+private theorem lor_disjoint_add {a b s : Nat} (ha : a < 2 ^ s) (hb : b % 2 ^ s = 0) :
+    (a ||| b) = a + b := by
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.testBit_or]
+  by_cases hi : i < s
+  · have hbm : b.testBit i = false := by
+      have h1 := Nat.testBit_mod_two_pow b s i
+      rw [hb, decide_eq_true hi, Bool.true_and] at h1
+      exact h1.symm.trans (Nat.zero_testBit i)
+    have ham : (a + b).testBit i = a.testBit i := by
+      have h1 := Nat.testBit_mod_two_pow (a + b) s i
+      have hmod : (a + b) % 2 ^ s = a := by
+        rw [Nat.add_mod, hb, Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt ha]
+      rw [hmod, decide_eq_true hi, Bool.true_and] at h1
+      exact h1.symm
+    rw [hbm, Bool.or_false, ham]
+  · have ha0 : a.testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) (by omega)))
+    have hdiv : (a + b) / 2 ^ s = b / 2 ^ s := by
+      have hbm : b = 2 ^ s * (b / 2 ^ s) := (Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hb)).symm
+      have hab : a + b = 2 ^ s * (b / 2 ^ s) + a := by rw [Nat.add_comm]; exact congrArg (· + a) hbm
+      rw [hab, Nat.mul_add_div (Nat.pow_pos (by decide)), Nat.div_eq_of_lt ha, Nat.add_zero]
+    have h1 : (a + b).testBit i = b.testBit i := by
+      have e1 : ((a + b) / 2 ^ s).testBit (i - s) = (a + b).testBit i := by
+        rw [Nat.testBit_div_two_pow, show i - s + s = i by omega]
+      have e2 : (b / 2 ^ s).testBit (i - s) = b.testBit i := by
+        rw [Nat.testBit_div_two_pow, show i - s + s = i by omega]
+      rw [← e1, hdiv, e2]
+    rw [ha0, Bool.false_or, h1]
+
+private theorem ror32_toNat_of_lt (x : UInt32) {k : Nat} (hk0 : 0 < k) (hk32 : k < 32) :
+    (ror32 x k).toNat = x.toNat / 2 ^ k + (x.toNat % 2 ^ k) * 2 ^ (32 - k) := by
+  rw [ror32_eq_or_shr_shl x hk0 hk32]
+  have hx : x.toNat < 2 ^ 32 := u32_lt x
+  have hshr : (x >>> UInt32.ofNat k).toNat = x.toNat / 2 ^ k := by
+    rw [UInt32.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+    have hmod : (UInt32.ofNat k).toNat = k := by
+      rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    have hmod32 : k % 32 = k := Nat.mod_eq_of_lt hk32
+    rw [hmod, hmod32]
+  have hshl : (x <<< UInt32.ofNat (32 - k)).toNat = (x.toNat % 2 ^ k) * 2 ^ (32 - k) := by
+    rw [UInt32.toNat_shiftLeft, Nat.shiftLeft_eq]
+    have hmod : (UInt32.ofNat (32 - k)).toNat = 32 - k := by
+      rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    have hmod32 : (32 - k) % 32 = 32 - k := Nat.mod_eq_of_lt (by omega)
+    rw [hmod, hmod32]
+    have hpow : 2 ^ 32 = 2 ^ k * 2 ^ (32 - k) := by rw [← Nat.pow_add]; congr 1; omega
+    rw [hpow, Nat.mul_mod_mul_right]
+  have hlt : x.toNat / 2 ^ k < 2 ^ (32 - k) := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.pow_pos (by decide)), ← Nat.pow_add, show 32 - k + k = 32 by omega]
+    exact hx
+  have hdiv : ((x.toNat % 2 ^ k) * 2 ^ (32 - k)) % 2 ^ (32 - k) = 0 := Nat.mul_mod_left _ _
+  rw [UInt32.toNat_or, hshr, hshl]
+  exact lor_disjoint_add hlt hdiv
+
+private theorem u32_byte_lt (x : UInt32) (b : Nat) : (x.toNat / 2 ^ (8 * b)) % 256 < 256 :=
+  Nat.mod_lt _ (by decide)
+
+private theorem u32_ror8_bytes (x : UInt32) :
+    (x.toNat / 256 % 256) + 256 * (x.toNat / 65536 % 256) +
+      65536 * (x.toNat / 16777216 % 256) + 16777216 * (x.toNat % 256) = (ror32 x 8).toNat := by
+  rw [ror32_toNat_of_lt x (by decide) (by decide)]
+  have hx : x.toNat < 2 ^ 32 := u32_lt x
+  have h1 : x.toNat / 65536 = (x.toNat / 256) / 256 := by rw [Nat.div_div_eq_div_mul]
+  have h2 : x.toNat / 16777216 = ((x.toNat / 256) / 256) / 256 := by rw [Nat.div_div_eq_div_mul, Nat.div_div_eq_div_mul]
+  rw [h1, h2]; simp only [Nat.reducePow, Nat.reduceSub]; omega
+
+private theorem u32_ror16_bytes (x : UInt32) :
+    (x.toNat / 65536 % 256) + 256 * (x.toNat / 16777216 % 256) +
+      65536 * (x.toNat % 256) + 16777216 * (x.toNat / 256 % 256) = (ror32 x 16).toNat := by
+  rw [ror32_toNat_of_lt x (by decide) (by decide)]
+  have hx : x.toNat < 2 ^ 32 := u32_lt x
+  have h1 : x.toNat / 65536 = (x.toNat / 256) / 256 := by rw [Nat.div_div_eq_div_mul]
+  have h2 : x.toNat / 16777216 = ((x.toNat / 256) / 256) / 256 := by rw [Nat.div_div_eq_div_mul, Nat.div_div_eq_div_mul]
+  have h3 : x.toNat % 65536 = x.toNat % 256 + 256 * (x.toNat / 256 % 256) := by omega
+  rw [h1, h2]; simp only [Nat.reducePow, Nat.reduceSub]; omega
+
+private theorem u32_ror24_bytes (x : UInt32) :
+    (x.toNat / 16777216 % 256) + 256 * (x.toNat % 256) +
+      65536 * (x.toNat / 256 % 256) + 16777216 * (x.toNat / 65536 % 256) = (ror32 x 24).toNat := by
+  rw [ror32_toNat_of_lt x (by decide) (by decide)]
+  have hx : x.toNat < 2 ^ 32 := u32_lt x
+  have h1 : x.toNat / 65536 = (x.toNat / 256) / 256 := by rw [Nat.div_div_eq_div_mul]
+  have h2 : x.toNat / 16777216 = ((x.toNat / 256) / 256) / 256 := by rw [Nat.div_div_eq_div_mul, Nat.div_div_eq_div_mul]
+  rw [h1, h2]; simp only [Nat.reducePow, Nat.reduceSub]; omega
+
+private theorem vecByte_pack4U32 (l0 l1 l2 l3 : UInt32) (j : Nat) (hj : j < 16) :
+    (vecByte (pack4U32 l0 l1 l2 l3) j).toNat =
+      (((Row4.mk l0 l1 l2 l3).get ⟨j / 4, by omega⟩).toNat / 2 ^ (8 * (j % 4))) % 256 := by
+  unfold vecByte
+  rw [UInt8.toNat_ofNat', BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  apply Nat.eq_of_testBit_eq; intro b
+  by_cases hb : b < 8
+  · rw [show (256 : Nat) = 2 ^ 8 from rfl, Nat.testBit_mod_two_pow, Nat.testBit_mod_two_pow,
+        decide_eq_true hb, Bool.true_and, Bool.true_and,
+        Nat.testBit_div_two_pow, Nat.testBit_div_two_pow,
+        testBit_pack4U32 l0 l1 l2 l3 (by omega)]
+    have hfin : (⟨(b + 8 * j) / 32, by omega⟩ : Fin 4) = ⟨j / 4, by omega⟩ :=
+      Fin.ext (show (b + 8 * j) / 32 = j / 4 by omega)
+    have hr : (b + 8 * j) % 32 = b + 8 * (j % 4) := by omega
+    rw [hfin, hr]
+  · have hpow8 : 2 ^ 8 ≤ 2 ^ b := Nat.pow_le_pow_right (by decide) (by omega)
+    have h1 : ((pack4U32 l0 l1 l2 l3).toNat / 2 ^ (8 * j) % 256).testBit b = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (Nat.mod_lt _ (show 0 < 256 by decide)) hpow8)
+    have h2 : ((((Row4.mk l0 l1 l2 l3).get ⟨j / 4, by omega⟩).toNat / 2 ^ (8 * (j % 4))) % 256).testBit b = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (Nat.mod_lt _ (show 0 < 256 by decide)) hpow8)
+    rw [h1, h2]
+
+private theorem pack16_bytes_eq {b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 : Nat}
+    {w0 w1 w2 w3 : UInt32}
+    (h0 : b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 = w0.toNat)
+    (h1 : b4 + 256 * b5 + 65536 * b6 + 16777216 * b7 = w1.toNat)
+    (h2 : b8 + 256 * b9 + 65536 * b10 + 16777216 * b11 = w2.toNat)
+    (h3 : b12 + 256 * b13 + 65536 * b14 + 16777216 * b15 = w3.toNat) :
+    ((((((((((((((((0 * 256 + b15) * 256 + b14) * 256 + b13) * 256 + b12) * 256 + b11) * 256 + b10)
+      * 256 + b9) * 256 + b8) * 256 + b7) * 256 + b6) * 256 + b5) * 256 + b4)
+      * 256 + b3) * 256 + b2) * 256 + b1) * 256 + b0) % 2 ^ 128 =
+      (pack4U32 w0 w1 w2 w3).toNat := by
+  rw [pack4U32_toNat, ← h0, ← h1, ← h2, ← h3]
+  have hw0 : b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 < 2 ^ 32 := h0.symm ▸ u32_lt w0
+  have hw1 : b4 + 256 * b5 + 65536 * b6 + 16777216 * b7 < 2 ^ 32 := h1.symm ▸ u32_lt w1
+  have hw2 : b8 + 256 * b9 + 65536 * b10 + 16777216 * b11 < 2 ^ 32 := h2.symm ▸ u32_lt w2
+  have hw3 : b12 + 256 * b13 + 65536 * b14 + 16777216 * b15 < 2 ^ 32 := h3.symm ▸ u32_lt w3
+  omega
+
+private theorem shufb_byte_of_ctrl (a : Vec128) (ctrl : UInt8) (idx : Nat)
+    (h0 : ((ctrl &&& 0x80) != 0) = false) (hi : (ctrl &&& 0x0f).toNat = idx) :
+    (if (ctrl &&& 0x80) != 0 then (0 : UInt8) else vecByte a (ctrl &&& 0x0f).toNat).toNat =
+      (vecByte a idx).toNat := by
+  simp [h0, hi]
+
+private theorem vecShufB_rot_pack4U32 (l0 l1 l2 l3 m0 m1 m2 m3 : UInt32) (k : Nat)
+    (h : pshufbRotCount? m0 m1 m2 m3 = some k) :
+    X86.Table.vecShufB (pack4U32 l0 l1 l2 l3) (pack4U32 m0 m1 m2 m3) =
+      pack4U32 (ror32 l0 k) (ror32 l1 k) (ror32 l2 k) (ror32 l3 k) := by
+  have hbyte := fun (j : Nat) (hj : j < 16) => vecByte_pack4U32 l0 l1 l2 l3 j hj
+  unfold pshufbRotCount? at h
+  split at h
+  · rename_i hm
+    simp only [Bool.and_eq_true, beq_iff_eq] at hm
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hm
+    simp only [Option.some.injEq] at h; subst h
+    apply BitVec.eq_of_toNat_eq
+    simp only [X86.Table.vecShufB, X86.Table.vecShufB.go, BitVec.toNat_ofNat]
+    rw [shufb_byte_of_ctrl _ _ 12 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 15 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 14 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 13 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 8 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 11 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 10 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 9 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 4 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 7 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 6 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 5 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 0 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 3 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 2 (by decide) (by decide),
+        shufb_byte_of_ctrl _ _ 1 (by decide) (by decide)]
+    simp only [hbyte 0 (by decide), hbyte 1 (by decide), hbyte 2 (by decide), hbyte 3 (by decide),
+      hbyte 4 (by decide), hbyte 5 (by decide), hbyte 6 (by decide), hbyte 7 (by decide),
+      hbyte 8 (by decide), hbyte 9 (by decide), hbyte 10 (by decide), hbyte 11 (by decide),
+      hbyte 12 (by decide), hbyte 13 (by decide), hbyte 14 (by decide), hbyte 15 (by decide),
+      Row4.get, Nat.reduceDiv, Nat.reduceMod, Nat.reduceMul, Nat.reducePow, Nat.div_one]
+    exact pack16_bytes_eq (u32_ror8_bytes l0) (u32_ror8_bytes l1) (u32_ror8_bytes l2) (u32_ror8_bytes l3)
+  · split at h
+    · rename_i hm
+      simp only [Bool.and_eq_true, beq_iff_eq] at hm
+      obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hm
+      simp only [Option.some.injEq] at h; subst h
+      apply BitVec.eq_of_toNat_eq
+      simp only [X86.Table.vecShufB, X86.Table.vecShufB.go, BitVec.toNat_ofNat]
+      rw [shufb_byte_of_ctrl _ _ 13 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 12 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 15 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 14 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 9 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 8 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 11 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 10 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 5 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 4 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 7 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 6 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 1 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 0 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 3 (by decide) (by decide),
+          shufb_byte_of_ctrl _ _ 2 (by decide) (by decide)]
+      simp only [hbyte 0 (by decide), hbyte 1 (by decide), hbyte 2 (by decide), hbyte 3 (by decide),
+        hbyte 4 (by decide), hbyte 5 (by decide), hbyte 6 (by decide), hbyte 7 (by decide),
+        hbyte 8 (by decide), hbyte 9 (by decide), hbyte 10 (by decide), hbyte 11 (by decide),
+        hbyte 12 (by decide), hbyte 13 (by decide), hbyte 14 (by decide), hbyte 15 (by decide),
+        Row4.get, Nat.reduceDiv, Nat.reduceMod, Nat.reduceMul, Nat.reducePow, Nat.div_one]
+      exact pack16_bytes_eq (u32_ror16_bytes l0) (u32_ror16_bytes l1) (u32_ror16_bytes l2) (u32_ror16_bytes l3)
+    · split at h
+      · rename_i hm
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hm
+        simp only [Option.some.injEq] at h; subst h
+        apply BitVec.eq_of_toNat_eq
+        simp only [X86.Table.vecShufB, X86.Table.vecShufB.go, BitVec.toNat_ofNat]
+        rw [shufb_byte_of_ctrl _ _ 14 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 13 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 12 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 15 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 10 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 9 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 8 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 11 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 6 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 5 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 4 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 7 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 2 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 1 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 0 (by decide) (by decide),
+            shufb_byte_of_ctrl _ _ 3 (by decide) (by decide)]
+        simp only [hbyte 0 (by decide), hbyte 1 (by decide), hbyte 2 (by decide), hbyte 3 (by decide),
+          hbyte 4 (by decide), hbyte 5 (by decide), hbyte 6 (by decide), hbyte 7 (by decide),
+          hbyte 8 (by decide), hbyte 9 (by decide), hbyte 10 (by decide), hbyte 11 (by decide),
+          hbyte 12 (by decide), hbyte 13 (by decide), hbyte 14 (by decide), hbyte 15 (by decide),
+          Row4.get, Nat.reduceDiv, Nat.reduceMod, Nat.reduceMul, Nat.reducePow, Nat.div_one]
+        exact pack16_bytes_eq (u32_ror24_bytes l0) (u32_ror24_bytes l1) (u32_ror24_bytes l2) (u32_ror24_bytes l3)
+      · cases h
+
+private theorem pshufbRotCount?_lt {m0 m1 m2 m3 : UInt32} {k : Nat}
+    (h : pshufbRotCount? m0 m1 m2 m3 = some k) : k < 32 := by
+  unfold pshufbRotCount? at h
+  split at h
+  · simp only [Option.some.injEq] at h; omega
+  · split at h
+    · simp only [Option.some.injEq] at h; omega
+    · split at h
+      · simp only [Option.some.injEq] at h; omega
+      · cases h
+
+private theorem symStepVec_vbin_inv {base : Option (Base VReg)} {rowOffs : Array Int32}
+    {st st' : SymVecState} {op : X86.VecBinOp} {dst src : XMM}
+    (h : symStepVec base rowOffs st (.vbin op dst src) = some st') :
+    st'.readRows = st.readRows ∧ st'.writeRows = st.writeRows ∧
+    (∃ ra rb, symXmmGet st.xmms dst = some ra ∧ symXmmGet st.xmms src = some rb) ∧
+    (∃ dag' row', st' = { st with dag := dag', xmms := symXmmSet st.xmms dst row' }) := by
+  cases op with
+  | pcmpeqd =>
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at h
+      obtain ⟨_, hds, a, ha, rfl⟩ := h
+      have hEq : dst = src := by simpa using hds
+      subst hEq
+      exact ⟨rfl, rfl, ⟨a, a, ha, ha⟩, _, _, rfl⟩
+  | punpckldq =>
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨a, ha, b, hb, rfl⟩ := h
+      exact ⟨rfl, rfl, ⟨a, b, ha, hb⟩, _, _, rfl⟩
+  | pshufb =>
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨a, ha, m, hm, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
+      exact ⟨rfl, rfl, ⟨a, m, ha, hm⟩, _, _, rfl⟩
+  | pxor | por | pand | paddb | paddd | paddq | psubb | psubd | punpckhdq | pcmpeqb =>
+      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨_, _, a, ha, b, hb, rfl⟩ := h
+      exact ⟨rfl, rfl, ⟨a, b, ha, hb⟩, _, _, rfl⟩
+
 /-- Execute a `List (VecInst VReg)` in `Xv`. -/
 def execVecSeq (ρ : Env) (xmms : X86.Xmms) (mem : Memory) (ctx : Word) :
     List (VecInst VReg) → Option (Env × X86.Xmms × Memory)
@@ -311,57 +618,160 @@ private theorem symStepVec_sound {base : Option (Base VReg)} {rowOffs : Array In
       exact mkXmmStep hwf' hext (fun l => by rcases l with ⟨l, hl⟩; match l, hl with | 0, _ | 1, _ | 2, _ | 3, _ => exact hzlt)
         (by rw [hzev, pack4U32_zero]) (by simp [VecInst.exec]) hsym.symm
   | vbin op dst src =>
-      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
-      obtain ⟨bop, hbop, a, ha, b, hb, rfl⟩ := hsym
-      obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch dst a ha
-      obtain ⟨hbLt, hxb⟩ := hinv.xmmsMatch src b hb
-      have ha0 : a.l0 < st.dag.size := haLt ⟨0, by decide⟩
-      have ha1 : a.l1 < st.dag.size := haLt ⟨1, by decide⟩
-      have ha2 : a.l2 < st.dag.size := haLt ⟨2, by decide⟩
-      have ha3 : a.l3 < st.dag.size := haLt ⟨3, by decide⟩
-      have hb0 : b.l0 < st.dag.size := hbLt ⟨0, by decide⟩
-      have hb1 : b.l1 < st.dag.size := hbLt ⟨1, by decide⟩
-      have hb2 : b.l2 < st.dag.size := hbLt ⟨2, by decide⟩
-      have hb3 : b.l3 < st.dag.size := hbLt ⟨3, by decide⟩
-      obtain ⟨h0lt, hwf1, hext1, h0ev⟩ := mkBin_spec hinv.wf bop ha0 hb0 init
-      let p0 := st.dag.mkBin bop a.l0 b.l0
-      obtain ⟨h1lt, hwf2, hext2, h1ev⟩ := mkBin_spec hwf1 bop (Nat.lt_of_lt_of_le ha1 hext1.1) (Nat.lt_of_lt_of_le hb1 hext1.1) init
-      let p1 := p0.2.mkBin bop a.l1 b.l1
-      obtain ⟨h2lt, hwf3, hext3, h2ev⟩ := mkBin_spec hwf2 bop (Nat.lt_of_lt_of_le ha2 (hext1.trans hext2).1) (Nat.lt_of_lt_of_le hb2 (hext1.trans hext2).1) init
-      let p2 := p1.2.mkBin bop a.l2 b.l2
-      obtain ⟨h3lt, hwf4, hext4, h3ev⟩ := mkBin_spec hwf3 bop (Nat.lt_of_lt_of_le ha3 (hext1.trans (hext2.trans hext3)).1) (Nat.lt_of_lt_of_le hb3 (hext1.trans (hext2.trans hext3)).1) init
-      let p3 := p2.2.mkBin bop a.l3 b.l3
-      have hext04 := hext1.trans (hext2.trans (hext3.trans hext4))
-      have hext14 := hext2.trans (hext3.trans hext4)
-      have hext24 := hext3.trans hext4
-      have hrowLt : ∀ l : Fin 4, (Row4.mk p0.1 p1.1 p2.1 p3.1).get l < p3.2.size := by
-        intro l; rcases l with ⟨l, hl⟩
-        match l, hl with
-        | 0, _ => exact Nat.lt_of_lt_of_le h0lt hext14.1
-        | 1, _ => exact Nat.lt_of_lt_of_le h1lt hext24.1
-        | 2, _ => exact Nat.lt_of_lt_of_le h2lt hext4.1
-        | 3, _ => exact h3lt
-      have hvEq : op.apply (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
-                                     ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0))
-                           (pack4U32 ((LaneDag.eval st.dag init).getD b.l0 0) ((LaneDag.eval st.dag init).getD b.l1 0)
-                                     ((LaneDag.eval st.dag init).getD b.l2 0) ((LaneDag.eval st.dag init).getD b.l3 0)) =
-          pack4U32 ((LaneDag.eval p3.2 init).getD p0.1 0) ((LaneDag.eval p3.2 init).getD p1.1 0)
-                   ((LaneDag.eval p3.2 init).getD p2.1 0) ((LaneDag.eval p3.2 init).getD p3.1 0) := by
-        have hvb := vecBinOp_pack4U32 hbop
-          ⟨(LaneDag.eval st.dag init).getD a.l0 0, (LaneDag.eval st.dag init).getD a.l1 0,
-           (LaneDag.eval st.dag init).getD a.l2 0, (LaneDag.eval st.dag init).getD a.l3 0⟩
-          ⟨(LaneDag.eval st.dag init).getD b.l0 0, (LaneDag.eval st.dag init).getD b.l1 0,
-           (LaneDag.eval st.dag init).getD b.l2 0, (LaneDag.eval st.dag init).getD b.l3 0⟩
-        rw [hvb]
-        dsimp only
-        rw [eval_getD_extends hext14 init h0lt, h0ev,
-            eval_getD_extends hext24 init h1lt, h1ev,
-            eval_getD_extends hext4 init h2lt, h2ev, h3ev,
-            eval_getD_extends hext1 init ha1, eval_getD_extends hext1 init hb1,
-            eval_getD_extends (hext1.trans hext2) init ha2, eval_getD_extends (hext1.trans hext2) init hb2,
-            eval_getD_extends (hext1.trans (hext2.trans hext3)) init ha3,
-            eval_getD_extends (hext1.trans (hext2.trans hext3)) init hb3]
-      exact mkXmmStep hwf4 hext04 hrowLt hvEq (by simp [VecInst.exec, hxa, hxb]) rfl
+      have hgeneric : ∀ {op' : X86.VecBinOp} {bop : U32BinOp} {a b : Row4 Nat},
+          U32BinOp.ofVecBinOp? op' = some bop →
+          symXmmGet st.xmms dst = some a → symXmmGet st.xmms src = some b →
+          let p0 := st.dag.mkBin bop a.l0 b.l0
+          let p1 := p0.2.mkBin bop a.l1 b.l1
+          let p2 := p1.2.mkBin bop a.l2 b.l2
+          let p3 := p2.2.mkBin bop a.l3 b.l3
+          st' = { st with dag := p3.2, xmms := symXmmSet st.xmms dst ⟨p0.1, p1.1, p2.1, p3.1⟩ } →
+          op = op' →
+          ∃ xmms' mem', (VecInst.vbin op dst src).exec ρ xmms mem ctx = some (ρ, xmms', mem') ∧
+            VecInv base rowOffs mem₀ init baseAddr xmms' mem' st' ∧
+            DagExtends st.dag st'.dag ∧
+            (∀ r < rowOffs.size, st.readRows.getD r false = true → st'.readRows.getD r false = true) ∧
+            (∀ r < rowOffs.size, st.writeRows.getD r false = true → st'.writeRows.getD r false = true) := by
+        intro op' bop a b hbop ha hb p0 p1 p2 p3 hstEq hopEq
+        subst hopEq
+        obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch dst a ha
+        obtain ⟨hbLt, hxb⟩ := hinv.xmmsMatch src b hb
+        have ha0 : a.l0 < st.dag.size := haLt ⟨0, by decide⟩
+        have ha1 : a.l1 < st.dag.size := haLt ⟨1, by decide⟩
+        have ha2 : a.l2 < st.dag.size := haLt ⟨2, by decide⟩
+        have ha3 : a.l3 < st.dag.size := haLt ⟨3, by decide⟩
+        have hb0 : b.l0 < st.dag.size := hbLt ⟨0, by decide⟩
+        have hb1 : b.l1 < st.dag.size := hbLt ⟨1, by decide⟩
+        have hb2 : b.l2 < st.dag.size := hbLt ⟨2, by decide⟩
+        have hb3 : b.l3 < st.dag.size := hbLt ⟨3, by decide⟩
+        obtain ⟨h0lt, hwf1, hext1, h0ev⟩ := mkBin_spec hinv.wf bop ha0 hb0 init
+        obtain ⟨h1lt, hwf2, hext2, h1ev⟩ := mkBin_spec hwf1 bop (Nat.lt_of_lt_of_le ha1 hext1.1) (Nat.lt_of_lt_of_le hb1 hext1.1) init
+        obtain ⟨h2lt, hwf3, hext3, h2ev⟩ := mkBin_spec hwf2 bop (Nat.lt_of_lt_of_le ha2 (hext1.trans hext2).1) (Nat.lt_of_lt_of_le hb2 (hext1.trans hext2).1) init
+        obtain ⟨h3lt, hwf4, hext4, h3ev⟩ := mkBin_spec hwf3 bop (Nat.lt_of_lt_of_le ha3 (hext1.trans (hext2.trans hext3)).1) (Nat.lt_of_lt_of_le hb3 (hext1.trans (hext2.trans hext3)).1) init
+        have hext04 := hext1.trans (hext2.trans (hext3.trans hext4))
+        have hext14 := hext2.trans (hext3.trans hext4)
+        have hext24 := hext3.trans hext4
+        have hrowLt : ∀ l : Fin 4, (Row4.mk p0.1 p1.1 p2.1 p3.1).get l < p3.2.size := by
+          intro l; rcases l with ⟨l, hl⟩
+          match l, hl with
+          | 0, _ => exact Nat.lt_of_lt_of_le h0lt hext14.1
+          | 1, _ => exact Nat.lt_of_lt_of_le h1lt hext24.1
+          | 2, _ => exact Nat.lt_of_lt_of_le h2lt hext4.1
+          | 3, _ => exact h3lt
+        have hvEq : op.apply (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
+                                       ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0))
+                             (pack4U32 ((LaneDag.eval st.dag init).getD b.l0 0) ((LaneDag.eval st.dag init).getD b.l1 0)
+                                       ((LaneDag.eval st.dag init).getD b.l2 0) ((LaneDag.eval st.dag init).getD b.l3 0)) =
+            pack4U32 ((LaneDag.eval p3.2 init).getD p0.1 0) ((LaneDag.eval p3.2 init).getD p1.1 0)
+                     ((LaneDag.eval p3.2 init).getD p2.1 0) ((LaneDag.eval p3.2 init).getD p3.1 0) := by
+          have hvb := vecBinOp_pack4U32 hbop
+            ⟨(LaneDag.eval st.dag init).getD a.l0 0, (LaneDag.eval st.dag init).getD a.l1 0,
+             (LaneDag.eval st.dag init).getD a.l2 0, (LaneDag.eval st.dag init).getD a.l3 0⟩
+            ⟨(LaneDag.eval st.dag init).getD b.l0 0, (LaneDag.eval st.dag init).getD b.l1 0,
+             (LaneDag.eval st.dag init).getD b.l2 0, (LaneDag.eval st.dag init).getD b.l3 0⟩
+          rw [hvb]; dsimp only
+          rw [eval_getD_extends hext14 init h0lt, h0ev,
+              eval_getD_extends hext24 init h1lt, h1ev,
+              eval_getD_extends hext4 init h2lt, h2ev, h3ev,
+              eval_getD_extends hext1 init ha1, eval_getD_extends hext1 init hb1,
+              eval_getD_extends (hext1.trans hext2) init ha2, eval_getD_extends (hext1.trans hext2) init hb2,
+              eval_getD_extends (hext1.trans (hext2.trans hext3)) init ha3,
+              eval_getD_extends (hext1.trans (hext2.trans hext3)) init hb3]
+        exact mkXmmStep (row := ⟨p0.1, p1.1, p2.1, p3.1⟩) hwf4 hext04 hrowLt hvEq (by simp [VecInst.exec, hxa, hxb]) hstEq
+      cases op with
+      | pcmpeqd =>
+          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
+            guard, pure] at hsym
+          obtain ⟨_, hds, a, ha, rfl⟩ := hsym
+          have hdstEq : dst = src := by simpa using hds
+          subst hdstEq
+          obtain ⟨_, hxa⟩ := hinv.xmmsMatch dst a ha
+          obtain ⟨h1lt, hwf', hext, h1ev⟩ := mkConst_spec hinv.wf 0xffffffff init
+          let p := st.dag.mkConst 0xffffffff
+          have hvEq : X86.Table.vecEq32
+              (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
+                        ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0))
+              (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
+                        ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0)) =
+              pack4U32 ((LaneDag.eval p.2 init).getD p.1 0) ((LaneDag.eval p.2 init).getD p.1 0)
+                       ((LaneDag.eval p.2 init).getD p.1 0) ((LaneDag.eval p.2 init).getD p.1 0) := by
+            rw [h1ev]; exact vecEq32_self _
+          exact mkXmmStep (row := ⟨p.1, p.1, p.1, p.1⟩) hwf' hext
+            (fun l => by rcases l with ⟨l, hl⟩; match l, hl with | 0, _ | 1, _ | 2, _ | 3, _ => exact h1lt)
+            hvEq (by simp [VecInst.exec, X86.VecBinOp.apply, hxa]) rfl
+      | punpckldq =>
+          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+          obtain ⟨a, ha, b, hb, rfl⟩ := hsym
+          obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch dst a ha
+          obtain ⟨hbLt, hxb⟩ := hinv.xmmsMatch src b hb
+          have hrowLt : ∀ l : Fin 4, (Row4.mk a.l0 b.l0 a.l1 b.l1).get l < st.dag.size := by
+            intro l; rcases l with ⟨l, hl⟩
+            match l, hl with
+            | 0, _ => exact haLt ⟨0, by decide⟩
+            | 1, _ => exact hbLt ⟨0, by decide⟩
+            | 2, _ => exact haLt ⟨1, by decide⟩
+            | 3, _ => exact hbLt ⟨1, by decide⟩
+          have hvEq : X86.Table.vecUnpackLo32
+              (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
+                        ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0))
+              (pack4U32 ((LaneDag.eval st.dag init).getD b.l0 0) ((LaneDag.eval st.dag init).getD b.l1 0)
+                        ((LaneDag.eval st.dag init).getD b.l2 0) ((LaneDag.eval st.dag init).getD b.l3 0)) =
+              pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD b.l0 0)
+                       ((LaneDag.eval st.dag init).getD a.l1 0) ((LaneDag.eval st.dag init).getD b.l1 0) :=
+            vecUnpackLo32_pack4U32 _ _ _ _ _ _ _ _
+          exact mkXmmStep (row := ⟨a.l0, b.l0, a.l1, b.l1⟩) hinv.wf (DagExtends.refl _) hrowLt hvEq
+            (by simp [VecInst.exec, X86.VecBinOp.apply, hxa, hxb]) rfl
+      | pshufb =>
+          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+          obtain ⟨a, ha, m, hm, m0, hm0, m1, hm1, m2, hm2, m3, hm3, k, hk, rfl⟩ := hsym
+          obtain ⟨haLt, hxa⟩ := hinv.xmmsMatch dst a ha
+          obtain ⟨_, hxm⟩ := hinv.xmmsMatch src m hm
+          have ha0 : a.l0 < st.dag.size := haLt ⟨0, by decide⟩
+          have ha1 : a.l1 < st.dag.size := haLt ⟨1, by decide⟩
+          have ha2 : a.l2 < st.dag.size := haLt ⟨2, by decide⟩
+          have ha3 : a.l3 < st.dag.size := haLt ⟨3, by decide⟩
+          have hevM0 := evalConst?_sound hinv.wf init _ _ _ hm0
+          have hevM1 := evalConst?_sound hinv.wf init _ _ _ hm1
+          have hevM2 := evalConst?_sound hinv.wf init _ _ _ hm2
+          have hevM3 := evalConst?_sound hinv.wf init _ _ _ hm3
+          have hmodK : k % 32 = k := Nat.mod_eq_of_lt (pshufbRotCount?_lt hk)
+          obtain ⟨h0lt, hwf1, hext1, h0ev⟩ := mkRor_spec hinv.wf ha0 k init
+          let p0 := st.dag.mkRor a.l0 k
+          obtain ⟨h1lt, hwf2, hext2, h1ev⟩ := mkRor_spec hwf1 (Nat.lt_of_lt_of_le ha1 hext1.1) k init
+          let p1 := p0.2.mkRor a.l1 k
+          obtain ⟨h2lt, hwf3, hext3, h2ev⟩ := mkRor_spec hwf2 (Nat.lt_of_lt_of_le ha2 (hext1.trans hext2).1) k init
+          let p2 := p1.2.mkRor a.l2 k
+          obtain ⟨h3lt, hwf4, hext4, h3ev⟩ := mkRor_spec hwf3 (Nat.lt_of_lt_of_le ha3 (hext1.trans (hext2.trans hext3)).1) k init
+          let p3 := p2.2.mkRor a.l3 k
+          have hext04 := hext1.trans (hext2.trans (hext3.trans hext4))
+          have hext14 := hext2.trans (hext3.trans hext4)
+          have hext24 := hext3.trans hext4
+          have hrowLt : ∀ l : Fin 4, (Row4.mk p0.1 p1.1 p2.1 p3.1).get l < p3.2.size := by
+            intro l; rcases l with ⟨l, hl⟩
+            match l, hl with
+            | 0, _ => exact Nat.lt_of_lt_of_le h0lt hext14.1
+            | 1, _ => exact Nat.lt_of_lt_of_le h1lt hext24.1
+            | 2, _ => exact Nat.lt_of_lt_of_le h2lt hext4.1
+            | 3, _ => exact h3lt
+          have hvEq : X86.Table.vecShufB
+              (pack4U32 ((LaneDag.eval st.dag init).getD a.l0 0) ((LaneDag.eval st.dag init).getD a.l1 0)
+                        ((LaneDag.eval st.dag init).getD a.l2 0) ((LaneDag.eval st.dag init).getD a.l3 0))
+              (pack4U32 ((LaneDag.eval st.dag init).getD m.l0 0) ((LaneDag.eval st.dag init).getD m.l1 0)
+                        ((LaneDag.eval st.dag init).getD m.l2 0) ((LaneDag.eval st.dag init).getD m.l3 0)) =
+              pack4U32 ((LaneDag.eval p3.2 init).getD p0.1 0) ((LaneDag.eval p3.2 init).getD p1.1 0)
+                       ((LaneDag.eval p3.2 init).getD p2.1 0) ((LaneDag.eval p3.2 init).getD p3.1 0) := by
+            rw [hevM0, hevM1, hevM2, hevM3, vecShufB_rot_pack4U32 _ _ _ _ _ _ _ _ _ hk]
+            rw [eval_getD_extends hext14 init h0lt, h0ev,
+                eval_getD_extends hext24 init h1lt, h1ev,
+                eval_getD_extends hext4 init h2lt, h2ev, h3ev, hmodK,
+                eval_getD_extends hext1 init ha1,
+                eval_getD_extends (hext1.trans hext2) init ha2,
+                eval_getD_extends (hext1.trans (hext2.trans hext3)) init ha3]
+          exact mkXmmStep (row := ⟨p0.1, p1.1, p2.1, p3.1⟩) hwf4 hext04 hrowLt hvEq (by simp [VecInst.exec, X86.VecBinOp.apply, hxa, hxm]) rfl
+      | pxor | por | pand | paddb | paddd | paddq | psubb | psubd | punpckhdq | pcmpeqb =>
+          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hsym
+          obtain ⟨bop, hbop, a, ha, b, hb, rfl⟩ := hsym
+          exact hgeneric hbop ha hb rfl rfl
   | vshift op dst imm =>
       simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
         guard, pure] at hsym
@@ -538,8 +948,8 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
               simp only [symStepVec, Option.some.injEq] at hm
               subst hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
           | vbin _ _ _ =>
-              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
-              obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
+              obtain ⟨hrr, hww, _, _⟩ := symStepVec_vbin_inv hm
+              exact ⟨hrr ▸ hr, hww ▸ hw, fun _ _ h => hrr ▸ h, fun _ _ h => hww ▸ h⟩
           | vshift _ _ _ =>
               simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq,
                 guard, pure] at hm
@@ -575,8 +985,8 @@ private theorem symExecVec_sound {base : Option (Base VReg)} {rowOffs : Array In
         | vzero _ =>
             simp only [symStepVec, Option.some.injEq] at hm; subst hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
         | vbin _ _ _ =>
-            simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
-            obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
+            obtain ⟨hrr, hww, _, _⟩ := symStepVec_vbin_inv hm
+            exact ⟨hrr ▸ hinv.rrSize, hww ▸ hinv.wrSize⟩
         | vshift _ _ _ =>
             simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
             obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨hinv.rrSize, hinv.wrSize⟩
@@ -746,15 +1156,10 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                         hrest (fun w hw => hnm w (.tail _ hw))
                       exact ⟨xs', by simp only [execVecSeq, VecInst.exec, bind, Option.bind_some, pure, hex'], hsz', hme⟩
                   | vbin op dst src =>
-                      simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
-                      obtain ⟨bop, _, ra, hra, rb, hrb, rfl⟩ := hm
+                      obtain ⟨_, _, ⟨ra, rb, hra, hrb⟩, dag', row', rfl⟩ := symStepVec_vbin_inv hm
                       obtain ⟨va, hva⟩ := hxm dst ra hra; obtain ⟨vb, hvb⟩ := hxm src rb hrb
-                      let p0 := st1.dag.mkBin bop ra.l0 rb.l0
-                      let p1 := p0.2.mkBin bop ra.l1 rb.l1
-                      let p2 := p1.2.mkBin bop ra.l2 rb.l2
-                      let p3 := p2.2.mkBin bop ra.l3 rb.l3
                       obtain ⟨xs', hex', hsz', hme⟩ := ih
-                        { st1 with dag := p3.2, xmms := symXmmSet st1.xmms dst ⟨p0.1, p1.1, p2.1, p3.1⟩ }
+                        { st1 with dag := dag', xmms := symXmmSet st1.xmms dst row' }
                         st2 (xs.set dst (some (op.apply va vb))) (by rw [X86.Xmms.size_set]; exact hxs)
                         (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm)
                         hrest (fun w hw => hnm w (.tail _ hw))
@@ -1316,8 +1721,8 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                           | vzero _ =>
                               simp only [symStepVec, Option.some.injEq] at hm; subst hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
                           | vbin _ _ _ =>
-                              simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
-                              obtain ⟨_, _, _, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
+                              obtain ⟨hrr, hww, _, _⟩ := symStepVec_vbin_inv hm
+                              exact ⟨hrr ▸ hr, hww ▸ hw, fun _ _ h => hrr ▸ h, fun _ _ h => hww ▸ h⟩
                           | vshift _ _ _ =>
                               simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq, guard, pure] at hm
                               obtain ⟨_, _, _, _, rfl⟩ := hm; exact ⟨hr, hw, fun _ _ h => h, fun _ _ h => h⟩
@@ -1371,16 +1776,11 @@ theorem validateVecSlice_sound {base : Option (Base VReg)} {rowOffs : Array Int3
                             (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm) hrest hrf hwf
                           exact ⟨xs', by simp only [execVecSeq, VecInst.exec, bind, Option.bind_some, pure, hex'], hsz'⟩
                       | vbin op dst src =>
-                          simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
-                          obtain ⟨bop, _, ra, hra, rb, hrb, rfl⟩ := hm
+                          obtain ⟨_, _, ⟨ra, rb, hra, hrb⟩, dag', row', rfl⟩ := symStepVec_vbin_inv hm
                           obtain ⟨va, hva⟩ := hxm dst ra hra
                           obtain ⟨vb, hvb⟩ := hxm src rb hrb
-                          let p0 := st1.dag.mkBin bop ra.l0 rb.l0
-                          let p1 := p0.2.mkBin bop ra.l1 rb.l1
-                          let p2 := p1.2.mkBin bop ra.l2 rb.l2
-                          let p3 := p2.2.mkBin bop ra.l3 rb.l3
                           obtain ⟨xs', hex', hsz'⟩ := ih
-                            { st1 with dag := p3.2, xmms := symXmmSet st1.xmms dst ⟨p0.1, p1.1, p2.1, p3.1⟩ }
+                            { st1 with dag := dag', xmms := symXmmSet st1.xmms dst row' }
                             st2 (xs.set dst (some (op.apply va vb))) (by rw [X86.Xmms.size_set]; exact hxs)
                             (by simp [symXmmSet, hsymSz]) hrSz hwSz (symXmm_defined_set hsymSz hxs hxm) hrest hrf hwf
                           exact ⟨xs', by simp [execVecSeq, VecInst.exec, hva, hvb, hex'], hsz'⟩

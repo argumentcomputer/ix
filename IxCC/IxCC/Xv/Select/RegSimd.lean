@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Basic
+import IxCC.Xv.Select.IsaTarget
 
 /-!
 # Register-resident 128-bit SSE2 SLP vectorization (`Xv.Select.RegSimd`)
@@ -168,7 +169,36 @@ def evalNode (init : Nat → Fin 4 → UInt32) (vals : Array UInt32) : LaneNode 
 def eval (dag : LaneDag) (init : Nat → Fin 4 → UInt32) : Array UInt32 :=
   dag.foldl (fun vals nd => vals.push (evalNode init vals nd)) #[]
 
+/-- Fuel-bounded constant evaluator for `LaneDag` nodes independent of `init`. -/
+def evalConst? (dag : LaneDag) : Nat → Nat → Option UInt32
+  | 0, _ => none
+  | fuel + 1, id =>
+      match dag[id]? with
+      | some (.const v) => some v
+      | some (.bin op a b) => do
+          let va ← dag.evalConst? fuel a
+          let vb ← dag.evalConst? fuel b
+          some (op.eval va vb)
+      | some (.shl a k) => do
+          let va ← dag.evalConst? fuel a
+          some (va <<< UInt32.ofNat k)
+      | some (.shr a k) => do
+          let va ← dag.evalConst? fuel a
+          some (va >>> UInt32.ofNat k)
+      | some (.ror a k) => do
+          let va ← dag.evalConst? fuel a
+          some (ror32 va k)
+      | _ => none
+
 end LaneDag
+
+/-- Recognize the 128-bit `pshufb` shuffle masks implementing packed 4×32-bit
+right rotations by 8, 16, or 24 bits. -/
+def pshufbRotCount? (m0 m1 m2 m3 : UInt32) : Option Nat :=
+  if m0 == 0x00030201 && m1 == 0x04070605 && m2 == 0x080b0a09 && m3 == 0x0c0f0e0d then some 8
+  else if m0 == 0x01000302 && m1 == 0x05040706 && m2 == 0x09080b0a && m3 == 0x0d0c0f0e then some 16
+  else if m0 == 0x02010003 && m1 == 0x06050407 && m2 == 0x0a09080b && m3 == 0x0e0d0c0f then some 24
+  else none
 
 /-! ## 2. Static row layout & addressing helpers -/
 
@@ -432,15 +462,40 @@ def symStepVec (base : Option (Base VReg)) (rowOffs : Array Int32)
   | .vzero dst =>
       let (z, dag) := st.dag.mkConst 0
       some { st with dag, xmms := symXmmSet st.xmms dst ⟨z, z, z, z⟩ }
-  | .vbin op dst src => do
-      let bop ← U32BinOp.ofVecBinOp? op
-      let a ← symXmmGet st.xmms dst
-      let b ← symXmmGet st.xmms src
-      let (n0, dag) := st.dag.mkBin bop a.l0 b.l0
-      let (n1, dag) := dag.mkBin bop a.l1 b.l1
-      let (n2, dag) := dag.mkBin bop a.l2 b.l2
-      let (n3, dag) := dag.mkBin bop a.l3 b.l3
-      some { st with dag, xmms := symXmmSet st.xmms dst ⟨n0, n1, n2, n3⟩ }
+  | .vbin op dst src =>
+      match op with
+      | .pcmpeqd => do
+          guard (dst == src)
+          let _ ← symXmmGet st.xmms dst
+          let (ones, dag) := st.dag.mkConst 0xffffffff
+          some { st with dag, xmms := symXmmSet st.xmms dst ⟨ones, ones, ones, ones⟩ }
+      | .punpckldq => do
+          let a ← symXmmGet st.xmms dst
+          let b ← symXmmGet st.xmms src
+          some { st with xmms := symXmmSet st.xmms dst ⟨a.l0, b.l0, a.l1, b.l1⟩ }
+      | .pshufb => do
+          let a ← symXmmGet st.xmms dst
+          let m ← symXmmGet st.xmms src
+          let fuel := st.dag.size + 1
+          let m0 ← st.dag.evalConst? fuel m.l0
+          let m1 ← st.dag.evalConst? fuel m.l1
+          let m2 ← st.dag.evalConst? fuel m.l2
+          let m3 ← st.dag.evalConst? fuel m.l3
+          let k ← pshufbRotCount? m0 m1 m2 m3
+          let (n0, dag) := st.dag.mkRor a.l0 k
+          let (n1, dag) := dag.mkRor a.l1 k
+          let (n2, dag) := dag.mkRor a.l2 k
+          let (n3, dag) := dag.mkRor a.l3 k
+          some { st with dag, xmms := symXmmSet st.xmms dst ⟨n0, n1, n2, n3⟩ }
+      | _ => do
+          let bop ← U32BinOp.ofVecBinOp? op
+          let a ← symXmmGet st.xmms dst
+          let b ← symXmmGet st.xmms src
+          let (n0, dag) := st.dag.mkBin bop a.l0 b.l0
+          let (n1, dag) := dag.mkBin bop a.l1 b.l1
+          let (n2, dag) := dag.mkBin bop a.l2 b.l2
+          let (n3, dag) := dag.mkBin bop a.l3 b.l3
+          some { st with dag, xmms := symXmmSet st.xmms dst ⟨n0, n1, n2, n3⟩ }
   | .vshift op dst imm => do
       let k := imm.toNat
       guard (k < 32)
@@ -883,6 +938,194 @@ def emitVNodes (base : Option (Base VReg)) (rowOffs : Array Int32)
     out := out.push (.vstore128 (rowAmode base off) rx)
   some out.toList
 
+/-- Emit a 15-instruction pure-SSE2 sequence constructing the 4-lane byte-offset
+base `[0x00000000, 0x04040404, 0x08080808, 0x0c0c0c0c]` in `dst`, using `xmm15`
+as scratch and leaving `xmm15` initialized. -/
+def emitLaneBaseOffsets (dst : X86.XMM) : Array (VecInst VReg) :=
+  #[.vzero dst,
+    .vbin .pcmpeqd dst dst,
+    .vshift .psrld dst 31,
+    .vshift .pslld dst 2,
+    .vmov .xmm15 dst,
+    .vshift .pslld .xmm15 8,
+    .vbin .por dst .xmm15,
+    .vmov .xmm15 dst,
+    .vshift .pslld .xmm15 16,
+    .vbin .por dst .xmm15,
+    .vzero .xmm15,
+    .vbin .punpckldq .xmm15 dst,
+    .vpshufd dst .xmm15 0x50,
+    .vbin .paddd dst dst,
+    .vbin .paddd dst .xmm15]
+
+/-- Add the per-lane byte-rotate permutation constant (`k ∈ {8, 16, 24}`) to a
+register `dst` holding `[0x00000000, 0x04040404, 0x08080808, 0x0c0c0c0c]`.
+Requires `xmm15` to already be initialized. -/
+def emitRotMaskAddend (dst : X86.XMM) (k : Nat) : Array (VecInst VReg) :=
+  if k == 16 then
+    #[.vbin .pcmpeqd .xmm15 .xmm15,
+      .vshift .psrld .xmm15 31,
+      .vshift .pslld .xmm15 1,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 7,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 16,
+      .vbin .paddd dst .xmm15]
+  else if k == 8 then
+    #[.vbin .pcmpeqd .xmm15 .xmm15,
+      .vshift .psrld .xmm15 31,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 9,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 7,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15]
+  else if k == 24 then
+    #[.vbin .pcmpeqd .xmm15 .xmm15,
+      .vshift .psrld .xmm15 31,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 16,
+      .vbin .paddd dst .xmm15,
+      .vshift .pslld .xmm15 9,
+      .vbin .paddd dst .xmm15]
+  else #[]
+
+/-- Emit a `List (VecInst VReg)` from the vector DAG, optionally lowering
+byte-aligned 32-bit lane rotates (`k ∈ {8, 16, 24}`) to single-instruction
+SSSE3 `pshufb` when `isa.allowsBmi2` holds and hoisted shuffle masks pay off. -/
+def emitVNodesWith (isa : IsaTarget) (base : Option (Base VReg)) (rowOffs : Array Int32)
+    (vnodes : Array (VNode × Row4 Nat)) (stores : List (Nat × Nat)) : Option (List (VecInst VReg)) := do
+  if !isa.allowsBmi2 then
+    emitVNodes base rowOffs vnodes stores
+  else
+    let (c8, c16, c24) := vnodes.foldl (init := (0, 0, 0)) fun (a, b, c) (vn, _) =>
+      match vn with
+      | .vror _ k =>
+          if k.toNat == 8 then (a + 1, b, c)
+          else if k.toNat == 16 then (a, b + 1, c)
+          else if k.toNat == 24 then (a, b, c + 1)
+          else (a, b, c)
+      | _ => (a, b, c)
+    let wantKs : List Nat :=
+      (if 4 ≤ c16 then [16] else []) ++
+      (if 4 ≤ c8 then [8] else []) ++
+      (if 4 ≤ c24 then [24] else [])
+    if wantKs.isEmpty then
+      emitVNodes base rowOffs vnodes stores
+    else
+      let maskPool : List X86.XMM := [.xmm14, .xmm13, .xmm12]
+      let maskPairs : List (Nat × X86.XMM) := wantKs.zip maskPool
+      let reserved : List X86.XMM := maskPairs.map Prod.snd
+      let lookupMask (k : Nat) : Option X86.XMM :=
+        (maskPairs.find? (fun p => p.1 == k)).map Prod.snd
+      let lastUse := computeLastUses vnodes stores
+      let mut regOf : Array (Option X86.XMM) := Array.replicate vnodes.size none
+      let mut free : List X86.XMM := allocXmms.filter fun r => !reserved.contains r
+      let mut out : Array (VecInst VReg) := #[]
+      match maskPairs with
+      | [] => pure ()
+      | (k0, r0) :: restMasks =>
+          out := out ++ emitLaneBaseOffsets r0
+          for (_, ri) in restMasks do
+            out := out.push (.vmov ri r0)
+          out := out ++ emitRotMaskAddend r0 k0
+          for (ki, ri) in restMasks do
+            out := out ++ emitRotMaskAddend ri ki
+      for idx in List.range vnodes.size do
+        let some (vn, _) := vnodes[idx]? | none
+        let takeFree (f : List X86.XMM) : Option (X86.XMM × List X86.XMM) :=
+          match f with
+          | r :: rs => some (r, rs)
+          | [] => none
+        let freeIfDead (nid : Nat) (keep : X86.XMM) (ro : Array (Option X86.XMM)) (f : List X86.XMM) :
+            List X86.XMM :=
+          if lastUse.getD nid 0 == idx then
+            match ro.getD nid none with
+            | some r => if r != keep && !f.contains r then r :: f else f
+            | none => f
+          else f
+        match vn with
+        | .vload r =>
+            let some off := rowOffs[r]? | none
+            let (dst, f') ← takeFree free
+            free := f'
+            regOf := regOf.set! idx (some dst)
+            out := out.push (.vload128 dst (rowAmode base off))
+        | .vzero =>
+            let (dst, f') ← takeFree free
+            free := f'
+            regOf := regOf.set! idx (some dst)
+            out := out.push (.vzero dst)
+        | .vshuf a imm =>
+            let some ra := regOf.getD a none | none
+            let (dst, f') ←
+              if lastUse.getD a 0 == idx then some (ra, free)
+              else takeFree free
+            free := f'
+            regOf := regOf.set! idx (some dst)
+            out := out.push (.vpshufd dst ra imm)
+            free := freeIfDead a dst regOf free
+        | .vshift op a k =>
+            let some ra := regOf.getD a none | none
+            let (dst, f', needMov) ←
+              if lastUse.getD a 0 == idx then some (ra, free, false)
+              else do let (d, f1) ← takeFree free; some (d, f1, true)
+            free := f'
+            regOf := regOf.set! idx (some dst)
+            if needMov then out := out.push (.vmov dst ra)
+            out := out.push (.vshift op dst k)
+            free := freeIfDead a dst regOf free
+        | .vror a k =>
+            let some ra := regOf.getD a none | none
+            let (dst, f', needMov) ←
+              if lastUse.getD a 0 == idx then some (ra, free, false)
+              else do let (d, f1) ← takeFree free; some (d, f1, true)
+            free := f'
+            regOf := regOf.set! idx (some dst)
+            if needMov then out := out.push (.vmov dst ra)
+            match lookupMask k.toNat with
+            | some rMask =>
+                out := out.push (.vbin .pshufb dst rMask)
+            | none =>
+                let kNat := k.toNat
+                out := out.push (.vmov .xmm15 dst)
+                out := out.push (.vshift .psrld dst k)
+                out := out.push (.vshift .pslld .xmm15 (UInt8.ofNat (32 - kNat)))
+                out := out.push (.vbin .por dst .xmm15)
+            free := freeIfDead a dst regOf free
+        | .vbin op a b =>
+            let some ra := regOf.getD a none | none
+            let some rb := regOf.getD b none | none
+            if lastUse.getD a 0 == idx && a != b then
+              regOf := regOf.set! idx (some ra)
+              out := out.push (.vbin op.toVecBinOp ra rb)
+              free := freeIfDead b ra regOf free
+            else if op.isComm && lastUse.getD b 0 == idx && a != b then
+              regOf := regOf.set! idx (some rb)
+              out := out.push (.vbin op.toVecBinOp rb ra)
+              free := freeIfDead a rb regOf free
+            else if lastUse.getD a 0 == idx && a == b then
+              regOf := regOf.set! idx (some ra)
+              out := out.push (.vbin op.toVecBinOp ra ra)
+            else
+              let (dst, f') ← takeFree free
+              free := f'
+              regOf := regOf.set! idx (some dst)
+              out := out.push (.vmov dst ra)
+              out := out.push (.vbin op.toVecBinOp dst rb)
+              free := freeIfDead a dst regOf free
+              free := freeIfDead b dst regOf free
+      for (r, nid) in stores do
+        let some off := rowOffs[r]? | none
+        let some rx := regOf.getD nid none | none
+        out := out.push (.vstore128 (rowAmode base off) rx)
+      some out.toList
+
 /-- Synthesize a candidate `List (VecInst VReg)` for a scalar `slice` on `(base, rowOffs)`. -/
 def slpSynthesize (base : Option (Base VReg)) (rowOffs : Array Int32)
     (slice : List (Inst VReg)) : Option (List (VecInst VReg)) := do
@@ -903,6 +1146,35 @@ def slpSynthesize (base : Option (Base VReg)) (rowOffs : Array Int32)
       stores := stores ++ [(r, nid)]
   guard (!stores.isEmpty)
   emitVNodes base rowOffs bst.vnodes stores
+
+/-- ISA-aware candidate synthesizer: on `.v3` (SSSE3+), prefers hoisted `pshufb`
+byte-aligned rotates whenever strictly shorter than the baseline SSE2 sequence. -/
+def slpSynthesizeWith (isa : IsaTarget) (base : Option (Base VReg)) (rowOffs : Array Int32)
+    (slice : List (Inst VReg)) : Option (List (VecInst VReg)) := do
+  let sc ← symExecScalar base rowOffs slice
+  let (_, initRows) := initRowsDag rowOffs.size
+  let hs := computeShapeHashes sc.dag
+  let origins := computeLaneOrigins sc.dag
+  let fuel := sc.dag.size * 2 + 32
+  let mut bst : BuildState := { vnodes := #[], byExact := [], bySorted := [] }
+  let mut stores : List (Nat × Nat) := []
+  for r in List.range rowOffs.size do
+    let some cur := sc.mem[r]? | none
+    let some orig := initRows[r]? | none
+    if cur != orig then
+      guard ((sc.writeMask.getD r ⟨false, false, false, false⟩).allBool)
+      let (nid, bst') ← buildVec sc.dag hs origins sc.readMask fuel true cur bst
+      bst := bst'
+      stores := stores ++ [(r, nid)]
+  guard (!stores.isEmpty)
+  let baseOpt := emitVNodes base rowOffs bst.vnodes stores
+  if !isa.allowsBmi2 then baseOpt
+  else
+    match emitVNodesWith isa base rowOffs bst.vnodes stores, baseOpt with
+    | some v3Vec, some baseVec =>
+        if v3Vec.length < baseVec.length then some v3Vec else some baseVec
+    | some v3Vec, none => some v3Vec
+    | none, baseOpt => baseOpt
 
 /-! ## 5. Candidate discovery & whole-function rewrite -/
 
@@ -1033,6 +1305,23 @@ def findBlockPlan (b : Block VReg) : Option SlicePlan :=
     guard (body == pfx ++ run ++ sfx)
     some { pfx, slice := run, vec, sfx, base, rowOffs, dead }
 
+/-- Try to build a validated `SlicePlan` for one block `b`, parameterized by `isa`. -/
+def findBlockPlanWith (isa : IsaTarget) (b : Block VReg) : Option SlicePlan :=
+  let body := b.body.toList
+  let runs := findEligibleRuns body
+  runs.findSome? fun (rawStart, rawRun) => do
+    let (startIdx, run) := trimRunToMem32 rawStart rawRun
+    guard (8 ≤ run.length)
+    let (base, rowOffs) ← inferRows? run
+    let vec ← slpSynthesizeWith isa base rowOffs run
+    guard (vec.length < run.length)
+    let dead := sliceDefs run
+    guard (validateVecSlice base rowOffs run vec dead)
+    let pfx := body.take startIdx
+    let sfx := body.drop (startIdx + run.length)
+    guard (body == pfx ++ run ++ sfx)
+    some { pfx, slice := run, vec, sfx, base, rowOffs, dead }
+
 def instsAvoid (dead : List VReg) (is : List (Inst VReg)) : Bool :=
   is.all fun i => i.uses.all fun u => !dead.contains u
 
@@ -1081,5 +1370,24 @@ def optFunc (f : Func VReg) : Func VReg :=
 /-- Apply certified register-resident 128-bit SLP vectorization to a program. -/
 def optProgram (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map optFunc).toArray }
+
+/-- ISA-aware certified 128-bit SLP vectorization for a function: on `.v3`
+(SSSE3+), lowers byte-aligned 32-bit lane rotates via hoisted `pshufb` masks
+when strictly shorter, validated by the same `validateVecSlice` checker. -/
+def optFuncWith (isa : IsaTarget) (f : Func VReg) : Func VReg :=
+  if funcHasVec f || !hasCandidate f then f
+  else
+    let plans := f.blocks.toList.map fun b => (b, findBlockPlanWith isa b)
+    if plans.all (fun p => p.2.isNone) then f
+    else
+      let dead := plans.flatMap fun p => match p.2 with | some sp => sp.dead | none => []
+      if plans.all (planAvoids dead) then
+        { f with blocks := (plans.map applyPlan).toArray }
+      else
+        f
+
+/-- ISA-aware certified 128-bit SLP vectorization for a program. -/
+def optProgramWith (isa : IsaTarget) (p : VProgram) : VProgram :=
+  { p with funcs := (p.funcs.toList.map (optFuncWith isa)).toArray }
 
 end IxCC.Xv.Select.RegSimd

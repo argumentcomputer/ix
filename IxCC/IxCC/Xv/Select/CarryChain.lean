@@ -1,5 +1,6 @@
 import IxCC.Xv.Semantics
 import IxCC.Xv.WellFormed
+import IxCC.Xv.Select.IsaTarget
 
 /-!
 # Certified Post-Selection Carry-Chain Fusion (`CarryChain`)
@@ -253,5 +254,135 @@ def optFunc (f : Func VReg) : Func VReg :=
 /-- Optimize every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map optFunc).toArray }
+
+/-! ## ADX Dual-Carry Chain Fusion (`IsaTarget.v3`) -/
+
+/-- `test r/m64, imm32` row clearing both `CF := 0` and `OF := 0` in one instruction. -/
+abbrev testMI64 : X86.Op := { mn := .test, w := .w64, form := .MI }
+/-- `adcx r64, r/m64` (CF-only carry chain, leaves `OF` unchanged). -/
+abbrev adcxRM64 : X86.Op := X86.Op.adcxRM .w64
+/-- `adox r64, r/m64` (OF-only carry chain, leaves `CF` unchanged). -/
+abbrev adoxRM64 : X86.Op := X86.Op.adoxRM .w64
+abbrev addMR64 : X86.Op := { mn := .add, w := .w64, form := .MR }
+abbrev addRM64 : X86.Op := { mn := .add, w := .w64, form := .RM }
+abbrev adcMR64 : X86.Op := { mn := .adc, w := .w64, form := .MR }
+abbrev adcRM64 : X86.Op := { mn := .adc, w := .w64, form := .RM }
+abbrev adcMI8_64 : X86.Op := { mn := .adc, w := .w64, form := .MI8 }
+
+/-- Convert one 64-bit `add`/`adc` chain row to `targetOp` (`adcxRM64` or `adoxRM64`).
+When `zeroReg? = some z`, also converts `adc r64, 0` (`MI8`) into `targetOp r64, z`. -/
+def convertAdxRow (isFirst : Bool) (targetOp : X86.Op) (zeroReg? : Option VReg)
+    (part : X86.Op × List VReg × List (XArg VReg)) :
+    Option (X86.Op × List VReg × List (XArg VReg)) :=
+  match part with
+  | (o, [dst], [.r a, .r b]) =>
+      let ok := if isFirst then (o == addMR64 || o == addRM64)
+                else (o == adcMR64 || o == adcRM64)
+      if ok then some (targetOp, [dst], [.r a, .r b]) else none
+  | (o, [dst], [.r a, .i 0]) =>
+      if !isFirst && o == adcMI8_64 then
+        zeroReg?.map fun z => (targetOp, [dst], [.r a, .r z])
+      else none
+  | _ => none
+
+/-- Convert a 64-bit `add`+`adc*` chain (with optional trailing `setb`) to an
+`adcx` or `adox` sequence plus optional trailing `setb` (only allowed on the CF/`adcx` lane). -/
+def convertAdxChain (targetOp : X86.Op) (allowTrail : Bool) (zeroReg? : Option VReg)
+    (parts : List (X86.Op × List VReg × List (XArg VReg))) :
+    Option (List (X86.Op × List VReg × List (XArg VReg)) ×
+            Option (X86.Op × List VReg × List (XArg VReg))) :=
+  let (core, trail) :=
+    match splitTrailingSetb parts with
+    | some (init, c) => (init, some (X86.Op.setccM .unsignedLt, [c], []))
+    | none => (parts, none)
+  if !allowTrail && trail.isSome then none
+  else
+    match core with
+    | first :: rest =>
+        if rest.isEmpty && trail.isNone then none
+        else do
+          let r0 ← convertAdxRow true targetOp zeroReg? first
+          let rs ← rest.mapM (convertAdxRow false targetOp zeroReg?)
+          pure (r0 :: rs, trail)
+    | [] => none
+
+/-- Interleave two chains row-by-row so `adcx` (CF) and `adox` (OF) execute in parallel. -/
+def interleaveParts {α : Type} : List α → List α → List α
+  | [], ys => ys
+  | xs, [] => xs
+  | x :: xs, y :: ys => x :: y :: interleaveParts xs ys
+
+/-- Ensure every defining row's tied first operand does not appear in any later
+row's uses, guaranteeing `Validate.Check.seqLocsOk` after register allocation. -/
+def tiedNoLaterUse : List (X86.Op × List VReg × List (XArg VReg)) → Bool
+  | [] => true
+  | (_, defs, args) :: rest =>
+      let ok := match defs, args with
+        | _ :: _, .r a :: _ => rest.all fun later => !(xargsRegs later.2.2).contains a
+        | _, _ => true
+      ok && tiedNoLaterUse rest
+
+/-- Fuse two data-independent 64-bit carry chains into a single interleaved ADX
+dual-carry `.chain` seeded by `testMI64` (`CF := 0, OF := 0`). If one chain ends
+with `setb`, that chain is assigned to the `CF` (`adcx`) lane and the other to
+the `OF` (`adox`) lane so `setb` reads `CF` at the end. -/
+def tryDualAdx (zeroReg? : Option VReg)
+    (p1 p2 : List (X86.Op × List VReg × List (XArg VReg))) :
+    Option (List (X86.Op × List VReg × List (XArg VReg))) :=
+  let t1Some := (splitTrailingSetb p1).isSome
+  let t2Some := (splitTrailingSetb p2).isSome
+  if t1Some && t2Some then none
+  else
+    let (cfParts, ofParts) := if t2Some then (p2, p1) else (p1, p2)
+    do
+      let (a1, t1) ← convertAdxChain adcxRM64 true zeroReg? cfParts
+      let (a2, _) ← convertAdxChain adoxRM64 false zeroReg? ofParts
+      let seedReg ← match a1 with
+        | (_, [_], [.r r, .r _]) :: _ => some r
+        | _ => none
+      let fused := (testMI64, [], [.r seedReg, .i 0]) :: interleaveParts a1 a2 ++ t1.toList
+      let d1 := p1.flatMap (·.2.1)
+      let u1 := p1.flatMap (fun p => xargsRegs p.2.2)
+      let d2 := p2.flatMap (·.2.1)
+      let u2 := p2.flatMap (fun p => xargsRegs p.2.2)
+      let zeroOk := match zeroReg? with
+        | none => true
+        | some z => !d1.contains z && !d2.contains z
+      if zeroOk && regsDisjoint d1 u2 && regsDisjoint d2 u1 && regsDisjoint d1 d2 &&
+         chainSpliceOk p1 && chainSpliceOk p2 && chainSpliceOk fused &&
+         tiedNoLaterUse fused then
+        some fused
+      else none
+
+/-- Rewrite adjacent independent carry chains inside a block body into
+interleaved ADX `adcx`/`adox` dual-carry chains. -/
+def optAdxBody : List (Inst VReg) → List (Inst VReg)
+  | [] => []
+  | .zero z :: .chain p1 :: .chain p2 :: rest =>
+      match tryDualAdx (some z) p1 p2 with
+      | some fused => .zero z :: .chain fused :: optAdxBody rest
+      | none =>
+          match tryDualAdx none p1 p2 with
+          | some fused => .zero z :: .chain fused :: optAdxBody rest
+          | none => .zero z :: optAdxBody (.chain p1 :: .chain p2 :: rest)
+  | .chain p1 :: .chain p2 :: rest =>
+      match tryDualAdx none p1 p2 with
+      | some fused => .chain fused :: optAdxBody rest
+      | none => .chain p1 :: optAdxBody (.chain p2 :: rest)
+  | i :: rest => i :: optAdxBody rest
+
+/-- Apply ADX dual-carry fusion to every block of a function. -/
+def optAdxFunc (f : Func VReg) : Func VReg :=
+  if !hasChainCandidate f then f
+  else { f with blocks := f.blocks.map fun b => { b with body := (optAdxBody b.body.toList).toArray } }
+
+/-- Apply ADX dual-carry fusion to every function of an Xv program. -/
+def optAdxProgram (p : VProgram) : VProgram :=
+  { p with funcs := p.funcs.map optAdxFunc }
+
+/-- ISA-gated carry-chain optimizer: portable `optProgram` on `.base` (x86-64-v1),
+and `optProgram` followed by ADX `adcx`/`adox` dual-carry fusion on `.v3`. -/
+def optProgramWith (isa : IsaTarget) (p : VProgram) : VProgram :=
+  if isa.allowsBmi2 then optAdxProgram (optProgram p) else optProgram p
 
 end IxCC.Xv.Select.CarryChain

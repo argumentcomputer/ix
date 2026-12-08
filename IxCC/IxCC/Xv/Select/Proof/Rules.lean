@@ -45,6 +45,109 @@ theorem exec_mulWideOp (isa : IsaTarget) {ρ : Env} {mem : X86.Memory} {ctx : Wo
   | base => exact exec_umul hf hfi ha
   | v3 => exact exec_mulx hf hfi ha
 
+/-! ## 1b. BMI2 `rorx` and `shlx`/`shrx`/`sarx` execution & upgrade lemmas -/
+
+/-- Right-rotating by `w.bits - r` equals left-rotating by `r` for `0 < r < w.bits`. -/
+theorem ror_sub_eq_rol {w : X86.Width} (hw : w = .w32 ∨ w = .w64) (va : Word) {r : Nat}
+    (hr0 : 0 < r) (hrw : r < w.bits) :
+    X86.RotateOp.ror.apply w va (w.bits - r) = X86.RotateOp.rol.apply w va r := by
+  have h1 : (w.bits - r) % w.bits = w.bits - r := Nat.mod_eq_of_lt (by omega)
+  have h2 : r % w.bits = r := Nat.mod_eq_of_lt hrw
+  have hne1 : ((w.bits - r) == 0) = false := beq_false_of_ne (by omega)
+  have hne2 : (r == 0) = false := beq_false_of_ne (by omega)
+  have hsub : w.bits - (w.bits - r) = r := by omega
+  unfold X86.RotateOp.apply
+  simp only [h1, h2, hne1, hne2, Bool.false_eq_true, ↓reduceIte, hsub]
+  rcases hw with rfl | rfl <;> exact BitVec.or_comm _ _
+
+private theorem ui64_ofNat_bv {n : Nat} (bv : BitVec n) :
+    UInt64.ofNat bv.toNat = ⟨bv.setWidth 64⟩ := by
+  apply UInt64.eq_of_toBitVec_eq
+  apply BitVec.eq_of_toNat_eq
+  simp [BitVec.toNat_setWidth]
+
+/-- `shiftCount w (UInt64.ofNat n) = n` when `n < w.bits` and `w ∈ {.w32, .w64}`. -/
+private theorem shiftCount_ofNat_lt {w : X86.Width} (hw : w = .w32 ∨ w = .w64) {n : Nat}
+    (hn : n < w.bits) : X86.shiftCount w (UInt64.ofNat n) = n := by
+  rcases hw with rfl | rfl
+  · simp only [X86.Width.bits] at hn
+    simp only [X86.shiftCount, UInt64.toNat_and]
+    change (UInt64.ofNat n).toNat &&& (31 : UInt64).toNat = n
+    have hof : (UInt64.ofNat n).toNat = n := by simp [UInt64.ofNat, UInt64.toNat]; omega
+    have h31 : (31 : UInt64).toNat = 2 ^ 5 - 1 := rfl
+    rw [hof, h31, Nat.and_two_pow_sub_one_eq_mod]
+    omega
+  · simp only [X86.Width.bits] at hn
+    simp only [X86.shiftCount, UInt64.toNat_and]
+    change (UInt64.ofNat n).toNat &&& (63 : UInt64).toNat = n
+    have hof : (UInt64.ofNat n).toNat = n := by simp [UInt64.ofNat, UInt64.toNat]; omega
+    have h63 : (63 : UInt64).toNat = 2 ^ 6 - 1 := rfl
+    rw [hof, h63, Nat.and_two_pow_sub_one_eq_mod]
+    omega
+
+/-- BMI2 `rorx r, r, imm8` (`w ∈ {.w32, .w64}`): non-destructive flag-free right rotate. -/
+theorem exec_rorx {w : X86.Width} (hw : w = .w32 ∨ w = .w64) {ρ : Env} {mem : X86.Memory}
+    {ctx : Word} {x a : VReg} {va : Word} (s : Word) (ha : ρ[a]? = some va) :
+    Inst.exec ρ mem ctx (.op (X86.Op.rorxRMI8 w) [x] [.r a, .i s]) =
+      some (ρ.insert x (rotateResult .ror w va s), mem) := by
+  have hb : bindRow (X86.Op.rorxRMI8 w) [x] [.r a, .i s] =
+      some [.output (X86.Table.regSlot w .write) x,
+            .input (X86.Table.rmSlot w .read) (.r a),
+            .input (X86.Table.immSlot .imm8 .w8) (.i s)] := by
+    rcases hw with rfl | rfl <;> rfl
+  obtain ⟨bR, margs, core, hmap, -, hsl, hmem, -, -, -, huse, -, hrun⟩ :=
+    op_run (ρ := ρ) (mem := mem) (ctx := ctx) hb
+      (by simp [Bound.need, Bound.fixed?, XArg.regs, scratch])
+      (by simp [Bound.uses, XArg.regs, ha])
+      List.nodup_nil (by simp [Bound.fixed?])
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output,
+    Bound.map_fst_eq_input_r, Bound.map_fst_eq_input_i] at hmap
+  obtain ⟨_, _, rfl, ⟨rx, rfl⟩, _, _, rfl, ⟨ra, rfl⟩, _, _, rfl, rfl, rfl⟩ := hmap
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hsl
+  subst hsl
+  have hra := huse (a, ra) (by simp [Bound.uses, XArg.regs])
+  rw [ha] at hra; simp only [Option.some.injEq] at hra
+  rw [hrun]
+  rcases hw with rfl | rfl <;>
+    row_simp [hmem, ← hra, rotateResult, ui64_ofNat_bv,
+      X86.Op.rorxRMI8, X86.Table.rorxDesc, X86.Table.rorxSem]
+
+/-- BMI2 `shlx`/`shrx`/`sarx r, r, r` (`w ∈ {.w32, .w64}`): non-destructive flag-free variable shift. -/
+theorem exec_vexShift (op : X86.ShiftOp) {w : X86.Width} (hw : w = .w32 ∨ w = .w64)
+    {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a c : VReg} {va vc : Word}
+    (ha : ρ[a]? = some va) (hc : ρ[c]? = some vc) :
+    let o : X86.Op := match op with
+      | .shl => X86.Op.shlxRMV w
+      | .shr => X86.Op.shrxRMV w
+      | .sar => X86.Op.sarxRMV w
+    Inst.exec ρ mem ctx (.op o [x] [.r a, .r c]) =
+      some (ρ.insert x (shiftResult op w va vc), mem) := by
+  intro o
+  have hb : bindRow o [x] [.r a, .r c] =
+      some [.output (X86.Table.regSlot w .write) x,
+            .input (X86.Table.rmSlot w .read) (.r a),
+            .input (X86.Table.regSlot w .read) (.r c)] := by
+    cases op <;> rcases hw with rfl | rfl <;> rfl
+  obtain ⟨bR, margs, core, hmap, -, hsl, hmem, -, -, -, huse, -, hrun⟩ :=
+    op_run (ρ := ρ) (mem := mem) (ctx := ctx) hb
+      (by simp [Bound.need, Bound.fixed?, XArg.regs, scratch])
+      (by simp [Bound.uses, XArg.regs, ha, hc])
+      List.nodup_nil (by simp [Bound.fixed?])
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output,
+    Bound.map_fst_eq_input_r] at hmap
+  obtain ⟨_, _, rfl, ⟨rx, rfl⟩, _, _, rfl, ⟨ra, rfl⟩, _, _, rfl, ⟨rc, rfl⟩, rfl⟩ := hmap
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hsl
+  subst hsl
+  have hra := huse (a, ra) (by simp [Bound.uses, XArg.regs])
+  have hrc := huse (c, rc) (by simp [Bound.uses, XArg.regs])
+  rw [ha] at hra; rw [hc] at hrc
+  simp only [Option.some.injEq] at hra hrc
+  rw [hrun]
+  cases op <;> rcases hw with rfl | rfl <;>
+    row_simp [o, hmem, ← hra, ← hrc, shiftResult, ui64_ofNat_bv,
+      X86.Op.shlxRMV, X86.Op.shrxRMV, X86.Op.sarxRMV,
+      X86.Table.vexShiftDesc, X86.Table.vexShiftSem]
+
 /-! ## 2. Exact execution preservation of `demoteMulxInst` -/
 
 private theorem loadValue_mapM_mem {ρ : Env} {ls : List (X86.GPR × VReg)} {vs : List (X86.GPR × Word)}
@@ -639,11 +742,525 @@ theorem selectLimbWith_v3 (i : Nat) (r1 r2 : VReg) (op : Lir.LimbOp) :
     selectLimbWith .v3 i r1 r2 op = selectLimb i r1 r2 op := by
   cases op <;> rfl
 
-theorem selectStmtWith_v3 (i : Nat) (s : Lir.Stmt) :
-    selectStmtWith .v3 i s = selectStmt i s := by
-  cases s with
-  | limb r1 r2 op => exact selectLimbWith_v3 i r1 r2 op
+theorem selectShiftWith_base (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) :
+    selectShiftWith .base x o w a b = selectShift x o w a b := rfl
+
+theorem selectRotateWith_base (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) :
+    selectRotateWith .base x o w a b = selectRotate x o w a b := rfl
+
+theorem selectBinWith_base (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) :
+    selectBinWith .base i x o w a b = selectBin i x o w a b := by
+  cases o <;> rfl
+
+theorem selectAssignWith_base (i : Nat) (x : VReg) (r : Lir.Rhs) :
+    selectAssignWith .base i x r = selectAssign i x r := by
+  cases r with
+  | bin o w a b => exact selectBinWith_base i x o w a b
   | _ => rfl
+
+/-! ### Exact execution preservation of `upgradeBmi2Inst` -/
+
+private theorem execBound_shiftMC_operands {op : X86.ShiftOp} {w : X86.Width}
+    {ρ : Env} {mem : X86.Memory} {ctx : Word} {dst a c : VReg}
+    {ρ' : Env} {mem' : X86.Memory} {fl : X86.ByteEval.Flags}
+    (h : execBound [({ mn := op.mnemonic, w, form := .MC },
+      [.tied (X86.Table.rmSlot w .readWrite) a dst,
+       .fixedUse ⟨.rcx, .w8, .read⟩ c])] ρ mem ctx = some (ρ', mem', fl)) :
+    ∃ va vc, ρ[a]? = some va ∧ ρ[c]? = some vc := by
+  unfold execBound at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    Prod.mk.injEq, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.filterMap_cons,
+    List.filterMap_nil, Bound.fixed?, List.foldlM_cons, List.foldlM_nil] at h
+  obtain ⟨⟨margs, p⟩, hplace, vals, hvals, _⟩ := h
+  unfold placePart at hplace
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    List.nil_append] at hplace
+  obtain ⟨⟨_, _⟩, ⟨⟨_, _⟩, hb0, rfl, rfl⟩, rfl, rfl⟩ := hplace
+  simp only [Placer.bounds, Placer.bound, Option.bind_eq_bind, pure] at hb0
+  rw [Option.bind_eq_some_iff] at hb0
+  obtain ⟨⟨_, pl1⟩, hst0, hb0⟩ := hb0
+  rw [Option.bind_eq_some_iff] at hst0
+  obtain ⟨⟨ra, pl0'⟩, hu, hst0⟩ := hst0
+  simp only [Option.some.injEq, Prod.mk.injEq] at hst0
+  obtain ⟨rfl, rfl⟩ := hst0
+  simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hb0
+  obtain ⟨rfl, rfl⟩ := hb0
+  have haMem : (ra, a) ∈ pl0'.loads := by
+    simp only [Placer.use, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hu
+    obtain ⟨⟨_, _⟩, _, rfl, rfl⟩ := hu
+    exact List.mem_cons_self
+  obtain ⟨vc, hvc, _⟩ := loadValue_mapM_mem hvals (r := .rcx) (x := c) (by simp)
+  obtain ⟨va, hva, _⟩ := loadValue_mapM_mem hvals (r := ra) (x := a) (List.mem_cons_of_mem _ haMem)
+  exact ⟨va, vc, hva, hvc⟩
+
+private theorem execBound_rotateMI_operands {op : X86.RotateOp} {w : X86.Width}
+    {ρ : Env} {mem : X86.Memory} {ctx : Word} {dst a : VReg} {s : Word}
+    {ρ' : Env} {mem' : X86.Memory} {fl : X86.ByteEval.Flags}
+    (h : execBound [({ mn := op.mnemonic, w, form := .MI },
+      [.tied (X86.Table.rmSlot w .readWrite) a dst,
+       .input (X86.Table.immSlot .imm8 w) (.i s)])] ρ mem ctx = some (ρ', mem', fl)) :
+    ∃ va, ρ[a]? = some va := by
+  unfold execBound at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    Prod.mk.injEq, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.filterMap_cons,
+    List.filterMap_nil, Bound.fixed?, List.foldlM_cons, List.foldlM_nil] at h
+  obtain ⟨⟨margs, p⟩, hplace, vals, hvals, _⟩ := h
+  unfold placePart at hplace
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    List.nil_append] at hplace
+  obtain ⟨⟨_, _⟩, ⟨⟨_, _⟩, hb0, rfl, rfl⟩, rfl, rfl⟩ := hplace
+  simp only [Placer.bounds, Placer.bound, Option.bind_eq_bind, pure] at hb0
+  rw [Option.bind_eq_some_iff] at hb0
+  obtain ⟨⟨_, pl1⟩, hst0, hb0⟩ := hb0
+  rw [Option.bind_eq_some_iff] at hst0
+  obtain ⟨⟨ra, pl0'⟩, hu, hst0⟩ := hst0
+  simp only [Option.some.injEq, Prod.mk.injEq] at hst0
+  obtain ⟨rfl, rfl⟩ := hst0
+  simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hb0
+  obtain ⟨rfl, rfl⟩ := hb0
+  have haMem : (ra, a) ∈ pl0'.loads := by
+    simp only [Placer.use, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq, Prod.mk.injEq] at hu
+    obtain ⟨⟨_, _⟩, _, rfl, rfl⟩ := hu
+    exact List.mem_cons_self
+  obtain ⟨va, hva, _⟩ := loadValue_mapM_mem hvals (r := ra) (x := a) haMem
+  exact ⟨va, hva⟩
+
+/-- `upgradeBmi2Inst` preserves every non-stuck `Inst.exec` step identically. -/
+theorem upgradeBmi2Inst_exec {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word} {inst : Inst VReg}
+    (h : Inst.exec ρ mem ctx inst = some (ρ', mem')) :
+    Inst.exec ρ mem ctx (upgradeBmi2Inst inst) = some (ρ', mem') := by
+  have hMC : ∀ (sop : X86.ShiftOp) (w : X86.Width) (hw' : w = .w32 ∨ w = .w64) (dst a c : VReg),
+      Inst.exec ρ mem ctx (.op { mn := sop.mnemonic, w, form := .MC } [dst] [.r a, .r c]) = some (ρ', mem') →
+      Inst.exec ρ mem ctx (.op (match sop with | .shl => X86.Op.shlxRMV w | .shr => X86.Op.shrxRMV w | .sar => X86.Op.sarxRMV w) [dst] [.r a, .r c]) = some (ρ', mem') := by
+    intro sop w hw' dst a c h0
+    have hb : bindRow { mn := sop.mnemonic, w, form := .MC } [dst] [.r a, .r c] =
+        some [.tied (X86.Table.rmSlot w .readWrite) a dst, .fixedUse ⟨.rcx, .w8, .read⟩ c] := by
+      cases sop <;> rfl
+    have hex : ∃ fl, execBound [({ mn := sop.mnemonic, w, form := .MC },
+        [.tied (X86.Table.rmSlot w .readWrite) a dst, .fixedUse ⟨.rcx, .w8, .read⟩ c])] ρ mem ctx = some (ρ', mem', fl) := by
+      simp only [Inst.exec, hb, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h0
+      obtain ⟨⟨ρ1, m1, fl⟩, he, rfl, rfl⟩ := h0
+      exact ⟨fl, he⟩
+    obtain ⟨_, hex⟩ := hex
+    obtain ⟨va, vc, ha, hc⟩ := execBound_shiftMC_operands hex
+    have h1 := exec_shiftC sop w (mem := mem) (ctx := ctx) (x := dst) ha hc
+    rw [h0] at h1; injection h1 with h1
+    rw [h1]
+    exact exec_vexShift sop hw' ha hc
+  have hMI : ∀ (rop : X86.RotateOp) (w : X86.Width) (hw' : w = .w32 ∨ w = .w64) (dst a : VReg) (s : Word)
+      (hr0 : 0 < X86.shiftCount w s) (hrw : X86.shiftCount w s < w.bits),
+      Inst.exec ρ mem ctx (.op { mn := rop.mnemonic, w, form := .MI } [dst] [.r a, .i s]) = some (ρ', mem') →
+      Inst.exec ρ mem ctx (.op (X86.Op.rorxRMI8 w) [dst] [.r a, .i (UInt64.ofNat (match rop with | .ror => X86.shiftCount w s | .rol => w.bits - X86.shiftCount w s))]) = some (ρ', mem') := by
+    intro rop w hw' dst a s hr0 hrw h0
+    have hb : bindRow { mn := rop.mnemonic, w, form := .MI } [dst] [.r a, .i s] =
+        some [.tied (X86.Table.rmSlot w .readWrite) a dst, .input (X86.Table.immSlot .imm8 w) (.i s)] := by
+      cases rop <;> rfl
+    have hex : ∃ fl, execBound [({ mn := rop.mnemonic, w, form := .MI },
+        [.tied (X86.Table.rmSlot w .readWrite) a dst, .input (X86.Table.immSlot .imm8 w) (.i s)])] ρ mem ctx = some (ρ', mem', fl) := by
+      simp only [Inst.exec, hb, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h0
+      obtain ⟨⟨ρ1, m1, fl⟩, he, rfl, rfl⟩ := h0
+      exact ⟨fl, he⟩
+    obtain ⟨_, hex⟩ := hex
+    obtain ⟨va, ha⟩ := execBound_rotateMI_operands hex
+    have h1 := exec_rotateI rop w (mem := mem) (ctx := ctx) (x := dst) s ha
+    rw [h0] at h1; injection h1 with h1
+    cases rop with
+    | ror =>
+        rw [h1, exec_rorx hw' (UInt64.ofNat (X86.shiftCount w s)) ha]
+        congr 2; congr 1; unfold rotateResult
+        rw [shiftCount_ofNat_lt hw' hrw]
+    | rol =>
+        rw [h1, exec_rorx hw' (UInt64.ofNat (w.bits - X86.shiftCount w s)) ha]
+        congr 2; congr 1; unfold rotateResult
+        rw [shiftCount_ofNat_lt hw' (by omega), ror_sub_eq_rol hw' va hr0 hrw]
+  cases inst with
+  | op o defs args =>
+      cases defs with
+      | nil => exact h
+      | cons dst restD =>
+          cases restD with
+          | cons _ _ => exact h
+          | nil =>
+              cases args with
+              | nil => exact h
+              | cons arg0 restA =>
+                  cases arg0 with
+                  | m _ => exact h
+                  | i _ => exact h
+                  | r a =>
+                      cases restA with
+                      | nil => exact h
+                      | cons arg1 restA2 =>
+                          cases restA2 with
+                          | cons _ _ => simpa [upgradeBmi2Inst] using h
+                          | nil =>
+                              cases arg1 with
+                              | m _ => exact h
+                              | r c =>
+                                  unfold upgradeBmi2Inst
+                                  by_cases hw : (o.w == .w32 || o.w == .w64) = true
+                                  · simp only [hw, ↓reduceIte]
+                                    have hw' : o.w = .w32 ∨ o.w = .w64 := by
+                                      simpa [Bool.or_eq_true, beq_iff_eq] using hw
+                                    by_cases hshl : (o == row .shl o.w .MC) = true
+                                    · simp only [hshl, ↓reduceIte]
+                                      have ho : o = { mn := X86.ShiftOp.shl.mnemonic, w := o.w, form := .MC } := by
+                                        simpa [row, X86.ShiftOp.mnemonic] using beq_iff_eq.mp hshl
+                                      rw [ho] at h; exact hMC .shl o.w hw' dst a c h
+                                    · simp only [hshl, Bool.false_eq_true, ↓reduceIte]
+                                      by_cases hshr : (o == row .shr o.w .MC) = true
+                                      · simp only [hshr, ↓reduceIte]
+                                        have ho : o = { mn := X86.ShiftOp.shr.mnemonic, w := o.w, form := .MC } := by
+                                          simpa [row, X86.ShiftOp.mnemonic] using beq_iff_eq.mp hshr
+                                        rw [ho] at h; exact hMC .shr o.w hw' dst a c h
+                                      · simp only [hshr, Bool.false_eq_true, ↓reduceIte]
+                                        by_cases hsar : (o == row .sar o.w .MC) = true
+                                        · simp only [hsar, ↓reduceIte]
+                                          have ho : o = { mn := X86.ShiftOp.sar.mnemonic, w := o.w, form := .MC } := by
+                                            simpa [row, X86.ShiftOp.mnemonic] using beq_iff_eq.mp hsar
+                                          rw [ho] at h; exact hMC .sar o.w hw' dst a c h
+                                        · simp only [hsar, Bool.false_eq_true, ↓reduceIte]; exact h
+                                  · simp only [hw, Bool.false_eq_true, ↓reduceIte]; exact h
+                              | i s =>
+                                  unfold upgradeBmi2Inst
+                                  by_cases hw : (o.w == .w32 || o.w == .w64) = true
+                                  · simp only [hw, ↓reduceIte]
+                                    have hw' : o.w = .w32 ∨ o.w = .w64 := by
+                                      simpa [Bool.or_eq_true, beq_iff_eq] using hw
+                                    by_cases hr : (decide (0 < X86.shiftCount o.w s) && decide (X86.shiftCount o.w s < o.w.bits)) = true
+                                    · simp only [hr, ↓reduceIte]
+                                      have hr0 : 0 < X86.shiftCount o.w s := by simpa using (Bool.and_eq_true _ _ |>.mp hr).1
+                                      have hrw : X86.shiftCount o.w s < o.w.bits := by simpa using (Bool.and_eq_true _ _ |>.mp hr).2
+                                      by_cases hror : (o == row .ror o.w .MI) = true
+                                      · simp only [hror, ↓reduceIte]
+                                        have ho : o = { mn := X86.RotateOp.ror.mnemonic, w := o.w, form := .MI } := by
+                                          simpa [row, X86.RotateOp.mnemonic] using beq_iff_eq.mp hror
+                                        rw [ho] at h; exact hMI .ror o.w hw' dst a s hr0 hrw h
+                                      · simp only [hror, Bool.false_eq_true, ↓reduceIte]
+                                        by_cases hrol : (o == row .rol o.w .MI) = true
+                                        · simp only [hrol, ↓reduceIte]
+                                          have ho : o = { mn := X86.RotateOp.rol.mnemonic, w := o.w, form := .MI } := by
+                                            simpa [row, X86.RotateOp.mnemonic] using beq_iff_eq.mp hrol
+                                          rw [ho] at h; exact hMI .rol o.w hw' dst a s hr0 hrw h
+                                        · simp only [hrol, Bool.false_eq_true, ↓reduceIte]; exact h
+                                    · simp only [hr, Bool.false_eq_true, ↓reduceIte]; exact h
+                                  · simp only [hw, Bool.false_eq_true, ↓reduceIte]; exact h
+  | fused _ _ _ _ _ => exact h
+  | chain _ => exact h
+  | move _ _ => exact h
+  | zero _ => exact h
+  | vec16 _ _ _ _ => exact h
+  | vec _ => exact h
+  | call _ _ _ => exact h
+
+private theorem upgradeBmi2Inst_is_op (o : X86.Op) (defs : List VReg) (args : List (XArg VReg)) :
+    ∃ o' args', upgradeBmi2Inst (.op o defs args) = .op o' defs args' := by
+  cases defs with
+  | nil => exact ⟨o, args, rfl⟩
+  | cons dst restD =>
+      cases restD with
+      | cons _ _ => exact ⟨o, args, rfl⟩
+      | nil =>
+          cases args with
+          | nil => exact ⟨o, [], rfl⟩
+          | cons a0 restA =>
+              cases a0 with
+              | m _ => exact ⟨o, _ :: restA, rfl⟩
+              | i _ => exact ⟨o, _ :: restA, rfl⟩
+              | r a =>
+                  cases restA with
+                  | nil => exact ⟨o, [.r a], rfl⟩
+                  | cons a1 restA2 =>
+                      cases restA2 with
+                      | cons h2 t2 => exact ⟨o, .r a :: a1 :: h2 :: t2, by simp [upgradeBmi2Inst]⟩
+                      | nil =>
+                          cases a1 with
+                          | m m1 => exact ⟨o, [.r a, .m m1], rfl⟩
+                          | r c =>
+                              unfold upgradeBmi2Inst
+                              by_cases h1 : (o.w == .w32 || o.w == .w64) = true
+                              · simp only [h1, ↓reduceIte]
+                                by_cases h2 : (o == row .shl o.w .MC) = true
+                                · simp only [h2, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+                                  by_cases h3 : (o == row .shr o.w .MC) = true
+                                  · simp only [h3, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                  · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+                                    by_cases h4 : (o == row .sar o.w .MC) = true
+                                    · simp only [h4, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                    · simp only [h4, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                              · simp only [h1, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                          | i s =>
+                              unfold upgradeBmi2Inst
+                              by_cases h1 : (o.w == .w32 || o.w == .w64) = true
+                              · simp only [h1, ↓reduceIte]
+                                by_cases h2 : (decide (0 < X86.shiftCount o.w s) && decide (X86.shiftCount o.w s < o.w.bits)) = true
+                                · simp only [h2, ↓reduceIte]
+                                  by_cases h3 : (o == row .ror o.w .MI) = true
+                                  · simp only [h3, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                  · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+                                    by_cases h4 : (o == row .rol o.w .MI) = true
+                                    · simp only [h4, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                    · simp only [h4, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                                · simp only [h2, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl⟩
+                              · simp only [h1, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl⟩
+
+theorem upgradeBmi2Inst_execXmm {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
+    {mem mem' : X86.Memory} {ctx : Word} {inst : Inst VReg}
+    (h : inst.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    (upgradeBmi2Inst inst).execXmm ρ xmms mem ctx = some (ρ', xmms', mem') := by
+  cases inst with
+  | op o defs args =>
+      obtain ⟨o', args', hEq⟩ := upgradeBmi2Inst_is_op o defs args
+      simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨bs, hbs, ⟨ρ1, mem1, fl1⟩, hex, heq⟩ := h
+      cases heq
+      have he : Inst.exec ρ mem ctx (.op o defs args) = some (ρ1, mem1) := by
+        simp [Inst.exec, hbs, hex]
+      have he' := upgradeBmi2Inst_exec he
+      rw [hEq] at he' ⊢
+      simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at he'
+      obtain ⟨bs', hbs', ⟨ρ2, mem2, fl2⟩, hex', heq'⟩ := he'
+      cases heq'
+      simp [Inst.execXmm, hbs', hex']
+  | fused _ _ _ _ _ => exact h
+  | chain _ => exact h
+  | move _ _ => exact h
+  | zero _ => exact h
+  | vec16 _ _ _ _ => exact h
+  | vec _ => exact h
+  | call _ _ _ => exact h
+
+private theorem execSeq_upgradeBmi2 {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
+    {is : List (Inst VReg)} (h : execSeq ρ mem ctx is = some (ρ', mem')) :
+    execSeq ρ mem ctx (is.map upgradeBmi2Inst) = some (ρ', mem') := by
+  induction is generalizing ρ mem with
+  | nil => exact h
+  | cons hd tl ih =>
+      simp only [execSeq, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨ρ1, mem1⟩, h1, h2⟩ := h
+      simp only [List.map_cons, execSeq, Option.bind_eq_bind, upgradeBmi2Inst_exec h1]
+      exact ih h2
+
+private theorem upgradeBmi2Inst_uses (inst : Inst VReg) :
+    (upgradeBmi2Inst inst).uses = inst.uses := by
+  cases inst with
+  | op o defs args =>
+      cases defs with
+      | nil => rfl
+      | cons dst restD =>
+          cases restD with
+          | cons _ _ => rfl
+          | nil =>
+              cases args with
+              | nil => rfl
+              | cons a0 restA =>
+                  cases a0 with
+                  | m _ => rfl
+                  | i _ => rfl
+                  | r a =>
+                      cases restA with
+                      | nil => rfl
+                      | cons a1 restA2 =>
+                          cases restA2 with
+                          | cons _ _ => simp [upgradeBmi2Inst]
+                          | nil =>
+                              cases a1 with
+                              | m _ => rfl
+                              | r c =>
+                                  unfold upgradeBmi2Inst
+                                  by_cases h1 : (o.w == .w32 || o.w == .w64) = true
+                                  · simp only [h1, ↓reduceIte]
+                                    by_cases h2 : (o == row .shl o.w .MC) = true
+                                    · simp only [h2, ↓reduceIte]; rfl
+                                    · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+                                      by_cases h3 : (o == row .shr o.w .MC) = true
+                                      · simp only [h3, ↓reduceIte]; rfl
+                                      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+                                        by_cases h4 : (o == row .sar o.w .MC) = true
+                                        · simp only [h4, ↓reduceIte]; rfl
+                                        · simp only [h4, Bool.false_eq_true, ↓reduceIte]
+                                  · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+                              | i s =>
+                                  unfold upgradeBmi2Inst
+                                  by_cases h1 : (o.w == .w32 || o.w == .w64) = true
+                                  · simp only [h1, ↓reduceIte]
+                                    by_cases h2 : (decide (0 < X86.shiftCount o.w s) && decide (X86.shiftCount o.w s < o.w.bits)) = true
+                                    · simp only [h2, ↓reduceIte]
+                                      by_cases h3 : (o == row .ror o.w .MI) = true
+                                      · simp only [h3, ↓reduceIte]; rfl
+                                      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+                                        by_cases h4 : (o == row .rol o.w .MI) = true
+                                        · simp only [h4, ↓reduceIte]; rfl
+                                        · simp only [h4, Bool.false_eq_true, ↓reduceIte]
+                                    · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+                                  · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+  | fused _ _ _ _ _ => rfl
+  | chain _ => rfl
+  | move _ _ => rfl
+  | zero _ => rfl
+  | vec16 _ _ _ _ => rfl
+  | vec _ => rfl
+  | call _ _ _ => rfl
+
+private theorem readsOf_upgradeBmi2 (is : List (Inst VReg)) :
+    readsOf (is.map upgradeBmi2Inst) = readsOf is := by
+  induction is with
+  | nil => rfl
+  | cons hd tl ih =>
+      simp only [readsOf, List.map_cons, List.flatMap_cons, upgradeBmi2Inst_uses]
+      exact congrArg (_ ++ ·) ih
+
+private theorem map_upgradeBmi2_id_of_noShiftRot {is : List (Inst VReg)}
+    (h : ∀ i ∈ is, upgradeBmi2Inst i = i) : is.map upgradeBmi2Inst = is := by
+  induction is with
+  | nil => rfl
+  | cons hd tl ih =>
+      simp [h hd List.mem_cons_self, ih (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+
+private theorem movImm_noUpgrade {x : VReg} {k : Word} {c : Ctx} {st st' : St} {is : List (Inst VReg)}
+    (h : movImm x k c st = .ok (is, st')) : ∀ i ∈ is, upgradeBmi2Inst i = i := by
+  unfold movImm at h
+  split at h
+  · sel_simp [Option.some.injEq] at h; obtain ⟨rfl, _⟩ := h
+    intro i hi; simp at hi; subst hi; rfl
+  · split at h
+    · sel_simp [Option.some.injEq] at h; obtain ⟨rfl, _⟩ := h
+      intro i hi; simp at hi; subst hi; rfl
+    · split at h
+      · sel_simp [Option.some.injEq] at h; obtain ⟨rfl, _⟩ := h
+        intro i hi; simp at hi; subst hi; rfl
+      · sel_simp [Option.some.injEq] at h; obtain ⟨rfl, _⟩ := h
+        intro i hi; simp at hi; subst hi; rfl
+
+private theorem argReg_noUpgrade {a : Lir.Arg} {c : Ctx} {st st' : St} {v : VReg} {is : List (Inst VReg)}
+    (h : argReg a c st = .ok ((v, is), st')) : ∀ i ∈ is, upgradeBmi2Inst i = i := by
+  cases a with
+  | v _ => simp [argReg, pure] at h; obtain ⟨⟨_, rfl⟩, _⟩ := h; simp
+  | imm k =>
+      simp only [argReg, materialize] at h
+      rw [fresh_bind, bind_ok] at h
+      obtain ⟨pre, st1, hm, h⟩ := h
+      simp [pure] at h; obtain ⟨⟨_, rfl⟩, _⟩ := h
+      exact movImm_noUpgrade hm
+
+private theorem ext_same_nc {c : Ctx} {st st0 st' : St}
+    (hnext : st0.next = st'.next) (hcons : st0.consumed = st'.consumed)
+    (he : Ext c st st0) : Ext c st st' :=
+  ⟨hnext ▸ he.next, hcons ▸ he.consumed⟩
+
+private theorem pend_same_nc {c : Ctx} {st st0 st' : St} {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    (hcons : st0.consumed = st'.consumed)
+    (hp : Pend c st st' ρ mem ctx) : Pend c st st0 ρ mem ctx := by
+  simpa [Pend, hcons] using hp
+
+private theorem stmtOk_upgrade {c : Ctx} {st st0 st' : St} {s : Lir.Stmt} {is0 : List (Inst VReg)}
+    (hnext : st0.next = st'.next) (hcons : st0.consumed = st'.consumed)
+    (hok : StmtOk c st st0 s is0) : StmtOk c st st' s (is0.map upgradeBmi2Inst) := by
+  refine ⟨ext_same_nc hnext hcons hok.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+  rw [readsOf_upgradeBmi2] at hag
+  obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx (pend_same_nc hcons hp) hag
+  exact ⟨σ', execSeq_upgradeBmi2 he, hres⟩
+
+theorem selectShiftWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width} {a b : Lir.Arg}
+    {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
+    (ho : o = .shl ∨ o = .shr ∨ o = .sar)
+    (h : selectShiftWith .v3 x o w a b c st = .ok (is, st')) :
+    StmtOk c st st' (.assign x (.bin o w a b)) is := by
+  have hbase : ∀ is0 st0, selectShift x o w a b c st = .ok (is0, st0) →
+      StmtOk c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
+    have hbin : selectStmt i (.assign x (.bin o w a b)) c st = .ok (is0, st0) := by
+      rcases ho with rfl | rfl | rfl <;> exact h0
+    exact selectStmt_ok hi rfl hbin
+  unfold selectShiftWith at h
+  by_cases hw : (w == .w32 || w == .w64) = true
+  · simp only [IsaTarget.allowsBmi2, Bool.true_and, hw, ↓reduceIte] at h
+    cases b with
+    | imm k => exact hbase is st' h
+    | v cv =>
+        rw [bind_ok] at h; obtain ⟨⟨a', pre⟩, st1, ha, h⟩ := h
+        sel_simp [Option.some.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        have hw' : w = .w32 ∨ w = .w64 := by simpa [Bool.or_eq_true, beq_iff_eq] using hw
+        have hnn : narrowWidth w = false := by rcases hw' with rfl | rfl <;> rfl
+        have h0 : selectShift x o w a (.v cv) c st =
+            .ok (pre ++ [.op (row (shiftMnemonic o) w .MC) [x] [.r a', .r cv]], fireSt "shift.cl" st1) := by
+          unfold selectShift
+          cases a with
+          | v y =>
+              dsimp only; rw [useCount_bind, pure_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+              simp only [hnn, Bool.false_eq_true, ↓reduceIte, narrowed]
+              rw [pure_bind, fire_bind]; rfl
+          | imm ka =>
+              dsimp only; rw [pure_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+              simp only [hnn, Bool.false_eq_true, ↓reduceIte, narrowed]
+              rw [pure_bind, fire_bind]; rfl
+        have hmap : pre ++ [Inst.op (bmi2ShiftOp o w) [x] [.r a', .r cv]] =
+            (pre ++ [Inst.op (row (shiftMnemonic o) w .MC) [x] [.r a', .r cv]]).map upgradeBmi2Inst := by
+          simp only [List.map_append, map_upgradeBmi2_id_of_noShiftRot (argReg_noUpgrade ha), List.map_cons, List.map_nil]
+          congr 1; congr 1
+          rcases ho with rfl | rfl | rfl <;> rcases hw' with rfl | rfl <;> rfl
+        rw [hmap]
+        exact stmtOk_upgrade (st0 := fireSt "shift.cl" st1) (by simp) (by simp) (hbase _ _ h0)
+  · have hwf : (w == .w32 || w == .w64) = false := Bool.eq_false_iff.mpr hw
+    simp only [IsaTarget.allowsBmi2, hwf, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h
+    exact hbase is st' h
+
+theorem selectRotateWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width} {a b : Lir.Arg}
+    {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
+    (ho : o = .rol ∨ o = .ror)
+    (h : selectRotateWith .v3 x o w a b c st = .ok (is, st')) :
+    StmtOk c st st' (.assign x (.bin o w a b)) is := by
+  have hbase : ∀ is0 st0, selectRotate x o w a b c st = .ok (is0, st0) →
+      StmtOk c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
+    have hbin : selectStmt i (.assign x (.bin o w a b)) c st = .ok (is0, st0) := by
+      rcases ho with rfl | rfl <;> exact h0
+    exact selectStmt_ok hi rfl hbin
+  unfold selectRotateWith at h
+  by_cases hw : (w == .w32 || w == .w64) = true
+  · simp only [IsaTarget.allowsBmi2, Bool.true_and, hw, ↓reduceIte] at h
+    have hw' : w = .w32 ∨ w = .w64 := by simpa [Bool.or_eq_true, beq_iff_eq] using hw
+    have hnn : narrowWidth w = false := by rcases hw' with rfl | rfl <;> rfl
+    cases b with
+    | v cv => exact hbase is st' h
+    | imm k =>
+        rw [bind_ok] at h; obtain ⟨⟨a', pre⟩, st1, ha, h⟩ := h
+        by_cases hr0 : (((k &&& Lir.shiftMask w).toNat % w.bits) == 0) = true
+        · simp only [hr0, ↓reduceIte] at h
+          sel_simp [Option.some.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+          have h0 : selectRotate x o w a (.imm k) c st = .ok (pre ++ truncTo w x a', fireSt "rotate.zero" st1) := by
+            unfold selectRotate; rw [bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+            simp only [hr0, ↓reduceIte]
+            rw [fire_bind]; rfl
+          exact hbase _ _ h0
+        · have hr0f : (((k &&& Lir.shiftMask w).toNat % w.bits) == 0) = false := Bool.eq_false_iff.mpr hr0
+          simp only [hr0f, Bool.false_eq_true, ↓reduceIte] at h
+          sel_simp [Option.some.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+          have h0 : selectRotate x o w a (.imm k) c st =
+              .ok (pre ++ [.op (row (rotateMnemonic o) w .MI) [x] [.r a', .i (UInt64.ofNat ((k &&& Lir.shiftMask w).toNat % w.bits))]], fireSt "rotate.imm" st1) := by
+            unfold selectRotate; rw [bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+            simp only [hr0f, Bool.false_eq_true, ↓reduceIte, hnn, narrowed]
+            rw [pure_bind, fire_bind]; rfl
+          have hrPos : 0 < (k &&& Lir.shiftMask w).toNat % w.bits :=
+            Nat.pos_of_ne_zero (fun h0' => by rw [h0'] at hr0f; simp at hr0f)
+          have hrLt : (k &&& Lir.shiftMask w).toNat % w.bits < w.bits := Nat.mod_lt _ (by rcases hw' with rfl | rfl <;> decide)
+          have hsc : X86.shiftCount w (UInt64.ofNat ((k &&& Lir.shiftMask w).toNat % w.bits)) = (k &&& Lir.shiftMask w).toNat % w.bits :=
+            shiftCount_ofNat_lt hw' hrLt
+          have hmap : pre ++ [Inst.op (X86.Op.rorxRMI8 w) [x] [.r a', .i (UInt64.ofNat (if o == .rol then w.bits - (k &&& Lir.shiftMask w).toNat % w.bits else (k &&& Lir.shiftMask w).toNat % w.bits))]] =
+              (pre ++ [Inst.op (row (rotateMnemonic o) w .MI) [x] [.r a', .i (UInt64.ofNat ((k &&& Lir.shiftMask w).toNat % w.bits))]]).map upgradeBmi2Inst := by
+            simp only [List.map_append, map_upgradeBmi2_id_of_noShiftRot (argReg_noUpgrade ha), List.map_cons, List.map_nil]
+            congr 1; congr 1
+            rcases ho with rfl | rfl <;> rcases hw' with rfl | rfl <;>
+              simp only [upgradeBmi2Inst, rotateMnemonic, row, hsc, hrPos, hrLt,
+                decide_true, Bool.and_self, beq_self_eq_true, Bool.or_true, Bool.true_or,
+                ↓reduceIte]
+              <;> rfl
+          rw [hmap]
+          exact stmtOk_upgrade (st0 := fireSt "rotate.imm" st1) (by simp) (by simp) (hbase _ _ h0)
+  · have hwf : (w == .w32 || w == .w64) = false := Bool.eq_false_iff.mpr hw
+    simp only [IsaTarget.allowsBmi2, hwf, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h
+    exact hbase is st' h
 
 theorem selectMulWideWith_base_eq_demote {i : Nat} {lo hi : VReg} {a b : Lir.Arg}
     {c : Ctx} {st st' : St} {is : List (Inst VReg)}
@@ -767,8 +1384,25 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
     (h : selectStmtWith isa i s c st = .ok (is, st')) : StmtOk c st st' s is := by
   cases isa with
   | v3 =>
-      rw [selectStmtWith_v3] at h
-      exact selectStmt_ok hi hs h
+      cases s with
+      | limb r1 r2 op =>
+          have h' : selectLimb i r1 r2 op c st = .ok (is, st') := by
+            simpa [selectStmtWith, selectLimbWith_v3] using h
+          exact selectStmt_ok (s := .limb r1 r2 op) hi rfl h'
+      | assign x r =>
+          cases r with
+          | bin o w a b =>
+              cases o with
+              | shl => exact selectShiftWith_v3_ok hi (.inl rfl) h
+              | shr => exact selectShiftWith_v3_ok hi (.inr (.inl rfl)) h
+              | sar => exact selectShiftWith_v3_ok hi (.inr (.inr rfl)) h
+              | rol => exact selectRotateWith_v3_ok hi (.inl rfl) h
+              | ror => exact selectRotateWith_v3_ok hi (.inr rfl) h
+              | add | sub | mul | and | or | xor | udiv | urem =>
+                  exact selectStmt_ok (s := .assign x (.bin _ w a b)) hi rfl h
+          | _ => exact selectStmt_ok hi hs h
+      | store _ _ _ => exact selectStmt_ok hi hs h
+      | call _ _ _ => simp [Lir.Stmt.isCall] at hs
   | base =>
       cases s with
       | limb r1 r2 op =>
@@ -778,20 +1412,123 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
           rw [readsOf_demoteMulx] at hag
           obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag
           exact ⟨σ', execSeq_demoteMulx he, hres⟩
-      | assign _ _ => exact selectStmt_ok hi hs h
+      | assign x r =>
+          have h' : selectAssign i x r c st = .ok (is, st') := by
+            simpa [selectStmtWith, selectAssignWith_base] using h
+          exact selectStmt_ok (s := .assign x r) hi rfl h'
       | store _ _ _ => exact selectStmt_ok hi hs h
       | call _ _ _ => simp [Lir.Stmt.isCall] at hs
 
 /-! ## 5. Program-level `selectWith` and `Sem.Sim Eq id` -/
 
-/-- ISA-targeted program selection: `.v3` preserves existing `Select.select` identically;
-`.base` targets portable x86-64-v1 + SSE2 (`mulM .w64` in place of BMI2 `mulxVRM .w64`). -/
+/-- ISA-targeted program selection:
+- `.v3` enables BMI2 (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`);
+- `.base` targets portable x86-64-v1 + SSE2 (`mulM .w64`, portable shifts/rotates). -/
 def selectWith (isa : IsaTarget) (p : Lir.Program) : Except Error VProgram :=
   match isa with
-  | .v3 => Select.select p
+  | .v3 => (Select.select p).map upgradeBmi2Program
   | .base => (Select.select p).map demoteMulxProgram
 
-theorem selectWith_v3 (p : Lir.Program) : selectWith .v3 p = Select.select p := rfl
+private theorem enter_upgradeBmi2 (p : VProgram) :
+    Xv.enter (upgradeBmi2Program p) = Xv.enter p := by
+  funext g vals
+  simp only [Xv.enter, upgradeBmi2Program, Array.getElem?_map, Option.bind_eq_bind]
+  cases p.funcs[g]? <;> rfl
+
+private theorem upgradeBmi2Program_step_eq (p : VProgram) {s : State} {r : XStep}
+    (h : Xv.step p s = r) (hne : r ≠ .stuck) :
+    Xv.step (upgradeBmi2Program p) s = r := by
+  unfold Xv.step at h ⊢
+  cases hs : s.stack with
+  | nil => simp only [hs] at h; exact absurd h.symm hne
+  | cons fr rest =>
+      simp only [hs] at h ⊢
+      cases hf : p.funcs[fr.fn]? with
+      | none => simp only [hf] at h; exact absurd h.symm hne
+      | some f =>
+          simp only [hf] at h
+          have hf' : (upgradeBmi2Program p).funcs[fr.fn]? = some (upgradeBmi2Func f) := by
+            simp [upgradeBmi2Program, hf]
+          simp only [hf']
+          cases hb : f.blocks[fr.label]? with
+          | none => simp only [hb] at h; exact absurd h.symm hne
+          | some b =>
+              simp only [hb] at h
+              have hb' : (upgradeBmi2Func f).blocks[fr.label]? = some (upgradeBmi2Block b) := by
+                simp [upgradeBmi2Func, hb]
+              simp only [hb']
+              have hsz : (upgradeBmi2Block b).body.size = b.body.size := by
+                simp [upgradeBmi2Block]
+              by_cases hpos : fr.pos < b.body.size
+              · have hpos' : fr.pos < (upgradeBmi2Block b).body.size := hsz ▸ hpos
+                simp only [hpos, ↓reduceDIte] at h
+                simp only [hpos', ↓reduceDIte]
+                have hget : (upgradeBmi2Block b).body[fr.pos] = upgradeBmi2Inst b.body[fr.pos] := by
+                  simp [upgradeBmi2Block]
+                rw [hget]
+                generalize b.body[fr.pos] = inst at h ⊢
+                cases inst with
+                | call g args rets =>
+                    simpa [upgradeBmi2Inst, enter_upgradeBmi2] using h
+                | op o defs args =>
+                    cases hex : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx with
+                    | none =>
+                        simp [hex] at h; exact absurd h.symm hne
+                    | some res =>
+                        obtain ⟨ρ', xmms', mem'⟩ := res
+                        have hex' := upgradeBmi2Inst_execXmm hex
+                        simp only [hex] at h
+                        obtain ⟨o', args', hEq⟩ := upgradeBmi2Inst_is_op o defs args
+                        rw [hEq] at hex' ⊢
+                        simp [hex', ← h]
+                | fused _ _ _ _ _ => exact h
+                | chain _ => exact h
+                | move _ _ => exact h
+                | zero _ => exact h
+                | vec16 _ _ _ _ => exact h
+                | vec _ => exact h
+              · have hpos' : ¬ (fr.pos < (upgradeBmi2Block b).body.size) := hsz ▸ hpos
+                simp only [hpos, ↓reduceDIte] at h
+                simp only [hpos', ↓reduceDIte]
+                have hte : ∀ ρ e s0, Xv.takeEdge (upgradeBmi2Func f) s0 fr rest ρ e =
+                    Xv.takeEdge f s0 fr rest ρ e := by
+                  intro ρ e s0
+                  simp only [Xv.takeEdge, upgradeBmi2Func, Array.getElem?_map]
+                  cases readAll ρ e.args with
+                  | none => rfl
+                  | some vals => cases f.blocks[e.target]? <;> rfl
+                simp only [upgradeBmi2Block]
+                cases ht : b.term <;> simp only [ht] at h <;> simpa [hte, enter_upgradeBmi2] using h
+
+theorem upgradeBmi2Program_sim (p : VProgram) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx)
+      (fun k => Xv.eval (upgradeBmi2Program p) k args mem ctx) := by
+  have hfwd : Sem.Forward (Xv.step p) (Xv.step (upgradeBmi2Program p)) Eq Eq := by
+    refine ⟨?_, ?_⟩
+    · intro s₁ s₁' s₂ b hEq hst
+      subst hEq
+      have hst' := upgradeBmi2Program_step_eq p hst (by simp)
+      cases b with
+      | false =>
+          exact .inl ⟨0, s₁', Sem.Star.free hst' (Sem.Star.refl _), Nat.le_refl _, rfl⟩
+      | true =>
+          exact .inl ⟨1, s₁', Sem.Star.charge hst' (Sem.Star.refl _), Nat.le_refl _, rfl⟩
+    · intro s₁ s₂ r hEq hfin hns
+      subst hEq
+      have hne : Xv.step p s₁ ≠ .stuck := by
+        intro hst; rw [hst] at hfin; cases hfin; exact hns rfl
+      have hst' := upgradeBmi2Program_step_eq p rfl hne
+      exact .inl ⟨0, s₁, r, Sem.Star.refl _, hst' ▸ hfin, Sem.Result.Refines.refl (fun _ => rfl)⟩
+  have hinit : State.initial (upgradeBmi2Program p) args mem ctx = State.initial p args mem ctx := by
+    rw [State.initial, State.initial, enter_upgradeBmi2]; rfl
+  cases hi : State.initial p args mem ctx with
+  | none =>
+      have hs : ∀ k, Xv.eval p k args mem ctx = .stuck := fun k => by simp [Xv.eval, hi]
+      exact { forward := fun k _ => ⟨0, (hs k) ▸ .stuck⟩
+              timeout := fun k hk => absurd ((hs k).symm.trans hk) (by simp) }
+  | some s =>
+      have hi' : State.initial (upgradeBmi2Program p) args mem ctx = some s := hinit.trans hi
+      exact hfwd.sim rfl (Xv.runs_eval hi) (Xv.runs_eval hi')
 
 private theorem enter_demoteMulx (p : VProgram) :
     Xv.enter (demoteMulxProgram p) = Xv.enter p := by
@@ -900,7 +1637,15 @@ theorem selectWith_sim (isa : IsaTarget) {p : Lir.Program} {q : VProgram}
     (h : selectWith isa p = .ok q) (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
   cases isa with
-  | v3 => exact Select.sim h args mem ctx
+  | v3 =>
+      simp only [selectWith, Except.map] at h
+      cases hs : Select.select p with
+      | error e => simp [hs] at h
+      | ok vp =>
+          simp [hs] at h; subst h
+          exact (Sem.Sim.comp (Xv.eval_mono (upgradeBmi2Program vp) args mem ctx)
+            (Select.sim hs args mem ctx) (upgradeBmi2Program_sim vp args mem ctx)).mono
+            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   | base =>
       simp only [selectWith, Except.map] at h
       cases hs : Select.select p with

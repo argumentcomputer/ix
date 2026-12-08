@@ -641,42 +641,42 @@ private inductive FuncOpt (f f' : Func VReg) : Prop where
 private theorem FuncOpt.params {f f' : Func VReg} (hf : FuncOpt f f') : f'.params = f.params := by
   cases hf with | same h => rw [h] | opt h _ _ _ _ _ _ => exact h
 
-private theorem findBlockPlan_spec {b : Block VReg} {sp : SlicePlan} (h : findBlockPlan b = some sp) :
+private theorem findBlockPlanWith_spec {isa : IsaTarget} {b : Block VReg} {sp : SlicePlan} (h : findBlockPlanWith isa b = some sp) :
     b.body.toList = sp.pfx ++ sp.slice ++ sp.sfx ∧
     8 ≤ sp.slice.length ∧
     validateVecSlice sp.base sp.rowOffs sp.slice sp.vec sp.dead = true := by
-  unfold findBlockPlan at h
+  unfold findBlockPlanWith at h
   obtain ⟨_, ⟨rawStart, rawRun⟩, _, _, hsome, _⟩ := List.findSome?_eq_some_iff.1 h
   simp only [bind, Option.bind_eq_some_iff, guard, pure, Option.some.injEq] at hsome
   obtain ⟨_, hlen, ⟨base, rowOffs⟩, _, vec, _, _, _, _, hval, _, hbeq, rfl⟩ := hsome
   exact ⟨by simpa [beq_iff_eq] using hbeq, by simpa using hlen, by simpa using hval⟩
 
-private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
-  unfold optFunc
+private theorem funcOpt_of_optFuncWith (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) := by
+  unfold optFuncWith
   by_cases hpre : funcHasVec f || !hasCandidate f
   · simp only [hpre, ↓reduceIte]; exact .same rfl
   · simp only [hpre, Bool.false_eq_true, ↓reduceIte]
     have hnoVec : funcHasVec f = false := by
       simp only [Bool.or_eq_true, Bool.not_eq_true', not_or] at hpre
       cases hv : funcHasVec f <;> simp_all
-    let plans := f.blocks.toList.map fun b => (b, findBlockPlan b)
+    let plans := f.blocks.toList.map fun b => (b, findBlockPlanWith isa b)
     by_cases hallNone : plans.all (fun p => p.2.isNone)
     · change FuncOpt f (if plans.all (fun p => p.2.isNone) then _ else _)
       simp only [hallNone, ↓reduceIte]; exact .same rfl
     · change FuncOpt f (if plans.all (fun p => p.2.isNone) then _ else _)
-      simp only [hallNone, ↓reduceIte]
+      simp only [hallNone]
       let dead := plans.flatMap fun p => match p.2 with | some sp => sp.dead | none => []
       by_cases hav : plans.all (planAvoids dead)
       · change FuncOpt f (if plans.all (planAvoids dead) then _ else _)
         simp only [hav, ↓reduceIte]
         refine .opt rfl rfl rfl (by simp) hnoVec dead fun l b hb => ?_
         have hbl : f.blocks.toList[l]? = some b := by simpa using hb
-        have hplanMem : (b, findBlockPlan b) ∈ plans :=
+        have hplanMem : (b, findBlockPlanWith isa b) ∈ plans :=
           List.mem_map.2 ⟨b, List.mem_of_getElem? hbl, rfl⟩
-        have hpa : planAvoids dead (b, findBlockPlan b) = true :=
-          List.all_eq_true.1 hav (b, findBlockPlan b) hplanMem
-        refine ⟨applyPlan (b, findBlockPlan b), by simp [List.getElem?_map, hbl], ?_⟩
-        cases hfp : findBlockPlan b with
+        have hpa : planAvoids dead (b, findBlockPlanWith isa b) = true :=
+          List.all_eq_true.1 hav (b, findBlockPlanWith isa b) hplanMem
+        refine ⟨applyPlan (b, findBlockPlanWith isa b), by simp [List.getElem?_map, hbl], ?_⟩
+        cases hfp : findBlockPlanWith isa b with
         | none =>
             simp only [hfp, applyPlan, planAvoids, blockAvoids, instsAvoid, termAvoids,
               Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.mem_append] at hpa ⊢
@@ -685,7 +685,7 @@ private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
               fun u hu => by simpa [List.contains_iff_mem] using hpa.2 u (.inr hu),
               .inl ⟨rfl, fun i hi u hu => by simpa [List.contains_iff_mem] using hpa.1 i hi u hu⟩⟩
         | some sp =>
-            obtain ⟨hbody, hlen, hval⟩ := findBlockPlan_spec hfp
+            obtain ⟨hbody, hlen, hval⟩ := findBlockPlanWith_spec hfp
             simp only [hfp, applyPlan, planAvoids, instsAvoid, termAvoids,
               Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.mem_append] at hpa ⊢
             have hdeadSub : ∀ d ∈ sp.dead, d ∈ dead := fun d hd =>
@@ -699,7 +699,7 @@ private theorem funcOpt_of_optFunc (f : Func VReg) : FuncOpt f (optFunc f) := by
                   simpa [List.contains_iff_mem] using hpa.1.1.2 (.vec vi) (List.mem_map.2 ⟨vi, hvi, rfl⟩) u hu,
                 fun i hi u hu => by simpa [List.contains_iff_mem] using hpa.1.2 i hi u hu⟩⟩
       · change FuncOpt f (if plans.all (planAvoids dead) then _ else _)
-        simp only [hav, ↓reduceIte]; exact .same rfl
+        simp only [hav]; exact .same rfl
 
 private def XmmSync (q : VProgram) (fn : FunId) (xmms₁ xmms₂ : X86.Xmms) : Prop :=
   (q.funcs[fn]?.map funcHasVec == some true) → xmms₁ = xmms₂
@@ -707,10 +707,10 @@ private def XmmSync (q : VProgram) (fn : FunId) (xmms₁ xmms₂ : X86.Xmms) : P
 /-- Position/state relation for a single frame (top frame may stutter inside a
 validated `SlicePlan`; caller frames are always outside slices because slices
 contain no calls, possibly right at `sp.pfx.length` after a call ending `pfx`). -/
-private def FrameRel (q : VProgram) (isTop : Bool) (mem₁ mem₂ : Memory) (ctx : Word)
+private def FrameRel (isa : IsaTarget) (q : VProgram) (isTop : Bool) (mem₁ mem₂ : Memory) (ctx : Word)
     (fr fr' : Frame) : Prop :=
   fr'.fn = fr.fn ∧ fr'.label = fr.label ∧ fr'.dsts = fr.dsts ∧
-  ∃ f f', q.funcs[fr.fn]? = some f ∧ (optProgram q).funcs[fr'.fn]? = some f' ∧
+  ∃ f f', q.funcs[fr.fn]? = some f ∧ (optProgramWith isa q).funcs[fr'.fn]? = some f' ∧
     ((f' = f ∧ fr' = fr ∧ (isTop = true → mem₁ = mem₂)) ∨
      (∃ (_hnoVec : funcHasVec f = false) (dead : List VReg)
         (_hblocks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
@@ -738,23 +738,23 @@ private def FrameRel (q : VProgram) (isTop : Bool) (mem₁ mem₂ : Memory) (ctx
              fr'.pos = fr.pos - sp.slice.length + sp.vec.length ∧
              EnvEq dead fr.env fr'.env ∧ (isTop = true → mem₁ = mem₂)))))))
 
-private def StackRel (q : VProgram) (mem₁ mem₂ : Memory) (ctx : Word) : List Frame → List Frame → Prop
+private def StackRel (isa : IsaTarget) (q : VProgram) (mem₁ mem₂ : Memory) (ctx : Word) : List Frame → List Frame → Prop
   | [], [] => True
   | fr :: rest, fr' :: rest' =>
-      FrameRel q true mem₁ mem₂ ctx fr fr' ∧
-      ListRel (FrameRel q false mem₁ mem₂ ctx) rest rest'
+      FrameRel isa q true mem₁ mem₂ ctx fr fr' ∧
+      ListRel (FrameRel isa q false mem₁ mem₂ ctx) rest rest'
   | _, _ => False
 
-private def StateRel (q : VProgram) (s₁ s₂ : Xv.State) : Prop :=
+private def StateRel (isa : IsaTarget) (q : VProgram) (s₁ s₂ : Xv.State) : Prop :=
   s₂.ctx = s₁.ctx ∧ s₂.xmms.size = 16 ∧
   (match s₁.stack with
    | [] => s₂.stack = [] ∧ s₁.mem = s₂.mem
    | fr :: _ => XmmSync q fr.fn s₁.xmms s₂.xmms) ∧
-  StackRel q s₁.mem s₂.mem s₁.ctx s₁.stack s₂.stack
+  StackRel isa q s₁.mem s₂.mem s₁.ctx s₁.stack s₂.stack
 
-private theorem frameRel_false_mem_irrel {q : VProgram} {m1 m2 m1' m2' : Memory} {ctx : Word}
-    {fr fr' : Frame} (h : FrameRel q false m1 m2 ctx fr fr') :
-    FrameRel q false m1' m2' ctx fr fr' := by
+private theorem frameRel_false_mem_irrel {isa : IsaTarget} {q : VProgram} {m1 m2 m1' m2' : Memory} {ctx : Word}
+    {fr fr' : Frame} (h : FrameRel isa q false m1 m2 ctx fr fr') :
+    FrameRel isa q false m1' m2' ctx fr fr' := by
   obtain ⟨hfn, hl, hd, f, f', hfq, hfq', hcases⟩ := h
   refine ⟨hfn, hl, hd, f, f', hfq, hfq', ?_⟩
   rcases hcases with ⟨heq, hfr, _⟩ | ⟨hnv, dead, hblks, b, b', hb, hb', hbo, hbcase⟩
@@ -768,17 +768,17 @@ private theorem frameRel_false_mem_irrel {q : VProgram} {m1 m2 m1' m2' : Memory}
       · cases ht
       · exact .inr (.inr ⟨h1', h2', h3', (fun hc => nomatch hc)⟩)
 
-private theorem stackRel_false_mem_irrel {q : VProgram} {m1 m2 m1' m2' : Memory} {ctx : Word}
-    {rest rest' : List Frame} (h : ListRel (FrameRel q false m1 m2 ctx) rest rest') :
-    ListRel (FrameRel q false m1' m2' ctx) rest rest' :=
+private theorem stackRel_false_mem_irrel {isa : IsaTarget} {q : VProgram} {m1 m2 m1' m2' : Memory} {ctx : Word}
+    {rest rest' : List Frame} (h : ListRel (FrameRel isa q false m1 m2 ctx) rest rest') :
+    ListRel (FrameRel isa q false m1' m2' ctx) rest rest' :=
   h.imp fun _ _ hfr => frameRel_false_mem_irrel hfr
 
-private theorem resume_caller_rel {q : VProgram} {m0 m0' mem : Memory} {ctx : Word}
+private theorem resume_caller_rel {isa : IsaTarget} {q : VProgram} {m0 m0' mem : Memory} {ctx : Word}
     {c c' : Frame} {vals : List Word} {ρ : Env}
-    (hc : FrameRel q false m0 m0' ctx c c')
+    (hc : FrameRel isa q false m0 m0' ctx c c')
     (hbp : Lir.bindParams c.env c.dsts vals = some ρ) :
     ∃ σ, Lir.bindParams c'.env c'.dsts vals = some σ ∧
-      FrameRel q true mem mem ctx { c with env := ρ, dsts := [] } { c' with env := σ, dsts := [] } := by
+      FrameRel isa q true mem mem ctx { c with env := ρ, dsts := [] } { c' with env := σ, dsts := [] } := by
   obtain ⟨hfn, hl, hd, f, f', hfq, hfq', hcases⟩ := hc
   rcases hcases with ⟨hfeq, rfl, _⟩ | ⟨hnv, dead, hblks, b, b', hb, hb', hbo, hbcase⟩
   · exact ⟨ρ, hbp, rfl, rfl, rfl, f, f', hfq, hfq', .inl ⟨hfeq, rfl, fun _ => rfl⟩⟩
@@ -804,13 +804,13 @@ private theorem resume_caller_rel {q : VProgram} {m0 m0' mem : Memory} {ctx : Wo
           .inr ⟨hnv, dead, hblks, b, b', hb, hb', hbo, .inr ⟨sp, h1, h2, h3, h4, h5, h6, hv6, h7,
             .inr (.inr ⟨hge, hpos, henv', fun _ => rfl⟩)⟩⟩⟩
 
-private theorem enter_block_opt_rel {q : VProgram} {f f' : Func VReg}
+private theorem enter_block_opt_rel {isa : IsaTarget} {q : VProgram} {f f' : Func VReg}
     {hnv : funcHasVec f = false} {dead : List VReg}
     (hblks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
     {mem : Memory} {ctx : Word} {fn : FunId} {l : Label} {b : Block VReg} {ρ σ : Env} {dsts : List VReg}
-    (hfq : q.funcs[fn]? = some f) (hfq' : (optProgram q).funcs[fn]? = some f')
+    (hfq : q.funcs[fn]? = some f) (hfq' : (optProgramWith isa q).funcs[fn]? = some f')
     (hb : f.blocks[l]? = some b) (heq : EnvEq dead ρ σ) :
-    FrameRel q true mem mem ctx ⟨fn, l, 0, ρ, dsts⟩ ⟨fn, l, 0, σ, dsts⟩ := by
+    FrameRel isa q true mem mem ctx ⟨fn, l, 0, ρ, dsts⟩ ⟨fn, l, 0, σ, dsts⟩ := by
   obtain ⟨b', hb', hbo⟩ := hblks l b hb
   refine ⟨rfl, rfl, rfl, f, f', hfq, hfq', .inr ⟨hnv, dead, hblks, b, b', hb, hb', hbo, ?_⟩⟩
   rcases hbo.cases with ⟨rfl, havB⟩ | ⟨sp, h1, h2, h3, h4, h5, h6, hv6, h7⟩
@@ -821,23 +821,23 @@ private theorem enter_block_opt_rel {q : VProgram} {f f' : Func VReg}
     · have hpz : sp.pfx.length = 0 := by omega
       exact .inr (.inl ⟨rfl, by dsimp; omega, by dsimp; omega, hpz.symm, ρ, heq, by simp⟩)
 
-private theorem enter_rel {q : VProgram} {g : FunId} {vals : List Word} {callee : Frame}
+private theorem enter_rel {isa : IsaTarget} {q : VProgram} {g : FunId} {vals : List Word} {callee : Frame}
     (mem : Memory) (ctx : Word) (he : Xv.enter q g vals = some callee) :
-    Xv.enter (optProgram q) g vals = some callee ∧ FrameRel q true mem mem ctx callee callee := by
+    Xv.enter (optProgramWith isa q) g vals = some callee ∧ FrameRel isa q true mem mem ctx callee callee := by
   unfold Xv.enter at he ⊢
   simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at he
   obtain ⟨f, hfg, ρ, hbp, rfl⟩ := he
-  have hfg' : (optProgram q).funcs[g]? = some (optFunc f) := by
-    simp [optProgram, Array.getElem?_eq_getElem (Array.getElem?_eq_some_iff.1 hfg).1,
+  have hfg' : (optProgramWith isa q).funcs[g]? = some (optFuncWith isa f) := by
+    simp [optProgramWith, Array.getElem?_eq_getElem (Array.getElem?_eq_some_iff.1 hfg).1,
       show f = q.funcs[g]'(Array.getElem?_eq_some_iff.1 hfg).1 from by
         have := Array.getElem?_eq_some_iff.1 hfg; exact this.2.symm]
-  have hf := funcOpt_of_optFunc f
-  have h1 : Xv.enter (optProgram q) g vals = some { fn := g, label := 0, pos := 0, env := ρ, dsts := [] } := by
+  have hf := funcOpt_of_optFuncWith isa f
+  have h1 : Xv.enter (optProgramWith isa q) g vals = some { fn := g, label := 0, pos := 0, env := ρ, dsts := [] } := by
     simp [Xv.enter, hfg', hf.params, hbp]
   refine ⟨h1, ?_⟩
   cases hf with
   | same hfeq =>
-      exact ⟨rfl, rfl, rfl, f, optFunc f, hfg, hfg', .inl ⟨hfeq, rfl, fun _ => rfl⟩⟩
+      exact ⟨rfl, rfl, rfl, f, optFuncWith isa f, hfg, hfg', .inl ⟨hfeq, rfl, fun _ => rfl⟩⟩
   | opt _ _ _ _ hnv dead hblks =>
       cases hb0 : f.blocks[0]? with
       | none =>
@@ -845,26 +845,26 @@ private theorem enter_rel {q : VProgram} {g : FunId} {vals : List Word} {callee 
             cases hsz : f.blocks.size with
             | zero => rfl
             | succ n => rw [Array.getElem?_eq_getElem (by omega)] at hb0; cases hb0
-          have hfeq : optFunc f = f := by
-            unfold optFunc
+          have hfeq : optFuncWith isa f = f := by
+            unfold optFuncWith
             have hnc : hasCandidate f = false := by
               unfold hasCandidate
               have hnil : f.blocks.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hsz0)
               simp [hnil]
             simp [hnc]
-          exact ⟨rfl, rfl, rfl, f, optFunc f, hfg, hfg', .inl ⟨hfeq, rfl, fun _ => rfl⟩⟩
+          exact ⟨rfl, rfl, rfl, f, optFuncWith isa f, hfg, hfg', .inl ⟨hfeq, rfl, fun _ => rfl⟩⟩
       | some b0 =>
           exact enter_block_opt_rel (hnv := hnv) hblks hfg hfg' hb0 (EnvEq.refl _ _)
 
-private theorem takeEdge_same {q : VProgram} {f : Func VReg}
+private theorem takeEdge_same {isa : IsaTarget} {q : VProgram} {f : Func VReg}
     {s₁ s₂ : Xv.State} {fr : Frame} {rest rest' : List Frame} {ρ : Env} {e : Edge VReg}
     {s₁' : Xv.State} {b : Bool}
-    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgram q).funcs[fr.fn]? = some f)
+    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramWith isa q).funcs[fr.fn]? = some f)
     (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem) (hxmSz : s₂.xmms.size = 16)
     (hxm : XmmSync q fr.fn s₁.xmms s₂.xmms)
-    (hrest : ListRel (FrameRel q false s₁.mem s₂.mem s₁.ctx) rest rest')
+    (hrest : ListRel (FrameRel isa q false s₁.mem s₂.mem s₁.ctx) rest rest')
     (hs : Xv.takeEdge f s₁ fr rest ρ e = .next s₁' b) :
-    ∃ s₂', Xv.takeEdge f s₂ fr rest' ρ e = .next s₂' b ∧ StateRel q s₁' s₂' := by
+    ∃ s₂', Xv.takeEdge f s₂ fr rest' ρ e = .next s₂' b ∧ StateRel isa q s₁' s₂' := by
   unfold Xv.takeEdge at hs ⊢
   cases hra : readAll ρ e.args with
   | none => simp [hra] at hs
@@ -884,18 +884,18 @@ private theorem takeEdge_same {q : VProgram} {f : Func VReg}
                 ⟨rfl, rfl, rfl, f, f, hfq, hfq', .inl ⟨rfl, rfl, fun _ => hmem⟩⟩,
                 stackRel_false_mem_irrel hrest⟩
 
-private theorem takeEdge_opt {q : VProgram} {f f' : Func VReg}
+private theorem takeEdge_opt {isa : IsaTarget} {q : VProgram} {f f' : Func VReg}
     {hnv : funcHasVec f = false} {dead : List VReg}
     (hblks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
     {s₁ s₂ : Xv.State} {fr fr' : Frame} {rest rest' : List Frame} {ρ σ : Env} {e : Edge VReg}
     {s₁' : Xv.State} {b : Bool}
     (hfn : fr'.fn = fr.fn) (hl : fr'.label = fr.label) (hd : fr'.dsts = fr.dsts)
-    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgram q).funcs[fr'.fn]? = some f')
+    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramWith isa q).funcs[fr'.fn]? = some f')
     (hctx : s₂.ctx = s₁.ctx) (hmem : s₁.mem = s₂.mem) (hxmSz : s₂.xmms.size = 16)
     (heq : EnvEq dead ρ σ) (he : ∀ u ∈ e.args, u ∉ dead)
-    (hrest : ListRel (FrameRel q false s₁.mem s₂.mem s₁.ctx) rest rest')
+    (hrest : ListRel (FrameRel isa q false s₁.mem s₂.mem s₁.ctx) rest rest')
     (hs : Xv.takeEdge f s₁ fr rest ρ e = .next s₁' b) :
-    ∃ s₂', Xv.takeEdge f' s₂ fr' rest' σ e = .next s₂' b ∧ StateRel q s₁' s₂' := by
+    ∃ s₂', Xv.takeEdge f' s₂ fr' rest' σ e = .next s₂' b ∧ StateRel isa q s₁' s₂' := by
   unfold Xv.takeEdge at hs ⊢
   cases hra : readAll ρ e.args with
   | none => simp [hra] at hs
@@ -953,21 +953,21 @@ private theorem slice_no_call_no_vec {base : Option (Base VReg)} {rowOffs : Arra
               · exact ih stm st2 hrest i hi
         exact hfold slice _ sc hsc
 
-private theorem step_term_opt {q : VProgram} {f f' : Func VReg}
+private theorem step_term_opt {isa : IsaTarget} {q : VProgram} {f f' : Func VReg}
     {hnv : funcHasVec f = false} {dead : List VReg}
     (hblks : ∀ (l : Label) (b : Block VReg), f.blocks[l]? = some b → ∃ b', f'.blocks[l]? = some b' ∧ BlockOpt dead b b')
     {b b' : Block VReg} {fr fr' : Frame} {rest rest' : List Frame}
     {ctx₁ : Word} {xmms₁ xmms₂ : X86.Xmms} {mem : Memory} {s₁' : Xv.State} {tk : Bool}
     (hfn : fr'.fn = fr.fn) (hl : fr'.label = fr.label) (hd : fr'.dsts = fr.dsts)
-    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgram q).funcs[fr'.fn]? = some f')
+    (hfq : q.funcs[fr.fn]? = some f) (hfq' : (optProgramWith isa q).funcs[fr'.fn]? = some f')
     (hb : f.blocks[fr.label]? = some b) (hb' : f'.blocks[fr'.label]? = some b')
     (hbo : BlockOpt dead b b')
     (hnotLt : ¬ fr.pos < b.body.size) (hnotLt' : ¬ fr'.pos < b'.body.size)
     (hxmSz : xmms₂.size = 16) (heq : EnvEq dead fr.env fr'.env)
-    (hrest : ListRel (FrameRel q false mem mem ctx₁) rest rest')
+    (hrest : ListRel (FrameRel isa q false mem mem ctx₁) rest rest')
     (hs : Xv.step q { mem, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .next s₁' tk) :
-    ∃ s₂', Sem.Star (Xv.step (optProgram q)) { mem, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } tk.toNat s₂' ∧
-      StateRel q s₁' s₂' := by
+    ∃ s₂', Sem.Star (Xv.step (optProgramWith isa q)) { mem, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } tk.toNat s₂' ∧
+      StateRel isa q s₁' s₂' := by
   unfold Xv.step at hs
   simp only [hfq, hb, hnotLt, ↓reduceDIte] at hs
   cases ht : b.term with
@@ -1035,7 +1035,7 @@ private theorem step_term_opt {q : VProgram} {f f' : Func VReg}
           | some callee =>
               simp only [he, bind, Option.bind_some, Sem.Step.next.injEq] at hs
               obtain ⟨rfl, rfl⟩ := hs
-              obtain ⟨he', hcal⟩ := enter_rel mem ctx₁ he
+              obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem ctx₁ he
               refine ⟨{ mem, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: rest' },
                 Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal, hrest⟩
               unfold Xv.step; simp [hfq', hb', hnotLt', hbo.term, ht, hr', he']
@@ -1057,9 +1057,9 @@ private theorem step_noncall_eq {q : VProgram} {mem : Memory} {ctx : Word} {xmms
   | call g vs rs => exact absurd hi (hnc g vs rs)
   | _ => rfl
 
-private theorem optProgram_lockstep_next (q : VProgram) :
-    ∀ {s₁ s₁' s₂ tk}, StateRel q s₁ s₂ → Xv.step q s₁ = .next s₁' tk →
-      ∃ s₂', Sem.Star (Xv.step (optProgram q)) s₂ tk.toNat s₂' ∧ StateRel q s₁' s₂' := by
+private theorem optProgram_lockstep_next (isa : IsaTarget) (q : VProgram) :
+    ∀ {s₁ s₁' s₂ tk}, StateRel isa q s₁ s₂ → Xv.step q s₁ = .next s₁' tk →
+      ∃ s₂', Sem.Star (Xv.step (optProgramWith isa q)) s₂ tk.toNat s₂' ∧ StateRel isa q s₁' s₂' := by
     intro s₁ s₁' s₂ tk hrel hs
     obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
     obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
@@ -1094,7 +1094,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                           | some callee =>
                               simp only [he, Sem.Step.next.injEq] at hs
                               obtain ⟨rfl, rfl⟩ := hs
-                              obtain ⟨he', hcal⟩ := enter_rel mem₁ ctx₁ he
+                              obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem₁ ctx₁ he
                               refine ⟨{ mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty,
                                         stack := callee :: { fr with pos := fr.pos + 1, dsts := rs } :: rest' },
                                 Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal,
@@ -1193,7 +1193,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                             | some callee =>
                                 simp only [he, Sem.Step.next.injEq] at hs
                                 obtain ⟨rfl, rfl⟩ := hs
-                                obtain ⟨he', hcal⟩ := enter_rel mem₁ ctx₁ he
+                                obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem₁ ctx₁ he
                                 refine ⟨{ mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty, stack := callee :: rest' },
                                   Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal, hrest⟩
                                 unfold Xv.step; simp [hfq', hbl, hlt, ht, hr, he']
@@ -1226,7 +1226,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                         | some callee =>
                             simp only [he, Sem.Step.next.injEq] at hs
                             obtain ⟨rfl, rfl⟩ := hs
-                            obtain ⟨he', hcal⟩ := enter_rel mem₁ ctx₁ he
+                            obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem₁ ctx₁ he
                             refine ⟨{ mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty,
                                       stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rs } :: rest' },
                               Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal,
@@ -1295,7 +1295,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                         | some callee =>
                             simp only [he, Sem.Step.next.injEq] at hs
                             obtain ⟨rfl, rfl⟩ := hs
-                            obtain ⟨he', hcal⟩ := enter_rel mem₁ ctx₁ he
+                            obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem₁ ctx₁ he
                             refine ⟨{ mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty,
                                       stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rs } :: rest' },
                               Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal,
@@ -1370,7 +1370,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                         rw [hfull] at hseq1
                         obtain ⟨xmms₂', hvecExec, hsz2', henvOut⟩ :=
                           validateVecSlice_sound h4 h5 hv6 hxmSz henv₀ hseq1
-                        have hstar := execVecSeq_star (q := optProgram q) (rest := rest') (ctx := ctx₁)
+                        have hstar := execVecSeq_star (q := optProgramWith isa q) (rest := rest') (ctx := ctx₁)
                           hfq' hb' sp.vec sp.pfx sp.sfx fr' xmms₂ xmms₂' mem₂ mem₁' fr'.env rfl rfl h2 hpos hvecExec
                         refine ⟨{ mem := mem₁', ctx := ctx₁, xmms := xmms₂',
                                   stack := { fr' with pos := sp.pfx.length + sp.vec.length } :: rest' },
@@ -1415,7 +1415,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                           | some callee =>
                               simp only [he, Sem.Step.next.injEq] at hs
                               obtain ⟨rfl, rfl⟩ := hs
-                              obtain ⟨he', hcal⟩ := enter_rel mem₁ ctx₁ he
+                              obtain ⟨he', hcal⟩ := enter_rel (isa := isa) mem₁ ctx₁ he
                               refine ⟨{ mem := mem₁, ctx := ctx₁, xmms := X86.Xmms.empty,
                                         stack := callee :: { fr' with pos := fr'.pos + 1, dsts := rs } :: rest' },
                                 Sem.Star.single ?_, rfl, X86.Xmms.size_empty, fun _ => rfl, hcal,
@@ -1552,9 +1552,9 @@ private theorem step_notLt_final_term {q : VProgram} {mem : Memory} {ctx : Word}
     | fail _ => simp [ht] at hs
     | trap => rfl
 
-private theorem optProgram_lockstep_final (q : VProgram) :
-    ∀ {s₁ s₂ r}, StateRel q s₁ s₂ → Sem.Final (Xv.step q s₁) r → r ≠ .stuck →
-      ∃ s₂', Sem.Star (Xv.step (optProgram q)) s₂ 0 s₂' ∧ Sem.Final (Xv.step (optProgram q) s₂') r := by
+private theorem optProgram_lockstep_final (isa : IsaTarget) (q : VProgram) :
+    ∀ {s₁ s₂ r}, StateRel isa q s₁ s₂ → Sem.Final (Xv.step q s₁) r → r ≠ .stuck →
+      ∃ s₂', Sem.Star (Xv.step (optProgramWith isa q)) s₂ 0 s₂' ∧ Sem.Final (Xv.step (optProgramWith isa q) s₂') r := by
   intro s₁ s₂ r hrel hf hr
   generalize hs : Xv.step q s₁ = st at hf
   obtain ⟨mem₁, ctx₁, xmms₁, stack₁⟩ := s₁
@@ -1575,8 +1575,8 @@ private theorem optProgram_lockstep_final (q : VProgram) :
               (hterm : b'.term = b.term)
               (hretEq : ∀ vs vals, b.term = .ret vs → readAll fr.env vs = some vals → readAll fr'.env vs = some vals)
               (hmeq : mem₁ = mem₂),
-              ∃ s₂', Sem.Star (Xv.step (optProgram q)) { mem := mem₂, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } 0 s₂' ∧
-                Sem.Final (Xv.step (optProgram q) s₂') r := by
+              ∃ s₂', Sem.Star (Xv.step (optProgramWith isa q)) { mem := mem₂, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } 0 s₂' ∧
+                Sem.Final (Xv.step (optProgramWith isa q) s₂') r := by
             intro b b' hb hb' hnotLt hnotLt' hterm hretEq hmeq
             subst hmeq
             have hft := step_notLt_final_term (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hnotLt
@@ -1587,18 +1587,18 @@ private theorem optProgram_lockstep_final (q : VProgram) :
                 obtain ⟨vs, vals, ht, hr0, hrestNil, rfl⟩ := hft.1 v hs
                 subst hrestNil; cases hrest
                 have hr' := hretEq vs vals ht hr0
-                have hst2 : Xv.step (optProgram q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := [fr'] } = .done (vals, mem₁) := by
+                have hst2 : Xv.step (optProgramWith isa q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := [fr'] } = .done (vals, mem₁) := by
                   unfold Xv.step; simp [hfq', hb', hnotLt', hterm, ht, hr']
                 exact ⟨_, .refl _, hst2 ▸ .done⟩
             | fail =>
                 rename_i code
                 have ht := hft.2.1 code hs
-                have hst2 : Xv.step (optProgram q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .fail code := by
+                have hst2 : Xv.step (optProgramWith isa q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .fail code := by
                   unfold Xv.step; simp [hfq', hb', hnotLt', hterm, ht]
                 exact ⟨_, .refl _, hst2 ▸ .fail⟩
             | trap =>
                 have ht := hft.2.2 hs
-                have hst2 : Xv.step (optProgram q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .trap := by
+                have hst2 : Xv.step (optProgramWith isa q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } = .trap := by
                   unfold Xv.step; simp [hfq', hb', hnotLt', hterm, ht]
                 exact ⟨_, .refl _, hst2 ▸ .trap⟩
           have hltImpossible : ∀ (b : Block VReg), f.blocks[fr.label]? = some b → fr.pos < b.body.size → False := by
@@ -1638,39 +1638,67 @@ private theorem optProgram_lockstep_final (q : VProgram) :
                     (fun vs vals ht hr0 => (readAll_congr henv (fun u hu => hbo.termAv u (by simp [ht, Term.uses, hu]))).symm.trans hr0)
                     (hmeq rfl)
 
-private theorem optProgram_lockstep (q : VProgram) :
-    Xv.Validate.LockStep (Xv.step q) (Xv.step (optProgram q)) (StateRel q) where
-  next := optProgram_lockstep_next q
-  final := optProgram_lockstep_final q
+private theorem optProgram_lockstep (isa : IsaTarget) (q : VProgram) :
+    Xv.Validate.LockStep (Xv.step q) (Xv.step (optProgramWith isa q)) (StateRel isa q) where
+  next := optProgram_lockstep_next isa q
+  final := optProgram_lockstep_final isa q
 
 /-! ## 9. Public capstone theorems -/
+
+private theorem optFunc_eq_optFuncWith_base (f : Func VReg) :
+    optFunc f = optFuncWith .base f := by
+  have hsyn : ∀ base rowOffs slice,
+      slpSynthesize base rowOffs slice = slpSynthesizeWith .base base rowOffs slice := fun _ _ _ => rfl
+  have hbp : ∀ b, findBlockPlan b = findBlockPlanWith .base b := by
+    intro b; unfold findBlockPlan findBlockPlanWith
+    simp only [hsyn]
+  unfold optFunc optFuncWith
+  simp only [hbp]
+
+private theorem optProgram_eq_optProgramWith_base (q : VProgram) :
+    optProgram q = optProgramWith .base q := by
+  unfold optProgram optProgramWith
+  have h : q.funcs.toList.map optFunc = q.funcs.toList.map (optFuncWith .base) :=
+    List.map_congr_left fun f _ => optFunc_eq_optFuncWith_base f
+  rw [h]
+
+theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) :
+    (optFuncWith isa f).params = f.params ∧
+    (optFuncWith isa f).results = f.results ∧
+    (optFuncWith isa f).conv = f.conv := by
+  cases funcOpt_of_optFuncWith isa f with
+  | same h => rw [h]; exact ⟨rfl, rfl, rfl⟩
+  | opt h1 h2 h3 _ _ _ _ => exact ⟨h1, h2, h3⟩
 
 theorem optFunc_spec (f : Func VReg) :
     (optFunc f).params = f.params ∧
     (optFunc f).results = f.results ∧
     (optFunc f).conv = f.conv := by
-  cases funcOpt_of_optFunc f with
-  | same h => rw [h]; exact ⟨rfl, rfl, rfl⟩
-  | opt h1 h2 h3 _ _ _ _ => exact ⟨h1, h2, h3⟩
+  rw [optFunc_eq_optFuncWith_base]; exact optFuncWith_spec .base f
 
-theorem optProgram_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
+theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
     (hk : Xv.eval q k args mem ctx ≠ .stuck) :
-    Xv.eval (optProgram q) k args mem ctx = Xv.eval q k args mem ctx := by
+    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
   cases hi : Xv.State.initial q args mem ctx with
   | none => exact absurd (by simp [Xv.eval, hi]) hk
   | some s =>
       simp only [Xv.State.initial, bind, Option.bind_eq_some_iff, Option.some.injEq] at hi
       obtain ⟨fr, he, rfl⟩ := hi
-      obtain ⟨he', hrel⟩ := enter_rel mem ctx he
-      have hi' : Xv.State.initial (optProgram q) args mem ctx = some { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } := by
-        unfold Xv.State.initial; rw [show (optProgram q).main = q.main from rfl, he']; rfl
-      have hstate : StateRel q { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] }
+      obtain ⟨he', hrel⟩ := enter_rel (isa := isa) mem ctx he
+      have hi' : Xv.State.initial (optProgramWith isa q) args mem ctx = some { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } := by
+        unfold Xv.State.initial; rw [show (optProgramWith isa q).main = q.main from rfl, he']; rfl
+      have hstate : StateRel isa q { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] }
           { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } :=
         ⟨rfl, X86.Xmms.size_empty, fun _ => rfl, hrel, .nil⟩
-      exact (optProgram_lockstep q).eq hstate (Xv.runs_eval (by simp [Xv.State.initial, he])) (Xv.runs_eval hi') hk
+      exact (optProgram_lockstep isa q).eq hstate (Xv.runs_eval (by simp [Xv.State.initial, he])) (Xv.runs_eval hi') hk
 
-theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : Word) :
-    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx) (fun k => Xv.eval (optProgram q) k args mem ctx) := by
+theorem optProgram_eval_eq (q : VProgram) {k : Nat} {args : List Word} {mem : Memory} {ctx : Word}
+    (hk : Xv.eval q k args mem ctx ≠ .stuck) :
+    Xv.eval (optProgram q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgram_eq_optProgramWith_base]; exact optProgramWith_eval_eq .base q hk
+
+theorem optProgramWith_sim (isa : IsaTarget) (q : VProgram) (args : List Word) (mem : Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx) (fun k => Xv.eval (optProgramWith isa q) k args mem ctx) := by
   cases hi : Xv.State.initial q args mem ctx with
   | none =>
       have hs : ∀ k, Xv.eval q k args mem ctx = .stuck := fun k => by simp [Xv.eval, hi]
@@ -1679,13 +1707,17 @@ theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : W
   | some s =>
       simp only [Xv.State.initial, bind, Option.bind_eq_some_iff, Option.some.injEq] at hi
       obtain ⟨fr, he, rfl⟩ := hi
-      obtain ⟨he', hrel⟩ := enter_rel mem ctx he
-      have hi' : Xv.State.initial (optProgram q) args mem ctx = some { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } := by
-        unfold Xv.State.initial; rw [show (optProgram q).main = q.main from rfl, he']; rfl
-      have hstate : StateRel q { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] }
+      obtain ⟨he', hrel⟩ := enter_rel (isa := isa) mem ctx he
+      have hi' : Xv.State.initial (optProgramWith isa q) args mem ctx = some { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } := by
+        unfold Xv.State.initial; rw [show (optProgramWith isa q).main = q.main from rfl, he']; rfl
+      have hstate : StateRel isa q { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] }
           { mem, ctx, xmms := X86.Xmms.empty, stack := [fr] } :=
         ⟨rfl, X86.Xmms.size_empty, fun _ => rfl, hrel, .nil⟩
-      exact (optProgram_lockstep q).sim hstate (Xv.runs_eval (by simp [Xv.State.initial, he])) (Xv.runs_eval hi')
+      exact (optProgram_lockstep isa q).sim hstate (Xv.runs_eval (by simp [Xv.State.initial, he])) (Xv.runs_eval hi')
+
+theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx) (fun k => Xv.eval (optProgram q) k args mem ctx) := by
+  rw [optProgram_eq_optProgramWith_base]; exact optProgramWith_sim .base q args mem ctx
 
 end IxCC.Xv.Select.Proof.RegSimd
 

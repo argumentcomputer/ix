@@ -585,6 +585,61 @@ def selectStmt (i : Nat) : Lir.Stmt → SelM (List (Inst VReg))
       fire "call"
       return pre ++ [.call f vs rs]
 
+/-- BMI2 flag-free non-destructive variable-shift row (`shlx`/`shrx`/`sarx`) for `w ∈ {.w32, .w64}`. -/
+def bmi2ShiftOp (o : Lir.BinOp) (w : X86.Width) : X86.Op :=
+  match o with
+  | .shl => X86.Op.shlxRMV w
+  | .shr => X86.Op.shrxRMV w
+  | _ => X86.Op.sarxRMV w
+
+/-- ISA-gated shift selection: on `IsaTarget.v3` at 32/64-bit width, variable shifts select
+BMI2 `shlx`/`shrx`/`sarx` (non-destructive, zero `rcx` bottleneck, zero flag clobber);
+constant shifts, narrow widths, and `IsaTarget.base` use portable x86-64-v1 rows. -/
+def selectShiftWith (isa : IsaTarget) (x : VReg) (o : Lir.BinOp) (w : X86.Width)
+    (a b : Lir.Arg) : SelM (List (Inst VReg)) := do
+  if isa.allowsBmi2 && (w == .w32 || w == .w64) then
+    match b with
+    | .v c =>
+        let (a', pre) ← argReg a
+        fire "shift.bmi2"
+        return pre ++ [.op (bmi2ShiftOp o w) [x] [.r a', .r c]]
+    | .imm _ => selectShift x o w a b
+  else
+    selectShift x o w a b
+
+/-- ISA-gated rotate selection: on `IsaTarget.v3` at 32/64-bit width, non-zero constant rotates
+select BMI2 `rorx` (non-destructive, zero flag clobber; left rotates fold to right rotate by
+`w.bits - r`). Variable rotates, narrow widths, and `IsaTarget.base` use portable x86-64-v1 rows. -/
+def selectRotateWith (isa : IsaTarget) (x : VReg) (o : Lir.BinOp) (w : X86.Width)
+    (a b : Lir.Arg) : SelM (List (Inst VReg)) := do
+  if isa.allowsBmi2 && (w == .w32 || w == .w64) then
+    match b with
+    | .imm k =>
+        let (a', pre) ← argReg a
+        let r := (k &&& Lir.shiftMask w).toNat % w.bits
+        if r == 0 then
+          fire "rotate.zero"
+          return pre ++ truncTo w x a'
+        let rorCount := if o == .rol then w.bits - r else r
+        fire "rotate.rorx"
+        return pre ++ [.op (X86.Op.rorxRMI8 w) [x] [.r a', .i (UInt64.ofNat rorCount)]]
+    | .v _ => selectRotate x o w a b
+  else
+    selectRotate x o w a b
+
+/-- ISA-gated binary operation selection. -/
+def selectBinWith (isa : IsaTarget) (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width)
+    (a b : Lir.Arg) : SelM (List (Inst VReg)) :=
+  match o with
+  | .shl | .shr | .sar => selectShiftWith isa x o w a b
+  | .rol | .ror => selectRotateWith isa x o w a b
+  | _ => selectBin i x o w a b
+
+/-- ISA-gated assignment selection. -/
+def selectAssignWith (isa : IsaTarget) (i : Nat) (x : VReg) : Lir.Rhs → SelM (List (Inst VReg))
+  | .bin o w a b => selectBinWith isa i x o w a b
+  | r => selectAssign i x r
+
 /-- ISA-gated multi-result 64-bit limb selection (`selectMulWideWith isa` for
 `.mulWide64` and `.mulAddCarry64`, identical portable baseline rows otherwise). -/
 def selectLimbWith (isa : IsaTarget) (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
@@ -619,9 +674,43 @@ def selectLimbWith (isa : IsaTarget) (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → S
             (row .adc .w64 .MI8, [r2], [.r h1, .i 0])]]
   | op => selectLimb i r1 r2 op
 
-/-- ISA-gated statement selection (`selectLimbWith isa` on `.limb`, identical otherwise). -/
+/-- ISA-gated statement selection (`selectAssignWith isa` on `.assign`, `selectLimbWith isa` on `.limb`). -/
 def selectStmtWith (isa : IsaTarget) (i : Nat) : Lir.Stmt → SelM (List (Inst VReg))
+  | .assign x r => selectAssignWith isa i x r
   | .limb r1 r2 op => selectLimbWith isa i r1 r2 op
   | s => selectStmt i s
+
+/-- Upgrade a portable 32/64-bit shift-by-`cl` (`shl`/`shr`/`sar .MC`) or constant rotate
+(`rol`/`ror .MI` with `0 < count < w.bits`) into non-destructive flag-free BMI2
+`shlx`/`shrx`/`sarx` or `rorx`. -/
+def upgradeBmi2Inst : Inst VReg → Inst VReg
+  | .op o [dst] [.r a, .r c] =>
+      if o.w == .w32 || o.w == .w64 then
+        if o == row .shl o.w .MC then .op (X86.Op.shlxRMV o.w) [dst] [.r a, .r c]
+        else if o == row .shr o.w .MC then .op (X86.Op.shrxRMV o.w) [dst] [.r a, .r c]
+        else if o == row .sar o.w .MC then .op (X86.Op.sarxRMV o.w) [dst] [.r a, .r c]
+        else .op o [dst] [.r a, .r c]
+      else .op o [dst] [.r a, .r c]
+  | .op o [dst] [.r a, .i s] =>
+      if o.w == .w32 || o.w == .w64 then
+        let r := X86.shiftCount o.w s
+        if 0 < r && r < o.w.bits then
+          if o == row .ror o.w .MI then
+            .op (X86.Op.rorxRMI8 o.w) [dst] [.r a, .i (UInt64.ofNat r)]
+          else if o == row .rol o.w .MI then
+            .op (X86.Op.rorxRMI8 o.w) [dst] [.r a, .i (UInt64.ofNat (o.w.bits - r))]
+          else .op o [dst] [.r a, .i s]
+        else .op o [dst] [.r a, .i s]
+      else .op o [dst] [.r a, .i s]
+  | i => i
+
+def upgradeBmi2Block (b : Block VReg) : Block VReg :=
+  { b with body := b.body.map upgradeBmi2Inst }
+
+def upgradeBmi2Func (f : Func VReg) : Func VReg :=
+  { f with blocks := f.blocks.map upgradeBmi2Block }
+
+def upgradeBmi2Program (p : VProgram) : VProgram :=
+  { p with funcs := p.funcs.map upgradeBmi2Func }
 
 end IxCC.Xv.Select
