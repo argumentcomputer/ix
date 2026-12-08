@@ -1043,10 +1043,11 @@ private def writeFileAtomic (dst : System.FilePath) (bytes : ByteArray) : IO Uni
 /-- Build the certified compiled IxVM (`IxVM-C`) artifact and its `.pin.json` via
 subprocess invocation of `ix-compile` (linked against `ix_rs` without
 `formal_generated`, avoiding any build-graph cycle through `ix`) and `IxCCAiur`
-(`lake -d IxCCAiur build IxCCAiur.IxVM.PureVerify ixcc-aiur`,
-`ix-compile --no-build <stub> --consts IxCCAiur.IxVM.verify --equations --word-equations ...`,
-`ixcc-aiur <ixe> --equations <eq> --preset ixvm --certified-build --root IxCCAiur.IxVM.verify -o <outIxa>`).
-Requires `IxCCAiur/lakefile.toml` in `root`. Returns `(outIxa, pinPath)`. -/
+(`lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur`,
+`ix-compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean --consts IxCCAiur.IxVM.verify --equations --word-equations ...`,
+`ixcc-aiur <ixe> --equations <eq> --preset ixvm --certified-build --certified-bindings-allowlist tools/ixvm-c.certified-bindings.json --root IxCCAiur.IxVM.verify -o <outIxa>`).
+Requires `IxCCAiur/lakefile.toml` and `tools/ixvm-c.certified-bindings.json` in `root`.
+Returns `(outIxa, pinPath)`. -/
 def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath) :
     IO (System.FilePath × System.FilePath) := do
   let ixccAiurDir := root / "IxCCAiur"
@@ -1055,9 +1056,18 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       {ixccAiurDir / "lakefile.toml"} is absent. Supply a prebuilt artifact via \
       --ixvm-compiled <ARTIFACT.ixa> or IX_IXVM_COMPILED_ARTIFACT (or pass \
       --ixvm-a to use the isolated Aiur-authored IxVM-A backend).")
+  let allowlistPath := root / "tools" / "ixvm-c.certified-bindings.json"
+  unless ← allowlistPath.pathExists do
+    throw (IO.userError s!"cannot auto-build default compiled IxVM (IxVM-C): \
+      {allowlistPath} is absent. Supply a prebuilt artifact via \
+      --ixvm-compiled <ARTIFACT.ixa> or IX_IXVM_COMPILED_ARTIFACT.")
+  let schedulePath := ixccAiurDir / "IxCCAiur" / "IxVM" / "Schedule.lean"
+  unless ← schedulePath.pathExists do
+    throw (IO.userError s!"cannot auto-build default compiled IxVM (IxVM-C): \
+      {schedulePath} is absent.")
   command "lake" #["-q", "build", "ix-compile"] root
   command "lake" #["-q", "-d", ixccAiurDir.toString, "build",
-    "IxCCAiur.IxVM.PureVerify", "ixcc-aiur"] root
+    "IxCCAiur.IxVM.Schedule", "ixcc-aiur"] root
   let ixccLpOut ← IO.Process.output {
     cmd := "lake"
     args := #["-d", ixccAiurDir.toString, "env", "printenv", "LEAN_PATH"]
@@ -1083,12 +1093,10 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       lpParts := lpParts.push entry
   let mergedLeanPath := sep.intercalate lpParts.toList
   IO.FS.withTempDir fun tmpDir => do
-    let stubPath := tmpDir / "ExportRoot.lean"
-    IO.FS.writeFile stubPath "import IxCCAiur.IxVM.PureVerify\n"
     let ixePath := tmpDir / "pureVerify.ixe"
     let eqPath := tmpDir / "pureVerify.eq.json"
     let compileSubArgs := #[
-      "--no-build", stubPath.toString,
+      "--no-build", schedulePath.toString,
       "--consts", "IxCCAiur.IxVM.verify",
       "--equations", "--word-equations",
       "--out", ixePath.toString,
@@ -1113,6 +1121,7 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       "--equations", eqPath.toString,
       "--preset", "ixvm",
       "--certified-build",
+      "--certified-bindings-allowlist", allowlistPath.toString,
       "--root", "IxCCAiur.IxVM.verify",
       "-o", outIxa.toString
     ] root

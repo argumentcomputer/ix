@@ -832,13 +832,13 @@ abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest) (B : BatchBounds) :
 `kCol + kOpen = 12 + 13 = 25 ≤ 26`, max lookup width ≤ 256, 64 shards, full-cap `maxLogDegree = 30`
 compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
 abbrev IxVmC2p23_64ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
-  InnerV6ShapeBounds sys B 23 910 4096 32768 26843545600 31267361914880 488552529920 8796093022208 256
+  InnerV6ShapeBounds sys B 23 910 4096 32768 42949672960 31267361914880 488552529920 8796093022208 256
 
 /-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max width ≤ 4096,
 `kCol + kOpen = 12 + 13 = 25 ≤ 26`, max lookup width ≤ 256, up to **4,096 shards**, full-cap
 `maxLogDegree = 30` compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
 abbrev IxVmC2p23_4096ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
-  InnerV6ShapeBounds sys B 23 910 4096 32768 26843545600 31267361914880 31267361914880 562949953421312 256
+  InnerV6ShapeBounds sys B 23 910 4096 32768 42949672960 31267361914880 31267361914880 562949953421312 256
 
 /-- Concrete Aggregation `2^22` shape (60 circuits, max width ≤ 4096, 16 shards, full-cap
 `maxLogDegree = 30` compatible) under shipped `v6`. -/

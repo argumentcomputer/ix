@@ -1,4 +1,5 @@
 import Tests.FormalChecks.Common
+import Ix.Cli.FormalKeys
 
 /-!
 # `formal-checks cuda`
@@ -15,7 +16,7 @@ namespace Tests.FormalChecks.Cuda
 open Lean System Tests.FormalChecks
 
 def usage : String :=
-  "usage: formal-checks cuda [--cpu-dir DIR] [--cuda-dir DIR] [--device N] [--cpu-only] \
+  "usage: formal-checks cuda [--cpu-dir DIR] [--cuda-dir DIR] [--device N] [--cpu-only] [--ixvm-a] \
     [--ixvm-artifact A] --recursion-artifact A --aggregate-artifact A fixtures"
 
 /-- A proof product's proof, key and report. -/
@@ -61,7 +62,7 @@ return its proof and key bytes and report. -/
 def prove (c : Context) (cpu : FilePath) (name : String) (artifact invocation : FilePath)
     (ixvm : Bool) (directory : FilePath) (v : Variant) (rows : Nat)
     (verifyEnv : Array (String × Option String)) (single : Bool)
-    (verify : Bool := true) :
+    (verifyPinArgs : Array String := #[]) (verify : Bool := true) :
     IO (ByteArray × ByteArray × Json × FilePath) := do
   let target := directory / v.name
   IO.FS.createDir target
@@ -83,20 +84,22 @@ def prove (c : Context) (cpu : FilePath) (name : String) (artifact invocation : 
       fail s!"{name}-{v.name}: proof did not verify across multiple shards"
   if verify then
     -- Deliberately inherit the GPU lookup flag in the CPU verifier.
-    run c s!"{name}-{v.name}-verify" #[cpu.toString, "verify", artifact.toString,
-      invocation.toString, proof.toString] verifyEnv
+    run c s!"{name}-{v.name}-verify"
+      (#[cpu.toString, "verify", artifact.toString, invocation.toString, proof.toString] ++ verifyPinArgs)
+      verifyEnv
   let proofBytes ← IO.FS.readBinFile proof
   let keyBytes ← IO.FS.readBinFile key
   return (proofBytes, keyBytes, result, proof)
 
 def main (argv : List String) : IO UInt32 := do
-  let args ← match Args.parse ["cpu-only"] argv with
+  let args ← match Args.parse ["cpu-only", "ixvm-a"] argv with
     | .ok a => pure a
     | .error e => return ← usageError usage e
+  let ixvmA := args.has "ixvm-a"
   let some fixtures := args.positional[0]? | return ← usageError usage "missing fixtures"
   let ixvmArtifact? ← match args.flag? "ixvm-artifact" with
     | some p => pure (some p)
-    | none => IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
+    | none => if ixvmA then pure none else IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
   let (some ixvmArtifact, some recursionArtifact, some aggregateArtifact) :=
       (ixvmArtifact?, args.flag? "recursion-artifact", args.flag? "aggregate-artifact")
     | return ← usageError usage "the three artifacts are required"
@@ -185,11 +188,18 @@ def main (argv : List String) : IO UInt32 := do
           -- Rows the GPU can populate are generated on the device.
           ⟨"cuda-gputrace-regenerate", cuda, graph.push ("AIUR_GPU_TRACE", some "generated"),
             "regenerate", some device⟩]
+      let verifyPinArgs : Array String ←
+        if ixvm && !ixvmA then do
+          let pinPath ← absolute "tools/ixvm-c.pin.json"
+          pure #["--ixvm-compiled", "--pin", pinPath.toString,
+            "--pin-digest", Ix.Cli.FormalKeys.compiledIxvmPinDigest]
+        else
+          pure #[]
       let mut reference : Option (ByteArray × ByteArray) := none
       for v in variants do
         let (proofBytes, keyBytes, result, proof) ←
           prove c cpu name artifact invocation ixvm directory v rows verifyEnv false
-            (verify := reference.isNone)
+            (verifyPinArgs := verifyPinArgs) (verify := reference.isNone)
         match reference with
         | none =>
           reference := some (proofBytes, keyBytes)
@@ -203,8 +213,9 @@ def main (argv : List String) : IO UInt32 := do
           let wrong := { wrong with args := wrong.args.set! 0 (if first == 0 then 1 else 0) }
           let wrongPath := directory / "wrong-public.ixi"
           IO.FS.writeBinFile wrongPath (← IO.ofExcept wrong.encode)
-          run c s!"{name}-reject-wrong-public" #[cpu.toString, "verify", artifact.toString,
-            wrongPath.toString, proof.toString] verifyEnv (succeeds := false)
+          run c s!"{name}-reject-wrong-public"
+            (#[cpu.toString, "verify", artifact.toString, wrongPath.toString, proof.toString] ++ verifyPinArgs)
+            verifyEnv (succeeds := false)
           -- A CPU host must not silently honor an explicit GPU request.
           let invalid := directory / "cpu-device.json"
           IO.FS.writeFile invalid (Json.mkObj [("device", toJson device)]).compress
@@ -234,7 +245,7 @@ def main (argv : List String) : IO UInt32 := do
       for v in singleVariants do
         let (proofBytes, keyBytes, result, proof) ←
           prove c cpu name artifact invocation ixvm directory v maxRows verifyEnv true
-            (verify := singleReference.isNone)
+            (verifyPinArgs := verifyPinArgs) (verify := singleReference.isNone)
         unless some keyBytes == reference.map (·.2) do
           fail s!"{name}-{v.name}: sharding changed the key"
         match singleReference with

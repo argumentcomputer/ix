@@ -247,7 +247,7 @@ def ixVmC2p23_64ShCeiling : InnerV6ShapeCeiling where
   maxCircs := 910
   maxWidth := 4096
   maxC := 32768
-  maxZ := 26843545600
+  maxZ := 42949672960
   maxCoset := 31267361914880
   maxRows := 488552529920
   maxItems := 8796093022208

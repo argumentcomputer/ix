@@ -271,12 +271,12 @@ abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Pr
 /-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max lookup width
 ≤ 256, 64 shards) under Protocol `v7` inner FRI. -/
 abbrev IxVmC2p23_64ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
-  InnerShapeBounds sys B 23 32768 26843545600 31267361914880 488552529920 8796093022208 256
+  InnerShapeBounds sys B 23 32768 42949672960 31267361914880 488552529920 8796093022208 256
 
 /-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max lookup width
 ≤ 256, up to **4,096 shards**) under Protocol `v7` inner FRI. -/
 abbrev IxVmC2p23_4096ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
-  InnerShapeBounds sys B 23 32768 26843545600 31267361914880 31267361914880 562949953421312 256
+  InnerShapeBounds sys B 23 32768 42949672960 31267361914880 31267361914880 562949953421312 256
 
 /-- Concrete Aggregation `2^22` shape (60 circuits, 16 shards) under Protocol `v7` inner FRI. -/
 abbrev Aggr2p22_16ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=

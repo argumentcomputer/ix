@@ -62,8 +62,11 @@ runs:
           if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
             ixvmc_trees+=(HEAD:tools/ixvm-c.pin.json)
           fi
+          if git cat-file -e HEAD:tools/ixvm-c.certified-bindings.json 2>/dev/null; then
+            ixvmc_trees+=(HEAD:tools/ixvm-c.certified-bindings.json)
+          fi
           ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
-          key="ixvmc-v1-${ixvmc_hash}"
+          key="ixvmc-v2-${ixvmc_hash}"
         fi
         out_dir="${INPUT_OUT_DIR:-${RUNNER_TEMP}/ci-ixvmc}"
         {
@@ -86,10 +89,9 @@ runs:
       run: |
         set -euo pipefail
         lake build --wfail ix-compile
-        lake -d IxCCAiur build IxCCAiur.IxVM.PureVerify ixcc-aiur
+        lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur
         tmp=$(mktemp -d)
         trap 'rm -rf "$tmp"' EXIT
-        printf 'import IxCCAiur.IxVM.PureVerify\n' > "$tmp/ExportRoot.lean"
         ixcc_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
         root_lean_path=$(lake env printenv LEAN_PATH)
         if [ -n "$ixcc_lean_path" ] && [ -n "$root_lean_path" ]; then
@@ -97,7 +99,8 @@ runs:
         else
           merged_lean_path="${ixcc_lean_path}${root_lean_path}"
         fi
-        LEAN_PATH="$merged_lean_path" .lake/build/bin/ix-compile --no-build "$tmp/ExportRoot.lean" \
+        LEAN_PATH="$merged_lean_path" .lake/build/bin/ix-compile --no-build \
+          IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
           --consts IxCCAiur.IxVM.verify \
           --equations --word-equations \
           --out "$tmp/pureVerify.ixe" \
@@ -106,6 +109,7 @@ runs:
         lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
           "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
           --preset ixvm --certified-build \
+          --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
           --root IxCCAiur.IxVM.verify \
           -o "$OUT_DIR/ixvm-c.ixa"
         test -s "$OUT_DIR/ixvm-c.ixa"

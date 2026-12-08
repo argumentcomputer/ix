@@ -908,15 +908,20 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
 
   steps := steps.push (.proveAndVerify (formalTmp / "prove.log") env)
 
-  let artifactArgs := #[
-    "--ixvm-artifact", aiurArt,
+  let ixvmModeArgs : Array String := match cfg.compiledIxvmArtifact with
+    | some compiledArt => #["--ixvm-artifact", compiledArt]
+    | none => #["--ixvm-a", "--ixvm-artifact", aiurArt]
+  let checkingArgs : Array String := match cfg.compiledIxvmArtifact with
+    | some compiledArt => #["checking", formalTmp.toString, "--ixvm-artifact", compiledArt,
+        "--ixvm-a-artifact", aiurArt]
+    | none => #["checking", formalTmp.toString, "--ixvm-a", "--ixvm-artifact", aiurArt]
+  let artifactArgs := ixvmModeArgs ++ #[
     "--recursion-artifact", recArt,
     "--aggregate-artifact", aggrArt
   ]
   steps := push ".lake/build/bin/formal-checks"
     (#["controller", formalTmp.toString] ++ artifactArgs) env steps
-  steps := push ".lake/build/bin/formal-checks"
-    #["checking", formalTmp.toString, "--ixvm-artifact", aiurArt] env steps
+  steps := push ".lake/build/bin/formal-checks" checkingArgs env steps
 
   -- Optional hardware gate: prove with CUDA and independently verify with CPU
   -- binaries. The separate target directory is the same one the CLI selects.
@@ -1184,6 +1189,24 @@ def selfTest : IO Unit := do
     "compiledIxvmArtifact preserves plan shape"
   ensure (hasEnv compiledPlan "IX_IXVM_COMPILED_ARTIFACT" "/a/ixvm-c.ixa")
     "compiledIxvmArtifact propagates IX_IXVM_COMPILED_ARTIFACT into child env"
+  ensure (hasSubcmd compiledPlan fun cmd args =>
+      cmd == ".lake/build/bin/formal-checks" && args.contains "controller" &&
+      args.contains "/a/ixvm-c.ixa" && !args.contains "--ixvm-a")
+    "compiledIxvmArtifact runs controller on default compiled IxVM-C"
+  ensure (hasSubcmd compiledPlan fun cmd args =>
+      cmd == ".lake/build/bin/formal-checks" && args.contains "checking" &&
+      args.contains "/a/ixvm-c.ixa" && args.contains "--ixvm-a-artifact" && !args.contains "--ixvm-a")
+    "compiledIxvmArtifact runs checking on compiled IxVM-C with --ixvm-a-artifact"
+  ensure (hasSubcmd compiledPlan fun cmd args =>
+      cmd == ".lake/build/bin/formal-checks" && args.contains "cuda" &&
+      args.contains "/a/ixvm-c.ixa" && !args.contains "--ixvm-a")
+    "compiledIxvmArtifact runs cuda parity on default compiled IxVM-C"
+  ensure (hasSubcmd cpuPlan fun cmd args =>
+      cmd == ".lake/build/bin/formal-checks" && args.contains "controller" && args.contains "--ixvm-a")
+    "default plan without compiledIxvmArtifact passes --ixvm-a to controller"
+  ensure (hasSubcmd cpuPlan fun cmd args =>
+      cmd == ".lake/build/bin/formal-checks" && args.contains "cuda" && args.contains "--ixvm-a")
+    "default plan without compiledIxvmArtifact passes --ixvm-a to cuda"
   ensure (hasSubcmd cpuPlan fun cmd args =>
       cmd == ".lake/build/bin/ix" && args.contains "--ixvm-a")
     "cpu plan preserves isolated --ixvm-a check"

@@ -1,4 +1,5 @@
 import Tests.FormalChecks.Controller
+import Ix.Cli.FormalKeys
 
 /-! Manifest checking and standalone IxVM host verification: concurrency must
 preserve verdicts and circuit statistics; budget refusals must not publish a
@@ -113,9 +114,13 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeBinFile invalid rejected.bytes
     let rejectedLog ← run c "rejected"
       #[host.toString, "execute", artifact.toString, invalid.toString] #[] false
-    if let some expected := rejected.rejectsWith then
-      unless mentions rejectedLog expected do
-        fail s!"wrong negative verdict: {rejectedLog}"
+    if ixvmA then
+      if let some expected := rejected.rejectsWith then
+        unless mentions rejectedLog expected do
+          fail s!"wrong negative verdict: {rejectedLog}"
+    else
+      unless mentions rejectedLog "IxVM::verify_claim rejected" do
+        fail s!"wrong compiled negative verdict: {rejectedLog}"
     unless !rejectedLog.isEmpty && !mentions rejectedLog "missing hint" do
       fail s!"negative fixture failed before reaching a verdict: {rejectedLog}"
 
@@ -144,7 +149,14 @@ def main (args : List String) : IO UInt32 := do
 
     let proofPath := out / "prove-0"
     let _ ← run c "prove-0" #[host.toString, "prove", artifact.toString, input.toString, proofPath.toString]
-    let _ ← run c "verify-0" #[host.toString, "verify", artifact.toString, input.toString, proofPath.toString]
+    let verifyPinArgs : Array String ←
+      if ixvmA then pure #[]
+      else do
+        let pinPath ← absolute "tools/ixvm-c.pin.json"
+        pure #["--ixvm-compiled", "--pin", pinPath.toString,
+          "--pin-digest", Ix.Cli.FormalKeys.compiledIxvmPinDigest]
+    let _ ← run c "verify-0"
+      (#[host.toString, "verify", artifact.toString, input.toString, proofPath.toString] ++ verifyPinArgs)
     report.set "success" (toJson true)
     report.save
     return 0
