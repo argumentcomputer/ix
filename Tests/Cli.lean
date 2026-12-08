@@ -762,8 +762,56 @@ private def Tests.Cli.testCompileCircuitMeta : IO Unit := do
     IO.println "compile circuit-meta: auto-embedded §7 schedules & Tier-2 guesses (named + --anon), \
       zero address/Merkle-root mutation, verified by Lean/Rust readers and check-lean"
 
+/-- End-to-end CLI fail-closed checks for default `IxVM-C` vs `--ixvm-a` opt-out:
+- `--ixvm-a` combined with `--ixvm-compiled*` or `--allow-uncertified-ixvm` fails closed across
+  all formal commands;
+- bare `--dev-keys` without an explicit custom IxVM artifact fails closed;
+- legacy pairing flags (`--aiur-gl`, `--aiur-chain`, `--l3-verifier`) on `verify`/`compress`
+  without `--ixvm-a` fail closed naming `--ixvm-a`. -/
+private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
+  let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  let zeroHex := String.ofList (List.replicate 64 '0')
+  let conflictCases : List (String × Array String) := [
+    ("verify --ixvm-a --ixvm-compiled", #["verify", "--ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
+    ("verify --ixvm-a --allow-uncertified-ixvm", #["verify", "--ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
+    ("prove --ixvm-a --ixvm-compiled", #["prove", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("check --ixvm-a --ixvm-compiled", #["check", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("aggregate --ixvm-a --ixvm-compiled", #["aggregate", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("compress --ixvm-a --ixvm-compiled", #["compress", "--ixvm-a", "--ixvm-compiled", "c.ixa", "--stark", zeroHex]),
+    ("prove-binding --ixvm-a --ixvm-compiled", #["prove-binding", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]),
+    ("codegen --ixvm-a --ixvm-compiled", #["codegen", "--ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]),
+    ("shard refine --ixvm-a --ixvm-compiled", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"])
+  ]
+  for (label, args) in conflictCases do
+    let out ← Tests.Cli.runEnv ix.toString args
+    Tests.Cli.expect label out 1 ["--ixvm-a cannot be combined with"]
+  let bareDevKeyCases : List (String × Array String) := [
+    ("prove --dev-keys", #["prove", "--dev-keys"]),
+    ("check --dev-keys", #["check", "--dev-keys"]),
+    ("aggregate --dev-keys", #["aggregate", "--dev-keys"]),
+    ("prove-binding --dev-keys", #["prove-binding", "--dev-keys", "e.ixe"]),
+    ("codegen --dev-keys", #["codegen", "--check", "--dev-keys"]),
+    ("shard refine --dev-keys", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+  ]
+  let scrubbedEnv : Array (String × Option String) :=
+    #[("IX_IXVM_COMPILED_ARTIFACT", none), ("IX_AIUR_ARTIFACT", none)]
+  for (label, args) in bareDevKeyCases do
+    let out ← Tests.Cli.runEnv ix.toString args scrubbedEnv
+    Tests.Cli.expect label out 1 ["--dev-keys requires an explicit custom IxVM artifact"]
+  let legacyDefaultCases : List (String × Array String) := [
+    ("verify --l3-verifier without --ixvm-a", #["verify", "--l3-verifier", "b.json", "--l3-verifier-blake3", zeroHex, "--allow-legacy", zeroHex]),
+    ("verify --aiur-gl without --ixvm-a", #["verify", "--aggregate", "--aiur-gl", "g.ixa", "--allow-legacy", zeroHex]),
+    ("compress --aiur-gl without --ixvm-a", #["compress", "--aiur-gl", "g.ixa", zeroHex]),
+    ("compress --aiur-chain without --ixvm-a", #["compress", "--aiur-chain", "c.json", "--aiur-chain-blake3", zeroHex, zeroHex])
+  ]
+  for (label, args) in legacyDefaultCases do
+    let out ← Tests.Cli.runEnv ix.toString args
+    Tests.Cli.expect label out 1 ["--ixvm-a"]
+  IO.println "CLI: --ixvm-a conflict guards, bare --dev-keys refusal, and default IxVM-C legacy pairing refusal passed"
+
 public def Tests.Cli.suite : IO UInt32 := do
   Tests.Cli.run "lake" (#["exe", "ix", "--help"]) none
+  Tests.Cli.testIxvmBackendFlags
   Tests.Cli.testCompileNoBuild
   Tests.Cli.testCompileContracts
   Tests.Cli.testCompileLocal

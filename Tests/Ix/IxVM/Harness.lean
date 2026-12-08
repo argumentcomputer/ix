@@ -52,9 +52,10 @@ namespace Tests.Ix.IxVM
 
 open IxVM.ClaimHarness
 
-/-- The IxVM claim artifact the suites execute: `$IX_AIUR_ARTIFACT`, or the
-checkout's cached export. -/
-def programArtifact : IO String := Ix.Cli.FormalAiur.artifactPath default
+/-- The Aiur-authored IxVM-A claim artifact the suites execute: `$IX_AIUR_ARTIFACT`,
+or the checkout's cached IxVM-A export. -/
+def programArtifact : IO String :=
+  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := true)).1
 
 /-- The Rust host that executes the cases (`ixvm-proof test`):
 `$IX_AIUR_HOST`, or the checkout's release build, built when missing. -/

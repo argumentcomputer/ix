@@ -78,22 +78,27 @@ public def run : IO UInt32 := do
 
   -- 7. `ix compress --help` & `ix compress setup --help`
   checkHelp ix #["compress", "--help"]
-    ["--stark", "--stark-zk", "legacy demonstrations, not supported in production"]
+    ["--stark", "--stark-zk", "--ixvm-a", "legacy demonstrations, not supported in production"]
     ["~361-405 KiB"]
   checkHelp ix #["compress", "setup", "--help"]
     ["not supported in production", "~113b classical (limited by Cheon on Filecoin setup)"]
     ["~126"]
 
-  -- 8. `ix verify --help`
+  -- 8. `ix verify --help`, `ix prove --help`, `ix check --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
-    ["--allow-legacy", "--allow-custom-binding", "--binding-proof", "IX_TABLE_ADMISSION_CACHE=1"]
+    ["--allow-legacy", "--allow-custom-binding", "--binding-proof", "IX_TABLE_ADMISSION_CACHE=1",
+     "--ixvm-a"]
     ["table the kernel's executable admission admits"]
+  checkHelp ix #["prove", "--help"] ["--ixvm-a", "--ixvm-compiled"]
+  checkHelp ix #["check", "--help"] ["--ixvm-a", "--ixvm-compiled"]
+  checkHelp ix #["aggregate", "--help"] ["--ixvm-a", "--ixvm-compiled"]
 
   -- 9. `ix bench run --help`
   checkHelp ix #["bench", "run", "--help"]
-    ["stark (default", "stark-zk", "kzg and plonk are refused"]
+    ["stark (default", "stark-zk", "kzg and plonk are refused", "--ixvm-a"]
 
-  -- 10. Golden `ClaimPolicy.statement` claim strings across direct, aggregate, and compressed routes
+  -- 10. Golden `ClaimPolicy.statement` claim strings across direct, aggregate, and compressed
+  --     routes for both IxVM-A and default compiled IxVM-C
   let ctx ← IO.ofExcept Ix.ClaimContext.ofDefaultTable
   let root := Address.blake3 "cli-surface-root".toUTF8
   let claim := Ix.Claim.checkEnv ctx root none
@@ -104,6 +109,14 @@ public def run : IO UInt32 := do
     ensure (has directStmt needle)
       s!"direct claim statement missing '{needle}':\n{directStmt}"
 
+  let compDirectStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledDirect true))
+  for needle in ["kind: check-env", "compiled_ixvm_certified_single_run_soundness",
+      "~124b classical byte-ROM"] do
+    ensure (has compDirectStmt needle)
+      s!"compiled direct claim statement missing '{needle}':\n{compDirectStmt}"
+  ensure (!has compDirectStmt "theorem: none")
+    s!"compiled direct claim statement unexpectedly printed theorem: none:\n{compDirectStmt}"
+
   let aggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .aggregate))
   for needle in ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] do
@@ -112,6 +125,12 @@ public def run : IO UInt32 := do
   ensure (!has aggrStmt "none states an aggregation root")
     s!"aggregate claim statement still carries stale wording:\n{aggrStmt}"
 
+  let compAggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledAggregated))
+  for needle in ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+      "WellFounded Dep", "ChildKnowledgeAfter"] do
+    ensure (has compAggrStmt needle)
+      s!"compiled aggregate claim statement missing '{needle}':\n{compAggrStmt}"
+
   let compStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compressed))
   for needle in ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
       "WellFounded Dep", "ChildKnowledgeAfter", "outer STARK or legacy pairing layer"] do
@@ -119,6 +138,20 @@ public def run : IO UInt32 := do
       s!"compressed claim statement missing '{needle}':\n{compStmt}"
   ensure (!has compStmt "none states an aggregation root")
     s!"compressed claim statement still carries stale wording:\n{compStmt}"
+
+  let compOuterStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim
+    (route := .compiledCompressed (uncertified := false) (zk := false)))
+  for needle in ["compiled_ixvm_outer_compact_vset_e2e_bits_123_strict", "outerVerify_sound",
+      "Ix.Cert.Aggr.HandwrittenAggrPcd"] do
+    ensure (has compOuterStmt needle)
+      s!"compiled compact compressed claim statement missing '{needle}':\n{compOuterStmt}"
+
+  let compOuterZkStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim
+    (route := .compiledCompressed (uncertified := false) (zk := true)))
+  for needle in ["compiled_ixvm_outer_zk_vset_e2e_bits_123_strict",
+      "outerVerify_zk_sound_bits_123_7", "Ix.Cert.Aggr.HandwrittenAggrPcd"] do
+    ensure (has compOuterZkStmt needle)
+      s!"compiled zk compressed claim statement missing '{needle}':\n{compOuterZkStmt}"
 
   IO.println "cli-surface: golden --help and claim-string checks passed"
   return 0

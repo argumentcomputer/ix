@@ -222,17 +222,23 @@ def run : IO UInt32 := do
     let o ← compress stale
     check "ix compress refuses a CheckEnv claim under another specification set"
       (mentions o "refused:" && mentions o "specification set") o
-    -- `ix compress --aiur-chain` enforces checkInput + ClaimPolicy.admit before preflight/proving
+    -- `ix compress --aiur-chain` without `--ixvm-a` fails closed on default IxVM-C naming `--ixvm-a`,
+    -- and with `--ixvm-a` enforces checkInput + ClaimPolicy.admit before preflight/proving.
     let zeroPin := String.ofList (List.replicate 64 '0')
+    let o ← invoke (#["compress", toString contains, "--aiur-chain",
+      (dir / "absent-chain.json").toString, "--aiur-chain-blake3", zeroPin,
+      "--dev-kzg-srs", "--out", (dir / "aiur-run").toString] ++ artifacts)
+    check "ix compress --aiur-chain without --ixvm-a is refused on default IxVM-C, naming --ixvm-a"
+      (mentions o "--ixvm-a") o
     let compressAiur (proof : Address) : IO String :=
-      invoke (#["compress", toString proof, "--aiur-chain", (dir / "absent-chain.json").toString,
-        "--aiur-chain-blake3", zeroPin, "--dev-kzg-srs", "--out", (dir / "aiur-run").toString]
-        ++ artifacts)
+      invoke (#["compress", toString proof, "--ixvm-a", "--aiur-chain",
+        (dir / "absent-chain.json").toString, "--aiur-chain-blake3", zeroPin,
+        "--dev-kzg-srs", "--out", (dir / "aiur-run").toString] ++ artifacts)
     let o ← compressAiur contains
-    check "ix compress --aiur-chain refuses an input other than a CheckEnv proof before the policy"
+    check "ix compress --ixvm-a --aiur-chain refuses an input other than a CheckEnv proof before the policy"
       (mentions o "aggregate CheckEnv proof" && !mentions o "refused:") o
     let o ← compressAiur stale
-    check "ix compress --aiur-chain refuses a CheckEnv claim under another specification set"
+    check "ix compress --ixvm-a --aiur-chain refuses a CheckEnv claim under another specification set"
       (mentions o "refused:" && mentions o "specification set") o
     -- `ix verify --aggregate --ixc`: each member under the policy
     let (bad, badAxioms) ← catalog dir "axiom" true

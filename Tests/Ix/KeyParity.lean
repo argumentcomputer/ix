@@ -168,6 +168,16 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
     let line := raw.trimAscii.toString
     if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " ||
         line.startsWith "binding " then continue
+    if line.startsWith "ixvm-c-pin " || line == "ixvm-c-pin" then
+      match line.splitOn " " with
+      | ["ixvm-c-pin", digest] =>
+        unless isLowerHex64 digest do
+          throw s!"malformed ixvm-c-pin line `{line}`"
+        if seen.contains "ixvm-c-pin" then
+          throw "ixvm-c-pin is pinned twice"
+        seen := "ixvm-c-pin" :: seen
+        continue
+      | _ => throw s!"malformed ixvm-c-pin line `{line}`"
     if line.startsWith "parameters " then
       let expected :=
         s!"parameters log_blowup {keyParams.logBlowup} num_queries {keyParams.numQueries}"

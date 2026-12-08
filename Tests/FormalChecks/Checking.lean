@@ -10,19 +10,29 @@ namespace Tests.FormalChecks.Checking
 open Lean System Tests.FormalChecks Tests.FormalChecks.Controller
 
 def main (args : List String) : IO UInt32 := do
-  let args ← IO.ofExcept (Args.parse [] args)
-  let some artifact := args.flag? "ixvm-artifact"
-    | return ← usageError "formal-checks checking --ixvm-artifact A fixtures" "missing artifact"
+  let args ← IO.ofExcept (Args.parse ["ixvm-a"] args)
+  let ixvmA := args.has "ixvm-a"
+  let artifact? ← match args.flag? "ixvm-artifact" with
+    | some p => pure (some p)
+    | none => if ixvmA then pure none else IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
+  let some artifact := artifact?
+    | return ← usageError "formal-checks checking [--ixvm-a] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing artifact"
   let some fixtures := args.positional[0]?
-    | return ← usageError "formal-checks checking --ixvm-artifact A fixtures" "missing fixtures"
+    | return ← usageError "formal-checks checking [--ixvm-a] [--ixvm-a-artifact A] [--ixvm-artifact A] fixtures" "missing fixtures"
   let artifact ← IO.FS.realPath artifact
+  let ixvmAArtifact? ← (args.flag? "ixvm-a-artifact").mapM fun p => IO.FS.realPath (FilePath.mk p)
   let fixtures ← IO.FS.realPath (FilePath.mk fixtures)
   let out ← freshDir fixtures "checking-"
   let host ← absolute "target/release/ixvm-proof"
   let ix ← absolute ".lake/build/bin/ix"
-  let report ← Report.new out [("success", false), ("commands", Json.arr #[])]
-  let c : Context := { out, report, env := #[
-    ("IX_AIUR_ARTIFACT", some artifact.toString),
+  let report ← Report.new out [("success", false), ("ixvm_a", toJson ixvmA), ("commands", Json.arr #[])]
+  let ixvmEnv : Array (String × Option String) :=
+    if ixvmA then
+      #[("IX_AIUR_ARTIFACT", some artifact.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
+    else
+      #[("IX_IXVM_COMPILED_ARTIFACT", some artifact.toString), ("IX_AIUR_ARTIFACT", none)]
+  let backendFlags : Array String := if ixvmA then #["--ixvm-a"] else #[]
+  let c : Context := { out, report, env := ixvmEnv ++ #[
     ("IX_CUDA", some "0"),
     ("IX_AIUR_CIRCUIT_VERDICT", some "1")] }
   IO.println s!"Checking validation logs: {out}"
@@ -37,7 +47,7 @@ def main (args : List String) : IO UInt32 := do
     for jobs in [1, 2, 0] do
       let path := out / s!"jobs-{jobs}.json"
       let row := out / s!"jobs-{jobs}.bench.json"
-      let args := #[ix.toString, "check", "--ixe", env.toString,
+      let args := #[ix.toString, "check"] ++ backendFlags ++ #["--ixe", env.toString,
         "--ixes", manifest.toString, "--ram-budget", "16",
         "--jobs", toString jobs,
         "--report", path.toString, "--json", row.toString, "--keep-going"]
@@ -68,14 +78,31 @@ def main (args : List String) : IO UInt32 := do
     let refusedOut := out / "refused.ixes"
     let refusedRow := out / "refused.bench.json"
     let _ ← run c "budget-refuse"
-      #[ix.toString, "check", "--ixe", env.toString, "--ixes", manifest.toString,
+      (#[ix.toString, "check"] ++ backendFlags ++ #["--ixe", env.toString, "--ixes", manifest.toString,
         "--ram-budget", "1", "--jobs", "1",
-        "--out-ixes", refusedOut.toString, "--json", refusedRow.toString, "--keep-going"]
+        "--out-ixes", refusedOut.toString, "--json", refusedRow.toString, "--keep-going"])
       #[] false
     if ← refusedOut.pathExists then fail "budget refusal published a refined manifest"
     let refusedRowObj ← field (← readJson refusedRow) ["env"]
     unless (← field refusedRowObj ["status"]) == toJson "rejected" do
       fail "budget refusal did not mark benchmark row rejected"
+
+    -- On default IxVM-C runs, also run an isolated `--ixvm-a` smoke check so both
+    -- backends remain continuously verified.
+    if !ixvmA then
+      let ixvmASmokePath := out / "ixvm-a-smoke.json"
+      let ixvmASmokeEnv : Array (String × Option String) :=
+        match ixvmAArtifact? with
+        | some p => #[("IX_AIUR_ARTIFACT", some p.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
+        | none => #[("IX_IXVM_COMPILED_ARTIFACT", none)]
+      let _ ← run c "ixvm-a-smoke"
+        #[ix.toString, "check", "--ixvm-a", "--ixe", env.toString,
+          "--ixes", manifest.toString, "--ram-budget", "16", "--jobs", "1",
+          "--report", ixvmASmokePath.toString, "--keep-going"]
+        ixvmASmokeEnv
+      let smokeResult ← readJson ixvmASmokePath
+      unless (← natField smokeResult ["failures"]) == 0 do
+        fail "ixvm-a-smoke: failed on isolated IxVM-A backend"
 
     -- Reject a negative claim fixture through `ixvm-proof execute`, verifying
     -- it reaches the expected rejection reason instead of failing on advice.

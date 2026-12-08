@@ -567,86 +567,93 @@ def compiledAggrTests : IO Spec := do
   let noCommittedCompiled := (← Ix.Cli.FormalKeys.pinned? Ix.Cli.FormalKeys.compiledIxvmProgram).isNone
 
   -- 1. `FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`: positive & fail-closed controls
+  --     (pass `committedPinOverride? := some none` so synthetic unit tests run identically
+  --     both before and after `tools/formal-aiur.keys` commits `ixvm-c`)
   let fixedPkgOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
       (artifactDigest? := some pkgDigest)
-      (explicitPkgDigest? := some (toString pkgDigest))).toBaseIO with
+      (explicitPkgDigest? := some (toString pkgDigest))
+      (committedPinOverride? := some none)).toBaseIO with
     | .ok blob => pure (blob == expectedAllowed)
     | .error _ => pure false
   let fixedVkOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
       (artifactDigest? := none)
       (explicitVkDigest? := some ixvmKeyDigest)
-      (explicitEntry? := some 0)).toBaseIO with
+      (explicitEntry? := some 0)
+      (committedPinOverride? := some none)).toBaseIO with
     | .ok blob => pure (blob == expectedAllowed)
     | .error _ => pure false
   let fixedNoBakedFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 none
       (artifactDigest? := some pkgDigest)
-      (explicitPkgDigest? := some (toString pkgDigest)))
+      (explicitPkgDigest? := some (toString pkgDigest))
+      (committedPinOverride? := some none))
     "does not carry FixedIxvmKey"
   let fixedWrongBakedFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some wrongHash)
       (artifactDigest? := some pkgDigest)
-      (explicitPkgDigest? := some (toString pkgDigest)))
+      (explicitPkgDigest? := some (toString pkgDigest))
+      (committedPinOverride? := some none))
     "pins IxVM VK digest"
   let fixedWrongEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
       (artifactDigest? := none)
       (explicitVkDigest? := some ixvmKeyDigest)
-      (explicitEntry? := some 1))
+      (explicitEntry? := some 1)
+      (committedPinOverride? := some none))
     "entry function index 0 does not match pinned 1"
   let fixedWrongVkFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
       (artifactDigest? := none)
-      (explicitVkDigest? := some zeroHex))
+      (explicitVkDigest? := some zeroHex)
+      (committedPinOverride? := some none))
     "verifying key digest"
 
   -- 2. `FormalKeys.pinnedAllowedCompiledIxvm` & `pinnedAllowedForCompiledIxvmAggr` fail-closed controls
   let compiledAggrWrongAggrKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
-      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0))
+      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0)
+      (committedPinOverride? := some none))
     "aggregation verifying key is not the pinned one"
-  let compiledAggrMissingEntryFail ←
-    if noCommittedCompiled then
-      failsSaying
-        (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
-          (explicitVkDigest? := some ixvmKeyDigest))
-        "without a committed `ixvm-c` pin"
-    else pure true
+  let compiledAggrMissingEntryFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
+      (explicitVkDigest? := some ixvmKeyDigest)
+      (committedPinOverride? := some none))
+    "without a committed `ixvm-c` pin"
   let compiledPureWrongAggrKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
-      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0))
+      (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0)
+      (committedPinOverride? := some none))
     "aggregation verifying key is not the pinned one"
-  let compiledPureMissingEntryFail ←
-    if noCommittedCompiled then
-      failsSaying
-        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
-          (explicitVkDigest? := some ixvmKeyDigest))
-        "no explicit --ixvm-compiled-entry"
-    else pure true
-  let unpinnedRefused ←
-    if noCommittedCompiled then do
-      let a ← failsSaying
-        (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
-          (pinVkDigest? := some ixvmKeyDigest))
-        "unsigned .ixa.pin.json metadata alone is not a trust anchor"
-      let b ← failsSaying
-        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
-          (pinVkDigest? := some ixvmKeyDigest))
-        "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
-      let c ← failsSaying
-        (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
-          ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
-          (artifactDigest? := some pkgDigest)
-          (pinVkDigest? := some ixvmKeyDigest))
-        "unsigned .ixa.pin.json metadata alone is not a trust anchor"
-      pure (a && b && c)
-    else pure true
+  let compiledPureMissingEntryFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
+      (explicitVkDigest? := some ixvmKeyDigest)
+      (committedPinOverride? := some none))
+    "no explicit --ixvm-compiled-entry"
+  let unpinnedRefused ← do
+    let a ← failsSaying
+      (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
+        (pinVkDigest? := some ixvmKeyDigest)
+        (committedPinOverride? := some none))
+      "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+    let b ← failsSaying
+      (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
+        (pinVkDigest? := some ixvmKeyDigest)
+        (committedPinOverride? := some none))
+      "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+    let c ← failsSaying
+      (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
+        ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
+        (artifactDigest? := some pkgDigest)
+        (pinVkDigest? := some ixvmKeyDigest)
+        (committedPinOverride? := some none))
+      "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+    pure (a && b && c)
 
   -- 3. `FormalAggregate.VerifyContext.route` mapping
   let dummyId : Ix.Cli.FormalAggregate.Identity := { key := aggrKey, index := 0 }
@@ -1197,20 +1204,69 @@ def compiledAggrTests : IO Spec := do
     | .ok (_, parsed) =>
       failsSaying (discard <| Ix.Cli.ProveCmd.runProveCmd parsed) "--plan-only requires --ixe and --ixes"
     | .error _ => pure false
-  let formalAiurRunRefusesBareDevKeys ← match checkCmd.parse ["--dev-keys"] with
+  let hasEnvCustomIxvm ← Ix.Cli.FormalAiur.hasExplicitCustomIxvm default
+  let formalAiurRunRefusesBareDevKeys ←
+    if hasEnvCustomIxvm then pure true
+    else match checkCmd.parse ["--dev-keys"] with
+      | .ok (_, parsed) =>
+        failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false)
+          "--dev-keys requires an explicit custom IxVM artifact"
+      | .error _ => pure false
+  let ixvmADevKeysRefused ← match checkCmd.parse ["--ixvm-a", "--dev-keys"] with
     | .ok (_, parsed) =>
-      failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false) "--dev-keys requires --ixvm-compiled"
+      failsSaying (Ix.Cli.FormalAiur.checkDevKeysIxvmGuard parsed)
+        "--dev-keys is not supported with --ixvm-a"
     | .error _ => pure false
+  let bareDevKeyCmdsOk ←
+    if hasEnvCustomIxvm then pure true
+    else pure <|
+      (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--dev-keys"]) &&
+      (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
+      (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--dev-keys"]) &&
+      (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
+      (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
+      (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
+        ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
   let devKeysFailClosedOk :=
     proveDirectDevKeysPassesGuard &&
     formalAiurRunRefusesBareDevKeys &&
-    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--dev-keys"]) &&
-    (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
-    (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--dev-keys"]) &&
-    (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
-    (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
+    ixvmADevKeysRefused &&
+    bareDevKeyCmdsOk
+
+  -- 12. Default IxVM-C vs `--ixvm-a`: mutual exclusion, legacy pairing refusal, and
+  --     `extractAggrEmbeddedAllowedWords` cross-backend preamble inspection.
+  let ixvmAConflictOk :=
+    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]) &&
+    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
+    (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero compressCmd Ix.Cli.CompressCmd.runCompressCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", "--stark", zeroHex]) &&
+    (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]) &&
     (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
-      ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+      ["--ixes", "m.ixes", "--out", "o.ixes", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
+    (← match verifyCmd.parse ["--ixvm-a", "--ixvm-compiled-digest", zeroHex, zeroHex] with
+      | .ok (_, parsed) =>
+        failsSaying (Ix.Cli.FormalAiur.rejectIxvmACompiledConflict parsed)
+          "--ixvm-a cannot be combined with --ixvm-compiled-digest"
+      | .error _ => pure false)
+  let defaultLegacyRefused ← match compressCmd.parse ["--aiur-gl", "g.ixa", zeroHex] with
+    | .ok (_, parsed) =>
+      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "pass --ixvm-a"
+    | .error _ => pure false
+  let u64le (n : Nat) : ByteArray :=
+    ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
+  let allowedWords : Array Nat := #[11, 22, 33, 44, 55, 66, 77, 88]
+  let claimWords : Array Nat := #[1, 0] ++ allowedWords ++ #[1, 2, 3, 4, 5, 6, 7, 8]
+  let synthPreamble : ByteArray := Id.run do
+    let mut out := u64le 1 ++ u64le 1 ++ ⟨#[1]⟩ ++ u64le 0 ++ u64le 1 ++ ⟨#[10]⟩ ++
+      u64le 1 ++ u64le claimWords.size
+    for w in claimWords do out := out ++ u64le w
+    return out
+  let extractAllowedOk :=
+    Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords synthPreamble == some allowedWords &&
+    (Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords (synthPreamble.extract 0 10)).isNone
 
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
@@ -1253,8 +1309,10 @@ def compiledAggrTests : IO Spec := do
       externalVkAdmissionOk
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
-    itBool "--dev-keys fails closed without --ixvm-compiled (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"
+    itBool "--dev-keys fails closed without an explicit custom IxVM artifact (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"
       devKeysFailClosedOk
+    itBool "--ixvm-a mutual exclusion with --ixvm-compiled*, default IxVM-C legacy pairing refusal, and extractAggrEmbeddedAllowedWords work and fail closed"
+      (ixvmAConflictOk && defaultLegacyRefused && extractAllowedOk)
 
 def suite : IO Spec := do
   let standing ← standingTests

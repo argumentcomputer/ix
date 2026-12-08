@@ -137,11 +137,16 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
   let verified ← if aggregated.exitCode == 0 && isAddressHex root then
       (·.exitCode == 0) <$> ix exe home (#["verify", "--aggregate", root] ++ envArgs)
     else pure false
+  let crossBackendRejected ← if aggregated.exitCode == 0 && isAddressHex root then
+      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate", "--ixvm-a", root] ++ envArgs)
+    else pure false
   return refusals ++ #[
     (s!"{label}: the aggregate with the binding proof file succeeds",
       aggregated.exitCode == 0 && isAddressHex root),
     (s!"{label}: its root verifies as the environment's claim validating its binding",
-      verified)]
+      verified),
+    (s!"{label}: the default IxVM-C root is refused when verified under --ixvm-a",
+      crossBackendRejected)]
 
 /-- Build the role-bearing environment and the two bound-closure claim
     environments from `Init` alone, so `leanEnv` is released before any `ix`

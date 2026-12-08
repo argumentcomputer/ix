@@ -16,7 +16,7 @@ open Lean System Tests.FormalChecks
 
 def usage : String :=
   "usage: formal-checks cuda [--cpu-dir DIR] [--cuda-dir DIR] [--device N] [--cpu-only] \
-    --ixvm-artifact A --recursion-artifact A --aggregate-artifact A fixtures"
+    [--ixvm-artifact A] --recursion-artifact A --aggregate-artifact A fixtures"
 
 /-- A proof product's proof, key and report. -/
 def files (product : FilePath) (ixvm : Bool) : FilePath × FilePath × FilePath :=
@@ -94,8 +94,11 @@ def main (argv : List String) : IO UInt32 := do
     | .ok a => pure a
     | .error e => return ← usageError usage e
   let some fixtures := args.positional[0]? | return ← usageError usage "missing fixtures"
+  let ixvmArtifact? ← match args.flag? "ixvm-artifact" with
+    | some p => pure (some p)
+    | none => IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
   let (some ixvmArtifact, some recursionArtifact, some aggregateArtifact) :=
-      (args.flag? "ixvm-artifact", args.flag? "recursion-artifact", args.flag? "aggregate-artifact")
+      (ixvmArtifact?, args.flag? "recursion-artifact", args.flag? "aggregate-artifact")
     | return ← usageError usage "the three artifacts are required"
   let cpuDir := System.FilePath.mk ((args.flag? "cpu-dir").getD "target/release")
   let cudaDir := System.FilePath.mk ((args.flag? "cuda-dir").getD "target/formal-cuda/release")

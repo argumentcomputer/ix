@@ -17,45 +17,91 @@ proof is refused), the identity blob.
 namespace FormalPins
 open Ix.Cli Ix.Cli.FormalAiur
 
-/-- The pinned keys and entry indices of the selected programs are accepted;
-other keys and other entry indices are rejected. Returns the aggregation
-system and the pinned identity blob. -/
-def checkAcceptance : IO (Ix.FormalProver.System × ByteArray) := do
+/-- Run acceptance checks for both isolated IxVM-A (`ixvm`) and, when committed
+in `tools/formal-aiur.keys`, the default compiled IxVM-C (`ixvm-c`) backend.
+Returns `(aggrSystem, allowedA, allowedC?)`. -/
+def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option ByteArray) := do
   let registry ← Ix.FormalProver.Registry.new
-  -- The packages `IX_AIUR_ARTIFACT` and `IX_AGGR_ARTIFACT` name, or the
-  -- checkout's cached ones.
-  let #[ixvmSelected, aggrSelected] ← selectAll default registry #[.ixvm, .aggregation]
-    | throw (IO.userError "expected the IxVM and aggregation programs")
-  let ixvmSystem ← ixvmSelected.system
+  -- Check isolated IxVM-A (`ixvm`) + aggregation pins explicitly (`forceIxvmA := true`).
+  let targets : Array Ix.FormalProver.Target := #[.ixvm, .aggregation]
+  let resolvedA ← targetPathsWithPin default targets (forceIxvmA := true)
+  let #[ixvmASelected, aggrSelected] ← (targets.zip resolvedA).mapM fun (target, path, _) => do
+      let s ← Selected.load registry path
+      checkExecutor target s
+      return s
+    | throw (IO.userError "expected the IxVM-A and aggregation programs")
+  let ixvmASystem ← ixvmASelected.system
   let aggrSystem ← aggrSelected.system
-  let ixvm ← FormalAggregate.identity ixvmSystem false
+  let ixvmA ← FormalAggregate.identity ixvmASystem false
   let aggr ← FormalAggregate.identity aggrSystem true
-  let allowed ← FormalKeys.pinnedAllowed ixvm.key ixvm.index aggr.key aggr.index
-  FormalAiur.checkPinnedIxvmSystem ixvmSystem
-  IO.println s!"pinned keys accepted: ixvm {FormalKeys.keyDigest ixvm.key} entry {ixvm.index}, \
+  let allowedA ← FormalKeys.pinnedAllowedIxvmA ixvmA.key ixvmA.index aggr.key aggr.index
+  FormalAiur.checkPinnedIxvmSystem ixvmASystem
+  IO.println s!"pinned IxVM-A keys accepted: ixvm {FormalKeys.keyDigest ixvmA.key} entry {ixvmA.index}, \
     aggregation {FormalKeys.keyDigest aggr.key} entry {aggr.index}"
   for (label, ixvmKey, aggrKey) in
-      [("the aggregation key as IxVM's", aggr.key, aggr.key),
-       ("the IxVM key as aggregation's", ixvm.key, ixvm.key)] do
-    match ← (FormalKeys.pinnedAllowed ixvmKey ixvm.index aggrKey aggr.index).toBaseIO with
+      [("the aggregation key as IxVM-A's", aggr.key, aggr.key),
+       ("the IxVM-A key as aggregation's", ixvmA.key, ixvmA.key)] do
+    match ← (FormalKeys.pinnedAllowedIxvmA ixvmKey ixvmA.index aggrKey aggr.index).toBaseIO with
     | .ok _ => throw (IO.userError s!"{label} was accepted")
     | .error e => IO.println s!"rejected {label}: {e}"
   for (label, ixvmIndex, aggrIndex) in
-      [("another IxVM entry index", ixvm.index + 1, aggr.index),
-       ("another aggregation entry index", ixvm.index, aggr.index + 1)] do
-    match ← (FormalKeys.pinnedAllowed ixvm.key ixvmIndex aggr.key aggrIndex).toBaseIO with
+      [("another IxVM-A entry index", ixvmA.index + 1, aggr.index),
+       ("another aggregation entry index", ixvmA.index, aggr.index + 1)] do
+    match ← (FormalKeys.pinnedAllowedIxvmA ixvmA.key ixvmIndex aggr.key aggrIndex).toBaseIO with
     | .ok _ => throw (IO.userError s!"{label} was accepted")
     | .error e => IO.println s!"rejected {label}: {e}"
-  -- IX-54: direct & binding-proof IxVM identity pin checks (key, entry index, call namespace)
-  FormalAiur.checkPinnedIxvmIdentity ixvm.key ixvm.index Aiur.functionChannel.n
+  -- Direct & binding-proof IxVM-A identity pin checks (key, entry index, call namespace)
+  FormalAiur.checkPinnedIxvmIdentity ixvmA.key ixvmA.index Aiur.functionChannel.n
   for (label, key, idx, chan) in
-      [("direct IxVM with another entry index", ixvm.key, ixvm.index + 1, Aiur.functionChannel.n),
-       ("direct IxVM with wrong verifying key", aggr.key, ixvm.index, Aiur.functionChannel.n),
-       ("direct IxVM with wrong call namespace", ixvm.key, ixvm.index, Aiur.functionChannel.n + 1)] do
+      [("direct IxVM-A with another entry index", ixvmA.key, ixvmA.index + 1, Aiur.functionChannel.n),
+       ("direct IxVM-A with wrong verifying key", aggr.key, ixvmA.index, Aiur.functionChannel.n),
+       ("direct IxVM-A with wrong call namespace", ixvmA.key, ixvmA.index, Aiur.functionChannel.n + 1)] do
     match ← (FormalAiur.checkPinnedIxvmIdentity key idx chan).toBaseIO with
     | .ok _ => throw (IO.userError s!"{label} was accepted")
     | .error e => IO.println s!"rejected {label}: {e}"
-  return (aggrSystem, allowed)
+  -- When `ixvm-c` is committed in `tools/formal-aiur.keys`, also check the default
+  -- compiled IxVM-C acceptance path and return its pinned identity blob.
+  if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isSome then
+    let (ixvmCPath, pin) ← resolveCompiledIxvmArtifact default
+    let ixvmCSelected := { ← Selected.load registry ixvmCPath with compiledPin? := some pin }
+    let ixvmCSystem ← ixvmCSelected.system
+    let ixvmC ← FormalAggregate.identity ixvmCSystem false
+    let _ ← FormalKeys.checkCompiledIxvm pin.packageBlake3 ixvmC.key ixvmC.index
+      (pinVkDigest? := pin.vkBlake3?.map toString) (pinEntry? := pin.entryIndex?)
+    let allowedC ← FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
+      ixvmC.key ixvmC.index aggr.key aggr.index
+      (pinVkDigest? := pin.vkBlake3?.map toString)
+    IO.println s!"pinned IxVM-C keys accepted: ixvm-c {FormalKeys.keyDigest ixvmC.key} entry {ixvmC.index}, \
+      aggregation {FormalKeys.keyDigest aggr.key} entry {aggr.index}"
+    for (label, ixvmKey, aggrKey) in
+        [("the aggregation key as IxVM-C's", aggr.key, aggr.key),
+         ("the IxVM-C key as aggregation's", ixvmC.key, ixvmC.key)] do
+      match ← (FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
+          ixvmKey ixvmC.index aggrKey aggr.index).toBaseIO with
+      | .ok _ => throw (IO.userError s!"{label} was accepted")
+      | .error e => IO.println s!"rejected {label}: {e}"
+    for (label, ixvmIndex, aggrIndex) in
+        [("another IxVM-C entry index", ixvmC.index + 1, aggr.index),
+         ("another aggregation entry index (IxVM-C)", ixvmC.index, aggr.index + 1)] do
+      match ← (FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
+          ixvmC.key ixvmIndex aggr.key aggrIndex).toBaseIO with
+      | .ok _ => throw (IO.userError s!"{label} was accepted")
+      | .error e => IO.println s!"rejected {label}: {e}"
+    let badPkg : Address := ⟨pin.packageBlake3.hash.set! 0 (pin.packageBlake3.hash.get! 0 ^^^ 1)⟩
+    match ← (FormalKeys.checkCompiledIxvm badPkg ixvmC.key ixvmC.index).toBaseIO with
+    | .ok _ => throw (IO.userError "wrong IxVM-C package digest was accepted")
+    | .error e => IO.println s!"rejected wrong IxVM-C package digest: {e}"
+    return (aggrSystem, allowedA, some allowedC)
+  return (aggrSystem, allowedA, none)
+
+/-- The pinned keys and entry indices of both isolated IxVM-A (`ixvm`) and, when
+committed in `tools/formal-aiur.keys`, the default compiled IxVM-C (`ixvm-c`)
+backend are accepted; other keys, digests, and entry indices are rejected.
+Returns the aggregation system and the default pinned identity blob (compiled
+`IxVM-C` when committed, otherwise `IxVM-A`). -/
+def checkAcceptance : IO (Ix.FormalProver.System × ByteArray) := do
+  let (aggrSystem, allowedA, allowedC?) ← checkAcceptanceBoth
+  return (aggrSystem, allowedC?.getD allowedA)
 
 /-- `ROOT` must be an aggregate root (`IXAGGR2`): the identity blob is what an
 aggregate proof commits to. A direct IxVM proof (`IXAIUR2`, as `ix prove` without
@@ -68,8 +114,14 @@ def run (root : String) : IO Unit := do
     try FormalAggregate.rawProof .aggr wrapper.proof
     catch e => throw (IO.userError s!"formal-aiur-tests pins ROOT takes an aggregate root proof \
       (IXAGGR2); {root}: {e}. For a direct IxVM proof run `formal-aiur-tests pins` without ROOT")
-  let (aggrSystem, allowed) ← checkAcceptance
+  let (aggrSystem, allowedA, allowedC?) ← checkAcceptanceBoth
   let aggr ← FormalAggregate.identity aggrSystem true
+  let allowed : ByteArray := match allowedC? with
+    | none => allowedA
+    | some allowedC =>
+      let embedded? := FormalAggregate.extractAggrEmbeddedAllowedWords raw
+      let wordsA := (MultiStark.digestGs allowedA).map (·.val.toNat)
+      if embedded? == some wordsA then allowedA else allowedC
   let claim := Ix.Claim.ser wrapper.claim
   let verifies (blob : ByteArray) : IO Bool := do
     match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw).toBaseIO with

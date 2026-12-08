@@ -351,8 +351,62 @@ def run : IO UInt32 := do
     ]
     unless checkStaticHfuelParametric false (2 ^ 39) (2 ^ 63) 16384 8 63 256 0 0 0 0 do
       throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly failed checkStaticHfuelParametric")
-    if checkGroupedCallDepthCap (2 ^ 39) 16384 8 then
+    if checkGroupedCallDepthCap false (2 ^ 39) 16384 8 0 then
       throw (IO.userError "formal-entry-pin: Finding 1A counterexample unexpectedly passed checkGroupedCallDepthCap")
+    -- Certified pin parity: const_fold=true (+1024 slack) and inline_fuse=true (8*d + 15*u32_d + 22 + 1 <= 2^56)
+    -- are admitted, while omitted/null const_fold or inline_fuse fail closed.
+    let constFoldPin := mkPinJson [
+      ("const_fold", Lean.toJson true),
+      ("inline_fuse", Lean.toJson false),
+      ("u32_d", Lean.toJson (16 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "const-fold-true.pin.json" constFoldPin goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk do
+        throw (IO.userError "formal-entry-pin: const_fold=true pin unexpectedly failed certifiedOk")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: const_fold=true pin failed: {e}")
+    let inlineFusePin := mkPinJson [
+      ("const_fold", Lean.toJson true),
+      ("inline_fuse", Lean.toJson true),
+      ("inlined_fn_count", Lean.toJson (1 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("row_cap", Lean.toJson (137438953472 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+      ("u32_d", Lean.toJson (16 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "inline-fuse-true.pin.json" inlineFusePin goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk && p.staticHfuelAt2_39Ok do
+        throw (IO.userError "formal-entry-pin: const_fold=true inline_fuse=true pin failed certifiedOk/staticHfuelAt2_39Ok")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: const_fold=true inline_fuse=true pin failed: {e}")
+    -- inline_fuse=true amplifies call depth by 8x + 15*u32_d + 22, so a depth passing
+    -- inline_fuse=false (d + 1 <= 2^56) can fail inline_fuse=true (8*d + 15*u32_d + 23 > 2^56)!
+    let inlineFuseDepthRowCap : Nat := 2 ^ 38
+    unless checkGroupedCallDepthCap false inlineFuseDepthRowCap 16384 6 16 do
+      throw (IO.userError "formal-entry-pin: inline_fuse=false control unexpectedly failed checkGroupedCallDepthCap")
+    if checkGroupedCallDepthCap true inlineFuseDepthRowCap 16384 6 16 then
+      throw (IO.userError "formal-entry-pin: inline_fuse=true 8x depth amplification unexpectedly passed checkGroupedCallDepthCap")
+    expectPinErr "missing const_fold" "const_fold=none" (mkPinJsonWithout "const_fold")
+    expectPinErr "missing inline_fuse" "inline_fuse=none" (mkPinJsonWithout "inline_fuse")
+    -- Embedded `tools/ixvm-c.pin.json` must parse cleanly as a valid certified S8-04 pin.
+    match parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" FormalKeys.compiledIxvmPinText false with
+    | .ok ep =>
+      unless ep.certifiedOk && ep.staticHfuelAt2_39Ok do
+        throw (IO.userError "formal-entry-pin: embedded tools/ixvm-c.pin.json failed certifiedOk/staticHfuelAt2_39Ok")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: embedded tools/ixvm-c.pin.json failed parse: {e}")
+    -- `constFold = true` adds +1024 slack to `checkStaticHfuelParametric`.
+    -- For inlineFuse=false, rowCap=2^10, inlinedFnCount=1, maxExpandDepth=1, bindSlope=63, bindSlack=256:
+    -- slope = (63 + 1) * 1 * (1 + 1) = 128; baseSlack = (63 + 1) * 1 + 256 = 320.
+    let baseFuel := (2 ^ 10) * 128 + 320
+    unless checkStaticHfuelParametric false (2 ^ 10) baseFuel 1 1 63 256 0 0 0 0 false do
+      throw (IO.userError "formal-entry-pin: constFold=false exact baseFuel unexpectedly failed")
+    unless checkStaticHfuelParametric false (2 ^ 10) (baseFuel + 1024) 1 1 63 256 0 0 0 0 true do
+      throw (IO.userError "formal-entry-pin: constFold=true exact baseFuel+1024 unexpectedly failed")
+    if checkStaticHfuelParametric false (2 ^ 10) (baseFuel + 1023) 1 1 63 256 0 0 0 0 true then
+      throw (IO.userError "formal-entry-pin: constFold=true baseFuel+1023 unexpectedly passed")
     expectPinErr "Finding 1A groupedCallDepth > 2^56 at row_cap=2^39" "grouped_call_depth" depthOverflowPin
     match parseCompiledIxvmPinJson "depth-overflow.pin.json" depthOverflowPin true with
     | .ok p =>
@@ -582,245 +636,282 @@ def run : IO UInt32 := do
     expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
       (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
 
-    -- P0 #2 fail-closed compiled IxVM trust-anchor controls (when `tools/formal-aiur.keys` has no `ixvm-c` pin)
-    if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isNone then
-      expectFail "checkCompiledIxvm rejects unsigned pinVk alone" "unsigned .ixa.pin.json metadata alone is not a trust anchor"
-        (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) false)
-      expectFail "checkCompiledIxvmVk rejects unsigned pinVk alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
-        (discard <| FormalKeys.checkCompiledIxvmVk attackerVk 0 none (some attackerVkDigest) (some 0) false)
-      -- Explicit CLI digest succeeds as an authoritative pin (returns true)
-      let okPkg ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0
-        (some (toString goodPkgDigest)) none (some attackerVkDigest) (some 0) false
-      unless okPkg do
-        throw (IO.userError "formal-entry-pin: checkCompiledIxvm with explicit pkg digest returned false")
-      let okVk ← FormalKeys.checkCompiledIxvmVk attackerVk 0 (some attackerVkDigest) (some attackerVkDigest) (some 0) false
-      unless okVk do
-        throw (IO.userError "formal-entry-pin: checkCompiledIxvmVk with explicit vk digest returned false")
-      -- Explicit --dev-keys opt-in succeeds but returns false (unpinned)
-      let devOk ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) true
-      if devOk then
-        throw (IO.userError "formal-entry-pin: checkCompiledIxvm under dev-keys must report authoritativePin=false")
-      -- Red-team P0-2: `checkCompiledIxvm` with `--ixvm-compiled-vk-digest` alone (omitting explicit `--ixvm-compiled-entry`) refuses!
-      expectFail "checkCompiledIxvm refuses vk digest without explicit entry" "without a committed `ixvm-c` pin"
-        (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none (some attackerVkDigest) (some attackerVkDigest) none false (some 0))
-      -- Red-team P1-1: `checkAggregatorRowCapHfuel` under `--dev-keys` WITHOUT `--allow-uncertified-ixvm` STILL refuses pins failing `staticHfuelAt2_39Ok`!
-      match checkCompiledIxvmPinBytes "unauth-2p30.pin.json" validPinStr goodPkg false with
-      | .ok unauthPin =>
-        expectFail "checkAggregatorRowCapHfuel refuses failing 2^39 hfuel even with --dev-keys" "fails the static hfuel bound"
-          (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel { unauthPin with pinAuthenticated := false } false true)
-      | .error e => throw (IO.userError s!"formal-entry-pin: unexpected parse error: {e}")
+    -- P0 #2 fail-closed compiled IxVM trust-anchor controls (run unconditionally via
+    -- `committedPinOverride? := some none` so they cover unpinned behavior both before and after
+    -- `tools/formal-aiur.keys` commits `ixvm-c`).
+    expectFail "checkCompiledIxvm rejects unsigned pinVk alone" "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+      (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) false none (some none))
+    expectFail "checkCompiledIxvmVk rejects unsigned pinVk alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+      (discard <| FormalKeys.checkCompiledIxvmVk attackerVk 0 none (some attackerVkDigest) (some 0) false false (some none))
+    -- Explicit CLI digest succeeds as an authoritative pin (returns true)
+    let okPkg ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0
+      (some (toString goodPkgDigest)) none (some attackerVkDigest) (some 0) false none (some none)
+    unless okPkg do
+      throw (IO.userError "formal-entry-pin: checkCompiledIxvm with explicit pkg digest returned false")
+    let okVk ← FormalKeys.checkCompiledIxvmVk attackerVk 0 (some attackerVkDigest) (some attackerVkDigest) (some 0) false false (some none)
+    unless okVk do
+      throw (IO.userError "formal-entry-pin: checkCompiledIxvmVk with explicit vk digest returned false")
+    -- Explicit --dev-keys opt-in succeeds but returns false (unpinned)
+    let devOk ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) true none (some none)
+    if devOk then
+      throw (IO.userError "formal-entry-pin: checkCompiledIxvm under dev-keys must report authoritativePin=false")
+    -- Red-team P0-2: `checkCompiledIxvm` with `--ixvm-compiled-vk-digest` alone (omitting explicit `--ixvm-compiled-entry`) refuses!
+    expectFail "checkCompiledIxvm refuses vk digest without explicit entry" "without a committed `ixvm-c` pin"
+      (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none (some attackerVkDigest) (some attackerVkDigest) none false (some 0) (some none))
+    -- Red-team P1-1: `checkAggregatorRowCapHfuel` under `--dev-keys` WITHOUT `--allow-uncertified-ixvm` STILL refuses pins failing `staticHfuelAt2_39Ok`!
+    match checkCompiledIxvmPinBytes "unauth-2p30.pin.json" validPinStr goodPkg false with
+    | .ok unauthPin =>
+      expectFail "checkAggregatorRowCapHfuel refuses failing 2^39 hfuel even with --dev-keys" "fails the static hfuel bound"
+        (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel { unauthPin with pinAuthenticated := false } false true)
+    | .error e => throw (IO.userError s!"formal-entry-pin: unexpected parse error: {e}")
 
-      IO.FS.withTempDir fun dir => do
-        let ixaPath := dir / "attacker.ixa"
-        let pinPath := dir / "attacker.ixa.pin.json"
-        let noEntryPinPath := dir / "no-entry.pin.json"
-        let vkPath := dir / "attacker.vk"
-        IO.FS.writeBinFile ixaPath goodPkg
-        IO.FS.writeFile pinPath validPinStr
-        IO.FS.writeFile noEntryPinPath (mkPinJson [("entry_index", .null)])
-        IO.FS.writeBinFile vkPath attackerVk
+    IO.FS.withTempDir fun dir => do
+      let ixaPath := dir / "attacker.ixa"
+      let pinPath := dir / "attacker.ixa.pin.json"
+      let noEntryPinPath := dir / "no-entry.pin.json"
+      let vkPath := dir / "attacker.vk"
+      IO.FS.writeBinFile ixaPath goodPkg
+      IO.FS.writeFile pinPath validPinStr
+      IO.FS.writeFile noEntryPinPath (mkPinJson [("entry_index", .null)])
+      IO.FS.writeBinFile vkPath attackerVk
 
-        -- P0 #2 (a): `ix verify --ixvm-compiled <attacker.ixa>` without CLI digest or --dev-keys fails closed!
-        let pCompiled ← parseVerify ["--ixvm-compiled", ixaPath.toString, toString directAddr]
+      -- P0 #2 (a): `ix verify --ixvm-compiled <attacker.ixa>` without CLI digest or --dev-keys fails closed!
+      let pCompiled ← parseVerify ["--ixvm-compiled", ixaPath.toString, toString directAddr]
+      if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isNone then
         expectFail "ix verify --ixvm-compiled without trust anchor" "unsigned .ixa.pin.json metadata alone is not a trust anchor"
           (discard <| FormalAiur.verify pCompiled)
 
-        -- P0 #2 (b): `ix verify --ixvm-vk <attacker.vk> --ixvm-compiled-pin <attacker.pin.json>` fails closed!
-        let pVkPin ← parseVerify ["--ixvm-vk", vkPath.toString, "--ixvm-compiled-pin", pinPath.toString]
-        expectFail "loadCompiledIxvmVk rejects unsigned pin vk_blake3 alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
-          (discard <| FormalAiur.loadCompiledIxvmVk pVkPin)
+      -- P0 #2 (b): `ix verify --ixvm-vk <attacker.vk> --ixvm-compiled-pin <attacker.pin.json>` fails closed!
+      let pVkPin ← parseVerify ["--ixvm-vk", vkPath.toString, "--ixvm-compiled-pin", pinPath.toString]
+      expectFail "loadCompiledIxvmVk rejects unsigned pin vk_blake3 alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pVkPin (some none))
 
-        -- P0-2 (c): `ix verify --ixvm-vk <vk> --ixvm-compiled-vk-digest <hex> --ixvm-compiled-entry 0`
-        -- WITHOUT `--ixvm-compiled-pin` fails closed when no committed `ixvm-c` pin exists!
-        let pVkNoPin ← parseVerify [
-          "--ixvm-vk", vkPath.toString,
-          "--ixvm-compiled-vk-digest", attackerVkDigest,
-          "--ixvm-compiled-entry", "0"
-        ]
-        expectFail "loadCompiledIxvmVk refuses omitted --ixvm-compiled-pin" "requires --ixvm-compiled-pin"
-          (discard <| FormalAiur.loadCompiledIxvmVk pVkNoPin)
+      -- P0-2 (c): `ix verify --ixvm-vk <vk> --ixvm-compiled-vk-digest <hex> --ixvm-compiled-entry 0`
+      -- WITHOUT `--ixvm-compiled-pin` fails closed when no committed `ixvm-c` pin exists!
+      let pVkNoPin ← parseVerify [
+        "--ixvm-vk", vkPath.toString,
+        "--ixvm-compiled-vk-digest", attackerVkDigest,
+        "--ixvm-compiled-entry", "0"
+      ]
+      expectFail "loadCompiledIxvmVk refuses omitted --ixvm-compiled-pin" "requires --ixvm-compiled-pin"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pVkNoPin (some none))
 
-        -- With explicit `--allow-uncertified-ixvm` and a valid v6 VK (passing StarkKey.validateV6? Wait:
-        -- attackerVk isn't a valid v6 VK, so test that it reaches v6 validation when --allow-uncertified-ixvm is set
-        -- rather than failing at missing-pin refusal; wait — we already checked `parseVerify` succeeds!).
-        let pVkNoPinAllow ← parseVerify [
-          "--ixvm-vk", vkPath.toString,
-          "--ixvm-compiled-vk-digest", attackerVkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--allow-uncertified-ixvm"
-        ]
-        expectFail "loadCompiledIxvmVk with --allow-uncertified-ixvm bypasses missing-pin block and reaches v6 VK validation"
-          "failed pure-Lean v6 validation"
-          (discard <| FormalAiur.loadCompiledIxvmVk pVkNoPinAllow)
+      let pVkNoPinAllow ← parseVerify [
+        "--ixvm-vk", vkPath.toString,
+        "--ixvm-compiled-vk-digest", attackerVkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--allow-uncertified-ixvm"
+      ]
+      expectFail "loadCompiledIxvmVk with --allow-uncertified-ixvm bypasses missing-pin block and reaches v6 VK validation"
+        "failed pure-Lean v6 validation"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pVkNoPinAllow (some none))
 
-        -- P1 #3: `loadCompiledIxvmVk` MUST NOT silently default omitted `entryIndex` to `0`!
-        let pNoEntry ← parseVerify [
-          "--ixvm-vk", vkPath.toString,
-          "--ixvm-compiled-vk-digest", attackerVkDigest,
-          "--ixvm-compiled-pin", noEntryPinPath.toString
-        ]
-        expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
-          (discard <| FormalAiur.loadCompiledIxvmVk pNoEntry)
+      -- P1 #3: `loadCompiledIxvmVk` MUST NOT silently default omitted `entryIndex` to `0`!
+      let pNoEntry ← parseVerify [
+        "--ixvm-vk", vkPath.toString,
+        "--ixvm-compiled-vk-digest", attackerVkDigest,
+        "--ixvm-compiled-pin", noEntryPinPath.toString
+      ]
+      expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoEntry (some none))
 
-        -- Wave 14 P0-1(a) & (b): Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls
-        let validV6Vk ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/single_no_prep/system.bin"
-        let validV6VkDigest := FormalKeys.keyDigest validV6Vk
-        let validV6VkPath := dir / "valid-v6.vk"
-        IO.FS.writeBinFile validV6VkPath validV6Vk
-        let honestPinStr := mkPinJson [("vk_blake3", Lean.toJson validV6VkDigest)]
-        let honestPinPath := dir / "honest.ixa.pin.json"
-        IO.FS.writeFile honestPinPath honestPinStr
-        let honestPinBytes ← IO.FS.readBinFile honestPinPath
-        let honestPinDigest := toString (Address.blake3 honestPinBytes)
-        let evilEntryPinStr := mkPinJson [
-          ("vk_blake3", Lean.toJson validV6VkDigest),
-          ("entry_index", Lean.toJson (7 : Nat))
-        ]
-        let evilEntryPinPath := dir / "evil-entry.pin.json"
-        IO.FS.writeFile evilEntryPinPath evilEntryPinStr
-        let evilEntryPinDigest := toString (Address.blake3 (← IO.FS.readBinFile evilEntryPinPath))
+      -- Wave 14 P0-1(a) & (b): Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls
+      let validV6Vk ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/single_no_prep/system.bin"
+      let validV6VkDigest := FormalKeys.keyDigest validV6Vk
+      let validV6VkPath := dir / "valid-v6.vk"
+      IO.FS.writeBinFile validV6VkPath validV6Vk
+      let honestPinStr := mkPinJson [("vk_blake3", Lean.toJson validV6VkDigest)]
+      let honestPinPath := dir / "honest.ixa.pin.json"
+      IO.FS.writeFile honestPinPath honestPinStr
+      let honestPinBytes ← IO.FS.readBinFile honestPinPath
+      let honestPinDigest := toString (Address.blake3 honestPinBytes)
+      let evilEntryPinStr := mkPinJson [
+        ("vk_blake3", Lean.toJson validV6VkDigest),
+        ("entry_index", Lean.toJson (7 : Nat))
+      ]
+      let evilEntryPinPath := dir / "evil-entry.pin.json"
+      IO.FS.writeFile evilEntryPinPath evilEntryPinStr
+      let evilEntryPinDigest := toString (Address.blake3 (← IO.FS.readBinFile evilEntryPinPath))
 
-        -- P0-1(a): `checkCompiledIxvmVk` refuses explicit VK digest without explicit CLI entry
-        expectFail "checkCompiledIxvmVk refuses omitted explicit entry" "no explicit --ixvm-compiled-entry"
-          (discard <| FormalKeys.checkCompiledIxvmVk validV6Vk 7 (some validV6VkDigest) (some validV6VkDigest) none false false)
-        let devNoEntryAuth ← FormalKeys.checkCompiledIxvmVk validV6Vk 7 (some validV6VkDigest) (some validV6VkDigest) none true false
-        if devNoEntryAuth then
-          throw (IO.userError "formal-entry-pin: checkCompiledIxvmVk without explicit entry must never return authoritativePin=true")
+      -- P0-1(a): `checkCompiledIxvmVk` refuses explicit VK digest without explicit CLI entry
+      expectFail "checkCompiledIxvmVk refuses omitted explicit entry" "no explicit --ixvm-compiled-entry"
+        (discard <| FormalKeys.checkCompiledIxvmVk validV6Vk 7 (some validV6VkDigest) (some validV6VkDigest) none false false (some none))
+      let devNoEntryAuth ← FormalKeys.checkCompiledIxvmVk validV6Vk 7 (some validV6VkDigest) (some validV6VkDigest) none true false (some none)
+      if devNoEntryAuth then
+        throw (IO.userError "formal-entry-pin: checkCompiledIxvmVk without explicit entry must never return authoritativePin=true")
 
-        -- P0-1(a): `--ixvm-vk --ixvm-compiled-vk-digest <honest> --ixvm-compiled-pin <evil.pin.json>` (missing --ixvm-compiled-entry) REFUSED!
-        let pSpoofEntry ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-pin", evilEntryPinPath.toString,
-          "--ixvm-compiled-pin-digest", evilEntryPinDigest
-        ]
-        expectFail "P0-1(a) entry-index spoofing via unsigned pin JSON refused" "no explicit --ixvm-compiled-entry"
-          (discard <| FormalAiur.loadCompiledIxvmVk pSpoofEntry)
+      -- P0-1(a): `--ixvm-vk --ixvm-compiled-vk-digest <honest> --ixvm-compiled-pin <evil.pin.json>` (missing --ixvm-compiled-entry) REFUSED!
+      let pSpoofEntry ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-pin", evilEntryPinPath.toString,
+        "--ixvm-compiled-pin-digest", evilEntryPinDigest
+      ]
+      expectFail "P0-1(a) entry-index spoofing via unsigned pin JSON refused" "no explicit --ixvm-compiled-entry"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pSpoofEntry (some none))
 
-        -- P0-1(a): disagreeing `--ixvm-compiled-entry` vs pin `entry_index` REFUSED!
-        let pEntryDisagree ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", evilEntryPinPath.toString,
-          "--ixvm-compiled-pin-digest", evilEntryPinDigest
-        ]
-        expectFail "P0-1(a) disagreeing CLI entry vs pin entry_index refused" "disagrees with pin entry_index"
-          (discard <| FormalAiur.loadCompiledIxvmVk pEntryDisagree)
+      -- P0-1(a): disagreeing `--ixvm-compiled-entry` vs pin `entry_index` REFUSED!
+      let pEntryDisagree ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", evilEntryPinPath.toString,
+        "--ixvm-compiled-pin-digest", evilEntryPinDigest
+      ]
+      expectFail "P0-1(a) disagreeing CLI entry vs pin entry_index refused" "disagrees with pin entry_index"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pEntryDisagree (some none))
 
-        -- P0-1(b): missing `--ixvm-compiled-pin-digest` (without --allow-uncertified-ixvm / --dev-keys) REFUSED!
-        let pNoPinDigest ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", honestPinPath.toString
-        ]
-        expectFail "P0-1(b) missing --ixvm-compiled-pin-digest refused" "is unauthenticated"
-          (discard <| FormalAiur.loadCompiledIxvmVk pNoPinDigest)
+      -- P0-1(b): missing `--ixvm-compiled-pin-digest` (without --allow-uncertified-ixvm / --dev-keys) REFUSED!
+      let pNoPinDigest ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", honestPinPath.toString
+      ]
+      expectFail "P0-1(b) missing --ixvm-compiled-pin-digest refused" "is unauthenticated"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoPinDigest (some none))
 
-        -- P0-1(b): mismatched `--ixvm-compiled-pin-digest` REFUSED even with --allow-uncertified-ixvm!
-        let pWrongPinDigest ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", honestPinPath.toString,
-          "--ixvm-compiled-pin-digest", fakeHex,
-          "--allow-uncertified-ixvm"
-        ]
-        expectFail "P0-1(b) mismatched --ixvm-compiled-pin-digest refused" "does not match --ixvm-compiled-pin-digest"
-          (discard <| FormalAiur.loadCompiledIxvmVk pWrongPinDigest)
+      -- P0-1(b): mismatched `--ixvm-compiled-pin-digest` REFUSED even with --allow-uncertified-ixvm!
+      let pWrongPinDigest ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", honestPinPath.toString,
+        "--ixvm-compiled-pin-digest", fakeHex,
+        "--allow-uncertified-ixvm"
+      ]
+      expectFail "P0-1(b) mismatched --ixvm-compiled-pin-digest refused" "does not match --ixvm-compiled-pin-digest"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pWrongPinDigest (some none))
 
-        -- P0-1(b): missing `--ixvm-compiled-pin-digest` with `--allow-uncertified-ixvm` or `--dev-keys` marks certified=false!
-        let pOptInUncert ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", honestPinPath.toString,
-          "--allow-uncertified-ixvm"
-        ]
-        let (_, _, _, certOptUncert, _) ← FormalAiur.loadCompiledIxvmVk pOptInUncert
-        if certOptUncert then
-          throw (IO.userError "formal-entry-pin: unauthenticated pin with --allow-uncertified-ixvm must mark certified=false")
-        let pOptInDev ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", honestPinPath.toString,
-          "--dev-keys"
-        ]
-        let (_, _, _, certOptDev, _) ← FormalAiur.loadCompiledIxvmVk pOptInDev
-        if certOptDev then
-          throw (IO.userError "formal-entry-pin: unauthenticated pin with --dev-keys must mark certified=false")
+      -- P0-1(b): missing `--ixvm-compiled-pin-digest` with `--allow-uncertified-ixvm` or `--dev-keys` marks certified=false!
+      let pOptInUncert ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", honestPinPath.toString,
+        "--allow-uncertified-ixvm"
+      ]
+      let (_, _, _, certOptUncert, _) ← FormalAiur.loadCompiledIxvmVkWithPin pOptInUncert (some none)
+      if certOptUncert then
+        throw (IO.userError "formal-entry-pin: unauthenticated pin with --allow-uncertified-ixvm must mark certified=false")
+      let pOptInDev ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", honestPinPath.toString,
+        "--dev-keys"
+      ]
+      let (_, _, _, certOptDev, _) ← FormalAiur.loadCompiledIxvmVkWithPin pOptInDev (some none)
+      if certOptDev then
+        throw (IO.userError "formal-entry-pin: unauthenticated pin with --dev-keys must mark certified=false")
 
-        -- P0-1 positive: matching `--ixvm-compiled-vk-digest` + `--ixvm-compiled-entry` + `--ixvm-compiled-pin-digest` -> certified=true!
-        let pCertified ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-vk-digest", validV6VkDigest,
-          "--ixvm-compiled-entry", "0",
-          "--ixvm-compiled-pin", honestPinPath.toString,
-          "--ixvm-compiled-pin-digest", honestPinDigest
-        ]
-        let (_, certEntry, _, certOk, certRowCap?) ← FormalAiur.loadCompiledIxvmVk pCertified
-        unless certOk && certEntry == 0 && certRowCap? == some (2 ^ 30) do
-          throw (IO.userError s!"formal-entry-pin: fully pinned --ixvm-vk failed to mark certified=true (certOk={certOk}, entry={certEntry}, rowCap={certRowCap?})")
+      -- P0-1 positive: matching `--ixvm-compiled-vk-digest` + `--ixvm-compiled-entry` + `--ixvm-compiled-pin-digest` -> certified=true!
+      let pCertified ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", honestPinPath.toString,
+        "--ixvm-compiled-pin-digest", honestPinDigest
+      ]
+      let (_, certEntry, _, certOk, certPin?) ← FormalAiur.loadCompiledIxvmVkWithPin pCertified (some none)
+      let certRowCap? := certPin?.bind (·.rowCap?)
+      unless certOk && certEntry == 0 && certRowCap? == some (2 ^ 30) do
+        throw (IO.userError s!"formal-entry-pin: fully pinned --ixvm-vk failed to mark certified=true (certOk={certOk}, entry={certEntry}, rowCap={certRowCap?})")
 
-        -- Wave 16 Finding 7A: even when `tools/formal-aiur.keys` carries a committed `ixvm-c` pin
-        -- (`committedPin?.isSome = true`), omitting `--ixvm-compiled-pin` MUST fail closed (and
-        -- with `--allow-uncertified-ixvm` MUST mark `certified = false`), never bypassing S8-04 `row_cap`!
-        let fakeCommittedPin : FormalKeys.Pin := {
-          program := FormalKeys.compiledIxvmProgram
-          identity := toString goodPkgDigest
-          key := validV6VkDigest
-          entry := some 0
-        }
-        let pCommittedNoPin ← parseVerify ["--ixvm-vk", validV6VkPath.toString]
-        expectFail "Finding 7A committed ixvm-c pin with pin?=none fails closed" "requires --ixvm-compiled-pin"
-          (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPin (some (some fakeCommittedPin)))
-        let pCommittedNoPinAllow ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--allow-uncertified-ixvm"
-        ]
-        let (_, cEntry, _, cCert, cPin?) ←
-          FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPinAllow (some (some fakeCommittedPin))
-        if cCert || cPin?.isSome || cEntry != 0 then
-          throw (IO.userError s!"formal-entry-pin: Finding 7A committed pin + --allow-uncertified-ixvm must mark certified=false, pin?=none (got cert={cCert}, entry={cEntry})")
-        let pCommittedUnauthPin ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-pin", honestPinPath.toString
-        ]
-        expectFail "Finding 7A committed ixvm-c pin with unauthenticated pin fails closed" "is unauthenticated"
-          (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedUnauthPin (some (some fakeCommittedPin)))
-        let pCommittedAuthPin ← parseVerify [
-          "--ixvm-vk", validV6VkPath.toString,
-          "--ixvm-compiled-pin", honestPinPath.toString,
-          "--ixvm-compiled-pin-digest", honestPinDigest
-        ]
-        let (_, cAuthEntry, _, cAuthCert, cAuthPin?) ←
-          FormalAiur.loadCompiledIxvmVkWithPin pCommittedAuthPin (some (some fakeCommittedPin))
-        unless cAuthCert && cAuthEntry == 0 && (cAuthPin?.bind (·.rowCap?)) == some (2 ^ 30) do
-          throw (IO.userError s!"formal-entry-pin: Finding 7A committed ixvm-c + authenticated pin failed to mark certified=true")
+      -- Zero-flag embedded pin authentication vs Finding 7A fail-closed mismatch:
+      let fakeCommittedPin : FormalKeys.Pin := {
+        program := FormalKeys.compiledIxvmProgram
+        identity := toString goodPkgDigest
+        key := validV6VkDigest
+        entry := some 0
+      }
+      let pCommittedNoPin ← parseVerify ["--ixvm-vk", validV6VkPath.toString]
+      -- When embedded pin does NOT match the committed `ixvm-c` pin, omitting `--ixvm-compiled-pin` MUST fail closed!
+      expectFail "Finding 7A committed ixvm-c pin with mismatched embedded pin fails closed" "requires --ixvm-compiled-pin"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPin (some (some fakeCommittedPin)))
+      -- When embedded pin DOES match the committed `ixvm-c` pin, zero-flag `--ixvm-vk` authenticates in memory (`certified = true`)!
+      let (_, embEntry, _, embCert, embPin?) ←
+        FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPin (some (some fakeCommittedPin)) (some honestPinStr)
+      unless embCert && embEntry == 0 && (embPin?.map (·.pinAuthenticated)) == some true &&
+          (embPin?.bind (·.rowCap?)) == some (2 ^ 30) do
+        throw (IO.userError s!"formal-entry-pin: zero-flag embedded pin authentication failed (cert={embCert}, entry={embEntry})")
+      let pCommittedNoPinAllow ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--allow-uncertified-ixvm"
+      ]
+      let (_, cEntry, _, cCert, cPin?) ←
+        FormalAiur.loadCompiledIxvmVkWithPin pCommittedNoPinAllow (some (some fakeCommittedPin))
+      if cCert || cPin?.isSome || cEntry != 0 then
+        throw (IO.userError s!"formal-entry-pin: Finding 7A committed pin + --allow-uncertified-ixvm must mark certified=false, pin?=none (got cert={cCert}, entry={cEntry})")
+      -- External non-committed pin file without `--ixvm-compiled-pin-digest` MUST STILL fail closed!
+      let pCommittedUnauthPin ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-pin", honestPinPath.toString
+      ]
+      expectFail "Finding 7A committed ixvm-c pin with unauthenticated external pin fails closed" "is unauthenticated"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedUnauthPin (some (some fakeCommittedPin)))
+      -- External file whose BLAKE3 matches embedded `tools/ixvm-c.pin.json` authenticates without `--ixvm-compiled-pin-digest`,
+      -- while a distinct external digest without explicit digest does not!
+      let embMatch ← isPinDigestAuthenticated "tools/ixvm-c.pin.json" FormalKeys.compiledIxvmPinDigest none
+      unless embMatch do
+        throw (IO.userError "formal-entry-pin: isPinDigestAuthenticated failed to authenticate embedded tools/ixvm-c.pin.json digest")
+      let nonEmbMatch ← isPinDigestAuthenticated honestPinPath.toString honestPinDigest none
+      if nonEmbMatch then
+        throw (IO.userError "formal-entry-pin: isPinDigestAuthenticated unexpectedly authenticated non-embedded pin without digest")
+      let pCommittedAuthPin ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-pin", honestPinPath.toString,
+        "--ixvm-compiled-pin-digest", honestPinDigest
+      ]
+      let (_, cAuthEntry, _, cAuthCert, cAuthPin?) ←
+        FormalAiur.loadCompiledIxvmVkWithPin pCommittedAuthPin (some (some fakeCommittedPin))
+      unless cAuthCert && cAuthEntry == 0 && (cAuthPin?.bind (·.rowCap?)) == some (2 ^ 30) do
+        throw (IO.userError s!"formal-entry-pin: Finding 7A committed ixvm-c + authenticated pin failed to mark certified=true")
 
-        -- P0-1(b) on `--ixvm-compiled` path: `admitCompiledIxvmArtifact` refuses unauthenticated pin JSON
-        let pAdmitNoPinDigest ← parseVerify [
-          "--ixvm-compiled", ixaPath.toString,
-          "--ixvm-compiled-pin", pinPath.toString,
-          "--ixvm-compiled-digest", toString goodPkgDigest
-        ]
-        expectFail "P0-1(b) admitCompiledIxvmArtifact refuses missing --ixvm-compiled-pin-digest" "is unauthenticated"
-          (discard <| FormalAiur.admitCompiledIxvmArtifact pAdmitNoPinDigest ixaPath.toString)
-        let pinFileDigest := toString (Address.blake3 (← IO.FS.readBinFile pinPath))
-        let pAdmitAuth ← parseVerify [
-          "--ixvm-compiled", ixaPath.toString,
-          "--ixvm-compiled-pin", pinPath.toString,
-          "--ixvm-compiled-pin-digest", pinFileDigest,
-          "--ixvm-compiled-digest", toString goodPkgDigest
-        ]
+      -- P0-1(b) on `--ixvm-compiled` path: `admitCompiledIxvmArtifact` refuses unauthenticated pin JSON
+      let pAdmitNoPinDigest ← parseVerify [
+        "--ixvm-compiled", ixaPath.toString,
+        "--ixvm-compiled-pin", pinPath.toString,
+        "--ixvm-compiled-digest", toString goodPkgDigest
+      ]
+      expectFail "P0-1(b) admitCompiledIxvmArtifact refuses missing --ixvm-compiled-pin-digest" "is unauthenticated"
+        (discard <| FormalAiur.admitCompiledIxvmArtifact pAdmitNoPinDigest ixaPath.toString)
+      let pinFileDigest := toString (Address.blake3 (← IO.FS.readBinFile pinPath))
+      let pAdmitAuth ← parseVerify [
+        "--ixvm-compiled", ixaPath.toString,
+        "--ixvm-compiled-pin", pinPath.toString,
+        "--ixvm-compiled-pin-digest", pinFileDigest,
+        "--ixvm-compiled-digest", toString goodPkgDigest
+      ]
+      if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isNone then
         let (_, admittedPin) ← FormalAiur.admitCompiledIxvmArtifact pAdmitAuth ixaPath.toString
         unless admittedPin.pinAuthenticated && admittedPin.certifiedOk do
           throw (IO.userError "formal-entry-pin: authenticated admitCompiledIxvmArtifact did not set pinAuthenticated=true")
+      else
+        expectFail "admitCompiledIxvmArtifact rejects synthetic artifact against committed ixvm-c pin" "is not the pinned one"
+          (discard <| FormalAiur.admitCompiledIxvmArtifact pAdmitAuth ixaPath.toString)
+        let pAdmitAuthDev ← parseVerify [
+          "--ixvm-compiled", ixaPath.toString,
+          "--ixvm-compiled-pin", pinPath.toString,
+          "--ixvm-compiled-pin-digest", pinFileDigest,
+          "--ixvm-compiled-digest", toString goodPkgDigest,
+          "--dev-keys"
+        ]
+        let (_, admittedPinDev) ← FormalAiur.admitCompiledIxvmArtifact pAdmitAuthDev ixaPath.toString
+        unless admittedPinDev.pinAuthenticated && admittedPinDev.certifiedOk do
+          throw (IO.userError "formal-entry-pin: authenticated admitCompiledIxvmArtifact with --dev-keys did not set pinAuthenticated=true")
 
-    -- 6. P1-1: `AiurStages.runOnProof` refuses compiled IxVM flags (`--aiur-stages` + `--ixvm-compiled`).
+    -- 6. P1-1: `AiurStages.runOnProof` refuses default IxVM-C (`--aiur-stages` without `--ixvm-a`)
+    --    and refuses `--aiur-stages` + `--ixvm-compiled`.
     let zeroHex := String.ofList (List.replicate 64 '0')
+    match compressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex, zeroHex] with
+    | .ok (_, parsed) =>
+      let rcStagesDefault ← Ix.Cli.AiurStages.runOnProof parsed
+      unless rcStagesDefault != 0 do
+        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted default IxVM-C without --ixvm-a")
+    | .error _ =>
+      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages")
     match compressCmd.parse [
         "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex,
         "--ixvm-compiled", "c.ixa", zeroHex] with

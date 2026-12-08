@@ -5,15 +5,18 @@ import Ix.Cli.FormalAggregate
 import Ix.Cli.StarkShrinker
 
 /-! `formal-keys`: the pin file (`tools/formal-aiur.keys`) of the checkout's
-certified IxVM, recursive verifier and aggregation programs, on stdout. Each
-program comes from the artifact cache, misses compiling in process; its key is
-derived under the default STARK parameters, and the IxVM and aggregation
+certified IxVM-A (`ixvm`), recursive verifier (`verifier`), and aggregation
+(`aggregation`) programs on stdout, plus optionally the compiled IxVM-C
+(`ixvm-c`) pin when `--ixvm-c <artifact.ixa>` or `--with-ixvm-c` is supplied.
+Each program comes from the artifact cache, misses compiling in process; its key
+is derived under the default STARK parameters, and the IxVM and aggregation
 programs' entry function indices as acceptance derives them. The `shrinker`
 lines are the Endpoint 1 STARK shrinker keys derived from the verifier
 program (`StarkShrinker.aiurPinLines`), which builds one outer system per
 admitted profile. `Scripts/CheckFormalKeys.lean` compares the output with the
-committed file. `formal-keys --export <dir>` writes instead each program's key bytes and fixed
-source (`System.key`, `System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`. -/
+committed file. `formal-keys --export <dir> [--ixvm-c <artifact.ixa> | --with-ixvm-c]`
+writes instead each program's key bytes and fixed source (`System.key`,
+`System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`. -/
 
 /-- The entry function index acceptance derives for `target`'s `system`
 (`FormalAggregate.identity`), for the programs whose index is pinned. -/
@@ -28,11 +31,42 @@ def entryIndex (target : Ix.FormalProver.Target) (system : Ix.FormalProver.Syste
     return some identity.index
   | .verifier => pure none
 
+private structure KeysArgs where
+  exportDir? : Option String := none
+  ixvmCPath? : Option String := none
+  withIxvmC : Bool := false
+
+private def parseKeysArgs : List String → Except String KeysArgs := go {}
+where
+  go (acc : KeysArgs) : List String → Except String KeysArgs
+    | [] => .ok acc
+    | "--export" :: dir :: rest => go { acc with exportDir? := some dir } rest
+    | "--ixvm-c" :: path :: rest => go { acc with ixvmCPath? := some path } rest
+    | "--with-ixvm-c" :: rest => go { acc with withIxvmC := true } rest
+    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] (unexpected: {" ".intercalate other})"
+
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
+  let opts ← IO.ofExcept (parseKeysArgs args)
+  let registry ← Ix.FormalProver.Registry.new
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]
-  let selected ← selectAll default (← Ix.FormalProver.Registry.new) targets
-  if let ["--export", dir] := args then
+  -- Explicitly derive IxVM-A (`forceIxvmA := true`) for the `"ixvm"` pin line even
+  -- though CLI defaults now select compiled IxVM-C (`ixvm-c`).
+  let resolved ← targetPathsWithPin default targets (forceIxvmA := true)
+  let selected ← (targets.zip resolved).mapM fun (target, path, _) => do
+    let s ← Selected.load registry path
+    checkExecutor target s
+    return s
+  let ixvmCSelected? : Option Selected ← match opts.ixvmCPath?, opts.withIxvmC with
+    | some path, _ => do
+      let s ← Selected.load registry path
+      pure (some s)
+    | none, true => do
+      let (path, pin) ← resolveCompiledIxvmArtifact default
+      let s := { ← Selected.load registry path with compiledPin? := some pin }
+      pure (some s)
+    | none, false => pure none
+  if let some dir := opts.exportDir? then
     IO.FS.createDirAll dir
     for (target, s) in targets.zip selected do
       let system ← s.system
@@ -41,12 +75,35 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
         (← system.fixedSource)
       IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+    if let some s := ixvmCSelected? then
+      let system ← s.system
+      let name := FormalKeys.compiledIxvmProgram
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
+        (← system.fixedSource)
+      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
     return 0
-  let pins ← (targets.zip selected).mapM fun (target, s) => do
+  let mut pins : Array FormalKeys.Pin := #[]
+  for (target, s) in targets.zip selected do
     let system ← s.system
     let entry ← entryIndex target system
-    return ({ program := generatedName target, identity := hexOfBytes (← s.program.identity)
-              key := FormalKeys.keyDigest (← system.key), entry } : FormalKeys.Pin)
+    pins := pins.push {
+      program := generatedName target
+      identity := hexOfBytes (← s.program.identity)
+      key := FormalKeys.keyDigest (← system.key)
+      entry
+    }
+    if target == .ixvm then
+      if let some cs := ixvmCSelected? then
+        let cSystem ← cs.system
+        let cEntry ← entryIndex .ixvm cSystem
+        let rawBytes ← IO.FS.readBinFile cs.path
+        pins := pins.push {
+          program := FormalKeys.compiledIxvmProgram
+          identity := toString (Address.blake3 rawBytes)
+          key := FormalKeys.keyDigest (← cSystem.key)
+          entry := cEntry
+        }
   let some verifier := (targets.zip selected).find? (·.1 == .verifier)
     | throw (IO.userError "no verifier program selected")
   let shrinker ← StarkShrinker.aiurPinLines verifier.2.path (← verifier.2.program.identity)
