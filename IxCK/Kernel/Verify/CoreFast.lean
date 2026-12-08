@@ -2929,8 +2929,9 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
   | pred arg =>
     simp only [hsh] at h
     have he := classifyNatRedFO_pred hsh; subst he
-    by_cases hst : natOpStoredIdx final limit natPredName = true
+    by_cases hst : (prim.natOps && natOpStoredIdx final limit natPredName) = true
     · rw [if_pos hst] at h
+      have hst := ((Bool.and_eq_true _ _).mp hst).2
       rw [natOpStoredIdx_eq hag] at hst
       cases hw : whnfFastP prim fuel final limit d arg with
       | error _ => simp only [hw] at h; exact nomatch h
@@ -2946,9 +2947,10 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
   | bin c a arg =>
     simp only [hsh] at h
     have he := classifyNatRedFO_bin hsh; subst he
-    by_cases hbin : (isNatBinOp c && natOpStoredIdx final limit c) = true
+    by_cases hbin : (prim.natOps && isNatBinOp c && natOpStoredIdx final limit c) = true
     · rw [if_pos hbin] at h
-      obtain ⟨hmem, hst⟩ := (Bool.and_eq_true _ _).mp hbin
+      obtain ⟨h10, hst⟩ := (Bool.and_eq_true _ _).mp hbin
+      have hmem := ((Bool.and_eq_true _ _).mp h10).2
       rw [natOpStoredIdx_eq hag] at hst
       cases hwa : whnfFastP prim fuel final limit d a with
       | error _ => simp only [hwa] at h; exact nomatch h
@@ -2970,9 +2972,10 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
         | none =>
           simp only [hra] at h
           by_cases hadd : ((c == natAddName) && natLitSupportedIdx final limit &&
-              natAddTyOkIdx final limit) = true
+              prim.natOps && natAddTyOkIdx final limit) = true
           · rw [if_pos hadd] at h
-            obtain ⟨h12, hty⟩ := (Bool.and_eq_true _ _).mp hadd
+            obtain ⟨h123, hty⟩ := (Bool.and_eq_true _ _).mp hadd
+            obtain ⟨h12, _⟩ := (Bool.and_eq_true _ _).mp h123
             obtain ⟨hce, hsup⟩ := (Bool.and_eq_true _ _).mp h12
             obtain rfl := eq_of_beq hce
             rw [natLitSupportedIdx_eq hag] at hsup
@@ -4726,30 +4729,38 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
                   obtain rfl := Option.some.inj (SilentM.ok.inj hph)
                   exact ⟨ih.majorToCtor d hd.recName hd.cv hd.majorIdx hd.ruleParams hd.rules _ majorK hfc hm1, hmr1⟩
         · rw [if_neg hk] at hph
-          cases hns0 : natAddSuccStepIdx final limit (hd.args.getD hd.majorIdx (.bvar 0)) with
+          cases hns0 : (if prim.natOps then natAddSuccStepIdx final limit (hd.args.getD hd.majorIdx (.bvar 0)) else none) with
           | some majorS =>
             simp only [hns0] at hph
+            have hns0' : natAddSuccStepIdx final limit (hd.args.getD hd.majorIdx (.bvar 0)) = some majorS := by
+              split at hns0
+              · exact hns0
+              · exact nomatch hns0
             cases hmr0 : iotaMajorRuleIdx final limit hd.rules majorS with
             | none => simp only [hmr0] at hph; exact nomatch hph
             | some mr =>
               simp only [hmr0] at hph
               obtain rfl := Option.some.inj (SilentM.ok.inj hph)
-              exact ⟨natAddSuccStepIdx_sound hag hns0, hmr0⟩
+              exact ⟨natAddSuccStepIdx_sound hag hns0', hmr0⟩
           | none =>
             simp only [hns0] at hph
             cases hw0 : whnfFastP prim fuel final limit d (hd.args.getD hd.majorIdx (.bvar 0)) with
             | error _ => simp only [hw0] at hph; exact nomatch hph
             | ok major₀ =>
               simp only [hw0] at hph
-              cases hns1 : natAddSuccStepIdx final limit major₀ with
+              cases hns1 : (if prim.natOps then natAddSuccStepIdx final limit major₀ else none) with
               | some majorS =>
                 simp only [hns1] at hph
+                have hns1' : natAddSuccStepIdx final limit major₀ = some majorS := by
+                  split at hns1
+                  · exact hns1
+                  · exact nomatch hns1
                 cases hmr1 : iotaMajorRuleIdx final limit hd.rules majorS with
                 | none => simp only [hmr1] at hph; exact nomatch hph
                 | some mr =>
                   simp only [hmr1] at hph
                   obtain rfl := Option.some.inj (SilentM.ok.inj hph)
-                  exact ⟨.trans (ih.whnf d _ major₀ hw0) (natAddSuccStepIdx_sound hag hns1), hmr1⟩
+                  exact ⟨.trans (ih.whnf d _ major₀ hw0) (natAddSuccStepIdx_sound hag hns1'), hmr1⟩
               | none =>
                 simp only [hns1] at hph
                 split at hph
@@ -5932,7 +5943,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
               | eq ba bb needsAdd =>
                 simp only [hmp] at h
                 by_cases hg : (natLitSupportedIdx final limit &&
-                    (!needsAdd || natAddTyOkIdx final limit)) = true
+                    (!needsAdd || (prim.natOps && natAddTyOkIdx final limit))) = true
                 · rw [if_pos hg] at h
                   cases hoff : defeqFastP prim fuel final limit d true ba bb with
                   | error _ => simp only [hoff] at h; exact nomatch h
@@ -5948,9 +5959,9 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                         intro hor
                         have hnt := hna hor
                         rw [hnt] at htyB
-                        simp only [Bool.not_true, Bool.false_or, natAddTyOkIdx_eq hag,
-                          natAddTyOkFO_eq] at htyB
-                        exact htyB
+                        simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true,
+                          natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at htyB
+                        exact htyB.2
                       exact .natOffset hsup htyImp hoa hob (ih.defeq d true ba bb hoff)
                     | false =>
                       try dsimp only at h
@@ -5960,7 +5971,8 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                   exact hAfterOff h
               | zeroL ba =>
                 simp only [hmp] at h
-                by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
+                by_cases hg : (natLitSupportedIdx final limit && prim.natOps &&
+                    natAddTyOkIdx final limit) = true
                 · rw [if_pos hg] at h
                   cases hoff : defeqFastP prim fuel final limit d true ba b' with
                   | error _ => simp only [hoff] at h; exact nomatch h
@@ -5968,7 +5980,8 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                     simp only [hoff] at h
                     cases boff with
                     | true =>
-                      obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      obtain ⟨h12, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      have hsup := ((Bool.and_eq_true _ _).mp h12).1
                       rw [natLitSupportedIdx_eq hag] at hsup
                       rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
                       exact .redL (natOffsetViewFO_zero_red hsup hty a' ba
@@ -5981,7 +5994,8 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                   exact hAfterOff h
               | zeroR bb =>
                 simp only [hmp] at h
-                by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
+                by_cases hg : (natLitSupportedIdx final limit && prim.natOps &&
+                    natAddTyOkIdx final limit) = true
                 · rw [if_pos hg] at h
                   cases hoff : defeqFastP prim fuel final limit d true a' bb with
                   | error _ => simp only [hoff] at h; exact nomatch h
@@ -5989,7 +6003,8 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                     simp only [hoff] at h
                     cases boff with
                     | true =>
-                      obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      obtain ⟨h12, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      have hsup := ((Bool.and_eq_true _ _).mp h12).1
                       rw [natLitSupportedIdx_eq hag] at hsup
                       rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
                       exact .redR (natOffsetViewFO_zero_red hsup hty b' bb

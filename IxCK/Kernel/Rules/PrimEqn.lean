@@ -120,14 +120,21 @@ def intLitExpr : Int → Expr md
 
 /-! ## Per-family enable configuration -/
 
-/-- Family enable gates for non-`Nat` native reduction in `CoreFast`/`CoreFinal`.
-All four gates default to `false` so standalone checking without a validated
-binding frontier is bit-for-bit identical to the `Nat`-only core. -/
+/-- Family enable gates for native primitive reductions in `CoreFast`/`CoreFinal`.
+All four non-`Nat` gates default to `false` so standalone checking without a validated
+binding frontier is bit-for-bit identical to the `Nat`-only core.
+`natOps` defaults to `true` (certified owned `Nat` ops `41..55`) and is cleared when
+an uncertified `Nat` op role (`41..55`) is installed via `advanceAssumedListFinal`
+without `natAssumed = true` (validators `3`/`10`, Finding 55).
+`natAssumed` defaults to `false` (fail-closed) and is set to `true` only when a
+verified `Binding` claim certifies all assumed `Nat` ops (validators `4`/`11`). -/
 structure PrimEnable where
   int : Bool := false
   bitVec : Bool := false
   str : Bool := false
   strOfList : Bool := false
+  natOps : Bool := true
+  natAssumed : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Disabled configuration (no non-`Nat` native reductions active). -/

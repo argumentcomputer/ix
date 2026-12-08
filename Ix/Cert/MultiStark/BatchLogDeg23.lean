@@ -164,6 +164,78 @@ theorem pinnedBatchLogDegLeB_spec {cap : Nat} {pb : PinnedBatch}
   intro p hp k hk
   exact (logDegreesLeB_iff cap p.logDegrees).mp (List.all_eq_true.mp h.2 p (Array.mem_def.mp hp)) k hk
 
+/-- Check that every circuit in `key.circuits` has `preprocessedHeight ≤ 2 ^ cap`
+(including inactive preprocessed circuits in the verifying key, discharging `SecurityAudit`'s
+`hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap`). -/
+def keyPreprocessedHeightLeB (cap : Nat) (key : Key) : Bool :=
+  key.circuits.toList.all fun c => decide (c.preprocessedHeight ≤ 2 ^ cap)
+
+theorem keyPreprocessedHeightLeB_iff (cap : Nat) (key : Key) :
+    keyPreprocessedHeightLeB cap key = true ↔
+      ∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap := by
+  unfold keyPreprocessedHeightLeB
+  simp only [List.all_eq_true, decide_eq_true_eq, Array.mem_def]
+
+private theorem nat_log2_le_of_le_pow {n cap : Nat} (hn : n ≤ 2 ^ cap) :
+    Nat.log2 n ≤ cap := by
+  by_cases h0 : n = 0
+  · subst h0
+    simp [Nat.log2]
+  · have hpos : 0 < 2 ^ cap := Nat.pow_pos (by omega)
+    have hlt : n < 2 ^ (cap + 1) := by
+      rw [Nat.pow_succ]
+      omega
+    have hlog : Nat.log2 n < cap + 1 := (Nat.log2_lt h0).mpr hlt
+    omega
+
+private theorem Key.buildSystem_circuits {k : Key} {maxLogDegree : Nat}
+    {sys : System Goldilocks Digest}
+    (h : k.buildSystem maxLogDegree = some sys) :
+    sys.circuits = k.circuits.map KeyCircuit.toCircuit := by
+  unfold Key.buildSystem at h
+  split at h
+  · exact absurd h (by simp)
+  · obtain ⟨commit, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    rfl
+
+theorem Key.toPinnedSystem_circuits {k : Key} {sys : System Goldilocks Digest}
+    (h : k.toPinnedSystem = some sys) :
+    sys.circuits = k.circuits.map KeyCircuit.toCircuit := by
+  unfold Key.toPinnedSystem at h
+  split at h
+  · exact Key.buildSystem_circuits h
+  · exact absurd h (by simp)
+
+/-- `keyPreprocessedHeightLeB cap key = true` on a key with `key.toPinnedSystem = some sys`
+directly discharges the exact `hpreH` hypothesis shape required by
+`Ix.Cert.Release05.SecurityAudit` (`InnerV6ShapeBounds.hpreH` / `Ep1V6ShapeBounds.hpreH`):
+`∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap`. -/
+theorem keyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {key : Key}
+    {sys : System Goldilocks Digest}
+    (hpre : keyPreprocessedHeightLeB cap key = true)
+    (hsys : key.toPinnedSystem = some sys) :
+    ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap := by
+  have hcircs := Key.toPinnedSystem_circuits hsys
+  have hall := (keyPreprocessedHeightLeB_iff cap key).mp hpre
+  intro ci
+  by_cases hci : ci < sys.circuits.size
+  · have hget : sys.circuits.getD ci default = sys.circuits[ci] := by
+      simp [Array.getD, hci]
+    rw [hget]
+    have hci' : ci < key.circuits.size := by
+      rw [hcircs, Array.size_map] at hci
+      exact hci
+    have heq : sys.circuits[ci] = (key.circuits[ci]).toCircuit := by
+      simp [hcircs]
+    rw [heq]
+    exact nat_log2_le_of_le_pow (hall key.circuits[ci] (Array.getElem_mem hci'))
+  · have hget : sys.circuits.getD ci default = default := by
+      simp [Array.getD, hci]
+    rw [hget]
+    have hdef : (default : Circuit Goldilocks).preprocessedHeight = 0 := rfl
+    rw [hdef]
+    simp [Nat.log2]
+
 /-! ## 2. Byte-Level Decoders & Header Checks (Pinned Batch + Compact Outer) -/
 
 /-- **Byte-level pinned batch log-degree cap predicate**: decodes `proofBytes` via
@@ -201,6 +273,41 @@ theorem batchLogDegLeB_implies_BatchLogDegLE {cap : Nat} {proofBytes : ByteArray
   rw [hdec] at hdec'
   cases hdec'
   exact hdeg
+
+/-- **Byte-level pinned key preprocessed-height cap predicate**: decodes `vkBytes` via
+`Wire.decodeKey` and checks that every circuit in `key.circuits` satisfies
+`c.preprocessedHeight ≤ 2 ^ cap`. Fails closed (`false`) if `vkBytes` fails to decode or any
+circuit (including inactive preprocessed circuits) has `preprocessedHeight > 2 ^ cap`. -/
+def batchKeyPreprocessedHeightLeB (cap : Nat) (vkBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes with
+  | some key => keyPreprocessedHeightLeB cap key
+  | none => false
+
+/-- Specification of `batchKeyPreprocessedHeightLeB`: returning `true` guarantees `decodeKey`
+succeeds and every circuit in `key.circuits` has `preprocessedHeight ≤ 2 ^ cap`. -/
+theorem batchKeyPreprocessedHeightLeB_spec {cap : Nat} {vkBytes : ByteArray}
+    (h : batchKeyPreprocessedHeightLeB cap vkBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧
+      ∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap := by
+  unfold batchKeyPreprocessedHeightLeB at h
+  cases hk : decodeKey vkBytes with
+  | none => simp [hk] at h
+  | some key =>
+    simp only [hk] at h
+    exact ⟨key, rfl, (keyPreprocessedHeightLeB_iff cap key).mp h⟩
+
+/-- Direct bridge: if `batchKeyPreprocessedHeightLeB cap vkBytes = true`, `decodeKey vkBytes =
+some key`, and `key.toPinnedSystem = some sys`, then `SecurityAudit`'s `hpreH` hypothesis
+`∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap` holds. -/
+theorem batchKeyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {vkBytes : ByteArray}
+    {key : Key} {sys : System Goldilocks Digest}
+    (h : batchKeyPreprocessedHeightLeB cap vkBytes = true)
+    (hk : decodeKey vkBytes = some key)
+    (hsys : key.toPinnedSystem = some sys) :
+    ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap := by
+  unfold batchKeyPreprocessedHeightLeB at h
+  rw [hk] at h
+  exact keyPreprocessedHeightLeB_implies_hpreH h hsys
 
 /-- Lightweight `compact-v1` header decoder reading ONLY `(version, active, logDegrees)` off the
 front of a compact proof byte stream (exact Lean mirror of `check_compact_log_degree_cap` in
@@ -366,17 +473,21 @@ theorem compactLogDegLeB_zk_eq {cap : Nat} {keyBytes compactBytes : ByteArray}
 /-! ## 3. Fail-Closed `LogDeg23` Runtime Verifier Wrappers -/
 
 /-- **Fail-closed pinned batch verifier for a statement with explicit log-degree cap `cap`**:
-enforces `batchLogDegLeB cap proofBytes` before running `Pinned.verifyBatchBytesPinnedWith`. -/
+enforces `batchKeyPreprocessedHeightLeB cap vkBytes` (`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap`)
+and `batchLogDegLeB cap proofBytes` before running `Pinned.verifyBatchBytesPinnedWith`. -/
 def verifyBatchBytesPinnedWithLogDegCap (cap : Nat)
     (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) : Bool :=
-  batchLogDegLeB cap proofBytes &&
+  batchKeyPreprocessedHeightLeB cap vkBytes &&
+    batchLogDegLeB cap proofBytes &&
     Pinned.verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes
 
 /-- **Fail-closed pinned batch verifier with explicit log-degree cap `cap`**:
-enforces `batchLogDegLeB cap proofBytes` before running `Pinned.verifyBatchBytesPinned`. -/
+enforces `batchKeyPreprocessedHeightLeB cap vkBytes` (`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap`)
+and `batchLogDegLeB cap proofBytes` before running `Pinned.verifyBatchBytesPinned`. -/
 def verifyBatchBytesPinnedLogDegCap (cap : Nat)
     (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
-  batchLogDegLeB cap proofBytes &&
+  batchKeyPreprocessedHeightLeB cap vkBytes &&
+    batchLogDegLeB cap proofBytes &&
     Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
 
 /-- **Fail-closed 64.0-bit PQ pinned batch verifier for a statement (`BatchLogDegLE 23`)**. -/
@@ -454,7 +565,7 @@ theorem verifyBatchBytesPinnedWithLogDeg23_sound
   unfold verifyBatchBytesPinnedWithLogDeg23 verifyBatchBytesPinnedWithLogDegCap
     qrom64MaxLogDegree at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨hdegB, hver⟩ := h
+  obtain ⟨⟨_hpreB, hdegB⟩, hver⟩ := h
   refine ⟨hver, ?_⟩
   obtain ⟨key, hk, -, -, hvp⟩ := Pinned.verifyBatchBytesPinnedWith_eq_true hver
   obtain ⟨-, -, key', sys, -, -, pb, hk', -, hsys, -, -, -, hdec, -⟩ :=
@@ -482,6 +593,64 @@ theorem verifyBatchBytesPinnedLogDeg23_sound
         (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ 23) ∧
         (∀ p ∈ pb.batch.proofs, ∀ k ∈ p.logDegrees, k ≤ 23) :=
   verifyBatchBytesPinnedWithLogDeg23_sound h
+
+/-- **Preprocessed-height (`hpreH`) bridge for `verifyBatchBytesPinnedWithLogDeg23`**: acceptance
+directly implies BOTH `∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23` AND the exact `hpreH`
+hypothesis shape consumed by `Ix.Cert.Release05.SecurityAudit` (`InnerV6ShapeBounds.hpreH` /
+`Ep1V6ShapeBounds.hpreH`):
+`∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23`. -/
+theorem verifyBatchBytesPinnedWithLogDeg23_hpreH
+    {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    {key : Key} {sys : System Goldilocks Digest}
+    (h : verifyBatchBytesPinnedWithLogDeg23 vkBytes claimsBytes messagesBytes proofBytes = true)
+    (hk : decodeKey vkBytes = some key)
+    (hsys : key.toPinnedSystem = some sys) :
+    (∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23) ∧
+      (∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23) := by
+  unfold verifyBatchBytesPinnedWithLogDeg23 verifyBatchBytesPinnedWithLogDegCap
+    qrom64MaxLogDegree at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hpreB, -⟩, -⟩ := h
+  obtain ⟨key', hk', hraw⟩ := batchKeyPreprocessedHeightLeB_spec hpreB
+  rw [hk] at hk'
+  cases hk'
+  exact ⟨hraw, batchKeyPreprocessedHeightLeB_implies_hpreH hpreB hk hsys⟩
+
+/-- **Preprocessed-height (`hpreH`) bridge for `verifyBatchBytesPinnedLogDeg23`**: acceptance
+directly implies BOTH `∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23` AND the exact `hpreH`
+hypothesis shape consumed by `Ix.Cert.Release05.SecurityAudit`:
+`∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23`. -/
+theorem verifyBatchBytesPinnedLogDeg23_hpreH
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    {key : Key} {sys : System Goldilocks Digest}
+    (h : verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes = true)
+    (hk : decodeKey vkBytes = some key)
+    (hsys : key.toPinnedSystem = some sys) :
+    (∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23) ∧
+      (∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23) :=
+  verifyBatchBytesPinnedWithLogDeg23_hpreH h hk hsys
+
+/-- **Combined soundness + `hpreH` bridge for `verifyBatchBytesPinnedLogDeg23`**: acceptance
+simultaneously yields `Pinned.verifyBatchBytesPinned`, `BatchLogDegLE 23 pb`, the raw key bound
+`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23`, and `SecurityAudit`'s exact `hpreH` shape
+`∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23`. -/
+theorem verifyBatchBytesPinnedLogDeg23_sound_hpreH
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes = true) :
+    Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true ∧
+      ∃ key sys pb,
+        decodeKey vkBytes = some key ∧
+        key.toPinnedSystem = some sys ∧
+        decodeBatchPinned proofBytes = some pb ∧
+        BatchLogDegLE 23 pb ∧
+        (∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23) ∧
+        (∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23) ∧
+        (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ 23) ∧
+        (∀ p ∈ pb.batch.proofs, ∀ k ∈ p.logDegrees, k ≤ 23) := by
+  obtain ⟨hver, key, sys, pb, hk, hsys, hdec, hdeg, hhdr, hpr⟩ :=
+    verifyBatchBytesPinnedLogDeg23_sound h
+  obtain ⟨hraw, hpreH⟩ := verifyBatchBytesPinnedLogDeg23_hpreH h hk hsys
+  exact ⟨hver, key, sys, pb, hk, hsys, hdec, hdeg, hraw, hpreH, hhdr, hpr⟩
 
 private theorem verifyCompactSingleBytes_eq_true {P : Profile}
     {vkBytes claimsBytes compactBytes : ByteArray}
@@ -1049,6 +1218,28 @@ theorem negControl_compactHeaderLogDegLeB_24 :
 theorem negControl_batchLogDegLeB_empty :
     batchLogDegLeB qrom64MaxLogDegree ByteArray.empty = false := rfl
 
+/-- Negative control: empty key bytes fail `batchKeyPreprocessedHeightLeB 23` fail-closed. -/
+theorem negControl_batchKeyPreprocessedHeightLeB_empty :
+    batchKeyPreprocessedHeightLeB qrom64MaxLogDegree ByteArray.empty = false := rfl
+
+/-- Negative control: any pinned key containing a circuit (active or inactive) with
+`preprocessedHeight > 2 ^ 23` is rejected fail-closed by `verifyBatchBytesPinnedLogDeg23`. -/
+theorem negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23
+    {vkBytes claimsBytes proofBytes : ByteArray} {key : Key} {c : KeyCircuit}
+    (hk : decodeKey vkBytes = some key)
+    (hc : c ∈ key.circuits) (hgt : 2 ^ 23 < c.preprocessedHeight) :
+    verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes = false := by
+  cases h : verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨-, key', _, _, hk', -, -, -, hraw, -, -, -⟩ :=
+      verifyBatchBytesPinnedLogDeg23_sound_hpreH h
+    rw [hk] at hk'
+    cases hk'
+    have hle := hraw c hc
+    omega
+
 /-- Negative control: any pinned batch proof whose header contains a log-degree `> 23` is rejected
 fail-closed by `verifyBatchBytesPinnedLogDeg23`. -/
 theorem negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23
@@ -1164,13 +1355,29 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB_eq_of_decodeCompactWith
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23
 
 /-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
@@ -1196,7 +1403,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.ep1V6Hop4_logDeg23_stdQro64_uncond
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23
 

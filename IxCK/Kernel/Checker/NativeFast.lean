@@ -1170,8 +1170,8 @@ def nestedRuleShapeFast (trie' trieSelf : FinalTrie md) (cvName : Key md)
 /-! ## Concrete first-order `SilentM` constant & inductive checks -/
 
 /-- Concrete first-order `checkConstantVal` at constant fuel `2^40` over `trie`. -/
-def checkConstantValFast (trie : FinalTrie md) (cv : ConstantVal md) :
-    SilentM md (ConstantVal md) :=
+def checkConstantValFast (trie : FinalTrie md) (cv : ConstantVal md)
+    (natOps : Bool := true) : SilentM md (ConstantVal md) :=
   if (indexedFind? trie 0 cv.name).isSome then .error ()
   else if keyListContainsFO reservedBasisNames cv.name then .error ()
   else if keyIsProjFnShapeFO cv.name then .error ()
@@ -1179,23 +1179,23 @@ def checkConstantValFast (trie : FinalTrie md) (cv : ConstantVal md) :
   else if !looseBVarsBoundedFO 0 cv.type then .error ()
   else if hasFvarFO cv.type then .error ()
   else
-    match annotateFinal 1099511627776 (mkFinalEnvAt0 trie) false 0 cv.type with
+    match annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trie) false 0 cv.type with
     | .error _ => .error ()
     | .ok type' =>
       if !(exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
           exprAllLevelParamsDefinedFO cv.levelParams type') then .error ()
       else if !constsResolveIdx trie 0 type' then .error ()
       else
-        match inferFinal 1099511627776 (mkFinalEnvAt0 trie) 0 type' with
+        match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 type' with
         | .error _ => .error ()
         | .ok stype =>
-          match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) 0 stype with
+          match ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 stype with
           | .error _ => .error ()
           | .ok _ => .ok { cv with type := type' }
 
 /-- Concrete first-order `checkStructDomsAt` over `trie`. -/
 def checkStructDomsAtFast (trie : FinalTrie md) (off : Nat)
-    (fvs doms : List (Expr md)) : Nat → SilentM md Unit
+    (fvs doms : List (Expr md)) (natOps : Bool := true) : Nat → SilentM md Unit
   | 0 => .ok ()
   | j + 1 =>
     match fvs[j]? with
@@ -1204,11 +1204,11 @@ def checkStructDomsAtFast (trie : FinalTrie md) (off : Nat)
       match doms[j]? with
       | none => .error ()
       | some b =>
-        match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) (off + j) a.fvarTypeD b with
+        match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trie) (off + j) a.fvarTypeD b with
         | .error _ => .error ()
         | .ok ok =>
           match ok with
-          | true => checkStructDomsAtFast trie off fvs doms j
+          | true => checkStructDomsAtFast trie off fvs doms natOps j
           | false => .error ()
 
 /-- Concrete first-order `checkStructProjTable`. -/
@@ -1225,10 +1225,10 @@ def checkStructProjTableFast (T C : Key md) (lps : List LevelParam) (nP nF : Nat
     else .ok ⟨.projInfo ⟨T, lps, nP, C, nF, resSort, bodies, guards, off⟩ :: env.consts⟩
 
 /-- Concrete first-order `whnfTelescope` over `trie`. -/
-def whnfTelescopeFast (trie : FinalTrie md) :
+def whnfTelescopeFast (trie : FinalTrie md) (natOps : Bool := true) :
     Nat → Nat → Expr md → SilentM md (List (Expr md × BinderMeta) × Level)
   | i, 0, e =>
-    match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) i e with
+    match whnfFinal 1099511627776 (mkFinalEnvAt0With natOps trie) i e with
     | .error _ => .error ()
     | .ok w =>
       match w with
@@ -1237,12 +1237,12 @@ def whnfTelescopeFast (trie : FinalTrie md) :
       | .app _ _ => .error () | .lam _ _ _ => .error () | .forallE _ _ _ => .error ()
       | .letE _ _ _ _ => .error () | .lit _ => .error () | .proj _ _ _ => .error ()
   | i, n + 1, e =>
-    match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) i e with
+    match whnfFinal 1099511627776 (mkFinalEnvAt0With natOps trie) i e with
     | .error _ => .error ()
     | .ok e' =>
       match e' with
       | .forallE dom body bm =>
-        match whnfTelescopeFast trie (i + 1) n (instantiate1FO body (.fvar i dom) 0) with
+        match whnfTelescopeFast trie natOps (i + 1) n (instantiate1FO body (.fvar i dom) 0) with
         | .error _ => .error ()
         | .ok r => .ok ((dom, bm) :: r.1, r.2)
       | .bvar _ => .error () | .fvar _ _ => .error () | .sort _ => .error ()
@@ -1251,44 +1251,45 @@ def whnfTelescopeFast (trie : FinalTrie md) :
 
 /-- Concrete first-order `checkSumTele` over `trie` (fallback helper avoids wildcard join point). -/
 @[inline] def checkSumTeleFallbackFast (trie : FinalTrie md) (cv : ConstantVal md) (n : Nat)
-    (cvTa₀ : ConstantVal md) : SilentM md (ConstantVal md × Level) :=
-  match whnfTelescopeFast trie 0 n cvTa₀.type with
+    (cvTa₀ : ConstantVal md) (natOps : Bool := true) : SilentM md (ConstantVal md × Level) :=
+  match whnfTelescopeFast trie natOps 0 n cvTa₀.type with
   | .error _ => .error ()
   | .ok r =>
-    match checkConstantValFast trie { cv with type := closeTelescope r.1 0 (.sort r.2) } with
+    match checkConstantValFast trie { cv with type := closeTelescope r.1 0 (.sort r.2) } natOps with
     | .error _ => .error ()
     | .ok cvTa => .ok (cvTa, r.2)
 
 /-- Concrete first-order `checkSumTele` over `trie`. -/
 def checkSumTeleFast (trie : FinalTrie md) (cv : ConstantVal md) (n : Nat)
-    (cvTa₀ : ConstantVal md) : SilentM md (ConstantVal md × Level) :=
+    (cvTa₀ : ConstantVal md) (natOps : Bool := true) : SilentM md (ConstantVal md × Level) :=
   match stripPisFO n cvTa₀.type with
-  | none => checkSumTeleFallbackFast trie cv n cvTa₀
+  | none => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
   | some p =>
     match p.2 with
     | .sort s => .ok (cvTa₀, s)
-    | .bvar _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .fvar _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .const _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .app _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .lam _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .forallE _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .letE _ _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .lit _ => checkSumTeleFallbackFast trie cv n cvTa₀
-    | .proj _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀
+    | .bvar _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .fvar _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .const _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .app _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .lam _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .forallE _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .letE _ _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .lit _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
+    | .proj _ _ _ => checkSumTeleFallbackFast trie cv n cvTa₀ natOps
 
 /-- First-order `InductiveShape.withSort` using `levelIsZeroFO` (zero `Level.simplify`/`Level.decEq`). -/
 @[inline] def inductiveShapeWithSortFO (p : InductiveShape md) (s : Level) : InductiveShape md :=
   { p with resSort := s, isProp := levelIsZeroFO s }
 
 /-- Concrete first-order `checkSumInd` at `nativeCapsAtFO · isRec`. -/
-def checkSumIndFast (env : Env md) (p : InductiveShape md) (isRec : Bool) :
+def checkSumIndFast (env : Env md) (p : InductiveShape md) (isRec : Bool)
+    (natOps : Bool := true) :
     SilentM md (Env md × ConstantVal md × InductiveShape md) :=
   let trie := mkTrieOfEnv env
-  match checkConstantValFast trie p.cvT with
+  match checkConstantValFast trie p.cvT natOps with
   | .error _ => .error ()
   | .ok cvTa₀ =>
-    match checkSumTeleFast trie p.cvT (p.nP + p.nIdx) cvTa₀ with
+    match checkSumTeleFast trie p.cvT (p.nP + p.nIdx) cvTa₀ natOps with
     | .error _ => .error ()
     | .ok (cvTa, s) =>
       match stripPisFO (p.nP + p.nIdx) cvTa.type with
@@ -1301,16 +1302,17 @@ def checkSumIndFast (env : Env md) (p : InductiveShape md) (isRec : Bool) :
 
 /-- Concrete first-order `checkStructFieldSortsI` over `trie`. -/
 def checkStructFieldSortsIFast (trie : FinalTrie md) (isProp large : Bool)
-    (s : Level) (nP : Nat) (fvs idxArgs : List (Expr md)) : Nat → SilentM md (List Level)
+    (s : Level) (nP : Nat) (fvs idxArgs : List (Expr md)) (natOps : Bool := true) :
+    Nat → SilentM md (List Level)
   | 0 => .ok []
   | j + 1 =>
     match fvs[j]? with
     | none => .error ()
     | some fv =>
-      match inferFinal 1099511627776 (mkFinalEnvAt0 trie) (nP + j) fv.fvarTypeD with
+      match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) (nP + j) fv.fvarTypeD with
       | .error _ => .error ()
       | .ok ty =>
-        match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) (nP + j) ty with
+        match ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) (nP + j) ty with
         | .error _ => .error ()
         | .ok u =>
           if !isProp then
@@ -1318,28 +1320,29 @@ def checkStructFieldSortsIFast (trie : FinalTrie md) (isProp large : Bool)
             | none => .error ()
             | some b =>
               if b then
-                match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs j with
+                match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs natOps j with
                 | .error _ => .error ()
                 | .ok rest => .ok (rest ++ [u])
               else .error ()
           else if large then
             if levelIsZeroFO u || exprListContainsFO idxArgs fv then
-              match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs j with
+              match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs natOps j with
               | .error _ => .error ()
               | .ok rest => .ok (rest ++ [u])
             else .error ()
           else
-            match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs j with
+            match checkStructFieldSortsIFast trie isProp large s nP fvs idxArgs natOps j with
             | .error _ => .error ()
             | .ok rest => .ok (rest ++ [u])
 
 /-- Concrete first-order `normPosDom` over `trie`. -/
-def normPosDomFast (trie : FinalTrie md) (T : Key md) : Nat → Nat → Expr md → SilentM md (Expr md)
+def normPosDomFast (trie : FinalTrie md) (T : Key md) (natOps : Bool := true) :
+    Nat → Nat → Expr md → SilentM md (Expr md)
   | _, 0, _ => .error ()
   | d, n + 1, e =>
     if !exprMentionsConstFO T e then .ok e
     else
-      match whnfFinal 1099511627776 (mkFinalEnvAt0 trie) d e with
+      match whnfFinal 1099511627776 (mkFinalEnvAt0With natOps trie) d e with
       | .error _ => .error ()
       | .ok w =>
         if !exprMentionsConstFO T w then .ok w
@@ -1348,7 +1351,7 @@ def normPosDomFast (trie : FinalTrie md) (T : Key md) : Nat → Nat → Expr md 
           | .forallE dom body bm =>
             if exprMentionsConstFO T dom then .error ()
             else
-              match normPosDomFast trie T (d + 1) n (instantiate1FO body (.fvar d dom) 0) with
+              match normPosDomFast trie T natOps (d + 1) n (instantiate1FO body (.fvar d dom) 0) with
               | .error _ => .error ()
               | .ok body' => .ok (.forallE dom (abstract1FO body' d 0) bm)
           | .bvar _ => .ok w | .fvar _ _ => .ok w | .sort _ => .ok w | .const _ _ => .ok w
@@ -1356,16 +1359,16 @@ def normPosDomFast (trie : FinalTrie md) (T : Key md) : Nat → Nat → Expr md 
           | .lit _ => .ok w | .proj _ _ _ => .ok w
 
 /-- Concrete first-order `normFieldDoms` over `trie`. -/
-def normFieldDomsFast (trie : FinalTrie md) (T : Key md) :
+def normFieldDomsFast (trie : FinalTrie md) (T : Key md) (natOps : Bool := true) :
     Nat → Nat → Expr md → SilentM md (List (Expr md × BinderMeta) × Expr md)
   | _, 0, e => .ok ([], e)
   | i, n + 1, e =>
     match e with
     | .forallE dom body bm =>
-      match normPosDomFast trie T i 1024 dom with
+      match normPosDomFast trie T natOps i 1024 dom with
       | .error _ => .error ()
       | .ok dom' =>
-        match normFieldDomsFast trie T (i + 1) n (instantiate1FO body (.fvar i dom) 0) with
+        match normFieldDomsFast trie T natOps (i + 1) n (instantiate1FO body (.fvar i dom) 0) with
         | .error _ => .error ()
         | .ok r => .ok ((dom', bm) :: r.1, r.2)
     | .bvar _ => .error () | .fvar _ _ => .error () | .sort _ => .error ()
@@ -1374,7 +1377,7 @@ def normFieldDomsFast (trie : FinalTrie md) (T : Key md) :
 
 /-- Concrete first-order `normCtorVal` over `trie`. -/
 def normCtorValFast (trie : FinalTrie md) (T : Key md) (nP nF : Nat)
-    (cvC cvCa : ConstantVal md) : SilentM md (ConstantVal md) :=
+    (cvC cvCa : ConstantVal md) (natOps : Bool := true) : SilentM md (ConstantVal md) :=
   match stripPisFO nP cvCa.type with
   | none => .error ()
   | some p =>
@@ -1382,22 +1385,22 @@ def normCtorValFast (trie : FinalTrie md) (T : Key md) (nP nF : Nat)
     | none => .error ()
     | some q =>
       let pbs := zipParamBinders q.1 p.1
-      match normFieldDomsFast trie T nP nF q.2 with
+      match normFieldDomsFast trie T natOps nP nF q.2 with
       | .error _ => .error ()
       | .ok r =>
         let ty' := closeTelescope (pbs ++ r.1) 0 r.2
         if exprEqFO ty' cvCa.type then .ok cvCa
-        else checkConstantValFast trie { cvC with type := ty' }
+        else checkConstantValFast trie { cvC with type := ty' } natOps
 
 /-- Concrete first-order `checkSumCtor` over `(trie₀, trie)`. -/
 def checkSumCtorFast (trie₀ trie : FinalTrie md) (T : Key md)
     (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
-    (cvC : ConstantVal md) (nF : Nat) (cvTa : ConstantVal md) :
+    (cvC : ConstantVal md) (nF : Nat) (cvTa : ConstantVal md) (natOps : Bool := true) :
     SilentM md (ConstantVal md × List Level) :=
-  match checkConstantValFast trie cvC with
+  match checkConstantValFast trie cvC natOps with
   | .error _ => .error ()
   | .ok cvCa₀ =>
-    match normCtorValFast trie T nP nF cvC cvCa₀ with
+    match normCtorValFast trie T nP nF cvC cvCa₀ natOps with
     | .error _ => .error ()
     | .ok cvCa =>
       match stripPisFO (nP + nF) cvCa.type with
@@ -1411,7 +1414,7 @@ def checkSumCtorFast (trie₀ trie : FinalTrie md) (T : Key md)
             match openPisAtFvarsFO nP cvTa.type 0 with
             | none => .error ()
             | some tq =>
-              match checkStructDomsAtFast trie 0 cq.1 (mapFvarTypeD tq.1) nP with
+              match checkStructDomsAtFast trie 0 cq.1 (mapFvarTypeD tq.1) natOps nP with
               | .error _ => .error ()
               | .ok _ =>
                 match openPisAtFvarsFO nF cq.2 nP with
@@ -1425,21 +1428,21 @@ def checkSumCtorFast (trie₀ trie : FinalTrie md) (T : Key md)
                   else if !allExprResolveIdx trie₀ (rArgs.drop nP) then .error ()
                   else
                     match checkStructFieldSortsIFast trie isProp large resSort nP xq.1
-                        (rArgs.drop nP) nF with
+                        (rArgs.drop nP) natOps nF with
                     | .error _ => .error ()
                     | .ok sorts => .ok (cvCa, sorts)
 
 /-- Concrete first-order `checkSumCtors` over `(trie₀, trie)`. -/
 def checkSumCtorsFast (trie₀ trie : FinalTrie md) (T : Key md)
     (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
-    (cvTa : ConstantVal md) :
+    (cvTa : ConstantVal md) (natOps : Bool := true) :
     List (ConstantVal md × Nat) → SilentM md (List (ConstantVal md × Nat) × List (List Level))
   | [] => .ok ([], [])
   | c :: cs =>
-    match checkSumCtorFast trie₀ trie T lps nP nIdx resSort isProp large c.1 c.2 cvTa with
+    match checkSumCtorFast trie₀ trie T lps nP nIdx resSort isProp large c.1 c.2 cvTa natOps with
     | .error _ => .error ()
     | .ok (cvCa, sorts) =>
-      match checkSumCtorsFast trie₀ trie T lps nP nIdx resSort isProp large cvTa cs with
+      match checkSumCtorsFast trie₀ trie T lps nP nIdx resSort isProp large cvTa natOps cs with
       | .error _ => .error ()
       | .ok (rest, srest) => .ok ((cvCa, c.2) :: rest, sorts :: srest)
 
@@ -1463,12 +1466,13 @@ def checkNativeRulesFast (trieR : FinalTrie md) (rlps : List LevelParam) (T : Ke
 
 /-- Concrete first-order `checkNativeRec`. -/
 def checkNativeRecFast (env : Env md) (p : NativeParts md)
-    (cvTa : ConstantVal md) (ctorsA : List (ConstantVal md × Nat)) :
+    (cvTa : ConstantVal md) (ctorsA : List (ConstantVal md × Nat))
+    (natOps : Bool := true) :
     SilentM md (ConstantVal md × List (Expr md)) :=
   if nativeRecLpsOkFO p.toInductiveShape then
     if p.recPinned then
       let trie := mkTrieOfEnv env
-      match checkConstantValFast trie p.cvR with
+      match checkConstantValFast trie p.cvR natOps with
       | .error _ => .error ()
       | .ok cvRi =>
         let T := p.cvT.name
@@ -1479,13 +1483,13 @@ def checkNativeRecFast (env : Env md) (p : NativeParts md)
         | some recTy =>
           if exprAllLevelParamsDefinedFO p.cvR.levelParams recTy && constsResolveIdx trie 0 recTy &&
               looseBVarsBoundedFO 0 recTy && !hasFvarFO recTy then
-            match inferFinal 1099511627776 (mkFinalEnvAt0 trie) 0 recTy with
+            match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 recTy with
             | .error _ => .error ()
             | .ok sty =>
-              match ensureSortFinal 1099511627776 (mkFinalEnvAt0 trie) 0 sty with
+              match ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 sty with
               | .error _ => .error ()
               | .ok _ =>
-                match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) 0 cvRi.type recTy with
+                match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 cvRi.type recTy with
                 | .error _ => .error ()
                 | .ok b =>
                   if b then
@@ -1532,15 +1536,16 @@ def classifyFixKindsFast (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
     else .ok kinds
 
 /-- Concrete first-order `checkNativePass`. -/
-def checkNativePassFast (env : Env md) (p₀ : NativeParts md) (isRec : Bool) :
+def checkNativePassFast (env : Env md) (p₀ : NativeParts md) (isRec : Bool)
+    (natOps : Bool := true) :
     SilentM md (NativePass md (Env md) × Bool) :=
-  match checkSumIndFast env p₀.toInductiveShape isRec with
+  match checkSumIndFast env p₀.toInductiveShape isRec natOps with
   | .error _ => .error ()
   | .ok (env₁, cvTa, p₁) =>
     let pC := p₀.complete p₁
     let trie₁ := mkTrieOfEnv env₁
     match checkSumCtorsFast trie₁ trie₁ pC.cvT.name pC.cvT.levelParams pC.nP
-        pC.nIdx pC.resSort pC.isProp pC.large cvTa pC.ctors with
+        pC.nIdx pC.resSort pC.isProp pC.large cvTa natOps pC.ctors with
     | .error _ => .error ()
     | .ok (ctorsA, sortss) =>
       match classifyFixKindsFast pC.cvT.name pC.cvT.levelParams pC.nP pC.nIdx ctorsA with
@@ -1550,7 +1555,8 @@ def checkNativePassFast (env : Env md) (p₀ : NativeParts md) (isRec : Bool) :
         .ok (⟨env₁, cvTa, p, ctorsA, sortss⟩, indCapsEqFO (nativeCapsFO p) (nativeCapsAtFO p₁ isRec))
 
 /-- Concrete first-order `checkNativeTail`. -/
-def checkNativeTailFast (env : Env md) (q : NativePass md (Env md)) : SilentM md (Env md) :=
+def checkNativeTailFast (env : Env md) (q : NativePass md (Env md))
+    (natOps : Bool := true) : SilentM md (Env md) :=
   let p := q.p
   if p.large && !p.resSort.isNeverZero && decide (2 ≤ p.ctors.length) then .error ()
   else
@@ -1559,7 +1565,7 @@ def checkNativeTailFast (env : Env md) (q : NativePass md (Env md)) : SilentM md
     | some tq =>
       let trie₁ := mkTrieOfEnv q.env₁
       match checkStructFieldSortsIFast trie₁ true false p.resSort p.nP
-          (tq.1.drop p.nP) [] p.nIdx with
+          (tq.1.drop p.nP) [] natOps p.nIdx with
       | .error _ => .error ()
       | .ok _ =>
         let trie₀ := mkTrieOfEnv env
@@ -1570,7 +1576,7 @@ def checkNativeTailFast (env : Env md) (q : NativePass md (Env md)) : SilentM md
           .error ()
         else
           let env₂ := consSumCtors p.nP q.ctorsA q.env₁
-          match checkNativeRecFast env₂ p q.cvTa q.ctorsA with
+          match checkNativeRecFast env₂ p q.cvTa q.ctorsA natOps with
           | .error _ => .error ()
           | .ok (cvRa, rhss) =>
             if !allRecRulePlain cvRa.type p.majorIdx p.rulePrefix p.nP q.ctorsA then .error ()
@@ -1583,25 +1589,26 @@ def checkNativeTailFast (env : Env md) (q : NativePass md (Env md)) : SilentM md
 
 /-- **Concrete first-order `checkNative`**: zero `[Monad m]`, zero `CheckerOps`,
 zero closure dispatch, literal `2^40` fuel into `CoreFast`/`LevelFast`. -/
-def checkNativeFast (env : Env md) (p₀ : NativeParts md) : SilentM md (Env md) :=
+def checkNativeFast (env : Env md) (p₀ : NativeParts md)
+    (natOps : Bool := true) : SilentM md (Env md) :=
   if !keysNodupFO (mapCtorNames p₀.ctors) then .error ()
   else
-    match checkNativePassFast env p₀ (nativeRawRecFO p₀) with
+    match checkNativePassFast env p₀ (nativeRawRecFO p₀) natOps with
     | .error _ => .error ()
     | .ok (q, settled) =>
-      if settled then checkNativeTailFast env q
+      if settled then checkNativeTailFast env q natOps
       else
-        match checkNativePassFast env p₀ (nativeIsRecFO q.p.kinds) with
+        match checkNativePassFast env p₀ (nativeIsRecFO q.p.kinds) natOps with
         | .error _ => .error ()
         | .ok (q', settled') =>
-          if settled' then checkNativeTailFast env q'
+          if settled' then checkNativeTailFast env q' natOps
           else .error ()
 
 /-! ## Concrete first-order `SilentM` modeled-inductive checker (`checkModeledFO`) -/
 
 /-- Concrete first-order `checkDefEqList` over `trie`. -/
 def checkDefEqListFast (trie : FinalTrie md) (depth : Nat)
-    (as bs : List (Expr md)) : SilentM md Unit :=
+    (as bs : List (Expr md)) (natOps : Bool := true) : SilentM md Unit :=
   match as with
   | [] =>
     match bs with
@@ -1611,24 +1618,25 @@ def checkDefEqListFast (trie : FinalTrie md) (depth : Nat)
     match bs with
     | [] => .error ()
     | b :: bs' =>
-      match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) depth a b with
+      match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trie) depth a b with
       | .error _ => .error ()
       | .ok ok =>
         match ok with
-        | true => checkDefEqListFast trie depth as' bs'
+        | true => checkDefEqListFast trie depth as' bs' natOps
         | false => .error ()
 
 /-- Concrete first-order `checkAnnotList` over `trie`. -/
-def checkAnnotListFast (trie : FinalTrie md) (depth : Nat) : List (Expr md) → SilentM md Unit
+def checkAnnotListFast (trie : FinalTrie md) (depth : Nat) (natOps : Bool := true) :
+    List (Expr md) → SilentM md Unit
   | [] => .ok ()
   | a :: as =>
-    match annotateFinal 1099511627776 (mkFinalEnvAt0 trie) false depth a with
+    match annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trie) false depth a with
     | .error _ => .error ()
-    | .ok aA => if exprEqFO aA a then checkAnnotListFast trie depth as else .error ()
+    | .ok aA => if exprEqFO aA a then checkAnnotListFast trie depth natOps as else .error ()
 
 /-- Concrete first-order `checkTypedList` over `trie`. -/
 def checkTypedListFast (trie : FinalTrie md) (depth : Nat)
-    (as ts : List (Expr md)) : SilentM md Unit :=
+    (as ts : List (Expr md)) (natOps : Bool := true) : SilentM md Unit :=
   match as with
   | [] =>
     match ts with
@@ -1638,33 +1646,34 @@ def checkTypedListFast (trie : FinalTrie md) (depth : Nat)
     match ts with
     | [] => .error ()
     | t :: ts' =>
-      match inferFinal 1099511627776 (mkFinalEnvAt0 trie) depth a with
+      match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) depth a with
       | .error _ => .error ()
       | .ok ty =>
-        match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trie) depth ty t with
+        match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trie) depth ty t with
         | .error _ => .error ()
         | .ok ok =>
           match ok with
-          | true => checkTypedListFast trie depth as' ts'
+          | true => checkTypedListFast trie depth as' ts' natOps
           | false => .error ()
 
 /-- Concrete first-order `checkIotaSidesTy .verified` over `trieSelf` (`ℓA`/`cvName` are
 carried only to mirror the reference signature). -/
 def checkIotaSidesTyFast (trieSelf : FinalTrie md) (depth : Nat)
-    (alphaS lhsS rhsS : Expr md) (_ℓA : Level) (_cvName : Key md) : SilentM md Unit :=
-  match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth lhsS with
+    (alphaS lhsS rhsS : Expr md) (_ℓA : Level) (_cvName : Key md)
+    (natOps : Bool := true) : SilentM md Unit :=
+  match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) depth lhsS with
   | .error _ => .error ()
   | .ok tl =>
-    match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth tl alphaS with
+    match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) depth tl alphaS with
     | .error _ => .error ()
     | .ok ok1 =>
       match ok1 with
       | false => .error ()
       | true =>
-        match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth rhsS with
+        match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) depth rhsS with
         | .error _ => .error ()
         | .ok tr =>
-          match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf) depth tr alphaS with
+          match isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) depth tr alphaS with
           | .error _ => .error ()
           | .ok ok2 =>
             match ok2 with
@@ -1676,7 +1685,7 @@ reference statement order one step at a time. -/
 def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md))
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
     (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
-    (cnP cnF : Nat) (rhsA : Expr md) : SilentM md Unit :=
+    (cnP cnF : Nat) (rhsA : Expr md) (natOps : Bool := true) : SilentM md Unit :=
   match findCVIdx trie' (auxKey (auxKey cvName .model) (.iota j)) with
   | none => .error ()
   | some cvt =>
@@ -1714,11 +1723,11 @@ def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md)
                         if Nat.beq cres.getAppArgsFast.length (cnP + (mI - rP)) then
                           match checkDefEqListFast trieSelf depth
                               ((largs.drop rP).take (mI - rP))
-                              (cres.getAppArgsFast.drop cnP) with
+                              (cres.getAppArgsFast.drop cnP) natOps with
                           | .error _ => .error ()
                           | .ok _ =>
                             match checkDefEqListFast trieSelf depth (mapFvarTypeD xFvs)
-                                (cdoms.drop cnP) with
+                                (cdoms.drop cnP) natOps with
                             | .error _ => .error ()
                             | .ok _ =>
                               match instPisAtFO (fvs.take rP)
@@ -1726,7 +1735,7 @@ def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md)
                               | none => .error ()
                               | some p2 =>
                                 match checkDefEqListFast trieSelf depth
-                                    (mapFvarTypeD (fvs.take rP)) p2.1 with
+                                    (mapFvarTypeD (fvs.take rP)) p2.1 natOps with
                                 | .error _ => .error ()
                                 | .ok _ =>
                                   match openPisAtFvarsFO rP tyA 0 with
@@ -1737,7 +1746,7 @@ def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md)
                                     | none => .error ()
                                     | some p4 =>
                                       match checkDefEqListFast trieSelf depth
-                                          (mapFvarTypeD (fvsP.take cnP)) p4.1 with
+                                          (mapFvarTypeD (fvsP.take cnP)) p4.1 natOps with
                                       | .error _ => .error ()
                                       | .ok _ =>
                                         match openPisAtFvarsFO cnF p4.2 rP with
@@ -1748,20 +1757,21 @@ def checkIotaThmFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md)
                                           | none => .error ()
                                           | some p6 =>
                                             match checkDefEqListFast trieSelf depth
-                                                (mapFvarTypeD (fvsP ++ xFvsP)) p6.1 with
+                                                (mapFvarTypeD (fvsP ++ xFvsP)) p6.1 natOps with
                                             | .error _ => .error ()
                                             | .ok _ =>
                                               let rhsApplied :=
                                                 Expr.mkAppN
                                                   (renameConstsBlock blockNames rhsA) fvs
-                                              match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf)
+                                              match isDefEqFinal 1099511627776
+                                                  (mkFinalEnvAt0With natOps trieSelf)
                                                   depth rhsS rhsApplied with
                                               | .error _ => .error ()
                                               | .ok b =>
                                                 if b then
                                                   checkIotaSidesTyFast trieSelf depth
                                                     (targs.getD 0 (.bvar 0)) lhsS rhsS
-                                                    (eqHeadLevelFO tbody.getAppFn) cvName
+                                                    (eqHeadLevelFO tbody.getAppFn) cvName natOps
                                                 else .error ()
                         else .error ()
                     else .error ()
@@ -1778,7 +1788,7 @@ reference statement order one step at a time. -/
 def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md))
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
     (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
-    (cnP cnF : Nat) (rhsA : Expr md) : SilentM md (RecRuleFire md) :=
+    (cnP cnF : Nat) (rhsA : Expr md) (natOps : Bool := true) : SilentM md (RecRuleFire md) :=
   match nestedRuleShapeFast trie' trieSelf cvName lps tyA mI rP cnP j with
   | none => .error ()
   | some (lvls, pins) =>
@@ -1819,11 +1829,11 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                           if Nat.beq cres.getAppArgsFast.length (cnP + (mI - rP)) then
                             match checkDefEqListFast trieSelf depth
                                 ((largs.drop rP).take (mI - rP))
-                                (cres.getAppArgsFast.drop cnP) with
+                                (cres.getAppArgsFast.drop cnP) natOps with
                             | .error _ => .error ()
                             | .ok _ =>
                               match checkDefEqListFast trieSelf depth (mapFvarTypeD xFvs)
-                                  (cdoms.drop cnP) with
+                                  (cdoms.drop cnP) natOps with
                               | .error _ => .error ()
                               | .ok _ =>
                                 match instPisAtFO (fvs.take rP)
@@ -1831,7 +1841,7 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                 | none => .error ()
                                 | some p3 =>
                                   match checkDefEqListFast trieSelf depth
-                                      (mapFvarTypeD (fvs.take rP)) p3.1 with
+                                      (mapFvarTypeD (fvs.take rP)) p3.1 natOps with
                                   | .error _ => .error ()
                                   | .ok _ =>
                                     match openPisAtFvarsFO rP tyA 0 with
@@ -1840,14 +1850,14 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                       let fvsP := p4.1
                                       let pinsP :=
                                         mapInstSpinePlain (fvsP.take rP) (rP - 1) pins
-                                      match checkAnnotListFast trieSelf depth pinsP with
+                                      match checkAnnotListFast trieSelf depth natOps pinsP with
                                       | .error _ => .error ()
                                       | .ok _ =>
                                         match instPisAtFO pinsP
                                             (exprInstLevelParamsFO cvj.levelParams lvls cvj.type) with
                                         | none => .error ()
                                         | some p5 =>
-                                          match checkTypedListFast trieSelf depth pinsP p5.1 with
+                                          match checkTypedListFast trieSelf depth pinsP p5.1 natOps with
                                           | .error _ => .error ()
                                           | .ok _ =>
                                             match openPisAtFvarsFO cnF p5.2 rP with
@@ -1861,13 +1871,14 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                                 | none => .error ()
                                                 | some p7 =>
                                                   match checkDefEqListFast trieSelf depth
-                                                      (mapFvarTypeD (fvsP ++ xFvsP)) p7.1 with
+                                                      (mapFvarTypeD (fvsP ++ xFvsP)) p7.1 natOps with
                                                   | .error _ => .error ()
                                                   | .ok _ =>
                                                     let rhsApplied :=
                                                       Expr.mkAppN
                                                         (renameConstsBlock blockNames rhsA) fvs
-                                                    match isDefEqFinal 1099511627776 (mkFinalEnvAt0 trieSelf)
+                                                    match isDefEqFinal 1099511627776
+                                                        (mkFinalEnvAt0With natOps trieSelf)
                                                         depth rhsS rhsApplied with
                                                     | .error _ => .error ()
                                                     | .ok b =>
@@ -1875,7 +1886,7 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                                         match checkIotaSidesTyFast trieSelf depth
                                                             (targs.getD 0 (.bvar 0)) lhsS rhsS
                                                             (eqHeadLevelFO tbody.getAppFn)
-                                                            cvName with
+                                                            cvName natOps with
                                                         | .error _ => .error ()
                                                         | .ok _ => .ok (.nested lvls pins)
                                                       else .error ()
@@ -1893,7 +1904,7 @@ def checkIotaThmNFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
 /-- Concrete first-order `checkIotaRule .verified` over `(trie', trieSelf)`. -/
 def checkIotaRuleFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md))
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
-    (mI rP j : Nat) (r : RecRule md) : SilentM md (RecRule md) :=
+    (mI rP j : Nat) (r : RecRule md) (natOps : Bool := true) : SilentM md (RecRule md) :=
   match indexedFind? trie' 0 r.ctor with
   | none => .error ()
   | some ci =>
@@ -1903,18 +1914,18 @@ def checkIotaRuleFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
         if looseBVarsBoundedFO 0 r.rhs then
           if hasFvarFO r.rhs then .error ()
           else
-            match annotateFinal 1099511627776 (mkFinalEnvAt0 trieSelf) false 0 r.rhs with
+            match annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) false 0 r.rhs with
             | .error _ => .error ()
             | .ok rhsA =>
               if exprAllLevelParamsDefinedFO lps rhsA then
                 if constsResolveIdx trieSelf 0 rhsA then
                   if (stripLamsFO (rP + cnF) rhsA).isSome then
-                    match inferFinal 1099511627776 (mkFinalEnvAt0 trieSelf) 0 rhsA with
+                    match inferFinal 1099511627776 (mkFinalEnvAt0With natOps trieSelf) 0 rhsA with
                     | .error _ => .error ()
                     | .ok _ =>
                       if recRulePlainFO tyA mI rP cnP cvj.levelParams then
                         match checkIotaThmFast trie' trieSelf blockNames cvName lps tyA mI rP j r
-                            cvj cnP cnF rhsA with
+                            cvj cnP cnF rhsA natOps with
                         | .error _ => .error ()
                         | .ok _ =>
                           .ok (recRuleBitsIdx trie' cvName
@@ -1922,7 +1933,7 @@ def checkIotaRuleFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
                                      paramsBlind := false })
                       else
                         match checkIotaThmNFast trie' trieSelf blockNames cvName lps tyA mI rP j r
-                            cvj cnP cnF rhsA with
+                            cvj cnP cnF rhsA natOps with
                         | .error _ => .error ()
                         | .ok fire =>
                           .ok (recRuleBitsIdx trie' cvName
@@ -1939,20 +1950,21 @@ def checkIotaRuleFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md
 /-- Concrete first-order `checkIotaRules .verified` over `(trie', trieSelf)`. -/
 def checkIotaRulesFast (trie' trieSelf : FinalTrie md) (blockNames : List (Key md))
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
-    (mI rP : Nat) : Nat → List (RecRule md) → SilentM md (List (RecRule md))
+    (mI rP : Nat) (natOps : Bool := true) :
+    Nat → List (RecRule md) → SilentM md (List (RecRule md))
   | _, [] => .ok []
   | j, r :: rest =>
-    match checkIotaRuleFast trie' trieSelf blockNames cvName lps tyA mI rP j r with
+    match checkIotaRuleFast trie' trieSelf blockNames cvName lps tyA mI rP j r natOps with
     | .error _ => .error ()
     | .ok r' =>
-      match checkIotaRulesFast trie' trieSelf blockNames cvName lps tyA mI rP (j + 1) rest with
+      match checkIotaRulesFast trie' trieSelf blockNames cvName lps tyA mI rP natOps (j + 1) rest with
       | .error _ => .error ()
       | .ok rest' => .ok (r' :: rest')
 
 /-- Concrete first-order `checkMemberVal` over `trie'`. -/
 def checkMemberValFast (blockNames : List (Key md)) (trie' : FinalTrie md)
-    (cv : ConstantVal md) : SilentM md (ConstantVal md) :=
-  match checkConstantValFast trie' cv with
+    (cv : ConstantVal md) (natOps : Bool := true) : SilentM md (ConstantVal md) :=
+  match checkConstantValFast trie' cv natOps with
   | .error _ => .error ()
   | .ok cvA =>
     if keyIsModelSuffixFO cvA.name then .error ()
@@ -1971,8 +1983,8 @@ def checkMemberValFast (blockNames : List (Key md)) (trie' : FinalTrie md)
 
 /-- Concrete first-order `checkIndMember`. -/
 def checkIndMemberFast (blockNames : List (Key md)) (caps : IndCaps md)
-    (env' : Env md) (ci : ConstantInfo md) : SilentM md (Env md) :=
-  match checkMemberValFast blockNames (mkTrieOfEnv env') ci.toConstantVal with
+    (env' : Env md) (ci : ConstantInfo md) (natOps : Bool := true) : SilentM md (Env md) :=
+  match checkMemberValFast blockNames (mkTrieOfEnv env') ci.toConstantVal natOps with
   | .error _ => .error ()
   | .ok cvA =>
     match ci with
@@ -1982,67 +1994,70 @@ def checkIndMemberFast (blockNames : List (Key md)) (caps : IndCaps md)
     | .recInfo _ _ _ _ => .error () | .projInfo _ => .error ()
 
 /-- Concrete first-order `nonrecs.foldlM (checkIndMember ops blockNames caps) env`. -/
-def checkIndMembersFast (blockNames : List (Key md)) (caps : IndCaps md) :
+def checkIndMembersFast (blockNames : List (Key md)) (caps : IndCaps md)
+    (natOps : Bool := true) :
     Env md → List (ConstantInfo md) → SilentM md (Env md)
   | env, [] => .ok env
   | env, ci :: rest =>
-    match checkIndMemberFast blockNames caps env ci with
+    match checkIndMemberFast blockNames caps env ci natOps with
     | .error _ => .error ()
-    | .ok env' => checkIndMembersFast blockNames caps env' rest
+    | .ok env' => checkIndMembersFast blockNames caps natOps env' rest
 
 /-- Concrete first-order `provisionRecs`. -/
-def provisionRecsFast (blockNames : List (Key md)) :
+def provisionRecsFast (blockNames : List (Key md)) (natOps : Bool := true) :
     Env md → List (ConstantInfo md) →
     SilentM md (Env md × List (ConstantVal md × Nat × Nat × List (RecRule md)))
   | envAcc, [] => .ok (envAcc, [])
   | envAcc, ci :: rest =>
     match ci with
     | .recInfo _ mI rP rules =>
-      match checkMemberValFast blockNames (mkTrieOfEnv envAcc) ci.toConstantVal with
+      match checkMemberValFast blockNames (mkTrieOfEnv envAcc) ci.toConstantVal natOps with
       | .error _ => .error ()
       | .ok cvA =>
-        match provisionRecsFast blockNames ⟨.recInfo cvA mI rP [] :: envAcc.consts⟩ rest with
+        match provisionRecsFast blockNames natOps ⟨.recInfo cvA mI rP [] :: envAcc.consts⟩ rest with
         | .error _ => .error ()
         | .ok (envSelf, others) => .ok (envSelf, (cvA, mI, rP, rules) :: others)
     | .axiomInfo _ => .error () | .defnInfo _ _ _ => .error () | .thmInfo _ _ => .error ()
     | .indInfo _ _ => .error () | .ctorInfo _ _ _ => .error () | .projInfo _ => .error ()
 
 /-- Concrete first-order `checked.foldlM ...` in `checkIndRecs`. -/
-def installModeledRecsFast (trie₂ trieSelf : FinalTrie md) (blockNames : List (Key md)) :
+def installModeledRecsFast (trie₂ trieSelf : FinalTrie md) (blockNames : List (Key md))
+    (natOps : Bool := true) :
     Env md → List (ConstantVal md × Nat × Nat × List (RecRule md)) → SilentM md (Env md)
   | acc, [] => .ok acc
   | acc, c :: rest =>
     match checkIotaRulesFast trie₂ trieSelf blockNames c.1.name
-        c.1.levelParams c.1.type c.2.1 c.2.2.1 0 c.2.2.2 with
+        c.1.levelParams c.1.type c.2.1 c.2.2.1 natOps 0 c.2.2.2 with
     | .error _ => .error ()
     | .ok rules' =>
-      installModeledRecsFast trie₂ trieSelf blockNames
+      installModeledRecsFast trie₂ trieSelf blockNames natOps
         ⟨.recInfo c.1 c.2.1 c.2.2.1 rules' :: acc.consts⟩ rest
 
 /-- Concrete first-order `checkIndRecs .verified`. -/
 def checkIndRecsFast (blockNames : List (Key md)) (env₂ : Env md)
-    (recs : List (ConstantInfo md)) : SilentM md (Env md) :=
+    (recs : List (ConstantInfo md)) (natOps : Bool := true) : SilentM md (Env md) :=
   match recs with
   | [] => .ok env₂
   | _ :: _ =>
     let trie₂ := mkTrieOfEnv env₂
     if !optIsEqAFO (indexedFind? trie₂ 0 eqName) then .error ()
     else
-      match provisionRecsFast blockNames env₂ recs with
+      match provisionRecsFast blockNames natOps env₂ recs with
       | .error _ => .error ()
       | .ok (envSelf, checked) =>
-        installModeledRecsFast trie₂ (mkTrieOfEnv envSelf) blockNames env₂ checked
+        installModeledRecsFast trie₂ (mkTrieOfEnv envSelf) blockNames natOps env₂ checked
 
 /-- **Concrete first-order `checkModeledFast`**: zero `[Monad m]`, zero `CheckerOps`,
 zero closure dispatch, literal `2^40` fuel into `CoreFast`/`LevelFast`. -/
-def checkModeledFO (env : Env md) (block : List (ConstantInfo md)) : SilentM md (Env md) :=
+def checkModeledFO (env : Env md) (block : List (ConstantInfo md))
+    (natOps : Bool := true) : SilentM md (Env md) :=
   let recs := filterRecs block
   let nonrecs := filterNonRecs block
   if !recsFormSuffixFO block then .error ()
   else
     let blockNames := mapConstNames block
-    match checkIndMembersFast blockNames {} env nonrecs with
+    match checkIndMembersFast blockNames {} natOps env nonrecs with
     | .error _ => .error ()
-    | .ok env₂ => checkIndRecsFast blockNames env₂ recs
+    | .ok env₂ => checkIndRecsFast blockNames env₂ recs natOps
 
 end Ix.Kernel

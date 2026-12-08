@@ -10,7 +10,7 @@ use crate::kzg::{
 use multi_stark::{
   config::ProofConfig,
   expr::Source,
-  graph::Node,
+  graph::{MAX_TRACE_LOG, Node},
   lookup::{MAX_LOOKUP_GROUP, logup_constraint_count, stage2_width},
   system::{Circuit, System},
   traits::{Field, TwoAdicField},
@@ -354,12 +354,30 @@ impl VerifyingKey<crate::kzg::Bn254> {
   }
 }
 
-/// Structural validation of a decoded circuit: lookup grouping and widths,
-/// graph topology, node degrees and the constraint metadata derived from them.
+/// Longest prefix of graph nodes reading neither a stage-2 column nor a public
+/// value (mirrors `CertiFri.Stark.Admissible.plainPrefixLen`).
+fn plain_prefix_len<F>(nodes: &[Node<F>]) -> usize {
+  nodes
+    .iter()
+    .position(|n| match n {
+      Node::Var(col) => col.source == Source::Stage2,
+      Node::Public(_) => true,
+      _ => false,
+    })
+    .unwrap_or(nodes.len())
+}
+
+/// Structural validation of a decoded circuit: non-empty main trace, lookup
+/// grouping and widths, graph topology, node degrees, plain-prefix admission
+/// (`lookupsPlainOk`, `constraintsPlainOk`), quotient-degree fit over trace
+/// heights `2^0..=2^32`, and the constraint metadata derived from them.
 fn validate_circuit<F: Field>(
   c: &Circuit<F>,
   dimension: usize,
 ) -> Result<(), &'static str> {
+  if c.main_width == 0 {
+    return Err("empty main trace");
+  }
   if !(1..=MAX_LOOKUP_GROUP).contains(&c.lookup_group_size) {
     return Err("lookup group size");
   }
@@ -412,6 +430,21 @@ fn validate_circuit<F: Field>(
       return Err("node degree");
     }
   }
+  // Lookup expressions are compiled in `Context::Lookup`, which reads only
+  // preprocessed and main columns: no public values, stage-2 columns, or row
+  // selectors may appear anywhere in the lookup prefix.
+  if g.nodes[..g.lookup_prefix_len].iter().any(|n| {
+    matches!(
+      n,
+      Node::Public(_)
+        | Node::IsFirstRow
+        | Node::IsLastRow
+        | Node::IsTransition
+    ) || matches!(n, Node::Var(col) if col.source == Source::Stage2)
+  }) {
+    return Err("non-plain lookup prefix");
+  }
+  let plain_len = plain_prefix_len(&g.nodes);
   if g.zeros.iter().any(|n| n.index() >= g.nodes.len())
     || g.lookups.iter().any(|l| {
       l.args
@@ -421,6 +454,20 @@ fn validate_circuit<F: Field>(
     })
   {
     return Err("graph roots");
+  }
+  // `CertiFri.Stark.Admissible.lookupsPlainOk`: every lookup multiplicity and
+  // argument root lies strictly inside the plain prefix.
+  if g.lookups.iter().any(|l| {
+    l.multiplicity.index() >= plain_len
+      || l.args.iter().any(|n| n.index() >= plain_len)
+  }) {
+    return Err("lookup outside plain prefix");
+  }
+  // `CertiFri.Stark.Admissible.constraintsPlainOk`: every zero root lies
+  // strictly inside the plain prefix (rejecting Public/Stage2 in zeros and
+  // any unused Public/Stage2 node preceding a zero root).
+  if g.zeros.iter().any(|z| z.index() >= plain_len) {
+    return Err("constraint outside plain prefix");
   }
   let mut lookup_degree = 1u64;
   for group in g.lookups.chunks(c.lookup_group_size) {
@@ -454,11 +501,18 @@ fn validate_circuit<F: Field>(
   let max = g.zeros.iter().map(|n| g.degrees[n.index()]).max().unwrap_or(0);
   if g.max_constraint_degree != max
     || c.max_constraint_degree != max.max(lookup_degree) as usize
+    || c.max_constraint_degree > (u32::MAX as usize) >> 2
     || c.constraint_count
       != g.zeros.len()
         + logup_constraint_count(c.num_lookups, c.lookup_group_size, dimension)
   {
     return Err("constraint metadata");
+  }
+  if g
+    .quotient_fits(c.quotient_degree(), c.lookup_group_size, MAX_TRACE_LOG)
+    .is_err()
+  {
+    return Err("quotient degree");
   }
   Ok(())
 }
@@ -468,7 +522,12 @@ mod tests {
   use super::*;
   use crate::{aiur_backend::Bn254, kzg::Srs};
   use aiur::field::FieldBackend;
-  use multi_stark::{expr::Expr, lookup::Lookup, system::CircuitInputs};
+  use multi_stark::{
+    expr::{ColRef, Expr, RowOffset},
+    graph::NodeId,
+    lookup::Lookup,
+    system::CircuitInputs,
+  };
   use p3_matrix::dense::RowMajorMatrix;
   use std::sync::Arc;
 
@@ -570,5 +629,170 @@ mod tests {
         system.config.transcript_seed()
       );
     }
+  }
+
+  fn roundtrip_key_mutated(
+    mutate: impl FnOnce(&mut EncodedKey),
+  ) -> Result<VerifyingKey, String> {
+    let (system, _) = system();
+    let key = VerifyingKey::from_system(&system).unwrap();
+    let bytes = key.to_bytes().unwrap();
+    let mut bad: EncodedKey = decode(KEY_MAGIC, &bytes).unwrap();
+    mutate(&mut bad);
+    let encoded = encode(KEY_MAGIC, &bad).unwrap();
+    VerifyingKey::from_bytes(&encoded, blake3::hash(&encoded).as_bytes())
+  }
+
+  #[test]
+  fn validate_circuit_enforces_certifri_admission_checks() {
+    let (system, _) = system();
+    let key = VerifyingKey::from_system(&system).unwrap();
+    let bytes = key.to_bytes().unwrap();
+    // Positive: honest verifying key passes both direct validation and decode.
+    for c in &system.circuits {
+      assert!(validate_circuit(c, 1).is_ok());
+    }
+    assert!(
+      VerifyingKey::from_bytes(&bytes, blake3::hash(&bytes).as_bytes()).is_ok()
+    );
+
+    let main0 = ColRef {
+      source: Source::Main,
+      offset: RowOffset::Current,
+      index: 0,
+    };
+    let stage2_0 = ColRef {
+      source: Source::Stage2,
+      offset: RowOffset::Current,
+      index: 0,
+    };
+
+    // 1. `Public(0)` directly in `zeros` (violates `constraintsPlainOk`).
+    let mut c_public_zero = copy_circuit(&system.circuits[1]);
+    c_public_zero.graph.nodes = vec![Node::Public(0)];
+    c_public_zero.graph.degrees = vec![0];
+    c_public_zero.graph.zeros = vec![NodeId(0)];
+    c_public_zero.graph.lookup_prefix_len = 0;
+    c_public_zero.graph.max_constraint_degree = 0;
+    c_public_zero.max_constraint_degree = 1;
+    c_public_zero.constraint_count = 1 + logup_constraint_count(0, 1, 1);
+    assert_eq!(
+      validate_circuit(&c_public_zero, 1),
+      Err("constraint outside plain prefix")
+    );
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[1] = copy_circuit(&c_public_zero))
+        .is_err()
+    );
+
+    // 2. Unused `Stage2` node before a zero root (violates `constraintsPlainOk`).
+    let mut c_unused_stage2 = copy_circuit(&system.circuits[1]);
+    c_unused_stage2.graph.nodes = vec![Node::Var(stage2_0), Node::Var(main0)];
+    c_unused_stage2.graph.degrees = vec![1, 1];
+    c_unused_stage2.graph.zeros = vec![NodeId(1)];
+    c_unused_stage2.graph.lookup_prefix_len = 0;
+    c_unused_stage2.graph.max_constraint_degree = 1;
+    c_unused_stage2.max_constraint_degree = 1;
+    c_unused_stage2.constraint_count = 1 + logup_constraint_count(0, 1, 1);
+    assert_eq!(
+      validate_circuit(&c_unused_stage2, 1),
+      Err("constraint outside plain prefix")
+    );
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[1] = copy_circuit(&c_unused_stage2))
+        .is_err()
+    );
+
+    // 3. Unused `Public(0)` node before a zero root (violates `constraintsPlainOk`).
+    let mut c_unused_public = copy_circuit(&system.circuits[1]);
+    c_unused_public.graph.nodes = vec![Node::Public(0), Node::Var(main0)];
+    c_unused_public.graph.degrees = vec![0, 1];
+    c_unused_public.graph.zeros = vec![NodeId(1)];
+    c_unused_public.graph.lookup_prefix_len = 0;
+    c_unused_public.graph.max_constraint_degree = 1;
+    c_unused_public.max_constraint_degree = 1;
+    c_unused_public.constraint_count = 1 + logup_constraint_count(0, 1, 1);
+    assert_eq!(
+      validate_circuit(&c_unused_public, 1),
+      Err("constraint outside plain prefix")
+    );
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[1] = copy_circuit(&c_unused_public))
+        .is_err()
+    );
+
+    // 4. Lookup arg outside plain prefix (`Stage2` and `Public` in lookup prefix).
+    let mut c_lookup_stage2 = copy_circuit(&system.circuits[0]);
+    c_lookup_stage2.graph.nodes = vec![Node::Var(main0), Node::Var(stage2_0)];
+    c_lookup_stage2.graph.degrees = vec![1, 1];
+    c_lookup_stage2.graph.zeros = vec![];
+    c_lookup_stage2.graph.lookups = vec![Lookup {
+      multiplicity: NodeId(0),
+      args: vec![NodeId(1)],
+    }];
+    c_lookup_stage2.graph.lookup_prefix_len = 2;
+    c_lookup_stage2.graph.max_constraint_degree = 0;
+    c_lookup_stage2.max_constraint_degree = 2;
+    c_lookup_stage2.constraint_count = logup_constraint_count(1, 1, 1);
+    assert_eq!(
+      validate_circuit(&c_lookup_stage2, 1),
+      Err("non-plain lookup prefix")
+    );
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[0] = copy_circuit(&c_lookup_stage2))
+        .is_err()
+    );
+
+    let mut c_lookup_public = copy_circuit(&c_lookup_stage2);
+    c_lookup_public.graph.nodes[1] = Node::Public(0);
+    c_lookup_public.graph.degrees[1] = 0;
+    c_lookup_public.max_constraint_degree = 1;
+    assert_eq!(
+      validate_circuit(&c_lookup_public, 1),
+      Err("non-plain lookup prefix")
+    );
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[0] = copy_circuit(&c_lookup_public))
+        .is_err()
+    );
+
+    // 5. Quotient-not-fitting `IsTransition^2 * Var(Main, 0)^2` constraint:
+    //    recorded degree is 2 (`quotient_degree() == 1`), but true polynomial
+    //    degree on a trace of `n = 2^k` rows is `2*(n - 1) + 2 = 2*n >= (1 + 1)*n`.
+    let mut c_transition_sq = copy_circuit(&system.circuits[1]);
+    c_transition_sq.graph.nodes = vec![
+      Node::Var(main0),
+      Node::IsTransition,
+      Node::Mul(NodeId(0), NodeId(0)),
+      Node::Mul(NodeId(1), NodeId(1)),
+      Node::Mul(NodeId(2), NodeId(3)),
+    ];
+    c_transition_sq.graph.degrees = vec![1, 0, 2, 0, 2];
+    c_transition_sq.graph.zeros = vec![NodeId(4)];
+    c_transition_sq.graph.lookup_prefix_len = 0;
+    c_transition_sq.graph.max_constraint_degree = 2;
+    c_transition_sq.max_constraint_degree = 2;
+    c_transition_sq.constraint_count = 1 + logup_constraint_count(0, 1, 1);
+    assert_eq!(validate_circuit(&c_transition_sq, 1), Err("quotient degree"));
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[1] = copy_circuit(&c_transition_sq))
+        .is_err()
+    );
+
+    // 6. Empty main trace (`main_width == 0`), even with an empty graph.
+    let mut c_empty_main = copy_circuit(&system.circuits[1]);
+    c_empty_main.main_width = 0;
+    c_empty_main.graph.nodes = vec![];
+    c_empty_main.graph.degrees = vec![];
+    c_empty_main.graph.zeros = vec![];
+    c_empty_main.graph.lookup_prefix_len = 0;
+    c_empty_main.graph.max_constraint_degree = 0;
+    c_empty_main.max_constraint_degree = 1;
+    c_empty_main.constraint_count = logup_constraint_count(0, 1, 1);
+    assert_eq!(validate_circuit(&c_empty_main, 1), Err("empty main trace"));
+    assert!(
+      roundtrip_key_mutated(|k| k.circuits[1] = copy_circuit(&c_empty_main))
+        .is_err()
+    );
   }
 }

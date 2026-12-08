@@ -69,3 +69,21 @@ Every theorem and replay definition depends strictly on subsets of
 
 /-- info: 'IxCC.Recheck.BigNatReplay.run_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.run_sound
+
+/-- info: 'IxCC.Recheck.BigNatReplay.bigNatProcIds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.bigNatProcIds
+
+/-- info: 'IxCC.Recheck.BigNatReplay.checkBigNatWithReading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.checkBigNatWithReading
+
+/-- info: 'IxCC.Recheck.DefAsserts.stmtWritesRcHeader_immortal_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.stmtWritesRcHeader_immortal_false
+
+/-- info: 'IxCC.Recheck.DefAsserts.stmtWritesRcHeader_promote_true' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.stmtWritesRcHeader_promote_true
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkNoRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkNoRc_sound
+
+/-- info: 'IxCC.Recheck.DefAsserts.checkNoAlloc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.checkNoAlloc_sound

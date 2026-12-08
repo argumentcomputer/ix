@@ -62,9 +62,10 @@ def punitReadyIdx (final : FinalTrie md) (limit : Nat) : Bool :=
 ROM pointer (`2`-constructor sum of width `> 3` ⇒ pointer-boxed by `TypedRep`).
 Keeps `FinalEnv` at 4 words (`trie` [2] + `hasNat` [1] + `caps` [1]). -/
 inductive EnvCaps where
-  | basic (hasStr hasPUnit : Bool)
+  | basic (hasStr hasPUnit : Bool) (natOps : Bool := true)
   | withPrim (hasStr hasPUnit : Bool) (prim : PrimEnable)
       (hasIntCtors hasBoolCtors hasStrToBA hasStrDecEq : Bool)
+      (natOps : Bool := true)
   deriving DecidableEq, Repr
 
 /-- Shard-immutable environment bundle passed to `CoreFinal` (single boxed
@@ -77,51 +78,83 @@ structure FinalEnv (md : Mode) where
 /-- Cold `String`-literal support capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasStr (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic h _ => h
-  | .withPrim h _ _ _ _ _ _ => h
+  | .basic h _ _ => h
+  | .withPrim h _ _ _ _ _ _ _ => h
 
 /-- Cold `PUnit` readiness capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasPUnit (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic _ h => h
-  | .withPrim _ h _ _ _ _ _ => h
+  | .basic _ h _ => h
+  | .withPrim _ h _ _ _ _ _ _ => h
 
 /-- Active non-`Nat` primitive family enable flags on `ctx`. -/
 @[inline] def FinalEnv.prim (ctx : FinalEnv md) : PrimEnable :=
   match ctx.caps with
-  | .basic _ _ => PrimEnable.none
-  | .withPrim _ _ p _ _ _ _ => p
+  | .basic _ _ _ => PrimEnable.none
+  | .withPrim _ _ p _ _ _ _ _ => p
 
 /-- Cold `Int` constructor support capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasIntCtors (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic _ _ => false
-  | .withPrim _ _ _ h _ _ _ => h
+  | .basic _ _ _ => false
+  | .withPrim _ _ _ h _ _ _ _ => h
 
 /-- Cold `Bool` constructor support capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasBoolCtors (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic _ _ => false
-  | .withPrim _ _ _ _ h _ _ => h
+  | .basic _ _ _ => false
+  | .withPrim _ _ _ _ h _ _ _ => h
 
 /-- Cold `String.toByteArray` output support capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasStrToBA (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic _ _ => false
-  | .withPrim _ _ _ _ _ h _ => h
+  | .basic _ _ _ => false
+  | .withPrim _ _ _ _ _ h _ _ => h
 
 /-- Cold `String.decEq` output support capability flag on `ctx`. -/
 @[inline] def FinalEnv.hasStrDecEq (ctx : FinalEnv md) : Bool :=
   match ctx.caps with
-  | .basic _ _ => false
-  | .withPrim _ _ _ _ _ _ h => h
+  | .basic _ _ _ => false
+  | .withPrim _ _ _ _ _ _ h _ => h
+
+/-- Whether native `Nat`-op reductions (`41..55`: `reduceNatFinal`, `a + 0 = a`,
+`natAddSuccStepFinal`, `matchNatOffsetPairFO` with `Nat.add`) are enabled on `ctx`.
+Starts `true` (certified owned `Nat` ops); cleared to `false` by `advanceAssumedListFinal`
+whenever an uncertified `Nat` op role (`41..55`) is assumed without `ctx.prim.natAssumed`
+(Finding 55). -/
+@[inline] def FinalEnv.natOps (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ _ h => h
+  | .withPrim _ _ _ _ _ _ _ h => h
+
+/-- Effective `PrimEnable` configuration passed to `CoreFast` in `CoreFinalSim`:
+agrees with `ctx.prim` on all non-`Nat` families and tracks `ctx.natOps` for native
+`Nat` operations. -/
+@[inline] def FinalEnv.effectivePrim (ctx : FinalEnv md) : PrimEnable :=
+  { ctx.prim with natOps := ctx.natOps }
+
+/-- Monotonically disable native `Nat`-op reductions on `ctx` while preserving
+`ctx.trie`, `ctx.prim`, and all other capability flags (pointer-identical once
+already disabled). -/
+@[inline] def disableNatOpsFinalEnv (ctx : FinalEnv md) : FinalEnv md :=
+  match ctx.caps with
+  | .basic _ _ false => ctx
+  | .basic hStr hPU true => ⟨ctx.trie, ctx.hasNat, .basic hStr hPU false⟩
+  | .withPrim _ _ _ _ _ _ _ false => ctx
+  | .withPrim hStr hPU prim hInt hBool hToBA hDecEq true =>
+    ⟨ctx.trie, ctx.hasNat, .withPrim hStr hPU prim hInt hBool hToBA hDecEq false⟩
+
+/-- Construct a `FinalEnv` from `(final, limit)` with non-`Nat` primitive
+reduction disabled (`PrimEnable.none`) and explicit `natOps` gate. -/
+@[inline] def mkFinalEnvWith (natOps : Bool) (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
+  ⟨final,
+    natLitSupportedIdx final limit,
+    .basic (strLitSupportedIdx final limit) (punitReadyIdx final limit) natOps⟩
 
 /-- Construct a `FinalEnv` from `(final, limit)` with non-`Nat` primitive
 reduction disabled (`PrimEnable.none`). -/
 def mkFinalEnv (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
-  ⟨final,
-    natLitSupportedIdx final limit,
-    .basic (strLitSupportedIdx final limit) (punitReadyIdx final limit)⟩
+  mkFinalEnvWith true final limit
 
 /-- Construct a `FinalEnv` from `(prim, final, limit)` reading all enabled
 monotone capability flags once. -/
@@ -135,7 +168,13 @@ def mkFinalEnvWithPrim (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) 
       (if prim.int then intCtorsSupportedIdx final limit else false)
       (if prim.bitVec then boolCtorsSupportedIdx final limit else false)
       (if prim.str then strToBASupportedIdx final limit else false)
-      (if prim.str then strDecEqSupportedIdx final limit else false)⟩
+      (if prim.str then strDecEqSupportedIdx final limit else false)
+      prim.natOps⟩
+
+/-- Construct a `FinalEnv` from a counter-`0` trie (`mkTrieOfEnv` / overlays)
+with explicit `natOps` gate. -/
+@[inline] def mkFinalEnvAt0With (natOps : Bool) (trie : FinalTrie md) : FinalEnv md :=
+  mkFinalEnvWith natOps trie 0
 
 /-- Construct a `FinalEnv` from a counter-`0` trie (`mkTrieOfEnv` / overlays). -/
 @[inline] def mkFinalEnvAt0 (trie : FinalTrie md) : FinalEnv md :=
@@ -143,10 +182,11 @@ def mkFinalEnvWithPrim (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) 
 
 /-- Refresh all monotone capability booleans after advancing to `limit`.
 Short-circuits with zero trie lookups and zero allocation once all enabled flags
-are `true` (and preserves pointer identity whenever no flag transitions). -/
+are `true` (and preserves pointer identity whenever no flag transitions).
+Preserves `natOps` monotonically (never re-enables disabled `Nat` ops). -/
 @[inline] def refreshFinalEnvCaps (ctx : FinalEnv md) (limit : Nat) : FinalEnv md :=
   match ctx.caps with
-  | .basic hStr0 hPUnit0 =>
+  | .basic hStr0 hPUnit0 hNatOps =>
     if ctx.hasNat && hStr0 && hPUnit0 then ctx
     else
       let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
@@ -155,8 +195,8 @@ are `true` (and preserves pointer identity whenever no flag transitions). -/
       if boolEqFO hNat ctx.hasNat && boolEqFO hStr hStr0 && boolEqFO hPUnit hPUnit0 then
         ctx
       else
-        ⟨ctx.trie, hNat, .basic hStr hPUnit⟩
-  | .withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+        ⟨ctx.trie, hNat, .basic hStr hPUnit hNatOps⟩
+  | .withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 hNatOps =>
     if ctx.hasNat && hStr0 && hPUnit0 &&
         (!prim.int || hInt0) &&
         (!prim.bitVec || hBool0) &&
@@ -174,7 +214,7 @@ are `true` (and preserves pointer identity whenever no flag transitions). -/
           boolEqFO hToBA hToBA0 && boolEqFO hDecEq hDecEq0 then
         ctx
       else
-        ⟨ctx.trie, hNat, .withPrim hStr hPUnit prim hInt hBool hToBA hDecEq⟩
+        ⟨ctx.trie, hNat, .withPrim hStr hPUnit prim hInt hBool hToBA hDecEq hNatOps⟩
 
 /-- Limit-free lookup in `final : FinalTrie md`. -/
 @[inline] def finalFind? (final : FinalTrie md) (k : Key md) : Option (ConstantInfo md) :=
@@ -270,19 +310,21 @@ def unfoldInfoFinal (ctx : FinalEnv md) (e : Expr md) : Option (UnfoldInfo md) :
   | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
   | .lit _ => none | .proj _ _ _ => none
 
-/-- Limit-free twin of `natOpStoredIdx`. -/
+/-- Limit-free twin of `natOpStoredIdx`, gated by `ctx.natOps` (Finding 55). -/
 def natOpStoredFinal (ctx : FinalEnv md) (c : Key md) : Bool :=
-  match finalFind? ctx.trie c with
-  | none => false
-  | some ci =>
-    match ci with
-    | .defnInfo _ _ _ => true
-    | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
-    | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+  if ctx.natOps then
+    match finalFind? ctx.trie c with
+    | none => false
+    | some ci =>
+      match ci with
+      | .defnInfo _ _ _ => true
+      | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
+      | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+  else false
 
-/-- Limit-free 1-argument twin of `natAddTyOkIdx` (globally memoized per shard). -/
+/-- Limit-free 1-argument twin of `natAddTyOkIdx`, gated by `ctx.natOps` (Finding 55). -/
 def natAddTyOkFinal (ctx : FinalEnv md) : Bool :=
-  natAddTyOkFO (finalFind? ctx.trie natAddName)
+  ctx.natOps && natAddTyOkFO (finalFind? ctx.trie natAddName)
 
 /-- Limit-free twin of `towerSlotsAllIdx`. -/
 def towerSlotsAllFinal (ctx : FinalEnv md) (T : Key md) : Nat → Bool

@@ -1,6 +1,7 @@
 import CertiFriP3.VerifyBytes
 import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.Preamble
+import Ix.Cert.MultiStark.AdmissionSpec
 import CertiFri.Stark.BalanceField
 import CertiFri.Stark.ConstraintsPlain
 
@@ -529,12 +530,45 @@ def keyFloorOk (p : KeyParams) : Bool :=
   Aiur.meetsInnerProvedPreset ⟨p.logBlowup, p.capHeight⟩
     ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
 
+/-- Project a CertiFRI `KeyCircuit` into the single-source `AdmissionSpec.CircuitView`. -/
+def KeyCircuit.toAdmissionView (c : KeyCircuit) : AdmissionSpec.CircuitView where
+  mainWidth := c.mainWidth
+  preprocessedHeight := c.preprocessedHeight
+  nodes := c.graph.nodes.map fun n => match n with
+    | .const v => .const v.toNat
+    | .var col =>
+      let sv : AdmissionSpec.ColSourceView := match col.source with
+        | .preprocessed => .preprocessed
+        | .main => .main
+        | .stage2 => .stage2
+      .var ⟨sv, col.next, col.index⟩
+    | .pub idx => .publicInput idx
+    | .isFirstRow => .isFirstRow
+    | .isLastRow => .isLastRow
+    | .isTransition => .isTransition
+    | .add a b => .add a b
+    | .sub a b => .sub a b
+    | .mul a b => .mul a b
+    | .neg a => .neg a
+  zeros := c.graph.zeros
+  lookups := c.graph.lookups.map fun lk => ⟨lk.multiplicity, lk.args⟩
+
+/-- True iff `c` is a non-canonical circuit emitting a forbidden `MEMSEG = 16` lookup (Beta-31 V1). -/
+def keyCircuitHasForbiddenMemseg (c : KeyCircuit) : Bool :=
+  AdmissionSpec.circuitHasForbiddenMemseg (KeyCircuit.toAdmissionView c)
+
+/-- True iff any circuit in `k` carries a forbidden non-canonical `MEMSEG = 16` lookup
+(delegated directly to `AdmissionSpec.systemHasForbiddenMemseg`, closing F58 V1 & F59 V3b). -/
+def keyHasForbiddenMemseg (k : Key) : Bool :=
+  AdmissionSpec.systemHasForbiddenMemseg (k.circuits.map KeyCircuit.toAdmissionView)
+
 /-- The key checks of the pinned verifier: the pinning flag, the Aiur security floor, key
-acceptance at the key's bounds, and the wire widths (`Key.wireOk`: every field fits the width
-the encoder writes it in, so the key reads back from its encoding). They read the key only,
-never the batch. -/
+acceptance at the key's bounds, the wire widths (`Key.wireOk`), and unconditional absence of
+forbidden non-canonical `MEMSEG = 16` lookups (`!keyHasForbiddenMemseg k`, Beta-31 Vector 1).
+They read the key only, never the batch. -/
 def keyOk (k : Key) : Bool :=
-  k.params.stage1Pinning && keyFloorOk k.params && keyAdmissionOk k && k.wireOk
+  k.params.stage1Pinning && keyFloorOk k.params && keyAdmissionOk k && k.wireOk &&
+    !keyHasForbiddenMemseg k
 
 /-! ## The checks of the generated-key soundness statements
 
@@ -628,171 +662,101 @@ def statementOkBytes (vkBytes claimsBytes messagesBytes : ByteArray) : Bool :=
 
 /-! ## The checks on the batch -/
 
-/-- The width `w` of the `MEMSEG` lookup `[16, w, addr]` of a circuit, with constant tag and
-width, if it has one (`aiur::trace::stark::batch::circuit_memseg_width`). -/
+/-- Canonical segmented `<ROM:w>` width verifier (delegated directly to `AdmissionSpec`). -/
 def keyCircuitMemsegWidth? (c : KeyCircuit) : Option Nat :=
-  c.graph.lookups.findSome? fun lk =>
-    if lk.args.size == 3 then
-      match lk.args[0]?, lk.args[1]? with
-      | some t, some w =>
-        match c.graph.nodes[t]?, c.graph.nodes[w]? with
-        | some (.const tv), some (.const wv) =>
-          if tv.toNat == MEMSEG_CHANNEL then some wv.toNat else none
-        | _, _ => none
-      | _, _ => none
-    else none
+  AdmissionSpec.circuitMemsegWidth? (KeyCircuit.toAdmissionView c)
 
-/-- Aiur LogUp `CALL` channel tag (`crates/aiur/src/trace/stark.rs:117`). -/
-def CALL_CHANNEL : Nat := 1
+/-- Aiur LogUp `CALL` channel tag (`AdmissionSpec.CALL_CHANNEL`). -/
+def CALL_CHANNEL : Nat := AdmissionSpec.CALL_CHANNEL
 
-/-- Aiur LogUp `ROM` channel tag (`crates/aiur/src/trace/stark.rs:118`). -/
-def ROM_CHANNEL : Nat := 2
+/-- Aiur LogUp `ROM` channel tag (`AdmissionSpec.ROM_CHANNEL`). -/
+def ROM_CHANNEL : Nat := AdmissionSpec.ROM_CHANNEL
 
-/-- True iff `nodes[idx]` is a negated multiplicity expression: either `Node.neg _`
-(Rust `Lookup::pull`) or `Node.sub z _` where `nodes[z] = Node.const 0` (Lean `WideStage` /
-`VectorRom` `0 - mult`). -/
-def isKeyNegatedMultiplicity (nodes : Array (Stark.Node Goldilocks)) (idx : Nat) : Bool :=
-  match nodes[idx]? with
-  | some (.neg _) => true
-  | some (.sub z _) =>
-    match nodes[z]? with
-    | some (.const c) => c.toNat == 0
-    | _ => false
-  | _ => false
-
-/-- True iff `lk` is a `ROM = 2` receive pull: negated multiplicity (`Node.neg _` or
-`Node.sub (Node.const 0) _`), `args.size ≥ 3`, `args[0] = Const ROM_CHANNEL`,
-`args[1] = Const w`, and `w + 3 = args.size`. -/
-def isKeyRomPullLookup (c : KeyCircuit) (lk : Stark.Lookup) : Bool :=
-  if !isKeyNegatedMultiplicity c.graph.nodes lk.multiplicity then false
-  else if lk.args.size < 3 then false
-  else
-    match lk.args[0]?, lk.args[1]? with
-    | some a0, some a1 =>
-      match c.graph.nodes[a0]?, c.graph.nodes[a1]? with
-      | some (Stark.Node.const ch), some (Stark.Node.const wVal) =>
-        ch.toNat == ROM_CHANNEL && wVal.toNat + 3 == lk.args.size
-      | _, _ => false
-    | _, _ => false
-
-/-- Extract the ROM payload width from a `<ROM:w>` circuit, either segmented (`MEMSEG = 16`)
-or unsegmented (`ROM = 2`). Exact parity with `PinnedVerifier.circuitRomWidthFull?` and
-`crates/aiur/src/trace/stark/batch.rs:circuit_rom_width`. -/
+/-- Extract the ROM payload width from a `<ROM:w>` circuit (delegated directly to `AdmissionSpec`). -/
 def keyCircuitRomWidth? (c : KeyCircuit) : Option Nat :=
-  match keyCircuitMemsegWidth? c with
-  | some w => some w
-  | none =>
-    if c.preprocessedHeight != 0 || c.graph.lookups.isEmpty then none
-    else Id.run do
-      let mut romWidth : Option Nat := none
-      for lk in c.graph.lookups do
-        match c.graph.nodes[lk.multiplicity]? with
-        | some (.neg _) => pure ()
-        | _ => return none
-        if lk.args.size < 3 then return none
-        let some a0 := lk.args[0]? | return none
-        let some a1 := lk.args[1]? | return none
-        match c.graph.nodes[a0]?, c.graph.nodes[a1]? with
-        | some (Stark.Node.const ch), some (Stark.Node.const wVal) =>
-          if ch.toNat != ROM_CHANNEL then return none
-          let w := wVal.toNat
-          if w + 3 != lk.args.size then return none
-          match romWidth with
-          | none => romWidth := some w
-          | some prev => if prev != w then return none
-        | _, _ => return none
-      return romWidth
-
-/-- Bottom-up `O(nodes.size)` pass computing, for each node index `i`, whether the DAG rooted at
-`nodes[i]` transitively references any `Main` column (`col.source == .main`). -/
-def keyNodesRefMain (nodes : Array (Stark.Node Goldilocks)) : Array Bool := Id.run do
-  let mut refs : Array Bool := Array.mkEmpty nodes.size
-  for node in nodes do
-    let r := match node with
-      | .var col => col.source == .main
-      | .add a b | .sub a b | .mul a b => refs.getD a false || refs.getD b false
-      | .neg a => refs.getD a false
-      | _ => false
-    refs := refs.push r
-  return refs
+  AdmissionSpec.circuitRomWidth? (KeyCircuit.toAdmissionView c)
 
 /-- True iff `c` has `preprocessedHeight > 0` and at least one lookup whose `args` transitively
-reference a `Main` column (witness-valued fixed-address ROM / periodic circuit such as
-`WideStage.romCircuit`, `VectorRom`, `Periodic.Compact`, `Periodic.narrowCircuit`, or
-`SingleCircuit.pack`). Read-only fixed map tables reference `Main` only in `multiplicity` and only
-`Const`/`Preprocessed` in `args`, so they return `false`. -/
+reference a `Main` column (delegated directly to `AdmissionSpec`). -/
 def keyCircuitHasPrepMainArgLookup (c : KeyCircuit) : Bool :=
-  if c.preprocessedHeight == 0 || c.graph.lookups.isEmpty then false
-  else
-    let refs := keyNodesRefMain c.graph.nodes
-    c.graph.lookups.any fun lk => lk.args.any fun a => refs.getD a false
+  AdmissionSpec.circuitHasPrepMainArgLookup (KeyCircuit.toAdmissionView c)
 
-/-- True iff `c` is an unsegmented ROM / witness-valued fixed-address circuit (sound only for
-1 shard): no `MEMSEG = 16` boundary lookup, and EITHER an explicit `ROM = 2` receive pull OR
-`preprocessedHeight > 0` with a lookup whose `args` transitively reference a `Main` column. -/
+/-- True iff `c` carries an unsegmented ROM / witness-valued preprocessed lookup (delegated
+directly to `AdmissionSpec`, closing F31/F34/F40/`#437`). -/
 def keyCircuitHasUnsegmentedRomPull (c : KeyCircuit) : Bool :=
-  (keyCircuitMemsegWidth? c).isNone &&
-    (c.graph.lookups.any (isKeyRomPullLookup c) || keyCircuitHasPrepMainArgLookup c)
+  AdmissionSpec.circuitHasUnsegmentedRomPull (KeyCircuit.toAdmissionView c)
 
 /-- True iff any circuit in `k` is an unsegmented `<ROM:w>` circuit (sound only for 1 shard). -/
 def keyHasUnsegmentedRom (k : Key) : Bool :=
   k.circuits.any keyCircuitHasUnsegmentedRomPull
 
-/-- True iff `lk` is a `CALL`-channel receive pull: multiplicity is `Neg (Var Main Current _)`
-and `args[0]` is `Const CALL_CHANNEL`. Exact parity with `PinnedVerifier.isCallPullLookup`. -/
-def isKeyCallPullLookup (c : KeyCircuit) (lk : Stark.Lookup) : Bool :=
-  let multOk := match c.graph.nodes[lk.multiplicity]? with
-    | some (.neg inner) =>
-      match c.graph.nodes[inner]? with
-      | some (.var col) => col.source == .main && !col.next
-      | _ => false
-    | _ => false
-  let chOk := match lk.args[0]? with
-    | some a0 =>
-      match c.graph.nodes[a0]? with
-      | some (.const tag) => tag.toNat == CALL_CHANNEL
-      | _ => false
-    | none => false
-  multOk && chOk
-
-/-- Full logical entry weight per row of `c` for `MAX_BATCH_ROWS` (`2^39`) accounting, matching
-`PinnedVerifier.circuitRowWeightFull` and `crates/aiur/src/trace/stark/batch.rs`:
-- `1` for preprocessed fixed-table circuits;
-- `K = romLanes w` for vectorized `<ROM:w>` circuits (segmented or unsegmented);
-- `max callPulls 1` for non-preprocessed, non-ROM function circuits (`K`-lane `CALL`-pull chips). -/
+/-- Full logical entry weight per row of `c` (delegated directly to `AdmissionSpec.circuitRowWeight`). -/
 def keyCircuitRowWeightFull (c : KeyCircuit) : Nat :=
-  if c.preprocessedHeight != 0 then 1
-  else
-    match keyCircuitRomWidth? c with
-    | some w =>
-      let k := romLanes w
-      let expectedLookups := if (keyCircuitMemsegWidth? c).isSome then k + 2 else k
-      if decide (k > 1) && (c.graph.lookups.size == expectedLookups) &&
-          (c.mainWidth == 1 + k * (w + 2)) then k
-      else 1
-    | none =>
-      let callPulls := c.graph.lookups.foldl (init := 0) fun acc lk =>
-        if isKeyCallPullLookup c lk then acc + 1 else acc
-      max callPulls 1
+  AdmissionSpec.circuitRowWeight (KeyCircuit.toAdmissionView c)
 
-theorem one_le_keyCircuitRowWeightFull (c : KeyCircuit) : 1 ≤ keyCircuitRowWeightFull c := by
-  unfold keyCircuitRowWeightFull
-  split
-  · exact Nat.le_refl 1
-  · split
-    · rename_i w _
-      dsimp only
-      by_cases hcond :
-          (decide (romLanes w > 1) &&
-            (c.graph.lookups.size ==
-              if (keyCircuitMemsegWidth? c).isSome then romLanes w + 2 else romLanes w) &&
-            (c.mainWidth == 1 + romLanes w * (w + 2))) = true
-      · simp only [hcond, ↓reduceIte]
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-        omega
-      · simp only [hcond]
-        exact Nat.le_refl 1
-    · exact Nat.le_max_right _ 1
+theorem one_le_keyCircuitRowWeightFull (c : KeyCircuit) : 1 ≤ keyCircuitRowWeightFull c :=
+  AdmissionSpec.one_le_circuitRowWeight (KeyCircuit.toAdmissionView c)
+
+/-- Build the canonical `AdmissionSpec.KeyAdmissionSummary` for a CertiFRI `Key`, linking
+`AdmissionSpec.KeyAdmitted` directly to `Pinned.keyOk` and CertiFRI's `System.admissible`,
+`Admissible.pinningOk`, `Admissible.mainWidthOk`, and `Admissible.constraintsPlainOk`. -/
+def Key.toAdmissionSummary (k : Key) : AdmissionSpec.KeyAdmissionSummary :=
+  let (sysAdm, pinOk, mwOk, cPlainOk) :=
+    match pinnedBuild k with
+    | some sys =>
+      let B := aiurBoundsOf k sys
+      (sys.admissible,
+       Stark.Admissible.pinningOk Goldilocks.order 3 5 B sys,
+       Stark.Admissible.mainWidthOk sys,
+       Stark.Admissible.constraintsPlainOk sys)
+    | none => (false, false, false, false)
+  { stage1Pinning := k.params.stage1Pinning
+    securityFloorOk := keyFloorOk k.params
+    vkDigestOk := k.check
+    preprocessedTrailerOk := k.wireOk
+    constraintsPlainOk := cPlainOk
+    lookupsPlainOk := sysAdm
+    mainWidthOk := mwOk
+    systemAdmissibleOk := sysAdm
+    pinningBudgetOk := pinOk
+    circuits := k.circuits.map KeyCircuit.toAdmissionView }
+
+/-- **Move 2 CertiFRI Bridge (`KeyAdmitted` → CertiFRI `Admissible`)**: whenever
+`AdmissionSpec.KeyAdmitted (Key.toAdmissionSummary k) = true` and `pinnedBuild k = some sys`,
+the pinned system `sys` satisfies all four CertiFRI admissibility hypotheses:
+`System.admissible`, `Admissible.pinningOk` at `L = 5`, `Admissible.mainWidthOk`, and
+`Admissible.constraintsPlainOk`. -/
+theorem keyAdmitted_implies_certifri_admissible {k : Key} {sys : System Goldilocks Digest}
+    (hs : pinnedBuild k = some sys)
+    (h : AdmissionSpec.KeyAdmitted (Key.toAdmissionSummary k) = true) :
+    sys.admissible = true ∧
+    Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurBoundsOf k sys) sys = true ∧
+    Stark.Admissible.mainWidthOk sys = true ∧
+    Stark.Admissible.constraintsPlainOk sys = true := by
+  simp only [AdmissionSpec.KeyAdmitted, Key.toAdmissionSummary, hs, Bool.and_eq_true] at h
+  exact ⟨h.1.1.2, h.1.2, h.1.1.1.2, h.1.1.1.1.1.2⟩
+
+/-- `keyOk k = true` (together with `k.check = true`) implies
+`AdmissionSpec.KeyAdmitted (Key.toAdmissionSummary k) = true`. -/
+theorem keyOk_implies_keyAdmitted {k : Key} (hcheck : k.check = true) (hok : keyOk k = true) :
+    AdmissionSpec.KeyAdmitted (Key.toAdmissionSummary k) = true := by
+  simp only [keyOk, keyAdmissionOk, Bool.and_eq_true] at hok
+  obtain ⟨⟨⟨⟨hpin, hfloor⟩, hadm⟩, hwire⟩, hnomem⟩ := hok
+  have hnomem' : AdmissionSpec.systemHasForbiddenMemseg (k.circuits.map KeyCircuit.toAdmissionView) = false := by
+    simpa [keyHasForbiddenMemseg] using hnomem
+  cases hs : pinnedBuild k with
+  | none => simp [hs] at hadm
+  | some sys =>
+    simp only [hs, Bool.and_eq_true] at hadm
+    obtain ⟨⟨hsys, hpinOk⟩, hmw, hplain⟩ := hadm
+    simp [AdmissionSpec.KeyAdmitted, Key.toAdmissionSummary, hs, hpin, hfloor, hcheck, hwire,
+      hplain, hsys, hmw, hpinOk, hnomem']
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyAdmitted_implies_certifri_admissible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in #print axioms keyAdmitted_implies_certifri_admissible
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyOk_implies_keyAdmitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in #print axioms keyOk_implies_keyAdmitted
 
 private def keyCircuitRowWeightGt1? (c : KeyCircuit) : Option Nat :=
   let w := keyCircuitRowWeightFull c
@@ -832,7 +796,8 @@ def messagesOk (k : Key) (shards : Nat) (msgs : Array (Stark.BatchMessage Goldil
   let widths := keyRomWidths k
   let numPairs := msgs.size / 2
   checkClosurePairs (msgs.map fun m => { args := m.args, multiplicity := m.multiplicity })
-    && (decide (numPairs ≤ shards * widths.size) && (!keyHasUnsegmentedRom k || shards == 1))
+    && (decide (numPairs ≤ shards * widths.size) && !keyHasForbiddenMemseg k
+        && (!keyHasUnsegmentedRom k || shards == 1))
     && (List.range numPairs).all fun i =>
       match msgs[2 * i]?.bind (·.args[1]?) with
       | some w => widths.contains w.toNat
@@ -1104,7 +1069,7 @@ theorem verifyBatchBytesPinnedWith_of {vkBytes claimsBytes messagesBytes proofBy
     (hst : (aiurProfile key).statementAdmitted sys expected msgs = true) :
     verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes = true := by
   have hpin : key.params.stage1Pinning = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1.1
   have hfri : sys.fri = (aiurProfile key).fri := by
     have hb' : Pinned.pinnedBuild key = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
     exact buildSystem_fri hb'
@@ -1132,7 +1097,7 @@ theorem keyOk_checks {key : Key} (h : keyOk key = true) :
       Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys = true ∧
       Stark.Admissible.mainWidthOk sys = true := by
   simp only [keyOk, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hpin, hfloor⟩, hadm⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨hpin, hfloor⟩, hadm⟩, -⟩, -⟩ := h
   refine ⟨hpin, hfloor, ?_⟩
   unfold keyAdmissionOk at hadm
   cases hs : Pinned.pinnedBuild key with
@@ -1157,7 +1122,7 @@ theorem keyOk_constraintsPlainOk {k : Key} {sys : System Goldilocks Digest}
     (hs : Pinned.pinnedBuild k = some sys) (h : keyOk k = true) :
     Stark.Admissible.constraintsPlainOk sys = true := by
   simp only [keyOk, Bool.and_eq_true] at h
-  exact keyAdmissionOk_constraintsPlainOk hs h.1.2
+  exact keyAdmissionOk_constraintsPlainOk hs h.1.1.2
 
 /-- The key of an accepted batch passes the key checks. -/
 theorem verifyBatchBytesPinned_keyOk {vkBytes claimsBytes proofBytes : ByteArray}
@@ -1185,7 +1150,7 @@ theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteA
   rw [hk] at hk'
   cases hk'
   have hpin : key.params.stage1Pinning = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1.1
   obtain ⟨-, -, key', sys, expected, -, pb, hk', -, hs, -, -, -, hb, hpre, -, -⟩ :=
     Profile.verifyBytesPinned_eq_true hv
   rw [hk] at hk'
@@ -1280,37 +1245,63 @@ private def testWideStageUnsegRom1 : KeyCircuit :=
         zeros := #[]
         lookups := #[{ multiplicity := 2, args := #[3, 4, 5, 6] }] } }
 
+/-- Canonical scalar segmented `<ROM:1>` (`rom.rs:143-170`, exact lookups + 4 AIR zeros). -/
 private def testSegRom1 : KeyCircuit :=
   { mainWidth := 4
     preprocessedWidth := 0
     preprocessedHeight := 0
-    maxConstraintDegree := 2
+    maxConstraintDegree := 3
     lookupGroupSize := 1
-    lookupPrefixLen := 0
+    lookupPrefixLen := 10
     graph :=
       { nodes := #[
-          mkTestConst ROM_CHANNEL,
-          mkTestConst 1,
-          mkTestMainVar 0,
-          mkTestMainVar 1,
-          mkTestMainVar 2,
-          .neg 4,
-          mkTestConst MEMSEG_CHANNEL,
-          mkTestMainVar 3
+          mkTestConst ROM_CHANNEL,     -- 0: ROM
+          mkTestConst 1,               -- 1: 1 / w=1
+          mkTestConst MEMSEG_CHANNEL,  -- 2: MEMSEG
+          mkTestMainVar 0,             -- 3: count
+          mkTestMainVar 1,             -- 4: active
+          mkTestMainVar 2,             -- 5: addr
+          mkTestMainVar 3,             -- 6: payload_0
+          .neg 3,                      -- 7: -count
+          .neg 4,                      -- 8: -active
+          .add 5 1,                    -- 9: addr + 1
+          .var ⟨.main, true, 1⟩,       -- 10: active'
+          .var ⟨.main, true, 2⟩,       -- 11: addr'
+          .isTransition,               -- 12: IsTransition
+          .sub 4 1,                    -- 13: active - 1
+          .mul 4 13,                   -- 14: active*(active-1)
+          .sub 1 4,                    -- 15: 1 - active
+          .mul 3 15,                   -- 16: count*(1-active)
+          .mul 12 10,                  -- 17: IsTransition*active'
+          .mul 17 13,                  -- 18: IsTransition*active'*(active-1)
+          .sub 11 5,                   -- 19: addr' - addr
+          .sub 19 1,                   -- 20: addr' - addr - 1
+          .mul 17 20                   -- 21: IsTransition*active'*(addr'-addr-1)
         ]
-        zeros := #[]
+        zeros := #[14, 16, 18, 21]
         lookups := #[
-          { multiplicity := 5, args := #[0, 1, 2, 3] },
-          { multiplicity := 7, args := #[6, 1, 2] }
+          { multiplicity := 7, args := #[0, 1, 5, 6] },
+          { multiplicity := 4, args := #[2, 1, 5] },
+          { multiplicity := 8, args := #[2, 1, 9] }
         ] } }
 
 private def testCallPullCircuit (k : Nat) (prepHeight : Nat := 0) : KeyCircuit :=
-  let nodes : Array (Stark.Node Goldilocks) := #[
-    mkTestConst CALL_CHANNEL,
-    mkTestMainVar 0,
-    .neg 1
-  ]
-  let lookups : Array Stark.Lookup := Array.replicate k { multiplicity := 2, args := #[0, 1] }
+  let nodes : Array (Stark.Node Goldilocks) :=
+    if prepHeight == 0 then #[
+      mkTestConst CALL_CHANNEL,
+      mkTestMainVar 0,
+      .neg 1
+    ] else #[
+      mkTestConst CALL_CHANNEL,
+      mkTestPrepVar 0,
+      mkTestMainVar 0,
+      .neg 2
+    ]
+  let lookups : Array Stark.Lookup :=
+    if prepHeight == 0 then
+      Array.replicate k { multiplicity := 2, args := #[0, 1] }
+    else
+      Array.replicate k { multiplicity := 3, args := #[0, 1] }
   { mainWidth := max 1 k
     preprocessedWidth := if prepHeight == 0 then 0 else 1
     preprocessedHeight := prepHeight
@@ -1320,29 +1311,85 @@ private def testCallPullCircuit (k : Nat) (prepHeight : Nat := 0) : KeyCircuit :
     graph := { nodes, zeros := #[], lookups } }
 
 private def testVecRomCircuit (w k : Nat) (segmented : Bool) : KeyCircuit :=
-  let nodes : Array (Stark.Node Goldilocks) := #[
-    mkTestConst ROM_CHANNEL,
-    mkTestConst w,
-    mkTestMainVar 0,
-    .neg 2,
-    mkTestConst MEMSEG_CHANNEL,
-    mkTestMainVar 1
-  ]
-  let romArgs := #[0, 1, 2] ++ Array.replicate w 2
-  let romLookups : Array Stark.Lookup := Array.replicate k { multiplicity := 3, args := romArgs }
-  let lookups := if segmented then
-    romLookups ++ #[
-      { multiplicity := 5, args := #[4, 1, 2] },
-      { multiplicity := 3, args := #[4, 1, 2] }
+  let stride := w + 2
+  let mainW := 1 + k * stride
+  if !segmented then
+    let nodes : Array (Stark.Node Goldilocks) := #[
+      mkTestConst ROM_CHANNEL,
+      mkTestConst w,
+      mkTestMainVar 0,
+      .neg 2
     ]
-  else romLookups
-  { mainWidth := 1 + k * (w + 2)
-    preprocessedWidth := 0
-    preprocessedHeight := 0
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := 0
-    graph := { nodes, zeros := #[], lookups } }
+    let romArgs := #[0, 1, 2] ++ Array.replicate w 2
+    let lookups : Array Stark.Lookup := Array.replicate k { multiplicity := 3, args := romArgs }
+    { mainWidth := mainW, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 0,
+      graph := { nodes, zeros := #[], lookups } }
+  else Id.run do
+    let mut nodes : Array (Stark.Node Goldilocks) := #[
+      mkTestConst ROM_CHANNEL,     -- 0: ROM
+      mkTestConst w,               -- 1: w
+      mkTestConst MEMSEG_CHANNEL,  -- 2: MEMSEG
+      mkTestConst 1,               -- 3: 1
+      mkTestConst k,               -- 4: K
+      mkTestMainVar 0,             -- 5: base_addr
+      .var ⟨.main, true, 0⟩,       -- 6: base_addr'
+      .isTransition                -- 7: IsTransition
+    ]
+    let mut lookups : Array Stark.Lookup := #[]
+    let mut zeros : Array Nat := #[]
+    let mut activeIds : Array Nat := #[]
+    let mut endAddrId : Nat := 5
+    for l in [0:k] do
+      let cCol := 1 + l * stride
+      let aCol := cCol + 1
+      let cId := nodes.size; nodes := nodes.push (mkTestMainVar cCol)
+      let aId := nodes.size; nodes := nodes.push (mkTestMainVar aCol)
+      activeIds := activeIds.push aId
+      let ncId := nodes.size; nodes := nodes.push (.neg cId)
+      let laneAddrId ←
+        if l == 0 then pure 5
+        else
+          let lConst := nodes.size; nodes := nodes.push (mkTestConst l)
+          let la := nodes.size; nodes := nodes.push (.add 5 lConst)
+          pure la
+      let mut rArgs : Array Nat := #[0, 1, laneAddrId]
+      for j in [0:w] do
+        let pId := nodes.size; nodes := nodes.push (mkTestMainVar (aCol + 1 + j))
+        rArgs := rArgs.push pId
+      lookups := lookups.push { multiplicity := ncId, args := rArgs }
+      let nextEnd := nodes.size; nodes := nodes.push (.add endAddrId aId)
+      endAddrId := nextEnd
+      let aSub1 := nodes.size; nodes := nodes.push (.sub aId 3)
+      let zBool := nodes.size; nodes := nodes.push (.mul aId aSub1)
+      let oneSubA := nodes.size; nodes := nodes.push (.sub 3 aId)
+      let zCnt := nodes.size; nodes := nodes.push (.mul cId oneSubA)
+      zeros := zeros.push zBool |>.push zCnt
+    let a0 := activeIds[0]!
+    let na0 := nodes.size; nodes := nodes.push (.neg a0)
+    lookups := lookups.push { multiplicity := a0, args := #[2, 1, 5] }
+    lookups := lookups.push { multiplicity := na0, args := #[2, 1, endAddrId] }
+    for l in [0:(k - 1)] do
+      let oneSubCur := nodes.size; nodes := nodes.push (.sub 3 activeIds[l]!)
+      let zPref := nodes.size; nodes := nodes.push (.mul activeIds[l + 1]! oneSubCur)
+      zeros := zeros.push zPref
+    let a0Next := nodes.size; nodes := nodes.push (.var ⟨.main, true, 2⟩)
+    let trA0Next := nodes.size; nodes := nodes.push (.mul 7 a0Next)
+    let lastSub1 := nodes.size; nodes := nodes.push (.sub activeIds[k - 1]! 3)
+    let zCont := nodes.size; nodes := nodes.push (.mul trA0Next lastSub1)
+    let baseDiff := nodes.size; nodes := nodes.push (.sub 6 5)
+    let baseStep := nodes.size; nodes := nodes.push (.sub baseDiff 4)
+    let zStep := nodes.size; nodes := nodes.push (.mul trA0Next baseStep)
+    zeros := zeros.push zCont |>.push zStep
+    return {
+      mainWidth := mainW
+      preprocessedWidth := 0
+      preprocessedHeight := 0
+      maxConstraintDegree := 2
+      lookupGroupSize := 1
+      lookupPrefixLen := 0
+      graph := { nodes, zeros, lookups }
+    }
 
 private def mkTestKey (c : KeyCircuit) : Key :=
   { vkDigest := default
@@ -1368,7 +1415,7 @@ private def mkTestKey (c : KeyCircuit) : Key :=
 #guard keyCircuitRowWeight (testCallPullCircuit 0) == 1
 #guard keyCircuitRowWeight (testCallPullCircuit 1) == 1
 #guard keyCircuitRowWeight (testCallPullCircuit 4) == 4
-#guard keyCircuitRowWeight (testCallPullCircuit 8 65536) == 1
+#guard keyCircuitRowWeight (testCallPullCircuit 8 65536) == 8
 #guard keyCircuitRowWeight (testVecRomCircuit 4 8 true) == 8
 #guard keyCircuitRowWeight (testVecRomCircuit 8 4 false) == 4
 

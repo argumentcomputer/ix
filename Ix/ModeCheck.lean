@@ -39,36 +39,9 @@ def describe : IxCK.Resource.Verdict → String
 
 /-- Validate closure completeness, canonical mode invariants, and `DefAsserts`
 placement on `s`, returning `true` iff every record in the closure carries only
-default modes and default `DefAsserts` (eligible for the fast path). -/
+default modes and default `DefAsserts`. -/
 def checkSubject (s : IxCK.Resource.Subject) : Except String Bool := do
-  let rd := IxCK.Resource.Reading.make s
-  rd.complete
-  let roleBlocks : Std.HashSet Address :=
-    s.table.bound.foldl (init := {}) fun acc (_, x) =>
-      let b := match Ix.Kernel.Reader.resolve s.store x with
-        | some r => r.block
-        | none => x
-      acc.insert b
-  let mut hasAsserts := false
-  for a in rd.closure do
-    let some c := s.store a | continue
-    unless c.modesCanonical do
-      throw s!"record {a}: a theorem carries definition assertions"
-    let defs : Array (Nat × Ixon.Definition) := match c.info with
-      | .defn d => #[(0, d)]
-      | .muts ms => ms.zipIdx.filterMap fun
-        | (.defn d, i) => some (i, d)
-        | _ => none
-      | _ => #[]
-    for (i, d) in defs do
-      if d.asserts != {} then
-        hasAsserts := true
-        if roleBlocks.contains a then
-          throw "a constant the role table binds sits in a record that carries modes"
-        let ref : IxCK.Resource.Ref := .member a i
-        let runnable := d.kind == .defn && d.safety == .safe
-        unless runnable || IxCK.Resource.isExtern s ref do
-          throw "an annotated constant with no run body is not in the extern set: its modes are promises nothing checks"
+  let hasAsserts ← IxCK.Resource.checkDefAssertsPlacement s
   let defaultModes ← IxCK.Resource.allDefault s
   return defaultModes && !hasAsserts
 
@@ -91,26 +64,12 @@ def hasDefAsserts (c : Ixon.Constant) : Bool :=
       | _ => false
   | _ => false
 
-/-- **The seeds the reading starts from.** Every record of the artifact, unless
-the closure's only non-default content is definition assertions (every binder,
-`let` and field mode default once the assertions are cleared, and no run table):
-then the asserted records. Definition assertions are judged by the backend
-(`DefAsserts`, on the compiled code), not by this check; what an assertion adds
-here is the mode check of the asserted definitions and what they reach, which is
-what a closure with no annotation at all gets checked for (nothing). A record
-with a non-default binder, `let` or field mode keeps the whole closure as seeds:
-a caller's body must then be read against the callee's modes. Lane D,
-2026-12-05: a library assertion made every large program that reached it read
-in full, and the oracle's per-question fuel declined on it. -/
-def readingSeeds (s : IxCK.Resource.Subject) : Except String (List Address) := do
-  let bindersDefault ← IxCK.Resource.allDefault
-    { s with store := fun a => (s.store a).map clearAsserts }
-  if bindersDefault then
-    return s.seeds.filter fun a => match s.store a with
-      | some c => hasDefAsserts c
-      | none => false
-  else
-    return s.seeds
+/-- **The seeds the reading starts from**: ALWAYS every record of the artifact (`s.seeds`).
+Finding 45 Fix 1: never drop non-asserted seeds when `bindersDefault = true`, so
+`IxCK.Resource.check` unconditionally runs `rolesDisjointOk` and `readProg` across the
+entire closure (never skipping `readProg` on all-default closures or non-asserted siblings). -/
+def readingSeeds (s : IxCK.Resource.Subject) : Except String (List Address) :=
+  pure s.seeds
 
 /-- **Mode checking of an artifact** (uncertified): the message of an accept,
 or the refusal or decline as the error. -/

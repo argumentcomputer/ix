@@ -890,6 +890,17 @@ def stuckAt (x : RCx) (ty : Ixon.Expr) (key : BlockKey) : Except String RunDef :
       nothing checks"
   pure (.stuck ps res rc rs)
 
+/-- **A definition with no run body outside the extern set** (a safe `opaque`, a `partial` or
+`unsafe` definition, a theorem): `stuckAt` its type, and its definition assertions
+(`Definition.asserts`) must be the default (`{}`). Nothing checks what such a definition's code
+does (a compiler lowers a non-runnable `opaque` to a trap and links a tier definition natively),
+so an assertion on it would be a promise nothing checks (finding 45: as landed a safe `opaque`
+carrying `@[no_rc]` / `@[no_alloc]` / `@[bounded_stack]` read as `stuck` here and passed). -/
+def stuckDefAt (x : RCx) (d : Ixon.Definition) (key : BlockKey) : Except String RunDef :=
+  if d.asserts == {} then stuckAt x d.typ key
+  else throw "an asserted definition with no run body is not in the extern set: its assertions are \
+    promises nothing checks"
+
 /-- Whether an expression's `let`s all have the default mode. -/
 def letsDefault : Nat → Ixon.Expr → Except String Bool
   | 0, _ => throw "expression too large"
@@ -971,7 +982,7 @@ def Reading.readDef (rd : Reading) (cl : Classifier) (rt : Array (Ref × RunDef)
       let runnable := d.kind == .defn && d.safety == .safe
       if isExtern rd.s r then externAt x d.typ (rootKey base)
       else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
-      else stuckAt x d.typ (rootKey base)
+      else stuckDefAt x d (rootKey base)
     | _, _ => throw "no constant at this reference"
 
 /-- The type root of the constant `r` in its record `c`: its block number and

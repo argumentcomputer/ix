@@ -1,6 +1,7 @@
 module
 public import Ix.Aiur.Parameters
 public import Blake3.Pure
+public import Ix.Cert.MultiStark.AdmissionSpec
 
 @[expose] public section
 
@@ -1061,6 +1062,42 @@ def checkSecurityFloor (p : StarkParams) : Except String Unit := do
        log_final_poly_len={p.logFinalPolyLen}, max_log_arity={p.maxLogArity}, \
        num_queries={p.numQueries}, commit_pow={p.commitPowBits}, query_pow={p.queryPowBits})"
 
+/-- Project a `StarkKey.SysCircuit` into the single-source `AdmissionSpec.CircuitView`. -/
+def SysCircuit.toAdmissionView (c : SysCircuit) : AdmissionSpec.CircuitView where
+  mainWidth := c.mainWidth
+  preprocessedHeight := c.preprocessedHeight
+  nodes := c.nodes.map fun n => match n with
+    | .const v => .const v.toNat
+    | .var src off col =>
+      let sv : AdmissionSpec.ColSourceView := match src with
+        | .preprocessed => .preprocessed
+        | .main => .main
+        | .stage2 => .stage2
+      .var ⟨sv, off == .next, col⟩
+    | .publicInput idx => .publicInput idx
+    | .isFirstRow => .isFirstRow
+    | .isLastRow => .isLastRow
+    | .isTransition => .isTransition
+    | .add a b => .add a b
+    | .sub a b => .sub a b
+    | .mul a b => .mul a b
+    | .neg a => .neg a
+  zeros := c.zeros
+  lookups := c.lookups.map fun lk => ⟨lk.multiplicity, lk.args⟩
+
+/-- Canonical segmented `<ROM:w>` width verifier (delegated directly to `AdmissionSpec`). -/
+def circuitMemsegWidth? (c : SysCircuit) : Option Nat :=
+  AdmissionSpec.circuitMemsegWidth? c.toAdmissionView
+
+/-- True iff `c` is a non-canonical circuit emitting a forbidden `MEMSEG = 16` lookup (Beta-31 V1). -/
+def circuitHasForbiddenMemseg (c : SysCircuit) : Bool :=
+  AdmissionSpec.circuitHasForbiddenMemseg c.toAdmissionView
+
+/-- True iff any circuit in `sys` carries a forbidden non-canonical `MEMSEG = 16` lookup
+(delegated directly to `AdmissionSpec.systemHasForbiddenMemseg`, closing F58 V1 & F59 V3b). -/
+def systemHasForbiddenMemseg (sys : StarkSystem) : Bool :=
+  AdmissionSpec.systemHasForbiddenMemseg (sys.circuits.map SysCircuit.toAdmissionView)
+
 /-- Validate all structural and security-floor invariants of a decoded `StarkSystem`. -/
 def validateSystem (sys : StarkSystem) : Except String Unit := do
   unless sys.params.stage1Pinning == 1 do
@@ -1078,6 +1115,8 @@ def validateSystem (sys : StarkSystem) : Except String Unit := do
   unless constraintsPlainOk sys do
     throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
   checkKeyAdmission sys
+  if systemHasForbiddenMemseg sys then
+    throw "vk: non-canonical circuit contains forbidden MEMSEG = 16 lookup"
 
 /-- Validate the **pinned Endpoint 1** Protocol `v6` security floor and return its exact CertiFRI
 Johnson list size `L ∈ {8, 10}` (`balanced` → `8`, `compact`/`ultraZk` → `10`). Explicitly rejects
@@ -1114,6 +1153,8 @@ def validateSystemPinnedEp1 (sys : StarkSystem) : Except String Unit := do
   unless constraintsPlainOk sys do
     throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
   checkKeyAdmissionWithListSize listSize sys
+  if systemHasForbiddenMemseg sys then
+    throw "vk: non-canonical circuit contains forbidden MEMSEG = 16 lookup"
 
 /-- Pure-Lean, zero-FFI **pinned Endpoint 1** Protocol `v6` verifying-key validator returning the
 decoded `StarkSystem` and its 32-byte raw BLAKE3 content digest (`hashBytes bytes`). Enforces
@@ -1137,86 +1178,36 @@ def validateV6WithSystem (bytes : ByteArray) : Except String (StarkSystem × Byt
   validateSystem sys
   pure (sys, hashBytes bytes)
 
-/-- Aiur LogUp `ROM` channel tag (`crates/aiur/src/trace/stark.rs:118`). -/
-def ROM_CHANNEL : Nat := 2
+/-- Aiur LogUp `ROM` channel tag (`AdmissionSpec.ROM_CHANNEL`). -/
+def ROM_CHANNEL : Nat := AdmissionSpec.ROM_CHANNEL
 
-/-- Aiur LogUp `MEMSEG` channel tag (`crates/aiur/src/trace/stark.rs`). -/
-def MEMSEG_CHANNEL : Nat := 16
-
-/-- If `c` carries a `MEMSEG = 16` lookup `[16, w, addr]` with constant tag and width,
-return `some w` (parity with `Preamble.circuitMemsegWidth?` and `PinnedVerifier`). -/
-def circuitMemsegWidth? (c : SysCircuit) : Option Nat := Id.run do
-  for lk in c.lookups do
-    if lk.args.size == 3 then
-      match lk.args[0]?, lk.args[1]? with
-      | some tagId, some wId =>
-        match c.nodes[tagId]?, c.nodes[wId]? with
-        | some (GraphNode.const tagVal), some (GraphNode.const wVal) =>
-          if tagVal.toNat == MEMSEG_CHANNEL then
-            return some wVal.toNat
-        | _, _ => pure ()
-      | _, _ => pure ()
-  return none
-
-/-- True iff `nodes[idx]` is a negated multiplicity expression (`Neg _` or `Sub (Const 0) _`). -/
-def isNegatedMultiplicity (nodes : Array GraphNode) (idx : Nat) : Bool :=
-  match nodes[idx]? with
-  | some (GraphNode.neg _) => true
-  | some (GraphNode.sub z _) =>
-    match nodes[z]? with
-    | some (GraphNode.const c) => c.toNat == 0
-    | _ => false
-  | _ => false
-
-/-- True iff `lk` is an explicit `ROM = 2` receive pull (`Const 2`, `Const w`, `args.size = w + 3`,
-negated multiplicity). -/
-def isRomPullLookup (c : SysCircuit) (lk : CompiledLookup) : Bool :=
-  if !isNegatedMultiplicity c.nodes lk.multiplicity then false
-  else if lk.args.size < 3 then false
-  else
-    match lk.args[0]?, lk.args[1]? with
-    | some a0, some a1 =>
-      match c.nodes[a0]?, c.nodes[a1]? with
-      | some (GraphNode.const ch), some (GraphNode.const wVal) =>
-        ch.toNat == ROM_CHANNEL && wVal.toNat + 3 == lk.args.size
-      | _, _ => false
-    | _, _ => false
-
-/-- Bottom-up `O(nodes.size)` pass computing, for each node index `i`, whether the DAG rooted at
-`nodes[i]` transitively references any `Main` column (`GraphNode.var .main _ _`). -/
-def nodesRefMain (nodes : Array GraphNode) : Array Bool := Id.run do
-  let mut refs : Array Bool := Array.mkEmpty nodes.size
-  for node in nodes do
-    let r := match node with
-      | .var .main _ _ => true
-      | .add a b | .sub a b | .mul a b => refs.getD a false || refs.getD b false
-      | .neg a => refs.getD a false
-      | _ => false
-    refs := refs.push r
-  return refs
+/-- Aiur LogUp `MEMSEG` channel tag (`AdmissionSpec.MEMSEG_CHANNEL`). -/
+def MEMSEG_CHANNEL : Nat := AdmissionSpec.MEMSEG_CHANNEL
 
 /-- True iff `c` has `preprocessedHeight > 0` and at least one lookup whose `args` transitively
-reference a `Main` column (witness-valued fixed-address ROM / periodic circuit such as
-`WideStage.romCircuit`, `VectorRom`, `Periodic.Compact`, `Periodic.narrowCircuit`, or
-`SingleCircuit.pack`). Read-only fixed map tables reference `Main` only in `multiplicity` and only
-`Const`/`Preprocessed` in `args`, so they return `false`. -/
+reference a `Main` column (delegated directly to `AdmissionSpec`). -/
 def circuitHasPrepMainArgLookup (c : SysCircuit) : Bool :=
-  if c.preprocessedHeight == 0 || c.lookups.isEmpty then false
-  else
-    let refs := nodesRefMain c.nodes
-    c.lookups.any fun lk => lk.args.any fun a => refs.getD a false
+  AdmissionSpec.circuitHasPrepMainArgLookup c.toAdmissionView
 
-/-- True iff `c` is an unsegmented ROM / witness-valued fixed-address circuit (sound only for
-1 shard): no `MEMSEG = 16` boundary lookup, and EITHER an explicit `ROM = 2` receive pull OR
-`preprocessedHeight > 0` with a lookup whose `args` transitively reference a `Main` column. -/
+/-- True iff `c` carries an unsegmented ROM / witness-valued preprocessed lookup (delegated
+directly to `AdmissionSpec`, closing F31/F34/F40/`#437`). -/
 def circuitHasUnsegmentedRomPull (c : SysCircuit) : Bool :=
-  (circuitMemsegWidth? c).isNone &&
-    (c.lookups.any (isRomPullLookup c) || circuitHasPrepMainArgLookup c)
+  AdmissionSpec.circuitHasUnsegmentedRomPull c.toAdmissionView
 
 /-- True iff any circuit in `sys` is an unsegmented ROM / witness-valued fixed-address circuit
-(sound only for 1 shard; unsafe as a multi-shard Shape-17 external dynamic VK). -/
+(delegated directly to `AdmissionSpec`). -/
 def systemHasUnsegmentedRom (sys : StarkSystem) : Bool :=
   sys.circuits.any circuitHasUnsegmentedRomPull
+
+/-- True iff `c` has an unsafe external `--dynamic-vk` weight shape (Finding 61 Vector 1,
+delegated directly to `AdmissionSpec`). -/
+def circuitHasDynamicVkUnsafeWeight (c : SysCircuit) : Bool :=
+  AdmissionSpec.circuitHasDynamicVkUnsafeWeight c.toAdmissionView
+
+/-- True iff any circuit in `sys` has an unsafe external `--dynamic-vk` weight shape
+(Finding 61 Vector 1). -/
+def systemHasDynamicVkUnsafeWeight (sys : StarkSystem) : Bool :=
+  sys.circuits.any circuitHasDynamicVkUnsafeWeight
 
 /-- Pure-Lean, zero-FFI Protocol `v6` verifying-key validator (exact drop-in replacement
 for `rs_stark_key_validate_v6`), returning the 32-byte raw BLAKE3 content digest
@@ -1226,16 +1217,18 @@ def validateV6 (bytes : ByteArray) : Except String ByteArray := do
   pure digest
 
 /-- Pure-Lean, zero-FFI Protocol `v6` **Shape-17 external dynamic verifying-key** validator
-(Finding 17A Vector 2): enforces every `validateV6` invariant AND rejects any verifying key
-containing an unsegmented ROM or witness-valued fixed-address circuit
-(`systemHasUnsegmentedRom sys = true`), which cannot safely be admitted into multi-shard
-`Aggregation::aggr_dynamic_link`. Standalone single-shard keys continue to use `validateV6`. -/
+(Finding 17A Vector 2 + Finding 61 Vector 1): enforces every `validateV6` invariant, rejects
+any verifying key containing an unsegmented ROM or witness-valued fixed-address circuit
+(`systemHasUnsegmentedRom sys = true`), and rejects any circuit with an unsafe external dynamic
+VK weight shape (`systemHasDynamicVkUnsafeWeight sys = true`). -/
 def validateExternalDynamicVkV6 (bytes : ByteArray) : Except String ByteArray :=
   match validateV6WithSystem bytes with
   | .error e => .error e
   | .ok (sys, digest) =>
     if systemHasUnsegmentedRom sys then
       .error "vk: external dynamic VK rejected: contains unsegmented ROM or witness-valued fixed-address circuit (unsafe for multi-shard Shape-17 aggr_dynamic_link)"
+    else if systemHasDynamicVkUnsafeWeight sys then
+      .error "vk: external dynamic VK rejected: contains unsafe CALL/ROM lookup weight shape (excess per-row send sum, non-canonical pull, or multi-lane preprocessed pull)"
     else
       .ok digest
 
@@ -1427,8 +1420,9 @@ theorem validateSystemPinnedEp1_sound {sys : StarkSystem}
         bind, Except.bind] at h3
       cases h3
   simp only [hplain, ↓reduceIte] at h3
+  obtain ⟨_, hka, _⟩ := except_bind_ok h3
   refine ⟨beq_iff_eq.mp hpin, hfl.1, hfl.2.1, byteArray_eq_of_beq hvk, hplain,
-    ⟨listSize, hfl.2.2, checkKeyAdmissionWithListSize_sound h3⟩, fun c hc => ?_⟩
+    ⟨listSize, hfl.2.2, checkKeyAdmissionWithListSize_sound hka⟩, fun c hc => ?_⟩
   have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
   exact validateCircuit_sound (forM_except_ok_forall hcs c hmem)
 
@@ -1551,7 +1545,8 @@ theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok (
         bind, Except.bind] at h3
       cases h3
   simp only [hplain, ↓reduceIte] at h3
-  refine ⟨hfl, byteArray_eq_of_beq hvk, checkKeyAdmission_sound h3, fun c hc => ?_⟩
+  obtain ⟨_, hka, _⟩ := except_bind_ok h3
+  refine ⟨hfl, byteArray_eq_of_beq hvk, checkKeyAdmission_sound hka, fun c hc => ?_⟩
   have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
   exact validateCircuit_sound (forM_except_ok_forall hcs c hmem)
 
@@ -1804,16 +1799,16 @@ def sampleValidV6Vk (numQueries : Nat := 128) (stage1Pinning : Nat := 1) : ByteA
     preprocessedHeight := 0
     maxConstraintDegree := 2
     lookupGroupSize := 1
-    lookupPrefixLen := 2
+    lookupPrefixLen := 3
     nodes := #[
       .var .main .current 0,     -- 0: deg 1
       .var .main .current 1,     -- 1: deg 1
-      .mul 0 1,                  -- 2: deg 2
-      .const 1,                  -- 3: deg 0
-      .sub 2 3                   -- 4: deg 2
+      .const 1,                  -- 2: deg 0 (CALL_CHANNEL / multiplicity = 1)
+      .mul 0 1,                  -- 3: deg 2
+      .sub 3 2                   -- 4: deg 2
     ]
     zeros := #[4]
-    lookups := #[{ multiplicity := 0, args := #[1] }]
+    lookups := #[{ multiplicity := 2, args := #[2, 1] }]
   }
   let c1 : SysCircuit := {
     mainWidth := 1
@@ -1848,18 +1843,19 @@ def sampleValidV6Vk (numQueries : Nat := 128) (stage1Pinning : Nat := 1) : ByteA
   buf := pushU16LE buf 2          -- max_constraint_degree
   buf := buf.push 1               -- lookup_group_size
   buf := pushU16LE buf 5          -- node_count
-  buf := pushU16LE buf 2          -- lookup_prefix_len
-  buf := pushU16LE (buf.push 12) 0  -- Var(Main, Current, 0)
-  buf := pushU16LE (buf.push 12) 1  -- Var(Main, Current, 1)
-  buf := pushU16LE (pushU16LE (buf.push 8) 0) 1  -- Mul(0, 1)
-  buf := pushU16LE (buf.push 0) 1   -- ConstSmall(1)
-  buf := pushU16LE (pushU16LE (buf.push 7) 2) 3  -- Sub(2, 3)
+  buf := pushU16LE buf 3          -- lookup_prefix_len
+  buf := pushU16LE (buf.push 12) 0  -- 0: Var(Main, Current, 0)
+  buf := pushU16LE (buf.push 12) 1  -- 1: Var(Main, Current, 1)
+  buf := pushU16LE (buf.push 0) 1   -- 2: ConstSmall(1)
+  buf := pushU16LE (pushU16LE (buf.push 8) 0) 1  -- 3: Mul(0, 1)
+  buf := pushU16LE (pushU16LE (buf.push 7) 3) 2  -- 4: Sub(3, 2)
   buf := pushU16LE buf 1          -- zero_count
   buf := pushU16LE buf 4          -- zero[0] = 4
   buf := pushU16LE buf 1          -- lookup_count
-  buf := pushU16LE buf 0          -- mult = 0
-  buf := pushU16LE buf 1          -- arg_count = 1
-  buf := pushU16LE buf 1          -- arg[0] = 1
+  buf := pushU16LE buf 2          -- mult = 2 (ConstSmall(1))
+  buf := pushU16LE buf 2          -- arg_count = 2
+  buf := pushU16LE buf 2          -- arg[0] = 2 (CALL_CHANNEL = 1)
+  buf := pushU16LE buf 1          -- arg[1] = 1 (Var(Main, Current, 1))
   -- circuit 1
   buf := pushU16LE buf 1          -- main_width
   buf := pushU16LE buf 1          -- prep_width
@@ -2117,12 +2113,14 @@ def runSelfTests : Except String Unit := do
   pure ()
 
 /-- Soundness of `validateExternalDynamicVkV6`: any accepted external dynamic VK passes
-`validateV6` and satisfies `systemHasUnsegmentedRom sys = false`. -/
+`validateV6` and satisfies `systemHasUnsegmentedRom sys = false` and
+`systemHasDynamicVkUnsafeWeight sys = false`. -/
 theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
     (h : validateExternalDynamicVkV6 bytes = .ok digest) :
     validateV6 bytes = .ok digest ∧
       ∃ sys, validateV6WithSystem bytes = .ok (sys, digest) ∧
-        systemHasUnsegmentedRom sys = false := by
+        systemHasUnsegmentedRom sys = false ∧
+        systemHasDynamicVkUnsafeWeight sys = false := by
   unfold validateExternalDynamicVkV6 at h
   cases hv : validateV6WithSystem bytes with
   | error e => simp [hv] at h
@@ -2132,44 +2130,20 @@ theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
     by_cases hu : systemHasUnsegmentedRom sys = true
     · simp [hu] at h
     · have huf : systemHasUnsegmentedRom sys = false := Bool.eq_false_iff.mpr hu
-      simp only [huf, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
-      subst h
-      refine ⟨?_, sys, rfl, huf⟩
-      unfold validateV6
-      change (Except.bind (validateV6WithSystem bytes) fun x => pure x.2) = .ok d
-      rw [hv]
-      rfl
+      by_cases hw : systemHasDynamicVkUnsafeWeight sys = true
+      · simp [huf, hw] at h
+      · have hwf : systemHasDynamicVkUnsafeWeight sys = false := Bool.eq_false_iff.mpr hw
+        simp only [huf, hwf, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+        subst h
+        refine ⟨?_, sys, rfl, huf, hwf⟩
+        unfold validateV6
+        change (Except.bind (validateV6WithSystem bytes) fun x => pure x.2) = .ok d
+        rw [hv]
+        rfl
 
--- Finding 17B pure-AST executable `#guard` controls (full byte-level `runSelfTests` +
--- `validateExternalDynamicVkV6` `#guard`s live in non-`module` `Ix.Cli.PureStarkVerifierKernel`)
-#guard circuitHasUnsegmentedRomPull {
-    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
-      .var .main .current 2, .neg 4
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
-  } == true
-#guard circuitHasUnsegmentedRomPull {
-    mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
-    nodes := #[
-      .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
-      .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
-      .mul 1 4, .sub 0 6
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
-  } == true
-#guard circuitHasUnsegmentedRomPull {
-    mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
-    nodes := #[
-      .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
-      .var .main .current 0, .neg 3
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
-  } == false
+-- Finding 17B / Move 2 executable `#guard` controls (including `circuitHasUnsegmentedRomPull`,
+-- `validateV6`, and `validateExternalDynamicVkV6` differential parity against Rust `batch.rs`)
+-- live in non-`module` `Tests.Ix.PureVerifyCli` and `Ix.Cli.PureStarkVerifierKernel`.
 
 -- Finding 30 executable `#guard` controls: exact `Admissible.constraintsPlainOk` on
 -- `validateV6` and `validateExternalDynamicVkV6` (rejecting BOTH `Public(6)` in `zeros`

@@ -340,9 +340,8 @@ impl ProvedPreset {
   pub const fn list_size(self) -> u128 {
     match self {
       Self::Binary => 5,
-      Self::Ep1Balanced => 8,
+      Self::Ep1Balanced | Self::Ep1Fast => 8,
       Self::Ep1UltraZk => 10,
-      Self::Ep1Fast => 8,
     }
   }
 

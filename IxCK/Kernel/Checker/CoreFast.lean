@@ -71,7 +71,7 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
           | none => .ok none
       else .ok none
     | .pred b =>
-      if natOpStoredIdx final limit natPredName then
+      if prim.natOps && natOpStoredIdx final limit natPredName then
         match whnfFastP prim fuel final limit depth b with
         | .error _ => .error ()
         | .ok wa =>
@@ -80,7 +80,7 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
           | none => .ok none
       else .ok none
     | .bin c a b =>
-      if isNatBinOp c && natOpStoredIdx final limit c then
+      if prim.natOps && isNatBinOp c && natOpStoredIdx final limit c then
         match whnfFastP prim fuel final limit depth a with
         | .error _ => .error ()
         | .ok wa =>
@@ -94,7 +94,7 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
               | none => .ok none
           | none =>
             if keyEqFO c natAddName && natLitSupportedIdx final limit &&
-                natAddTyOkIdx final limit then
+                prim.natOps && natAddTyOkIdx final limit then
               match rawNatLit?FO b with
               | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
               | none => .ok none
@@ -482,7 +482,7 @@ def iotaRecFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → IotaR
               | some mr => .ok (some ⟨majorK, mr⟩)
               | none => .ok none
       else
-        match natAddSuccStepIdx final limit rawMajor with
+        match (if prim.natOps then natAddSuccStepIdx final limit rawMajor else none) with
         | some majorS =>
           match iotaMajorRuleIdx final limit h.rules majorS with
           | some mr => .ok (some ⟨majorS, mr⟩)
@@ -491,7 +491,7 @@ def iotaRecFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → IotaR
           match whnfFastP prim fuel final limit depth rawMajor with
           | .error _ => .error ()
           | .ok major₀ =>
-            match natAddSuccStepIdx final limit major₀ with
+            match (if prim.natOps then natAddSuccStepIdx final limit major₀ else none) with
             | some majorS =>
               match iotaMajorRuleIdx final limit h.rules majorS with
               | some mr => .ok (some ⟨majorS, mr⟩)
@@ -838,15 +838,17 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                       | .none => .ok false
                       | .eq ba bb needsAdd =>
                         if natLitSupportedIdx final limit &&
-                            (!needsAdd || natAddTyOkIdx final limit) then
+                            (!needsAdd || (prim.natOps && natAddTyOkIdx final limit)) then
                           defeqFastP prim fuel final limit depth true ba bb
                         else .ok false
                       | .zeroL ba =>
-                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                        if natLitSupportedIdx final limit && prim.natOps &&
+                            natAddTyOkIdx final limit then
                           defeqFastP prim fuel final limit depth true ba b'
                         else .ok false
                       | .zeroR bb =>
-                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                        if natLitSupportedIdx final limit && prim.natOps &&
+                            natAddTyOkIdx final limit then
                           defeqFastP prim fuel final limit depth true a' bb
                         else .ok false
                     match offStep with

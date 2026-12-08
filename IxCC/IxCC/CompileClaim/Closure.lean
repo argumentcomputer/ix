@@ -409,16 +409,12 @@ def checkClosureModes (defTable : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     blob := (blobMap[·]?)
     seeds := constants.map (·.1)
   }
-  match IxCK.Resource.allDefault subject with
-  | .error e => throw s!"KF-4 mode-check: malformed modes: {e}"
-  | .ok true => pure ()
-  | .ok false =>
-    let seeds ← (Src.KernelFront.modeCheckSeeds subject).mapError fun e =>
-      s!"KF-4 mode-check: malformed modes: {e}"
-    match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv { subject with seeds } with
-    | .accept _ _ => pure ()
-    | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
-    | .decline r => throw s!"KF-4 mode-check (declined): {r}"
+  let _ ← (IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
+    s!"KF-4 mode-check: malformed modes: {e}"
+  match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv subject with
+  | .accept _ _ => pure ()
+  | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
+  | .decline r => throw s!"KF-4 mode-check (declined): {r}"
 
 /-- Witness that the seed closure `S = {target} ∪ theorems(table)` was accepted by
 the **pure logical** certified kernel entry `Ix.Kernel.Admission.checkBytes`

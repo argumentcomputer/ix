@@ -68,33 +68,33 @@ private theorem ite_not_bool {α : Sort _} (c : Bool) (a b : α) :
     (if (!c) = true then a else b) = (if c = true then b else a) := by
   cases c <;> rfl
 
-private theorem fo_annotate (env : Env md) (d : Nat) (e : Expr md) :
-    (fastOpsSilent fastCheckFuel false).annotate env d e =
-      annotateFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) false d e :=
-  (annotateFinal_at0 (AllZeroSlots.mkTrieOfEnv env) 1099511627776 false d e).symm
+private theorem fo_annotate (natOps : Bool) (env : Env md) (d : Nat) (e : Expr md) :
+    (fastOpsSilentNat natOps fastCheckFuel false).annotate env d e =
+      annotateFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) false d e :=
+  (annotateFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env) 1099511627776 false d e).symm
 
-private theorem fo_inferType (env : Env md) (d : Nat) (e : Expr md) :
-    (fastOpsSilent fastCheckFuel false).inferType env d e =
-      inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) d e :=
-  (inferFinal_eq_at0 (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
+private theorem fo_inferType (natOps : Bool) (env : Env md) (d : Nat) (e : Expr md) :
+    (fastOpsSilentNat natOps fastCheckFuel false).inferType env d e =
+      inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) d e :=
+  (inferFinal_eq_at0With natOps (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
 
-private theorem fo_isDefEq (env : Env md) (d : Nat) (a b : Expr md) :
-    (fastOpsSilent fastCheckFuel false).isDefEq env d a b =
-      isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) d a b :=
-  (isDefEqFinal_at0 (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d a b).symm
+private theorem fo_isDefEq (natOps : Bool) (env : Env md) (d : Nat) (a b : Expr md) :
+    (fastOpsSilentNat natOps fastCheckFuel false).isDefEq env d a b =
+      isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) d a b :=
+  (isDefEqFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d a b).symm
 
-private theorem fo_ensureSort (env : Env md) (d : Nat) (e : Expr md) :
-    (fastOpsSilent fastCheckFuel false).ensureSort env d e =
-      ensureSortFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) d e :=
-  (ensureSortFinal_at0 (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
+private theorem fo_ensureSort (natOps : Bool) (env : Env md) (d : Nat) (e : Expr md) :
+    (fastOpsSilentNat natOps fastCheckFuel false).ensureSort env d e =
+      ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) d e :=
+  (ensureSortFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
 
-private theorem fo_whnf (env : Env md) (d : Nat) (e : Expr md) :
-    (fastOpsSilent fastCheckFuel false).whnf env d e =
-      whnfFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) d e :=
-  (whnfFinal_at0 (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
+private theorem fo_whnf (natOps : Bool) (env : Env md) (d : Nat) (e : Expr md) :
+    (fastOpsSilentNat natOps fastCheckFuel false).whnf env d e =
+      whnfFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) d e :=
+  (whnfFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env) 1099511627776 d e).symm
 
-private theorem fo_leqLevel (l r : Level) :
-    (fastOpsSilent (md := md) fastCheckFuel false).leqLevel l r =
+private theorem fo_leqLevel (natOps : Bool) (l r : Level) :
+    (fastOpsSilentNat (md := md) natOps fastCheckFuel false).leqLevel l r =
       liftOptSilent (Level.leqPure 1099511627776 l r) := rfl
 
 /-! ## First-order helper equalities -/
@@ -1396,14 +1396,17 @@ private theorem nestedRuleShapeFast_eq {trie' trieSelf : FinalTrie md} {env' env
 
 /-! ## Concrete `SilentM` stage equalities for `checkNativeFast` -/
 
+section WithNatOps
+variable (natOps : Bool)
+
 private theorem checkConstantValFast_eq (env : Env md) (cv : ConstantVal md) :
-    checkConstantValFast (mkTrieOfEnv env) cv =
-      checkConstantVal (fastOpsSilent fastCheckFuel false) env cv := by
+    checkConstantValFast (mkTrieOfEnv env) cv natOps =
+      checkConstantVal (fastOpsSilentNat natOps fastCheckFuel false) env cv := by
   have hag := mkTrieOfEnv_agree env
   unfold checkConstantValFast checkConstantVal
   simp only [hag, keyListContainsFO_eq, keyIsProjFnShapeFO_eq, natListNodupFO_eq,
     looseBVarsBoundedFO_eq, hasFvarFO_eq,
-    exprAllLevelParamsDefinedFO_eq, constsResolveIdx_eq hag, fo_annotate, fo_inferType, fo_ensureSort,
+    exprAllLevelParamsDefinedFO_eq, constsResolveIdx_eq hag, fo_annotate natOps, fo_inferType natOps, fo_ensureSort natOps,
     ite_not_bool, ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
     silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   by_cases h1 : (env.find? cv.name).isSome = true
@@ -1424,7 +1427,7 @@ private theorem checkConstantValFast_eq (env : Env md) (cv : ConstantVal md) :
   by_cases h6 : cv.type.hasFvar = true
   case pos => simp only [if_pos h6]
   simp only [if_neg h6]
-  rcases annotateFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) false 0 cv.type with u | type'
+  rcases annotateFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) false 0 cv.type with u | type'
   · cases u; rfl
   dsimp only
   by_cases h7 : (cv.type.allLevelParamsDefined cv.levelParams &&
@@ -1434,22 +1437,22 @@ private theorem checkConstantValFast_eq (env : Env md) (cv : ConstantVal md) :
   by_cases h8 : type'.constsResolve env = true
   case neg => simp only [if_neg h8]
   simp only [if_pos h8]
-  rcases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) 0 type' with u | stype
+  rcases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) 0 type' with u | stype
   · cases u; rfl
   dsimp only
-  rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) 0 stype with u | _
+  rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) 0 stype with u | _
   · cases u; rfl
   rfl
 
 private theorem checkStructDomsAtFast_eq (env : Env md) (off : Nat)
     (fvs doms : List (Expr md)) :
     ∀ n : Nat,
-      checkStructDomsAtFast (mkTrieOfEnv env) off fvs doms n =
-        checkStructDomsAt (fastOpsSilent fastCheckFuel false) env off fvs doms n
+      checkStructDomsAtFast (mkTrieOfEnv env) off fvs doms natOps n =
+        checkStructDomsAt (fastOpsSilentNat natOps fastCheckFuel false) env off fvs doms n
   | 0 => rfl
   | j + 1 => by
     unfold checkStructDomsAtFast checkStructDomsAt
-    simp only [fo_isDefEq, silentM_unwrapOr_eq]
+    simp only [fo_isDefEq natOps, silentM_unwrapOr_eq]
     rw [silentM_bind_eq]
     cases fvs[j]? with
     | none => rfl
@@ -1461,7 +1464,7 @@ private theorem checkStructDomsAtFast_eq (env : Env md) (off : Nat)
       | some b =>
         dsimp only
         rw [silentM_bind_eq]
-        cases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) (off + j) a.fvarTypeD b with
+        cases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) (off + j) a.fvarTypeD b with
         | error u => cases u; rfl
         | ok okb =>
           cases okb with
@@ -1508,27 +1511,27 @@ private theorem checkStructProjTableFast_eq (T C : Key md) (lps : List LevelPara
 
 private theorem whnfTelescopeFast_eq (env : Env md) :
     ∀ (i n : Nat) (e : Expr md),
-      whnfTelescopeFast (mkTrieOfEnv env) i n e =
-        whnfTelescope (fastOpsSilent fastCheckFuel false) env i n e
+      whnfTelescopeFast (mkTrieOfEnv env) natOps i n e =
+        whnfTelescope (fastOpsSilentNat natOps fastCheckFuel false) env i n e
   | i, 0, e => by
     unfold whnfTelescopeFast whnfTelescope
-    simp only [fo_whnf]
+    simp only [fo_whnf natOps]
     rw [silentM_bind_eq]
-    cases whnfFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) i e with
+    cases whnfFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) i e with
     | error u => cases u; rfl
     | ok e' => cases e' <;> rfl
   | i, n + 1, e => by
     unfold whnfTelescopeFast whnfTelescope
-    simp only [fo_whnf, instantiate1FO_eq, ↓silentM_throw_bind, ↓silentM_pure_bind,
+    simp only [fo_whnf natOps, instantiate1FO_eq, ↓silentM_throw_bind, ↓silentM_pure_bind,
       silentM_throw_eq, silentM_pure_eq,
       silentM_bind_err, silentM_bind_ok, silentM_bind_eq, whnfTelescopeFast_eq env (i + 1) n]
-    rcases whnfFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) i e with u | e'
+    rcases whnfFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) i e with u | e'
     · cases u; rfl
     dsimp only
     cases e' with
     | forallE dom body _ =>
       dsimp only
-      rcases whnfTelescope (fastOpsSilent fastCheckFuel false) env (i + 1) n
+      rcases whnfTelescope (fastOpsSilentNat natOps fastCheckFuel false) env (i + 1) n
           (body.instantiate1 (Expr.fvar i dom)) with u | r
       · cases u; rfl
       cases r; rfl
@@ -1536,20 +1539,20 @@ private theorem whnfTelescopeFast_eq (env : Env md) :
 
 private theorem checkSumTeleFast_eq (env : Env md) (cv : ConstantVal md) (n : Nat)
     (cvTa₀ : ConstantVal md) :
-    checkSumTeleFast (mkTrieOfEnv env) cv n cvTa₀ =
-      checkSumTele (fastOpsSilent fastCheckFuel false) env cv n cvTa₀ := by
+    checkSumTeleFast (mkTrieOfEnv env) cv n cvTa₀ natOps =
+      checkSumTele (fastOpsSilentNat natOps fastCheckFuel false) env cv n cvTa₀ := by
   unfold checkSumTeleFast checkSumTeleFallbackFast checkSumTele
   simp only [stripPisFO_eq, ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq,
-    silentM_pure_eq, silentM_bind_err, silentM_bind_ok, silentM_bind_eq, whnfTelescopeFast_eq,
-    checkConstantValFast_eq]
+    silentM_pure_eq, silentM_bind_err, silentM_bind_ok, silentM_bind_eq, whnfTelescopeFast_eq natOps,
+    checkConstantValFast_eq natOps]
   cases cvTa₀.type.stripPis n with
   | none =>
     dsimp only
-    rcases whnfTelescope (fastOpsSilent fastCheckFuel false) env 0 n cvTa₀.type with u | r
+    rcases whnfTelescope (fastOpsSilentNat natOps fastCheckFuel false) env 0 n cvTa₀.type with u | r
     · cases u; rfl
     rcases r with ⟨bs, s⟩
     dsimp only
-    rcases checkConstantVal (fastOpsSilent fastCheckFuel false) env
+    rcases checkConstantVal (fastOpsSilentNat natOps fastCheckFuel false) env
         { cv with type := closeTelescope bs 0 (.sort s) } with u | _
     · cases u; rfl
     rfl
@@ -1559,11 +1562,11 @@ private theorem checkSumTeleFast_eq (env : Env md) (cv : ConstantVal md) (n : Na
     | sort _ => rfl
     | _ =>
       dsimp only
-      rcases whnfTelescope (fastOpsSilent fastCheckFuel false) env 0 n cvTa₀.type with u | r
+      rcases whnfTelescope (fastOpsSilentNat natOps fastCheckFuel false) env 0 n cvTa₀.type with u | r
       · cases u; rfl
       rcases r with ⟨bs, s⟩
       dsimp only
-      rcases checkConstantVal (fastOpsSilent fastCheckFuel false) env
+      rcases checkConstantVal (fastOpsSilentNat natOps fastCheckFuel false) env
           { cv with type := closeTelescope bs 0 (.sort s) } with u | _
       · cases u; rfl
       rfl
@@ -1573,17 +1576,17 @@ private theorem inductiveShapeWithSortFO_eq (p : InductiveShape md) (s : Level) 
   simp only [inductiveShapeWithSortFO, InductiveShape.withSort, levelIsZeroFO_eq]
 
 private theorem checkSumIndFast_eq (env : Env md) (p : InductiveShape md) (isRec : Bool) :
-    checkSumIndFast env p isRec =
-      checkSumInd (fastOpsSilent fastCheckFuel false) env p (fun p₁ => nativeCapsAt p₁ isRec) := by
+    checkSumIndFast env p isRec natOps =
+      checkSumInd (fastOpsSilentNat natOps fastCheckFuel false) env p (fun p₁ => nativeCapsAt p₁ isRec) := by
   unfold checkSumIndFast checkSumInd
   dsimp only
-  rw [silentM_bind_eq, ← checkConstantValFast_eq]
-  cases checkConstantValFast (mkTrieOfEnv env) p.cvT with
+  rw [silentM_bind_eq, ← checkConstantValFast_eq natOps]
+  cases checkConstantValFast (mkTrieOfEnv env) p.cvT natOps with
   | error u => cases u; rfl
   | ok cvTa₀ =>
     dsimp only
-    rw [silentM_bind_eq, ← checkSumTeleFast_eq]
-    cases checkSumTeleFast (mkTrieOfEnv env) p.cvT (p.nP + p.nIdx) cvTa₀ with
+    rw [silentM_bind_eq, ← checkSumTeleFast_eq natOps]
+    cases checkSumTeleFast (mkTrieOfEnv env) p.cvT (p.nP + p.nIdx) cvTa₀ natOps with
     | error u => cases u; rfl
     | ok q =>
       dsimp only
@@ -1598,22 +1601,22 @@ private theorem checkSumIndFast_eq (env : Env md) (p : InductiveShape md) (isRec
 private theorem checkStructFieldSortsIFast_eq (env : Env md) (isProp large : Bool)
     (s : Level) (nP : Nat) (fvs idxArgs : List (Expr md)) :
     ∀ n : Nat,
-      checkStructFieldSortsIFast (mkTrieOfEnv env) isProp large s nP fvs idxArgs n =
-        checkStructFieldSortsI (fastOpsSilent fastCheckFuel false) env isProp large s nP fvs idxArgs n
+      checkStructFieldSortsIFast (mkTrieOfEnv env) isProp large s nP fvs idxArgs natOps n =
+        checkStructFieldSortsI (fastOpsSilentNat natOps fastCheckFuel false) env isProp large s nP fvs idxArgs n
   | 0 => rfl
   | j + 1 => by
     unfold checkStructFieldSortsIFast checkStructFieldSortsI
-    simp only [fo_inferType, fo_ensureSort, fo_leqLevel, ↓unwrapOr_bind_silent,
+    simp only [fo_inferType natOps, fo_ensureSort natOps, fo_leqLevel natOps, ↓unwrapOr_bind_silent,
       ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
       silentM_bind_err, silentM_bind_ok, silentM_bind_eq,
       checkStructFieldSortsIFast_eq env isProp large s nP fvs idxArgs j]
     rcases fvs[j]? with _ | fv
     · rfl
     dsimp only
-    rcases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) (nP + j) fv.fvarTypeD with u | ty
+    rcases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) (nP + j) fv.fvarTypeD with u | ty
     · cases u; rfl
     dsimp only
-    rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) (nP + j) ty with err | u
+    rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) (nP + j) ty with err | u
     · cases err; rfl
     dsimp only
     cases isProp with
@@ -1626,7 +1629,7 @@ private theorem checkStructFieldSortsIFast_eq (env : Env md) (isProp large : Boo
       | false => rfl
       | true =>
         simp only [↓reduceIte]
-        rcases checkStructFieldSortsI (fastOpsSilent fastCheckFuel false) env false large s
+        rcases checkStructFieldSortsI (fastOpsSilentNat natOps fastCheckFuel false) env false large s
             nP fvs idxArgs j with err | _
         · cases err; rfl
         rfl
@@ -1635,7 +1638,7 @@ private theorem checkStructFieldSortsIFast_eq (env : Env md) (isProp large : Boo
       cases large with
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        rcases checkStructFieldSortsI (fastOpsSilent fastCheckFuel false) env true false s
+        rcases checkStructFieldSortsI (fastOpsSilentNat natOps fastCheckFuel false) env true false s
             nP fvs idxArgs j with err | _
         · cases err; rfl
         rfl
@@ -1645,19 +1648,19 @@ private theorem checkStructFieldSortsIFast_eq (env : Env md) (isProp large : Boo
         | false => rfl
         | true =>
           simp only [↓reduceIte]
-          rcases checkStructFieldSortsI (fastOpsSilent fastCheckFuel false) env true true s
+          rcases checkStructFieldSortsI (fastOpsSilentNat natOps fastCheckFuel false) env true true s
               nP fvs idxArgs j with err | _
           · cases err; rfl
           rfl
 
 private theorem normPosDomFast_eq (env : Env md) (T : Key md) :
     ∀ (d n : Nat) (e : Expr md),
-      normPosDomFast (mkTrieOfEnv env) T d n e =
-        normPosDom (fastOpsSilent fastCheckFuel false) env T d n e
+      normPosDomFast (mkTrieOfEnv env) T natOps d n e =
+        normPosDom (fastOpsSilentNat natOps fastCheckFuel false) env T d n e
   | _, 0, _ => rfl
   | d, n + 1, e => by
     unfold normPosDomFast normPosDom
-    simp only [exprMentionsConstFO_eq, instantiate1FO_eq, abstract1FO_eq, fo_whnf,
+    simp only [exprMentionsConstFO_eq, instantiate1FO_eq, abstract1FO_eq, fo_whnf natOps,
       ↓silentM_throw_bind, ↓silentM_pure_bind,
       silentM_throw_eq, silentM_pure_eq, silentM_bind_err, silentM_bind_ok, silentM_bind_eq,
       normPosDomFast_eq env T (d + 1) n]
@@ -1665,7 +1668,7 @@ private theorem normPosDomFast_eq (env : Env md) (T : Key md) :
     | false => rfl
     | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      rcases whnfFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) d e with u | w
+      rcases whnfFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) d e with u | w
       · cases u; rfl
       dsimp only
       cases w.mentionsConst T with
@@ -1679,7 +1682,7 @@ private theorem normPosDomFast_eq (env : Env md) (T : Key md) :
           | true => rfl
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
-            rcases normPosDom (fastOpsSilent fastCheckFuel false) env T (d + 1) n
+            rcases normPosDom (fastOpsSilentNat natOps fastCheckFuel false) env T (d + 1) n
                 (body.instantiate1 (Expr.fvar d dom)) with u | _
             · cases u; rfl
             rfl
@@ -1687,20 +1690,20 @@ private theorem normPosDomFast_eq (env : Env md) (T : Key md) :
 
 private theorem normFieldDomsFast_eq (env : Env md) (T : Key md) :
     ∀ (i n : Nat) (e : Expr md),
-      normFieldDomsFast (mkTrieOfEnv env) T i n e =
-        normFieldDoms (fastOpsSilent fastCheckFuel false) env T i n e
+      normFieldDomsFast (mkTrieOfEnv env) T natOps i n e =
+        normFieldDoms (fastOpsSilentNat natOps fastCheckFuel false) env T i n e
   | _, 0, _ => rfl
   | i, n + 1, .forallE dom body bm => by
     unfold normFieldDomsFast normFieldDoms
     dsimp only
-    rw [silentM_bind_eq, ← normPosDomFast_eq]
-    cases normPosDomFast (mkTrieOfEnv env) T i 1024 dom with
+    rw [silentM_bind_eq, ← normPosDomFast_eq natOps]
+    cases normPosDomFast (mkTrieOfEnv env) T natOps i 1024 dom with
     | error u => cases u; rfl
     | ok dom' =>
       dsimp only
       rw [instantiate1FO_eq, silentM_bind_eq,
         ← normFieldDomsFast_eq env T (i + 1) n (body.instantiate1 (.fvar i dom))]
-      cases normFieldDomsFast (mkTrieOfEnv env) T (i + 1) n (body.instantiate1 (.fvar i dom)) with
+      cases normFieldDomsFast (mkTrieOfEnv env) T natOps (i + 1) n (body.instantiate1 (.fvar i dom)) with
       | error u => cases u; rfl
       | ok _ => rfl
   | _, _ + 1, .bvar _ | _, _ + 1, .fvar _ _ | _, _ + 1, .sort _ | _, _ + 1, .const _ _
@@ -1709,8 +1712,8 @@ private theorem normFieldDomsFast_eq (env : Env md) (T : Key md) :
 
 private theorem normCtorValFast_eq (env : Env md) (T : Key md) (nP nF : Nat)
     (cvC cvCa : ConstantVal md) :
-    normCtorValFast (mkTrieOfEnv env) T nP nF cvC cvCa =
-      normCtorVal (fastOpsSilent fastCheckFuel false) env T nP nF cvC cvCa := by
+    normCtorValFast (mkTrieOfEnv env) T nP nF cvC cvCa natOps =
+      normCtorVal (fastOpsSilentNat natOps fastCheckFuel false) env T nP nF cvC cvCa := by
   unfold normCtorValFast normCtorVal
   simp only [stripPisFO_eq, openPisAtFvarsFO_eq, exprEqFO_eq, silentM_unwrapOr_eq]
   rw [silentM_bind_eq]
@@ -1723,12 +1726,12 @@ private theorem normCtorValFast_eq (env : Env md) (T : Key md) (nP nF : Nat)
     | none => rfl
     | some p2 =>
       dsimp only
-      rw [silentM_bind_eq, zipParamBinders_eq, ← normFieldDomsFast_eq]
-      cases normFieldDomsFast (mkTrieOfEnv env) T nP nF p2.2 with
+      rw [silentM_bind_eq, zipParamBinders_eq, ← normFieldDomsFast_eq natOps]
+      cases normFieldDomsFast (mkTrieOfEnv env) T natOps nP nF p2.2 with
       | error u => cases u; rfl
       | ok p3 =>
         dsimp only
-        rw [checkConstantValFast_eq]
+        rw [checkConstantValFast_eq natOps]
         cases (closeTelescope (List.zipWith (fun (x : Expr md) (b : Expr md × BinderMeta) =>
             (x.fvarTypeD, b.2)) p2.1 p1.1 ++ p3.1) 0 p3.2 == cvCa.type) <;> rfl
 
@@ -1736,17 +1739,17 @@ private theorem checkSumCtorFast_eq {trie₀ : FinalTrie md} {env₀ : Env md}
     (hag₀ : EnvAgree trie₀ 0 env₀) (env : Env md) (T : Key md)
     (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
     (cvC : ConstantVal md) (nF : Nat) (cvTa : ConstantVal md) :
-    checkSumCtorFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvC nF cvTa =
-      checkSumCtor (fastOpsSilent fastCheckFuel false) env₀ env T lps nP nIdx resSort isProp large
+    checkSumCtorFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvC nF cvTa natOps =
+      checkSumCtor (fastOpsSilentNat natOps fastCheckFuel false) env₀ env T lps nP nIdx resSort isProp large
         cvC nF cvTa := by
   unfold checkSumCtorFast checkSumCtor
-  rw [silentM_bind_eq, ← checkConstantValFast_eq]
-  cases checkConstantValFast (mkTrieOfEnv env) cvC with
+  rw [silentM_bind_eq, ← checkConstantValFast_eq natOps]
+  cases checkConstantValFast (mkTrieOfEnv env) cvC natOps with
   | error u => cases u; rfl
   | ok cvCa₀ =>
     dsimp only
-    rw [silentM_bind_eq, ← normCtorValFast_eq]
-    cases normCtorValFast (mkTrieOfEnv env) T nP nF cvC cvCa₀ with
+    rw [silentM_bind_eq, ← normCtorValFast_eq natOps]
+    cases normCtorValFast (mkTrieOfEnv env) T nP nF cvC cvCa₀ natOps with
     | error u => cases u; rfl
     | ok cvCa =>
       dsimp only
@@ -1770,8 +1773,8 @@ private theorem checkSumCtorFast_eq {trie₀ : FinalTrie md} {env₀ : Env md}
             | none => rfl
             | some tq =>
               dsimp only
-              rw [silentM_bind_eq, mapFvarTypeD_eq, ← checkStructDomsAtFast_eq]
-              cases checkStructDomsAtFast (mkTrieOfEnv env) 0 cq.1 (tq.1.map Expr.fvarTypeD) nP with
+              rw [silentM_bind_eq, mapFvarTypeD_eq, ← checkStructDomsAtFast_eq natOps]
+              cases checkStructDomsAtFast (mkTrieOfEnv env) 0 cq.1 (tq.1.map Expr.fvarTypeD) natOps nP with
               | error u => cases u; rfl
               | ok _ =>
                 dsimp only
@@ -1795,9 +1798,9 @@ private theorem checkSumCtorFast_eq {trie₀ : FinalTrie md} {env₀ : Env md}
                       | false => rfl
                       | true =>
                         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, silentM_bind_ok, silentM_pure_eq]
-                        rw [silentM_bind_eq, ← checkStructFieldSortsIFast_eq]
+                        rw [silentM_bind_eq, ← checkStructFieldSortsIFast_eq natOps]
                         cases checkStructFieldSortsIFast (mkTrieOfEnv env) isProp large resSort
-                            nP xq.1 (xq.2.getAppArgs.drop nP) nF with
+                            nP xq.1 (xq.2.getAppArgs.drop nP) natOps nF with
                         | error u => cases u; rfl
                         | ok _ => rfl
 
@@ -1806,19 +1809,19 @@ private theorem checkSumCtorsFast_eq {trie₀ : FinalTrie md} {env₀ : Env md}
     (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
     (cvTa : ConstantVal md) :
     ∀ cs : List (ConstantVal md × Nat),
-      checkSumCtorsFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvTa cs =
-        checkSumCtors (fastOpsSilent fastCheckFuel false) env₀ env T lps nP nIdx resSort isProp
+      checkSumCtorsFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvTa natOps cs =
+        checkSumCtors (fastOpsSilentNat natOps fastCheckFuel false) env₀ env T lps nP nIdx resSort isProp
           large cvTa cs
   | [] => rfl
   | c :: cs => by
     unfold checkSumCtorsFast checkSumCtors
-    rw [silentM_bind_eq, ← checkSumCtorFast_eq hag₀]
-    cases checkSumCtorFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large c.1 c.2 cvTa with
+    rw [silentM_bind_eq, ← checkSumCtorFast_eq natOps hag₀]
+    cases checkSumCtorFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large c.1 c.2 cvTa natOps with
     | error u => cases u; rfl
     | ok p =>
       dsimp only
       rw [silentM_bind_eq, ← checkSumCtorsFast_eq hag₀ env T lps nP nIdx resSort isProp large cvTa cs]
-      cases checkSumCtorsFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvTa cs with
+      cases checkSumCtorsFast trie₀ (mkTrieOfEnv env) T lps nP nIdx resSort isProp large cvTa natOps cs with
       | error u => cases u; rfl
       | ok _ => rfl
 
@@ -1866,14 +1869,14 @@ private theorem checkNativeRulesFast_overlay_eq (env : Env md) (ci : ConstantInf
 
 private theorem checkNativeRecFast_eq (env : Env md) (p : NativeParts md)
     (cvTa : ConstantVal md) (ctorsA : List (ConstantVal md × Nat)) :
-    checkNativeRecFast env p cvTa ctorsA =
-      checkNativeRec (fastOpsSilent fastCheckFuel false) env p cvTa ctorsA := by
+    checkNativeRecFast env p cvTa ctorsA natOps =
+      checkNativeRec (fastOpsSilentNat natOps fastCheckFuel false) env p cvTa ctorsA := by
   unfold checkNativeRecFast checkNativeRec
   simp only [nativeRecLpsOkFO_eq, exprAllLevelParamsDefinedFO_eq, looseBVarsBoundedFO_eq,
-    hasFvarFO_eq, checkConstantValFast_eq,
+    hasFvarFO_eq, checkConstantValFast_eq natOps,
     nativeCtors4FO_eq, structRecTyRFast_eq,
     constsResolveIdx_eq (mkTrieOfEnv_agree env), levelParamsToLevels_eq,
-    checkNativeRulesFast_overlay_eq, fo_inferType, fo_ensureSort, fo_isDefEq,
+    checkNativeRulesFast_overlay_eq, fo_inferType natOps, fo_ensureSort natOps, fo_isDefEq natOps,
     ↓unwrapOr_bind_silent, ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq,
     silentM_pure_eq, silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   by_cases h1 : nativeRecLpsOk p.toInductiveShape = true
@@ -1882,7 +1885,7 @@ private theorem checkNativeRecFast_eq (env : Env md) (p : NativeParts md)
   by_cases h2 : p.recPinned = true
   case neg => simp only [if_neg h2]
   simp only [if_pos h2]
-  rcases checkConstantVal (fastOpsSilent fastCheckFuel false) env p.cvR with u | cvRi
+  rcases checkConstantVal (fastOpsSilentNat natOps fastCheckFuel false) env p.cvR with u | cvRi
   · cases u; rfl
   dsimp only
   rcases structRecTyR p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type
@@ -1893,13 +1896,13 @@ private theorem checkNativeRecFast_eq (env : Env md) (p : NativeParts md)
       recTy.looseBVarsBounded 0 && !recTy.hasFvar) = true
   case neg => simp only [if_neg h3]
   simp only [if_pos h3]
-  rcases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) 0 recTy with u | sty
+  rcases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) 0 recTy with u | sty
   · cases u; rfl
   dsimp only
-  rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) 0 sty with u | _
+  rcases ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) 0 sty with u | _
   · cases u; rfl
   dsimp only
-  rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) 0 cvRi.type recTy with u | b
+  rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) 0 cvRi.type recTy with u | b
   · cases u; rfl
   dsimp only
   cases b with
@@ -1954,20 +1957,20 @@ private theorem classifyFixKindsFast_eq (T : Key md) (lps : List LevelParam) (nP
       cases kinds.any (fun ks => ks.any (· == .unsupported)) <;> rfl
 
 private theorem checkNativePassFast_eq (env : Env md) (p₀ : NativeParts md) (isRec : Bool) :
-    checkNativePassFast env p₀ isRec =
-      checkNativePass (fastOpsSilent fastCheckFuel false) env p₀ isRec := by
+    checkNativePassFast env p₀ isRec natOps =
+      checkNativePass (fastOpsSilentNat natOps fastCheckFuel false) env p₀ isRec := by
   unfold checkNativePassFast checkNativePass
-  rw [silentM_bind_eq, ← checkSumIndFast_eq]
-  cases checkSumIndFast env p₀.toInductiveShape isRec with
+  rw [silentM_bind_eq, ← checkSumIndFast_eq natOps]
+  cases checkSumIndFast env p₀.toInductiveShape isRec natOps with
   | error u => cases u; rfl
   | ok r1 =>
     rcases r1 with ⟨env₁, cvTa, p₁⟩
     dsimp only
-    rw [silentM_bind_eq, ← checkSumCtorsFast_eq (mkTrieOfEnv_agree env₁)]
+    rw [silentM_bind_eq, ← checkSumCtorsFast_eq natOps (mkTrieOfEnv_agree env₁)]
     cases checkSumCtorsFast (mkTrieOfEnv env₁) (mkTrieOfEnv env₁)
         (p₀.complete p₁).cvT.name (p₀.complete p₁).cvT.levelParams (p₀.complete p₁).nP
         (p₀.complete p₁).nIdx (p₀.complete p₁).resSort (p₀.complete p₁).isProp
-        (p₀.complete p₁).large cvTa (p₀.complete p₁).ctors with
+        (p₀.complete p₁).large cvTa natOps (p₀.complete p₁).ctors with
     | error u => cases u; rfl
     | ok r2 =>
       rcases r2 with ⟨ctorsA, sortss⟩
@@ -1979,8 +1982,8 @@ private theorem checkNativePassFast_eq (env : Env md) (p₀ : NativeParts md) (i
       | ok _ => simp only [indCapsEqFO_eq, nativeCapsFO_eq, nativeCapsAtFO_eq]; rfl
 
 private theorem checkNativeTailFast_eq (env : Env md) (q : NativePass md (Env md)) :
-    checkNativeTailFast env q =
-      checkNativeTail (fastOpsSilent fastCheckFuel false) env q := by
+    checkNativeTailFast env q natOps =
+      checkNativeTail (fastOpsSilentNat natOps fastCheckFuel false) env q := by
   unfold checkNativeTailFast checkNativeTail
   dsimp only
   cases (q.p.large && !q.p.resSort.isNeverZero && decide (2 ≤ q.p.ctors.length)) with
@@ -1992,9 +1995,9 @@ private theorem checkNativeTailFast_eq (env : Env md) (q : NativePass md (Env md
     | none => rfl
     | some tq =>
       dsimp only
-      rw [silentM_bind_eq, ← checkStructFieldSortsIFast_eq]
+      rw [silentM_bind_eq, ← checkStructFieldSortsIFast_eq natOps]
       cases checkStructFieldSortsIFast (mkTrieOfEnv q.env₁) true false q.p.resSort q.p.nP
-          (tq.1.drop q.p.nP) [] q.p.nIdx with
+          (tq.1.drop q.p.nP) [] natOps q.p.nIdx with
       | error u => cases u; rfl
       | ok _ =>
         dsimp only
@@ -2009,8 +2012,8 @@ private theorem checkNativeTailFast_eq (env : Env md) (q : NativePass md (Env md
           | false => rfl
           | true =>
             simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, silentM_bind_ok, silentM_pure_eq]
-            rw [silentM_bind_eq, ← checkNativeRecFast_eq]
-            cases checkNativeRecFast (consSumCtors q.p.nP q.ctorsA q.env₁) q.p q.cvTa q.ctorsA with
+            rw [silentM_bind_eq, ← checkNativeRecFast_eq natOps]
+            cases checkNativeRecFast (consSumCtors q.p.nP q.ctorsA q.env₁) q.p q.cvTa q.ctorsA natOps with
             | error u => cases u; rfl
             | ok rrec =>
               rcases rrec with ⟨cvRa, rhss⟩
@@ -2024,32 +2027,32 @@ private theorem checkNativeTailFast_eq (env : Env md) (q : NativePass md (Env md
                 rw [sumRulesIdx_eq (mkTrieOfEnv_agree _), checkNativeTableFast_eq]
 
 /-- **Exact equivalence for `checkNativeFast`**: identical result to
-`checkNative (fastOpsSilent fastCheckFuel false) env p₀` on every input. -/
-theorem checkNativeFast_eq (env : Env md) (p₀ : NativeParts md) :
-    checkNativeFast env p₀ = checkNative (fastOpsSilent fastCheckFuel false) env p₀ := by
+`checkNative (fastOpsSilentNat natOps fastCheckFuel false) env p₀` on every input. -/
+theorem checkNativeFast_eq_nat (env : Env md) (p₀ : NativeParts md) :
+    checkNativeFast env p₀ natOps = checkNative (fastOpsSilentNat natOps fastCheckFuel false) env p₀ := by
   unfold checkNativeFast checkNative
   rw [mapCtorNames_eq, keysNodupFO_eq]
   by_cases hnd : (p₀.ctors.map (·.1.name)).Nodup
   · simp only [hnd, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       silentM_bind_ok, silentM_pure_eq]
-    rw [silentM_bind_eq, nativeRawRecFO_eq, ← checkNativePassFast_eq]
-    cases checkNativePassFast env p₀ (nativeRawRec p₀) with
+    rw [silentM_bind_eq, nativeRawRecFO_eq, ← checkNativePassFast_eq natOps]
+    cases checkNativePassFast env p₀ (nativeRawRec p₀) natOps with
     | error u => cases u; rfl
     | ok r =>
       rcases r with ⟨q, settled⟩
       dsimp only
       cases settled with
-      | true => exact checkNativeTailFast_eq env q
+      | true => exact checkNativeTailFast_eq natOps env q
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        rw [silentM_bind_eq, nativeIsRecFO_eq, ← checkNativePassFast_eq]
-        cases checkNativePassFast env p₀ (nativeIsRec q.p.kinds) with
+        rw [silentM_bind_eq, nativeIsRecFO_eq, ← checkNativePassFast_eq natOps]
+        cases checkNativePassFast env p₀ (nativeIsRec q.p.kinds) natOps with
         | error u => cases u; rfl
         | ok r' =>
           rcases r' with ⟨q', settled'⟩
           cases settled' with
           | false => rfl
-          | true => exact checkNativeTailFast_eq env q'
+          | true => exact checkNativeTailFast_eq natOps env q'
   · simp only [hnd, decide_false, Bool.not_false, ↓reduceIte]
     rfl
 
@@ -2057,16 +2060,16 @@ theorem checkNativeFast_eq (env : Env md) (p₀ : NativeParts md) :
 
 private theorem checkDefEqListFast_eq (env : Env md) (depth : Nat) :
     ∀ (as bs : List (Expr md)),
-      checkDefEqListFast (mkTrieOfEnv env) depth as bs =
-        checkDefEqList (fastOpsSilent fastCheckFuel false) env depth as bs
+      checkDefEqListFast (mkTrieOfEnv env) depth as bs natOps =
+        checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) env depth as bs
   | [], [] => rfl
   | [], _ :: _ => rfl
   | _ :: _, [] => rfl
   | a :: as, b :: bs => by
     unfold checkDefEqListFast checkDefEqList
-    simp only [fo_isDefEq]
+    simp only [fo_isDefEq natOps]
     rw [silentM_bind_eq]
-    cases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) depth a b with
+    cases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) depth a b with
     | error u => cases u; rfl
     | ok okb =>
       cases okb with
@@ -2075,14 +2078,14 @@ private theorem checkDefEqListFast_eq (env : Env md) (depth : Nat) :
 
 private theorem checkAnnotListFast_eq (env : Env md) (depth : Nat) :
     ∀ as : List (Expr md),
-      checkAnnotListFast (mkTrieOfEnv env) depth as =
-        checkAnnotList (fastOpsSilent fastCheckFuel false) env depth as
+      checkAnnotListFast (mkTrieOfEnv env) depth natOps as =
+        checkAnnotList (fastOpsSilentNat natOps fastCheckFuel false) env depth as
   | [] => rfl
   | a :: as => by
     unfold checkAnnotListFast checkAnnotList
-    simp only [fo_annotate]
+    simp only [fo_annotate natOps]
     rw [silentM_bind_eq]
-    cases annotateFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) false depth a with
+    cases annotateFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) false depth a with
     | error u => cases u; rfl
     | ok aA =>
       dsimp only
@@ -2093,21 +2096,21 @@ private theorem checkAnnotListFast_eq (env : Env md) (depth : Nat) :
 
 private theorem checkTypedListFast_eq (env : Env md) (depth : Nat) :
     ∀ (as ts : List (Expr md)),
-      checkTypedListFast (mkTrieOfEnv env) depth as ts =
-        checkTypedList (fastOpsSilent fastCheckFuel false) env depth as ts
+      checkTypedListFast (mkTrieOfEnv env) depth as ts natOps =
+        checkTypedList (fastOpsSilentNat natOps fastCheckFuel false) env depth as ts
   | [], [] => rfl
   | [], _ :: _ => rfl
   | _ :: _, [] => rfl
   | a :: as, t :: ts => by
     unfold checkTypedListFast checkTypedList
-    simp only [fo_inferType, fo_isDefEq]
+    simp only [fo_inferType natOps, fo_isDefEq natOps]
     rw [silentM_bind_eq]
-    cases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) depth a with
+    cases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) depth a with
     | error u => cases u; rfl
     | ok ty =>
       dsimp only
       rw [silentM_bind_eq]
-      cases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv env)) depth ty t with
+      cases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) depth ty t with
       | error u => cases u; rfl
       | ok okb =>
         cases okb with
@@ -2116,18 +2119,18 @@ private theorem checkTypedListFast_eq (env : Env md) (depth : Nat) :
 
 private theorem checkIotaSidesTyFast_eq (envSelf : Env md) (depth : Nat)
     (alphaS lhsS rhsS : Expr md) (ℓA : Level) (cvName : Key md) :
-    checkIotaSidesTyFast (mkTrieOfEnv envSelf) depth alphaS lhsS rhsS ℓA cvName =
-      checkIotaSidesTy .verified (fastOpsSilent fastCheckFuel false) envSelf depth
+    checkIotaSidesTyFast (mkTrieOfEnv envSelf) depth alphaS lhsS rhsS ℓA cvName natOps =
+      checkIotaSidesTy .verified (fastOpsSilentNat natOps fastCheckFuel false) envSelf depth
         alphaS lhsS rhsS ℓA cvName := by
   unfold checkIotaSidesTyFast checkIotaSidesTy
-  simp only [fo_inferType, fo_isDefEq, CheckMode.ttChecks]
+  simp only [fo_inferType natOps, fo_isDefEq natOps, CheckMode.ttChecks]
   rw [silentM_bind_eq]
-  cases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) depth lhsS with
+  cases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) depth lhsS with
   | error u => cases u; rfl
   | ok tl =>
     dsimp only
     rw [silentM_bind_eq]
-    cases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) depth tl alphaS with
+    cases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) depth tl alphaS with
     | error u => cases u; rfl
     | ok ok1 =>
       cases ok1 with
@@ -2135,12 +2138,12 @@ private theorem checkIotaSidesTyFast_eq (envSelf : Env md) (depth : Nat)
       | true =>
         simp only [silentM_bind_ok, silentM_pure_eq]
         rw [silentM_bind_eq]
-        cases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) depth rhsS with
+        cases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) depth rhsS with
         | error u => cases u; rfl
         | ok tr =>
           dsimp only
           rw [silentM_bind_eq]
-          cases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) depth tr alphaS with
+          cases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) depth tr alphaS with
           | error u => cases u; rfl
           | ok ok2 => cases ok2 <;> rfl
 
@@ -2149,8 +2152,8 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
     (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
     (cnP cnF : Nat) (rhsA : Expr md) :
     checkIotaThmFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-        mI rP j r cvj cnP cnF rhsA =
-      checkIotaThm .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+        mI rP j r cvj cnP cnF rhsA natOps =
+      checkIotaThm .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
         (fun n => if blockNames.contains n then auxKey n .model else n)
         cvName lps tyA mI rP j r cvj cnP cnF rhsA := by
   unfold checkIotaThmFast checkIotaThm
@@ -2159,7 +2162,7 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
     exprEqFO_eq, exprListEqFO_eq, ctorTeleOkFO_eq, instPisAtFO_eq, instLamsAtFO_eq,
     eqHeadLevelFO_eq, keyListContainsFO_eq,
     levelParamsToLevels_eq, renameKeyBlock, renameConstsBlock_eq, mapFvarTypeD_eq,
-    checkDefEqListFast_eq, checkIotaSidesTyFast_eq, fo_isDefEq, ↓unwrapOr_bind_silent,
+    checkDefEqListFast_eq natOps, checkIotaSidesTyFast_eq natOps, fo_isDefEq natOps, ↓unwrapOr_bind_silent,
     ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
     silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   rcases env'.findCV? (auxKey (auxKey cvName .model) (.iota j)) with _ | cvt
@@ -2206,12 +2209,12 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
   by_cases h9 : p1.2.getAppArgs.length = cnP + (mI - rP)
   case neg => simp only [if_neg h9]
   simp only [if_pos h9]
-  rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+  rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
       (((p0.2.getAppArgs.getD 1 (.bvar 0)).getAppArgs.drop rP).take (mI - rP))
       (p1.2.getAppArgs.drop cnP) with u | _
   · cases u; rfl
   dsimp only
-  rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+  rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
       ((p0.1.drop rP).map Expr.fvarTypeD) (p1.1.drop cnP) with u | _
   · cases u; rfl
   dsimp only
@@ -2219,7 +2222,7 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
       (tyA.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)) with _ | p2
   · rfl
   dsimp only
-  rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+  rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
       ((p0.1.take rP).map Expr.fvarTypeD) p2.1 with u | _
   · cases u; rfl
   dsimp only
@@ -2229,7 +2232,7 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
   rcases Expr.instPisAt (p3.1.take cnP) cvj.type with _ | p4
   · rfl
   dsimp only
-  rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+  rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
       ((p3.1.take cnP).map Expr.fvarTypeD) p4.1 with u | _
   · cases u; rfl
   dsimp only
@@ -2239,11 +2242,11 @@ private theorem checkIotaThmFast_eq (env' envSelf : Env md) (blockNames : List (
   rcases Expr.instLamsAt (p3.1 ++ p5.1) rhsA with _ | p6
   · rfl
   dsimp only
-  rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+  rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
       ((p3.1 ++ p5.1).map Expr.fvarTypeD) p6.1 with u | _
   · cases u; rfl
   dsimp only
-  rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) (rP + cnF)
+  rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) (rP + cnF)
       (p0.2.getAppArgs.getD 2 (.bvar 0))
       ((rhsA.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)).mkAppN
         p0.1) with u | _
@@ -2255,8 +2258,8 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
     (mI rP j : Nat) (r : RecRule md) (cvj : ConstantVal md)
     (cnP cnF : Nat) (rhsA : Expr md) :
     checkIotaThmNFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-        mI rP j r cvj cnP cnF rhsA =
-      checkIotaThmN .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+        mI rP j r cvj cnP cnF rhsA natOps =
+      checkIotaThmN .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
         (fun n => if blockNames.contains n then auxKey n .model else n)
         cvName lps tyA mI rP j r cvj cnP cnF rhsA := by
   unfold checkIotaThmNFast checkIotaThmN
@@ -2266,8 +2269,8 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
     exprEqFO_eq, exprListEqFO_eq, ctorTeleOkFO, stripPisFO_eq, instPisAtFO_eq, instLamsAtFO_eq,
     exprInstLevelParamsFO_eq, eqHeadLevelFO_eq, keyListContainsFO_eq,
     levelParamsToLevels_eq, renameKeyBlock, renameConstsBlock_eq, mapFvarTypeD_eq,
-    mapInstSpineBlock_eq, mapInstSpinePlain_eq, checkDefEqListFast_eq, checkAnnotListFast_eq,
-    checkTypedListFast_eq, checkIotaSidesTyFast_eq, fo_isDefEq, ↓unwrapOr_bind_silent,
+    mapInstSpineBlock_eq, mapInstSpinePlain_eq, checkDefEqListFast_eq natOps, checkAnnotListFast_eq natOps,
+    checkTypedListFast_eq natOps, checkIotaSidesTyFast_eq natOps, fo_isDefEq natOps, ↓unwrapOr_bind_silent,
     ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
     silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   rcases nestedRuleShape env' envSelf cvName lps tyA mI rP cnP j with _ | ⟨lvls, pins⟩
@@ -2327,12 +2330,12 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
     by_cases h8 : p2.2.getAppArgs.length = cnP + (mI - rP)
     case neg => simp only [if_neg h8]
     simp only [if_pos h8]
-    rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         (((p0.2.getAppArgs.getD 1 (.bvar 0)).getAppArgs.drop rP).take (mI - rP))
         (p2.2.getAppArgs.drop cnP) with u | _
     · cases u; rfl
     dsimp only
-    rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         ((p0.1.drop rP).map Expr.fvarTypeD) (p2.1.drop cnP) with u | _
     · cases u; rfl
     dsimp only
@@ -2340,14 +2343,14 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
         (tyA.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)) with _ | p3
     · rfl
     dsimp only
-    rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         ((p0.1.take rP).map Expr.fvarTypeD) p3.1 with u | _
     · cases u; rfl
     dsimp only
     rcases openPisAtFvars rP tyA 0 with _ | p4
     · rfl
     dsimp only
-    rcases checkAnnotList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkAnnotList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         (pins.map (fun p => Expr.instSpine (p4.1.take rP) (rP - 1) p)) with u | _
     · cases u; rfl
     dsimp only
@@ -2356,7 +2359,7 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
         (cvj.type.instantiateLevelParams cvj.levelParams lvls) with _ | p5
     · rfl
     dsimp only
-    rcases checkTypedList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkTypedList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         (pins.map (fun p => Expr.instSpine (p4.1.take rP) (rP - 1) p)) p5.1 with u | _
     · cases u; rfl
     dsimp only
@@ -2373,11 +2376,11 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
     rcases Expr.instLamsAt (p4.1 ++ p6.1) rhsA with _ | p7
     · rfl
     dsimp only
-    rcases checkDefEqList (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+    rcases checkDefEqList (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
         ((p4.1 ++ p6.1).map Expr.fvarTypeD) p7.1 with u | _
     · cases u; rfl
     dsimp only
-    rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) (rP + cnF)
+    rcases isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) (rP + cnF)
         (p0.2.getAppArgs.getD 2 (.bvar 0))
         ((rhsA.renameConsts (fun n => if blockNames.contains n then auxKey n .model else n)).mkAppN
           p0.1) with u | b
@@ -2387,7 +2390,7 @@ private theorem checkIotaThmNFast_eq (env' envSelf : Env md) (blockNames : List 
     | false => rfl
     | true =>
       simp only [↓reduceIte]
-      rcases checkIotaSidesTy .verified (fastOpsSilent fastCheckFuel false) envSelf (rP + cnF)
+      rcases checkIotaSidesTy .verified (fastOpsSilentNat natOps fastCheckFuel false) envSelf (rP + cnF)
           (p0.2.getAppArgs.getD 0 (.bvar 0)) (p0.2.getAppArgs.getD 1 (.bvar 0))
           (p0.2.getAppArgs.getD 2 (.bvar 0)) (eqHeadLevel p0.2.getAppFn) cvName with u | _
       · cases u; rfl
@@ -2398,8 +2401,8 @@ private theorem checkIotaRuleFast_eq (env' envSelf : Env md) (blockNames : List 
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md)
     (mI rP j : Nat) (r : RecRule md) :
     checkIotaRuleFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-        mI rP j r =
-      checkIotaRule .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+        mI rP j r natOps =
+      checkIotaRule .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
         (fun n => if blockNames.contains n then auxKey n .model else n)
         cvName lps tyA mI rP j r := by
   have hag' := mkTrieOfEnv_agree env'
@@ -2408,7 +2411,7 @@ private theorem checkIotaRuleFast_eq (env' envSelf : Env md) (blockNames : List 
   simp only [hag', natBeq_eq_true, looseBVarsBoundedFO_eq, hasFvarFO_eq,
     exprAllLevelParamsDefinedFO_eq, stripLamsFO_eq,
     constsResolveIdx_eq hagS, recRulePlainFO_eq, recRuleBitsIdx_eq hag',
-    checkIotaThmFast_eq, checkIotaThmNFast_eq, fo_annotate, fo_inferType,
+    checkIotaThmFast_eq natOps, checkIotaThmNFast_eq natOps, fo_annotate natOps, fo_inferType natOps,
     ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
     silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   rcases env'.find? r.ctor with _ | ci
@@ -2425,7 +2428,7 @@ private theorem checkIotaRuleFast_eq (env' envSelf : Env md) (blockNames : List 
     by_cases h3 : r.rhs.hasFvar = true
     case pos => simp only [if_pos h3]
     simp only [if_neg h3]
-    rcases annotateFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) false 0 r.rhs with u | rhsA
+    rcases annotateFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) false 0 r.rhs with u | rhsA
     · cases u; rfl
     dsimp only
     by_cases h4 : rhsA.allLevelParamsDefined lps = true
@@ -2437,18 +2440,18 @@ private theorem checkIotaRuleFast_eq (env' envSelf : Env md) (blockNames : List 
     by_cases h6 : (rhsA.stripLams (rP + cnF)).isSome = true
     case neg => simp only [if_neg h6]
     simp only [if_pos h6]
-    rcases inferFinal 1099511627776 (mkFinalEnvAt0 (mkTrieOfEnv envSelf)) 0 rhsA with u | _
+    rcases inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv envSelf)) 0 rhsA with u | _
     · cases u; rfl
     dsimp only
     by_cases h7 : tyA.recRulePlain mI rP cnP cvj.levelParams = true
     · simp only [if_pos h7]
-      rcases checkIotaThm .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+      rcases checkIotaThm .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
           (fun n => if blockNames.contains n then auxKey n .model else n)
           cvName lps tyA mI rP j r cvj cnP cnF rhsA with u | _
       · cases u; rfl
       rfl
     · simp only [if_neg h7]
-      rcases checkIotaThmN .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+      rcases checkIotaThmN .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
           (fun n => if blockNames.contains n then auxKey n .model else n)
           cvName lps tyA mI rP j r cvj cnP cnF rhsA with u | _
       · cases u; rfl
@@ -2459,34 +2462,34 @@ private theorem checkIotaRulesFast_eq (env' envSelf : Env md) (blockNames : List
     (cvName : Key md) (lps : List LevelParam) (tyA : Expr md) (mI rP : Nat) :
     ∀ (j : Nat) (rules : List (RecRule md)),
       checkIotaRulesFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-          mI rP j rules =
-        checkIotaRules .verified (fastOpsSilent fastCheckFuel false) env' envSelf
+          mI rP natOps j rules =
+        checkIotaRules .verified (fastOpsSilentNat natOps fastCheckFuel false) env' envSelf
           (fun n => if blockNames.contains n then auxKey n .model else n)
           cvName lps tyA mI rP j rules
   | _, [] => rfl
   | j, r :: rest => by
     unfold checkIotaRulesFast checkIotaRules
-    rw [silentM_bind_eq, ← checkIotaRuleFast_eq]
+    rw [silentM_bind_eq, ← checkIotaRuleFast_eq natOps]
     cases checkIotaRuleFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-        mI rP j r with
+        mI rP j r natOps with
     | error u => cases u; rfl
     | ok r' =>
       dsimp only
       rw [silentM_bind_eq,
         ← checkIotaRulesFast_eq env' envSelf blockNames cvName lps tyA mI rP (j + 1) rest]
       cases checkIotaRulesFast (mkTrieOfEnv env') (mkTrieOfEnv envSelf) blockNames cvName lps tyA
-          mI rP (j + 1) rest with
+          mI rP natOps (j + 1) rest with
       | error u => cases u; rfl
       | ok _ => rfl
 
 private theorem checkMemberValFast_eq (blockNames : List (Key md)) (env' : Env md)
     (cv : ConstantVal md) :
-    checkMemberValFast blockNames (mkTrieOfEnv env') cv =
-      checkMemberVal (fastOpsSilent fastCheckFuel false) blockNames env' cv := by
+    checkMemberValFast blockNames (mkTrieOfEnv env') cv natOps =
+      checkMemberVal (fastOpsSilentNat natOps fastCheckFuel false) blockNames env' cv := by
   have hag := mkTrieOfEnv_agree env'
   unfold checkMemberValFast checkMemberVal
-  rw [silentM_bind_eq, ← checkConstantValFast_eq]
-  cases checkConstantValFast (mkTrieOfEnv env') cv with
+  rw [silentM_bind_eq, ← checkConstantValFast_eq natOps]
+  cases checkConstantValFast (mkTrieOfEnv env') cv natOps with
   | error u => cases u; rfl
   | ok cvA =>
     dsimp only
@@ -2514,63 +2517,63 @@ private theorem checkMemberValFast_eq (blockNames : List (Key md)) (env' : Env m
 
 private theorem checkIndMemberFast_eq (blockNames : List (Key md)) (caps : IndCaps md)
     (env' : Env md) (ci : ConstantInfo md) :
-    checkIndMemberFast blockNames caps env' ci =
-      checkIndMember (fastOpsSilent fastCheckFuel false) blockNames caps env' ci := by
+    checkIndMemberFast blockNames caps env' ci natOps =
+      checkIndMember (fastOpsSilentNat natOps fastCheckFuel false) blockNames caps env' ci := by
   unfold checkIndMemberFast checkIndMember
-  rw [silentM_bind_eq, ← checkMemberValFast_eq]
-  cases checkMemberValFast blockNames (mkTrieOfEnv env') ci.toConstantVal with
+  rw [silentM_bind_eq, ← checkMemberValFast_eq natOps]
+  cases checkMemberValFast blockNames (mkTrieOfEnv env') ci.toConstantVal natOps with
   | error u => cases u; rfl
   | ok cvA => cases ci <;> rfl
 
 private theorem checkIndMembersFast_eq (blockNames : List (Key md)) (caps : IndCaps md) :
     ∀ (env : Env md) (cs : List (ConstantInfo md)),
-      checkIndMembersFast blockNames caps env cs =
-        cs.foldlM (checkIndMember (fastOpsSilent fastCheckFuel false) blockNames caps) env
+      checkIndMembersFast blockNames caps natOps env cs =
+        cs.foldlM (checkIndMember (fastOpsSilentNat natOps fastCheckFuel false) blockNames caps) env
   | _, [] => rfl
   | env, ci :: rest => by
     simp only [checkIndMembersFast, List.foldlM_cons]
-    rw [silentM_bind_eq, ← checkIndMemberFast_eq]
-    cases checkIndMemberFast blockNames caps env ci with
+    rw [silentM_bind_eq, ← checkIndMemberFast_eq natOps]
+    cases checkIndMemberFast blockNames caps env ci natOps with
     | error u => cases u; rfl
     | ok env' => exact checkIndMembersFast_eq blockNames caps env' rest
 
 private theorem provisionRecsFast_eq (blockNames : List (Key md)) :
     ∀ (envAcc : Env md) (recs : List (ConstantInfo md)),
-      provisionRecsFast blockNames envAcc recs =
-        provisionRecs (fastOpsSilent fastCheckFuel false) blockNames envAcc recs
+      provisionRecsFast blockNames natOps envAcc recs =
+        provisionRecs (fastOpsSilentNat natOps fastCheckFuel false) blockNames envAcc recs
   | _, [] => rfl
   | envAcc, ci :: rest => by
     unfold provisionRecsFast provisionRecs
     cases ci with
     | recInfo cv mI rP rules =>
       dsimp only
-      rw [silentM_bind_eq, ← checkMemberValFast_eq]
+      rw [silentM_bind_eq, ← checkMemberValFast_eq natOps]
       cases checkMemberValFast blockNames (mkTrieOfEnv envAcc)
-          (ConstantInfo.recInfo cv mI rP rules).toConstantVal with
+          (ConstantInfo.recInfo cv mI rP rules).toConstantVal natOps with
       | error u => cases u; rfl
       | ok cvA =>
         dsimp only
         rw [silentM_bind_eq,
           ← provisionRecsFast_eq blockNames ⟨.recInfo cvA mI rP [] :: envAcc.consts⟩ rest]
-        cases provisionRecsFast blockNames ⟨.recInfo cvA mI rP [] :: envAcc.consts⟩ rest with
+        cases provisionRecsFast blockNames natOps ⟨.recInfo cvA mI rP [] :: envAcc.consts⟩ rest with
         | error u => cases u; rfl
         | ok _ => rfl
     | _ => rfl
 
 private theorem installModeledRecsFast_eq (env₂ envSelf : Env md) (blockNames : List (Key md)) :
     ∀ (acc : Env md) (checked : List (ConstantVal md × Nat × Nat × List (RecRule md))),
-      installModeledRecsFast (mkTrieOfEnv env₂) (mkTrieOfEnv envSelf) blockNames acc checked =
+      installModeledRecsFast (mkTrieOfEnv env₂) (mkTrieOfEnv envSelf) blockNames natOps acc checked =
         checked.foldlM (fun (acc : Env md) c => do
-          let rules' ← checkIotaRules .verified (fastOpsSilent fastCheckFuel false) env₂ envSelf
+          let rules' ← checkIotaRules .verified (fastOpsSilentNat natOps fastCheckFuel false) env₂ envSelf
             (fun n => if blockNames.contains n then auxKey n .model else n)
             c.1.name c.1.levelParams c.1.type c.2.1 c.2.2.1 0 c.2.2.2
           pure (⟨.recInfo c.1 c.2.1 c.2.2.1 rules' :: acc.consts⟩ : Env md)) acc
   | _, [] => rfl
   | acc, c :: rest => by
     simp only [installModeledRecsFast, List.foldlM_cons]
-    rw [silentM_bind_eq, silentM_bind_eq, ← checkIotaRulesFast_eq]
+    rw [silentM_bind_eq, silentM_bind_eq, ← checkIotaRulesFast_eq natOps]
     cases checkIotaRulesFast (mkTrieOfEnv env₂) (mkTrieOfEnv envSelf) blockNames
-        c.1.name c.1.levelParams c.1.type c.2.1 c.2.2.1 0 c.2.2.2 with
+        c.1.name c.1.levelParams c.1.type c.2.1 c.2.2.1 natOps 0 c.2.2.2 with
     | error u => cases u; rfl
     | ok rules' =>
       exact installModeledRecsFast_eq env₂ envSelf blockNames
@@ -2578,8 +2581,8 @@ private theorem installModeledRecsFast_eq (env₂ envSelf : Env md) (blockNames 
 
 private theorem checkIndRecsFast_eq (blockNames : List (Key md)) (env₂ : Env md)
     (recs : List (ConstantInfo md)) :
-    checkIndRecsFast blockNames env₂ recs =
-      checkIndRecs .verified (fastOpsSilent fastCheckFuel false) blockNames env₂ recs := by
+    checkIndRecsFast blockNames env₂ recs natOps =
+      checkIndRecs .verified (fastOpsSilentNat natOps fastCheckFuel false) blockNames env₂ recs := by
   have hag := mkTrieOfEnv_agree env₂
   unfold checkIndRecsFast checkIndRecs
   cases recs with
@@ -2590,33 +2593,47 @@ private theorem checkIndRecsFast_eq (blockNames : List (Key md)) (env₂ : Env m
     by_cases heq : env₂.find? eqName = some eqA
     · simp only [heq, beq_self_eq_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
         silentM_bind_ok, silentM_pure_eq]
-      rw [silentM_bind_eq, ← provisionRecsFast_eq]
-      cases provisionRecsFast blockNames env₂ (r :: rs) with
+      rw [silentM_bind_eq, ← provisionRecsFast_eq natOps]
+      cases provisionRecsFast blockNames natOps env₂ (r :: rs) with
       | error u => cases u; rfl
-      | ok q => exact installModeledRecsFast_eq env₂ q.1 blockNames env₂ q.2
+      | ok q => exact installModeledRecsFast_eq natOps env₂ q.1 blockNames env₂ q.2
     · have hbf : (env₂.find? eqName == some eqA) = false := beq_false_of_ne heq
       simp only [heq, hbf, Bool.not_false, ↓reduceIte]; rfl
 
 /-- **Exact equivalence for `checkModeledFO`**: identical result to
-`checkModeledFast (fastOpsSilent fastCheckFuel false) env block` on every input. -/
-theorem checkModeledFO_eq (env : Env md) (block : List (ConstantInfo md)) :
-    checkModeledFO env block =
-      checkModeledFast (fastOpsSilent fastCheckFuel false) env block := by
+`checkModeledFast (fastOpsSilentNat natOps fastCheckFuel false) env block` on every input. -/
+theorem checkModeledFO_eq_nat (env : Env md) (block : List (ConstantInfo md)) :
+    checkModeledFO env block natOps =
+      checkModeledFast (fastOpsSilentNat natOps fastCheckFuel false) env block := by
   unfold checkModeledFO checkModeledFast
-  simp only [recsFormSuffixFO_eq, mapConstNames_eq, checkIndRecsFast_eq,
+  simp only [recsFormSuffixFO_eq, mapConstNames_eq, checkIndRecsFast_eq natOps,
     ite_not_bool, ↓silentM_throw_bind, ↓silentM_pure_bind, silentM_throw_eq, silentM_pure_eq,
     silentM_bind_err, silentM_bind_ok, silentM_bind_eq]
   rw [← filterNonRecs_eq_of _ ?_ block]
   · rw [← filterRecs_eq_of _ ?_ block]
-    · rw [← checkIndMembersFast_eq]
+    · rw [← checkIndMembersFast_eq natOps]
       by_cases h : recsFormSuffix block = true
       case neg => simp only [if_neg h]
       simp only [if_pos h]
-      cases checkIndMembersFast (block.map (·.name)) {} env (filterNonRecs block) with
+      cases checkIndMembersFast (block.map (·.name)) {} natOps env (filterNonRecs block) with
       | error u => cases u; rfl
       | ok _ => rfl
     · intro ci; cases ci <;> rfl
   · intro ci; cases ci <;> rfl
+
+
+end WithNatOps
+
+/-- **Exact equivalence for `checkNativeFast`** at default `natOps = true`. -/
+theorem checkNativeFast_eq (env : Env md) (p₀ : NativeParts md) :
+    checkNativeFast env p₀ = checkNative (fastOpsSilent fastCheckFuel false) env p₀ :=
+  checkNativeFast_eq_nat true env p₀
+
+/-- **Exact equivalence for `checkModeledFO`** at default `natOps = true`. -/
+theorem checkModeledFO_eq (env : Env md) (block : List (ConstantInfo md)) :
+    checkModeledFO env block =
+      checkModeledFast (fastOpsSilent fastCheckFuel false) env block :=
+  checkModeledFO_eq_nat true env block
 
 /-! ## First-order helper equalities for `Indexed.lean` & `TrieCheck.lean` -/
 

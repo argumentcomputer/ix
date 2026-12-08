@@ -497,57 +497,71 @@ def hasDefAsserts (c : KConstant) : Bool :=
       | _ => false
   | _ => false
 
-/-- **The seeds of IxCC's `N5` mode check** (ingress and `verify-exe`'s re-run), as `ix compile`'s
-(`Ix.ModeCheck.readingSeeds`): every logical record, unless the closure's only non-default content
-is definition assertions (every binder, `let` and field mode default once the assertions are
-cleared); then the asserted records, so the check reads the asserted definitions and what they
-reach. Definition assertions are judged by `DefAsserts` on the compiled code, not by this check; a
-record with a non-default binder, `let` or field mode keeps every record as a seed (a caller is read
-against its callee's modes). Lane D, 2026-12-05: a library kernel's assertion made every large
-program reaching it read in full, and the oracle's per-question kernel fuel declined on it. -/
-def modeCheckSeeds (s : IxCK.Resource.Subject) : Except String (List KAddr) := do
-  let bindersDefault ← IxCK.Resource.allDefault
-    { s with store := fun a => (s.store a).map clearDefAsserts }
-  if bindersDefault then
-    return s.seeds.filter fun a => match s.store a with
-      | some c => hasDefAsserts c
-      | none => false
-  else
-    return s.seeds
+/-- **The seeds of IxCC's `N5` mode check** (ingress and `verify-exe`'s re-run): ALWAYS every
+record of `s.seeds` (Finding 45 Fix 1: never drop non-asserted seeds when `bindersDefault = true`,
+so `IxCK.Resource.check` unconditionally runs `rolesDisjointOk` and `readProg` across the entire
+closure). -/
+def modeCheckSeeds (s : IxCK.Resource.Subject) : Except String (List KAddr) :=
+  .ok s.seeds
 
-/-- N5 resource-mode checking gate backed by `IxCK.Resource.check`. -/
-def resourceModeCheck (acc : Accepted) : Except Refusal Unit := do
-  for (a, c) in acc.constants do
+/-- Enforce that a Tier-2 (`partial`/`unsafe`) record carries only default modes and empty
+`DefAsserts` (Finding 45 Fix 2). -/
+def checkTierRecordDefault (a : KAddr) (c : KConstant) : Except Refusal Unit :=
+  match IxCK.Resource.recordDefault c with
+  | .ok true => pure ()
+  | .ok false =>
+    throw { stage := .modeCheck, outcome := some .rejected,
+            message := "a partial or unsafe (Tier-2) record carries non-default modes or definition assertions",
+            record := some a }
+  | .error e =>
+    throw { stage := .modeCheck, outcome := some .rejected,
+            message := s!"malformed modes: {e}", record := some a }
+
+/-- Core N5 resource-mode checking gate backed by `IxCK.Resource.check` (Finding 45 Fixes 1–3):
+1. Every decoded record `(a, c) ∈ constants` (logical and Tier-2) is `recordWellFormed`.
+2. Every Tier-2 (`partial`/`unsafe`) record carries only default modes and empty `DefAsserts`
+   (`checkTierRecordDefault`, closing the Tier-2 exclusion bypass).
+3. `IxCK.Resource.checkDefAssertsPlacement` validates `DefAsserts` placement across the logical
+   closure (refusing `DefAsserts` on role-bound records and non-runnable `.opaq`/`.thm`/`.part`/
+   `.unsaf` definitions outside externs).
+4. `IxCK.Resource.check` ALWAYS runs unconditionally on the full logical closure (never
+   short-circuiting on `allDefault = .ok true` and never dropping seeds), ensuring
+   `rolesDisjointOk` and `readProg` run on every accepted closure. -/
+def resourceModeCheckCore (table : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon)
+    (constants : List (KAddr × KConstant)) (blobs : Ix.Kernel.Ingress.Blobs) :
+    Except Refusal Unit := do
+  for (a, c) in constants do
     (IxCK.Resource.recordWellFormed a c).mapError fun e =>
       { stage := .modeCheck, outcome := some .rejected,
         message := s!"malformed modes: {e}", record := some a }
+  for (_, a, c) in (Ix.Kernel.Admission.partitionTier constants).2.toList do
+    checkTierRecordDefault a c
   let constMap : Std.HashMap KAddr KConstant :=
-    acc.constants.foldl (fun m (a, c) => m.insert a c) {}
+    constants.foldl (fun m (a, c) => m.insert a c) {}
   let blobMap : Std.HashMap KAddr ByteArray :=
-    acc.blobs.foldl (fun m (a, b) => m.insert a b) {}
-  let logicalSeeds := (Ix.Kernel.Admission.partitionTier acc.constants).1.map (·.1)
+    blobs.foldl (fun m (a, b) => m.insert a b) {}
+  let logicalSeeds := (Ix.Kernel.Admission.partitionTier constants).1.map (·.1)
   let subject : IxCK.Resource.Subject := {
-    table := acc.table
+    table
     store := (constMap[·]?)
     blob := (blobMap[·]?)
     seeds := logicalSeeds
   }
-  match IxCK.Resource.allDefault subject with
-  | .error e =>
+  let _ ← (IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
+    { stage := .modeCheck, outcome := some .rejected,
+      message := s!"malformed modes: {e}" }
+  match IxCK.Resource.check modeCheckLimits env subject with
+  | .accept _ _ => pure ()
+  | .refuse at_ w =>
     throw { stage := .modeCheck, outcome := some .rejected,
-            message := s!"malformed modes: {e}" }
-  | .ok true => pure ()
-  | .ok false =>
-    let seeds ← (modeCheckSeeds subject).mapError fun e =>
-      { stage := .modeCheck, outcome := some .rejected, message := s!"malformed modes: {e}" }
-    match IxCK.Resource.check modeCheckLimits acc.env { subject with seeds } with
-    | .accept _ _ => pure ()
-    | .refuse at_ w =>
-      throw { stage := .modeCheck, outcome := some .rejected,
-              message := s!"{at_}: {w}" }
-    | .decline r =>
-      throw { stage := .modeCheck, outcome := some .declined,
-              message := r }
+            message := s!"{at_}: {w}" }
+  | .decline r =>
+    throw { stage := .modeCheck, outcome := some .declined,
+            message := r }
+
+/-- N5 resource-mode checking gate backed by `IxCK.Resource.check` (Finding 45 Fixes 1–3). -/
+def resourceModeCheck (acc : Accepted) : Except Refusal Unit :=
+  resourceModeCheckCore acc.table acc.env acc.constants acc.blobs
 
 /-- Default `N5` mode-checker hook (`resourceModeCheck`). -/
 def defaultModeCheck : ModeCheckHook := resourceModeCheck

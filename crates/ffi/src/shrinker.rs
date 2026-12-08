@@ -720,6 +720,13 @@ pub(crate) fn validate_external_vk_v6(
         .into(),
     );
   }
+  if aiur::trace::stark::batch::has_dynamic_vk_unsafe_weight(&system.circuits) {
+    return Err(
+      "external verifying key contains an unsafe CALL/ROM lookup weight shape \
+       (excess per-row send sum, non-canonical pull, or multi-lane preprocessed pull)"
+        .into(),
+    );
+  }
   Ok(*blake3::hash(bytes).as_bytes())
 }
 
@@ -1035,6 +1042,16 @@ mod tests {
         // Canonical scalar segmented `<ROM:2>` (`main_width = 5`, non-preprocessed).
         CircuitInputs {
           main_width: 5,
+          constraints: vec![
+            Expr::main(1) * (Expr::main(1) - Expr::constant(Val::ONE)),
+            Expr::main(0) * (Expr::constant(Val::ONE) - Expr::main(1)),
+            Expr::IsTransition
+              * Expr::main_next(1)
+              * (Expr::main(1) - Expr::constant(Val::ONE)),
+            Expr::IsTransition
+              * Expr::main_next(1)
+              * (Expr::main_next(2) - Expr::main(2) - Expr::constant(Val::ONE)),
+          ],
           lookups: vec![
             Lookup::pull(
               Expr::main(0),

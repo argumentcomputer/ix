@@ -34,23 +34,23 @@ namespace Ix.Kernel
 
 /-! ## Helper lemmas for head/plan functions (`at0` and `FinalEnvAgree`) -/
 
-private theorem unfoldConstHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    unfoldConstHeadFinal (mkFinalEnvAt0 t) e = unfoldConstHeadIdx t 0 e := by
+private theorem unfoldConstHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    unfoldConstHeadFinal (mkFinalEnvAt0With natOps t) e = unfoldConstHeadIdx t 0 e := by
   cases e with
   | const n us =>
     unfold unfoldConstHeadFinal unfoldConstHeadIdx
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 n with
     | none => rfl
     | some ci => cases ci <;> rfl
   | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
   | lit _ | proj _ _ _ => rfl
 
-private theorem recArityFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem recArityFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (n : Key md) (us : List Level) (nArgs : Nat) :
-    recArityFinal (mkFinalEnvAt0 t) n us nArgs = recArityIdx t 0 n us nArgs := by
+    recArityFinal (mkFinalEnvAt0With natOps t) n us nArgs = recArityIdx t 0 n us nArgs := by
   unfold recArityFinal recArityIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   cases indexedFind? t 0 n with
   | none => rfl
   | some ci => cases ci <;> rfl
@@ -63,12 +63,12 @@ local macro "close_at0" : tactic =>
       | funext _
       | (split <;> (try (rename_i h_sp; try simp only [h_sp, ↓reduceIte])) <;> (try dsimp only))))))
 
-private theorem andRescueSlotsFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem andRescueSlotsFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (ctor : Key md) (nP : Nat) (ust : List Level) :
-    andRescueSlotsFinal (mkFinalEnvAt0 t) ctor nP ust =
+    andRescueSlotsFinal (mkFinalEnvAt0With natOps t) ctor nP ust =
       andRescueSlotsPure t 0 ctor nP ust := by
   unfold andRescueSlotsFinal andRescueSlotsPure andRescueSlotOkFinal andRescueSlotOkPure
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFindProj?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFindProj?_eq]
   close_at0
 
 private theorem andRescueSlotsFinal_eq {env : Env md} {ctx : FinalEnv md}
@@ -81,67 +81,68 @@ private theorem andRescueSlotsFinal_eq {env : Env md} {ctx : FinalEnv md}
     EnvAgree.findProj?_eq (mkTrieOfEnv_agree env), EnvAgree.findProj?_eq (mkTrieOfEnv_agree env)]
   close_at0
 
-private theorem rescuePlanFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem rescuePlanFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (rules : List (RecRule md)) (major : Expr md) :
-    rescuePlanFinal (mkFinalEnvAt0 t) rules major = rescuePlanIdx t 0 rules major := by
+    rescuePlanFinal (mkFinalEnvAt0With natOps t) rules major = rescuePlanIdx t 0 rules major := by
   unfold rescuePlanFinal rescuePlanIdx
-  rw [isCtorAppFinal_at0 hz major]
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  rw [isCtorAppFinal_at0With natOps hz major]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   close_at0
 
-private theorem iotaRecHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    iotaRecHeadFinal (mkFinalEnvAt0 t) e = iotaRecHeadIdx t 0 e := by
+private theorem iotaRecHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    iotaRecHeadFinal (mkFinalEnvAt0With natOps t) e = iotaRecHeadIdx t 0 e := by
   unfold iotaRecHeadFinal iotaRecHeadIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   close_at0
 
-private theorem iotaMajorRuleFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem iotaMajorRuleFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (rules : List (RecRule md)) (major : Expr md) :
-    iotaMajorRuleFinal (mkFinalEnvAt0 t) rules major = iotaMajorRuleIdx t 0 rules major := by
+    iotaMajorRuleFinal (mkFinalEnvAt0With natOps t) rules major = iotaMajorRuleIdx t 0 rules major := by
   unfold iotaMajorRuleFinal iotaMajorRuleIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   close_at0
 
-private theorem structEtaHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem structEtaHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (a wtb : Expr md) :
-    structEtaHeadFinal (mkFinalEnvAt0 t) a wtb = structEtaHeadIdx t 0 a wtb := by
+    structEtaHeadFinal (mkFinalEnvAt0With natOps t) a wtb = structEtaHeadIdx t 0 a wtb := by
   unfold structEtaHeadFinal structEtaHeadIdx
-  have h1 : ∀ k, finalFind? (mkFinalEnvAt0 t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
-  simp only [h1, towerSlotsAllFinal_at0 hz, recSlotsAllFinal_at0 hz]
+  have h1 : ∀ k, finalFind? (mkFinalEnvAt0With natOps t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
+  simp only [h1, towerSlotsAllFinal_at0With natOps hz, recSlotsAllFinal_at0With natOps hz]
   close_at0
 
-private theorem structUnitHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem structUnitHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (wta : Expr md) :
-    structUnitHeadFinal (mkFinalEnvAt0 t) wta = structUnitHeadIdx t 0 wta := by
+    structUnitHeadFinal (mkFinalEnvAt0With natOps t) wta = structUnitHeadIdx t 0 wta := by
   unfold structUnitHeadFinal structUnitHeadIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   close_at0
 
-private theorem natAddSuccStepFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    natAddSuccStepFinal (mkFinalEnvAt0 t) e = natAddSuccStepIdx t 0 e := by
+private theorem natAddSuccStepFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    natAddSuccStepFinal (mkFinalEnvAt0With natOps t) e =
+      if natOps then natAddSuccStepIdx t 0 e else none := by
   unfold natAddSuccStepFinal natAddSuccStepIdx
-  have hnat : (mkFinalEnvAt0 t).hasNat = natLitSupportedIdx t 0 := rfl
-  simp only [hnat, natAddTyOkFinal_at0 hz]
-  close_at0
+  have hnat : (mkFinalEnvAt0With natOps t).hasNat = natLitSupportedIdx t 0 := rfl
+  simp only [hnat, natAddTyOkFinal_at0With natOps hz]
+  cases natOps <;> simp only [Bool.false_and, Bool.true_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte] <;> close_at0
 
-private theorem recHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem recHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (n : Key md) (us : List Level) (args : List (Expr md)) :
-    recHeadFinal (mkFinalEnvAt0 t) n us args = recHeadIdx t 0 n us args := by
+    recHeadFinal (mkFinalEnvAt0With natOps t) n us args = recHeadIdx t 0 n us args := by
   unfold recHeadFinal recHeadIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   close_at0
 
-private theorem closedCtorHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    closedCtorHeadFinal (mkFinalEnvAt0 t) e = closedCtorHeadIdx t 0 e := by
+private theorem closedCtorHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    closedCtorHeadFinal (mkFinalEnvAt0With natOps t) e = closedCtorHeadIdx t 0 e := by
   unfold closedCtorHeadFinal closedCtorHeadIdx
-  simp only [ctorShortcutHeadFinal_at0 hz]
+  simp only [ctorShortcutHeadFinal_at0With natOps hz]
   close_at0
 
-private theorem classifyCtorPairFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem classifyCtorPairFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (a b : Expr md) :
-    classifyCtorPairFinal (mkFinalEnvAt0 t) a b = classifyCtorPairIdx t 0 a b := by
+    classifyCtorPairFinal (mkFinalEnvAt0With natOps t) a b = classifyCtorPairIdx t 0 a b := by
   unfold classifyCtorPairFinal classifyCtorPairIdx
-  simp only [closedCtorHeadFinal_at0 hz]
+  simp only [closedCtorHeadFinal_at0With natOps hz]
   close_at0
 
 private theorem unfoldConstHeadFinal_eq {env : Env md} {ctx : FinalEnv md}
@@ -352,396 +353,459 @@ private theorem structUnitHeadFinal_eq {env : Env md} {ctx : FinalEnv md}
 
 /-! ## Part 1: Exact counter-`0` equivalence (`AllZeroSlots`) -/
 
-private structure CoreFinalAt0 (t : FinalTrie md) (fuel : Nat) : Prop where
-  reduceNat : ∀ d e, reduceNatFinal fuel (mkFinalEnvAt0 t) d e = reduceNatFast fuel t 0 d e
-  iotaRec : ∀ d h, iotaRecFinal fuel (mkFinalEnvAt0 t) d h = iotaRecFast fuel t 0 d h
+private structure CoreFinalAt0 (natOps : Bool) (t : FinalTrie md) (fuel : Nat) : Prop where
+  reduceNat : ∀ d e, reduceNatFinal fuel (mkFinalEnvAt0With natOps t) d e = reduceNatFastP { natOps } fuel t 0 d e
+  iotaRec : ∀ d h, iotaRecFinal fuel (mkFinalEnvAt0With natOps t) d h = iotaRecFastP { natOps } fuel t 0 d h
   majorToCtor : ∀ d rules major,
-    majorToCtorFinal fuel (mkFinalEnvAt0 t) d rules major = majorToCtorFast fuel t 0 d rules major
+    majorToCtorFinal fuel (mkFinalEnvAt0With natOps t) d rules major = majorToCtorFastP { natOps } fuel t 0 d rules major
   structEtaCertWith : ∀ d a b wtb,
-    structEtaCertWithFinal fuel (mkFinalEnvAt0 t) d a b wtb = structEtaCertWithFast fuel t 0 d a b wtb
+    structEtaCertWithFinal fuel (mkFinalEnvAt0With natOps t) d a b wtb = structEtaCertWithFastP { natOps } fuel t 0 d a b wtb
   defeqCore : ∀ d r a b,
-    defeqCoreFinal fuel (mkFinalEnvAt0 t) d r a b = defeqCoreFast fuel t 0 d r a b
-  whnfCore : ∀ d e, whnfCoreFinal fuel (mkFinalEnvAt0 t) d e = whnfCoreFast fuel t 0 d e
-  inferIO : ∀ d e, inferIOFinal fuel (mkFinalEnvAt0 t) d e = inferIOFast fuel t 0 d e
+    defeqCoreFinal fuel (mkFinalEnvAt0With natOps t) d r a b = defeqCoreFastP { natOps } fuel t 0 d r a b
+  whnfCore : ∀ d e, whnfCoreFinal fuel (mkFinalEnvAt0With natOps t) d e = whnfCoreFastP { natOps } fuel t 0 d e
+  inferIO : ∀ d e, inferIOFinal fuel (mkFinalEnvAt0With natOps t) d e = inferIOFastP { natOps } fuel t 0 d e
   structUnitCert : ∀ d a b,
-    structUnitCertFinal fuel (mkFinalEnvAt0 t) d a b = structUnitCertFast fuel t 0 d a b
+    structUnitCertFinal fuel (mkFinalEnvAt0With natOps t) d a b = structUnitCertFastP { natOps } fuel t 0 d a b
   proofIrrel : ∀ d a b,
-    proofIrrelFinal fuel (mkFinalEnvAt0 t) d a b = proofIrrelFast fuel t 0 d a b
+    proofIrrelFinal fuel (mkFinalEnvAt0With natOps t) d a b = proofIrrelFastP { natOps } fuel t 0 d a b
   propIrrel : ∀ d a b,
-    propIrrelFinal fuel (mkFinalEnvAt0 t) d a b = propIrrelFast fuel t 0 d a b
+    propIrrelFinal fuel (mkFinalEnvAt0With natOps t) d a b = propIrrelFastP { natOps } fuel t 0 d a b
   stuckIrrel : ∀ d a b,
-    stuckIrrelFinal fuel (mkFinalEnvAt0 t) d a b = stuckIrrelFast fuel t 0 d a b
+    stuckIrrelFinal fuel (mkFinalEnvAt0With natOps t) d a b = stuckIrrelFastP { natOps } fuel t 0 d a b
   defeqStuck : ∀ d a b,
-    defeqStuckFinal fuel (mkFinalEnvAt0 t) d a b = defeqStuckFast fuel t 0 d a b
-  whnf : ∀ d e, whnfFinal fuel (mkFinalEnvAt0 t) d e = whnfFast fuel t 0 d e
+    defeqStuckFinal fuel (mkFinalEnvAt0With natOps t) d a b = defeqStuckFastP { natOps } fuel t 0 d a b
+  whnf : ∀ d e, whnfFinal fuel (mkFinalEnvAt0With natOps t) d e = whnfFastP { natOps } fuel t 0 d e
   iotaCertsSpine : ∀ d lic ty subsRev args,
-    iotaCertsSpineFinal fuel (mkFinalEnvAt0 t) d lic ty subsRev args =
-      iotaCertsSpineFast fuel t 0 d lic ty subsRev args
+    iotaCertsSpineFinal fuel (mkFinalEnvAt0With natOps t) d lic ty subsRev args =
+      iotaCertsSpineFastP { natOps } fuel t 0 d lic ty subsRev args
   structEtaProjCerts : ∀ d T us' targs b lpsT idxs,
-    structEtaProjCertsFinal fuel (mkFinalEnvAt0 t) d T us' targs b lpsT idxs =
-      structEtaProjCertsFast fuel t 0 d T us' targs b lpsT idxs
+    structEtaProjCertsFinal fuel (mkFinalEnvAt0With natOps t) d T us' targs b lpsT idxs =
+      structEtaProjCertsFastP { natOps } fuel t 0 d T us' targs b lpsT idxs
   etaCert : ∀ d ty₁ body₁ m₁ b,
-    etaCertFinal fuel (mkFinalEnvAt0 t) d ty₁ body₁ m₁ b =
-      etaCertFast fuel t 0 d ty₁ body₁ m₁ b
+    etaCertFinal fuel (mkFinalEnvAt0With natOps t) d ty₁ body₁ m₁ b =
+      etaCertFastP { natOps } fuel t 0 d ty₁ body₁ m₁ b
   defEqList : ∀ d as bs,
-    defEqListFinal fuel (mkFinalEnvAt0 t) d as bs = defEqListFast fuel t 0 d as bs
+    defEqListFinal fuel (mkFinalEnvAt0With natOps t) d as bs = defEqListFastP { natOps } fuel t 0 d as bs
   defeq : ∀ d r a b,
-    defeqFinal fuel (mkFinalEnvAt0 t) d r a b = defeqFast fuel t 0 d r a b
+    defeqFinal fuel (mkFinalEnvAt0With natOps t) d r a b = defeqFastP { natOps } fuel t 0 d r a b
   whnfBetaSpine : ∀ d fn subsRev args,
-    whnfBetaSpineFinal fuel (mkFinalEnvAt0 t) d fn subsRev args =
-      whnfBetaSpineFast fuel t 0 d fn subsRev args
+    whnfBetaSpineFinal fuel (mkFinalEnvAt0With natOps t) d fn subsRev args =
+      whnfBetaSpineFastP { natOps } fuel t 0 d fn subsRev args
   inferIOAppSpine : ∀ d fnTy subsRev args,
-    inferIOAppSpineFinal fuel (mkFinalEnvAt0 t) d fnTy subsRev args =
-      inferIOAppSpineFast fuel t 0 d fnTy subsRev args
+    inferIOAppSpineFinal fuel (mkFinalEnvAt0With natOps t) d fnTy subsRev args =
+      inferIOAppSpineFastP { natOps } fuel t 0 d fnTy subsRev args
   inferIOForallTele : ∀ d e fvsRev,
-    inferIOForallTeleFinal fuel (mkFinalEnvAt0 t) d e fvsRev =
-      inferIOForallTeleFast fuel t 0 d e fvsRev
+    inferIOForallTeleFinal fuel (mkFinalEnvAt0With natOps t) d e fvsRev =
+      inferIOForallTeleFastP { natOps } fuel t 0 d e fvsRev
   inferIOLamTele : ∀ baseDepth k e fvsRev,
-    inferIOLamTeleFinal fuel (mkFinalEnvAt0 t) baseDepth k e fvsRev =
-      inferIOLamTeleFast fuel t 0 baseDepth k e fvsRev
+    inferIOLamTeleFinal fuel (mkFinalEnvAt0With natOps t) baseDepth k e fvsRev =
+      inferIOLamTeleFastP { natOps } fuel t 0 baseDepth k e fvsRev
   defeqTele : ∀ d isForall a b fvsRev,
-    defeqTeleFinal fuel (mkFinalEnvAt0 t) d isForall a b fvsRev =
-      defeqTeleFast fuel t 0 d isForall a b fvsRev
+    defeqTeleFinal fuel (mkFinalEnvAt0With natOps t) d isForall a b fvsRev =
+      defeqTeleFastP { natOps } fuel t 0 d isForall a b fvsRev
 
-private theorem strLitWhnfStepFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (s : String) :
-    strLitWhnfStepFinal (mkFinalEnvAt0 t) s = strLitWhnfStepIdx t 0 s := by
+private theorem strLitWhnfStepFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (s : String) :
+    strLitWhnfStepFinal (mkFinalEnvAt0With natOps t) s = strLitWhnfStepIdx t 0 s := by
   unfold strLitWhnfStepFinal strLitWhnfStepIdx
-  have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
+  have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
   rw [hstr]
   by_cases hs : strLitSupportedIdx t 0 = true
   · rw [if_pos hs, if_pos hs]
     dsimp only
-    rw [unfoldDefinitionFinal_at0 hz]
+    rw [unfoldDefinitionFinal_at0With natOps hz]
     cases unfoldDefinitionIdx t 0 (strLitToConstructorFO s) <;> rfl
   · rw [if_neg hs, if_neg hs]
 
-private theorem strLitDefEqStepLFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem strLitDefEqStepLFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (st : String) (b' : Expr md) :
-    strLitDefEqStepLFinal (mkFinalEnvAt0 t) st b' = strLitDefEqStepLIdx t 0 st b' := by
+    strLitDefEqStepLFinal (mkFinalEnvAt0With natOps t) st b' = strLitDefEqStepLIdx t 0 st b' := by
   unfold strLitDefEqStepLFinal strLitDefEqStepLIdx
-  have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
+  have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
   rw [hstr]
   by_cases hs : strLitSupportedIdx t 0 = true
   · rw [if_pos hs, if_pos hs]
-    rw [unfoldDefinitionFinal_at0 hz]
+    rw [unfoldDefinitionFinal_at0With natOps hz]
     cases unfoldDefinitionIdx t 0 (strLitToConstructorFO st) with
     | some _ => rfl
     | none => cases matchStringOfListFO b' <;> rfl
   · rw [if_neg hs, if_neg hs]
 
-private theorem strLitDefEqStepRFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+private theorem strLitDefEqStepRFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
     (a' : Expr md) (st : String) :
-    strLitDefEqStepRFinal (mkFinalEnvAt0 t) a' st = strLitDefEqStepRIdx t 0 a' st := by
+    strLitDefEqStepRFinal (mkFinalEnvAt0With natOps t) a' st = strLitDefEqStepRIdx t 0 a' st := by
   unfold strLitDefEqStepRFinal strLitDefEqStepRIdx
-  have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
+  have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
   rw [hstr]
   by_cases hs : strLitSupportedIdx t 0 = true
   · rw [if_pos hs, if_pos hs]
-    rw [unfoldDefinitionFinal_at0 hz]
+    rw [unfoldDefinitionFinal_at0With natOps hz]
     cases unfoldDefinitionIdx t 0 (strLitToConstructorFO st) with
     | some _ => rfl
     | none => cases matchStringOfListFO a' <;> rfl
   · rw [if_neg hs, if_neg hs]
 
-private theorem reducePrimFinal_at0 (fuel : Nat) (t : FinalTrie md) (d : Nat) (e : Expr md) :
-    reducePrimFinal fuel (mkFinalEnvAt0 t) d e = reducePrimFastP PrimEnable.none fuel t 0 d e := by
+private theorem reducePrimFinal_at0With (natOps : Bool) (fuel : Nat) (t : FinalTrie md) (d : Nat) (e : Expr md) :
+    reducePrimFinal fuel (mkFinalEnvAt0With natOps t) d e = reducePrimFastP { natOps } fuel t 0 d e := by
   cases fuel with
   | zero => simp only [reducePrimFinal, reducePrimFastP]
   | succ fuel =>
     unfold reducePrimFinal reducePrimFastP
-    have hprim0 : (mkFinalEnvAt0 t).prim = PrimEnable.none := rfl
-    rw [hprim0, classifyPrimRedFO_none]
+    have hprim0 : (mkFinalEnvAt0With natOps t).prim = PrimEnable.none := rfl
+    have hcl0 : classifyPrimRedFO { natOps } e = .none := by
+      cases e with
+      | app f _ =>
+        unfold classifyPrimRedFO
+        cases f with
+        | const k us =>
+          cases us with
+          | nil =>
+            cases k with
+            | role r => cases r <;> rfl
+            | id _ | aux _ _ => rfl
+          | cons _ _ => rfl
+        | app f1 _ =>
+          cases f1 with
+          | const k us =>
+            cases us with
+            | nil =>
+              cases k with
+              | role r => cases r <;> rfl
+              | id _ | aux _ _ => rfl
+            | cons _ _ => rfl
+          | app f2 _ =>
+            cases f2 with
+            | const k us =>
+              cases us with
+              | nil =>
+                cases k with
+                | role r => cases r <;> rfl
+                | id _ | aux _ _ => rfl
+              | cons _ _ => rfl
+            | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+            | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+          | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _
+          | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+        | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _
+        | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+      | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _
+      | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+    rw [hprim0, classifyPrimRedFO_none, hcl0]
 
-private theorem coreFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
-    ∀ fuel : Nat, CoreFinalAt0 t fuel
+private theorem coreFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
+    ∀ fuel : Nat, CoreFinalAt0 natOps t fuel
   | 0 =>
-    { reduceNat := fun _ _ => by simp only [reduceNatFinal, reduceNatFast, reduceNatFastP]
-      iotaRec := fun _ _ => by simp only [iotaRecFinal, iotaRecFast, iotaRecFastP]
-      majorToCtor := fun _ _ _ => by simp only [majorToCtorFinal, majorToCtorFast, majorToCtorFastP]
-      structEtaCertWith := fun _ _ _ _ => by simp only [structEtaCertWithFinal, structEtaCertWithFast, structEtaCertWithFastP]
-      defeqCore := fun _ _ _ _ => by simp only [defeqCoreFinal, defeqCoreFast, defeqCoreFastP]
-      whnfCore := fun _ _ => by simp only [whnfCoreFinal, whnfCoreFast, whnfCoreFastP]
-      inferIO := fun _ _ => by simp only [inferIOFinal, inferIOFast, inferIOFastP]
-      structUnitCert := fun _ _ _ => by simp only [structUnitCertFinal, structUnitCertFast, structUnitCertFastP]
-      proofIrrel := fun _ _ _ => by simp only [proofIrrelFinal, proofIrrelFast, proofIrrelFastP]
-      propIrrel := fun _ _ _ => by simp only [propIrrelFinal, propIrrelFast, propIrrelFastP]
-      stuckIrrel := fun _ _ _ => by simp only [stuckIrrelFinal, stuckIrrelFast, stuckIrrelFastP]
-      defeqStuck := fun _ _ _ => by simp only [defeqStuckFinal, defeqStuckFast, defeqStuckFastP]
-      whnf := fun _ _ => by simp only [whnfFinal, whnfFast, whnfFastP]
-      iotaCertsSpine := fun _ _ _ _ _ => by simp only [iotaCertsSpineFinal, iotaCertsSpineFast, iotaCertsSpineFastP]
-      structEtaProjCerts := fun _ _ _ _ _ _ _ => by simp only [structEtaProjCertsFinal, structEtaProjCertsFast, structEtaProjCertsFastP]
-      etaCert := fun _ _ _ _ _ => by simp only [etaCertFinal, etaCertFast, etaCertFastP]
-      defEqList := fun _ _ _ => by simp only [defEqListFinal, defEqListFast, defEqListFastP]
-      defeq := fun _ _ _ _ => by simp only [defeqFinal, defeqFast, defeqFastP]
-      whnfBetaSpine := fun _ _ _ _ => by simp only [whnfBetaSpineFinal, whnfBetaSpineFast, whnfBetaSpineFastP]
-      inferIOAppSpine := fun _ _ _ _ => by simp only [inferIOAppSpineFinal, inferIOAppSpineFast, inferIOAppSpineFastP]
-      inferIOForallTele := fun _ _ _ => by simp only [inferIOForallTeleFinal, inferIOForallTeleFast, inferIOForallTeleFastP]
-      inferIOLamTele := fun _ _ _ _ => by simp only [inferIOLamTeleFinal, inferIOLamTeleFast, inferIOLamTeleFastP]
-      defeqTele := fun _ _ _ _ _ => by simp only [defeqTeleFinal, defeqTeleFast, defeqTeleFastP] }
+    { reduceNat := fun _ _ => by simp only [reduceNatFinal, reduceNatFastP]
+      iotaRec := fun _ _ => by simp only [iotaRecFinal, iotaRecFastP]
+      majorToCtor := fun _ _ _ => by simp only [majorToCtorFinal, majorToCtorFastP]
+      structEtaCertWith := fun _ _ _ _ => by simp only [structEtaCertWithFinal, structEtaCertWithFastP]
+      defeqCore := fun _ _ _ _ => by simp only [defeqCoreFinal, defeqCoreFastP]
+      whnfCore := fun _ _ => by simp only [whnfCoreFinal, whnfCoreFastP]
+      inferIO := fun _ _ => by simp only [inferIOFinal, inferIOFastP]
+      structUnitCert := fun _ _ _ => by simp only [structUnitCertFinal, structUnitCertFastP]
+      proofIrrel := fun _ _ _ => by simp only [proofIrrelFinal, proofIrrelFastP]
+      propIrrel := fun _ _ _ => by simp only [propIrrelFinal, propIrrelFastP]
+      stuckIrrel := fun _ _ _ => by simp only [stuckIrrelFinal, stuckIrrelFastP]
+      defeqStuck := fun _ _ _ => by simp only [defeqStuckFinal, defeqStuckFastP]
+      whnf := fun _ _ => by simp only [whnfFinal, whnfFastP]
+      iotaCertsSpine := fun _ _ _ _ _ => by simp only [iotaCertsSpineFinal, iotaCertsSpineFastP]
+      structEtaProjCerts := fun _ _ _ _ _ _ _ => by simp only [structEtaProjCertsFinal, structEtaProjCertsFastP]
+      etaCert := fun _ _ _ _ _ => by simp only [etaCertFinal, etaCertFastP]
+      defEqList := fun _ _ _ => by simp only [defEqListFinal, defEqListFastP]
+      defeq := fun _ _ _ _ => by simp only [defeqFinal, defeqFastP]
+      whnfBetaSpine := fun _ _ _ _ => by simp only [whnfBetaSpineFinal, whnfBetaSpineFastP]
+      inferIOAppSpine := fun _ _ _ _ => by simp only [inferIOAppSpineFinal, inferIOAppSpineFastP]
+      inferIOForallTele := fun _ _ _ => by simp only [inferIOForallTeleFinal, inferIOForallTeleFastP]
+      inferIOLamTele := fun _ _ _ _ => by simp only [inferIOLamTeleFinal, inferIOLamTeleFastP]
+      defeqTele := fun _ _ _ _ _ => by simp only [defeqTeleFinal, defeqTeleFastP] }
   | fuel + 1 =>
-    let ih := coreFinal_at0 hz fuel
-    have hff : ∀ k, finalFind? (mkFinalEnvAt0 t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
-    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0 t).trie sn i = indexedFindProj? t 0 sn i :=
+    let ih := coreFinal_at0With natOps hz fuel
+    have hff : ∀ k, finalFind? (mkFinalEnvAt0With natOps t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
+    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0With natOps t).trie sn i = indexedFindProj? t 0 sn i :=
       hz.finalFindProj?_eq
-    have hnat : (mkFinalEnvAt0 t).hasNat = natLitSupportedIdx t 0 := rfl
-    have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
+    have hnat : (mkFinalEnvAt0With natOps t).hasNat = natLitSupportedIdx t 0 := rfl
+    have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
     { reduceNat := fun d e => by
-        unfold reduceNatFinal reduceNatFast reduceNatFastP
-        simp only [hnat, natOpStoredFinal_at0 hz, natAddTyOkFinal_at0 hz, ih.whnf,
-          reducePrimFinal_at0]
-        close_at0
+        unfold reduceNatFinal reduceNatFastP
+        simp only [hnat, natOpStoredFinal_at0With natOps hz, natAddTyOkFinal_at0With natOps hz, ih.whnf,
+          reducePrimFinal_at0With]
+        cases natOps <;> simp only [Bool.false_and, Bool.true_and, Bool.and_false, Bool.and_true] <;> close_at0
       iotaRec := fun d h => by
-        unfold iotaRecFinal iotaRecFast iotaRecFastP
-        simp only [litToCtorIfNatFinal_at0, natAddSuccStepFinal_at0 hz,
-          iotaMajorRuleFinal_at0 hz, strLitWhnfStepFinal_at0 hz, ih.whnf, ih.majorToCtor,
+        unfold iotaRecFinal iotaRecFastP
+        simp only [litToCtorIfNatFinal_at0With, natAddSuccStepFinal_at0With natOps hz,
+          iotaMajorRuleFinal_at0With natOps hz, strLitWhnfStepFinal_at0With natOps hz, ih.whnf, ih.majorToCtor,
           ih.iotaCertsSpine, ih.defEqList]
         close_at0
       majorToCtor := fun d rules major => by
-        unfold majorToCtorFinal majorToCtorFast majorToCtorFastP
-        simp only [rescuePlanFinal_at0 hz, towerSlotsAllFinal_at0 hz, recSlotsAllFinal_at0 hz,
-          etaFabArgsEFinal_at0 hz, andRescueSlotsFinal_at0 hz, ih.inferIO, ih.whnf,
+        unfold majorToCtorFinal majorToCtorFastP
+        simp only [rescuePlanFinal_at0With natOps hz, towerSlotsAllFinal_at0With natOps hz, recSlotsAllFinal_at0With natOps hz,
+          etaFabArgsEFinal_at0With natOps hz, andRescueSlotsFinal_at0With natOps hz, ih.inferIO, ih.whnf,
           ih.iotaCertsSpine, ih.defeq, ih.proofIrrel, ih.structEtaCertWith]
         close_at0
       structEtaCertWith := fun d a b wtb => by
-        unfold structEtaCertWithFinal structEtaCertWithFast structEtaCertWithFastP
-        simp only [structEtaHeadFinal_at0 hz, towerSlotsAllFinal_at0 hz, etaProjsFinal_at0 hz,
+        unfold structEtaCertWithFinal structEtaCertWithFastP
+        simp only [structEtaHeadFinal_at0With natOps hz, towerSlotsAllFinal_at0With natOps hz, etaProjsFinal_at0With natOps hz,
           ih.iotaCertsSpine, ih.structEtaProjCerts, ih.defEqList]
         close_at0
       defeqCore := fun d r a b => by
-        unfold defeqCoreFinal defeqCoreFast defeqCoreFastP
-        simp only [hnat, natAddTyOkFinal_at0 hz, proofFastPairFinal_at0 hz, unfoldInfoFinal_at0 hz,
+        unfold defeqCoreFinal defeqCoreFastP
+        simp only [hnat, natAddTyOkFinal_at0With natOps hz, proofFastPairFinal_at0With natOps hz, unfoldInfoFinal_at0With natOps hz,
           ih.reduceNat, ih.whnfCore, ih.defeqCore, ih.defeq, ih.defEqList, ih.propIrrel,
           ih.stuckIrrel, ih.defeqStuck, ih.defeqTele]
-        close_at0
+        cases natOps <;> simp only [Bool.false_and, Bool.true_and, Bool.and_false, Bool.and_true] <;> close_at0
       whnfCore := fun d e => by
-        unfold whnfCoreFinal whnfCoreFast whnfCoreFastP
-        cases e <;> simp only [recHeadFinal_at0 hz, hfp, hff, strLitWhnfStepFinal_at0 hz,
+        unfold whnfCoreFinal whnfCoreFastP
+        cases e <;> simp only [recHeadFinal_at0With natOps hz, hfp, hff, strLitWhnfStepFinal_at0With natOps hz,
           ih.whnfCore, ih.whnfBetaSpine, ih.iotaRec, ih.whnf, ih.iotaCertsSpine] <;> close_at0
       inferIO := fun d e => by
-        unfold inferIOFinal inferIOFast inferIOFastP
+        unfold inferIOFinal inferIOFastP
         cases e <;> simp only [hff, hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO,
-          Bool.not_not, typeSortPWFinal_at0 hz, ih.inferIO, ih.whnf, ih.inferIOAppSpine,
+          Bool.not_not, typeSortPWFinal_at0With natOps hz, ih.inferIO, ih.whnf, ih.inferIOAppSpine,
           ih.inferIOForallTele, ih.inferIOLamTele] <;> close_at0
       structUnitCert := fun d a b => by
-        unfold structUnitCertFinal structUnitCertFast structUnitCertFastP
-        simp only [structUnitHeadFinal_at0 hz, ih.inferIO, ih.whnf, ih.defeq, ih.iotaCertsSpine]
+        unfold structUnitCertFinal structUnitCertFastP
+        simp only [structUnitHeadFinal_at0With natOps hz, ih.inferIO, ih.whnf, ih.defeq, ih.iotaCertsSpine]
         close_at0
       proofIrrel := fun d a b => by
-        unfold proofIrrelFinal proofIrrelFast proofIrrelFastP
-        simp only [isUnitLikeTyFinal_at0, ih.inferIO, ih.whnf, ih.defeq, ih.structUnitCert]
+        unfold proofIrrelFinal proofIrrelFastP
+        simp only [isUnitLikeTyFinal_at0With, ih.inferIO, ih.whnf, ih.defeq, ih.structUnitCert]
         close_at0
       propIrrel := fun d a b => by
-        unfold propIrrelFinal propIrrelFast propIrrelFastP
-        simp only [proofFastPairFinal_at0 hz, ih.inferIO, ih.whnf]
+        unfold propIrrelFinal propIrrelFastP
+        simp only [proofFastPairFinal_at0With natOps hz, ih.inferIO, ih.whnf]
         close_at0
       stuckIrrel := fun d a b => by
-        unfold stuckIrrelFinal stuckIrrelFast stuckIrrelFastP
-        simp only [etaCtorShapeFinal_at0 hz, ih.inferIO, ih.whnf, ih.structEtaCertWith,
+        unfold stuckIrrelFinal stuckIrrelFastP
+        simp only [etaCtorShapeFinal_at0With natOps hz, ih.inferIO, ih.whnf, ih.structEtaCertWith,
           ih.structUnitCert, ih.proofIrrel]
         close_at0
       defeqStuck := fun d a b => by
-        unfold defeqStuckFinal defeqStuckFast defeqStuckFastP
-        simp only [strLitDefEqStepLFinal_at0 hz, strLitDefEqStepRFinal_at0 hz,
+        unfold defeqStuckFinal defeqStuckFastP
+        simp only [strLitDefEqStepLFinal_at0With natOps hz, strLitDefEqStepRFinal_at0With natOps hz,
           ih.defeq, ih.etaCert, ih.defEqList, ih.stuckIrrel, ih.defeqTele]
         close_at0
       whnf := fun d e => by
-        unfold whnfFinal whnfFast whnfFastP
-        simp only [unfoldConstHeadFinal_at0 hz, unfoldDefinitionFinal_at0 hz, ih.whnf,
+        unfold whnfFinal whnfFastP
+        simp only [unfoldConstHeadFinal_at0With natOps hz, unfoldDefinitionFinal_at0With natOps hz, ih.whnf,
           ih.whnfCore, ih.reduceNat]
         close_at0
       iotaCertsSpine := fun d lic ty subsRev args => by
-        unfold iotaCertsSpineFinal iotaCertsSpineFast iotaCertsSpineFastP
+        unfold iotaCertsSpineFinal iotaCertsSpineFastP
         simp only [ih.whnf, ih.inferIO, ih.defeq, ih.iotaCertsSpine]
         close_at0
       structEtaProjCerts := fun d T us' targs b lpsT idxs => by
-        unfold structEtaProjCertsFinal structEtaProjCertsFast structEtaProjCertsFastP
+        unfold structEtaProjCertsFinal structEtaProjCertsFastP
         simp only [hff, ih.iotaCertsSpine, ih.structEtaProjCerts]
         close_at0
       etaCert := fun d ty₁ body₁ m₁ b => by
-        unfold etaCertFinal etaCertFast etaCertFastP
+        unfold etaCertFinal etaCertFastP
         simp only [ih.inferIO, ih.whnf, ih.defeq]
         close_at0
       defEqList := fun d as bs => by
-        unfold defEqListFinal defEqListFast defEqListFastP
+        unfold defEqListFinal defEqListFastP
         simp only [ih.defeq, ih.defEqList]
         close_at0
       defeq := fun d r a b => by
-        unfold defeqFinal defeqFast defeqFastP
-        simp only [proofFastPairFinal_at0 hz, classifyCtorPairFinal_at0 hz,
-          closedCtorHeadFinal_at0 hz, ih.whnf, ih.whnfCore, ih.defeq, ih.defeqCore]
+        unfold defeqFinal defeqFastP
+        simp only [proofFastPairFinal_at0With natOps hz, classifyCtorPairFinal_at0With natOps hz,
+          closedCtorHeadFinal_at0With natOps hz, ih.whnf, ih.whnfCore, ih.defeq, ih.defeqCore]
         close_at0
       whnfBetaSpine := fun d fn subsRev args => by
-        unfold whnfBetaSpineFinal whnfBetaSpineFast whnfBetaSpineFastP
+        unfold whnfBetaSpineFinal whnfBetaSpineFastP
         simp only [ih.inferIO, ih.defeq, ih.whnfCore, ih.whnfBetaSpine]
         close_at0
       inferIOAppSpine := fun d fnTy subsRev args => by
-        unfold inferIOAppSpineFinal inferIOAppSpineFast inferIOAppSpineFastP
+        unfold inferIOAppSpineFinal inferIOAppSpineFastP
         simp only [ih.inferIO, ih.defeq, ih.whnf, ih.inferIOAppSpine]
         close_at0
       inferIOForallTele := fun d e fvsRev => by
-        unfold inferIOForallTeleFinal inferIOForallTeleFast inferIOForallTeleFastP
+        unfold inferIOForallTeleFinal inferIOForallTeleFastP
         simp only [ih.inferIO, ih.whnf, ih.inferIOForallTele]
         close_at0
       inferIOLamTele := fun baseDepth k e fvsRev => by
-        unfold inferIOLamTeleFinal inferIOLamTeleFast inferIOLamTeleFastP
-        simp only [typeSortPWFinal_at0 hz, ih.inferIOLamTele, ih.inferIO, ih.whnf]
+        unfold inferIOLamTeleFinal inferIOLamTeleFastP
+        simp only [typeSortPWFinal_at0With natOps hz, ih.inferIOLamTele, ih.inferIO, ih.whnf]
         close_at0
       defeqTele := fun d isForall a b fvsRev => by
-        unfold defeqTeleFinal defeqTeleFast defeqTeleFastP
+        unfold defeqTeleFinal defeqTeleFastP
         simp only [ih.defeq, ih.defeqTele]
         close_at0 }
 
-private structure InferFinalAt0 (t : FinalTrie md) (fuel : Nat) : Prop where
-  infer : ∀ d e, inferFinal fuel (mkFinalEnvAt0 t) d e = inferFast fuel t 0 d e
+private structure InferFinalAt0 (natOps : Bool) (t : FinalTrie md) (fuel : Nat) : Prop where
+  infer : ∀ d e, inferFinal fuel (mkFinalEnvAt0With natOps t) d e = inferFastP { natOps } fuel t 0 d e
   inferAppSpine : ∀ d fnTy subsRev args,
-    inferAppSpineFinal fuel (mkFinalEnvAt0 t) d fnTy subsRev args =
-      inferAppSpineFast fuel t 0 d fnTy subsRev args
+    inferAppSpineFinal fuel (mkFinalEnvAt0With natOps t) d fnTy subsRev args =
+      inferAppSpineFastP { natOps } fuel t 0 d fnTy subsRev args
   inferForallTele : ∀ d e fvsRev,
-    inferForallTeleFinal fuel (mkFinalEnvAt0 t) d e fvsRev =
-      inferForallTeleFast fuel t 0 d e fvsRev
+    inferForallTeleFinal fuel (mkFinalEnvAt0With natOps t) d e fvsRev =
+      inferForallTeleFastP { natOps } fuel t 0 d e fvsRev
   inferLamTele : ∀ baseDepth k e fvsRev,
-    inferLamTeleFinal fuel (mkFinalEnvAt0 t) baseDepth k e fvsRev =
-      inferLamTeleFast fuel t 0 baseDepth k e fvsRev
+    inferLamTeleFinal fuel (mkFinalEnvAt0With natOps t) baseDepth k e fvsRev =
+      inferLamTeleFastP { natOps } fuel t 0 baseDepth k e fvsRev
 
-private theorem inferFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
-    ∀ fuel : Nat, InferFinalAt0 t fuel
+private theorem inferFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
+    ∀ fuel : Nat, InferFinalAt0 natOps t fuel
   | 0 =>
-    { infer := fun _ _ => by simp only [inferFinal, inferFast, inferFastP]
-      inferAppSpine := fun _ _ _ _ => by simp only [inferAppSpineFinal, inferAppSpineFast, inferAppSpineFastP]
-      inferForallTele := fun _ _ _ => by simp only [inferForallTeleFinal, inferForallTeleFast, inferForallTeleFastP]
-      inferLamTele := fun _ _ _ _ => by simp only [inferLamTeleFinal, inferLamTeleFast, inferLamTeleFastP] }
+    { infer := fun _ _ => by simp only [inferFinal, inferFastP]
+      inferAppSpine := fun _ _ _ _ => by simp only [inferAppSpineFinal, inferAppSpineFastP]
+      inferForallTele := fun _ _ _ => by simp only [inferForallTeleFinal, inferForallTeleFastP]
+      inferLamTele := fun _ _ _ _ => by simp only [inferLamTeleFinal, inferLamTeleFastP] }
   | fuel + 1 =>
-    let ih := inferFinal_at0 hz fuel
-    let hc := coreFinal_at0 hz fuel
-    have hff : ∀ k, finalFind? (mkFinalEnvAt0 t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
-    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0 t).trie sn i = indexedFindProj? t 0 sn i :=
+    let ih := inferFinal_at0With natOps hz fuel
+    let hc := coreFinal_at0With natOps hz fuel
+    have hff : ∀ k, finalFind? (mkFinalEnvAt0With natOps t).trie k = indexedFind? t 0 k := hz.finalFind?_eq
+    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0With natOps t).trie sn i = indexedFindProj? t 0 sn i :=
       hz.finalFindProj?_eq
-    have hnat : (mkFinalEnvAt0 t).hasNat = natLitSupportedIdx t 0 := rfl
-    have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
+    have hnat : (mkFinalEnvAt0With natOps t).hasNat = natLitSupportedIdx t 0 := rfl
+    have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
     { infer := fun d e => by
-        unfold inferFinal inferFast inferFastP
+        unfold inferFinal inferFastP
         cases e <;> simp only [hff, hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO,
-          Bool.not_not, typeSortPWFinal_at0 hz, ih.infer, ih.inferAppSpine,
+          Bool.not_not, typeSortPWFinal_at0With natOps hz, ih.infer, ih.inferAppSpine,
           ih.inferForallTele, ih.inferLamTele, hc.whnf, hc.defeq, hc.inferIO] <;> close_at0
       inferAppSpine := fun d fnTy subsRev args => by
-        unfold inferAppSpineFinal inferAppSpineFast inferAppSpineFastP
+        unfold inferAppSpineFinal inferAppSpineFastP
         simp only [hc.whnf, ih.infer, hc.defeq, ih.inferAppSpine]
         close_at0
       inferForallTele := fun d e fvsRev => by
-        unfold inferForallTeleFinal inferForallTeleFast inferForallTeleFastP
+        unfold inferForallTeleFinal inferForallTeleFastP
         simp only [ih.infer, hc.whnf, ih.inferForallTele]
         close_at0
       inferLamTele := fun baseDepth k e fvsRev => by
-        unfold inferLamTeleFinal inferLamTeleFast inferLamTeleFastP
-        simp only [typeSortPWFinal_at0 hz, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
+        unfold inferLamTeleFinal inferLamTeleFastP
+        simp only [typeSortPWFinal_at0With natOps hz, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
         close_at0 }
+
+theorem whnfFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
+    whnfFinal fuel (mkFinalEnvAt0With natOps t) d e = whnfFastP { natOps } fuel t 0 d e :=
+  (coreFinal_at0With natOps hz fuel).whnf d e
 
 theorem whnfFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
     whnfFinal fuel (mkFinalEnvAt0 t) d e = whnfFast fuel t 0 d e :=
-  (coreFinal_at0 hz fuel).whnf d e
+  whnfFinal_at0With true hz fuel d e
+
+theorem inferIOFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
+    inferIOFinal fuel (mkFinalEnvAt0With natOps t) d e = inferIOFastP { natOps } fuel t 0 d e :=
+  (coreFinal_at0With natOps hz fuel).inferIO d e
 
 theorem inferIOFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
     inferIOFinal fuel (mkFinalEnvAt0 t) d e = inferIOFast fuel t 0 d e :=
-  (coreFinal_at0 hz fuel).inferIO d e
+  inferIOFinal_at0With true hz fuel d e
+
+theorem inferFinal_eq_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
+    inferFinal fuel (mkFinalEnvAt0With natOps t) d e = inferFastP { natOps } fuel t 0 d e :=
+  (inferFinal_at0With natOps hz fuel).infer d e
 
 theorem inferFinal_eq_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
     inferFinal fuel (mkFinalEnvAt0 t) d e = inferFast fuel t 0 d e :=
-  (inferFinal_at0 hz fuel).infer d e
+  inferFinal_eq_at0With true hz fuel d e
+
+theorem isDefEqFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (a b : Expr md) :
+    isDefEqFinal fuel (mkFinalEnvAt0With natOps t) d a b = isDefEqFastP { natOps } fuel t 0 d a b :=
+  (coreFinal_at0With natOps hz fuel).defeq d true a b
 
 theorem isDefEqFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (a b : Expr md) :
     isDefEqFinal fuel (mkFinalEnvAt0 t) d a b = isDefEqFast fuel t 0 d a b :=
-  (coreFinal_at0 hz fuel).defeq d true a b
+  isDefEqFinal_at0With true hz fuel d a b
 
-theorem ensureSortFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
-    ensureSortFinal fuel (mkFinalEnvAt0 t) d e = ensureSortFast fuel t 0 d e := by
-  unfold ensureSortFinal ensureSortFast ensureSortFastP
-  rw [whnfFinal_at0 hz]
+theorem ensureSortFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
+    ensureSortFinal fuel (mkFinalEnvAt0With natOps t) d e = ensureSortFastP { natOps } fuel t 0 d e := by
+  unfold ensureSortFinal ensureSortFastP
+  rw [whnfFinal_at0With natOps hz]
   close_at0
 
-theorem annotateFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
+theorem ensureSortFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
+    ensureSortFinal fuel (mkFinalEnvAt0 t) d e = ensureSortFast fuel t 0 d e :=
+  ensureSortFinal_at0With true hz fuel d e
+
+theorem annotateFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
     ∀ (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md),
-      annotateFinal fuel (mkFinalEnvAt0 t) pre d e = annotateFast fuel t 0 pre d e
+      annotateFinal fuel (mkFinalEnvAt0With natOps t) pre d e = annotateFastP { natOps } fuel t 0 pre d e
   | 0, _, _, _ => rfl
   | fuel + 1, pre, d, e => by
-    unfold annotateFinal annotateFast annotateFastP
-    have hnat : (mkFinalEnvAt0 t).hasNat = natLitSupportedIdx t 0 := rfl
-    have hstr : (mkFinalEnvAt0 t).hasStr = strLitSupportedIdx t 0 := rfl
-    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0 t).trie sn i = indexedFindProj? t 0 sn i :=
+    unfold annotateFinal annotateFastP
+    have hnat : (mkFinalEnvAt0With natOps t).hasNat = natLitSupportedIdx t 0 := rfl
+    have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
+    have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0With natOps t).trie sn i = indexedFindProj? t 0 sn i :=
       hz.finalFindProj?_eq
     cases e <;> simp only [hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO, hasLetProjFO,
-      Bool.not_not, typeSortPWFinal_at0 hz, proofPWFinal_at0 hz,
-      annotateFinal_at0 hz fuel, inferIOFinal_at0 hz fuel, whnfFinal_at0 hz fuel,
-      inferFinal_eq_at0 hz fuel, (coreFinal_at0 hz fuel).defeq] <;> close_at0
+      Bool.not_not, typeSortPWFinal_at0With natOps hz, proofPWFinal_at0With natOps hz,
+      annotateFinal_at0With natOps hz fuel, inferIOFinal_at0With natOps hz fuel, whnfFinal_at0With natOps hz fuel,
+      inferFinal_eq_at0With natOps hz fuel, (coreFinal_at0With natOps hz fuel).defeq] <;> close_at0
+
+theorem annotateFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
+    (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md) :
+    annotateFinal fuel (mkFinalEnvAt0 t) pre d e = annotateFast fuel t 0 pre d e :=
+  annotateFinal_at0With true hz fuel pre d e
 
 /-! ## Part 2: Simulation & `constsResolve` closure on prefix `env` (`FinalEnvAgree`) -/
 
 private structure CoreFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) : Prop where
   reduceNat : ∀ d e, e.constsResolve env = true →
-    reduceNatFinal fuel ctx d e = reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    reduceNatFinal fuel ctx d e = reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ r, reduceNatFinal fuel ctx d e = .ok (some r) → r.constsResolve env = true
   extractNat : ∀ d e, e.constsResolve env = true →
-    extractNatFinal fuel ctx d e = extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e
+    extractNatFinal fuel ctx d e = extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e
   extractInt : ∀ d e, e.constsResolve env = true →
-    extractIntFinal fuel ctx d e = extractIntFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e
+    extractIntFinal fuel ctx d e = extractIntFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e
   extractBvOfNat : ∀ d w e, e.constsResolve env = true →
-    extractBvOfNatFinal fuel ctx d w e = extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w e
+    extractBvOfNatFinal fuel ctx d w e = extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w e
   extractChar : ∀ d e, e.constsResolve env = true →
-    extractCharFinal fuel ctx d e = extractCharFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e
+    extractCharFinal fuel ctx d e = extractCharFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e
   foldCharList : ∀ d e, e.constsResolve env = true →
-    foldCharListFinal fuel ctx d e = foldCharListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e
+    foldCharListFinal fuel ctx d e = foldCharListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e
   reducePrimUn1 : ∀ d r a, isPrimArity1Role ctx.prim r = true → a.constsResolve env = true →
-    reducePrimUn1Final fuel ctx d r a = reducePrimUn1FastP ctx.prim fuel (mkTrieOfEnv env) 0 d r a ∧
+    reducePrimUn1Final fuel ctx d r a = reducePrimUn1FastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d r a ∧
     ∀ out, reducePrimUn1Final fuel ctx d r a = .ok (some out) → out.constsResolve env = true
   reducePrimBin2 : ∀ d r a b, isPrimArity2Role ctx.prim r = true →
     a.constsResolve env = true → b.constsResolve env = true →
-    reducePrimBin2Final fuel ctx d r a b = reducePrimBin2FastP ctx.prim fuel (mkTrieOfEnv env) 0 d r a b ∧
+    reducePrimBin2Final fuel ctx d r a b = reducePrimBin2FastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d r a b ∧
     ∀ out, reducePrimBin2Final fuel ctx d r a b = .ok (some out) → out.constsResolve env = true
   reducePrimTri3 : ∀ d r a b c, isPrimArity3Role ctx.prim r = true →
     a.constsResolve env = true → b.constsResolve env = true → c.constsResolve env = true →
-    reducePrimTri3Final fuel ctx d r a b c = reducePrimTri3FastP ctx.prim fuel (mkTrieOfEnv env) 0 d r a b c ∧
+    reducePrimTri3Final fuel ctx d r a b c = reducePrimTri3FastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d r a b c ∧
     ∀ out, reducePrimTri3Final fuel ctx d r a b c = .ok (some out) → out.constsResolve env = true
   reducePrim : ∀ d e, e.constsResolve env = true →
-    reducePrimFinal fuel ctx d e = reducePrimFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    reducePrimFinal fuel ctx d e = reducePrimFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ out, reducePrimFinal fuel ctx d e = .ok (some out) → out.constsResolve env = true
   iotaRec : ∀ d (h : IotaRecHead md),
     env.find? h.recName = some (.recInfo h.cv h.majorIdx h.ruleParams h.rules) →
     (∀ a ∈ h.args, a.constsResolve env = true) →
-    iotaRecFinal fuel ctx d h = iotaRecFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h ∧
+    iotaRecFinal fuel ctx d h = iotaRecFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h ∧
     ∀ r, iotaRecFinal fuel ctx d h = .ok (some r) → r.constsResolve env = true
   majorToCtor : ∀ d rules major,
     (∀ rl ∈ rules, (env.find? rl.ctor).isSome = true) →
     major.constsResolve env = true →
-    majorToCtorFinal fuel ctx d rules major = majorToCtorFastP ctx.prim fuel (mkTrieOfEnv env) 0 d rules major ∧
+    majorToCtorFinal fuel ctx d rules major = majorToCtorFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d rules major ∧
     ∀ out, majorToCtorFinal fuel ctx d rules major = .ok out → out.constsResolve env = true
   structEtaCertWith : ∀ d a b wtb,
     a.constsResolve env = true → b.constsResolve env = true → wtb.constsResolve env = true →
-    structEtaCertWithFinal fuel ctx d a b wtb = structEtaCertWithFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b wtb
+    structEtaCertWithFinal fuel ctx d a b wtb = structEtaCertWithFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b wtb
   defeqCore : ∀ d r a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    defeqCoreFinal fuel ctx d r a b = defeqCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d r a b
+    defeqCoreFinal fuel ctx d r a b = defeqCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d r a b
   whnfCore : ∀ d e, e.constsResolve env = true →
-    whnfCoreFinal fuel ctx d e = whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    whnfCoreFinal fuel ctx d e = whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ out, whnfCoreFinal fuel ctx d e = .ok out → out.constsResolve env = true
   inferIO : ∀ d e, e.constsResolve env = true →
-    inferIOFinal fuel ctx d e = inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    inferIOFinal fuel ctx d e = inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ ty, inferIOFinal fuel ctx d e = .ok ty → ty.constsResolve env = true
   structUnitCert : ∀ d a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    structUnitCertFinal fuel ctx d a b = structUnitCertFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b
+    structUnitCertFinal fuel ctx d a b = structUnitCertFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b
   proofIrrel : ∀ d a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    proofIrrelFinal fuel ctx d a b = proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b
+    proofIrrelFinal fuel ctx d a b = proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b
   propIrrel : ∀ d a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    propIrrelFinal fuel ctx d a b = propIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b
+    propIrrelFinal fuel ctx d a b = propIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b
   stuckIrrel : ∀ d a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    stuckIrrelFinal fuel ctx d a b = stuckIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b
+    stuckIrrelFinal fuel ctx d a b = stuckIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b
   defeqStuck : ∀ d a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    defeqStuckFinal fuel ctx d a b = defeqStuckFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b
+    defeqStuckFinal fuel ctx d a b = defeqStuckFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b
   whnf : ∀ d e, e.constsResolve env = true →
-    whnfFinal fuel ctx d e = whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    whnfFinal fuel ctx d e = whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ out, whnfFinal fuel ctx d e = .ok out → out.constsResolve env = true
   iotaCertsSpine : ∀ d lic ty subsRev args,
     ty.constsResolve env = true →
@@ -749,30 +813,30 @@ private structure CoreFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) :
     (∀ s ∈ subsRev, s.constsResolve env = true) →
     (∀ a ∈ args, a.constsResolve env = true) →
     iotaCertsSpineFinal fuel ctx d lic ty subsRev args =
-      iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d lic ty subsRev args
+      iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d lic ty subsRev args
   structEtaProjCerts : ∀ d T us' targs b lpsT idxs,
     (env.find? T).isSome = true →
     (∀ a ∈ targs, a.constsResolve env = true) →
     b.constsResolve env = true →
     structEtaProjCertsFinal fuel ctx d T us' targs b lpsT idxs =
-      structEtaProjCertsFastP ctx.prim fuel (mkTrieOfEnv env) 0 d T us' targs b lpsT idxs
+      structEtaProjCertsFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d T us' targs b lpsT idxs
   etaCert : ∀ d ty₁ body₁ m₁ b,
     ty₁.constsResolve env = true → body₁.constsResolve env = true → b.constsResolve env = true →
     etaCertFinal fuel ctx d ty₁ body₁ m₁ b =
-      etaCertFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty₁ body₁ m₁ b
+      etaCertFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty₁ body₁ m₁ b
   defEqList : ∀ d as bs,
     (∀ a ∈ as, a.constsResolve env = true) → (∀ b ∈ bs, b.constsResolve env = true) →
-    defEqListFinal fuel ctx d as bs = defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d as bs
+    defEqListFinal fuel ctx d as bs = defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d as bs
   defeq : ∀ d r a b,
     a.constsResolve env = true → b.constsResolve env = true →
-    defeqFinal fuel ctx d r a b = defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d r a b
+    defeqFinal fuel ctx d r a b = defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d r a b
   whnfBetaSpine : ∀ d fn subsRev args,
     fn.constsResolve env = true →
     allBVarClosedFO subsRev = true →
     (∀ s ∈ subsRev, s.constsResolve env = true) →
     (∀ a ∈ args, a.constsResolve env = true) →
     whnfBetaSpineFinal fuel ctx d fn subsRev args =
-      whnfBetaSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d fn subsRev args ∧
+      whnfBetaSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d fn subsRev args ∧
     ∀ out, whnfBetaSpineFinal fuel ctx d fn subsRev args = .ok out → out.constsResolve env = true
   inferIOAppSpine : ∀ d fnTy subsRev args,
     fnTy.constsResolve env = true →
@@ -780,27 +844,27 @@ private structure CoreFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) :
     (∀ s ∈ subsRev, s.constsResolve env = true) →
     (∀ a ∈ args, a.constsResolve env = true) →
     inferIOAppSpineFinal fuel ctx d fnTy subsRev args =
-      inferIOAppSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d fnTy subsRev args ∧
+      inferIOAppSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d fnTy subsRev args ∧
     ∀ out, inferIOAppSpineFinal fuel ctx d fnTy subsRev args = .ok out → out.constsResolve env = true
   inferIOForallTele : ∀ d e fvsRev,
     e.constsResolve env = true →
     allBVarClosedFO fvsRev = true →
     (∀ s ∈ fvsRev, s.constsResolve env = true) →
     inferIOForallTeleFinal fuel ctx d e fvsRev =
-      inferIOForallTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e fvsRev
+      inferIOForallTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e fvsRev
   inferIOLamTele : ∀ baseDepth k e fvsRev,
     e.constsResolve env = true →
     allBVarClosedFO fvsRev = true →
     (∀ s ∈ fvsRev, s.constsResolve env = true) →
     inferIOLamTeleFinal fuel ctx baseDepth k e fvsRev =
-      inferIOLamTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 baseDepth k e fvsRev ∧
+      inferIOLamTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth k e fvsRev ∧
     ∀ out, inferIOLamTeleFinal fuel ctx baseDepth k e fvsRev = .ok out → out.constsResolve env = true
   defeqTele : ∀ d isForall a b fvsRev,
     a.constsResolve env = true → b.constsResolve env = true →
     allBVarClosedFO fvsRev = true →
     (∀ s ∈ fvsRev, s.constsResolve env = true) →
     defeqTeleFinal fuel ctx d isForall a b fvsRev =
-      defeqTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 d isForall a b fvsRev
+      defeqTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d isForall a b fvsRev
 
 private theorem getD_constsResolve {env : Env md} {xs : List (Expr md)} (i : Nat)
     (hxs : ∀ x ∈ xs, x.constsResolve env = true) :
@@ -967,14 +1031,16 @@ private theorem classifyNatRedFO_bin_res {env : Env md} {e a b : Expr md} {c : K
 
 private theorem natAddSuccStepFinal_eq {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) {e : Expr md} (he : e.constsResolve env = true) :
-    natAddSuccStepFinal ctx e = natAddSuccStepIdx (mkTrieOfEnv env) 0 e ∧
+    natAddSuccStepFinal ctx e =
+      (if ctx.effectivePrim.natOps then natAddSuccStepIdx (mkTrieOfEnv env) 0 e else none) ∧
     ∀ r, natAddSuccStepFinal ctx e = some r → r.constsResolve env = true := by
   have hag := mkTrieOfEnv_agree env
   have hnatE : ctx.hasNat = natLitSupportedIdx (mkTrieOfEnv env) 0 :=
     hfa.hasNat.trans (natLitSupportedIdx_eq hag).symm
   unfold natAddSuccStepFinal natAddSuccStepIdx
   cases hm : matchNatAddSuccFO e with
-  | none => exact ⟨rfl, fun _ h => nomatch h⟩
+  | none =>
+    cases hno : ctx.effectivePrim.natOps <;> exact ⟨rfl, fun _ h => nomatch h⟩
   | step b k =>
     dsimp only
     have hshape : (env.find? natAddName).isSome = true ∧ b.constsResolve env = true := by
@@ -1008,24 +1074,31 @@ private theorem natAddSuccStepFinal_eq {env : Env md} {ctx : FinalEnv md}
         | letE _ _ _ _ | proj _ _ _ => exact nomatch hm
       | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
       | lit _ | proj _ _ _ => exact nomatch hm
-    have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-      (natAddTyOkFinal_eq hfa hshape.1).trans (natAddTyOkIdx_eq hag).symm
+    have htyE : natAddTyOkFinal ctx = (ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+      change natAddTyOkFinal ctx = (ctx.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0)
+      rw [natAddTyOkFinal_eq hfa hshape.1, natAddTyOkIdx_eq hag]
     rw [hnatE, htyE]
-    refine ⟨rfl, fun r hr => ?_⟩
-    by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkIdx (mkTrieOfEnv env) 0) = true
-    · rw [if_pos hg] at hr
-      obtain rfl := Option.some.inj hr
-      have hsup : natLitSupported env = true :=
-        (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
-      obtain ⟨hn, hnz, hnsu⟩ := constsResolve_natLit_of_supported hsup
-      simp only [Expr.constsResolve, Bool.and_eq_true]
-      refine ⟨hnsu, ?_⟩
-      unfold natAddLitFO
-      split
-      · exact hshape.2
-      · simp only [Expr.constsResolve, Bool.and_eq_true]
-        exact ⟨⟨hshape.1, hshape.2⟩, ⟨hn, hnz⟩, hnsu⟩
-    · rw [if_neg hg] at hr; exact nomatch hr
+    cases hno : ctx.effectivePrim.natOps with
+    | false =>
+      simp only [Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨trivial, fun _ hr => nomatch hr⟩
+    | true =>
+      simp only [Bool.true_and, ↓reduceIte]
+      refine ⟨trivial, fun r hr => ?_⟩
+      by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkIdx (mkTrieOfEnv env) 0) = true
+      · rw [if_pos hg] at hr
+        obtain rfl := Option.some.inj hr
+        have hsup : natLitSupported env = true :=
+          (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+        obtain ⟨hn, hnz, hnsu⟩ := constsResolve_natLit_of_supported hsup
+        simp only [Expr.constsResolve, Bool.and_eq_true]
+        refine ⟨hnsu, ?_⟩
+        unfold natAddLitFO
+        split
+        · exact hshape.2
+        · simp only [Expr.constsResolve, Bool.and_eq_true]
+          exact ⟨⟨hshape.1, hshape.2⟩, ⟨hn, hnz⟩, hnsu⟩
+      · rw [if_neg hg] at hr; exact nomatch hr
 
 private theorem natOffsetViewFO_res {env : Env md} :
     ∀ {e b : Expr md} {k : Nat} {ua : Bool},
@@ -1608,10 +1681,10 @@ private theorem recFireComparandsFO_constsResolve {env : Env md} (hwf : EnvWF en
     exact take_constsResolve rl.ctorParams hargs
 
 private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
-    (hfa : FinalEnvAgree env ctx) (hnop : NatOpGuardInv env) {fuel : Nat}
+    (hfa : FinalEnvAgree env ctx) (hnop : ctx.natOps = true → NatOpGuardInv env) {fuel : Nat}
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
-      reduceNatFinal (fuel + 1) ctx d e = reduceNatFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e ∧
+      reduceNatFinal (fuel + 1) ctx d e = reduceNatFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e ∧
       ∀ r, reduceNatFinal (fuel + 1) ctx d e = .ok (some r) → r.constsResolve env = true := by
   intro d e he
   have hag := mkTrieOfEnv_agree env
@@ -1630,7 +1703,7 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
       obtain ⟨hwEq, hwRes⟩ := ih.whnf d b hb
       rw [hwEq]
       refine ⟨by close_at0, fun r hr => ?_⟩
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
       | error _ => (try simp only [hw] at hr); exact nomatch hr
       | ok wb =>
         try dsimp only
@@ -1649,15 +1722,17 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
   | pred b =>
     try dsimp only
     obtain ⟨hp, hb⟩ := classifyNatRedFO_pred_res he hcl
-    have hps : natOpStoredFinal ctx natPredName = natOpStoredIdx (mkTrieOfEnv env) 0 natPredName :=
-      (natOpStoredFinal_eq hfa hp).trans (natOpStoredIdx_eq hag natPredName).symm
+    have hps : natOpStoredFinal ctx natPredName =
+        (ctx.effectivePrim.natOps && natOpStoredIdx (mkTrieOfEnv env) 0 natPredName) := by
+      change natOpStoredFinal ctx natPredName = (ctx.natOps && natOpStoredIdx (mkTrieOfEnv env) 0 natPredName)
+      rw [natOpStoredFinal_eq hfa hp, natOpStoredIdx_eq hag natPredName]
     rw [hps]
-    by_cases hpred : natOpStoredIdx (mkTrieOfEnv env) 0 natPredName = true
+    by_cases hpred : (ctx.effectivePrim.natOps && natOpStoredIdx (mkTrieOfEnv env) 0 natPredName) = true
     · (rw [if_pos hpred] <;> try rw [if_pos hpred])
       obtain ⟨hwEq, _⟩ := ih.whnf d b hb
       rw [hwEq]
       refine ⟨by close_at0, fun r hr => ?_⟩
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
       | error _ => (try simp only [hw] at hr); exact nomatch hr
       | ok wa =>
         try dsimp only
@@ -1669,8 +1744,8 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
           try simp only [hraw] at hr
           obtain rfl := Option.some.inj (SilentM.ok.inj hr)
           have hstored : natOpStored env natPredName = true :=
-            (natOpStoredIdx_eq hag natPredName).symm.trans hpred
-          have hguard := hnop natPredName
+            (natOpStoredIdx_eq hag natPredName).symm.trans ((Bool.and_eq_true _ _).mp hpred).2
+          have hguard := hnop ((Bool.and_eq_true _ _).mp hpred).1 natPredName
             (Or.inl (by simp [natOpNames, natPredName])) hstored
           unfold natOpGuard at hguard
           have hns : natLitSupported env = true :=
@@ -1682,28 +1757,33 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
   | bin c a b =>
     try dsimp only
     obtain ⟨hc, ha, hb⟩ := classifyNatRedFO_bin_res he hcl
-    have hns : natOpStoredFinal ctx c = natOpStoredIdx (mkTrieOfEnv env) 0 c :=
-      (natOpStoredFinal_eq hfa hc).trans (natOpStoredIdx_eq hag c).symm
+    have hbinEq : (isNatBinOp c && natOpStoredFinal ctx c) =
+        (ctx.effectivePrim.natOps && isNatBinOp c && natOpStoredIdx (mkTrieOfEnv env) 0 c) := by
+      change (isNatBinOp c && natOpStoredFinal ctx c) =
+        (ctx.natOps && isNatBinOp c && natOpStoredIdx (mkTrieOfEnv env) 0 c)
+      rw [natOpStoredFinal_eq hfa hc, natOpStoredIdx_eq hag c]
+      cases ctx.natOps <;> cases isNatBinOp c <;> simp
     have haddCond :
         (keyEqFO c natAddName && natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkFinal ctx) =
         (keyEqFO c natAddName && natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-          natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+          ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0) := by
       by_cases hca : keyEqFO c natAddName = true
       · have hceq : c = natAddName := eq_of_beq (by rwa [keyEqFO_eq] at hca)
         rw [hceq] at hc
-        have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-          (natAddTyOkFinal_eq hfa hc).trans (natAddTyOkIdx_eq hag).symm
-        rw [htyE]
+        have htyE : natAddTyOkFinal ctx = (ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+          change natAddTyOkFinal ctx = (ctx.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0)
+          rw [natAddTyOkFinal_eq hfa hc, natAddTyOkIdx_eq hag]
+        rw [htyE, ← Bool.and_assoc]
       · have hcf : keyEqFO c natAddName = false := Bool.eq_false_iff.mpr hca
         simp only [hcf, Bool.false_and]
-    rw [hns, hnatE]
-    by_cases hbin : (isNatBinOp c && natOpStoredIdx (mkTrieOfEnv env) 0 c) = true
+    rw [hbinEq, hnatE]
+    by_cases hbin : (ctx.effectivePrim.natOps && isNatBinOp c && natOpStoredIdx (mkTrieOfEnv env) 0 c) = true
     · (rw [if_pos hbin] <;> try rw [if_pos hbin])
       obtain ⟨hwaEq, _⟩ := ih.whnf d a ha
       obtain ⟨hwbEq, _⟩ := ih.whnf d b hb
       rw [hwaEq, hwbEq, haddCond]
       refine ⟨by close_at0, fun r hr => ?_⟩
-      cases hwa : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hwa : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => (try simp only [hwa] at hr); exact nomatch hr
       | ok wa =>
         try dsimp only
@@ -1725,7 +1805,7 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
         | some n₁ =>
           try dsimp only
           try simp only [hna] at hr
-          cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+          cases hwb : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
           | error _ => (try simp only [hwb] at hr); exact nomatch hr
           | ok wb =>
             try dsimp only
@@ -1741,7 +1821,8 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
                 rw [← natOpStoredIdx_eq hag c]
                 exact (Bool.and_eq_true _ _ |>.mp hbin).2
               have hmemOp : c ∈ natOpNames ∨ c ∈ natDivModNames := by
-                have his : isNatBinOp c = true := (Bool.and_eq_true _ _ |>.mp hbin).1
+                have his : isNatBinOp c = true :=
+                  ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hbin).1).2
                 cases c with
                 | id _ | aux _ _ => simp [isNatBinOp] at his
                 | role r =>
@@ -1752,14 +1833,15 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
                         natLandName, natLorName, natXorName, natShiftLeftName, natShiftRightName,
                         roleKey]
                     | exact Bool.noConfusion his
-              exact constsResolve_natOpResult (hnop c hmemOp hstored) hres
+              exact constsResolve_natOpResult
+                (hnop ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hbin).1).1 c hmemOp hstored) hres
     · (rw [if_neg hbin] <;> try rw [if_neg hbin])
       exact ⟨rfl, fun _ h => nomatch (SilentM.ok.inj h)⟩
 
 private theorem step_sim_extractNat {env : Env md} {ctx : FinalEnv md} {fuel : Nat}
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
-      extractNatFinal (fuel + 1) ctx d e = extractNatFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
+      extractNatFinal (fuel + 1) ctx d e = extractNatFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
   intro d e he
   unfold extractNatFinal extractNatFastP
   cases rawNatLit?FO e with
@@ -1767,12 +1849,12 @@ private theorem step_sim_extractNat {env : Env md} {ctx : FinalEnv md} {fuel : N
   | none =>
     try dsimp only
     rw [(ih.whnf d e he).1]
-    cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e <;> rfl
+    cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e <;> rfl
 
 private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : Nat}
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
-      extractIntFinal (fuel + 1) ctx d e = extractIntFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
+      extractIntFinal (fuel + 1) ctx d e = extractIntFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
   intro d e he
   unfold extractIntFinal extractIntFastP
   cases hm : matchIntCtorFO e with
@@ -1782,7 +1864,7 @@ private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : N
     rw [h1] at he
     have ha : a.constsResolve env = true := (Bool.and_eq_true _ _ |>.mp he).2
     rw [ih.extractNat d a ha]
-    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
     | error _ => rfl
     | ok optN => cases optN <;> rfl
   | negSucc a =>
@@ -1791,14 +1873,14 @@ private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : N
     rw [h1] at he
     have ha : a.constsResolve env = true := (Bool.and_eq_true _ _ |>.mp he).2
     rw [ih.extractNat d a ha]
-    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
     | error _ => rfl
     | ok optN => cases optN <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwEq, hwRes⟩ := ih.whnf d e he
     rw [hwEq]
-    cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e with
+    cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e with
     | error _ => rfl
     | ok w =>
       try dsimp only
@@ -1808,14 +1890,14 @@ private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : N
         try dsimp only
         rw [matchIntCtorFO_ofNat hmw] at hwR
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hwR).2]
-        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
         | error _ => rfl
         | ok optN => cases optN <;> rfl
       | negSucc a =>
         try dsimp only
         rw [matchIntCtorFO_negSucc hmw] at hwR
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hwR).2]
-        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
         | error _ => rfl
         | ok optN => cases optN <;> rfl
       | none => rfl
@@ -1825,7 +1907,7 @@ private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d w e, e.constsResolve env = true →
       extractBvOfNatFinal (fuel + 1) ctx d w e =
-        extractBvOfNatFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d w e := by
+        extractBvOfNatFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d w e := by
   intro d w e he
   have hag := mkTrieOfEnv_agree env
   unfold extractBvOfNatFinal extractBvOfNatFastP
@@ -1835,14 +1917,14 @@ private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
     rw [matchBvOfNatFO_some hm] at he
     simp only [Expr.constsResolve, Bool.and_eq_true] at he
     rw [ih.extractNat d p.width he.1.2, ih.extractNat d p.val he.2]
-    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d p.width with
+    cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d p.width with
     | error _ => rfl
     | ok optW => cases optW <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwcEq, hwcRes⟩ := ih.whnfCore d e he
     rw [hwcEq]
-    cases hwc : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e with
+    cases hwc : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e with
     | error _ => rfl
     | ok w1 =>
       try dsimp only
@@ -1853,7 +1935,7 @@ private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
         rw [matchBvOfNatFO_some hmw] at hw1R
         simp only [Expr.constsResolve, Bool.and_eq_true] at hw1R
         rw [ih.extractNat d p.width hw1R.1.2, ih.extractNat d p.val hw1R.2]
-        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d p.width with
+        cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d p.width with
         | error _ => rfl
         | ok optW => cases optW <;> rfl
       | none =>
@@ -1868,7 +1950,7 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
       extractCharFinal (fuel + 1) ctx d e =
-        extractCharFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
+        extractCharFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
   intro d e he
   have hag := mkTrieOfEnv_agree env
   unfold extractCharFinal extractCharFastP
@@ -1877,14 +1959,14 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
     try dsimp only
     rw [matchCharOfNatFO_some hm] at he
     rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp he).2]
-    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
     | error _ => rfl
     | ok optCp => cases optCp <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwcEq, hwcRes⟩ := ih.whnfCore d e he
     rw [hwcEq]
-    cases hwc : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e with
+    cases hwc : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e with
     | error _ => rfl
     | ok w1 =>
       try dsimp only
@@ -1894,7 +1976,7 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
         try dsimp only
         rw [matchCharOfNatFO_some hmw] at hw1R
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hw1R).2]
-        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        cases extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
         | error _ => rfl
         | ok optCp => cases optCp <;> rfl
       | none =>
@@ -1903,17 +1985,20 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
             | some w2 => extractCharFinal fuel ctx d w2
             | none => .ok none) =
             (match unfoldDefinitionIdx (mkTrieOfEnv env) 0 w1 with
-            | some w2 => extractCharFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w2
+            | some w2 => extractCharFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w2
             | none => .ok none) := by
           rw [unfoldDefinitionFinal_eq hfa hw1R, unfoldDefinitionIdx_eq hag]
           cases hu : unfoldDefinition env w1 with
           | none => rfl
           | some w2 => exact ih.extractChar d w2 (constsResolve_unfoldDefinition hwf hw1R hu)
+        have hpcE : (ctx.effectivePrim.any && isPrimRedCandidate ctx.effectivePrim w1) =
+            (ctx.prim.any && isPrimRedCandidate ctx.prim w1) := rfl
+        rw [hpcE]
         by_cases hpc : (ctx.prim.any && isPrimRedCandidate ctx.prim w1) = true
         · (rw [if_pos hpc] <;> try rw [if_pos hpc])
           obtain ⟨hrEq, hrRes⟩ := ih.reducePrim d w1 hw1R
           rw [hrEq]
-          cases hr : reducePrimFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w1 with
+          cases hr : reducePrimFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w1 with
           | error _ => rfl
           | ok optR =>
             try dsimp only
@@ -1927,14 +2012,14 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
       foldCharListFinal (fuel + 1) ctx d e =
-        foldCharListFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
+        foldCharListFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e := by
   intro d e he
   have hTyEq : ∀ tyE : Expr md, tyE.constsResolve env = true →
       (if isCharConstFO tyE then .ok true
        else match whnfFinal fuel ctx d tyE with
          | .error _ => .error () | .ok wTy => .ok (isCharConstFO wTy) : SilentM md Bool) =
       (if isCharConstFO tyE then .ok true
-       else match whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tyE with
+       else match whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tyE with
          | .error _ => .error () | .ok wTy => .ok (isCharConstFO wTy)) := by
     intro tyE hty
     by_cases hc : isCharConstFO tyE = true
@@ -1989,7 +2074,7 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
        | .nil tyE =>
          let tyOk : SilentM md Bool :=
            if isCharConstFO tyE then .ok true
-           else match whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tyE with
+           else match whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tyE with
              | .error _ => .error () | .ok wTy => .ok (isCharConstFO wTy)
          match tyOk with
          | .error _ => .error ()
@@ -1997,7 +2082,7 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
        | .cons tyE chE tlE =>
          let tyOk : SilentM md Bool :=
            if isCharConstFO tyE then .ok true
-           else match whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tyE with
+           else match whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tyE with
              | .error _ => .error () | .ok wTy => .ok (isCharConstFO wTy)
          match tyOk with
          | .error _ => .error ()
@@ -2005,7 +2090,7 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
            match ok with
            | false => .ok none
            | true =>
-             match extractCharFastP ctx.prim fuel (mkTrieOfEnv env) 0 d chE with
+             match extractCharFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d chE with
              | .error _ => .error ()
              | .ok optCp =>
                match optCp with
@@ -2014,7 +2099,7 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
                  match hcp : isValidCharScalarFO cp with
                  | false => .ok none
                  | true =>
-                   match foldCharListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tlE with
+                   match foldCharListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tlE with
                    | .error _ => .error ()
                    | .ok optTl =>
                      match optTl with
@@ -2042,7 +2127,7 @@ private theorem step_sim_foldCharList {env : Env md} {ctx : FinalEnv md} {fuel :
     try dsimp only
     obtain ⟨hwEq, hwRes⟩ := ih.whnf d e he
     rw [hwEq]
-    cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e with
+    cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e with
     | error _ => rfl
     | ok w =>
       try dsimp only
@@ -2063,7 +2148,7 @@ private theorem step_sim_reducePrimUn1 {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) {fuel : Nat} (ih : CoreFinalSim env ctx fuel) :
     ∀ d r a, isPrimArity1Role ctx.prim r = true → a.constsResolve env = true →
       reducePrimUn1Final (fuel + 1) ctx d r a =
-        reducePrimUn1FastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d r a ∧
+        reducePrimUn1FastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d r a ∧
       ∀ out, reducePrimUn1Final (fuel + 1) ctx d r a = .ok (some out) →
         out.constsResolve env = true := by
   intro d r a hrole ha
@@ -2080,7 +2165,7 @@ private theorem step_sim_reducePrimUn1 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [ih.foldCharList d a ha]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hf : foldCharListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hf : foldCharListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hf] at hout; exact nomatch hout
       | ok optBuf =>
         simp only [hf] at hout
@@ -2106,7 +2191,7 @@ private theorem step_sim_reducePrimUn1 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [ih.extractInt d a ha]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hf : extractIntFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hf : extractIntFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hf] at hout; exact nomatch hout
       | ok optA =>
         simp only [hf] at hout
@@ -2133,7 +2218,7 @@ private theorem step_sim_reducePrimUn1 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [ih.extractChar d a ha]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hf : extractCharFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hf : extractCharFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hf] at hout; exact nomatch hout
       | ok optCp =>
         simp only [hf] at hout
@@ -2159,7 +2244,7 @@ private theorem step_sim_reducePrimUn1 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [(ih.whnf d a ha).1]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hw] at hout; exact nomatch hout
       | ok wa =>
         simp only [hw] at hout
@@ -2194,7 +2279,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
     ∀ d r a b, isPrimArity2Role ctx.prim r = true →
       a.constsResolve env = true → b.constsResolve env = true →
       reducePrimBin2Final (fuel + 1) ctx d r a b =
-        reducePrimBin2FastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d r a b ∧
+        reducePrimBin2FastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d r a b ∧
       ∀ out, reducePrimBin2Final (fuel + 1) ctx d r a b = .ok (some out) →
         out.constsResolve env = true := by
   intro d r a b hrole ha hb
@@ -2218,14 +2303,14 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
       rw [ih.extractInt d a ha, ih.extractInt d b hb]
       refine ⟨rfl, fun out hout => ?_⟩
       have hIs : intCtorsSupported env = true := (intCtorsSupportedIdx_eq hag).symm.trans hs
-      cases hfa' : extractIntFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hfa' : extractIntFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hfa'] at hout; exact nomatch hout
       | ok optA =>
         simp only [hfa'] at hout
         cases optA with
         | none => exact nomatch (SilentM.ok.inj hout)
         | some sa =>
-          cases hfb' : extractIntFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+          cases hfb' : extractIntFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
           | error _ => simp only [hfb'] at hout; exact nomatch hout
           | ok optB =>
             simp only [hfb'] at hout
@@ -2260,14 +2345,14 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
       rw [ih.extractInt d a ha, ih.extractNat d b hb]
       refine ⟨rfl, fun out hout => ?_⟩
       have hIs : intCtorsSupported env = true := (intCtorsSupportedIdx_eq hag).symm.trans hs
-      cases hfa' : extractIntFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hfa' : extractIntFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hfa'] at hout; exact nomatch hout
       | ok optA =>
         simp only [hfa'] at hout
         cases optA with
         | none => exact nomatch (SilentM.ok.inj hout)
         | some sa =>
-          cases hfb' : extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+          cases hfb' : extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
           | error _ => simp only [hfb'] at hout; exact nomatch hout
           | ok optN =>
             simp only [hfb'] at hout
@@ -2293,11 +2378,11 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [ih.extractNat d a ha]
       have hBvE : ∀ w, extractBvOfNatFinal fuel ctx d w b =
-          extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b :=
+          extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w b :=
         fun w => ih.extractBvOfNat d w b hb
       simp only [hBvE]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hw : extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hw : extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hw] at hout; exact nomatch hout
       | ok optW =>
         simp only [hw] at hout
@@ -2307,7 +2392,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
           dsimp only at hout
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at hout
-            cases hn : extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b with
+            cases hn : extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w b with
             | error _ => simp only [hn] at hout; exact nomatch hout
             | ok optN =>
               simp only [hn] at hout
@@ -2334,7 +2419,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
     · (rw [if_pos hs] <;> try rw [if_pos hs])
       rw [(ih.whnf d a ha).1, (ih.whnf d b hb).1]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hwa : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hwa : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hwa] at hout; exact nomatch hout
       | ok wa =>
         simp only [hwa] at hout
@@ -2342,7 +2427,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
         | none => simp only [hs1] at hout; exact nomatch (SilentM.ok.inj hout)
         | some s₁ =>
           simp only [hs1] at hout
-          cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+          cases hwb : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
           | error _ => simp only [hwb] at hout; exact nomatch hout
           | ok wb =>
             simp only [hwb] at hout
@@ -2372,7 +2457,7 @@ private theorem step_sim_reducePrimTri3 {env : Env md} {ctx : FinalEnv md}
     ∀ d r a b c, isPrimArity3Role ctx.prim r = true →
       a.constsResolve env = true → b.constsResolve env = true → c.constsResolve env = true →
       reducePrimTri3Final (fuel + 1) ctx d r a b c =
-        reducePrimTri3FastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d r a b c ∧
+        reducePrimTri3FastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d r a b c ∧
       ∀ out, reducePrimTri3Final (fuel + 1) ctx d r a b c = .ok (some out) →
         out.constsResolve env = true := by
   intro d r a b c hrole ha hb hc
@@ -2393,14 +2478,14 @@ private theorem step_sim_reducePrimTri3 {env : Env md} {ctx : FinalEnv md}
         rw [← boolCtorsSupportedIdx_eq hag]; exact (Bool.and_eq_true _ _ |>.mp hs).2
       rw [ih.extractNat d a ha]
       have hBvB : ∀ w, extractBvOfNatFinal fuel ctx d w b =
-          extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b :=
+          extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w b :=
         fun w => ih.extractBvOfNat d w b hb
       have hBvC : ∀ w, extractBvOfNatFinal fuel ctx d w c =
-          extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w c :=
+          extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w c :=
         fun w => ih.extractBvOfNat d w c hc
       simp only [hBvB, hBvC]
       refine ⟨rfl, fun out hout => ?_⟩
-      cases hw : extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+      cases hw : extractNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
       | error _ => simp only [hw] at hout; exact nomatch hout
       | ok optW =>
         simp only [hw] at hout
@@ -2410,14 +2495,14 @@ private theorem step_sim_reducePrimTri3 {env : Env md} {ctx : FinalEnv md}
           dsimp only at hout
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at hout
-            cases hl : extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b with
+            cases hl : extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w b with
             | error _ => simp only [hl] at hout; exact nomatch hout
             | ok optL =>
               simp only [hl] at hout
               cases optL with
               | none => exact nomatch (SilentM.ok.inj hout)
               | some l =>
-                cases hr : extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w c with
+                cases hr : extractBvOfNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d w c with
                 | error _ => simp only [hr] at hout; exact nomatch hout
                 | ok optR =>
                   simp only [hr] at hout
@@ -2436,12 +2521,14 @@ private theorem step_sim_reducePrim {env : Env md} {ctx : FinalEnv md} {fuel : N
     (ih : CoreFinalSim env ctx fuel) :
     ∀ d e, e.constsResolve env = true →
       reducePrimFinal (fuel + 1) ctx d e =
-        reducePrimFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d e ∧
+        reducePrimFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d e ∧
       ∀ out, reducePrimFinal (fuel + 1) ctx d e = .ok (some out) →
         out.constsResolve env = true := by
   intro d e he
   have hag := mkTrieOfEnv_agree env
   unfold reducePrimFinal reducePrimFastP
+  have hclE : classifyPrimRedFO ctx.effectivePrim e = classifyPrimRedFO ctx.prim e := rfl
+  rw [hclE]
   cases hcl : classifyPrimRedFO ctx.prim e with
   | none => exact ⟨rfl, fun _ h => nomatch (SilentM.ok.inj h)⟩
   | un1 r a =>
@@ -2478,7 +2565,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
     ∀ d (h : IotaRecHead md),
       env.find? h.recName = some (.recInfo h.cv h.majorIdx h.ruleParams h.rules) →
       (∀ a ∈ h.args, a.constsResolve env = true) →
-      iotaRecFinal (fuel + 1) ctx d h = iotaRecFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d h ∧
+      iotaRecFinal (fuel + 1) ctx d h = iotaRecFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d h ∧
       ∀ r, iotaRecFinal (fuel + 1) ctx d h = .ok (some r) → r.constsResolve env = true := by
   intro d h hrecFind hargsRes
   have hag := mkTrieOfEnv_agree env
@@ -2575,7 +2662,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
            | true =>
              let paramOk : SilentM md Bool :=
                if hit.mr.rule.compareParams then
-                 defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d
+                 defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d
                    (hit.mr.margs.take hit.mr.rule.ctorParams) comps.2
                else .ok true
              match paramOk with
@@ -2591,7 +2678,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                      let recTyInst := exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type
                      if slotsNeverFO recTyInst recArity then .ok true
                      else
-                       iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true recTyInst []
+                       iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true recTyInst []
                          (h.args.take h.majorIdx ++ [hit.major])
                  match ok1Step with
                  | .error _ => .error ()
@@ -2610,7 +2697,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                            if slotsNeverFO hit.mr.cvj.type ctorArity ||
                                slotsNeverFO ctorTyInst ctorArity then .ok true
                            else
-                             iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] hit.mr.margs
+                             iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] hit.mr.margs
                          match ok2Step with
                          | .error _ => .error ()
                          | .ok ok2 =>
@@ -2621,7 +2708,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                              else
                                match piResidualFO ctorTyInst hit.mr.margs with
                                | some residual =>
-                                 defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d
+                                 defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d
                                    (residual.getAppArgsFast.drop hit.mr.rule.ctorParams)
                                    ((h.args.take h.majorIdx).drop h.ruleParams)
                                | none => .ok false
@@ -2792,7 +2879,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                   h.args h.ruleParams).2
             else .ok true) =
             (if hit.mr.rule.compareParams then
-              defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (hit.mr.margs.take hit.mr.rule.ctorParams)
+              defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (hit.mr.margs.take hit.mr.rule.ctorParams)
                 (recFireComparandsFO hit.mr.rule h.cv.levelParams h.us hit.mr.cvj.levelParams
                   h.args h.ruleParams).2
             else .ok true) := by
@@ -2804,7 +2891,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
           try dsimp only
           rw [hparamEq]
           cases (if hit.mr.rule.compareParams then
-              defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (hit.mr.margs.take hit.mr.rule.ctorParams)
+              defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (hit.mr.margs.take hit.mr.rule.ctorParams)
                 (recFireComparandsFO hit.mr.rule h.cv.levelParams h.us hit.mr.cvj.levelParams
                   h.args h.ruleParams).2
             else .ok true) with
@@ -2833,7 +2920,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                   (if slotsNeverFO h.cv.type (h.majorIdx + 1) then SilentM.ok true
                    else if slotsNeverFO (exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type)
                        (h.majorIdx + 1) then .ok true
-                   else iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true
+                   else iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true
                      (exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type) []
                      (h.args.take h.majorIdx ++ [hit.major])) := by
                 rw [ih.iotaCertsSpine d true _ [] _ htyRecRes rfl (fun _ hx => nomatch hx) hmajArgsRes]
@@ -2842,7 +2929,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
               cases (if slotsNeverFO h.cv.type (h.majorIdx + 1) then SilentM.ok true
                   else if slotsNeverFO (exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type)
                       (h.majorIdx + 1) then .ok true
-                  else iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true
+                  else iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true
                     (exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type) []
                     (h.args.take h.majorIdx ++ [hit.major])) with
               | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
@@ -2864,7 +2951,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                     cases (if slotsNeverFO hit.mr.cvj.type (hit.mr.rule.ctorParams + hit.mr.rule.nfields) ||
                         slotsNeverFO (exprInstLevelParamsFO hit.mr.cvj.levelParams hit.mr.usj hit.mr.cvj.type)
                           (hit.mr.rule.ctorParams + hit.mr.rule.nfields) then SilentM.ok true
-                      else iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true
+                      else iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true
                         (exprInstLevelParamsFO hit.mr.cvj.levelParams hit.mr.usj hit.mr.cvj.type)
                         [] hit.mr.margs) with
                     | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
@@ -2891,7 +2978,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                               rw [Expr.getAppArgsFast_eq]
                               exact drop_constsResolve _ (constsResolve_getAppArgs hresR)
                             rw [ih.defEqList d _ _ hdropR (drop_constsResolve _ (take_constsResolve _ hargsRes))]
-                            cases defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d
+                            cases defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d
                                 (residual.getAppArgsFast.drop hit.mr.rule.ctorParams)
                                 ((h.args.take h.majorIdx).drop h.ruleParams) with
                             | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
@@ -2910,7 +2997,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
       try dsimp only
       obtain ⟨hmtcEq, hmtcRes⟩ := ih.majorToCtor d h.rules _ (hrc.of_find hrecFind) hrawRes
       rw [hmtcEq]
-      cases hmtc : majorToCtorFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h.rules _ with
+      cases hmtc : majorToCtorFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h.rules _ with
       | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
       | ok majorK =>
         try dsimp only
@@ -2926,7 +3013,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
   · (rw [if_neg hk] <;> try rw [if_neg hk])
     obtain ⟨hs1Eq, hs1Res⟩ := natAddSuccStepFinal_eq hfa hrawRes
     rw [hs1Eq]
-    cases hs1 : natAddSuccStepIdx (mkTrieOfEnv env) 0 _ with
+    cases hs1 : (if ctx.effectivePrim.natOps then natAddSuccStepIdx (mkTrieOfEnv env) 0 _ else none) with
     | some majorS =>
       try dsimp only
       have hmSRes := hs1Res majorS (hs1Eq.trans hs1)
@@ -2938,14 +3025,14 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
       try dsimp only
       obtain ⟨hwEq, hwRes⟩ := ih.whnf d _ hrawRes
       rw [hwEq]
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
       | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
       | ok major0 =>
         try dsimp only
         have hm0Res := hwRes major0 (hwEq.trans hw)
         obtain ⟨hs2Eq, hs2Res⟩ := natAddSuccStepFinal_eq hfa hm0Res
         rw [hs2Eq]
-        cases hs2 : natAddSuccStepIdx (mkTrieOfEnv env) 0 major0 with
+        cases hs2 : (if ctx.effectivePrim.natOps then natAddSuccStepIdx (mkTrieOfEnv env) 0 major0 else none) with
         | some majorS =>
           try dsimp only
           have hmSRes := hs2Res majorS (hs2Eq.trans hs2)
@@ -3047,7 +3134,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
               (match (match iotaMajorRuleIdx (mkTrieOfEnv env) 0 h.rules major1 with
                 | some mr => SilentM.ok (some ⟨major1, mr⟩)
                 | none =>
-                  match majorToCtorFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h.rules major1 with
+                  match majorToCtorFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h.rules major1 with
                   | .error _ => .error ()
                   | .ok major =>
                     if exprEqFO major major1 then .ok none
@@ -3072,7 +3159,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                        | true =>
                          let paramOk : SilentM md Bool :=
                            if hit.mr.rule.compareParams then
-                             defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d
+                             defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d
                                (hit.mr.margs.take hit.mr.rule.ctorParams) comps.2
                            else .ok true
                          match paramOk with
@@ -3088,7 +3175,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                                  let recTyInst := exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type
                                  if slotsNeverFO recTyInst recArity then .ok true
                                  else
-                                   iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true recTyInst []
+                                   iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true recTyInst []
                                      (h.args.take h.majorIdx ++ [hit.major])
                              match ok1Step with
                              | .error _ => .error ()
@@ -3107,7 +3194,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                                        if slotsNeverFO hit.mr.cvj.type ctorArity ||
                                            slotsNeverFO ctorTyInst ctorArity then .ok true
                                        else
-                                         iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] hit.mr.margs
+                                         iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] hit.mr.margs
                                      match ok2Step with
                                      | .error _ => .error ()
                                      | .ok ok2 =>
@@ -3118,7 +3205,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                                          else
                                            match piResidualFO ctorTyInst hit.mr.margs with
                                            | some residual =>
-                                             defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d
+                                             defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d
                                                (residual.getAppArgsFast.drop hit.mr.rule.ctorParams)
                                                ((h.args.take h.majorIdx).drop h.ruleParams)
                                            | none => .ok false
@@ -3230,7 +3317,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
               try dsimp only
               obtain ⟨hmtcEq, hmtcRes⟩ := ih.majorToCtor d h.rules major1 (hrc.of_find hrecFind) hm1Res
               rw [hmtcEq]
-              cases hmtc : majorToCtorFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h.rules major1 with
+              cases hmtc : majorToCtorFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h.rules major1 with
               | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
               | ok major =>
                 try dsimp only
@@ -3278,7 +3365,7 @@ private theorem step_sim_iotaRec {env : Env md} {ctx : FinalEnv md}
                 have hsc' : eStr'.constsResolve env = true := constsResolve_unfoldDefinition hwf hsc hu
                 obtain ⟨hwsEq, hwsRes⟩ := ih.whnf d eStr' hsc'
                 rw [hwsEq]
-                cases hws : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d eStr' with
+                cases hws : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d eStr' with
                 | error _ => exact ⟨rfl, fun _ h' => nomatch h'⟩
                 | ok major1 => try dsimp only; exact hTryM1 major1 (hwsRes major1 (hwsEq.trans hws))
             · (rw [if_neg hs] <;> try rw [if_neg hs])
@@ -3296,7 +3383,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
       (∀ rl ∈ rules, (env.find? rl.ctor).isSome = true) →
       major.constsResolve env = true →
       majorToCtorFinal (fuel + 1) ctx d rules major =
-        majorToCtorFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d rules major ∧
+        majorToCtorFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d rules major ∧
       ∀ out, majorToCtorFinal (fuel + 1) ctx d rules major = .ok out →
         out.constsResolve env = true := by
   intro d rules major hrc hm
@@ -3354,13 +3441,13 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
     obtain ⟨hctorIn, hcvjRes⟩ := hmeta
     obtain ⟨hiEq, hiRes⟩ := ih.inferIO d major hm
     rw [hiEq]
-    cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d major with
+    cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d major with
     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
     | ok tm =>
       try dsimp only
       obtain ⟨hwEq, hwRes⟩ := ih.whnf d tm (hiRes tm (hiEq.trans hi))
       rw [hwEq]
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tm with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tm with
       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
       | ok tmaj =>
         try dsimp only
@@ -3390,7 +3477,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                 rw [exprInstLevelParamsFO_eq]
                 exact (Expr.constsResolve_instantiateLevelParams _ _).trans hcvjRes
               rw [ih.iotaCertsSpine d false _ [] _ hctRes rfl (fun _ hx => nomatch hx) hfabArgs]
-              cases iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
+              cases iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok okic =>
                 try dsimp only
@@ -3400,12 +3487,12 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                   try dsimp only
                   obtain ⟨hifEq, hifRes⟩ := ih.inferIO d _ hfabRes
                   rw [hifEq]
-                  cases hif : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+                  cases hif : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok tf =>
                     try dsimp only
                     rw [ih.defeq d true tmaj tf htmajRes (hifRes tf (hifEq.trans hif))]
-                    cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true tmaj tf with
+                    cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true tmaj tf with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok okde =>
                       try dsimp only
@@ -3414,7 +3501,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                       | true =>
                         try dsimp only
                         rw [ih.proofIrrel d _ major hfabRes hm]
-                        cases proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ major with
+                        cases proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ major with
                         | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                         | ok okpi =>
                           try dsimp only
@@ -3476,13 +3563,13 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
     obtain ⟨hctorIn, hcvjRes, hTin⟩ := hmeta
     obtain ⟨hiEq, hiRes⟩ := ih.inferIO d major hm
     rw [hiEq]
-    cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d major with
+    cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d major with
     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
     | ok tm =>
       try dsimp only
       obtain ⟨hwEq, hwRes⟩ := ih.whnf d tm (hiRes tm (hiEq.trans hi))
       rw [hwEq]
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tm with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tm with
       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
       | ok tmaj =>
         try dsimp only
@@ -3526,7 +3613,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                 rw [exprInstLevelParamsFO_eq]
                 exact (Expr.constsResolve_instantiateLevelParams _ _).trans hcvjRes
               rw [ih.iotaCertsSpine d false _ [] _ hctRes rfl (fun _ hx => nomatch hx) hfabArgs]
-              cases iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
+              cases iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok okic =>
                 try dsimp only
@@ -3535,7 +3622,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                 | true =>
                   try dsimp only
                   rw [ih.structEtaCertWith d _ major tmaj hfabRes hm htmajRes]
-                  cases structEtaCertWithFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ major tmaj with
+                  cases structEtaCertWithFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ major tmaj with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok okse =>
                     try dsimp only
@@ -3546,7 +3633,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                       by_cases h0 : Nat.beq caps.etaFields 0 = true
                       · (rw [if_pos h0] <;> try rw [if_pos h0])
                         rw [ih.proofIrrel d _ major hfabRes hm]
-                        cases proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ major with
+                        cases proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ major with
                         | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                         | ok okpi =>
                           try dsimp only
@@ -3615,13 +3702,13 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
     obtain ⟨hctorIn, hcvjRes, handIn⟩ := hmeta
     obtain ⟨hiEq, hiRes⟩ := ih.inferIO d major hm
     rw [hiEq]
-    cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d major with
+    cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d major with
     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
     | ok tm =>
       try dsimp only
       obtain ⟨hwEq, hwRes⟩ := ih.whnf d tm (hiRes tm (hiEq.trans hi))
       rw [hwEq]
-      cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tm with
+      cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tm with
       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
       | ok tmaj =>
         try dsimp only
@@ -3663,7 +3750,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                 rw [exprInstLevelParamsFO_eq]
                 exact (Expr.constsResolve_instantiateLevelParams _ _).trans hcvjRes
               rw [ih.iotaCertsSpine d false _ [] _ hctRes rfl (fun _ hx => nomatch hx) hfabArgs]
-              cases iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
+              cases iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false _ [] _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok okic =>
                 try dsimp only
@@ -3673,12 +3760,12 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                   try dsimp only
                   obtain ⟨hifEq, hifRes⟩ := ih.inferIO d _ hfabRes
                   rw [hifEq]
-                  cases hif : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+                  cases hif : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok tf =>
                     try dsimp only
                     rw [ih.defeq d true tmaj tf htmajRes (hifRes tf (hifEq.trans hif))]
-                    cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true tmaj tf with
+                    cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true tmaj tf with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok okde =>
                       try dsimp only
@@ -3687,7 +3774,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
                       | true =>
                         try dsimp only
                         rw [ih.proofIrrel d _ major hfabRes hm]
-                        cases proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ major with
+                        cases proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ major with
                         | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                         | ok okpi =>
                           try dsimp only
@@ -3705,7 +3792,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
     ∀ d a b wtb,
       a.constsResolve env = true → b.constsResolve env = true → wtb.constsResolve env = true →
       structEtaCertWithFinal (fuel + 1) ctx d a b wtb =
-        structEtaCertWithFastP ctx.prim (fuel + 1) (mkTrieOfEnv env) 0 d a b wtb := by
+        structEtaCertWithFastP ctx.effectivePrim (fuel + 1) (mkTrieOfEnv env) 0 d a b wtb := by
   intro d a b wtb ha hb hw
   have hag := mkTrieOfEnv_agree env
   unfold structEtaCertWithFinal structEtaCertWithFastP
@@ -3788,7 +3875,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
           rw [exprInstLevelParamsFO_eq]
           exact (Expr.constsResolve_instantiateLevelParams _ _).trans hcvTRes
         rw [ih.iotaCertsSpine d false _ [] h.wArgs hTtyRes rfl (fun _ hx => nomatch hx) hwArgs]
-        cases iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false _ [] h.wArgs with
+        cases iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false _ [] h.wArgs with
         | error _ => rfl
         | ok ok1 =>
           try dsimp only
@@ -3801,7 +3888,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
                 else structEtaProjCertsFinal fuel ctx d h.T h.us' h.wArgs b h.cvT.levelParams
                   (List.range h.caps.etaFields)) =
                 (if towerSlotsAll env h.T h.caps.etaFields then .ok true
-                else structEtaProjCertsFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h.T h.us' h.wArgs b
+                else structEtaProjCertsFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h.T h.us' h.wArgs b
                   h.cvT.levelParams (List.range h.caps.etaFields)) := by
               by_cases ht : towerSlotsAll env h.T h.caps.etaFields = true
               · (rw [if_pos ht] <;> try rw [if_pos ht])
@@ -3811,7 +3898,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
             try dsimp only
             rw [hprojEq]
             cases (if towerSlotsAll env h.T h.caps.etaFields then .ok true
-                else structEtaProjCertsFastP ctx.prim fuel (mkTrieOfEnv env) 0 d h.T h.us' h.wArgs b
+                else structEtaProjCertsFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d h.T h.us' h.wArgs b
                   h.cvT.levelParams (List.range h.caps.etaFields)) with
             | error _ => rfl
             | ok okP =>
@@ -3822,7 +3909,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 rw [ih.defEqList d (h.aArgs.take h.caps.etaParams) h.wArgs
                   (take_constsResolve _ haArgs) hwArgs]
-                cases defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ _ with
+                cases defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ _ with
                 | error _ => rfl
                 | ok okParams =>
                   try dsimp only
@@ -3837,7 +3924,7 @@ private theorem step_sim_structEtaCertWith {env : Env md} {ctx : FinalEnv md}
 
 private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env) :
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env) :
     ∀ fuel : Nat, CoreFinalSim env ctx fuel
   | 0 =>
     { reduceNat := fun _ _ _ => ⟨by simp only [reduceNatFinal, reduceNatFastP], fun _ h => by (try simp only [reduceNatFinal] at h); exact nomatch h⟩
@@ -3909,14 +3996,14 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             (rw [if_neg hfp] <;> try rw [if_neg hfp])
             have hpi : (if r && !exprQuickPairFO a' b' then propIrrelFinal fuel ctx d a' b'
                 else .ok false) =
-                (if r && !exprQuickPairFO a' b' then propIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a' b'
+                (if r && !exprQuickPairFO a' b' then propIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a' b'
                 else .ok false) := by
               by_cases hp : (r && !exprQuickPairFO a' b') = true
               · (rw [if_pos hp] <;> try rw [if_pos hp]); exact ih.propIrrel d a' b' ha' hb'
               · (rw [if_neg hp] <;> try rw [if_neg hp])
             try dsimp only
             rw [hpi]
-            cases (if r && !exprQuickPairFO a' b' then propIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a' b'
+            cases (if r && !exprQuickPairFO a' b' then propIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a' b'
                 else .ok false) with
             | error _ => rfl
             | ok bpr =>
@@ -3929,7 +4016,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                       reduceNatFinal fuel ctx 0 a'
                     else .ok none) =
                     (if isNativeRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                      reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 a'
+                      reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 a'
                     else .ok none) ∧
                     ∀ a₂, (if isNativeRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
                         reduceNatFinal fuel ctx 0 a'
@@ -3940,7 +4027,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 rw [hredL.1]
                 cases hrl : (if isNativeRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                    reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 a'
+                    reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 a'
                   else .ok none) with
                 | error _ => rfl
                 | ok resL =>
@@ -3955,7 +4042,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     · (rw [if_neg hlit] <;> try rw [if_neg hlit])
                       obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d a₂ ha₂
                       rw [hwEq]
-                      cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a₂ with
+                      cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a₂ with
                       | error _ => rfl
                       | ok a₂' => exact ih.defeqCore d true a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
                   | none =>
@@ -3964,7 +4051,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                           reduceNatFinal fuel ctx 0 b'
                         else .ok none) =
                         (if isNativeRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                          reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 b'
+                          reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 b'
                         else .ok none) ∧
                         ∀ b₂, (if isNativeRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
                             reduceNatFinal fuel ctx 0 b'
@@ -3975,7 +4062,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     try dsimp only
                     rw [hredR.1]
                     cases hrr : (if isNativeRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                        reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 b'
+                        reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 b'
                       else .ok none) with
                     | error _ => rfl
                     | ok resR =>
@@ -3990,7 +4077,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                         · (rw [if_neg hlit] <;> try rw [if_neg hlit])
                           obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d b₂ hb₂
                           rw [hwEq]
-                          cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b₂ with
+                          cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b₂ with
                           | error _ => rfl
                           | ok b₂' => exact ih.defeqCore d true a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
                       | none =>
@@ -4048,13 +4135,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
                                | some infoB =>
                                  if reducibilityHintLtFO infoB.hint infoA.hint then
-                                   match whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                   match whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
                                    | .error _ => SilentM.error ()
-                                   | .ok a₂' => defeqCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false a₂' b'
+                                   | .ok a₂' => defeqCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false a₂' b'
                                  else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                   match whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                                   match whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
                                    | .error _ => SilentM.error ()
-                                   | .ok b₂' => defeqCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false a' b₂'
+                                   | .ok b₂' => defeqCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false a' b₂'
                                  else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
                                    let sameHeadStep : SilentM md Bool :=
                                      match sameHeadMatchFO a' b' with
@@ -4062,7 +4149,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                        match Level.isEquivListPure fuel us us' with
                                        | some blv =>
                                          match blv with
-                                         | true => defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d as bs
+                                         | true => defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d as bs
                                          | false => SilentM.ok false
                                        | none => SilentM.ok false
                                      | .fvarEq _ _ => SilentM.ok false
@@ -4073,22 +4160,22 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                      match bsh with
                                      | true => SilentM.ok true
                                      | false =>
-                                       defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false
+                                       defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false
                                          (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
                                  else
-                                   defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false
+                                   defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false
                                      (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
                                | none =>
-                                 match whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                 match whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
                                  | .error _ => SilentM.error ()
-                                 | .ok a₂' => defeqCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false a₂' b'
+                                 | .ok a₂' => defeqCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false a₂' b'
                              | none =>
                                match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
                                | some infoB =>
-                                 match whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                                 match whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
                                  | .error _ => SilentM.error ()
-                                 | .ok b₂' => defeqCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d false a' b₂'
-                               | none => defeqStuckFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a' b') := by
+                                 | .ok b₂' => defeqCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d false a' b₂'
+                               | none => defeqStuckFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a' b') := by
                           have hua : unfoldInfoFinal ctx a' = unfoldInfoIdx (mkTrieOfEnv env) 0 a' := by
                             unfold unfoldInfoFinal unfoldInfoIdx
                             have hfnA := constsResolve_getAppFn ha'
@@ -4114,7 +4201,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                               have hb₂ := constsResolve_unfoldDefinition hwf hb' (unfoldInfoIdx_unfold_eq hag huB)
                               obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoB b') hb₂
                               rw [hwEq]
-                              cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                              cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
                               | error _ => rfl
                               | ok b₂' => exact ih.defeqCore d false a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
                           | some infoA =>
@@ -4125,7 +4212,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                               try dsimp only
                               obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
                               rw [hwEq]
-                              cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                              cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
                               | error _ => rfl
                               | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
                             | some infoB =>
@@ -4135,7 +4222,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                               · (rw [if_pos hgt] <;> try rw [if_pos hgt])
                                 obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
                                 rw [hwEq]
-                                cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
                                 | error _ => rfl
                                 | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
                               · (rw [if_neg hgt] <;> try rw [if_neg hgt])
@@ -4143,7 +4230,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                 · (rw [if_pos hgt2] <;> try rw [if_pos hgt2])
                                   obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoB b') hb₂
                                   rw [hwEq]
-                                  cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                                  cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
                                   | error _ => rfl
                                   | ok b₂' => exact ih.defeqCore d false a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
                                 · (rw [if_neg hgt2] <;> try rw [if_neg hgt2])
@@ -4168,7 +4255,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                         | true =>
                                           try dsimp only
                                           rw [ih.defEqList d as bs hsh.1 hsh.2]
-                                          cases defEqListFastP ctx.prim fuel (mkTrieOfEnv env) 0 d as bs with
+                                          cases defEqListFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d as bs with
                                           | error _ => rfl
                                           | ok bsh =>
                                             try dsimp only
@@ -4185,22 +4272,22 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                           rw [hmp] at hmpRes; dsimp only at hmpRes
                           rw [hnatE]
                           have hnaEq : (!needsAdd || natAddTyOkFinal ctx) =
-                              (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+                              (!needsAdd || (ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0)) := by
                             cases needsAdd with
                             | false => rfl
                             | true =>
                               simp only [Bool.not_true, Bool.false_or]
-                              exact (natAddTyOkFinal_eq hfa (hmpRes.2 rfl)).trans
-                                (natAddTyOkIdx_eq hag).symm
+                              change natAddTyOkFinal ctx = (ctx.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0)
+                              rw [natAddTyOkFinal_eq hfa (hmpRes.2 rfl), natAddTyOkIdx_eq hag]
                           rw [hnaEq]
                           by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                              (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0)) = true
+                              (!needsAdd || (ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0))) = true
                           · (rw [if_pos hg] <;> try rw [if_pos hg])
                             have hsup : natLitSupported env = true :=
                               (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
                             obtain ⟨hba, hbb⟩ := hmpRes.1 hsup
                             rw [ih.defeq d true ba bb hba hbb]
-                            cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ba bb with
+                            cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ba bb with
                             | error _ => rfl
                             | ok boff => cases boff with | true => rfl | false => exact hAfterOff
                           · (rw [if_neg hg] <;> try rw [if_neg hg])
@@ -4208,16 +4295,22 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                         | zeroL ba =>
                           try dsimp only
                           rw [hmp] at hmpRes; dsimp only at hmpRes
-                          have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-                            (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
+                          have htyE : (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkFinal ctx) =
+                              (natLitSupportedIdx (mkTrieOfEnv env) 0 && ctx.effectivePrim.natOps &&
+                                natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+                            change (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkFinal ctx) =
+                              (natLitSupportedIdx (mkTrieOfEnv env) 0 && ctx.natOps &&
+                                natAddTyOkIdx (mkTrieOfEnv env) 0)
+                            rw [natAddTyOkFinal_eq hfa hmpRes.2, natAddTyOkIdx_eq hag, ← Bool.and_assoc]
                           rw [hnatE, htyE]
                           by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                              natAddTyOkIdx (mkTrieOfEnv env) 0) = true
+                              ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0) = true
                           · (rw [if_pos hg] <;> try rw [if_pos hg])
                             have hsup : natLitSupported env = true :=
-                              (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+                              (natLitSupportedIdx_eq hag).symm.trans
+                                ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hg).1).1
                             rw [ih.defeq d true ba b' (hmpRes.1 hsup) hb']
-                            cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ba b' with
+                            cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ba b' with
                             | error _ => rfl
                             | ok boff => cases boff with | true => rfl | false => exact hAfterOff
                           · (rw [if_neg hg] <;> try rw [if_neg hg])
@@ -4225,16 +4318,22 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                         | zeroR bb =>
                           try dsimp only
                           rw [hmp] at hmpRes; dsimp only at hmpRes
-                          have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-                            (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
+                          have htyE : (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkFinal ctx) =
+                              (natLitSupportedIdx (mkTrieOfEnv env) 0 && ctx.effectivePrim.natOps &&
+                                natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+                            change (natLitSupportedIdx (mkTrieOfEnv env) 0 && natAddTyOkFinal ctx) =
+                              (natLitSupportedIdx (mkTrieOfEnv env) 0 && ctx.natOps &&
+                                natAddTyOkIdx (mkTrieOfEnv env) 0)
+                            rw [natAddTyOkFinal_eq hfa hmpRes.2, natAddTyOkIdx_eq hag, ← Bool.and_assoc]
                           rw [hnatE, htyE]
                           by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                              natAddTyOkIdx (mkTrieOfEnv env) 0) = true
+                              ctx.effectivePrim.natOps && natAddTyOkIdx (mkTrieOfEnv env) 0) = true
                           · (rw [if_pos hg] <;> try rw [if_pos hg])
                             have hsup : natLitSupported env = true :=
-                              (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+                              (natLitSupportedIdx_eq hag).symm.trans
+                                ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hg).1).1
                             rw [ih.defeq d true a' bb ha' (hmpRes.1 hsup)]
-                            cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true a' bb with
+                            cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true a' bb with
                             | error _ => rfl
                             | ok boff => cases boff with | true => rfl | false => exact hAfterOff
                           · (rw [if_neg hg] <;> try rw [if_neg hg])
@@ -4253,7 +4352,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hwEq, hwRes⟩ := ih.whnfCore (clampDepthFO d (.app f a)) (.app f a) he
             rw [hwEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
+            cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
             | error _ => (try simp only [hw] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4306,7 +4405,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 obtain ⟨hrecF, hdArgsRes⟩ := recHeadIdx_res hargsRes hrh
                 obtain ⟨hiEq, hiRes⟩ := ih.iotaRec d hd hrecF hdArgsRes
                 rw [hiEq]
-                cases hi : iotaRecFastP ctx.prim fuel (mkTrieOfEnv env) 0 d hd with
+                cases hi : iotaRecFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d hd with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok opt =>
                   try dsimp only
@@ -4329,7 +4428,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               rw [hfn] at hfnRes
               obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (.proj sn i pe) hfnRes
               rw [hwEq]
-              cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d (.proj sn i pe) with
+              cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d (.proj sn i pe) with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok fn' =>
                 try dsimp only
@@ -4384,7 +4483,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     obtain ⟨hrecF, hdArgsRes⟩ := recHeadIdx_res hclRes.2 hrh
                     obtain ⟨hiEq, hiRes⟩ := ih.iotaRec d hd hrecF hdArgsRes
                     rw [hiEq]
-                    cases hi : iotaRecFastP ctx.prim fuel (mkTrieOfEnv env) 0 d hd with
+                    cases hi : iotaRecFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d hd with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok opt =>
                       try dsimp only
@@ -4421,7 +4520,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hwEq, hwRes⟩ := ih.whnfCore (clampDepthFO d (.proj sn i pe)) (.proj sn i pe) he'
             rw [hwEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hw : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i pe)) (.proj sn i pe) with
+            cases hw : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i pe)) (.proj sn i pe) with
             | error _ => (try simp only [hw] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4432,7 +4531,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
           · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
             obtain ⟨hwEq, hwRes⟩ := ih.whnf d pe he.2
             rw [hwEq]
-            cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d pe with
+            cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d pe with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok e₀ =>
               try dsimp only
@@ -4501,7 +4600,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                 exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                               if slotsNeverFO ctorTyInst ctorArity then .ok true
                               else
-                                iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] sp.args
+                                iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] sp.args
                           match okicStep with
                           | .error _ => .error ()
                           | .ok okic =>
@@ -4509,7 +4608,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                             | true =>
                               let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
                               if exprNeedsWhnfCoreFO projOut then
-                                whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d projOut
+                                whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d projOut
                               else .ok projOut
                             | false => .ok (.proj sn i e₀)
                     else .ok (.proj sn i e₀)
@@ -4561,7 +4660,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                           cases (if slotsNeverFO cvC.type (entry.numParams + entry.numFields) then SilentM.ok true
                               else if slotsNeverFO (exprInstLevelParamsFO cvC.levelParams cus cvC.type)
                                   (entry.numParams + entry.numFields) then .ok true
-                              else iotaCertsSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true
+                              else iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true
                                 (exprInstLevelParamsFO cvC.levelParams cus cvC.type) []
                                 (collectAppSpineAcc e₁ []).args) with
                           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
@@ -4618,7 +4717,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     have hsc' : eStr'.constsResolve env = true := constsResolve_unfoldDefinition hwf hsc hu
                     obtain ⟨hw1Eq, hw1Res⟩ := ih.whnf d eStr' hsc'
                     rw [hw1Eq]
-                    cases hw1 : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d eStr' with
+                    cases hw1 : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d eStr' with
                     | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok e₁ => (try dsimp only); exact hprojCont e₁ (hw1Res e₁ (hw1Eq.trans hw1))
                 · (rw [if_neg hs] <;> try rw [if_neg hs])
@@ -4686,7 +4785,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO (clampDepthFO d (.app f a)) (.app f a) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4702,7 +4801,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               rw [hsp.2]; exact constsResolve_getAppArgs he
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO d _ hfnRes
             rw [hiEq]
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok fnTy =>
               try dsimp only
@@ -4715,7 +4814,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4727,13 +4826,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             simp only [Expr.constsResolve, Bool.and_eq_true] at he
             obtain ⟨htEq, htRes⟩ := ih.inferIO d ty he.1
             rw [htEq]
-            cases ht : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty with
+            cases ht : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok sty =>
               try dsimp only
               obtain ⟨hwtEq, _⟩ := ih.whnf d sty (htRes sty (htEq.trans ht))
               rw [hwtEq]
-              cases hwt : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+              cases hwt : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wty =>
                 try dsimp only
@@ -4747,7 +4846,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     intro x hx; rw [List.mem_singleton.mp hx]; exact he.1
                   rw [ih.inferIOForallTele (d + 1) body [Expr.fvar d ty] he.2 hsc' hs']
                   refine ⟨by close_at0, fun out hout => ?_⟩
-                  cases hft : inferIOForallTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) body [Expr.fvar d ty] with
+                  cases hft : inferIOForallTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body [Expr.fvar d ty] with
                   | error _ => (try simp only [hft] at hout); exact nomatch hout
                   | ok v =>
                     try dsimp only
@@ -4762,7 +4861,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4782,7 +4881,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty) he.1 0 he.2
               obtain ⟨hbEq, hbRes⟩ := ih.inferIO (d + 1) _ hbodyRes
               rw [hbEq]
-              cases hb : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) _ with
+              cases hb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok bt =>
                 try dsimp only
@@ -4811,13 +4910,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     try dsimp only
                     obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (d + 1) bt hbtRes
                     rw [hbttEq]
-                    cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
+                    cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok btt =>
                       try dsimp only
                       obtain ⟨hwbEq, _⟩ := ih.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
                       rw [hwbEq]
-                      cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                      cases hwb : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
                       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                       | ok wb =>
                         try dsimp only
@@ -4836,7 +4935,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -4848,13 +4947,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             simp only [Expr.constsResolve, Bool.and_eq_true] at he
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO d sub he.2
             rw [hiEq]
-            cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sub with
+            cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sub with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok ty =>
               try dsimp only
               obtain ⟨hwEq, hwRes⟩ := ih.whnf d ty (hiRes ty (hiEq.trans hi))
               rw [hwEq]
-              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty with
+              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wt =>
                 try dsimp only
@@ -4896,13 +4995,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
         unfold structUnitCertFinal structUnitCertFastP
         obtain ⟨hiaEq, hiaRes⟩ := ih.inferIO d a ha
         rw [hiaEq]
-        cases hia : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        cases hia : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
         | error _ => rfl
         | ok ta =>
           try dsimp only
           obtain ⟨hwaEq, hwaRes⟩ := ih.whnf d ta (hiaRes ta (hiaEq.trans hia))
           rw [hwaEq]
-          cases hwa : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+          cases hwa : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
           | error _ => rfl
           | ok wta =>
             try dsimp only
@@ -4940,18 +5039,18 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     | recInfo _ _ _ _ | projInfo _ => exact nomatch hhd
               obtain ⟨hibEq, hibRes⟩ := ih.inferIO d b hb
               rw [hibEq]
-              cases hib : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+              cases hib : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
               | error _ => rfl
               | ok tb =>
                 try dsimp only
                 obtain ⟨hwbEq, hwbRes⟩ := ih.whnf d tb (hibRes tb (hibEq.trans hib))
                 rw [hwbEq]
-                cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+                cases hwb : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
                 | error _ => rfl
                 | ok wtb =>
                   try dsimp only
                   rw [ih.defeq d true wta wtb hwtaRes (hwbRes wtb (hwbEq.trans hwb))]
-                  cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true wta wtb with
+                  cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true wta wtb with
                   | error _ => rfl
                   | ok okd =>
                     try dsimp only
@@ -4968,14 +5067,14 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
         unfold proofIrrelFinal proofIrrelFastP
         obtain ⟨hiaEq, hiaRes⟩ := ih.inferIO d a ha
         rw [hiaEq]
-        cases hia : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        cases hia : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
         | error _ => rfl
         | ok ta =>
           try dsimp only
           have htaRes := hiaRes ta (hiaEq.trans hia)
           obtain ⟨hwaEq, _⟩ := ih.whnf d ta htaRes
           rw [hwaEq]
-          cases hwa : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+          cases hwa : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
           | error _ => rfl
           | ok wta =>
             try dsimp only
@@ -4984,25 +5083,25 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             · (rw [if_pos hu] <;> try rw [if_pos hu])
               obtain ⟨hibEq, hibRes⟩ := ih.inferIO d b hb
               rw [hibEq]
-              cases hib : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+              cases hib : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
               | error _ => rfl
               | ok tb =>
                 try dsimp only
                 obtain ⟨hwbEq, _⟩ := ih.whnf d tb (hibRes tb (hibEq.trans hib))
                 rw [hwbEq]
-                cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+                cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
                 | error _ => rfl
                 | ok wtb => (try dsimp only); rw [isUnitLikeTyFinal_eq hfa wtb, isUnitLikeTyIdx_eq hag wtb]
             · (rw [if_neg hu] <;> try rw [if_neg hu])
               obtain ⟨hsEq, hsRes⟩ := ih.inferIO d ta htaRes
               rw [hsEq]
-              cases hs : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+              cases hs : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
               | error _ => rfl
               | ok tta =>
                 try dsimp only
                 obtain ⟨hwsEq, _⟩ := ih.whnf d tta (hsRes tta (hsEq.trans hs))
                 rw [hwsEq]
-                cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tta with
+                cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tta with
                 | error _ => rfl
                 | ok wa =>
                   try dsimp only
@@ -5014,13 +5113,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     · (rw [if_pos hz] <;> try rw [if_pos hz])
                       obtain ⟨hibEq, hibRes⟩ := ih.inferIO d b hb
                       rw [hibEq]
-                      cases hib : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+                      cases hib : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
                       | error _ => rfl
                       | ok tb =>
                         try dsimp only
                         obtain ⟨httbEq, httbRes⟩ := ih.inferIO d tb (hibRes tb (hibEq.trans hib))
                         rw [httbEq]
-                        cases httb : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+                        cases httb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
                         | error _ => rfl
                         | ok ttb =>
                           try dsimp only
@@ -5037,20 +5136,20 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
           try dsimp only
           obtain ⟨hiaEq, hiaRes⟩ := ih.inferIO d a ha
           rw [hiaEq]
-          cases hia : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+          cases hia : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
           | error _ => rfl
           | ok ta =>
             try dsimp only
             have htaRes := hiaRes ta (hiaEq.trans hia)
             obtain ⟨hsEq, hsRes⟩ := ih.inferIO d ta htaRes
             rw [hsEq]
-            cases hs : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+            cases hs : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
             | error _ => rfl
             | ok tta =>
               try dsimp only
               obtain ⟨hwsEq, _⟩ := ih.whnf d tta (hsRes tta (hsEq.trans hs))
               rw [hwsEq]
-              cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tta with
+              cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tta with
               | error _ => rfl
               | ok wa =>
                 try dsimp only
@@ -5062,13 +5161,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   · (rw [if_pos hz] <;> try rw [if_pos hz])
                     obtain ⟨hibEq, hibRes⟩ := ih.inferIO d b hb
                     rw [hibEq]
-                    cases hib : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+                    cases hib : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
                     | error _ => rfl
                     | ok tb =>
                       try dsimp only
                       obtain ⟨httbEq, httbRes⟩ := ih.inferIO d tb (hibRes tb (hibEq.trans hib))
                       rw [httbEq]
-                      cases httb : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+                      cases httb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
                       | error _ => rfl
                       | ok ttb =>
                         try dsimp only
@@ -5086,12 +5185,12 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               match okU with
               | true => SilentM.ok true
               | false => proofIrrelFinal fuel ctx d a b) =
-            (match structUnitCertFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b with
+            (match structUnitCertFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b with
             | .error _ => SilentM.error ()
             | .ok okU =>
               match okU with
               | true => SilentM.ok true
-              | false => proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b) := by
+              | false => proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b) := by
           rw [ih.structUnitCert d a b ha hb, ih.proofIrrel d a b ha hb]
           close_at0
         have htryR :
@@ -5118,12 +5217,12 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   | false => proofIrrelFinal fuel ctx d a b) =
             (let tryEtaR : SilentM md Bool :=
               if etaCtorShape env b then
-                match inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+                match inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
                 | .error _ => SilentM.error ()
                 | .ok ta =>
-                  match whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+                  match whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
                   | .error _ => SilentM.error ()
-                  | .ok wta => structEtaCertWithFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b a wta
+                  | .ok wta => structEtaCertWithFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b a wta
               else SilentM.ok false
             match tryEtaR with
             | .error _ => SilentM.error ()
@@ -5131,29 +5230,29 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               match okR with
               | true => SilentM.ok true
               | false =>
-                match structUnitCertFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b with
+                match structUnitCertFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b with
                 | .error _ => SilentM.error ()
                 | .ok okU =>
                   match okU with
                   | true => SilentM.ok true
-                  | false => proofIrrelFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b) := by
+                  | false => proofIrrelFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b) := by
           try dsimp only
           by_cases hcb : etaCtorShape env b = true
           · (rw [if_pos hcb] <;> try rw [if_pos hcb])
             obtain ⟨hiaEq, hiaRes⟩ := ih.inferIO d a ha
             rw [hiaEq]
-            cases hia : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+            cases hia : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a with
             | error _ => rfl
             | ok ta =>
               try dsimp only
               obtain ⟨hwaEq, hwaRes⟩ := ih.whnf d ta (hiaRes ta (hiaEq.trans hia))
               rw [hwaEq]
-              cases hwa : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ta with
+              cases hwa : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ta with
               | error _ => rfl
               | ok wta =>
                 try dsimp only
                 rw [ih.structEtaCertWith d b a wta hb ha (hwaRes wta (hwaEq.trans hwa))]
-                cases structEtaCertWithFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b a wta with
+                cases structEtaCertWithFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b a wta with
                 | error _ => rfl
                 | ok okR =>
                   try dsimp only
@@ -5167,18 +5266,18 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
         · (rw [if_pos hca] <;> try rw [if_pos hca])
           obtain ⟨hibEq, hibRes⟩ := ih.inferIO d b hb
           rw [hibEq]
-          cases hib : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+          cases hib : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
           | error _ => rfl
           | ok tb =>
             try dsimp only
             obtain ⟨hwbEq, hwbRes⟩ := ih.whnf d tb (hibRes tb (hibEq.trans hib))
             rw [hwbEq]
-            cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+            cases hwb : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
             | error _ => rfl
             | ok wtb =>
               try dsimp only
               rw [ih.structEtaCertWith d a b wtb ha hb (hwbRes wtb (hwbEq.trans hwb))]
-              cases structEtaCertWithFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a b wtb with
+              cases structEtaCertWithFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a b wtb with
               | error _ => rfl
               | ok okL =>
                 try dsimp only
@@ -5313,7 +5412,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hwEq, hwRes⟩ := ih.whnf 0 e he
             rw [hwEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 e with
+            cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 e with
             | error _ => (try simp only [hw] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -5361,7 +5460,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hwEq, hwRes⟩ := ih.whnf (clampDepthFO d e) e he
             rw [hwEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d e) e with
+            cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d e) e with
             | error _ => (try simp only [hw] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -5372,14 +5471,14 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
           · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
             obtain ⟨hwcEq, hwcRes⟩ := ih.whnfCore d e he
             rw [hwcEq]
-            cases hwc : whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e with
+            cases hwc : whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok e₁ =>
               try dsimp only
               have he₁ := hwcRes e₁ (hwcEq.trans hwc)
               have hnatStep : (if isNativeRedCandidate e₁ then reduceNatFinal fuel ctx d e₁ else .ok none) =
                   (if isNativeRedCandidate e₁ then
-                    reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e₁
+                    reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e₁
                   else .ok none) ∧
                   ∀ r, (if isNativeRedCandidate e₁ then reduceNatFinal fuel ctx d e₁ else .ok none) =
                     .ok (some r) → r.constsResolve env = true := by
@@ -5389,7 +5488,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               try dsimp only
               rw [hnatStep.1]
               cases hnr : (if isNativeRedCandidate e₁ then
-                  reduceNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e₁
+                  reduceNatFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e₁
                 else .ok none) with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok rn =>
@@ -5437,13 +5536,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               · (rw [if_neg hskip] <;> try rw [if_neg hskip])
                 obtain ⟨hiEq, hiRes⟩ := ih.inferIO d arg harg
                 rw [hiEq]
-                cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+                cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
                 | error _ => rfl
                 | ok ta =>
                   try dsimp only
                   have hdomR := instantiateListClosedFO_constsResolve hsubsC 0 hty.1 hsubs
                   rw [ih.defeq d true ta _ (hiRes ta (hiEq.trans hi)) hdomR]
-                  cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta _ with
+                  cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta _ with
                   | error _ => rfl
                   | ok ok1 =>
                     try dsimp only
@@ -5522,13 +5621,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
         unfold etaCertFinal etaCertFastP
         obtain ⟨hiEq, hiRes⟩ := ih.inferIO d b hb
         rw [hiEq]
-        cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b with
+        cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b with
         | error _ => rfl
         | ok tb =>
           try dsimp only
           obtain ⟨hwEq, hwRes⟩ := ih.whnf d tb (hiRes tb (hiEq.trans hi))
           rw [hwEq]
-          cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tb with
+          cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tb with
           | error _ => rfl
           | ok wtb =>
             try dsimp only
@@ -5591,7 +5690,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 obtain ⟨hwEq, hwRes⟩ := ih.whnf 0 a ha
                 rw [hwEq]
-                cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 a with
+                cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 a with
                 | error _ => rfl
                 | ok w =>
                   try dsimp only
@@ -5612,7 +5711,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 obtain ⟨hwEq, hwRes⟩ := ih.whnf 0 b hb
                 rw [hwEq]
-                cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 0 b with
+                cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 0 b with
                 | error _ => rfl
                 | ok w =>
                   try dsimp only
@@ -5632,7 +5731,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               | neither =>
                 try dsimp only
                 have hstepA : (if exprNeedsWhnfCoreFO a then whnfCoreFinal fuel ctx d a else .ok a) =
-                    (if exprNeedsWhnfCoreFO a then whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a else .ok a) ∧
+                    (if exprNeedsWhnfCoreFO a then whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a else .ok a) ∧
                     ∀ a', (if exprNeedsWhnfCoreFO a then whnfCoreFinal fuel ctx d a else .ok a) = .ok a' →
                       a'.constsResolve env = true := by
                   by_cases hn : exprNeedsWhnfCoreFO a = true
@@ -5640,13 +5739,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   · (rw [if_neg hn] <;> try rw [if_neg hn])
                     exact ⟨rfl, fun a' h' => by obtain rfl := SilentM.ok.inj h'; exact ha⟩
                 rw [hstepA.1]
-                cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a else .ok a) with
+                cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d a else .ok a) with
                 | error _ => rfl
                 | ok a' =>
                   try dsimp only
                   have ha'R := hstepA.2 a' (hstepA.1.trans hwa)
                   have hstepB : (if exprNeedsWhnfCoreFO b then whnfCoreFinal fuel ctx d b else .ok b) =
-                      (if exprNeedsWhnfCoreFO b then whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b else .ok b) ∧
+                      (if exprNeedsWhnfCoreFO b then whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b else .ok b) ∧
                       ∀ b', (if exprNeedsWhnfCoreFO b then whnfCoreFinal fuel ctx d b else .ok b) = .ok b' →
                         b'.constsResolve env = true := by
                     by_cases hn : exprNeedsWhnfCoreFO b = true
@@ -5654,7 +5753,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     · (rw [if_neg hn] <;> try rw [if_neg hn])
                       exact ⟨rfl, fun b' h' => by obtain rfl := SilentM.ok.inj h'; exact hb⟩
                   rw [hstepB.1]
-                  cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFastP ctx.prim fuel (mkTrieOfEnv env) 0 d b else .ok b) with
+                  cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d b else .ok b) with
                   | error _ => rfl
                   | ok b' =>
                     try dsimp only
@@ -5694,13 +5793,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               · (rw [if_neg hnev] <;> try rw [if_neg hnev])
                 obtain ⟨hiEq, hiRes⟩ := ih.inferIO d arg harg
                 rw [hiEq]
-                cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+                cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok ta =>
                   try dsimp only
                   have htySub := instantiateListClosedFO_constsResolve hsubsC 0 hfn.1 hsubs
                   rw [ih.defeq d true ta _ (hiRes ta (hiEq.trans hi)) htySub]
-                  cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta _ with
+                  cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok okd =>
                     try dsimp only
@@ -5746,13 +5845,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               · (rw [if_neg hnev] <;> try rw [if_neg hnev])
                 obtain ⟨hiEq, hiRes⟩ := ih.inferIO d arg harg
                 rw [hiEq]
-                cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+                cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok ta =>
                   try dsimp only
                   have hdomSub := instantiateListClosedFO_constsResolve hsubsC 0 hfnTy.1 hsubs
                   rw [ih.defeq d true ta _ (hiRes ta (hiEq.trans hi)) hdomSub]
-                  cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta _ with
+                  cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok okd =>
                     try dsimp only
@@ -5765,7 +5864,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               have hcur := instantiateListClosedFO_constsResolve hsubsC 0 hfnTy hsubs
               obtain ⟨hwEq, hwRes⟩ := ih.whnf d _ hcur
               rw [hwEq]
-              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wty =>
                 try dsimp only
@@ -5780,12 +5879,12 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   · (rw [if_neg hnev] <;> try rw [if_neg hnev])
                     obtain ⟨hiEq, hiRes⟩ := ih.inferIO d arg harg
                     rw [hiEq]
-                    cases hi : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+                    cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok ta =>
                       try dsimp only
                       rw [ih.defeq d true ta dom (hiRes ta (hiEq.trans hi)) hwty.1]
-                      cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta dom with
+                      cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta dom with
                       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                       | ok okd =>
                         try dsimp only
@@ -5805,13 +5904,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
           have hty' := instantiateListClosedFO_constsResolve hsubsC 0 he.1 hsubs
           obtain ⟨htEq, htRes⟩ := ih.inferIO d _ hty'
           rw [htEq]
-          cases ht : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+          cases ht : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
           | error _ => rfl
           | ok sty =>
             try dsimp only
             obtain ⟨hwtEq, _⟩ := ih.whnf d sty (htRes sty (htEq.trans ht))
             rw [hwtEq]
-            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
             | error _ => rfl
             | ok wty =>
               try dsimp only
@@ -5833,7 +5932,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
           have he' := instantiateListClosedFO_constsResolve hsubsC 0 he hsubs
           obtain ⟨hbEq, hbRes⟩ := ih.inferIO d _ he'
           rw [hbEq]
-          cases hb : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+          cases hb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
           | error _ => rfl
           | ok sb =>
             try dsimp only
@@ -5860,7 +5959,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             · (rw [if_pos hpw] <;> try rw [if_pos hpw])
               obtain ⟨hrEq, hrRes⟩ := ih.inferIOLamTele baseDepth (k + 1) body _ he.2 hsc' hs'
               rw [hrEq]
-              cases hr : inferIOLamTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body
+              cases hr : inferIOLamTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body
                   (Expr.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev) with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok resBody =>
@@ -5875,7 +5974,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             have hb' := instantiateListClosedFO_constsResolve hsc' 0 he.2 hs'
             obtain ⟨hbtEq, hbtRes⟩ := ih.inferIO (baseDepth + k + 1) _ hb'
             rw [hbtEq]
-            cases hbt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) _ with
+            cases hbt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) _ with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok bt =>
               try dsimp only
@@ -5895,13 +5994,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (baseDepth + k + 1) bt hbtR
                 rw [hbttEq]
-                cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
+                cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok btt =>
                   try dsimp only
                   obtain ⟨hwbEq, _⟩ := ih.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
                   rw [hwbEq]
-                  cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                  cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok wb =>
                     try dsimp only
@@ -5972,7 +6071,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 else defeqFinal fuel ctx d true (instantiateListClosedFO bp.ty₁ fvsRev 0)
                   (instantiateListClosedFO bp.ty₂ fvsRev 0)) =
                 (if exprEqFO bp.ty₁ bp.ty₂ then SilentM.ok true
-                else defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true (instantiateListClosedFO bp.ty₁ fvsRev 0)
+                else defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true (instantiateListClosedFO bp.ty₁ fvsRev 0)
                   (instantiateListClosedFO bp.ty₂ fvsRev 0)) := by
               by_cases hteq : exprEqFO bp.ty₁ bp.ty₂ = true
               · (rw [if_pos hteq] <;> try rw [if_pos hteq])
@@ -5981,7 +6080,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             try dsimp only
             rw [hdom]
             cases (if exprEqFO bp.ty₁ bp.ty₂ then SilentM.ok true
-                else defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true (instantiateListClosedFO bp.ty₁ fvsRev 0)
+                else defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true (instantiateListClosedFO bp.ty₁ fvsRev 0)
                   (instantiateListClosedFO bp.ty₂ fvsRev 0)) with
             | error _ => rfl
             | ok okd =>
@@ -6002,7 +6101,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
 
 private structure InferFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) : Prop where
   infer : ∀ d e, e.constsResolve env = true →
-    inferFinal fuel ctx d e = inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e ∧
+    inferFinal fuel ctx d e = inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e ∧
     ∀ ty, inferFinal fuel ctx d e = .ok ty → ty.constsResolve env = true
   inferAppSpine : ∀ d fnTy subsRev args,
     fnTy.constsResolve env = true →
@@ -6010,25 +6109,25 @@ private structure InferFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) 
     (∀ s ∈ subsRev, s.constsResolve env = true) →
     (∀ a ∈ args, a.constsResolve env = true) →
     inferAppSpineFinal fuel ctx d fnTy subsRev args =
-      inferAppSpineFastP ctx.prim fuel (mkTrieOfEnv env) 0 d fnTy subsRev args ∧
+      inferAppSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d fnTy subsRev args ∧
     ∀ out, inferAppSpineFinal fuel ctx d fnTy subsRev args = .ok out → out.constsResolve env = true
   inferForallTele : ∀ d e fvsRev,
     e.constsResolve env = true →
     allBVarClosedFO fvsRev = true →
     (∀ s ∈ fvsRev, s.constsResolve env = true) →
     inferForallTeleFinal fuel ctx d e fvsRev =
-      inferForallTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e fvsRev
+      inferForallTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d e fvsRev
   inferLamTele : ∀ baseDepth k e fvsRev,
     e.constsResolve env = true →
     allBVarClosedFO fvsRev = true →
     (∀ s ∈ fvsRev, s.constsResolve env = true) →
     inferLamTeleFinal fuel ctx baseDepth k e fvsRev =
-      inferLamTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 baseDepth k e fvsRev ∧
+      inferLamTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth k e fvsRev ∧
     ∀ out, inferLamTeleFinal fuel ctx baseDepth k e fvsRev = .ok out → out.constsResolve env = true
 
 private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env) :
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env) :
     ∀ fuel : Nat, InferFinalSim env ctx fuel
   | 0 =>
     { infer := fun _ _ _ => ⟨by simp only [inferFinal, inferFastP], fun _ h => by (try simp only [inferFinal] at h); exact nomatch h⟩
@@ -6099,7 +6198,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.infer (clampDepthFO d (.app f a)) (.app f a) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.app f a)) (.app f a) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -6115,7 +6214,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
               rw [hsp.2]; exact constsResolve_getAppArgs he
             obtain ⟨hiEq, hiRes⟩ := ih.infer d _ hfnRes
             rw [hiEq]
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok fnTy =>
               try dsimp only
@@ -6128,7 +6227,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.infer (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.forallE ty body mb)) (.forallE ty body mb) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -6140,13 +6239,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             simp only [Expr.constsResolve, Bool.and_eq_true] at he
             obtain ⟨htEq, htRes⟩ := ih.infer d ty he.1
             rw [htEq]
-            cases ht : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty with
+            cases ht : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok sty =>
               try dsimp only
               obtain ⟨hwtEq, _⟩ := hc.whnf d sty (htRes sty (htEq.trans ht))
               rw [hwtEq]
-              cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+              cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wty =>
                 try dsimp only
@@ -6160,7 +6259,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                     intro x hx; rw [List.mem_singleton.mp hx]; exact he.1
                   rw [ih.inferForallTele (d + 1) body [Expr.fvar d ty] he.2 hsc' hs']
                   refine ⟨by close_at0, fun out hout => ?_⟩
-                  cases hft : inferForallTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) body [Expr.fvar d ty] with
+                  cases hft : inferForallTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body [Expr.fvar d ty] with
                   | error _ => (try simp only [hft] at hout); exact nomatch hout
                   | ok v =>
                     try dsimp only
@@ -6175,7 +6274,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.infer (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -6192,13 +6291,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
               simp only [Expr.constsResolve, Bool.and_eq_true] at he
               obtain ⟨htEq, htRes⟩ := ih.infer d ty he.1
               rw [htEq]
-              cases ht : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty with
+              cases ht : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok sty =>
                 try dsimp only
                 obtain ⟨hwtEq, _⟩ := hc.whnf d sty (htRes sty (htEq.trans ht))
                 rw [hwtEq]
-                cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+                cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok wty =>
                   try dsimp only
@@ -6210,7 +6309,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                       rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty) he.1 0 he.2
                     obtain ⟨hbEq, hbRes⟩ := ih.infer (d + 1) _ hbodyRes
                     rw [hbEq]
-                    cases hb : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) _ with
+                    cases hb : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) _ with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok bt =>
                       try dsimp only
@@ -6239,13 +6338,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                           try dsimp only
                           obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt hbtRes
                           rw [hbttEq]
-                          cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
+                          cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
                           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                           | ok btt =>
                             try dsimp only
                             obtain ⟨hwbEq, _⟩ := hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
                             rw [hwbEq]
-                            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
                             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                             | ok wb =>
                               try dsimp only
@@ -6264,7 +6363,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             obtain ⟨hiEq, hiRes⟩ := ih.infer (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) he
             rw [hiEq]
             refine ⟨by close_at0, fun out hout => ?_⟩
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (clampDepthFO d (.proj sn i sub)) (.proj sn i sub) with
             | error _ => (try simp only [hi] at hout); exact nomatch hout
             | ok o =>
               try dsimp only
@@ -6276,13 +6375,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
             simp only [Expr.constsResolve, Bool.and_eq_true] at he
             obtain ⟨hiEq, hiRes⟩ := ih.infer d sub he.2
             rw [hiEq]
-            cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sub with
+            cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sub with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok ty =>
               try dsimp only
               obtain ⟨hwEq, hwRes⟩ := hc.whnf d ty (hiRes ty (hiEq.trans hi))
               rw [hwEq]
-              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty with
+              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wt =>
                 try dsimp only
@@ -6349,13 +6448,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                 · exact hsubs x h1
               obtain ⟨hiEq, hiRes⟩ := ih.infer d arg harg
               rw [hiEq]
-              cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+              cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok ta =>
                 try dsimp only
                 have hdomSub := instantiateListClosedFO_constsResolve hsubsC 0 hfnTy.1 hsubs
                 rw [hc.defeq d true ta _ (hiRes ta (hiEq.trans hi)) hdomSub]
-                cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta _ with
+                cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta _ with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok okd =>
                   try dsimp only
@@ -6368,7 +6467,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
               have hcur := instantiateListClosedFO_constsResolve hsubsC 0 hfnTy hsubs
               obtain ⟨hwEq, hwRes⟩ := hc.whnf d _ hcur
               rw [hwEq]
-              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok wty =>
                 try dsimp only
@@ -6379,12 +6478,12 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                   simp only [exprAsForall?, Expr.constsResolve, Bool.and_eq_true] at hwty ⊢
                   obtain ⟨hiEq, hiRes⟩ := ih.infer d arg harg
                   rw [hiEq]
-                  cases hi : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d arg with
+                  cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d arg with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok ta =>
                     try dsimp only
                     rw [hc.defeq d true ta dom (hiRes ta (hiEq.trans hi)) hwty.1]
-                    cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true ta dom with
+                    cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ta dom with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok okd =>
                       try dsimp only
@@ -6404,13 +6503,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
           have hty' := instantiateListClosedFO_constsResolve hsubsC 0 he.1 hsubs
           obtain ⟨htEq, htRes⟩ := ih.infer d _ hty'
           rw [htEq]
-          cases ht : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+          cases ht : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
           | error _ => rfl
           | ok sty =>
             try dsimp only
             obtain ⟨hwtEq, _⟩ := hc.whnf d sty (htRes sty (htEq.trans ht))
             rw [hwtEq]
-            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
             | error _ => rfl
             | ok wty =>
               try dsimp only
@@ -6432,7 +6531,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
           have he' := instantiateListClosedFO_constsResolve hsubsC 0 he hsubs
           obtain ⟨hbEq, hbRes⟩ := ih.infer d _ he'
           rw [hbEq]
-          cases hb : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d _ with
+          cases hb : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
           | error _ => rfl
           | ok sb =>
             try dsimp only
@@ -6447,13 +6546,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
           have hty' := instantiateListClosedFO_constsResolve hsubsC 0 he.1 hsubs
           obtain ⟨htEq, htRes⟩ := ih.infer (baseDepth + k) _ hty'
           rw [htEq]
-          cases ht : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k) _ with
+          cases ht : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k) _ with
           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
           | ok sty =>
             try dsimp only
             obtain ⟨hwtEq, _⟩ := hc.whnf (baseDepth + k) sty (htRes sty (htEq.trans ht))
             rw [hwtEq]
-            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k) sty with
+            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k) sty with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok wty =>
               try dsimp only
@@ -6475,7 +6574,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                   · (rw [if_pos hpw] <;> try rw [if_pos hpw])
                     obtain ⟨hrEq, hrRes⟩ := ih.inferLamTele baseDepth (k + 1) body _ he.2 hsc' hs'
                     rw [hrEq]
-                    cases hr : inferLamTeleFastP ctx.prim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body
+                    cases hr : inferLamTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body
                         (Expr.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev) with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok resBody =>
@@ -6490,7 +6589,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                   have hb' := instantiateListClosedFO_constsResolve hsc' 0 he.2 hs'
                   obtain ⟨hbtEq, hbtRes⟩ := ih.infer (baseDepth + k + 1) _ hb'
                   rw [hbtEq]
-                  cases hbt : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) _ with
+                  cases hbt : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok bt =>
                     try dsimp only
@@ -6510,13 +6609,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                       try dsimp only
                       obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (baseDepth + k + 1) bt hbtR
                       rw [hbttEq]
-                      cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
+                      cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
                       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                       | ok btt =>
                         try dsimp only
                         obtain ⟨hwbEq, _⟩ := hc.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
                         rw [hwbEq]
-                        cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                        cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
                         | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                         | ok wb =>
                           try dsimp only
@@ -6536,10 +6635,10 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
 
 private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env) :
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env) :
     ∀ (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md),
       e.constsResolve env = true →
-      annotateFinal fuel ctx pre d e = annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d e ∧
+      annotateFinal fuel ctx pre d e = annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d e ∧
       ∀ e', annotateFinal fuel ctx pre d e = .ok e' → e'.constsResolve env = true
   | 0, _, _, _, _ => ⟨by simp only [annotateFinal, annotateFastP], fun _ h => by (try simp only [annotateFinal] at h); exact nomatch h⟩
   | fuel + 1, pre, d, e, he => by
@@ -6592,7 +6691,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
             (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) he
           rw [haEq]
           refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
               (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) with
           | error _ => (try simp only [ha] at h); exact nomatch h
           | ok o =>
@@ -6607,12 +6706,12 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
           obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d a he.2
           rw [hfEq, haEq]
           refine ⟨by close_at0, fun e' h => ?_⟩
-          cases hf' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d f with
+          cases hf' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d f with
           | error _ => (try simp only [hf'] at h); exact nomatch h
           | ok f' =>
             try dsimp only
             try simp only [hf'] at h
-            cases ha' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d a with
+            cases ha' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d a with
             | error _ => (try simp only [ha'] at h); exact nomatch h
             | ok a' =>
               try dsimp only
@@ -6635,7 +6734,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
             (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) he
           rw [haEq]
           refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
               (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) with
           | error _ => (try simp only [ha] at h); exact nomatch h
           | ok o =>
@@ -6648,7 +6747,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
           simp only [Expr.constsResolve, Bool.and_eq_true] at he
           obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1
           rw [htEq]
-          cases ht' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d ty with
+          cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
           | ok ty' =>
             try dsimp only
@@ -6657,7 +6756,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
               rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
             obtain ⟨hbEq, hbRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre (d + 1) _ hbIn
             rw [hbEq]
-            cases hb' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
+            cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok body' =>
               try dsimp only
@@ -6681,12 +6780,12 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
                   try dsimp only
                   obtain ⟨hsbEq, hsbRes⟩ := hc.inferIO (d + 1) body' hbody'R
                   rw [hsbEq]
-                  cases hsb : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
+                  cases hsb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
                   | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok sb =>
                     try dsimp only
                     rw [(hc.whnf (d + 1) sb (hsbRes sb (hsbEq.trans hsb))).1]
-                    cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) sb with
+                    cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) sb with
                     | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok wb =>
                       try dsimp only
@@ -6711,7 +6810,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
             (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) he
           rw [haEq]
           refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
               (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
           | error _ => (try simp only [ha] at h); exact nomatch h
           | ok o =>
@@ -6724,7 +6823,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
           simp only [Expr.constsResolve, Bool.and_eq_true] at he
           obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1
           rw [htEq]
-          cases ht' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d ty with
+          cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
           | ok ty' =>
             try dsimp only
@@ -6733,7 +6832,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
               rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
             obtain ⟨hbEq, hbRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre (d + 1) _ hbIn
             rw [hbEq]
-            cases hb' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
+            cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok body' =>
               try dsimp only
@@ -6757,18 +6856,18 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
                   try dsimp only
                   obtain ⟨hbtEq, hbtRes⟩ := hc.inferIO (d + 1) body' hbody'R
                   rw [hbtEq]
-                  cases hbt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
+                  cases hbt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
                   | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok bt =>
                     try dsimp only
                     obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt (hbtRes bt (hbtEq.trans hbt))
                     rw [hbttEq]
-                    cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
+                    cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
                     | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok btt =>
                       try dsimp only
                       rw [(hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))).1]
-                      cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                      cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
                       | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
                       | ok wb =>
                         try dsimp only
@@ -6786,7 +6885,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
           (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) he
         rw [haEq]
         refine ⟨by close_at0, fun e' h => ?_⟩
-        cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+        cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
             (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) with
         | error _ => (try simp only [ha] at h); exact nomatch h
         | ok o =>
@@ -6799,20 +6898,20 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
         simp only [Expr.constsResolve, Bool.and_eq_true] at he
         obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1.1
         rw [htEq]
-        cases ht' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d ty with
+        cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
         | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
         | ok ty' =>
           try dsimp only
           have hty'R := htRes ty' (htEq.trans ht')
           obtain ⟨hityEq, hityRes⟩ := hi.infer d ty' hty'R
           rw [hityEq]
-          cases hity : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d ty' with
+          cases hity : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty' with
           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
           | ok sty =>
             try dsimp only
             obtain ⟨hwsEq, _⟩ := hc.whnf d sty (hityRes sty (hityEq.trans hity))
             rw [hwsEq]
-            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d sty with
+            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok w =>
               try dsimp only
@@ -6822,19 +6921,19 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
                 try dsimp only
                 obtain ⟨hvEq, hvRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d v he.1.2
                 rw [hvEq]
-                cases hv' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d v with
+                cases hv' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d v with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                 | ok v' =>
                   try dsimp only
                   have hv'R := hvRes v' (hvEq.trans hv')
                   obtain ⟨hivEq, hivRes⟩ := hi.infer d v' hv'R
                   rw [hivEq]
-                  cases hiv : inferFastP ctx.prim fuel (mkTrieOfEnv env) 0 d v' with
+                  cases hiv : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d v' with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                   | ok tv =>
                     try dsimp only
                     rw [hc.defeq d true tv ty' (hivRes tv (hivEq.trans hiv)) hty'R]
-                    cases defeqFastP ctx.prim fuel (mkTrieOfEnv env) 0 d true tv ty' with
+                    cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true tv ty' with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                     | ok ok =>
                       try dsimp only
@@ -6860,7 +6959,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
             (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) he
           rw [haEq]
           refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
               (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) with
           | error _ => (try simp only [ha] at h); exact nomatch h
           | ok o =>
@@ -6873,20 +6972,20 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
           simp only [Expr.constsResolve, Bool.and_eq_true] at he
           obtain ⟨hpeEq, hpeRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d pe he.2
           rw [hpeEq]
-          cases hpe' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d pe with
+          cases hpe' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d pe with
           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
           | ok pe' =>
             try dsimp only
             have hpe'R := hpeRes pe' (hpeEq.trans hpe')
             obtain ⟨hiEq, hiRes⟩ := hc.inferIO d pe' hpe'R
             rw [hiEq]
-            cases hi' : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d pe' with
+            cases hi' : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d pe' with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
             | ok tpe =>
               try dsimp only
               obtain ⟨hwEq, hwRes⟩ := hc.whnf d tpe (hiRes tpe (hiEq.trans hi'))
               rw [hwEq]
-              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tpe with
+              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tpe with
               | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
               | ok te =>
                 try dsimp only
@@ -6918,9 +7017,13 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
 
 /-! ## Part 3: Direct soundness corollaries into `Ix.Kernel.Rules` -/
 
-theorem whnfCoreFinal_sound {env : Env md} {ctx : FinalEnv md}
+private theorem primEnableValid_toEffective {env : Env md} {ctx : FinalEnv md}
+    (hprim : PrimEnableValid ctx.prim env) : PrimEnableValid ctx.effectivePrim env :=
+  ⟨hprim.1, hprim.2.1, hprim.2.2⟩
+
+theorem whnfCoreFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
     (h : whnfCoreFinal fuel ctx d e = .ok out) :
@@ -6928,11 +7031,21 @@ theorem whnfCoreFinal_sound {env : Env md} {ctx : FinalEnv md}
   obtain ⟨heq, hres⟩ := (coreFinal_sim hfa hwf hrc hnop fuel).whnfCore d e he
   have hresOut := hres out h
   rw [heq] at h
-  exact ⟨whnfCoreFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) hprim h, hresOut⟩
+  exact ⟨whnfCoreFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf)
+    (primEnableValid_toEffective hprim) h, hresOut⟩
 
-theorem whnfFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem whnfCoreFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfCoreFinal fuel ctx d e = .ok out) :
+    Rules.Red env d e out ∧ out.constsResolve env = true :=
+  whnfCoreFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim he h
+
+theorem whnfFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
     (h : whnfFinal fuel ctx d e = .ok out) :
@@ -6940,11 +7053,21 @@ theorem whnfFinal_sound {env : Env md} {ctx : FinalEnv md}
   obtain ⟨heq, hres⟩ := (coreFinal_sim hfa hwf hrc hnop fuel).whnf d e he
   have hresOut := hres out h
   rw [heq] at h
-  exact ⟨whnfFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) hprim h, hresOut⟩
+  exact ⟨whnfFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf)
+    (primEnableValid_toEffective hprim) h, hresOut⟩
 
-theorem inferIOFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem whnfFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfFinal fuel ctx d e = .ok out) :
+    Rules.Red env d e out ∧ out.constsResolve env = true :=
+  whnfFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim he h
+
+theorem inferIOFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
     (h : inferIOFinal fuel ctx d e = .ok ty) :
@@ -6952,11 +7075,21 @@ theorem inferIOFinal_sound {env : Env md} {ctx : FinalEnv md}
   obtain ⟨heq, hres⟩ := (coreFinal_sim hfa hwf hrc hnop fuel).inferIO d e he
   have hresTy := hres ty h
   rw [heq] at h
-  exact ⟨inferIOFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) hprim h, hresTy⟩
+  exact ⟨inferIOFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf)
+    (primEnableValid_toEffective hprim) h, hresTy⟩
 
-theorem inferFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem inferIOFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
+    (h : inferIOFinal fuel ctx d e = .ok ty) :
+    Rules.Infer env .io d e ty ∧ ty.constsResolve env = true :=
+  inferIOFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim he h
+
+theorem inferFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
     (h : inferFinal fuel ctx d e = .ok ty) :
@@ -6964,11 +7097,21 @@ theorem inferFinal_sound {env : Env md} {ctx : FinalEnv md}
   obtain ⟨heq, hres⟩ := (inferFinal_sim hfa hwf hrc hnop fuel).infer d e he
   have hresTy := hres ty h
   rw [heq] at h
-  exact ⟨inferFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) hprim h, hresTy⟩
+  exact ⟨inferFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf)
+    (primEnableValid_toEffective hprim) h, hresTy⟩
 
-theorem isDefEqFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem inferFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
+    (h : inferFinal fuel ctx d e = .ok ty) :
+    Rules.Infer env .full d e ty ∧ ty.constsResolve env = true :=
+  inferFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim he h
+
+theorem isDefEqFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {a b : Expr md}
     (ha : a.constsResolve env = true) (hb : b.constsResolve env = true)
@@ -6977,11 +7120,22 @@ theorem isDefEqFinal_sound {env : Env md} {ctx : FinalEnv md}
   have heq := (coreFinal_sim hfa hwf hrc hnop fuel).defeq d true a b ha hb
   unfold isDefEqFinal at h
   rw [heq] at h
-  exact defeqFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) hprim h
+  exact defeqFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf)
+    (primEnableValid_toEffective hprim) h
 
-theorem ensureSortFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem isDefEqFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {a b : Expr md}
+    (ha : a.constsResolve env = true) (hb : b.constsResolve env = true)
+    (h : isDefEqFinal fuel ctx d a b = .ok true) :
+    Rules.DefEq env d a b :=
+  isDefEqFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim ha hb h
+
+theorem ensureSortFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel d : Nat} {e : Expr md} {u : Level} (he : e.constsResolve env = true)
     (h : ensureSortFinal fuel ctx d e = .ok u) :
@@ -6996,13 +7150,22 @@ theorem ensureSortFinal_sound {env : Env md} {ctx : FinalEnv md}
     | sort u₀ =>
       dsimp only [exprAsSort?] at h
       obtain rfl := SilentM.ok.inj h
-      exact (whnfFinal_sound hfa hwf hrc hnop hprim he hw).1
+      exact (whnfFinal_sound_natOpt hfa hwf hrc hnop hprim he hw).1
     | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => dsimp only [exprAsSort?] at h; exact nomatch h
 
-theorem annotateFinal_sound {env : Env md} {ctx : FinalEnv md}
+theorem ensureSortFinal_sound {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel d : Nat} {e : Expr md} {u : Level} (he : e.constsResolve env = true)
+    (h : ensureSortFinal fuel ctx d e = .ok u) :
+    Rules.Red env d e (.sort u) :=
+  ensureSortFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) hprim he h
+
+theorem annotateFinal_sound_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     {fuel : Nat} {pre : Bool} {d : Nat} {e e' : Expr md}
     (he : e.constsResolve env = true)
     (h : annotateFinal fuel ctx pre d e = .ok e') :
@@ -7011,5 +7174,14 @@ theorem annotateFinal_sound {env : Env md} {ctx : FinalEnv md}
   have hresE' := hres e' h
   rw [heq] at h
   exact ⟨annotateFast_soundP (mkTrieOfEnv_agree env) (StoreClosed.of_envWF hwf) h, hresE'⟩
+
+theorem annotateFinal_sound {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    {fuel : Nat} {pre : Bool} {d : Nat} {e e' : Expr md}
+    (he : e.constsResolve env = true)
+    (h : annotateFinal fuel ctx pre d e = .ok e') :
+    Rules.Annot d e e' ∧ e'.constsResolve env = true :=
+  annotateFinal_sound_natOpt hfa hwf hrc (fun _ => hnop) he h
 
 end Ix.Kernel

@@ -2116,6 +2116,13 @@ def runCompletenessAndAssertsSuite : IO (Array String) := do
     | .error e =>
       unless hasSubstr e "not in the extern set" do
         errs := errs.push s!"opaque DefAsserts outside externs unexpected error: {e}"
+    -- Finding 45 Fix 3: `IxCK.Resource.Reading.readDef` and `IxCK.Resource.check` MUST ALSO
+    -- refuse safe `.opaq` carrying `DefAsserts` outside `externs`.
+    match (Reading.make sOpaqOut).readDef noClasses #[] true (.member kRef.block 0) with
+    | .ok _ => errs := errs.push "F45: readDef accepted safe .opaq with DefAsserts outside externs"
+    | .error _ => pure ()
+    if (check {} b.env sOpaqOut).isAccept then
+      errs := errs.push "F45: IxCK.Resource.check accepted safe .opaq with DefAsserts outside externs"
     let sOpaqExt : Subject := { sOpaqOut with externs := [kRef.block] }
     match Ix.ModeCheck.checkSubject sOpaqExt with
     | .ok false => pure ()
@@ -2134,6 +2141,75 @@ def runCompletenessAndAssertsSuite : IO (Array String) := do
       unless (check {} b.env sSafe).isAccept do
         errs := errs.push s!"safe DefAsserts check refused: {verdictName (check {} b.env sSafe)}"
     | other => errs := errs.push s!"safe DefAsserts checkSubject expected .ok false, got {repr other}"
+
+    -- 6. Finding 45 Fix 1: `Ix.ModeCheck.readingSeeds` NEVER drops seeds on all-default closures
+    --    or non-asserted siblings, and `rolesDisjointOk = false` is refused on all-default closures.
+    let sAllDef : Subject := {
+      table := b.table
+      store := b.store
+      blob := b.blob
+      seeds := [mainAddr, kRef.block] }
+    match Ix.ModeCheck.readingSeeds sAllDef with
+    | .ok rs =>
+      unless rs == sAllDef.seeds do
+        errs := errs.push s!"F45: readingSeeds dropped all-default seeds (got {rs.length}, expected {sAllDef.seeds.length})"
+    | .error e => errs := errs.push s!"F45: readingSeeds errored on all-default subject: {e}"
+    let sSibling : Subject := { sSafe with seeds := [mainAddr, kRef.block] }
+    match Ix.ModeCheck.readingSeeds sSibling with
+    | .ok rs =>
+      unless rs == sSibling.seeds do
+        errs := errs.push s!"F45: readingSeeds dropped unasserted sibling (got {rs.length}, expected {sSibling.seeds.length})"
+    | .error e => errs := errs.push s!"F45: readingSeeds errored on sibling subject: {e}"
+    if let some natAddr := b.table.addressOf? .nat then
+      let badRoleTable : Ix.Kernel.RoleTable := {
+        b.table with bound := b.table.bound.map fun (role, x) =>
+          if role == .natAdd then (role, natAddr) else (role, x) }
+      let sBadDisjoint : Subject := { sAllDef with table := badRoleTable }
+      if (check {} b.env sBadDisjoint).isAccept then
+        errs := errs.push "F45: IxCK.Resource.check accepted all-default closure with primitive role bound to inductive"
+      -- All-default closure with a `def`-aliased recursor (`AliasNat := Nat`, recursor major
+      -- premise `AliasNat`, called by a safe `defn`): `allDefault = .ok true`, `readingSeeds`
+      -- keeps all seeds, and `IxCK.Resource.check` refuses via `Reading.recRules`.
+      let aliasAddr := addr 221
+      let recAddr := addr 222
+      let callerAddr := addr 223
+      let aliasC : Ixon.Constant := {
+        info := .defn { kind := .defn, safety := .safe, asserts := {}, lvls := 0,
+                        typ := .sort 1, value := .ref 0 #[] }
+        sharing := #[], refs := #[natAddr], univs := #[.zero, .succ .zero] }
+      let recC : Ixon.Constant := {
+        info := .recr { k := false, isUnsafe := false, lvls := 0, params := 0, motives := 0,
+                        minors := 0, indices := 0,
+                        typ := .all (.ref 0 #[]) (.ref 1 #[]), rules := #[] }
+        sharing := #[], refs := #[aliasAddr, natAddr], univs := #[.zero],
+        binders := #[{ shared := false, index := 0, variant := 0, nodes := #[.never {}] }] }
+      let callerC : Ixon.Constant := {
+        info := .defn { kind := .defn, safety := .safe, asserts := {}, lvls := 0,
+                        typ := .all (.ref 0 #[]) (.ref 0 #[]),
+                        value := .lam (.ref 0 #[]) (.app (.ref 1 #[]) (.var 0)) }
+        sharing := #[], refs := #[natAddr, recAddr], univs := #[.zero],
+        binders := #[
+          { shared := false, index := 0, variant := 0, nodes := #[.never {}] },
+          { shared := false, index := 1, variant := 0, nodes := #[.never {}] }] }
+      let sAliased : Subject := {
+        table := b.table
+        store := fun x =>
+          if x == aliasAddr then some aliasC
+          else if x == recAddr then some recC
+          else if x == callerAddr then some callerC
+          else b.store x
+        blob := b.blob
+        seeds := [aliasAddr, recAddr, callerAddr] }
+      let aliasedAllDef := match IxCK.Resource.allDefault sAliased with | .ok true => true | _ => false
+      unless aliasedAllDef do
+        errs := errs.push "F45: control — def-aliased recursor subject was not allDefault"
+      match Ix.ModeCheck.readingSeeds sAliased with
+      | .ok rs =>
+        unless rs == sAliased.seeds do
+          errs := errs.push s!"F45: readingSeeds dropped def-aliased recursor seeds ({rs.length} vs {sAliased.seeds.length})"
+        if (check {} b.env { sAliased with seeds := rs }).isAccept then
+          errs := errs.push "F45: IxCK.Resource.check accepted all-default closure with def-aliased recursor"
+      | .error e => errs := errs.push s!"F45: readingSeeds errored on def-aliased recursor: {e}"
   | _ => errs := errs.push "ModeFixture.k was not a standalone .defn"
   return errs
 

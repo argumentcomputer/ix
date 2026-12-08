@@ -1133,35 +1133,46 @@ fn generate_and_verify_multi_stark_fixtures() {
   );
 
   // -------------------------------------------------------------------------
-  // 4. Two-shard MEMSEG=16 closure-pair fixture (`memseg_two_shard/`):
+  // 4. Two-shard canonical scalar `<ROM:1>` MEMSEG=16 closure-pair fixture
+  //    (`memseg_two_shard/`): matches `rom.rs:143-180` scalar `<ROM:1>` layout
+  //    (required by Wave 18 Finding 31 `AdmissionSpec.circuitMemsegWidth?`) and
   //    exercises non-empty `BatchMessage`s passing `Preamble.checkClosurePairs`
   //    with a telescoping memory segment across two shards:
   //      preamble: pull [16, 1, 0], push [16, 1, 4]
   //      shard 0:  push [16, 1, 0], pull [16, 1, 2]
   //      shard 1:  push [16, 1, 2], pull [16, 1, 4]
   // -------------------------------------------------------------------------
-  let start_col = Expr::main(0);
-  let end_col = Expr::main(1);
-  let active_col = Expr::main(2);
+  let count_col = Expr::main(0);
+  let active_col = Expr::main(1);
+  let addr_col = Expr::main(2);
+  let payload_col = Expr::main(3);
+  let rom_ch = Expr::constant(Val::from_u64(2));
   let memseg = Expr::constant(Val::from_u64(16));
   let width_one = Expr::constant(Val::ONE);
+  let transition = Expr::IsTransition * Expr::main_next(1);
   let (sys_ms, pk_ms) = System::new(
     GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
-      main_width: 3,
+      main_width: 4,
       constraints: vec![
         active_col.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
-        active_col.clone()
-          * (end_col.clone()
-            - start_col.clone()
-            - Expr::constant(Val::from_u64(2))),
+        count_col.clone() * (Expr::constant(Val::ONE) - active_col.clone()),
+        transition.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
+        transition * (Expr::main_next(2) - addr_col.clone() - Expr::constant(Val::ONE)),
       ],
       lookups: vec![
+        Lookup::pull(
+          count_col,
+          vec![rom_ch, width_one.clone(), addr_col.clone(), payload_col],
+        ),
         Lookup::push(
           active_col.clone(),
-          vec![memseg.clone(), width_one.clone(), start_col],
+          vec![memseg.clone(), width_one.clone(), addr_col.clone()],
         ),
-        Lookup::pull(active_col, vec![memseg, width_one, end_col]),
+        Lookup::pull(
+          active_col,
+          vec![memseg, width_one, addr_col + Expr::constant(Val::ONE)],
+        ),
       ],
       lookup_group_size: 2,
       ..Default::default()
@@ -1170,40 +1181,24 @@ fn generate_and_verify_multi_stark_fixtures() {
   let w_ms0 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::from_u64(0),
-        Val::from_u64(2),
-        Val::ONE,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
+        Val::ZERO, Val::ONE,  Val::from_u64(0), Val::ZERO,
+        Val::ZERO, Val::ONE,  Val::from_u64(1), Val::ZERO,
+        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
+        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
       ],
-      3,
+      4,
     )],
     &sys_ms,
   );
   let w_ms1 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::from_u64(2),
-        Val::from_u64(4),
-        Val::ONE,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
-        Val::ZERO,
+        Val::ZERO, Val::ONE,  Val::from_u64(2), Val::ZERO,
+        Val::ZERO, Val::ONE,  Val::from_u64(3), Val::ZERO,
+        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
+        Val::ZERO, Val::ZERO, Val::ZERO,        Val::ZERO,
       ],
-      3,
+      4,
     )],
     &sys_ms,
   );

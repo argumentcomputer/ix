@@ -235,7 +235,9 @@ theorem checkDeclIndexed_step {J : Judgements md} (hJ : RulesPack J)
          DeclIndRunJ J env b e₂)
        env d env') := by
   unfold checkDeclIndexed at h
-  dsimp only at h
+  by_cases hanc : declAnchorOkFO d = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   simp only [keyListContainsFO_eq, evidenceDefeqOkFO_eq, natOpDepsFO_eq, natOpEquationsFO_eq,
     anchorMismatch?FO_eq, exprAllLevelParamsDefinedFO_eq, keyEqFO_eq, quotSoundAxiomCanonEqFO_eq,
     natListNodupFO_eq, basisPinHitFO_eq, indParamsOkFO_eq, constantInfoListEqFO_eq,
@@ -840,5 +842,128 @@ theorem checkDeclsFrom_append (mode : CheckMode) (F : Nat) (ev : Evidences md) :
     cases checkDecl mode (fueledOps mode F) ev env₀ d with
     | error _ => exact ⟨(fun h => nomatch h), (fun ⟨_, h1, _⟩ => nomatch h1)⟩
     | ok env' => exact checkDeclsFrom_append mode F ev ds₁ ds₂ env' env₂
+
+/-! ## Soundness of `declAnchorOkFO` against `Declaration.anchorMismatch?` -/
+
+@[simp] theorem constantInfoToConstantValFO_eq (ci : ConstantInfo md) :
+    constantInfoToConstantValFO ci = ci.toConstantVal := by
+  cases ci <;> rfl
+
+theorem indBlockAnchorsOkFO_implies_none :
+    ∀ {block : List (ConstantInfo md)},
+      indBlockAnchorsOkFO block = true →
+      (block.findSome? fun ci =>
+        let cv := ci.toConstantVal
+        if cv.name.isCompilerTrust then some cv.name else Ix.Kernel.anchorMismatch? cv) = none
+  | [], _ => rfl
+  | ci :: rest, h => by
+    unfold indBlockAnchorsOkFO at h
+    simp only [constantInfoToConstantValFO_eq, keyIsCompilerTrustFO_eq, keyEqFO_eq,
+      anchorMismatch?FO_eq] at h
+    by_cases hct : (ci.toConstantVal.name.isCompilerTrust ||
+        (ci.toConstantVal.name == sorryAxName)) = true
+    · rw [if_pos hct] at h; exact nomatch h
+    · rw [if_neg hct] at h
+      have hctF : ci.toConstantVal.name.isCompilerTrust = false := by
+        cases hc : ci.toConstantVal.name.isCompilerTrust with
+        | false => rfl
+        | true => exact absurd (by simp [hc]) hct
+      cases ham : Ix.Kernel.anchorMismatch? ci.toConstantVal with
+      | some _ => rw [ham] at h; exact nomatch h
+      | none =>
+        rw [ham] at h
+        simp only [List.findSome?_cons, hctF, Bool.false_eq_true, ↓reduceIte, ham]
+        exact indBlockAnchorsOkFO_implies_none h
+
+/-- `declAnchorOkFO d = true` strictly implies `d.anchorMismatch? = none` across all
+declaration constructors. -/
+theorem declAnchorOkFO_implies_anchorMismatch?_none {d : Declaration md}
+    (h : declAnchorOkFO d = true) : d.anchorMismatch? = none := by
+  cases d with
+  | axiomDecl cv =>
+    unfold declAnchorOkFO at h
+    simp only [keyIsCompilerTrustOpaqueFO_eq, anchorMismatch?FO_eq] at h
+    simp only [Declaration.anchorMismatch?]
+    by_cases hco : cv.name.isCompilerTrustOpaque = true
+    · rw [if_pos hco] at h; exact nomatch h
+    · rw [if_neg hco] at h ⊢
+      cases ham : Ix.Kernel.anchorMismatch? cv with
+      | none => rfl
+      | some _ => rw [ham] at h; exact nomatch h
+  | opaqueDecl cv _ =>
+    unfold declAnchorOkFO at h
+    simp only [keyIsCompilerTrustAxiomFO_eq, keyEqFO_eq, anchorMismatch?FO_eq] at h
+    simp only [Declaration.anchorMismatch?]
+    by_cases hca : (cv.name.isCompilerTrustAxiom || (cv.name == sorryAxName)) = true
+    · rw [if_pos hca] at h; exact nomatch h
+    · rw [if_neg hca] at h
+      have hcaF : cv.name.isCompilerTrustAxiom = false := by
+        cases hc : cv.name.isCompilerTrustAxiom with
+        | false => rfl
+        | true => exact absurd (by simp [hc]) hca
+      simp only [hcaF, Bool.false_eq_true, ↓reduceIte]
+      cases ham : Ix.Kernel.anchorMismatch? cv with
+      | none => rfl
+      | some _ => rw [ham] at h; exact nomatch h
+  | defnDecl cv _ _ =>
+    unfold declAnchorOkFO at h
+    simp only [keyIsCompilerTrustFO_eq, keyEqFO_eq, anchorMismatch?FO_eq] at h
+    simp only [Declaration.anchorMismatch?]
+    by_cases hct : (cv.name.isCompilerTrust || (cv.name == sorryAxName)) = true
+    · rw [if_pos hct] at h; exact nomatch h
+    · rw [if_neg hct] at h
+      have hctF : cv.name.isCompilerTrust = false := by
+        cases hc : cv.name.isCompilerTrust with
+        | false => rfl
+        | true => exact absurd (by simp [hc]) hct
+      simp only [hctF, Bool.false_eq_true, ↓reduceIte]
+      cases ham : Ix.Kernel.anchorMismatch? cv with
+      | none => rfl
+      | some _ => rw [ham] at h; exact nomatch h
+  | thmDecl cv _ =>
+    unfold declAnchorOkFO at h
+    simp only [keyIsCompilerTrustFO_eq, keyEqFO_eq, anchorMismatch?FO_eq] at h
+    simp only [Declaration.anchorMismatch?]
+    by_cases hct : (cv.name.isCompilerTrust || (cv.name == sorryAxName)) = true
+    · rw [if_pos hct] at h; exact nomatch h
+    · rw [if_neg hct] at h
+      have hctF : cv.name.isCompilerTrust = false := by
+        cases hc : cv.name.isCompilerTrust with
+        | false => rfl
+        | true => exact absurd (by simp [hc]) hct
+      simp only [hctF, Bool.false_eq_true, ↓reduceIte]
+      cases ham : Ix.Kernel.anchorMismatch? cv with
+      | none => rfl
+      | some _ => rw [ham] at h; exact nomatch h
+  | indDecl block _ =>
+    unfold declAnchorOkFO at h
+    exact indBlockAnchorsOkFO_implies_none h
+  | quotDecl _ cv =>
+    unfold declAnchorOkFO at h
+    simp only [keyIsCompilerTrustFO_eq, keyEqFO_eq, anchorMismatch?FO_eq] at h
+    simp only [Declaration.anchorMismatch?]
+    by_cases hct : (cv.name.isCompilerTrust || (cv.name == sorryAxName)) = true
+    · rw [if_pos hct] at h; exact nomatch h
+    · rw [if_neg hct] at h
+      have hctF : cv.name.isCompilerTrust = false := by
+        cases hc : cv.name.isCompilerTrust with
+        | false => rfl
+        | true => exact absurd (by simp [hc]) hct
+      simp only [hctF, Bool.false_eq_true, ↓reduceIte]
+      cases ham : Ix.Kernel.anchorMismatch? cv with
+      | none => rfl
+      | some _ => rw [ham] at h; exact nomatch h
+  | basisDecl _ => rfl
+
+/-- Every declaration accepted by `checkDeclIndexed` passes `declAnchorOkFO` and
+`Declaration.anchorMismatch? = none`. -/
+theorem checkDeclIndexed_declAnchorOk {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {final : FinalTrie md} {st st' : Nat × Env md} {d : Declaration md}
+    (h : checkDeclIndexed fuel pre ev final st d = .ok st') :
+    declAnchorOkFO d = true ∧ d.anchorMismatch? = none := by
+  unfold checkDeclIndexed at h
+  cases hanc : declAnchorOkFO d with
+  | false => simp [hanc] at h
+  | true => exact ⟨rfl, declAnchorOkFO_implies_anchorMismatch?_none hanc⟩
 
 end Ix.Kernel

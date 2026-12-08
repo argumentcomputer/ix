@@ -295,14 +295,18 @@ def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTabl
     blk.body.any fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
   hasAction || hasMarker
 
-/-- Whether a LIR statement writes a dynamic register value to a heap cell's
-reference-count header word (`[v + 4]` at `.w32`, emitted by inline `inc`/`dec`
-in `Cfg.Rc.{Inline,ArrayInline,InlineWrappers,FastDec}`).
-Matches ONLY a register RHS (`.v _`), NOT an immediate RHS (`.imm _`), because
-zero-RC and BigNat constructor allocation initializes headers with
-`.store .w32 [v + 4] (.imm immortalRc)`. -/
+/-- Whether a LIR statement writes a non-immortal value to a heap cell's
+reference-count header word (`[v + 4]` at `.w32`):
+* any register RHS (`.v _`, emitted by inline `inc`/`dec` in
+  `Cfg.Rc.{Inline,ArrayInline,InlineWrappers,FastDec}` and `Rt.BigNat.Link.compactLimbsFunc`), OR
+* any non-immortal immediate RHS (`.imm w` with `w != UInt64.ofNat Rt.immortalRc`, catching
+  dynamic `0 → 1` RC promotion in `Rt.BigNat.Link.emitSlowNatToNatVal*` and `Cfg.Rc.FastDec`).
+Immortal constructor allocation header initialization (`.store .w32 [v + 4] (.imm immortalRc)`)
+is NOT flagged. -/
 def stmtWritesRcHeader : Lir.Stmt → Bool
   | .store .w32 { base := some (.v _), index := none, disp } (.v _) => disp == 4
+  | .store .w32 { base := some (.v _), index := none, disp } (.imm w) =>
+      disp == 4 && w != UInt64.ofNat Rt.immortalRc
   | _ => false
 
 /-- Whether a LIR function `fn` contains any inline RC header store
@@ -582,9 +586,10 @@ def cfgFunIsTrapStub (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
   | _ => false
 
 /-- Verify that every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts`
-still has at least one non-stub surviving `Cfg.Fun` in `ctx.cfg.funList` (and no
-`.trap`-stubbed function) with the same originating `Src.CId` whenever the source body
-is not inherently `.trap`. Fails closed (`assert.erased`) if an annotated definition
+does NOT lower to `.trap` (refusing `.trap`-lowered `.opaq` definitions carrying `DefAsserts`,
+Finding 45 Fix 3) and still has at least one non-stub surviving `Cfg.Fun` in `ctx.cfg.funList`
+(and no `.trap`-stubbed function) with the same originating `Src.CId`. Fails closed with
+`assert.trap` on inherently `.trap` bodies and `assert.erased` if an annotated definition
 disappeared or was stubbed by `FirOpt`/`SmallInline` before `Cfg`. -/
 def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
     (surviving stubbed : NatSet) : List Lam.GlobalId → Except Err Unit
@@ -595,10 +600,13 @@ def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
       match gkeyOrigin? gd.key with
       | some c =>
         let a := (asserts.get? c).getD {}
-        if a != ({} : _root_.Ixon.DefAsserts) && !lamBodyIsTrap gd.body &&
-            (!surviving.contains c || stubbed.contains c) then
-          throw { stage := .rt, code := "assert.erased",
-                  message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
+        if a != ({} : _root_.Ixon.DefAsserts) then
+          if lamBodyIsTrap gd.body then
+            throw { stage := .rt, code := "assert.trap",
+                    message := s!"constant {c}: definition carrying assertions lowers to .trap (no runnable body)" }
+          else if !surviving.contains c || stubbed.contains c then
+            throw { stage := .rt, code := "assert.erased",
+                    message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
       | none => pure ()
     | none => pure ()
     checkPreAnfLoop L asserts surviving stubbed rest
@@ -978,15 +986,23 @@ theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.
       rw [List.all_eq_true] at hg
       exact List.contains_iff_mem.1 (hg _ (List.mem_append_right _ hmem))
 
-/-- Zero-RC / BigNat constructor header initialization (`[v + 4] := imm`) is NOT
+/-- Zero-RC / BigNat constructor header initialization (`[v + 4] := immortalRc`) is NOT
 flagged as an inline RC header mutation. -/
-theorem stmtWritesRcHeader_imm_false (v : Lir.VReg) (w : Lir.Word) :
-    stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 } (.imm w)) =
-      false := rfl
+theorem stmtWritesRcHeader_immortal_false (v : Lir.VReg) :
+    stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 }
+      (.imm (UInt64.ofNat Rt.immortalRc))) = false := rfl
+
+/-- Dynamic `0 → 1` RC promotion (`[v + 4] := 1`) IS flagged as an inline RC header mutation
+(Finding 50). -/
+theorem stmtWritesRcHeader_promote_true (v : Lir.VReg) :
+    stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 }
+      (.imm 1)) = true := rfl
 
 theorem stmtWritesRcHeader_eq_true_iff (s : Lir.Stmt) :
     stmtWritesRcHeader s = true ↔
-      ∃ v1 v2, s = .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2) := by
+      (∃ v1 v2, s = .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) ∨
+      (∃ v1 w, w ≠ UInt64.ofNat Rt.immortalRc ∧
+        s = .store .w32 { base := some (.v v1), index := none, disp := 4 } (.imm w)) := by
   constructor
   · intro h
     cases s with
@@ -1008,13 +1024,17 @@ theorem stmtWritesRcHeader_eq_true_iff (s : Lir.Stmt) :
             | some _ => simp [stmtWritesRcHeader] at h
             | none =>
               cases a with
-              | imm _ => simp [stmtWritesRcHeader] at h
+              | imm val =>
+                simp only [stmtWritesRcHeader, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at h
+                obtain ⟨rfl, hne⟩ := h
+                exact Or.inr ⟨v1, val, hne, rfl⟩
               | v v2 =>
                 simp only [stmtWritesRcHeader, beq_iff_eq] at h
                 subst h
-                exact ⟨v1, v2, rfl⟩
-  · rintro ⟨v1, v2, rfl⟩
-    rfl
+                exact Or.inl ⟨v1, v2, rfl⟩
+  · rintro (⟨v1, v2, rfl⟩ | ⟨v1, val, hne, rfl⟩)
+    · rfl
+    · simp [stmtWritesRcHeader, hne]
 
 theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
     {rcProcs : List Lir.FunId} {P : Lir.Program} {g : Lir.FunId}
@@ -1024,7 +1044,9 @@ theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap 
       g ∉ rcProcs ∧
       (∀ c ∈ callees fn, c ∉ rcProcs) ∧
       (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-        ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+        (∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) ∧
+        (∀ v1 w, w ≠ UInt64.ofNat Rt.immortalRc →
+          s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.imm w))) := by
   unfold funcHasRc at h
   simp only [Bool.or_eq_false_iff] at h
   have hlir := h.2
@@ -1043,20 +1065,29 @@ theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap 
         List.any_eq_true.2 ⟨c, hc, List.contains_iff_mem.2 hmem⟩
       rw [h1] at hcallNot
       cases hcallNot
-    · intro b hb s hs v1 v2 hEq
-      have hst : stmtWritesRcHeader s = true := (stmtWritesRcHeader_eq_true_iff s).2 ⟨v1, v2, hEq⟩
-      have hb' : b.body.toList.any stmtWritesRcHeader = true :=
-        List.any_eq_true.2 ⟨s, hs, hst⟩
-      have ha : (fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader) = true :=
-        List.any_eq_true.2 ⟨b, hb, hb'⟩
-      rw [ha] at hstoreNot
-      cases hstoreNot
+    · intro b hb s hs
+      have hnot : stmtWritesRcHeader s = false := by
+        cases hst : stmtWritesRcHeader s with
+        | false => rfl
+        | true =>
+          have hb' : b.body.toList.any stmtWritesRcHeader = true :=
+            List.any_eq_true.2 ⟨s, hs, hst⟩
+          have ha : (fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader) = true :=
+            List.any_eq_true.2 ⟨b, hb, hb'⟩
+          rw [ha] at hstoreNot
+          cases hstoreNot
+      refine ⟨fun v1 v2 hEq => ?_, fun v1 w hne hEq => ?_⟩
+      · have := (stmtWritesRcHeader_eq_true_iff s).2 (Or.inl ⟨v1, v2, hEq⟩)
+        rw [hnot] at this; cases this
+      · have := (stmtWritesRcHeader_eq_true_iff s).2 (Or.inr ⟨v1, w, hne, hEq⟩)
+        rw [hnot] at this; cases this
 
 /-- **Soundness of `@[no_rc]`**: if `checkNoRc` accepts, NO function `g`
 transitively reachable from `f` performs any RC operation (`funcHasRc = false`):
 every reachable `g` exists in `P.funcs`, is not itself in `rcProcs`, invokes no
-procedure in `rcProcs`, and contains no inline RC header store
-`.store .w32 { base := some (.v _), index := none, disp := 4 } (.v _)`. -/
+procedure in `rcProcs`, and contains neither an inline register RC header store
+`.store .w32 [v + 4] (.v _)` nor a dynamic non-immortal immediate RC promotion store
+`.store .w32 [v + 4] (.imm w)` (`w ≠ immortalRc`). -/
 theorem checkNoRc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
     {rcProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
     (h : checkNoRc cfg rcActions rcProcs P f reach = true) :
@@ -1066,7 +1097,9 @@ theorem checkNoRc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.A
         g ∉ rcProcs ∧
         (∀ c ∈ callees fn, c ∉ rcProcs) ∧
         (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+          (∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) ∧
+          (∀ v1 w, w ≠ UInt64.ofNat Rt.immortalRc →
+            s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.imm w))) := by
   unfold checkNoRc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   intro g hrg
@@ -1077,7 +1110,7 @@ theorem checkNoRc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.A
 
 /-- **Soundness of `@[no_alloc]`**: if `checkNoAlloc` accepts, every `g`
 transitively reachable from `f` has BOTH `funcHasRc = false` (no `rcProcs` calls
-and no inline RC header stores, since `noAlloc` implies `noRc`) AND
+and no inline RC header / dynamic RC promotion stores, since `noAlloc` implies `noRc`) AND
 `funcHasAlloc = false` (no Cfg dynamic `alloc`, no `.fail .heap`, no `bumpOff`
 store, no allocation runtime calls). -/
 theorem checkNoAlloc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
@@ -1091,7 +1124,9 @@ theorem checkNoAlloc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.R
         g ∉ rcProcs ∧
         (∀ c ∈ callees fn, c ∉ rcProcs) ∧
         (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+          (∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) ∧
+          (∀ v1 w, w ≠ UInt64.ofNat Rt.immortalRc →
+            s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.imm w))) := by
   unfold checkNoAlloc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   have hrc := checkNoRc_sound h.1

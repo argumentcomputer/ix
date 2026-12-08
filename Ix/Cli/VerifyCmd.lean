@@ -191,6 +191,12 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with legacy pairing \
       flags (pairing endpoints have 0-bit post-quantum security)"
     return 1
+  if p.hasFlag BatchVerifier.qrom64Flag then
+    for flag in #["dev-keys", "allow-uncertified-ixvm", "dev-srs"] do
+      if p.hasFlag flag then
+        IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with --{flag} \
+          (--{BatchVerifier.qrom64Flag} requires certified production keys and parameters)"
+        return 1
   if p.hasFlag BatchVerifier.rustFlag && (p.hasFlag "ixvm-vk" || p.hasFlag "aggr-vk") then
     IO.eprintln s!"verify: --{BatchVerifier.rustFlag} cannot be combined with --ixvm-vk or \
       --aggr-vk (the pure-Lean production path runs no Rust verifier)"
@@ -311,7 +317,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "outer-meta-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-meta bytes (required without --dev-keys or whenever --outer-vk-digest is set, unless --outer-meta is a 64-hex store address)."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
-    "qrom64"; "Opt in to 64.0-bit post-quantum QROM active trace log-degree caps in the Lean verifier (inner batches ≤ 2^23; Endpoint 1 outer proofs per-preset: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, compact ≤ 2^19/2^18). Cannot be combined with --rust-verifier; 2^23 EP1 outer proofs require the `fast` profile (IX_AIUR_SHRINK_FAST_POW=1) to pass --qrom64."
+    "qrom64"; "Opt in to 64.0-bit post-quantum QROM active trace and preprocessed-height caps (`≤ 2^23`) in the Lean verifier for direct non-recursive IXAIUR2 batches. Cannot be combined with --rust-verifier, --dev-keys, --allow-uncertified-ixvm, --dev-srs, legacy pairing flags, or recursive IXAGGR2/IXSTARK6 proofs (inner/intermediate hop trace caps are not certified in-circuit yet)."
     "dev-keys"; "For IXSTARK6 v3 shrunk proofs: accept proofs made with `--dev-keys` and check outer keys against IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or local wide_export) instead of tools/formal-aiur.keys. For compiled IxVM-C: allow an unpinned explicit custom override (--ixvm-compiled, --aiur-artifact, --ixvm-vk, or a non-pinned IX_IXVM_COMPILED_ARTIFACT); bare --dev-keys cannot bypass the committed ixvm-c pin and is unsupported with --ixvm-a. Not production-secure."
     "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production; requires --allow-legacy): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."

@@ -90,6 +90,10 @@ theorem hasBoolCtors {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ c
     ctx₁.hasBoolCtors = ctx₂.hasBoolCtors := by
   unfold FinalEnv.hasBoolCtors; rw [h.caps]
 
+theorem natOps {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) :
+    ctx₁.natOps = ctx₂.natOps := by
+  unfold FinalEnv.natOps; rw [h.caps]
+
 theorem hasStrToBA {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) :
     ctx₁.hasStrToBA = ctx₂.hasStrToBA := by
   unfold FinalEnv.hasStrToBA; rw [h.caps]
@@ -184,12 +188,14 @@ private theorem natOpStoredFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (c : Key md) :
     natOpStoredFinal ctx₁ c = natOpStoredFinal ctx₂ c := by
   unfold natOpStoredFinal
+  rw [h.natOps]
   rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem natAddTyOkFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) :
     natAddTyOkFinal ctx₁ = natAddTyOkFinal ctx₂ := by
   unfold natAddTyOkFinal
+  rw [h.natOps]
   rcases h.find_cases natAddName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
   · rw [h1, h2]
   · rw [h1, h2]; rfl
@@ -1086,6 +1092,22 @@ theorem finalEnvAgree_eraseOverlayCtx {env : Env md} {ctx : FinalEnv md}
         rw [← htb.prim] at hs
         rw [← htb.hasStrDecEq, hfa.hasStrDecEq hs, strDecEqSupported_eraseThmVals] }
 
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `whnfCoreFinal` (weakened `NatOpGuardInv`). -/
+theorem whnfCoreFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfCoreFinal fuel ctx d e = .ok out) :
+    Rules.RedND env d e out ∧ out.constsResolve env = true := by
+  have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
+  rw [whnfCoreFinal_thmBlind htb] at h
+  have ⟨hr, hres⟩ := whnfCoreFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
+    (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
+  rw [Expr.constsResolve_eraseThmVals] at hres
+  exact ⟨hr, hres⟩
+
 /-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `whnfCoreFinal`. -/
 theorem whnfCoreFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
@@ -1093,11 +1115,21 @@ theorem whnfCoreFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
     (h : whnfCoreFinal fuel ctx d e = .ok out) :
+    Rules.RedND env d e out ∧ out.constsResolve env = true :=
+  whnfCoreFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
+
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `whnfFinal` (weakened `NatOpGuardInv`). -/
+theorem whnfFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfFinal fuel ctx d e = .ok out) :
     Rules.RedND env d e out ∧ out.constsResolve env = true := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [whnfCoreFinal_thmBlind htb] at h
-  have ⟨hr, hres⟩ := whnfCoreFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
+  rw [whnfFinal_thmBlind htb] at h
+  have ⟨hr, hres⟩ := whnfFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
     (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
   rw [Expr.constsResolve_eraseThmVals] at hres
   exact ⟨hr, hres⟩
@@ -1109,14 +1141,24 @@ theorem whnfFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
     (h : whnfFinal fuel ctx d e = .ok out) :
-    Rules.RedND env d e out ∧ out.constsResolve env = true := by
+    Rules.RedND env d e out ∧ out.constsResolve env = true :=
+  whnfFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
+
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `inferIOFinal` (weakened `NatOpGuardInv`). -/
+theorem inferIOFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
+    (h : inferIOFinal fuel ctx d e = .ok ty) :
+    Rules.InferND env .io d e ty ∧ ty.constsResolve env = true := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [whnfFinal_thmBlind htb] at h
-  have ⟨hr, hres⟩ := whnfFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
+  rw [inferIOFinal_thmBlind htb] at h
+  have ⟨hi, hres⟩ := inferIOFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
     (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
   rw [Expr.constsResolve_eraseThmVals] at hres
-  exact ⟨hr, hres⟩
+  exact ⟨hi, hres⟩
 
 /-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `inferIOFinal`. -/
 theorem inferIOFinal_soundND {env : Env md} {ctx : FinalEnv md}
@@ -1125,11 +1167,21 @@ theorem inferIOFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
     (h : inferIOFinal fuel ctx d e = .ok ty) :
-    Rules.InferND env .io d e ty ∧ ty.constsResolve env = true := by
+    Rules.InferND env .io d e ty ∧ ty.constsResolve env = true :=
+  inferIOFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
+
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `inferFinal` (weakened `NatOpGuardInv`). -/
+theorem inferFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
+    (h : inferFinal fuel ctx d e = .ok ty) :
+    Rules.InferND env .full d e ty ∧ ty.constsResolve env = true := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [inferIOFinal_thmBlind htb] at h
-  have ⟨hi, hres⟩ := inferIOFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
+  rw [inferFinal_thmBlind_eq htb] at h
+  have ⟨hi, hres⟩ := inferFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
     (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
   rw [Expr.constsResolve_eraseThmVals] at hres
   exact ⟨hi, hres⟩
@@ -1141,14 +1193,24 @@ theorem inferFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel d : Nat} {e ty : Expr md} (he : e.constsResolve env = true)
     (h : inferFinal fuel ctx d e = .ok ty) :
-    Rules.InferND env .full d e ty ∧ ty.constsResolve env = true := by
+    Rules.InferND env .full d e ty ∧ ty.constsResolve env = true :=
+  inferFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
+
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `isDefEqFinal` (weakened `NatOpGuardInv`). -/
+theorem isDefEqFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {a b : Expr md}
+    (ha : a.constsResolve env = true) (hb : b.constsResolve env = true)
+    (h : isDefEqFinal fuel ctx d a b = .ok true) :
+    Rules.DefEqND env d a b := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [inferFinal_thmBlind_eq htb] at h
-  have ⟨hi, hres⟩ := inferFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
-    (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
-  rw [Expr.constsResolve_eraseThmVals] at hres
-  exact ⟨hi, hres⟩
+  rw [isDefEqFinal_thmBlind htb] at h
+  exact isDefEqFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
+    (by rw [Expr.constsResolve_eraseThmVals]; exact ha)
+    (by rw [Expr.constsResolve_eraseThmVals]; exact hb) h
 
 /-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `isDefEqFinal`. -/
 theorem isDefEqFinal_soundND {env : Env md} {ctx : FinalEnv md}
@@ -1158,13 +1220,22 @@ theorem isDefEqFinal_soundND {env : Env md} {ctx : FinalEnv md}
     {fuel d : Nat} {a b : Expr md}
     (ha : a.constsResolve env = true) (hb : b.constsResolve env = true)
     (h : isDefEqFinal fuel ctx d a b = .ok true) :
-    Rules.DefEqND env d a b := by
+    Rules.DefEqND env d a b :=
+  isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim ha hb h
+
+/-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `ensureSortFinal` (weakened `NatOpGuardInv`). -/
+theorem ensureSortFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel d : Nat} {e : Expr md} {u : Level} (he : e.constsResolve env = true)
+    (h : ensureSortFinal fuel ctx d e = .ok u) :
+    Rules.RedND env d e (.sort u) := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [isDefEqFinal_thmBlind htb] at h
-  exact isDefEqFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
-    (by rw [Expr.constsResolve_eraseThmVals]; exact ha)
-    (by rw [Expr.constsResolve_eraseThmVals]; exact hb) h
+  rw [ensureSortFinal_thmBlind htb] at h
+  exact ensureSortFinal_sound_natOpt (finalEnvAgree_eraseOverlayCtx hfa hwfT)
+    hwf.eraseThmVals hrc.eraseThmVals (fun ho => (hnop (htb.natOps.trans ho)).eraseThmVals) (by exact hprim)
+    (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
 
 /-- Theorem-value-blind (`Red.deltaThm`-free) soundness of `ensureSortFinal`. -/
 theorem ensureSortFinal_soundND {env : Env md} {ctx : FinalEnv md}
@@ -1173,12 +1244,8 @@ theorem ensureSortFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel d : Nat} {e : Expr md} {u : Level} (he : e.constsResolve env = true)
     (h : ensureSortFinal fuel ctx d e = .ok u) :
-    Rules.RedND env d e (.sort u) := by
-  have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
-  rw [ensureSortFinal_thmBlind htb] at h
-  exact ensureSortFinal_sound (finalEnvAgree_eraseOverlayCtx hfa hwfT)
-    hwf.eraseThmVals hrc.eraseThmVals hnop.eraseThmVals (by exact hprim)
-    (by rw [Expr.constsResolve_eraseThmVals]; exact he) h
+    Rules.RedND env d e (.sort u) :=
+  ensureSortFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
 
 /-- Direct lift of `whnfFinal` into full `Rules.Red X` at any `EnvExtThmBlind env X`. -/
 theorem whnfFinal_sound_thmBlind {env X : Env md} {ctx : FinalEnv md}
@@ -1213,63 +1280,96 @@ theorem isDefEqFinal_sound_thmBlind {env X : Env md} {ctx : FinalEnv md}
 
 /-! ## `mkTrieOfEnv` `CoreFast` `ND` soundness, `rulesJND`, and `fastOpsPack_rulesJND` -/
 
-theorem finalThmBlindEq_mkFinalEnvAt0_erase (env : Env md) :
-    FinalThmBlindEq (mkFinalEnvAt0 (mkTrieOfEnv env))
-      (mkFinalEnvAt0 (mkTrieOfEnv env.eraseThmVals)) := by
+theorem finalThmBlindEq_mkFinalEnvAt0With_erase (natOps : Bool) (env : Env md) :
+    FinalThmBlindEq (mkFinalEnvAt0With natOps (mkTrieOfEnv env))
+      (mkFinalEnvAt0With natOps (mkTrieOfEnv env.eraseThmVals)) := by
   have hz1 := AllZeroSlots.mkTrieOfEnv env
   have hz2 := AllZeroSlots.mkTrieOfEnv env.eraseThmVals
   have hag1 := mkTrieOfEnv_agree env
   have hag2 := mkTrieOfEnv_agree env.eraseThmVals
   refine
     { find := fun k => by
-        dsimp only [mkFinalEnvAt0, mkFinalEnv]
+        dsimp only [mkFinalEnvAt0With, mkFinalEnvWith]
         rw [hz1.finalFind?_eq k, hz2.finalFind?_eq k, hag1 k, hag2 k, Env.find?_eraseThmVals]
         cases env.find? k with
         | none => rfl
         | some c => exact congrArg some (ConstantInfo.eraseThmVal_idemp c).symm
       hasNat := by
-        dsimp only [mkFinalEnvAt0, mkFinalEnv]
+        dsimp only [mkFinalEnvAt0With, mkFinalEnvWith]
         rw [natLitSupportedIdx_eq hag1, natLitSupportedIdx_eq hag2, natLitSupported_eraseThmVals]
       caps := by
-        dsimp only [mkFinalEnvAt0, mkFinalEnv]
+        dsimp only [mkFinalEnvAt0With, mkFinalEnvWith]
         rw [strLitSupportedIdx_eq hag1, strLitSupportedIdx_eq hag2, strLitSupported_eraseThmVals,
           punitReadyIdx_eq hag1, punitReadyIdx_eq hag2, punitReady_eraseThmVals] }
+
+theorem finalThmBlindEq_mkFinalEnvAt0_erase (env : Env md) :
+    FinalThmBlindEq (mkFinalEnvAt0 (mkTrieOfEnv env))
+      (mkFinalEnvAt0 (mkTrieOfEnv env.eraseThmVals)) :=
+  finalThmBlindEq_mkFinalEnvAt0With_erase true env
+
+theorem whnfFastNat_mkTrie_soundND {natOps : Bool} {env : Env md} (hSC : StoreClosed env)
+    {fuel d : Nat} {e out : Expr md}
+    (h : whnfFastP { natOps } fuel (mkTrieOfEnv env) 0 d e = .ok out) :
+    Rules.RedND env d e out := by
+  rw [← whnfFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env)] at h
+  rw [whnfFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0With_erase natOps env)] at h
+  rw [whnfFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
+  exact whnfFast_soundP (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals
+    (by simp [PrimEnableValid]) h
 
 theorem whnfFast_mkTrie_soundND {env : Env md} (hSC : StoreClosed env)
     {fuel d : Nat} {e out : Expr md}
     (h : whnfFast fuel (mkTrieOfEnv env) 0 d e = .ok out) :
-    Rules.RedND env d e out := by
-  rw [← whnfFinal_at0 (AllZeroSlots.mkTrieOfEnv env)] at h
-  rw [whnfFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0_erase env)] at h
-  rw [whnfFinal_at0 (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
-  exact whnfFast_sound (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals h
+    Rules.RedND env d e out :=
+  whnfFastNat_mkTrie_soundND (natOps := true) hSC h
+
+theorem inferFastNat_mkTrie_soundND {natOps : Bool} {env : Env md} (hSC : StoreClosed env)
+    {fuel d : Nat} {e ty : Expr md}
+    (h : inferFastP { natOps } fuel (mkTrieOfEnv env) 0 d e = .ok ty) :
+    Rules.InferND env .full d e ty := by
+  rw [← inferFinal_eq_at0With natOps (AllZeroSlots.mkTrieOfEnv env)] at h
+  rw [inferFinal_thmBlind_eq (finalThmBlindEq_mkFinalEnvAt0With_erase natOps env)] at h
+  rw [inferFinal_eq_at0With natOps (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
+  exact inferFast_soundP (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals
+    (by simp [PrimEnableValid]) h
 
 theorem inferFast_mkTrie_soundND {env : Env md} (hSC : StoreClosed env)
     {fuel d : Nat} {e ty : Expr md}
     (h : inferFast fuel (mkTrieOfEnv env) 0 d e = .ok ty) :
-    Rules.InferND env .full d e ty := by
-  rw [← inferFinal_eq_at0 (AllZeroSlots.mkTrieOfEnv env)] at h
-  rw [inferFinal_thmBlind_eq (finalThmBlindEq_mkFinalEnvAt0_erase env)] at h
-  rw [inferFinal_eq_at0 (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
-  exact inferFast_sound (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals h
+    Rules.InferND env .full d e ty :=
+  inferFastNat_mkTrie_soundND (natOps := true) hSC h
+
+theorem isDefEqFastNat_mkTrie_soundND {natOps : Bool} {env : Env md} (hSC : StoreClosed env)
+    {fuel d : Nat} {a b : Expr md}
+    (h : isDefEqFastP { natOps } fuel (mkTrieOfEnv env) 0 d a b = .ok true) :
+    Rules.DefEqND env d a b := by
+  rw [← isDefEqFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env)] at h
+  rw [isDefEqFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0With_erase natOps env)] at h
+  rw [isDefEqFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
+  exact isDefEqFast_soundP (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals
+    (by simp [PrimEnableValid]) h
 
 theorem isDefEqFast_mkTrie_soundND {env : Env md} (hSC : StoreClosed env)
     {fuel d : Nat} {a b : Expr md}
     (h : isDefEqFast fuel (mkTrieOfEnv env) 0 d a b = .ok true) :
-    Rules.DefEqND env d a b := by
-  rw [← isDefEqFinal_at0 (AllZeroSlots.mkTrieOfEnv env)] at h
-  rw [isDefEqFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0_erase env)] at h
-  rw [isDefEqFinal_at0 (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
-  exact isDefEqFast_sound (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals h
+    Rules.DefEqND env d a b :=
+  isDefEqFastNat_mkTrie_soundND (natOps := true) hSC h
+
+theorem ensureSortFastNat_mkTrie_soundND {natOps : Bool} {env : Env md} (hSC : StoreClosed env)
+    {fuel d : Nat} {e : Expr md} {u : Level}
+    (h : ensureSortFastP { natOps } fuel (mkTrieOfEnv env) 0 d e = .ok u) :
+    Rules.RedND env d e (.sort u) := by
+  rw [← ensureSortFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env)] at h
+  rw [ensureSortFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0With_erase natOps env)] at h
+  rw [ensureSortFinal_at0With natOps (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
+  exact ensureSortFast_soundP (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals
+    (by simp [PrimEnableValid]) h
 
 theorem ensureSortFast_mkTrie_soundND {env : Env md} (hSC : StoreClosed env)
     {fuel d : Nat} {e : Expr md} {u : Level}
     (h : ensureSortFast fuel (mkTrieOfEnv env) 0 d e = .ok u) :
-    Rules.RedND env d e (.sort u) := by
-  rw [← ensureSortFinal_at0 (AllZeroSlots.mkTrieOfEnv env)] at h
-  rw [ensureSortFinal_thmBlind (finalThmBlindEq_mkFinalEnvAt0_erase env)] at h
-  rw [ensureSortFinal_at0 (AllZeroSlots.mkTrieOfEnv env.eraseThmVals)] at h
-  exact ensureSortFast_sound (mkTrieOfEnv_agree env.eraseThmVals) hSC.eraseThmVals h
+    Rules.RedND env d e (.sort u) :=
+  ensureSortFastNat_mkTrie_soundND (natOps := true) hSC h
 
 /-- **`Red.deltaThm`-free judgement package** (`rulesJND`): identical to `Model.rulesJ`
 except every environment-dependent rules judgement runs over `env.eraseThmVals`
@@ -1296,9 +1396,9 @@ private theorem liftOptSilent_ok' {α : Type} {o : Option α} {a : α}
   | none => exact nomatch h
   | some b => exact congrArg some (SilentM.ok.inj h)
 
-private theorem fastOpsSilent_annotClosed {fuel : Nat} {pre : Bool}
+private theorem fastOpsSilentNat_annotClosed {natOps : Bool} {fuel : Nat} {pre : Bool}
     {env : Env md} {e e' : Expr md} (hSC : StoreClosed env)
-    (h : (fastOpsSilent (md := md) fuel pre).annotate env 0 e = .ok e')
+    (h : (fastOpsSilentNat (md := md) natOps fuel pre).annotate env 0 e = .ok e')
     (hfv : e.hasFvar = false) : e'.hasFvar = false :=
   let J0 : Semantics.Judgements md :=
     { annot := fun _ _ _ _ => True
@@ -1314,24 +1414,29 @@ private theorem fastOpsSilent_annotClosed {fuel : Nat} {pre : Bool}
       sort := fun _ _ _ _ _ => trivial
       isZero := fun _ _ => trivial
       thmValue := fun _ _ => rfl }
-  (fastOpsPack_of_rulesPack hJ0 fuel pre).annotClosed env e e' hSC h hfv
+  (fastOpsPackNat_of_rulesPack natOps hJ0 fuel pre).annotClosed env e e' hSC h hfv
+
+/-- `fastOpsSilentNat natOps fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/
+theorem fastOpsPackNat_rulesJND (natOps : Bool) (fuel : Nat) (pre : Bool) :
+    FastOpsPack (fastOpsSilentNat (md := md) natOps fuel pre) Semantics.rulesJND where
+  annot env _d _e _e' hSC h := annotateFast_soundP (mkTrieOfEnv_agree env) hSC h
+  annotClosed _env _e _e' hSC h hfv := fastOpsSilentNat_annotClosed hSC h hfv
+  infer _env _d _e _t hSC h := inferFastNat_mkTrie_soundND hSC h
+  defeq _env _d _a _b hSC h := isDefEqFastNat_mkTrie_soundND hSC h
+  sort _env _d _t _u hSC h := ensureSortFastNat_mkTrie_soundND hSC h
+  leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
 
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/
 theorem fastOpsPack_rulesJND (fuel : Nat) (pre : Bool) :
-    FastOpsPack (fastOpsSilent (md := md) fuel pre) Semantics.rulesJND where
-  annot env _d _e _e' hSC h := annotateFast_sound (mkTrieOfEnv_agree env) hSC h
-  annotClosed _env _e _e' hSC h hfv := fastOpsSilent_annotClosed hSC h hfv
-  infer _env _d _e _t hSC h := inferFast_mkTrie_soundND hSC h
-  defeq _env _d _a _b hSC h := isDefEqFast_mkTrie_soundND hSC h
-  sort _env _d _t _u hSC h := ensureSortFast_mkTrie_soundND hSC h
-  leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
+    FastOpsPack (fastOpsSilent (md := md) fuel pre) Semantics.rulesJND :=
+  fastOpsPackNat_rulesJND true fuel pre
 
 /-! ## `FinalCheck` declaration-step soundness directly into `Semantics.rulesJND` -/
 
-theorem checkConstantValFinal_rulesJND
+theorem checkConstantValFinal_rulesJND_natOpt
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hag : EnvAgree ctx.trie limit env)
-    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel : Nat} {pre : Bool} {cv cv' : ConstantVal md}
     (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
@@ -1387,12 +1492,12 @@ theorem checkConstantValFinal_rulesJND
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨_, hlp2⟩ := Bool.and_eq_true _ _ |>.mp hlp
-    obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hann
+    obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hann
     cases hinf : inferFinal fuel ctx 0 type' with
     | error _ => simp only [hinf] at h; exact nomatch h
     | ok stype =>
       simp only [hinf] at h
-      obtain ⟨hInfR, hstRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim hcr hinf
+      obtain ⟨hInfR, hstRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hcr hinf
       cases hsort : ensureSortFinal fuel ctx 0 stype with
       | error _ => simp only [hsort] at h; exact nomatch h
       | ok u =>
@@ -1400,12 +1505,22 @@ theorem checkConstantValFinal_rulesJND
         obtain rfl := SilentM.ok.inj h
         exact ⟨type', rfl, hnone, hresF, hpshF, hnd, hlb, hfvF,
           hAnnR, hlp2, hcr, stype, u, hInfR,
-          ensureSortFinal_soundND hfa hwfT hwf hrc hnop hprim hstRes hsort⟩
+          ensureSortFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hstRes hsort⟩
 
-theorem certifyNatEqsFinal_rulesJND
+theorem checkConstantValFinal_rulesJND
+    {ctx : FinalEnv md} {limit : Nat} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hag : EnvAgree ctx.trie limit env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel : Nat} {pre : Bool} {cv cv' : ConstantVal md}
+    (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
+    ∃ type', cv' = { cv with type := type' } ∧ ConstantValRunJ Semantics.rulesJND env cv type' :=
+  checkConstantValFinal_rulesJND_natOpt hfa hwfT hag hwf hrc (fun _ => hnop) hprim h
+
+theorem certifyNatEqsFinal_rulesJND_natOpt
     {ctx : FinalEnv md} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env) {fuel : Nat} :
     ∀ {eqs : List (Expr md × Expr md)},
       (∀ eq ∈ eqs, eq.1.constsResolve env = true ∧ eq.2.constsResolve env = true) →
@@ -1425,9 +1540,20 @@ theorem certifyNatEqsFinal_rulesJND
         rcases List.mem_cons.mp he with heq | he'
         · rw [heq]
           obtain ⟨h1, h2⟩ := hres eq List.mem_cons_self
-          exact isDefEqFinal_soundND hfa hwfT hwf hrc hnop hprim h1 h2 hde
-        · exact certifyNatEqsFinal_rulesJND hfa hwfT hwf hrc hnop hprim
+          exact isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim h1 h2 hde
+        · exact certifyNatEqsFinal_rulesJND_natOpt hfa hwfT hwf hrc hnop hprim
             (fun x hx => hres x (List.mem_cons_of_mem eq hx)) h e he'
+
+theorem certifyNatEqsFinal_rulesJND
+    {ctx : FinalEnv md} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env) {fuel : Nat}
+    {eqs : List (Expr md × Expr md)}
+    (hres : ∀ eq ∈ eqs, eq.1.constsResolve env = true ∧ eq.2.constsResolve env = true)
+    (h : certifyNatEqsFinal fuel ctx eqs = .ok true) :
+    NatEqsRunJ Semantics.rulesJND env eqs :=
+  certifyNatEqsFinal_rulesJND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim hres h
 
 private theorem constsResolve_divModCertApplied_nd {env : Env md} {proofS : Expr md}
     {hyps : List (Expr md)} (hnat : natLitSupported env = true)
@@ -1456,7 +1582,7 @@ private theorem constsResolve_divModCertApplied_nd {env : Env md} {proofS : Expr
 private theorem checkDivModAppliedFinal_rulesJND
     {ctx : FinalEnv md} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel : Nat} {pre : Bool} {applied rhs : Expr md}
     (hAppRes : applied.constsResolve env = true) (hRhsRes : rhs.constsResolve env = true)
@@ -1470,19 +1596,19 @@ private theorem checkDivModAppliedFinal_rulesJND
   | error _ => simp only [hann] at h; exact nomatch h
   | ok appliedA =>
     simp only [hann] at h
-    obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound hfa hwf hrc hnop hAppRes hann
+    obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hAppRes hann
     cases hinf : inferFinal fuel ctx 4 appliedA with
     | error _ => simp only [hinf] at h; exact nomatch h
     | ok tp =>
       simp only [hinf] at h
-      obtain ⟨hInfR, hTpRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim hAppARes hinf
+      obtain ⟨hInfR, hTpRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hAppARes hinf
       exact ⟨appliedA, tp, hAnnR, hInfR,
-        isDefEqFinal_soundND hfa hwfT hwf hrc hnop hprim hTpRes hRhsRes h⟩
+        isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hTpRes hRhsRes h⟩
 
-theorem checkDivModCertsFinal_rulesJND
+theorem checkDivModCertsFinal_rulesJND_natOpt
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hag : EnvAgree ctx.trie limit env)
-    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
     {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md}
     (hnat : natLitSupported env = true) :
@@ -1557,23 +1683,32 @@ theorem checkDivModCertsFinal_rulesJND
               · rw [if_neg hp] at hst; exact nomatch hst
         obtain ⟨appliedA, tp, hA, hI, hD⟩ := hstep
         obtain ⟨hrestG, hrestJ⟩ :=
-          checkDivModCertsFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hnat h
+          checkDivModCertsFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hnat h
         exact ⟨by simp only [List.zip_cons_cons, List.all_cons, hg, hrestG, Bool.and_self],
           .cons hg hA hI hD hrestJ⟩
 
-/-- **Per-declaration step soundness for `checkDeclTrieFinal` directly into `rulesJND`**:
-using ONLY syntactic leaf invariants (`FinalTrieInv`, `ctx.trie.WF`, `EnvAgree`,
-`NoLateAux`, `FinalCapsMatch`, `EnvWF`, `RecCtorsResolved`, `NatOpGuardInv`,
-`PrimEnableValidND`) — with NO `EnvModelT` and NO `ThmValOk` on the leaf — every
-accepted declaration step preserves the shard invariants and yields either a no-op
-(`env' = env`) or a `Red.deltaThm`-free `DeclRunJ rulesJND (IndRoutesJ rulesJND env)` step. -/
-theorem checkDeclTrieFinal_step_rulesJND
+theorem checkDivModCertsFinal_rulesJND
+    {ctx : FinalEnv md} {limit : Nat} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hag : EnvAgree ctx.trie limit env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md}
+    (hnat : natLitSupported env = true)
+    {stmts : List (List (Expr md) × Expr md)} {proofs : List (Expr md)}
+    (h : checkDivModCertsFinal fuel pre ctx limit c annVal stmts proofs = .ok true) :
+    (stmts.zip proofs).all (fun p => divModCertGuard env c annVal p.1.1 p.1.2 p.2) = true ∧
+    DivModCertsJ Semantics.rulesJND env c annVal stmts proofs :=
+  checkDivModCertsFinal_rulesJND_natOpt hfa hwfT hag hwf hrc (fun _ => hnop) hprim hnat h
+
+/-- **Per-declaration step soundness for `checkDeclTrieFinal` directly into `rulesJND`**
+with weakened `NatOpGuardInv` (vacuous when `ctx.natOps = false`). -/
+theorem checkDeclTrieFinal_step_rulesJND_natOpt
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
@@ -1588,7 +1723,9 @@ theorem checkDeclTrieFinal_step_rulesJND
   have hfa : FinalEnvAgree env ctx := FinalEnvAgree.of_caps hinv hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   unfold checkDeclTrieFinal at h
-  dsimp only at h
+  by_cases hanc : declAnchorOkFO d = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   simp only [keyListContainsFO_eq, evidenceDefeqOkFO_eq, natOpDepsFO_eq, natOpEquationsFO_eq,
     anchorMismatch?FO_eq, exprAllLevelParamsDefinedFO_eq, keyEqFO_eq, quotSoundAxiomCanonEqFO_eq,
     natListNodupFO_eq, basisPinHitFO_eq, indParamsOkFO_eq, constantInfoListEqFO_eq,
@@ -1608,7 +1745,7 @@ theorem checkDeclTrieFinal_step_rulesJND
     | ok cv' =>
       simp only [hccv] at h
       obtain ⟨type', rfl, hcvJ⟩ :=
-        checkConstantValFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hccv
+        checkConstantValFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       cases hdef : checkDefnValFinal fuel pre ctx limit env
           { cv with type := type' } value hint with
@@ -1641,12 +1778,12 @@ theorem checkDeclTrieFinal_step_rulesJND
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
           obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
           | ok vtype =>
             simp only [hinfv] at hdef
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at hdef; exact nomatch hdef
             | ok bde =>
@@ -1676,7 +1813,7 @@ theorem checkDeclTrieFinal_step_rulesJND
                     PrimOpsPreserved.cons_of_guard (ci := .defnInfo { cv with type := type' } jv hint) hnotPrim
                   have hvfJ : ValueFrontRunJ Semantics.rulesJND env cv value type' jv :=
                     ⟨hlbv, hfvvF, hAnnV, hlpv2, hcrv, vtype, hInfV,
-                      isDefEqFinal_soundND hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩
+                      isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩
                   have hnat :
                       (natOpNames.contains cv.name = true →
                         natOpGuard ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ cv.name = true ∧
@@ -1725,7 +1862,7 @@ theorem checkDeclTrieFinal_step_rulesJND
                         | false => exact nomatch h
                         | true =>
                           exact ⟨fun _ => ⟨hg1, hg2,
-                            certifyNatEqsFinal_rulesJND hfa hwfT hwf hrc hnop hprim
+                            certifyNatEqsFinal_rulesJND_natOpt hfa hwfT hwf hrc hnop hprim
                               (allNatOpEqsResolveIdx_spec hag heqr) hcert⟩, h⟩
                     · rw [if_neg hno] at h
                       exact ⟨fun hc => absurd hc hno, h⟩
@@ -1767,7 +1904,7 @@ theorem checkDeclTrieFinal_step_rulesJND
                           | false => exact nomatch hde2
                           | true =>
                             obtain ⟨hcg, hcj⟩ :=
-                              checkDivModCertsFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hnatEnv hcs
+                              checkDivModCertsFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hnatEnv hcs
                             exact ⟨hdg', proofs, hcg, hcj⟩
                   · rw [if_neg hdm] at hdiv
                     have ht := SilentM.ok.inj hdiv
@@ -1791,7 +1928,7 @@ theorem checkDeclTrieFinal_step_rulesJND
     | ok cv' =>
       simp only [hccv] at h
       obtain ⟨type', rfl, hcvJ⟩ :=
-        checkConstantValFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hccv
+        checkConstantValFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       unfold checkThmValFinal at h
       simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1799,7 +1936,7 @@ theorem checkDeclTrieFinal_step_rulesJND
       | error _ => simp only [hst] at h; exact nomatch h
       | ok stype =>
         simp only [hst] at h
-        obtain ⟨hStR, hstRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim htypeRes hst
+        obtain ⟨hStR, hstRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim htypeRes hst
         cases hsort : ensureSortFinal fuel ctx 0 stype with
         | error _ => simp only [hsort] at h; exact nomatch h
         | ok u =>
@@ -1831,12 +1968,12 @@ theorem checkDeclTrieFinal_step_rulesJND
               case neg => simp [hlpv] at h
               simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
               obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-              obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+              obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
               cases hinfv : inferFinal fuel ctx 0 jv with
               | error _ => simp only [hinfv] at h; exact nomatch h
               | ok vtype =>
                 simp only [hinfv] at h
-                obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim hcrv hinfv
+                obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hcrv hinfv
                 cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
                 | error _ => simp only [hdev] at h; exact nomatch h
                 | ok bde =>
@@ -1868,10 +2005,10 @@ theorem checkDeclTrieFinal_step_rulesJND
                         hag', hcaps', hrc', hpres',
                         Or.inr ⟨type', jv, hcvJ,
                           ⟨stype, u, hStR,
-                            ensureSortFinal_soundND hfa hwfT hwf hrc hnop hprim hstRes hsort,
+                            ensureSortFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hstRes hsort,
                             Level.isAlwaysZero_sound hz0⟩,
                           ⟨hlbv, hfvvF, hAnnV, hlpv2, hcrv, vtype, hInfV,
-                            isDefEqFinal_soundND hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩,
+                            isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩,
                           rfl⟩⟩
   | opaqueDecl cv value =>
     dsimp only at h
@@ -1913,7 +2050,7 @@ theorem checkDeclTrieFinal_step_rulesJND
       | ok cv' =>
         simp only [hccv] at h
         obtain ⟨type', rfl, hcvJ⟩ :=
-          checkConstantValFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hccv
+          checkConstantValFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hccv
         have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
         unfold checkOpaqueValFinal at h
         simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1940,12 +2077,12 @@ theorem checkDeclTrieFinal_step_rulesJND
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
           obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at h; exact nomatch h
           | ok vtype =>
             simp only [hinfv] at h
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND hfa hwfT hwf hrc hnop hprim hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at h; exact nomatch h
             | ok bde =>
@@ -1976,7 +2113,7 @@ theorem checkDeclTrieFinal_step_rulesJND
                     hag', hcaps', hrc', hpres',
                     Or.inr ⟨type', jv, hcvJ,
                       ⟨hlbv, hfvvF, hAnnV, hlpv2, hcrv, vtype, hInfV,
-                        isDefEqFinal_soundND hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩,
+                        isDefEqFinal_soundND_natOpt hfa hwfT hwf hrc hnop hprim hvtyRes htypeRes hdev⟩,
                       rfl⟩⟩
   | axiomDecl cv =>
     dsimp only at h
@@ -2041,7 +2178,7 @@ theorem checkDeclTrieFinal_step_rulesJND
     | ok cvA =>
       simp only [hccv] at h
       obtain ⟨type', rfl, hcvJ⟩ :=
-        checkConstantValFinal_rulesJND hfa hwfT hag hwf hrc hnop hprim hccv
+        checkConstantValFinal_rulesJND_natOpt hfa hwfT hag hwf hrc hnop hprim hccv
       rw [stdAxiomOkIdx_eq hag] at h
       by_cases hstd : stdAxiomOk env { cv with type := type' } = true
       · rw [if_pos hstd] at h
@@ -2183,30 +2320,30 @@ theorem checkDeclTrieFinal_step_rulesJND
         simp only [hnat] at h
         by_cases hmod : (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome = true
         · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block with
+          cases hres : checkModeledFO env block ctx.natOps with
           | error _ => simp only [hres] at h; exact nomatch h
           | ok e2 =>
             simp only [hres] at h
-            rw [checkModeledFO_eq] at hres
+            rw [checkModeledFO_eq_nat ctx.natOps] at hres
             exact hfinish e2
-              (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPack_rulesJND fastCheckFuel false) hSC hres))) h
+              (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
         · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p with
+          cases hres : checkNativeFast env p ctx.natOps with
           | error _ => simp only [hres] at h; exact nomatch h
           | ok e2 =>
             simp only [hres] at h
-            rw [checkNativeFast_eq] at hres
+            rw [checkNativeFast_eq_nat ctx.natOps] at hres
             exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPack_rulesJND fastCheckFuel false) hSC hres⟩) h
+              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres⟩) h
       | none =>
         simp only [hnat] at h
-        cases hres : checkModeledFO env block with
+        cases hres : checkModeledFO env block ctx.natOps with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq] at hres
+          rw [checkModeledFO_eq_nat ctx.natOps] at hres
           exact hfinish e2
-            (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPack_rulesJND fastCheckFuel false) hSC hres))) h
+            (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true
@@ -2226,5 +2363,31 @@ theorem checkDeclTrieFinal_step_rulesJND
       have heEq : env = env' := congrArg (fun p => p.2.2) ht
       subst hcEq; subst hlEq; subst heEq
       exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
+
+/-- **Per-declaration step soundness for `checkDeclTrieFinal` directly into `rulesJND`**:
+using ONLY syntactic leaf invariants (`FinalTrieInv`, `ctx.trie.WF`, `EnvAgree`,
+`NoLateAux`, `FinalCapsMatch`, `EnvWF`, `RecCtorsResolved`, `NatOpGuardInv`,
+`PrimEnableValidND`) — with NO `EnvModelT` and NO `ThmValOk` on the leaf — every
+accepted declaration step preserves the shard invariants and yields either a no-op
+(`env' = env`) or a `Red.deltaThm`-free `DeclRunJ rulesJND (IndRoutesJ rulesJND env)` step. -/
+theorem checkDeclTrieFinal_step_rulesJND
+    {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' env' ∧
+    FinalCapsMatch ctx' env' ∧
+    RecCtorsResolved env' ∧
+    PrimOpsPreserved ctx.prim env env' ∧
+    (env' = env ∨
+     DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND env) env d env') :=
+  checkDeclTrieFinal_step_rulesJND_natOpt hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop) hprim h
 
 end Ix.Kernel

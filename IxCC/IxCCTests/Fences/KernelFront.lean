@@ -27,3 +27,12 @@ class). -/
 
 /-- info: 'IxCC.Src.KernelFront.Ctx.classifyType_of_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.KernelFront.Ctx.classifyType_of_runs
+
+/-- info: 'IxCC.Src.KernelFront.resourceModeCheck_spec_strong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.KernelFront.resourceModeCheck_spec_strong
+
+/-- info: 'IxCC.Src.KernelFront.resourceModeCheck_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.KernelFront.resourceModeCheck_spec
+
+/-- info: 'IxCC.Src.KernelFront.defaultModeCheck_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.KernelFront.defaultModeCheck_spec

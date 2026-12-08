@@ -114,105 +114,6 @@ impl Statement {
   }
 }
 
-const STARK_CALL_CHANNEL: u64 = 1;
-const STARK_ROM_CHANNEL: u64 = 2;
-
-fn circuit_rom_width(circuit: &multi_stark::system::Circuit<Val>) -> Option<u64> {
-  if let Some(w) = aiur::trace::stark::batch::circuit_memseg_width(circuit) {
-    return Some(w);
-  }
-  use multi_stark::graph::Node;
-  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
-    return None;
-  }
-  let mut rom_width: Option<u64> = None;
-  for lookup in &circuit.graph.lookups {
-    let Some(Node::Neg(_)) =
-      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
-    else {
-      return None;
-    };
-    if lookup.args.len() < 3 {
-      return None;
-    }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
-      return None;
-    };
-    if *c != Val::from_u64(STARK_ROM_CHANNEL) {
-      return None;
-    }
-    let w_val = width.as_canonical_u64();
-    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
-      != Some(lookup.args.len())
-    {
-      return None;
-    }
-    match rom_width {
-      None => rom_width = Some(w_val),
-      Some(prev) if prev != w_val => return None,
-      Some(_) => {},
-    }
-  }
-  rom_width
-}
-
-fn circuit_row_weight(circuit: &multi_stark::system::Circuit<Val>) -> u64 {
-  if circuit.preprocessed_height != 0 {
-    return 1;
-  }
-  use multi_stark::{
-    expr::{RowOffset, Source as Column},
-    graph::Node,
-  };
-  let lane_pulls = circuit
-    .graph
-    .lookups
-    .iter()
-    .filter(|lookup| {
-      matches!(
-        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
-        Some(Node::Neg(inner))
-          if matches!(
-            circuit.graph.nodes.get(inner.0 as usize),
-            Some(Node::Var(col))
-              if col.source == Column::Main && col.offset == RowOffset::Current
-          )
-      ) && matches!(
-        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
-        Some(Node::Const(tag))
-          if *tag == Val::from_u64(STARK_CALL_CHANNEL)
-            || *tag == Val::from_u64(STARK_ROM_CHANNEL)
-      )
-    })
-    .count() as u64;
-  let w_fn = lane_pulls.max(1);
-  if let Some(w) = circuit_rom_width(circuit) {
-    let Ok(w_usize) = usize::try_from(w) else {
-      return w_fn;
-    };
-    let k = rom_lanes(w_usize);
-    let expected_lookups =
-      if aiur::trace::stark::batch::circuit_memseg_width(circuit).is_some() {
-        k + 2
-      } else {
-        k
-      };
-    if k > 1
-      && circuit.graph.lookups.len() == expected_lookups
-      && w_usize
-        .checked_add(2)
-        .and_then(|s| s.checked_mul(k))
-        .and_then(|n| n.checked_add(1))
-        == Some(circuit.main_width)
-    {
-      return (k as u64).max(w_fn);
-    }
-  }
-  w_fn
-}
-
 /// Enforce `row_cap` (defaulting to [`MAX_BATCH_ROWS`] = `2^39` when `None`)
 /// against `C6`-weighted logical trace rows `∑ 2^ld * weight(c)` across every
 /// shard header of `proof`.
@@ -230,8 +131,12 @@ pub fn check_proof_row_cap(
   if proof.preamble.headers.is_empty() {
     return Err("batch proof has no shard headers".into());
   }
-  let weights: Vec<u64> =
-    verifying_key.system().circuits.iter().map(circuit_row_weight).collect();
+  let weights: Vec<u64> = verifying_key
+    .system()
+    .circuits
+    .iter()
+    .map(aiur::trace::stark::batch::circuit_row_weight)
+    .collect();
   let mut total: u128 = 0;
   for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
     if header.active.len() != weights.len() {

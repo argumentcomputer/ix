@@ -316,6 +316,22 @@ def checkDivModEvidenceIndexed (fuel : Nat) (preAnnotated : Bool) (ev : Evidence
 
 /-! ## First-order `CoreFast` inductive `CheckerOps` (zero `coreKnotSilent` dependency) -/
 
+/-- First-order `CoreFast` + `LevelFast` `CheckerOps` over `SilentM md` with
+explicit `natOps` gate (for `natOps = true`, definitionally equal to `fastOpsSilent`). -/
+def fastOpsSilentNat (natOps : Bool) (fuel : Nat) (preAnnotated : Bool) :
+    CheckerOps md (SilentM md) where
+  annotate env d e := annotateFastP { natOps } fuel (mkTrieOfEnv env) 0 preAnnotated d e
+  inferType env d e := inferFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  isDefEq env d a b := isDefEqFastP { natOps } fuel (mkTrieOfEnv env) 0 d a b
+  ensureSort env d e := ensureSortFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  whnf env d e := whnfFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  leqLevel l r := liftOptSilent (Level.leqPure fuel l r)
+  orElse act k :=
+    match act with
+    | .ok true => .ok ()
+    | .ok false => k none
+    | .error () => k none
+
 /-- First-order `CoreFast` + `LevelFast` `CheckerOps` over `SilentM md`.
 Backs inductive declaration checking (`checkNative` / `checkModeledFast`) without
 pulling the higher-order `coreKnotSilent` / `fueledOpsSilent` kernel into compiled
@@ -369,10 +385,13 @@ def checkModeledFast {m : Type → Type} [Monad m] [MonadExcept (CheckError md) 
 /-! ## Single-declaration and fold entrypoints over ONE immutable `FinalTrie` -/
 
 /-- Check one declaration against the immutable `final` trie at `(limit, env)`,
-advancing only `limit` via `slotAdvance?`. -/
+advancing only `limit` via `slotAdvance?`. Enforces `declAnchorOkFO`
+(`Declaration.anchorMismatch?` + never-installed role guards) before dispatch. -/
 def checkDeclIndexed (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (final : FinalTrie md) (st : Nat × Env md) (d : Declaration md) :
     SilentM md (Nat × Env md) :=
+  if !declAnchorOkFO d then .error ()
+  else
   let (limit, env) := st
   match d with
   | .defnDecl cv value hint =>

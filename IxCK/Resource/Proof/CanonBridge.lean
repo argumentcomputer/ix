@@ -2228,7 +2228,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
             else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
-            else stuckAt x d.typ (rootKey base)
+            else stuckDefAt x d (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d),
       (do
         if let some (_, d) := rt.find? (·.1 == r) then return d
@@ -2264,7 +2264,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
             else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
-            else stuckAt x d.typ (rootKey base)
+            else stuckDefAt x d (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d := by
     intro h1
     cases hrt : rt.find? (·.1 == r) with
@@ -2335,9 +2335,13 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
               · simp only [hrun, ↓reduceIte] at h2 ⊢
                 exact readBody_withCl hDom hmr href' h2
               · simp only [hrun, Bool.false_eq_true, ↓reduceIte] at h2 ⊢
-                unfold stuckAt at h2 ⊢
-                obtain ⟨ifc, hifc, h3⟩ := cb_Except_bind_elim h2
-                exact cb_Except_bind_ok (ifaceAt_withCl hDom hmr href' hifc) h3
+                unfold stuckDefAt at h2 ⊢
+                by_cases ha : (dd.asserts == {}) = true
+                · simp only [ha, ↓reduceIte] at h2 ⊢
+                  unfold stuckAt at h2 ⊢
+                  obtain ⟨ifc, hifc, h3⟩ := cb_Except_bind_elim h2
+                  exact cb_Except_bind_ok (ifaceAt_withCl hDom hmr href' hifc) h3
+                · simp only [ha, Bool.false_eq_true, ↓reduceIte] at h2; cases h2
           | recr rr =>
             rw [hinfo] at h2; dsimp only at h2 ⊢
             unfold stuckAt at h2 ⊢
@@ -2366,9 +2370,13 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
                   · simp only [hrun, ↓reduceIte] at h2 ⊢
                     exact readBody_withCl hDom hmr href' h2
                   · simp only [hrun, Bool.false_eq_true, ↓reduceIte] at h2 ⊢
-                    unfold stuckAt at h2 ⊢
-                    obtain ⟨ifc, hifc, h3⟩ := cb_Except_bind_elim h2
-                    exact cb_Except_bind_ok (ifaceAt_withCl hDom hmr href' hifc) h3
+                    unfold stuckDefAt at h2 ⊢
+                    by_cases ha : (dd.asserts == {}) = true
+                    · simp only [ha, ↓reduceIte] at h2 ⊢
+                      unfold stuckAt at h2 ⊢
+                      obtain ⟨ifc, hifc, h3⟩ := cb_Except_bind_elim h2
+                      exact cb_Except_bind_ok (ifaceAt_withCl hDom hmr href' hifc) h3
+                    · simp only [ha, Bool.false_eq_true, ↓reduceIte] at h2; cases h2
           | _ => rw [hinfo] at h2; cases h2
   cases hrole : roleOf? rd.s r with
   | none => rw [hrole] at h; exact hBodyPart h

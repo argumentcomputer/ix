@@ -2409,6 +2409,15 @@ theorem stuckAt_ok {x : RCx} {ty : Ixon.Expr} {key : BlockKey} {d : RunDef}
       exact ⟨ps, res, rc, rs, h.symm, rfl, hok.1, hok.2⟩
     · simp only [Ex_throw] at h; cases h
 
+theorem stuckDefAt_ok {x : RCx} {def_ : Ixon.Definition} {key : BlockKey} {d : RunDef}
+    (h : stuckDefAt x def_ key = .ok d) :
+    def_.asserts = {} ∧ stuckAt x def_.typ key = .ok d := by
+  unfold stuckDefAt at h
+  split at h
+  · rename_i hok
+    exact ⟨beq_iff_eq.mp hok, h⟩
+  · simp only [Ex_throw] at h; cases h
+
 theorem readBody_ok {x : RCx} {caseOf : Ref → Option CaseInfo} {fuel : Nat} {bodies : Bool}
     {ty val : Ixon.Expr} {tyKey valKey : BlockKey} {d : RunDef}
     (h : readBody x caseOf fuel bodies ty val tyKey valKey = .ok d) :
@@ -2525,7 +2534,7 @@ theorem readDef_elim {rd : Reading} {cl : Classifier} {rt : Array (Ref × RunDef
           let runnable := d'.kind == Ix.DefKind.defn && d'.safety == Ix.DefinitionSafety.safe
           if isExtern rd.s r then externAt x d'.typ (rootKey base)
           else if runnable then readBody x caseOf readFuel bodies d'.typ d'.value (rootKey base) (rootKey (base + 1))
-          else stuckAt x d'.typ (rootKey base)
+          else stuckDefAt x d' (rootKey base)
         | _, _ => throw "no constant at this reference") : Except String RunDef) = .ok d →
       ReadDefCase rd cl rt bodies r d := by
     intro h
@@ -2609,9 +2618,10 @@ theorem readDef_elim {rd : Reading} {cl : Classifier} {rt : Array (Ref × RunDef
               · split at h
                 · obtain ⟨ps, res, rc, rs, t, rfl⟩ := readBody_ok h
                   exact .body x b i dd ps res rc rs t rfl hx (Or.inl hinfo) h
-                · obtain ⟨ps, res, rc, rs, rfl, _, _, _⟩ := stuckAt_ok h
+                · obtain ⟨_, hstk⟩ := stuckDefAt_ok h
+                  obtain ⟨ps, res, rc, rs, rfl, _, _, _⟩ := stuckAt_ok hstk
                   exact .stuck x b i (rootBase x.c i) dd.typ ps res rc rs rfl hx
-                    (fun _ _ hm => by rw [hinfo] at hm; cases hm) h
+                    (fun _ _ hm => by rw [hinfo] at hm; cases hm) hstk
             | muts ms =>
               simp only [hinfo] at h
               cases hmi : ms[i]? with
@@ -2637,9 +2647,10 @@ theorem readDef_elim {rd : Reading} {cl : Classifier} {rt : Array (Ref × RunDef
                   · split at h
                     · obtain ⟨ps, res, rc, rs, t, rfl⟩ := readBody_ok h
                       exact .body x b i dd ps res rc rs t rfl hx (Or.inr ⟨ms, hinfo, hmi⟩) h
-                    · obtain ⟨ps, res, rc, rs, rfl, _, _, _⟩ := stuckAt_ok h
+                    · obtain ⟨_, hstk⟩ := stuckDefAt_ok h
+                      obtain ⟨ps, res, rc, rs, rfl, _, _, _⟩ := stuckAt_ok hstk
                       exact .stuck x b i (rootBase x.c i) dd.typ ps res rc rs rfl hx
-                        (fun ms' _ hm hEq => by rw [hinfo] at hm; injection hm with hms; subst hms; rw [hmi] at hEq; cases hEq) h
+                        (fun ms' _ hm hEq => by rw [hinfo] at hm; injection hm with hms; subst hms; rw [hmi] at hEq; cases hEq) hstk
             | _ => simp [hinfo, Ex_throw] at h
   unfold Reading.readDef at hrd
   cases hro : roleOf? rd.s r with

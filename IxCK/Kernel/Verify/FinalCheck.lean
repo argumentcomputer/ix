@@ -42,11 +42,16 @@ open Ix.Kernel.Semantics
   (ctx.prim.str = true → ctx.hasStrToBA = strToBASupported env) ∧
   (ctx.prim.str = true → ctx.hasStrDecEq = strDecEqSupported env)
 
+theorem FinalCapsMatch.mkFinalEnvWith {natOps : Bool} {final : FinalTrie md} {limit : Nat}
+    {env : Env md} (hag : EnvAgree final limit env) :
+    FinalCapsMatch (mkFinalEnvWith natOps final limit) env :=
+  ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
+   nofun, nofun, nofun, nofun⟩
+
 theorem FinalCapsMatch.mkFinalEnv {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) :
     FinalCapsMatch (mkFinalEnv final limit) env :=
-  ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
-   nofun, nofun, nofun, nofun⟩
+  FinalCapsMatch.mkFinalEnvWith hag
 
 theorem FinalCapsMatch.mkFinalEnvWithPrim {prim : PrimEnable} {final : FinalTrie md}
     {limit : Nat} {env : Env md} (hag : EnvAgree final limit env) :
@@ -68,6 +73,16 @@ theorem FinalCapsMatch.refresh {ctx : FinalEnv md} {limit limit' : Nat} {env env
     hcaps.2.2.2.1 hcaps.2.2.2.2.1 hcaps.2.2.2.2.2.1 hcaps.2.2.2.2.2.2
   exact ⟨hr.1, hr.2.2.1, hr.2.2.2.1, hr.2.2.2.2.1, hr.2.2.2.2.2.1,
     hr.2.2.2.2.2.2.1, hr.2.2.2.2.2.2.2.1, hr.2.2.2.2.2.2.2.2⟩
+
+theorem FinalCapsMatch.disableNatOps {ctx : FinalEnv md} {env : Env md}
+    (hcaps : FinalCapsMatch ctx env) :
+    FinalCapsMatch (disableNatOpsFinalEnv ctx) env := by
+  unfold FinalCapsMatch at hcaps ⊢
+  rw [disableNatOpsFinalEnv_hasNat, disableNatOpsFinalEnv_hasStr, disableNatOpsFinalEnv_hasPUnit,
+    disableNatOpsFinalEnv_prim, disableNatOpsFinalEnv_hasIntCtors,
+    disableNatOpsFinalEnv_hasBoolCtors, disableNatOpsFinalEnv_hasStrToBA,
+    disableNatOpsFinalEnv_hasStrDecEq]
+  exact hcaps
 
 theorem FinalEnvAgree.of_caps {env : Env md} {ctx : FinalEnv md} {limit : Nat}
     (hinv : FinalTrieInv ctx.trie) (hag : EnvAgree ctx.trie limit env)
@@ -137,9 +152,9 @@ theorem PrimOpsPreserved.append_of_guard {p : PrimEnable} {env : Env md}
       keyIsEnabledPrimOpFO_not_str (hall c hc) hs (heq ▸ hk))
 
 private theorem keyIsEnabledPrimOpFO_role_of_all {p : PrimEnable} {r : Role}
-    (h : keyIsEnabledPrimOpFO ⟨true, true, true, true⟩ (.role r : Key md) = false) :
+    (h : keyIsEnabledPrimOpFO ⟨true, true, true, true, true, true⟩ (.role r : Key md) = false) :
     keyIsEnabledPrimOpFO p (.role r : Key md) = false := by
-  rcases p with ⟨bi, bb, bs, _⟩
+  rcases p with ⟨bi, bb, bs, _, _, _⟩
   unfold keyIsEnabledPrimOpFO at h ⊢
   dsimp only at h ⊢
   simp only [Bool.true_and] at h
@@ -154,7 +169,7 @@ private theorem keyIsEnabledPrimOpFO_role_of_all {p : PrimEnable} {r : Role}
         simp only [hA, hB, hC, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
 
 private theorem constListTouchesPrimOpFO_of_all {p : PrimEnable} {cis : List (ConstantInfo md)}
-    (h : constListTouchesPrimOpFO ⟨true, true, true, true⟩ cis = false) :
+    (h : constListTouchesPrimOpFO ⟨true, true, true, true, true, true⟩ cis = false) :
     constListTouchesPrimOpFO p cis = false := by
   induction cis with
   | nil => rfl
@@ -311,13 +326,27 @@ theorem advanceAssumedListFinal_spec {ctx ctx' : FinalEnv md} {limit limit' : Na
       have hrcOk1 : addedRecCtorsOkIdx ctx.trie lim1 cis = true :=
         (Bool.and_eq_true _ _).mp hrcOk |>.1
       have ht := Option.some.inj h
-      have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
+      have hcEq : (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1) = ctx' := congrArg Prod.fst ht
       have hlEq : lim1 = limit' := congrArg (fun p => p.2.1) ht
       have heEq : env1 = env' := congrArg (fun p => p.2.2) ht
       subst hcEq; subst hlEq; subst heEq
       obtain ⟨hle, hag', hspec, hmem, hno⟩ :=
         advanceAssumedIdempLoop_core hinv limit hag hl
-      obtain ⟨htrie, hcaps'⟩ := FinalCapsMatch.refresh hag hag' hle hcaps
+      obtain ⟨htrie1, hcaps1⟩ := FinalCapsMatch.refresh hag hag' hle hcaps
+      have htrie : (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1).trie = ctx.trie := by
+        split
+        · rw [disableNatOpsFinalEnv_trie]; exact htrie1
+        · exact htrie1
+      have hcaps' : FinalCapsMatch (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1) env1 := by
+        split
+        · exact hcaps1.disableNatOps
+        · exact hcaps1
       have hrc' : RecCtorsResolved env1 := by
         intro c hc cv mI rP rules hrec rl hrl
         rcases hmem c hc with hold | hnew
@@ -372,8 +401,36 @@ theorem advanceAssumedListFinal_prim {ctx ctx' : FinalEnv md} {limit limit' : Na
     obtain ⟨lim1, env1⟩ := res
     simp only [hl] at h
     split at h
-    · have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst (Option.some.inj h)
-      rw [← hcEq]; exact refreshFinalEnvCaps_prim ctx lim1
+    · have hcEq : (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1) = ctx' := congrArg Prod.fst (Option.some.inj h)
+      rw [← hcEq]
+      split
+      · rw [disableNatOpsFinalEnv_prim]; exact refreshFinalEnvCaps_prim ctx lim1
+      · exact refreshFinalEnvCaps_prim ctx lim1
+    · exact nomatch h
+
+/-- **Finding 55 security theorem**: whenever `ctx.prim.natAssumed = false` (validators `3`/`10`)
+and `cis` contains any kernel-accelerated `Nat` op role (`41..55`), `advanceAssumedListFinal`
+clears `ctx'.natOps = false`, disabling all 4 native `Nat`-op reduction sites (`reduceNatFinal`
+`.pred`/`.bin`, `a + 0 = a`, `natAddSuccStepFinal`, and `matchNatOffsetPairFO` with `Nat.add`). -/
+theorem advanceAssumedListFinal_disables_natOps {ctx ctx' : FinalEnv md} {limit limit' : Nat}
+    {env env' : Env md} {cis : List (ConstantInfo md)}
+    (hno : ctx.prim.natAssumed = false) (hhas : listHasNatOpRoleFO cis = true)
+    (h : advanceAssumedListFinal (ctx, limit, env) cis = some (ctx', limit', env')) :
+    ctx'.natOps = false := by
+  unfold advanceAssumedListFinal at h; dsimp only at h
+  cases hl : advanceAssumedIdempLoop ctx.trie limit limit env cis with
+  | none => simp only [hl] at h; exact nomatch h
+  | some res =>
+    obtain ⟨lim1, env1⟩ := res
+    simp only [hl] at h
+    split at h
+    · have hcEq := congrArg Prod.fst (Option.some.inj h)
+      dsimp only at hcEq
+      rw [← hcEq]
+      simp only [hno, hhas, Bool.not_false, Bool.and_true, ↓reduceIte]
+      exact disableNatOpsFinalEnv_natOps _
     · exact nomatch h
 
 /-! ## Pinned basis installation inversions -/
@@ -570,7 +627,9 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
     ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
     (NoLateAux ctx.trie limit' → NoLateAux ctx.trie limit) := by
   unfold checkDeclTrieFinal at h
-  dsimp only at h
+  by_cases hanc : declAnchorOkFO d = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases d with
   | defnDecl cv value hint =>
     dsimp only at h
@@ -933,10 +992,10 @@ theorem checkDeclsTrieFinalLoop_noLateAux {fuel : Nat} {pre : Bool} {ev : Eviden
 
 /-! ## Helper inversions for `FinalEnv` declaration checks -/
 
-theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+theorem checkConstantValFinal_rulesJ_natOpt {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
-    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel : Nat} {pre : Bool} {cv cv' : ConstantVal md}
     (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
@@ -992,12 +1051,12 @@ theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨_, hlp2⟩ := Bool.and_eq_true _ _ |>.mp hlp
-    obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hann
+    obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hann
     cases hinf : inferFinal fuel ctx 0 type' with
     | error _ => simp only [hinf] at h; exact nomatch h
     | ok stype =>
       simp only [hinf] at h
-      obtain ⟨hInfR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcr hinf
+      obtain ⟨hInfR, hstRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim hcr hinf
       cases hsort : ensureSortFinal fuel ctx 0 stype with
       | error _ => simp only [hsort] at h; exact nomatch h
       | ok u =>
@@ -1007,12 +1066,22 @@ theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
           hJ.annot env 0 cv.type type' hAnnR,
           hlp2, hcr, stype, u,
           hJ.infer env 0 type' stype hInfR,
-          hJ.sort env 0 stype u (ensureSortFinal_sound hfa hwf hrc hnop hprim hstRes hsort)⟩
+          hJ.sort env 0 stype u (ensureSortFinal_sound_natOpt hfa hwf hrc hnop hprim hstRes hsort)⟩
 
-theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+    {ctx : FinalEnv md} {limit : Nat} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel : Nat} {pre : Bool} {cv cv' : ConstantVal md}
+    (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
+    ∃ type', cv' = { cv with type := type' } ∧ ConstantValRunJ J env cv type' :=
+  checkConstantValFinal_rulesJ_natOpt hJ hfa hag hwf hrc (fun _ => hnop) hprim h
+
+theorem certifyNatEqsFinal_rulesJ_natOpt {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env) {fuel : Nat} :
     ∀ {eqs : List (Expr md × Expr md)},
       (∀ eq ∈ eqs, eq.1.constsResolve env = true ∧ eq.2.constsResolve env = true) →
@@ -1032,9 +1101,20 @@ theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
         rcases List.mem_cons.mp he with heq | he'
         · rw [heq]
           obtain ⟨h1, h2⟩ := hres eq List.mem_cons_self
-          exact hJ.defeq env 2 eq.1 eq.2 (isDefEqFinal_sound hfa hwf hrc hnop hprim h1 h2 hde)
-        · exact certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop hprim
+          exact hJ.defeq env 2 eq.1 eq.2 (isDefEqFinal_sound_natOpt hfa hwf hrc hnop hprim h1 h2 hde)
+        · exact certifyNatEqsFinal_rulesJ_natOpt hJ hfa hwf hrc hnop hprim
             (fun x hx => hres x (List.mem_cons_of_mem eq hx)) h e he'
+
+theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+    {ctx : FinalEnv md} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env) {fuel : Nat}
+    {eqs : List (Expr md × Expr md)}
+    (hres : ∀ eq ∈ eqs, eq.1.constsResolve env = true ∧ eq.2.constsResolve env = true)
+    (h : certifyNatEqsFinal fuel ctx eqs = .ok true) :
+    NatEqsRunJ J env eqs :=
+  certifyNatEqsFinal_rulesJ_natOpt hJ hfa hwf hrc (fun _ => hnop) hprim hres h
 
 private theorem constsResolve_divModCertApplied {env : Env md} {proofS : Expr md}
     {hyps : List (Expr md)} (hnat : natLitSupported env = true)
@@ -1063,7 +1143,7 @@ private theorem constsResolve_divModCertApplied {env : Env md} {proofS : Expr md
 private theorem checkDivModAppliedFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel : Nat} {pre : Bool} {applied rhs : Expr md}
     (hAppRes : applied.constsResolve env = true) (hRhsRes : rhs.constsResolve env = true)
@@ -1075,20 +1155,20 @@ private theorem checkDivModAppliedFinal_rulesJ {J : Judgements md} (hJ : RulesPa
   | error _ => simp only [hann] at h; exact nomatch h
   | ok appliedA =>
     simp only [hann] at h
-    obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound hfa hwf hrc hnop hAppRes hann
+    obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hAppRes hann
     cases hinf : inferFinal fuel ctx 4 appliedA with
     | error _ => simp only [hinf] at h; exact nomatch h
     | ok tp =>
       simp only [hinf] at h
-      obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hAppARes hinf
+      obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim hAppARes hinf
       exact ⟨appliedA, tp, hJ.annot env 4 applied appliedA hAnnR,
         hJ.infer env 4 appliedA tp hInfR,
-        hJ.defeq env 4 tp rhs (isDefEqFinal_sound hfa hwf hrc hnop hprim hTpRes hRhsRes h)⟩
+        hJ.defeq env 4 tp rhs (isDefEqFinal_sound_natOpt hfa hwf hrc hnop hprim hTpRes hRhsRes h)⟩
 
-theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+theorem checkDivModCertsFinal_rulesJ_natOpt {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
-    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md}
     (hnat : natLitSupported env = true) :
@@ -1162,26 +1242,35 @@ theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
                 exact checkDivModAppliedFinal_rulesJ hJ hfa hwf hrc hnop hprim hAppRes hRhsRes hst
               · rw [if_neg hp] at hst; exact nomatch hst
         obtain ⟨appliedA, tp, hA, hI, hD⟩ := hstep
-        obtain ⟨hrestG, hrestJ⟩ := checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hnat h
+        obtain ⟨hrestG, hrestJ⟩ := checkDivModCertsFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hnat h
         exact ⟨by simp only [List.zip_cons_cons, List.all_cons, hg, hrestG, Bool.and_self],
           .cons hg hA hI hD hrestJ⟩
 
+theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+    {ctx : FinalEnv md} {limit : Nat} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md}
+    (hnat : natLitSupported env = true)
+    {stmts : List (List (Expr md) × Expr md)} {proofs : List (Expr md)}
+    (h : checkDivModCertsFinal fuel pre ctx limit c annVal stmts proofs = .ok true) :
+    (stmts.zip proofs).all (fun p => divModCertGuard env c annVal p.1.1 p.1.2 p.2) = true ∧
+    DivModCertsJ J env c annVal stmts proofs :=
+  checkDivModCertsFinal_rulesJ_natOpt hJ hfa hag hwf hrc (fun _ => hnop) hprim hnat h
+
 /-! ## Per-declaration step soundness for `checkDeclTrieFinal` -/
 
-/-- **Per-declaration step soundness for `checkDeclTrieFinal`**:
-every accepted declaration against shard-immutable `(ctx, limit, env)` (with
-`FinalTrieInv ctx.trie`, `EnvAgree ctx.trie limit env`, `NoLateAux ctx.trie limit`,
-`FinalCapsMatch ctx env`, `EnvWF env`, `RecCtorsResolved env`, and
-`NatOpGuardInv env`) preserves `ctx.trie`, `limit ≤ limit'`, `EnvAgree`,
-`FinalCapsMatch`, and `RecCtorsResolved`, and produces either an inert no-op
-(`env' = env`) or a `Semantics.DeclRunJ J` step. -/
-theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
+/-- **Per-declaration step soundness for `checkDeclTrieFinal`** with weakened
+`NatOpGuardInv` (vacuous when `ctx.natOps = false`, including `.indDecl` via
+`checkNativeFast` / `checkModeledFO` threaded with `ctx.natOps`). -/
+theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
@@ -1200,7 +1289,9 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
   have hfa : FinalEnvAgree env ctx := FinalEnvAgree.of_caps hinv hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   unfold checkDeclTrieFinal at h
-  dsimp only at h
+  by_cases hanc : declAnchorOkFO d = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   simp only [keyListContainsFO_eq, evidenceDefeqOkFO_eq, natOpDepsFO_eq, natOpEquationsFO_eq,
     anchorMismatch?FO_eq, exprAllLevelParamsDefinedFO_eq, keyEqFO_eq, quotSoundAxiomCanonEqFO_eq,
     natListNodupFO_eq, basisPinHitFO_eq, indParamsOkFO_eq, constantInfoListEqFO_eq,
@@ -1219,7 +1310,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cv' =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       cases hdef : checkDefnValFinal fuel pre ctx limit env
           { cv with type := type' } value hint with
@@ -1252,12 +1343,12 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
           obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
           | ok vtype =>
             simp only [hinfv] at hdef
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at hdef; exact nomatch hdef
             | ok bde =>
@@ -1291,7 +1382,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                       hlpv2, hcrv, vtype,
                       hJ.infer env 0 jv vtype hInfV,
                       hJ.defeq env 0 vtype type'
-                        (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩
+                        (isDefEqFinal_sound_natOpt hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩
                   have hnat :
                       (natOpNames.contains cv.name = true →
                         natOpGuard ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ cv.name = true ∧
@@ -1340,7 +1431,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                         | false => exact nomatch h
                         | true =>
                           exact ⟨fun _ => ⟨hg1, hg2,
-                            certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop hprim
+                            certifyNatEqsFinal_rulesJ_natOpt hJ hfa hwf hrc hnop hprim
                               (allNatOpEqsResolveIdx_spec hag heqr) hcert⟩, h⟩
                     · rw [if_neg hno] at h
                       exact ⟨fun hc => absurd hc hno, h⟩
@@ -1382,7 +1473,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                           | false => exact nomatch hde2
                           | true =>
                             obtain ⟨hcg, hcj⟩ :=
-                              checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hnatEnv hcs
+                              checkDivModCertsFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hnatEnv hcs
                             exact ⟨hdg', proofs, hcg, hcj⟩
                   · rw [if_neg hdm] at hdiv
                     have ht := SilentM.ok.inj hdiv
@@ -1405,7 +1496,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cv' =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       unfold checkThmValFinal at h
       simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1413,7 +1504,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
       | error _ => simp only [hst] at h; exact nomatch h
       | ok stype =>
         simp only [hst] at h
-        obtain ⟨hStR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim htypeRes hst
+        obtain ⟨hStR, hstRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim htypeRes hst
         cases hsort : ensureSortFinal fuel ctx 0 stype with
         | error _ => simp only [hsort] at h; exact nomatch h
         | ok u =>
@@ -1445,12 +1536,12 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                 case neg => simp [hlpv] at h
                 simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
                 obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-                obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+                obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
                 cases hinfv : inferFinal fuel ctx 0 jv with
                 | error _ => simp only [hinfv] at h; exact nomatch h
                 | ok vtype =>
                   simp only [hinfv] at h
-                  obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
+                  obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim hcrv hinfv
                   cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
                   | error _ => simp only [hdev] at h; exact nomatch h
                   | ok bde =>
@@ -1484,14 +1575,14 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                             ⟨stype, u,
                               hJ.infer env 0 type' stype hStR,
                               hJ.sort env 0 stype u
-                                (ensureSortFinal_sound hfa hwf hrc hnop hprim hstRes hsort),
+                                (ensureSortFinal_sound_natOpt hfa hwf hrc hnop hprim hstRes hsort),
                               hJ.isZero u (Level.isAlwaysZero_sound hz0)⟩,
                             ⟨hlbv, hfvvF,
                               hJ.annot env 0 value jv hAnnV,
                               hlpv2, hcrv, vtype,
                               hJ.infer env 0 jv vtype hInfV,
                               hJ.defeq env 0 vtype type'
-                                (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
+                                (isDefEqFinal_sound_natOpt hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
                             by rw [hJ.thmValue value jv]⟩⟩
   | opaqueDecl cv value =>
     dsimp only at h
@@ -1532,7 +1623,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
       | error _ => simp only [hccv] at h; exact nomatch h
       | ok cv' =>
         simp only [hccv] at h
-        obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
+        obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hccv
         have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
         unfold checkOpaqueValFinal at h
         simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1559,12 +1650,12 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
           obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
-          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound hfa hwf hrc hnop hcr0 hannv
+          obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at h; exact nomatch h
           | ok vtype =>
             simp only [hinfv] at h
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound_natOpt hfa hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at h; exact nomatch h
             | ok bde =>
@@ -1599,7 +1690,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                         hlpv2, hcrv, vtype,
                         hJ.infer env 0 jv vtype hInfV,
                         hJ.defeq env 0 vtype type'
-                          (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
+                          (isDefEqFinal_sound_natOpt hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
                       rfl⟩⟩
   | axiomDecl cv =>
     dsimp only at h
@@ -1663,7 +1754,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cvA =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ_natOpt hJ hfa hag hwf hrc hnop hprim hccv
       rw [stdAxiomOkIdx_eq hag] at h
       by_cases hstd : stdAxiomOk env { cv with type := type' } = true
       · rw [if_pos hstd] at h
@@ -1812,30 +1903,30 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         simp only [hnat] at h
         by_cases hmod : (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome = true
         · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block with
+          cases hres : checkModeledFO env block ctx.natOps with
           | error _ => simp only [hres] at h; exact nomatch h
           | ok e2 =>
             simp only [hres] at h
-            rw [checkModeledFO_eq] at hres
+            rw [checkModeledFO_eq_nat ctx.natOps] at hres
             exact hfinish e2
-              (Or.inr (checkModeledFast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres)) h
+              (Or.inr (checkModeledFast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres)) h
         · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p with
+          cases hres : checkNativeFast env p ctx.natOps with
           | error _ => simp only [hres] at h; exact nomatch h
           | ok e2 =>
             simp only [hres] at h
-            rw [checkNativeFast_eq] at hres
+            rw [checkNativeFast_eq_nat ctx.natOps] at hres
             exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres⟩) h
+              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres⟩) h
       | none =>
         simp only [hnat] at h
-        cases hres : checkModeledFO env block with
+        cases hres : checkModeledFO env block ctx.natOps with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq] at hres
+          rw [checkModeledFO_eq_nat ctx.natOps] at hres
           exact hfinish e2
-            (Or.inr (checkModeledFast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres)) h
+            (Or.inr (checkModeledFast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres)) h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true
@@ -1855,6 +1946,37 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
       have heEq : env = env' := congrArg (fun p => p.2.2) ht
       subst hcEq; subst hlEq; subst heEq
       exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
+
+/-- **Per-declaration step soundness for `checkDeclTrieFinal`**:
+every accepted declaration against shard-immutable `(ctx, limit, env)` (with
+`FinalTrieInv ctx.trie`, `EnvAgree ctx.trie limit env`, `NoLateAux ctx.trie limit`,
+`FinalCapsMatch ctx env`, `EnvWF env`, `RecCtorsResolved env`, and
+`NatOpGuardInv env`) preserves `ctx.trie`, `limit ≤ limit'`, `EnvAgree`,
+`FinalCapsMatch`, and `RecCtorsResolved`, and produces either an inert no-op
+(`env' = env`) or a `Semantics.DeclRunJ J` step. -/
+theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
+    {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' env' ∧
+    FinalCapsMatch ctx' env' ∧
+    RecCtorsResolved env' ∧
+    PrimOpsPreserved ctx.prim env env' ∧
+    (env' = env ∨
+     DeclRunJ J
+       (fun b nP e₂ =>
+         (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
+         DeclIndRunJ J env b e₂)
+       env d env') :=
+  checkDeclTrieFinal_step_natOpt hJ hinv hag hnla hcaps hwf hrc (fun _ => hnop) hprim h
 
 /-! ## Policy collapse and compositional append theorems -/
 
@@ -1914,4 +2036,700 @@ theorem checkDeclsTrieFinalLoop_append (fuel : Nat) (pre : Bool) (ev : Evidences
     | error _ => exact ⟨(fun h => nomatch h), (fun ⟨_, h1, _⟩ => nomatch h1)⟩
     | ok st' => exact checkDeclsTrieFinalLoop_append fuel pre ev ds₁ ds₂ st' st₂
 
+/-- Every declaration accepted by `checkDeclTrieFinal` passes `declAnchorOkFO` and
+`Declaration.anchorMismatch? = none`. -/
+theorem checkDeclTrieFinal_declAnchorOk {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {st st' : FinalEnv md × Nat × Env md} {d : Declaration md}
+    (h : checkDeclTrieFinal fuel pre ev st d = .ok st') :
+    declAnchorOkFO d = true ∧ d.anchorMismatch? = none := by
+  unfold checkDeclTrieFinal at h
+  cases hanc : declAnchorOkFO d with
+  | false => simp [hanc] at h
+  | true => exact ⟨rfl, declAnchorOkFO_implies_anchorMismatch?_none hanc⟩
+
+/-! ## Finding 43 Negative & Positive Controls (`#guard`) and Axiom Fences -/
+
+section Finding43Controls
+
+@[expose] def f43FalseDecls : List (ConstantInfo .anon) := BasisKind.falseK.declsA
+@[expose] def f43FalseEnv : Env .anon := ⟨f43FalseDecls.reverse⟩
+@[expose] def f43FalseCtx : FinalEnv .anon :=
+  mkFinalEnv (mkFinalTrie f43FalseDecls) f43FalseDecls.length
+@[expose] def f43EmptyCtx : FinalEnv .anon := mkFinalEnv KeyTrie.empty 0
+
+-- (a1) `.indDecl` binding compiler-trust role `103` (`Role.trustCompiler`) rejected
+@[expose] def f43EvilIndTrust : Declaration .anon :=
+  .indDecl [.indInfo ⟨.role .trustCompiler, [], .sort (.succ .zero)⟩ {}] 0
+
+theorem negControl_f43_finalCheck_rejects_indTrust :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndTrust = .error () := rfl
+
+-- (a2) `.indDecl` binding `sorryAx` (`58`, `Role.sorryAx`) rejected
+@[expose] def f43EvilIndSorry : Declaration .anon :=
+  .indDecl [.indInfo ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ {}] 0
+
+theorem negControl_f43_finalCheck_rejects_indSorry :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndSorry = .error () := rfl
+
+-- (a3) `.indDecl` binding corrupted `And` anchor (`And : Type 0`) rejected
+@[expose] def f43EvilIndAnd : Declaration .anon :=
+  .indDecl [.indInfo ⟨.role .and, [], .sort (.succ .zero)⟩ {}] 0
+
+theorem negControl_f43_finalCheck_rejects_indAndMismatch :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndAnd = .error () := rfl
+
+-- (b1) `.defnDecl` binding `sorryAx` (`58`) rejected
+@[expose] def f43EvilDefnSorry : Declaration .anon :=
+  .defnDecl ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ (.sort .zero) .abbrev
+
+theorem negControl_f43_finalCheck_rejects_defnSorry :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilDefnSorry = .error () := rfl
+
+-- (b2) `.thmDecl` and non-trust `.opaqueDecl` binding `sorryAx` (`58`) rejected
+@[expose] def f43EvilThmSorry : Declaration .anon :=
+  .thmDecl ⟨.role .sorryAx, [], .sort .zero⟩ (.sort .zero)
+
+@[expose] def f43EvilOpaqueSorry : Declaration .anon :=
+  .opaqueDecl ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ (.sort .zero)
+
+theorem negControl_f43_finalCheck_rejects_thmSorry :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilThmSorry = .error () := rfl
+
+theorem negControl_f43_finalCheck_rejects_opaqueSorry :
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilOpaqueSorry = .error () := rfl
+
+-- (c) `.axiomDecl` binding `axiom evil : False` to `Role.sorryAx` rejected even with `False` in env
+@[expose] def f43EvilAxiomSorry : Declaration .anon :=
+  .axiomDecl ⟨.role .sorryAx, [], .const falseName []⟩
+
+theorem negControl_f43_finalCheck_rejects_axiomEvilSorry :
+    checkDeclTrieFinal 1000 false []
+      (f43FalseCtx, f43FalseDecls.length, f43FalseEnv) f43EvilAxiomSorry = .error () := rfl
+
+-- (d) `checkDeclIndexed` also rejects all Finding 43 vectors
+theorem negControl_f43_indexed_rejects_indTrust :
+    checkDeclIndexed 1000 false [] KeyTrie.empty (0, Env.empty) f43EvilIndTrust = .error () := rfl
+
+theorem negControl_f43_indexed_rejects_defnSorry :
+    checkDeclIndexed 1000 false [] KeyTrie.empty (0, Env.empty) f43EvilDefnSorry = .error () := rfl
+
+theorem negControl_f43_indexed_rejects_axiomEvilSorry :
+    checkDeclIndexed 1000 false []
+      (mkFinalTrie f43FalseDecls) (f43FalseDecls.length, f43FalseEnv) f43EvilAxiomSorry = .error () := rfl
+
+-- (e) Positive control: canonical `sorryAx` `.axiomDecl` and canonical `And` `.indDecl` pass `declAnchorOkFO`
+theorem posControl_f43_declAnchorOk_canonicalSorryAx :
+    declAnchorOkFO (md := .anon) (.axiomDecl ⟨.role .sorryAx, [0], sorryAxSpecTy⟩) = true := rfl
+
+theorem posControl_f43_declAnchorOk_canonicalAnd :
+    declAnchorOkFO (md := .anon)
+      (.indDecl [
+        .indInfo ⟨.role .and, [], andSpecTy⟩ {},
+        .ctorInfo ⟨.role .andIntro, [], andIntroSpecTy⟩ 2 2,
+        .recInfo ⟨.role .andRec, [0], andRecSpecTy⟩ 4 3 []
+      ] 2) = true := rfl
+
+end Finding43Controls
+
+/-! ## Finding 55 Negative & Positive Controls (All 4 Native `Nat`-Op Sites) -/
+
+section Finding55Controls
+
+@[expose] def f55NatTy : Expr .anon := .const natName []
+@[expose] def f55NatBinTy : Expr .anon :=
+  .forallE f55NatTy (.forallE f55NatTy f55NatTy .leanNever) .leanNever
+@[expose] def f55ZeroBody : Expr .anon :=
+  .lam f55NatTy (.lam f55NatTy (.const natZeroName []) .leanNever) .leanNever
+
+/-- Adversarial `D_ADD := fun _ _ => Nat.zero` bound to `Role.natAdd` (`42`). -/
+@[expose] def f55BogusAddCi : ConstantInfo .anon :=
+  .defnInfo ⟨natAddName, [], f55NatBinTy⟩ f55ZeroBody .abbrev
+
+/-- Adversarial `D_DIV := fun _ _ => Nat.zero` bound to `Role.natDiv` (`48`). -/
+@[expose] def f55BogusDivCi : ConstantInfo .anon :=
+  .defnInfo ⟨natDivName, [], f55NatBinTy⟩ f55ZeroBody .abbrev
+
+/-- Adversarial `.opaq` (`.axiomInfo`) bound to `Role.natAdd` (`42`). -/
+@[expose] def f55OpaqAddCi : ConstantInfo .anon :=
+  .axiomInfo ⟨natAddName, [], f55NatBinTy⟩
+
+@[expose] def f55AddDecls : List (ConstantInfo .anon) :=
+  BasisKind.natK.declsA ++ [f55BogusAddCi]
+
+@[expose] def f55DivDecls : List (ConstantInfo .anon) :=
+  BasisKind.natK.declsA ++ [f55BogusDivCi]
+
+@[expose] def f55OpaqDecls : List (ConstantInfo .anon) :=
+  BasisKind.natK.declsA ++ [f55OpaqAddCi]
+
+@[expose] def f55AddCtx0 : FinalEnv .anon :=
+  mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie f55AddDecls) 0
+
+@[expose] def f55AddCtx : FinalEnv .anon :=
+  disableNatOpsFinalEnv (refreshFinalEnvCaps f55AddCtx0 5)
+
+@[expose] def f55DivCtx0 : FinalEnv .anon :=
+  mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie f55DivDecls) 0
+
+@[expose] def f55DivCtx : FinalEnv .anon :=
+  disableNatOpsFinalEnv (refreshFinalEnvCaps f55DivCtx0 5)
+
+@[expose] def f55OpaqCtx0 : FinalEnv .anon :=
+  mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie f55OpaqDecls) 0
+
+@[expose] def f55OpaqCtx : FinalEnv .anon :=
+  disableNatOpsFinalEnv (refreshFinalEnvCaps f55OpaqCtx0 5)
+
+@[expose] def f55AppAdd11 : Expr .anon :=
+  .app (.app (.const natAddName []) (.lit (.natVal 1))) (.lit (.natVal 1))
+
+@[expose] def f55AppDiv21 : Expr .anon :=
+  .app (.app (.const natDivName []) (.lit (.natVal 2))) (.lit (.natVal 1))
+
+@[expose] def f55AppAddX0 : Expr .anon :=
+  .app (.app (.const natAddName []) (.fvar 0 f55NatTy)) (.lit (.natVal 0))
+
+@[expose] def f55AppAddX1 : Expr .anon :=
+  .app (.app (.const natAddName []) (.fvar 0 f55NatTy)) (.lit (.natVal 1))
+
+-- (a) Exact `advanceAssumedListFinal` witness under `PrimEnable.none` (validators `3`/`10`):
+-- advancing `Nat` basis + bogus `D_ADD` succeeds AND produces `f55AddCtx` with `natOps = false`!
+theorem negControl_f55_advanceAssumed_bogusAdd_eq :
+    advanceAssumedListFinal (f55AddCtx0, 0, Env.empty) f55AddDecls =
+      some (f55AddCtx, 5, ⟨f55AddDecls.reverse⟩) := by
+  have h1 : f55AddCtx0.trie.find? natName = some (1, natA) := rfl
+  have h2 : f55AddCtx0.trie.find? natZeroName = some (2, natZeroA) := rfl
+  have h3 : f55AddCtx0.trie.find? natSuccName = some (3, natSuccA) := rfl
+  have h4 : f55AddCtx0.trie.find? natRecName = some (4, natRecA) := rfl
+  have h5 : f55AddCtx0.trie.find? natAddName = some (5, f55BogusAddCi) := rfl
+  have hn1 : (natA (md := .anon)).name = natName := rfl
+  have hn2 : (natZeroA (md := .anon)).name = natZeroName := rfl
+  have hn3 : (natSuccA (md := .anon)).name = natSuccName := rfl
+  have hn4 : (natRecA (md := .anon)).name = natRecName := rfl
+  have hn5 : f55BogusAddCi.name = natAddName := rfl
+  have hc1 : constantInfoEqFO (natA (md := .anon)) natA = true := by
+    rw [constantInfoEqFO_eq]; exact beq_self_eq_true _
+  have hc2 : constantInfoEqFO (natZeroA (md := .anon)) natZeroA = true := by
+    rw [constantInfoEqFO_eq]; exact beq_self_eq_true _
+  have hc3 : constantInfoEqFO (natSuccA (md := .anon)) natSuccA = true := by
+    rw [constantInfoEqFO_eq]; exact beq_self_eq_true _
+  have hc4 : constantInfoEqFO (natRecA (md := .anon)) natRecA = true := by
+    rw [constantInfoEqFO_eq]; exact beq_self_eq_true _
+  have hc5 : constantInfoEqFO f55BogusAddCi f55BogusAddCi = true := by
+    rw [constantInfoEqFO_eq]; exact beq_self_eq_true _
+  have hbm : assumedReservedBasisListOkFO f55AddDecls = true := by
+    simp only [f55AddDecls, BasisKind.declsA, List.cons_append, List.nil_append,
+      assumedReservedBasisListOkFO, assumedReservedBasisOkFO, constantInfoListContainsEqFO,
+      hn1, hn2, hn3, hn4, hn5, hc1, hc2, hc3, hc4,
+      natName, natZeroName, natSuccName, natRecName, natAddName, roleKey, Role.toIdx,
+      Nat.ble, Bool.true_and, Bool.and_true, ↓reduceIte]
+    simp only [constantInfoEqFO_eq, beq_iff_eq, natZeroA, natSuccA, natRecA, natA]
+    decide
+  have hrc : addedRecCtorsOkIdx f55AddCtx0.trie 5 f55AddDecls = true := by
+    simp only [f55AddDecls, BasisKind.declsA, List.cons_append, List.nil_append, addedRecCtorsOkIdx]
+    rfl
+  unfold advanceAssumedListFinal
+  simp only [f55AddDecls, BasisKind.declsA, List.cons_append, List.nil_append,
+    advanceAssumedIdempLoop, indexedFind?, slotAdvance?, addedNoBackAuxOneIdx,
+    hn1, hn2, hn3, hn4, hn5, h1, h2, h3, h4, h5, hc1, hc2, hc3, hc4, hc5,
+    Nat.beq, Bool.and_true, ↓reduceIte]
+  change (if (addedRecCtorsOkIdx f55AddCtx0.trie 5 f55AddDecls &&
+      assumedReservedBasisListOkFO f55AddDecls) = true then _ else none) = _
+  rw [hrc, hbm]
+  rfl
+
+theorem negControl_f55_advanceAssumed_disables_natOps_add :
+    f55AddCtx.natOps = false ∧ f55AddCtx.hasNat = true := ⟨rfl, rfl⟩
+
+theorem negControl_f55_advanceAssumed_disables_natOps_div :
+    f55DivCtx.natOps = false ∧ f55DivCtx.hasNat = true := ⟨rfl, rfl⟩
+
+theorem negControl_f55_advanceAssumed_disables_natOps_opaq :
+    f55OpaqCtx.natOps = false ∧ f55OpaqCtx.hasNat = true := ⟨rfl, rfl⟩
+
+-- (b) Site 1 (`reduceNatFinal` `.bin`): bogus `D_ADD 1 1` and `D_DIV 2 1` do NOT natively reduce;
+-- instead `D_ADD 1 1` delta-unfolds honestly to `Nat.zero` and is NOT defeq to `2`!
+theorem negControl_f55_site1_reduceNat_bogusAdd :
+    reduceNatFinal 10 f55AddCtx 0 f55AppAdd11 = .ok none := by
+  unfold reduceNatFinal; rfl
+
+theorem negControl_f55_site1_reduceNat_bogusDiv :
+    reduceNatFinal 10 f55DivCtx 0 f55AppDiv21 = .ok none := by
+  unfold reduceNatFinal; rfl
+
+private theorem f55_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
+    (ha : bvarBoundFO a = 0) (hb : bvarBoundFO b = 0)
+    (hfb : clampDepthFO 0 (.app (.app f55ZeroBody a) b) = 0) :
+    whnfCoreFinal (fuel + 1) f55AddCtx 0 (.app (.app f55ZeroBody a) b) =
+      .ok (.const natZeroName []) := by
+  have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
+    simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
+      BinderMeta.leanNever] at ha hb ⊢
+    omega
+  unfold whnfCoreFinal
+  rw [hfb]
+  dsimp only
+  have hblt : Nat.blt 0 0 = false := rfl
+  rw [hblt, hbv]
+  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, Nat.beq,
+    runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
+    PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
+  rfl
+
+private theorem f55_hpw_add (a b : Expr .anon) :
+    proofPWFinal f55AddCtx (.app (.app (.const natAddName []) a) b) = some .never := by
+  have hf1 : finalFind? f55AddCtx.trie natAddName = some f55BogusAddCi := rfl
+  unfold proofPWFinal headProofPWFinal
+  simp only [Expr.getAppFn, hf1, f55BogusAddCi, ConstantInfo.isTowerEntry,
+    ConstantInfo.toConstantVal, List.length_nil]
+  unfold typeSortPWFinal headTypePWFinal
+  simp [f55NatBinTy, f55NatTy, substPWFO, BinderMeta.leanNever, PropWhen.toList?_never]
+
+private theorem f55_whnf_nat (n : Nat) : whnfFinal (n + 2) f55AddCtx 1 f55NatTy = .ok f55NatTy := by
+  have h0 : whnfFinal (n + 1) f55AddCtx 0 f55NatTy = .ok f55NatTy := by unfold whnfFinal; rfl
+  unfold whnfFinal
+  simp only [classifyWhnfKind, Nat.beq, Bool.not_false, ↓reduceIte, h0]
+  rfl
+
+private theorem f55_unit_zero (n : Nat) (b : Expr .anon) :
+    structUnitCertFinal (n + 3) f55AddCtx 1 (.const natZeroName []) b = .ok false := by
+  have hinf : inferIOFinal (n + 2) f55AddCtx 1 (.const natZeroName []) = .ok f55NatTy := by
+    unfold inferIOFinal; rfl
+  have hwh := f55_whnf_nat n
+  unfold structUnitCertFinal
+  simp only [hinf, hwh]
+  rfl
+
+private theorem f55_pi_zero (n : Nat) (b : Expr .anon) :
+    proofIrrelFinal (n + 3) f55AddCtx 1 (.const natZeroName []) b = .ok false := by
+  have hinf1 : inferIOFinal (n + 2) f55AddCtx 1 (.const natZeroName []) = .ok f55NatTy := by
+    unfold inferIOFinal; rfl
+  have hwh1 := f55_whnf_nat n
+  have hinf2 : inferIOFinal (n + 2) f55AddCtx 1 f55NatTy = .ok (.sort (.succ .zero)) := by
+    unfold inferIOFinal; rfl
+  have hwh2 : whnfFinal (n + 2) f55AddCtx 1 (.sort (.succ .zero)) = .ok (.sort (.succ .zero)) := by
+    unfold whnfFinal; rfl
+  unfold proofIrrelFinal
+  simp only [hinf1, hwh1, hinf2, hwh2]
+  rfl
+
+private theorem f55_stuck_zero_fvar :
+    stuckIrrelFinal 7 f55AddCtx 1 (.const natZeroName []) (.fvar 0 f55NatTy) = .ok false := by
+  have hetaA : etaCtorShapeFinal f55AddCtx (.const natZeroName []) = true := rfl
+  have hetaB : etaCtorShapeFinal f55AddCtx (.fvar 0 f55NatTy) = false := rfl
+  have hinf : inferIOFinal 6 f55AddCtx 1 (.fvar 0 f55NatTy) = .ok f55NatTy := by
+    unfold inferIOFinal; rfl
+  have hwh := f55_whnf_nat 4
+  have hse : structEtaCertWithFinal 6 f55AddCtx 1 (.const natZeroName []) (.fvar 0 f55NatTy) f55NatTy =
+      .ok false := by unfold structEtaCertWithFinal; rfl
+  have hunit := f55_unit_zero 3 (.fvar 0 f55NatTy)
+  have hpi := f55_pi_zero 3 (.fvar 0 f55NatTy)
+  unfold stuckIrrelFinal
+  simp only [hetaA, hetaB, hinf, hwh, hse, hunit, hpi, Bool.false_eq_true, ↓reduceIte]
+
+private theorem f55_stuck_zero_succ :
+    stuckIrrelFinal 7 f55AddCtx 1 (.const natZeroName [])
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .ok false := by
+  have hetaA : etaCtorShapeFinal f55AddCtx (.const natZeroName []) = true := rfl
+  have hetaB : etaCtorShapeFinal f55AddCtx (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = true := rfl
+  have hinfA : inferIOFinal 6 f55AddCtx 1 (.const natZeroName []) = .ok f55NatTy := by
+    unfold inferIOFinal; rfl
+  have hinfB : inferIOFinal 6 f55AddCtx 1 (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .ok f55NatTy := by
+    have hcp : clampDepthFO 1 (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = 1 := rfl
+    have hblt : Nat.blt 1 1 = false := rfl
+    have hinfSucc : inferIOFinal 5 f55AddCtx 1 (.const natSuccName []) =
+        .ok (natSuccA (md := .anon)).toConstantVal.type := by
+      unfold inferIOFinal; rfl
+    have hsp : inferIOAppSpineFinal 5 f55AddCtx 1
+        (natSuccA (md := .anon)).toConstantVal.type [] [.fvar 0 f55NatTy] = .ok f55NatTy := by
+      unfold inferIOAppSpineFinal
+      simp only [natSuccA, ConstantInfo.toConstantVal, exprAsForall?, PropWhen.isNever_never, ↓reduceIte]
+      unfold inferIOAppSpineFinal
+      rfl
+    unfold inferIOFinal
+    rw [hcp]
+    dsimp only
+    rw [hblt]
+    simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, hinfSucc]
+    exact hsp
+  have hwh := f55_whnf_nat 4
+  have hse1 : structEtaCertWithFinal 6 f55AddCtx 1 (.const natZeroName [])
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) f55NatTy = .ok false := by
+    unfold structEtaCertWithFinal; rfl
+  have hse2 : structEtaCertWithFinal 6 f55AddCtx 1
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) (.const natZeroName []) f55NatTy = .ok false := by
+    unfold structEtaCertWithFinal; rfl
+  have hunit := f55_unit_zero 3 (.app (.const natSuccName []) (.fvar 0 f55NatTy))
+  have hpi := f55_pi_zero 3 (.app (.const natSuccName []) (.fvar 0 f55NatTy))
+  unfold stuckIrrelFinal
+  simp only [hetaA, hetaB, hinfA, hinfB, hwh, hse1, hse2, hunit, hpi, ↓reduceIte]
+
+theorem negControl_f55_site1_whnf_bogusAdd_unfolds_zero :
+    whnfFinal 10 f55AddCtx 0 f55AppAdd11 = .ok (.const natZeroName []) := by
+  have h1 : whnfCoreFinal 9 f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
+    unfold whnfCoreFinal; rfl
+  have h2 : reduceNatFinal 9 f55AddCtx 0 f55AppAdd11 = .ok none := by
+    unfold reduceNatFinal; rfl
+  have hb := f55_whnfCore_beta0 7 (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
+  have h4 : whnfFinal 9 f55AddCtx 0 (.app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1))) =
+      .ok (.const natZeroName []) := by
+    unfold whnfFinal
+    simp only [classifyWhnfKind, clampDepthFO, Nat.blt, hb]
+    rfl
+  unfold whnfFinal
+  simp only [classifyWhnfKind, clampDepthFO, Nat.blt, h1]
+  have hu : unfoldDefinitionFinal f55AddCtx f55AppAdd11 =
+      some (.app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1))) := rfl
+  simp only [isNativeRedCandidate, h2, hu]
+  exact h4
+
+theorem negControl_f55_site1_isDefEq_bogusAdd_ne_two :
+    isDefEqFinal 10 f55AddCtx 0 f55AppAdd11 (.lit (.natVal 2)) = .ok false := by
+  have hwc9 : whnfCoreFinal 9 f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
+    unfold whnfCoreFinal; rfl
+  have hred8 : reduceNatFinal 8 f55AddCtx 0 f55AppAdd11 = .ok none := by
+    unfold reduceNatFinal; rfl
+  have hbeta8 := f55_whnfCore_beta0 7 (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
+  have hdc8 : defeqCoreFinal 8 f55AddCtx 0 false (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+    have hneq : exprEqFO (md := .anon) (.const natZeroName []) (.lit (.natVal 2)) = false := rfl
+    have hcp : clampDepthPairFO (md := .anon) 0 (.const natZeroName []) (.lit (.natVal 2)) = 0 := rfl
+    have hetaA : etaCtorShapeFinal f55AddCtx (.const natZeroName []) = true := rfl
+    have hetaB : etaCtorShapeFinal f55AddCtx (.lit (.natVal 2)) = false := rfl
+    have hinfB : inferIOFinal 5 f55AddCtx 0 (.lit (.natVal 2)) = .ok f55NatTy := by
+      unfold inferIOFinal; rfl
+    have hwhB : whnfFinal 5 f55AddCtx 0 f55NatTy = .ok f55NatTy := by
+      unfold whnfFinal; rfl
+    have hse : structEtaCertWithFinal 5 f55AddCtx 0 (.const natZeroName []) (.lit (.natVal 2)) f55NatTy = .ok false := by
+      unfold structEtaCertWithFinal; rfl
+    have hinfA : inferIOFinal 4 f55AddCtx 0 (.const natZeroName []) = .ok f55NatTy := by
+      unfold inferIOFinal; rfl
+    have hwhA : whnfFinal 4 f55AddCtx 0 f55NatTy = .ok f55NatTy := by
+      unfold whnfFinal; rfl
+    have hinfNat : inferIOFinal 4 f55AddCtx 0 f55NatTy = .ok (.sort (.succ .zero)) := by
+      unfold inferIOFinal; rfl
+    have hwhSort : whnfFinal 4 f55AddCtx 0 (.sort (.succ .zero)) = .ok (.sort (.succ .zero)) := by
+      unfold whnfFinal; rfl
+    have hunit : structUnitCertFinal 5 f55AddCtx 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold structUnitCertFinal; simp only [hinfA, hwhA]; rfl
+    have hpi : proofIrrelFinal 5 f55AddCtx 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold proofIrrelFinal; simp only [hinfA, hwhA, hinfNat, hwhSort]; rfl
+    have hsi : stuckIrrelFinal 6 f55AddCtx 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold stuckIrrelFinal
+      simp only [hetaA, hetaB, hinfB, hwhB, hse, hunit, hpi, Bool.false_eq_true, ↓reduceIte]
+    unfold defeqCoreFinal
+    rw [hneq, hcp]
+    dsimp only
+    have hblt : Nat.blt 0 0 = false := rfl
+    rw [hblt]
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+    unfold defeqStuckFinal
+    simp only [classifyStuckFO, classifyStuckConstFO, hsi]
+    rfl
+  have hpf : proofFastPairFinal f55AddCtx f55AppAdd11 (.lit (.natVal 2)) = .no := by
+    unfold proofFastPairFinal; rw [f55AppAdd11, f55_hpw_add]; simp [pwIsPropFO]
+  have hneq : exprEqFO (md := .anon) f55AppAdd11 (.lit (.natVal 2)) = false := rfl
+  have hcp : clampDepthPairFO 0 f55AppAdd11 (.lit (.natVal 2)) = 0 := rfl
+  have hqp : exprQuickPairFO (md := .anon) f55AppAdd11 (.lit (.natVal 2)) = false := rfl
+  have hct : classifyCtorPairFinal f55AddCtx f55AppAdd11 (.lit (.natVal 2)) = .neither := rfl
+  have hu : unfoldInfoFinal f55AddCtx f55AppAdd11 = some ⟨.abbrev, [], [], f55ZeroBody⟩ := rfl
+  have huB : unfoldInfoFinal f55AddCtx (.lit (.natVal 2)) = none := rfl
+  have hna : natAddTyOkFinal f55AddCtx = false := rfl
+  have hmp : matchNatOffsetPairFO f55AppAdd11 (.lit (.natVal 2)) =
+      .eq (.lit (.natVal 0)) (.lit (.natVal 0)) true := rfl
+  have hnrA : (isNativeRedCandidate f55AppAdd11 && Nat.beq (fvarBoundFO f55AppAdd11) 0) = true := rfl
+  have hnrB : (isNativeRedCandidate (md := .anon) (.lit (.natVal 2)) && Nat.beq (fvarBoundFO (md := .anon) (.lit (.natVal 2))) 0) = false := rfl
+  have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAdd11 =
+      .app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1)) := rfl
+  unfold isDefEqFinal defeqFinal
+  rw [hneq, hcp]
+  dsimp only
+  have hblt : Nat.blt 0 0 = false := rfl
+  rw [hblt, hqp, hpf, hct]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.and_true,
+    proofFastIsYesFO, proofFastIsNoFO, Nat.beq, exprNeedsWhnfCoreFO, hwc9, ite_self]
+  unfold defeqCoreFinal
+  rw [hneq, hcp]
+  dsimp only
+  rw [hblt]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hred8, hmp, hna,
+    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta8, hdc8]
+
+-- (c) Site 2 (`reduceNatFinal` `a + 0 = a` + `.opaq` `Role.natAdd`): blocked
+theorem negControl_f55_site2_reduceNat_addZero :
+    reduceNatFinal 10 f55AddCtx 1 f55AppAddX0 = .ok none := by
+  unfold reduceNatFinal; rfl
+
+theorem negControl_f55_site2_opaq_natAddTyOk_false :
+    natAddTyOkFinal f55OpaqCtx = false ∧ natAddTyOkFinal f55OpaqCtx0 = false := ⟨rfl, rfl⟩
+
+-- (d) Site 3 (`natAddSuccStepFinal` in `iotaRecFinal`): blocked
+theorem negControl_f55_site3_natAddSuccStep :
+    natAddSuccStepFinal f55AddCtx f55AppAddX1 = none := rfl
+
+-- (e) Site 4 (`defeqCoreFinal` `matchNatOffsetPairFO` `.zeroL` and `.eq`): blocked
+theorem negControl_f55_site4_matchNatOffset_zeroL :
+    defeqCoreFinal 10 f55AddCtx 1 false f55AppAddX0 (.fvar 0 f55NatTy) = .ok false := by
+  have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 0))) =
+      .ok (.const natZeroName []) := by
+    unfold whnfCoreFinal
+    simp only [clampDepthFO, Nat.blt, collectAppSpineAcc, bvarBoundFO, Nat.beq,
+      runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
+      PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
+    rfl
+  have hdc9 : defeqCoreFinal 9 f55AddCtx 1 false (.const natZeroName []) (.fvar 0 f55NatTy) = .ok false := by
+    have hneq : exprEqFO (md := .anon) (.const natZeroName []) (.fvar 0 f55NatTy) = false := rfl
+    have hcp : clampDepthPairFO 1 (.const natZeroName []) (.fvar 0 f55NatTy) = 1 := rfl
+    unfold defeqCoreFinal
+    rw [hneq, hcp]
+    dsimp only
+    have hblt : Nat.blt 1 1 = false := rfl
+    rw [hblt]
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+    unfold defeqStuckFinal
+    simp only [classifyStuckFO, f55_stuck_zero_fvar]
+    rfl
+  have hneq : exprEqFO (md := .anon) f55AppAddX0 (.fvar 0 f55NatTy) = false := rfl
+  have hcp : clampDepthPairFO 1 f55AppAddX0 (.fvar 0 f55NatTy) = 1 := rfl
+  have hmp : matchNatOffsetPairFO f55AppAddX0 (.fvar 0 f55NatTy) = .zeroL (.fvar 0 f55NatTy) := rfl
+  have hna : natAddTyOkFinal f55AddCtx = false := rfl
+  have hu : unfoldInfoFinal f55AddCtx f55AppAddX0 = some ⟨.abbrev, [], [], f55ZeroBody⟩ := rfl
+  have huB : unfoldInfoFinal f55AddCtx (.fvar 0 f55NatTy) = none := rfl
+  have hnrA : (isNativeRedCandidate f55AppAddX0 && Nat.beq (fvarBoundFO f55AppAddX0) 0) = false := rfl
+  have hnrB : (isNativeRedCandidate (.fvar 0 f55NatTy) && Nat.beq (fvarBoundFO (.fvar 0 f55NatTy)) 0) = false := rfl
+  unfold defeqCoreFinal
+  rw [hneq, hcp]
+  dsimp only
+  have hblt : Nat.blt 1 1 = false := rfl
+  rw [hblt]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hmp, hna, Bool.and_false,
+    hu, huB]
+  have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAddX0 =
+      .app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 0)) := rfl
+  rw [happ, hbeta9]
+  exact hdc9
+
+theorem negControl_f55_site4_matchNatOffset_eq :
+    defeqCoreFinal 10 f55AddCtx 1 false f55AppAddX1
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .ok false := by
+  have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 1))) =
+      .ok (.const natZeroName []) := by
+    unfold whnfCoreFinal
+    simp only [clampDepthFO, Nat.blt, collectAppSpineAcc, bvarBoundFO, Nat.beq,
+      runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
+      PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
+    rfl
+  have hdc9 : defeqCoreFinal 9 f55AddCtx 1 false (.const natZeroName [])
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .ok false := by
+    have hneq : exprEqFO (md := .anon) (.const natZeroName [])
+        (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = false := rfl
+    have hcp : clampDepthPairFO 1 (.const natZeroName [])
+        (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = 1 := rfl
+    unfold defeqCoreFinal
+    rw [hneq, hcp]
+    dsimp only
+    have hblt : Nat.blt 1 1 = false := rfl
+    rw [hblt]
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+    unfold defeqStuckFinal
+    simp only [classifyStuckFO, f55_stuck_zero_succ]
+    rfl
+  have hneq : exprEqFO (md := .anon) f55AppAddX1
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = false := rfl
+  have hcp : clampDepthPairFO 1 f55AppAddX1
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = 1 := rfl
+  have hmp : matchNatOffsetPairFO f55AppAddX1
+      (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = .eq (.fvar 0 f55NatTy) (.fvar 0 f55NatTy) true := rfl
+  have hna : natAddTyOkFinal f55AddCtx = false := rfl
+  have hu : unfoldInfoFinal f55AddCtx f55AppAddX1 = some ⟨.abbrev, [], [], f55ZeroBody⟩ := rfl
+  have huB : unfoldInfoFinal f55AddCtx (.app (.const natSuccName []) (.fvar 0 f55NatTy)) = none := rfl
+  have hnrA : (isNativeRedCandidate f55AppAddX1 && Nat.beq (fvarBoundFO f55AppAddX1) 0) = false := rfl
+  have hnrB : (isNativeRedCandidate (.app (.const natSuccName []) (.fvar 0 f55NatTy)) &&
+      Nat.beq (fvarBoundFO (.app (.const natSuccName []) (.fvar 0 f55NatTy))) 0) = false := rfl
+  unfold defeqCoreFinal
+  rw [hneq, hcp]
+  dsimp only
+  have hblt : Nat.blt 1 1 = false := rfl
+  rw [hblt]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hmp, hna, Bool.not_true,
+    Bool.false_or, Bool.and_false, hu, huB]
+  have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAddX1 =
+      .app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 1)) := rfl
+  rw [happ, hbeta9]
+  exact hdc9
+
+-- (f) Positive controls:
+-- (f1) Assuming `Nat` basis (no roles `41..55`) under `PrimEnable.none` preserves `natOps = true`
+theorem posControl_f55_nonNatOp_keeps_natOps :
+    listHasNatOpRoleFO (BasisKind.natK.declsA (md := .anon)) = false ∧
+    (refreshFinalEnvCaps
+      (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie (BasisKind.natK.declsA (md := .anon))) 0) 4).natOps = true :=
+  ⟨rfl, rfl⟩
+
+-- (f2) Binding-backed assumed `Nat` op (`natAssumed := true`, validators `4`/`11`) preserves `natOps = true`
+theorem posControl_f55_bindingBacked_keeps_natOps :
+    let ctxB0 := mkFinalEnvWithPrim { natAssumed := true } (mkFinalTrie f55AddDecls) 0
+    (!ctxB0.prim.natAssumed && listHasNatOpRoleFO f55AddDecls) = false ∧
+    (refreshFinalEnvCaps ctxB0 5).natOps = true :=
+  ⟨rfl, rfl⟩
+
+/-! ### Finding 60 (Beta-33) negative controls: `.indDecl` (`NativeFast` / `checkModeledFO`) & `FromWithFinal` -/
+
+@[expose] def f60AddEnv : Env .anon := ⟨f55AddDecls.reverse⟩
+@[expose] def f60AddTrie : FinalTrie .anon := mkTrieOfEnv f60AddEnv
+@[expose] def f60AddAt0 : FinalEnv .anon := mkFinalEnvAt0With false f60AddTrie
+
+private theorem f60_hpw_add (a b : Expr .anon) :
+    proofPWFinal f60AddAt0 (.app (.app (.const natAddName []) a) b) = some .never := by
+  have hf1 : finalFind? f60AddAt0.trie natAddName = some f55BogusAddCi := rfl
+  unfold proofPWFinal headProofPWFinal
+  simp only [Expr.getAppFn, hf1, f55BogusAddCi, ConstantInfo.isTowerEntry,
+    ConstantInfo.toConstantVal, List.length_nil]
+  unfold typeSortPWFinal headTypePWFinal
+  simp [f55NatBinTy, f55NatTy, substPWFO, BinderMeta.leanNever, PropWhen.toList?_never]
+
+private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
+    (ha : bvarBoundFO a = 0) (hb : bvarBoundFO b = 0)
+    (hfb : clampDepthFO 0 (.app (.app f55ZeroBody a) b) = 0) :
+    whnfCoreFinal (fuel + 1) f60AddAt0 0 (.app (.app f55ZeroBody a) b) =
+      .ok (.const natZeroName []) := by
+  have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
+    simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
+      BinderMeta.leanNever] at ha hb ⊢
+    omega
+  unfold whnfCoreFinal
+  rw [hfb]
+  dsimp only
+  have hblt : Nat.blt 0 0 = false := rfl
+  rw [hblt, hbv]
+  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, Nat.beq,
+    runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
+    PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
+  rfl
+
+/-- Finding 60 (Vectors 1A/1B/1C): For EVERY fuel `n + 10` (including `fastCheckFuel = 2^40`),
+`mkFinalEnvAt0With false (mkTrieOfEnv f60AddEnv)` used across ALL 24 `NativeFast.lean` sites
+rejects `D_ADD 1 1 =?= 2` (`= .ok false`), closing native 1A/1B and modeled 1C `.indDecl` bypasses. -/
+theorem negControl_f60_at0With_false_isDefEq_allFuel (n : Nat) :
+    isDefEqFinal (n + 10) f60AddAt0 0 f55AppAdd11 (.lit (.natVal 2)) = .ok false := by
+  have hwc : whnfCoreFinal (n + 9) f60AddAt0 0 f55AppAdd11 = .ok f55AppAdd11 := by
+    unfold whnfCoreFinal; rfl
+  have hred : reduceNatFinal (n + 8) f60AddAt0 0 f55AppAdd11 = .ok none := by
+    unfold reduceNatFinal; rfl
+  have hbeta := f60_whnfCore_beta0 (n + 7) (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
+  have hdc : defeqCoreFinal (n + 8) f60AddAt0 0 false (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+    have hneq : exprEqFO (md := .anon) (.const natZeroName []) (.lit (.natVal 2)) = false := rfl
+    have hcp : clampDepthPairFO (md := .anon) 0 (.const natZeroName []) (.lit (.natVal 2)) = 0 := rfl
+    have hetaA : etaCtorShapeFinal f60AddAt0 (.const natZeroName []) = true := rfl
+    have hetaB : etaCtorShapeFinal f60AddAt0 (.lit (.natVal 2)) = false := rfl
+    have hinfB : inferIOFinal (n + 5) f60AddAt0 0 (.lit (.natVal 2)) = .ok f55NatTy := by
+      unfold inferIOFinal; rfl
+    have hwhB : whnfFinal (n + 5) f60AddAt0 0 f55NatTy = .ok f55NatTy := by
+      unfold whnfFinal; rfl
+    have hse : structEtaCertWithFinal (n + 5) f60AddAt0 0 (.const natZeroName []) (.lit (.natVal 2)) f55NatTy = .ok false := by
+      unfold structEtaCertWithFinal; rfl
+    have hinfA : inferIOFinal (n + 4) f60AddAt0 0 (.const natZeroName []) = .ok f55NatTy := by
+      unfold inferIOFinal; rfl
+    have hwhA : whnfFinal (n + 4) f60AddAt0 0 f55NatTy = .ok f55NatTy := by
+      unfold whnfFinal; rfl
+    have hinfNat : inferIOFinal (n + 4) f60AddAt0 0 f55NatTy = .ok (.sort (.succ .zero)) := by
+      unfold inferIOFinal; rfl
+    have hwhSort : whnfFinal (n + 4) f60AddAt0 0 (.sort (.succ .zero)) = .ok (.sort (.succ .zero)) := by
+      unfold whnfFinal; rfl
+    have hunit : structUnitCertFinal (n + 5) f60AddAt0 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold structUnitCertFinal; simp only [hinfA, hwhA]; rfl
+    have hpi : proofIrrelFinal (n + 5) f60AddAt0 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold proofIrrelFinal; simp only [hinfA, hwhA, hinfNat, hwhSort]; rfl
+    have hsi : stuckIrrelFinal (n + 6) f60AddAt0 0 (.const natZeroName []) (.lit (.natVal 2)) = .ok false := by
+      unfold stuckIrrelFinal
+      simp only [hetaA, hetaB, hinfB, hwhB, hse, hunit, hpi, Bool.false_eq_true, ↓reduceIte]
+    unfold defeqCoreFinal
+    rw [hneq, hcp]
+    dsimp only
+    have hblt : Nat.blt 0 0 = false := rfl
+    rw [hblt]
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+    unfold defeqStuckFinal
+    simp only [classifyStuckFO, classifyStuckConstFO, hsi]
+    rfl
+  have hpf : proofFastPairFinal f60AddAt0 f55AppAdd11 (.lit (.natVal 2)) = .no := by
+    unfold proofFastPairFinal; rw [f55AppAdd11, f60_hpw_add]; simp [pwIsPropFO]
+  have hneq : exprEqFO (md := .anon) f55AppAdd11 (.lit (.natVal 2)) = false := rfl
+  have hcp : clampDepthPairFO 0 f55AppAdd11 (.lit (.natVal 2)) = 0 := rfl
+  have hqp : exprQuickPairFO (md := .anon) f55AppAdd11 (.lit (.natVal 2)) = false := rfl
+  have hct : classifyCtorPairFinal f60AddAt0 f55AppAdd11 (.lit (.natVal 2)) = .neither := rfl
+  have hu : unfoldInfoFinal f60AddAt0 f55AppAdd11 = some ⟨.abbrev, [], [], f55ZeroBody⟩ := rfl
+  have huB : unfoldInfoFinal f60AddAt0 (.lit (.natVal 2)) = none := rfl
+  have hna : natAddTyOkFinal f60AddAt0 = false := rfl
+  have hmp : matchNatOffsetPairFO f55AppAdd11 (.lit (.natVal 2)) =
+      .eq (.lit (.natVal 0)) (.lit (.natVal 0)) true := rfl
+  have hnrA : (isNativeRedCandidate f55AppAdd11 && Nat.beq (fvarBoundFO f55AppAdd11) 0) = true := rfl
+  have hnrB : (isNativeRedCandidate (md := .anon) (.lit (.natVal 2)) &&
+      Nat.beq (fvarBoundFO (md := .anon) (.lit (.natVal 2))) 0) = false := rfl
+  have happ : applyUnfoldInfo ⟨.abbrev, [], [], f55ZeroBody⟩ f55AppAdd11 =
+      .app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1)) := rfl
+  unfold isDefEqFinal defeqFinal
+  rw [hneq, hcp]
+  dsimp only
+  have hblt : Nat.blt 0 0 = false := rfl
+  rw [hblt, hqp, hpf, hct]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.and_true,
+    proofFastIsYesFO, proofFastIsNoFO, Nat.beq, exprNeedsWhnfCoreFO, hwc, ite_self]
+  unfold defeqCoreFinal
+  rw [hneq, hcp]
+  dsimp only
+  rw [hblt]
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, hnrA, hnrB, hred, hmp, hna,
+    Bool.not_true, Bool.false_or, Bool.and_false, hu, huB, happ, hbeta, hdc]
+
+/-- Finding 60 (Vectors 1B & 1C at literal `2^40` fuel):
+- Native `checkStructDomsAtFast` (`natOps = false`) rejects `D_ADD 1 1 =?= 2` (`= .error ()`),
+- Modeled `checkDefEqListFast` (`natOps = false`) rejects `D_ADD 1 1 =?= 2` (`= .error ()`). -/
+theorem negControl_f60_indDecl_1B_1C_blocks :
+    checkStructDomsAtFast f60AddTrie 0 [.fvar 0 f55AppAdd11] [.lit (.natVal 2)] false 1 = .error () ∧
+    checkDefEqListFast f60AddTrie 0 [f55AppAdd11] [.lit (.natVal 2)] false = .error () := by
+  have h240 : isDefEqFinal 1099511627776 (mkFinalEnvAt0With false f60AddTrie) 0
+      f55AppAdd11 (.lit (.natVal 2)) = .ok false :=
+    negControl_f60_at0With_false_isDefEq_allFuel 1099511627766
+  constructor
+  · unfold checkStructDomsAtFast
+    simp only [List.getElem?_cons_zero, Expr.fvarTypeD, h240]
+  · unfold checkDefEqListFast
+    simp only [h240]
+
+/-- Finding 60 (`checkDeclsTrieFinal{,Under}FromWithFinal`): uncertified `env₀` holding
+`Role.natAdd` initializes `ctx0.natOps = false`, while `Env.empty` keeps `ctx0.natOps = true`. -/
+theorem negControl_f60_fromWithFinal_natOps :
+    (mkFinalEnvWith (!listHasNatOpRoleFO f60AddEnv.consts) (mkFinalTrieFrom f60AddEnv []) f60AddEnv.consts.length).natOps = false ∧
+    (mkFinalEnvWith (md := .anon) (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) KeyTrie.empty 0).natOps = true :=
+  ⟨rfl, rfl⟩
+
+end Finding55Controls
+
 end Ix.Kernel
+
+/-- info: 'Ix.Kernel.checkDeclTrieFinal_declAnchorOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.checkDeclTrieFinal_declAnchorOk
+
+/-- info: 'Ix.Kernel.checkDeclTrieFinal_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.checkDeclTrieFinal_step
+
+/-- info: 'Ix.Kernel.checkDeclTrieFinal_step_natOpt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.checkDeclTrieFinal_step_natOpt
+
+/-- info: 'Ix.Kernel.negControl_f43_finalCheck_rejects_indTrust' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_f43_finalCheck_rejects_indTrust
+
+/-- info: 'Ix.Kernel.negControl_f43_finalCheck_rejects_axiomEvilSorry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_f43_finalCheck_rejects_axiomEvilSorry
+
+/-- info: 'Ix.Kernel.advanceAssumedListFinal_disables_natOps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.advanceAssumedListFinal_disables_natOps
+
+/-- info: 'Ix.Kernel.negControl_f55_advanceAssumed_bogusAdd_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_f55_advanceAssumed_bogusAdd_eq
+
+/-- info: 'Ix.Kernel.negControl_f55_site1_isDefEq_bogusAdd_ne_two' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_f55_site1_isDefEq_bogusAdd_ne_two
+
+/-- info: 'Ix.Kernel.negControl_f60_indDecl_1B_1C_blocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_f60_indDecl_1B_1C_blocks

@@ -169,7 +169,8 @@ theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length, env₀.consts.length, env₀) ds with
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+        env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
     obtain ⟨ctx1, limit1, env1⟩ := st
@@ -181,7 +182,7 @@ theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hrc0 : RecCtorsResolved env₀ :=
         RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
           (fun _ hk => nomatch hk) hrcOk

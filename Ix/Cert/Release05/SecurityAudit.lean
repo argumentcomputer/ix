@@ -2497,7 +2497,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.posControl_release05_blake3_256_qrom64_headroom
 
-/-- info: 'Ix.Cert.Release05.keyOk_to_innerV6_checked' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Release05.keyOk_to_innerV6_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.keyOk_to_innerV6_checked
 

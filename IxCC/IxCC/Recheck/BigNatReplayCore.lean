@@ -1041,11 +1041,137 @@ def run (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (P : Src.Program)
   let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
   pure { front := f, finalLir, xv, xl, backend, roots }
 
-/-- Enforce decoded Ixon v5 `Definition.asserts` on a certified `--bignat`
-`BigNatArtifact` (against its final LIR program and frame layouts `cert.base.frames`). -/
+/-- Offsets inside `Rt.Rc.Array.extendedArrayRuntimeFuncs` (installed at `arrBase = cfg.size + 3`
+when `cert.rep.hasArrays = true`) that perform RC operations (`fnInc`, `fnDec`, `fnIncVal`, and
+all mutating/COW/boxed-list array operations). -/
+def bigNatArrayRcOffsets : List Lir.FunId :=
+  [ Rt.Rc.Array.fnInc, Rt.Rc.Array.fnDec, Rt.Rc.Array.fnIncVal
+  , Rt.Rc.Array.fnSetBoxed, Rt.Rc.Array.fnSetLimbs
+  , Rt.Rc.Array.fnPushBoxed, Rt.Rc.Array.fnPushLimbs
+  , Rt.Rc.Array.fnPopBoxed, Rt.Rc.Array.fnPopLimbs
+  , Rt.Rc.Array.fnExtractBoxed
+  , Rt.Rc.Array.fnCopySliceBoxed, Rt.Rc.Array.fnCopySliceLimbs
+  , Rt.Rc.Array.fnByteSet, Rt.Rc.Array.fnBytePush, Rt.Rc.Array.fnBytePop
+  , Rt.Rc.Array.fnByteCopySlice
+  , Rt.Rc.Array.fnSwapBoxed, Rt.Rc.Array.fnSwapLimbs
+  , Rt.Rc.Array.fnArrOfListBoxed, Rt.Rc.Array.fnArrToListBoxed ]
+
+/-- Offsets inside `Rt.Rc.Array.extendedArrayRuntimeFuncs` that perform heap allocation
+(every array runtime helper except pure read-only `fnClassFor`, `fnClassWords`, `fnSize`,
+`fnCap`, `fnGetWord`, `fnByteGet`). -/
+def bigNatArrayAllocOffsets : List Lir.FunId :=
+  [ Rt.Rc.Array.fnAllocCell
+  , Rt.Rc.Array.fnEmptyCapBoxed, Rt.Rc.Array.fnEmptyCapLimbs, Rt.Rc.Array.fnByteEmptyCap
+  , Rt.Rc.Array.fnSetBoxed, Rt.Rc.Array.fnSetLimbs
+  , Rt.Rc.Array.fnPushBoxed, Rt.Rc.Array.fnPushLimbs
+  , Rt.Rc.Array.fnPopBoxed, Rt.Rc.Array.fnPopLimbs
+  , Rt.Rc.Array.fnExtractBoxed, Rt.Rc.Array.fnExtractLimbs
+  , Rt.Rc.Array.fnCopySliceBoxed, Rt.Rc.Array.fnCopySliceLimbs
+  , Rt.Rc.Array.fnByteSet, Rt.Rc.Array.fnBytePush, Rt.Rc.Array.fnBytePop
+  , Rt.Rc.Array.fnByteExtract, Rt.Rc.Array.fnByteCopySlice
+  , Rt.Rc.Array.fnSwapBoxed, Rt.Rc.Array.fnSwapLimbs
+  , Rt.Rc.Array.fnArrOfListBoxed, Rt.Rc.Array.fnArrToListBoxed
+  , Rt.Rc.Array.fnArrOfListLimbs, Rt.Rc.Array.fnArrToListLimbs
+  , Rt.Rc.Array.fnByteArrOfArr, Rt.Rc.Array.fnByteArrToArr ]
+
+/-- Known BigNat / embedded array runtime helper names that perform RC or dynamic RC promotion
+(`compactLimbsFunc`, `mkLoopCommitStageFunc`, slow-path wrappers using `emitNatValToSlowNat` /
+`emitSlowNatToNatVal*`, and relocated `rt_arr_{inc,dec,inc_val}`). -/
+def bigNatRcHelperNames : List String :=
+  [ "rt_bignat_compact_limbs"
+  , "rt_bignat_loop_commit_stage"
+  , "rt_bignat_pred", "rt_bignat_mul", "rt_bignat_div", "rt_bignat_mod"
+  , "rt_bignat_pow_slow", "rt_bignat_gcd_slow", "rt_bignat_shl"
+  , "rt_bignat_to_decimal", "rt_bignat_of_decimal"
+  , "rt_arr_inc", "rt_arr_dec", "rt_arr_inc_val" ]
+
+/-- Known BigNat / embedded array runtime helper names that perform heap allocation. -/
+def bigNatAllocHelperNames : List String :=
+  [ "rt_bignat_compact_limbs"
+  , "rt_bignat_loop_commit_stage"
+  , "rt_bignat_add", "rt_bignat_sub", "rt_bignat_pred", "rt_bignat_mul"
+  , "rt_bignat_div", "rt_bignat_mod", "rt_bignat_pow_slow", "rt_bignat_gcd_slow"
+  , "rt_bignat_land", "rt_bignat_lor", "rt_bignat_xor", "rt_bignat_shl", "rt_bignat_shr"
+  , "rt_bignat_to_decimal", "rt_bignat_of_decimal"
+  , "rt_arr_alloc_cell", "rt_arr_empty_cap_boxed", "rt_arr_empty_cap_limbs"
+  , "rt_byte_arr_empty_cap" ]
+
+/-- Read-only or non-RC array runtime helper names (used when classifying relocated
+`rt_arr_*` / `rt_byte_arr_*` procedures inside `CompiledBigNatLib`). -/
+private def bigNatNonRcArrNames : List String :=
+  [ "rt_arr_class_for", "rt_arr_class_words", "rt_arr_size", "rt_arr_cap"
+  , "rt_arr_get_word", "rt_byte_arr_get"
+  , "rt_arr_alloc_cell", "rt_arr_empty_cap_boxed", "rt_arr_empty_cap_limbs"
+  , "rt_byte_arr_empty_cap"
+  , "rt_arr_extract_limbs", "rt_byte_arr_extract"
+  , "rt_arr_of_list_limbs", "rt_arr_to_list_limbs"
+  , "rt_byte_arr_of_arr", "rt_byte_arr_to_arr" ]
+
+/-- Compute `(rcProcs, allocProcs)` for a `--bignat` `BigNatFront` from its deterministic
+pre-opt lowered program `front.lowered.program` (Finding 50):
+* when `cert.rep.hasArrays = true`, includes all RC/allocating `extendedArrayRuntimeFuncs`
+  at `arrBase = front.cfg.size + 3` (including `fnIncVal`, `fnInc`, `fnDec`, and COW ops),
+* always includes `front.lowered.natPow` and `front.lowered.natGcd` (slow-path wrappers),
+* scans every runtime procedure `fid ≥ front.cfg.size` in pre-opt `front.lowered.program`
+  for BigNat RC helpers (`compactLimbsFunc`, slow-path wrappers, relocated `rt_arr_*` RC ops,
+  and any inline RC header or dynamic `0 → 1` RC promotion store) and BigNat alloc helpers
+  (`rt_bignat_*`, `rt_bignat_lit_*`, `rt_str_lit_*`, `.fail .heap`, or `stmtWritesBump`). -/
+def bigNatProcIds (front : BigNatFront) (cert : BigNatReplayCert) :
+    List Lir.FunId × List Lir.FunId := Id.run do
+  let userCount := front.cfg.size
+  let arrBase := userCount + 3
+  let mut rcProcs : List Lir.FunId :=
+    [front.lowered.natPow, front.lowered.natGcd] ++
+    (if cert.rep.hasArrays then bigNatArrayRcOffsets.map (arrBase + ·) else [])
+  let mut allocProcs : List Lir.FunId :=
+    [front.lowered.natPow, front.lowered.natGcd] ++
+    (if cert.rep.hasArrays then bigNatArrayAllocOffsets.map (arrBase + ·) else [])
+  let funcs := front.lowered.program.funcs
+  for fid in [userCount:funcs.size] do
+    let some fn := funcs[fid]? | continue
+    let isArrHelper := fn.name.startsWith "rt_arr_" || fn.name.startsWith "rt_byte_arr_"
+    let isRc :=
+      bigNatRcHelperNames.contains fn.name ||
+      (isArrHelper && !bigNatNonRcArrNames.contains fn.name) ||
+      DefAsserts.lirHasInlineRcStore fn
+    let isAlloc :=
+      bigNatAllocHelperNames.contains fn.name ||
+      fn.name.startsWith "rt_bignat_lit_" ||
+      fn.name.startsWith "rt_str_lit_" ||
+      DefAsserts.lirHasAlloc [] fn
+    if isRc && !rcProcs.contains fid then
+      rcProcs := rcProcs ++ [fid]
+    if isAlloc && !allocProcs.contains fid then
+      allocProcs := allocProcs ++ [fid]
+  return (rcProcs, allocProcs)
+
+/-- Build a `DefAsserts.CheckCtx` for a `--bignat` `BigNatFront` paired with a target
+`Lir.Program` (pre-opt `front.lowered.program` or post-opt `finalLir`) and frame layouts,
+populating `rcProcs` and `allocProcs` via `bigNatProcIds`. -/
+def ctxOfBigNatFront (front : BigNatFront) (cert : BigNatReplayCert) (lir : Lir.Program)
+    (frames : List Xv.Stacking.FrameLayout) : DefAsserts.CheckCtx :=
+  let (rcProcs, allocProcs) := bigNatProcIds front cert
+  { cfg := front.cfg
+    rcActions := none
+    rcProcs
+    allocProcs
+    lir
+    frames
+    lam := some front.lam }
+
+/-- Enforce decoded Ixon v5 `Definition.asserts` on a certified `--bignat` `BigNatArtifact`
+against BOTH its deterministic pre-opt `art.front.lowered.program` (blocking untrusted
+`cert.optLir` address-folding bypasses of `stmtWritesRcHeader` and `stmtWritesBump`, Finding 50)
+AND its post-opt `art.finalLir` (with frame layouts `cert.base.frames` for `@[bounded_stack]`),
+using `ctxOfBigNatFront` with full BigNat RC and allocation `rcProcs`/`allocProcs`. -/
 def checkBigNatWithReading (rd : Src.KernelFront.Reading) (art : BigNatArtifact)
-    (cert : BigNatReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit :=
-  DefAsserts.checkWithReading rd art.toRecheckArtifact cert.base witness?
+    (cert : BigNatReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit := do
+  let asserts := rd.assertsMap art.front.src
+  DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.base.mid
+  let ctxPre := ctxOfBigNatFront art.front cert art.front.lowered.program []
+  let ctxPost := ctxOfBigNatFront art.front cert art.finalLir cert.base.frames
+  DefAsserts.checkAllocOnly ctxPre asserts
+  DefAsserts.check ctxPost asserts witness?
 
 /-! ## Untrusted Producers (`produceWith`, `produce`, `compile`) -/
 

@@ -83,12 +83,30 @@ def assumedReservedBasisListOkFO : List (ConstantInfo md) → Bool
   | [] => true
   | ci :: rest => assumedReservedBasisOkFO ci && assumedReservedBasisListOkFO rest
 
+/-- First-order test for any of the 15 kernel-accelerated `Nat` operation roles
+(`Role.natPred` = 41 through `Role.natShiftRight` = 55: `natOpNames ++ natDivModNames`). -/
+def isNatOpRoleKeyFO (k : Key md) : Bool :=
+  match k with
+  | .role r =>
+    let idx := r.toIdx
+    Nat.ble 41 idx && Nat.ble idx 55
+  | .id _ => false
+  | .aux _ _ => false
+
+/-- First-order test for whether a batch of assumed constants installs any
+kernel-accelerated `Nat` operation role (`41..55`). -/
+def listHasNatOpRoleFO : List (ConstantInfo md) → Bool
+  | [] => false
+  | ci :: rest => isNatOpRoleKeyFO ci.name || listHasNatOpRoleFO rest
+
 /-- Advance `(ctx, limit, env)` across a chronological list `cis` of
 already-authenticated constants: advances slots idempotently (checking
 `addedNoBackAuxOneIdx` at the starting `limit` for every newly exposed constant),
 checks `addedRecCtorsOkIdx` at the ending `limit'` and `assumedReservedBasisListOkFO`
 (requiring every `reservedBasisNames` entry to match its canonical pinned `BasisKind.*.declsA`
-structurally), and refreshes `ctx`'s three monotone capability flags. -/
+structurally), refreshes `ctx`'s monotone capability flags, and disables native `Nat`-op
+reduction (`disableNatOpsFinalEnv`) whenever an uncertified `Nat` op role (`41..55`) is
+assumed without `ctx.prim.natAssumed = true` (Finding 55). -/
 def advanceAssumedListFinal (st : FinalEnv md × Nat × Env md)
     (cis : List (ConstantInfo md)) : Option (FinalEnv md × Nat × Env md) :=
   let (ctx, limit, env) := st
@@ -96,7 +114,12 @@ def advanceAssumedListFinal (st : FinalEnv md × Nat × Env md)
   | none => none
   | some (limit', env') =>
     if addedRecCtorsOkIdx ctx.trie limit' cis && assumedReservedBasisListOkFO cis then
-      some (refreshFinalEnvCaps ctx limit', limit', env')
+      let ctx1 := refreshFinalEnvCaps ctx limit'
+      let ctx' :=
+        if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv ctx1
+        else ctx1
+      some (ctx', limit', env')
     else none
 
 /-! ## Pinned basis installation against `FinalEnv` -/
@@ -371,10 +394,14 @@ def checkDivModEvidenceFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences 
 /-! ## Single-declaration and fold entrypoints over shard-immutable `FinalEnv` -/
 
 /-- Check one declaration against shard-immutable `(ctx, limit, env)` using
-limit-free `CoreFinal` and advancing `limit` via `slotAdvance?`/`slotAdvanceRev?`. -/
+limit-free `CoreFinal` and advancing `limit` via `slotAdvance?`/`slotAdvanceRev?`.
+Enforces `declAnchorOkFO` (`Declaration.anchorMismatch?` + never-installed role
+guards for `sorryAx` and compiler-trust roles `103..107`) before dispatch. -/
 def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : FinalEnv md × Nat × Env md) (d : Declaration md) :
     SilentM md (FinalEnv md × Nat × Env md) :=
+  if !declAnchorOkFO d then .error ()
+  else
   let (ctx, limit, env) := st
   match d with
   | .defnDecl cv value hint =>
@@ -479,10 +506,10 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
             match nativeParts?FO nP block with
             | some p =>
               if (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome then
-                checkModeledFO env block
+                checkModeledFO env block ctx.natOps
               else
-                checkNativeFast env p
-            | none => checkModeledFO env block
+                checkNativeFast env p ctx.natOps
+            | none => checkModeledFO env block ctx.natOps
           match res with
           | .error _ => .error ()
           | .ok env' =>
@@ -576,7 +603,7 @@ def checkDeclsTrieFinalFromWithFinal (fuel : Nat) (preAnnotated : Bool) (ev : Ev
   let lim0 := env₀.consts.length
   if !addedRecCtorsOkIdx final lim0 env₀.consts then .error ()
   else
-    let ctx0 := mkFinalEnv final lim0
+    let ctx0 := mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) final lim0
     match checkDeclsTrieFinalLoop fuel preAnnotated ev (ctx0, lim0, env₀) ds with
     | .error _ => .error ()
     | .ok (ctx', limit', env') =>
@@ -614,7 +641,7 @@ def checkDeclsTrieFinalUnderFromWithFinal (policy : Cached.AxiomPolicy) (fuel : 
   let lim0 := env₀.consts.length
   if !addedRecCtorsOkIdx final lim0 env₀.consts then .error ()
   else
-    let ctx0 := mkFinalEnv final lim0
+    let ctx0 := mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) final lim0
     match checkDeclsTrieFinalUnderLoop policy fuel preAnnotated ev (ctx0, lim0, env₀) ds with
     | .error _ => .error ()
     | .ok (ctx', limit', env') =>

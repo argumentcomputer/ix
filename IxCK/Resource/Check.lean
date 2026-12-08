@@ -888,6 +888,45 @@ def rolesDisjointOk (s : Subject) : Bool :=
       | some r => (inductiveAt? s r).isNone
       | none => true
 
+/-- Validate closure completeness, canonical modes, and `DefAsserts` placement across
+`s`'s full closure (Finding 45 Fix 3):
+* the closure walk completes and every record is `recordWellFormed` (`bindersComplete` +
+  `modesCanonical`),
+* no role-bound record carries non-default `DefAsserts`, and
+* no non-runnable definition (`.opaq`, `.thm`, `.part`, `.unsaf`) outside `s.externs`
+  carries non-default `DefAsserts`.
+Returns `true` iff at least one definition in the closure carries non-default `DefAsserts`. -/
+def checkDefAssertsPlacement (s : Subject) (walk : Nat := closureFuel) : Except String Bool := do
+  let rd := Reading.make s walk
+  rd.complete
+  let roleBlocks : Std.HashSet Address :=
+    s.table.bound.foldl (init := {}) fun acc (_, x) =>
+      let b := match Ix.Kernel.Reader.resolve s.store x with
+        | some r => r.block
+        | none => x
+      acc.insert b
+  let mut hasAsserts := false
+  for a in rd.closure do
+    let some c := s.store a | continue
+    unless c.modesCanonical do
+      throw s!"record {a}: a theorem carries definition assertions"
+    let defs : Array (Nat × Ixon.Definition) := match c.info with
+      | .defn d => #[(0, d)]
+      | .muts ms => ms.zipIdx.filterMap fun
+        | (.defn d, i) => some (i, d)
+        | _ => none
+      | _ => #[]
+    for (i, d) in defs do
+      if d.asserts != {} then
+        hasAsserts := true
+        if roleBlocks.contains a then
+          throw "a constant the role table binds sits in a record that carries modes"
+        let ref : Ref := .member a i
+        let runnable := d.kind == .defn && d.safety == .safe
+        unless runnable || isExtern s ref do
+          throw "an annotated constant with no run body is not in the extern set: its modes are promises nothing checks"
+  return hasAsserts
+
 /-- **The mode checker** (uncertified): the subject's closure, its records' modes,
 the kernel environment `env` its typing installed (for the class oracle). -/
 def check (lim : Limits) (env : Ix.Kernel.Env .anon) (s : Subject) : Verdict := Id.run do

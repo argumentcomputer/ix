@@ -2634,3 +2634,114 @@ fn ep1_pinned_builders_reject_fast_and_accept_balanced_ultra() {
   );
   let _ = ult_cp;
 }
+
+#[test]
+fn admission_spec_zero_false_positives_on_honest_programs() {
+  let mut fixtures: Vec<std::path::PathBuf> = vec![
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/grouping.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/depth.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fixed-tables.ixa")
+      .into(),
+  ];
+  for optional in [
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/ixvm-d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790.ixa"
+    ),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lake/aiur/ixvm-c.ixa"),
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/stark-export-3d4e35421223ed3d5d2148af69b86265a1c41d5936b785ca160a8e82dd932462.ixa"
+    ),
+  ] {
+    let path = std::path::PathBuf::from(optional);
+    if path.exists() {
+      fixtures.push(path);
+    }
+  }
+
+  let mut total_circuits = 0usize;
+  let mut rom_circuits = 0usize;
+  let mut bad: Vec<String> = Vec::new();
+  for path in &fixtures {
+    let bytes = std::fs::read(path).expect("read fixture .ixa");
+    let (program, trace) = crate::artifact::Package::decode(&bytes)
+      .and_then(crate::artifact::Package::traced)
+      .expect("decode fixture .ixa");
+    let mut program = program.check().expect("check fixture");
+    let _ = program.track_depth(&trace);
+    let plan = TracePlan::new(&program, trace).expect("trace plan");
+    let layouts = if path.ends_with("memory.ixa") {
+      vec![RomLayout::Scalar, RomLayout::Vectorized]
+    } else {
+      vec![RomLayout::Vectorized]
+    };
+    for layout in layouts {
+      let backend = if path.ends_with("memory.ixa") {
+        Backend::for_batch_with_rom_layout(&plan, parameters(), layout)
+      } else {
+        Backend::for_statistics(&plan, parameters())
+      }
+      .expect("build backend");
+      for (ci, c) in backend.system.circuits.iter().enumerate() {
+        total_circuits += 1;
+        let name = &backend.names[ci];
+        let is_rom = name.starts_with("<ROM:");
+        if is_rom {
+          rom_circuits += 1;
+          let memseg_w = batch::circuit_memseg_width(c);
+          let rom_w = batch::circuit_rom_width(c);
+          assert!(
+            memseg_w.is_some() && memseg_w == rom_w,
+            "{} ({layout:?}): canonical segmented ROM {name} rejected: memseg={memseg_w:?} rom={rom_w:?}",
+            path.display()
+          );
+          let expected_weight = match layout {
+            RomLayout::Scalar => 1,
+            RomLayout::Vectorized => rom_lanes(memseg_w.unwrap() as usize) as u64,
+          };
+          let actual_weight = batch::circuit_row_weight(c);
+          assert_eq!(
+            actual_weight, expected_weight,
+            "{} ({layout:?}): ROM {name} row weight mismatch",
+            path.display()
+          );
+        }
+        if batch::circuit_has_unsegmented_rom_pull(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged unsegmented ROM",
+            path.display()
+          ));
+        }
+        if batch::circuit_has_dynamic_vk_unsafe_weight(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged dynamic_vk_unsafe_weight (Finding 62)",
+            path.display()
+          ));
+        }
+        if !is_rom {
+          let w = batch::circuit_row_weight(c);
+          let expected_max = if c.preprocessed_height > 0 {
+            (c.graph.lookups.len() as u64).max(1)
+          } else {
+            1
+          };
+          if w == 0 || w > expected_max {
+            bad.push(format!(
+              "{} ({layout:?}) [{ci}] {name}: unexpected row_weight={w} (expected 1..={expected_max})",
+              path.display()
+            ));
+          }
+        }
+      }
+    }
+  }
+  assert!(
+    bad.is_empty(),
+    "honest circuits false-positived ({}/{total_circuits}):\n{}",
+    bad.len(),
+    bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+  );
+  assert!(total_circuits > 0 && rom_circuits > 0);
+}

@@ -918,4 +918,69 @@ def indShapeOkIdx (final : FinalTrie md) (limit : Nat) (block : List (ConstantIn
   indShapeCtorsFreshIdx final limit formers ctors &&
   keysNodupFO ctors
 
+/-- First-order `ConstantInfo.toConstantVal` (single-scrutinee `match`, zero closures). -/
+def constantInfoToConstantValFO : ConstantInfo md → ConstantVal md
+  | .axiomInfo v => v
+  | .defnInfo v _ _ => v
+  | .thmInfo v _ => v
+  | .indInfo v _ => v
+  | .ctorInfo v _ _ => v
+  | .recInfo v _ _ _ => v
+  | .projInfo tbl => ⟨projTableName tbl.structName, tbl.levelParams, .sort (.succ .zero)⟩
+
+/-- First-order per-member anchor & never-installed role check for an inductive block:
+rejects compiler-trust roles (`103..107`), `sorryAx` (`58`), and any `installAnchors`
+pin mismatch (`Bool.rec`, `And`, `And.intro`, `And.rec`, `sorryAx`, `103..107`). -/
+def indBlockAnchorsOkFO : List (ConstantInfo md) → Bool
+  | [] => true
+  | ci :: rest =>
+    let cv := constantInfoToConstantValFO ci
+    if keyIsCompilerTrustFO cv.name || keyEqFO cv.name sorryAxName then false
+    else
+      match anchorMismatch?FO cv with
+      | none => indBlockAnchorsOkFO rest
+      | some _ => false
+
+/-- First-order declaration-level anchor & never-installed role gate for the fast
+checkers (`FinalCheck`, `Indexed`, `TrieCheck`). Strictly strengthens
+`Declaration.anchorMismatch?.isNone` across all declaration constructors by:
+1. rejecting compiler-trust roles (`103..107`) and `sorryAx` (`58`) on `.defnDecl`,
+   `.thmDecl`, `.indDecl`, `.quotDecl` (and `sorryAx` + compiler-trust axioms on
+   `.opaqueDecl`, compiler-trust opaques on `.axiomDecl`);
+2. validating `anchorMismatch?FO` on `sorryAx`, `Bool.rec`, `And`, `And.intro`,
+   `And.rec`, and `103..107`. -/
+def declAnchorOkFO : Declaration md → Bool
+  | .axiomDecl cv =>
+    if keyIsCompilerTrustOpaqueFO cv.name then false
+    else
+      match anchorMismatch?FO cv with
+      | none => true
+      | some _ => false
+  | .opaqueDecl cv _ =>
+    if keyIsCompilerTrustAxiomFO cv.name || keyEqFO cv.name sorryAxName then false
+    else
+      match anchorMismatch?FO cv with
+      | none => true
+      | some _ => false
+  | .defnDecl cv _ _ =>
+    if keyIsCompilerTrustFO cv.name || keyEqFO cv.name sorryAxName then false
+    else
+      match anchorMismatch?FO cv with
+      | none => true
+      | some _ => false
+  | .thmDecl cv _ =>
+    if keyIsCompilerTrustFO cv.name || keyEqFO cv.name sorryAxName then false
+    else
+      match anchorMismatch?FO cv with
+      | none => true
+      | some _ => false
+  | .indDecl block _ => indBlockAnchorsOkFO block
+  | .quotDecl _ cv =>
+    if keyIsCompilerTrustFO cv.name || keyEqFO cv.name sorryAxName then false
+    else
+      match anchorMismatch?FO cv with
+      | none => true
+      | some _ => false
+  | .basisDecl _ => true
+
 end Ix.Kernel

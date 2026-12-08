@@ -89,7 +89,9 @@ theorem checkDeclTrie_step {J : Judgements md} (hJ : RulesPack J)
          DeclIndRunJ J env b e₂)
        env d env') := by
   unfold checkDeclTrie at h
-  dsimp only at h
+  by_cases hanc : declAnchorOkFO d = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   simp only [keyListContainsFO_eq, evidenceDefeqOkFO_eq, natOpDepsFO_eq, natOpEquationsFO_eq,
     anchorMismatch?FO_eq, exprAllLevelParamsDefinedFO_eq, keyEqFO_eq, quotSoundAxiomCanonEqFO_eq,
     natListNodupFO_eq, basisPinHitFO_eq, indParamsOkFO_eq, constantInfoListEqFO_eq,
@@ -657,5 +659,29 @@ theorem checkDeclsTrieLoop_append (fuel : Nat) (pre : Bool) (ev : Evidences md) 
     cases checkDeclTrie fuel pre ev st₀ d with
     | error _ => exact ⟨(fun h => nomatch h), (fun ⟨_, h1, _⟩ => nomatch h1)⟩
     | ok st' => exact checkDeclsTrieLoop_append fuel pre ev ds₁ ds₂ st' st₂
+
+/-- Every declaration accepted by `checkDeclTrie` passes `declAnchorOkFO` and
+`Declaration.anchorMismatch? = none`. -/
+theorem checkDeclTrie_declAnchorOk {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {st st' : FinalTrie md × Env md} {d : Declaration md}
+    (h : checkDeclTrie fuel pre ev st d = .ok st') :
+    declAnchorOkFO d = true ∧ d.anchorMismatch? = none := by
+  unfold checkDeclTrie at h
+  cases hanc : declAnchorOkFO d with
+  | false => simp [hanc] at h
+  | true => exact ⟨rfl, declAnchorOkFO_implies_anchorMismatch?_none hanc⟩
+
+-- Finding 43 kernel-checked negative controls for `checkDeclTrie`
+theorem negControl_f43_trieCheck_rejects_indTrust :
+    checkDeclTrie (md := .anon) 1000 false [] (KeyTrie.empty, Env.empty)
+      (.indDecl [.indInfo ⟨.role .trustCompiler, [], .sort (.succ .zero)⟩ {}] 0) = .error () := rfl
+
+theorem negControl_f43_trieCheck_rejects_defnSorry :
+    checkDeclTrie (md := .anon) 1000 false [] (KeyTrie.empty, Env.empty)
+      (.defnDecl ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ (.sort .zero) .abbrev) = .error () := rfl
+
+theorem negControl_f43_trieCheck_rejects_axiomEvilSorry :
+    checkDeclTrie (md := .anon) 1000 false [] (KeyTrie.empty, Env.empty)
+      (.axiomDecl ⟨.role .sorryAx, [], .const falseName []⟩) = .error () := rfl
 
 end Ix.Kernel

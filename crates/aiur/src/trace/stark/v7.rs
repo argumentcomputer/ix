@@ -409,6 +409,11 @@ where
   if headers.is_empty() || headers.len() > MAX_V7_BATCH_SHARDS {
     return Err("invalid batch shard count".into());
   }
+  if batch::has_forbidden_memseg(&system.circuits) {
+    return Err(
+      "non-canonical circuit contains forbidden MEMSEG = 16 lookup".into(),
+    );
+  }
   if batch::has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
     return Err(
       "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
@@ -2194,9 +2199,17 @@ mod tests {
     // `<ROM:1>` circuit (`main_width = 4`, 1 ROM pull + 1 MEMSEG push +
     // 1 MEMSEG pull, matching `rom.rs:145-193`) to exercise strict MEMSEG
     // pair rules.
+    let one_e = || Expr::constant(Val::ONE);
     let rom_input = CircuitInputs {
       main_width: 4, // [count, active, addr, payload_0]
-      constraints: vec![Expr::main(0) - Expr::main(0)],
+      constraints: vec![
+        Expr::main(1) * (Expr::main(1) - one_e()),
+        Expr::main(0) * (one_e() - Expr::main(1)),
+        Expr::IsTransition * Expr::main_next(1) * (Expr::main(1) - one_e()),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main_next(2) - Expr::main(2) - one_e()),
+      ],
       lookups: vec![
         Lookup::pull(
           Expr::main(0),
