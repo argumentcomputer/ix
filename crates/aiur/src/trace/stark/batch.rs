@@ -564,7 +564,8 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
   }
   use multi_stark::graph::Node;
   for lookup in &circuit.graph.lookups {
-    let is_pull = match circuit.graph.nodes.get(lookup.multiplicity.0 as usize) {
+    let is_pull = match circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
+    {
       Some(Node::Neg(_)) => true,
       Some(Node::Sub(z, _)) => matches!(
         circuit.graph.nodes.get(z.0 as usize),
@@ -2634,26 +2635,26 @@ mod tests {
     // ld = 24 in shard header is rejected fail-closed.
     let mut bad_hdr_24 = ok_23.clone();
     bad_hdr_24.preamble.headers[0].log_degrees = vec![16, 24];
-    let err = check_batch_max_log_degree(
-      &bad_hdr_24,
-      QROM64_INNER_MAX_LOG_DEGREE,
-    )
-    .unwrap_err();
+    let err =
+      check_batch_max_log_degree(&bad_hdr_24, QROM64_INNER_MAX_LOG_DEGREE)
+        .unwrap_err();
     assert!(
-      err.contains("header active circuit #1 log_degree 24 exceeds max_log_degree cap 23"),
+      err.contains(
+        "header active circuit #1 log_degree 24 exceeds max_log_degree cap 23"
+      ),
       "unexpected header error: {err}"
     );
 
     // ld = 24 in shard proof (even if header says 23) is rejected fail-closed.
     let mut bad_proof_24 = ok_23.clone();
     bad_proof_24.proofs[0].log_degrees = vec![16, 24];
-    let err = check_batch_max_log_degree(
-      &bad_proof_24,
-      QROM64_INNER_MAX_LOG_DEGREE,
-    )
-    .unwrap_err();
+    let err =
+      check_batch_max_log_degree(&bad_proof_24, QROM64_INNER_MAX_LOG_DEGREE)
+        .unwrap_err();
     assert!(
-      err.contains("proof active circuit #1 log_degree 24 exceeds max_log_degree cap 23"),
+      err.contains(
+        "proof active circuit #1 log_degree 24 exceeds max_log_degree cap 23"
+      ),
       "unexpected proof error: {err}"
     );
 
@@ -2690,8 +2691,9 @@ mod tests {
         .expect("trace plan");
     // Export a standalone pinned Protocol v6 key (segmented_memory = false,
     // stage_1_pinning = true) at full production Parameters::DEFAULT.
-    let backend = Backend::new_pinned_on_device(&plan, Parameters::DEFAULT, None)
-      .expect("pinned standalone backend");
+    let backend =
+      Backend::new_pinned_on_device(&plan, Parameters::DEFAULT, None)
+        .expect("pinned standalone backend");
     let vk_bytes =
       backend.pinned_verifying_key_bytes().expect("export pinned v6 vk");
     let vk = VerifyingKey::from_bytes(&vk_bytes).expect("decode pinned v6 vk");
@@ -2723,7 +2725,7 @@ mod tests {
         honest_witness.traces.clone(),
       )
       .expect("1-shard pinned prove");
-    vk.verify(&[honest_claim.clone()], &honest_proof)
+    vk.verify(std::slice::from_ref(&honest_claim), &honest_proof)
       .expect("honest 1-shard proof must pass VerifyingKey::verify");
 
     // 2. Single-shard preamble with non-empty `messages` on unsegmented ROM is
@@ -2802,7 +2804,7 @@ mod tests {
 
     // `VerifyingKey::verify` and `validate_preamble` MUST reject it fail-closed.
     let err = vk
-      .verify(&[forged_claim.clone()], &forged_proof)
+      .verify(std::slice::from_ref(&forged_claim), &forged_proof)
       .expect_err("2-shard ROM-equivocation forgery must be rejected");
     assert!(
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
@@ -2949,14 +2951,12 @@ mod tests {
       .expect("decode WideStage-style pinned v6 key");
 
     // 1. Honest 1-shard proof (`val_a = 9, val_b = 9` at `addr = 0`) passes.
-    let honest_claim = vec![
-      Val::from_u64(CALL),
-      Val::ZERO,
-      Val::from_u64(9),
-      Val::from_u64(9),
-    ];
-    let honest_caller =
-      RowMajorMatrix::new(vec![Val::from_u64(9), Val::from_u64(9), Val::ONE], 3);
+    let honest_claim =
+      vec![Val::from_u64(CALL), Val::ZERO, Val::from_u64(9), Val::from_u64(9)];
+    let honest_caller = RowMajorMatrix::new(
+      vec![Val::from_u64(9), Val::from_u64(9), Val::ONE],
+      3,
+    );
     let mut honest_rom_vals = Val::zero_vec(4 * 2);
     honest_rom_vals[0] = Val::from_u64(2); // mult = 2
     honest_rom_vals[1] = Val::from_u64(9); // payload = 9
@@ -2972,7 +2972,7 @@ mod tests {
       }],
       vec![],
     );
-    vk.verify(&[honest_claim.clone()], &one_shard_proof)
+    vk.verify(std::slice::from_ref(&honest_claim), &one_shard_proof)
       .expect("1-shard proof on WideStage unsegmented ROM must pass");
 
     // 2. Adversarial 2-shard ROM-equivocation proof (`val_a = 9, val_b = 999`
@@ -3015,7 +3015,7 @@ mod tests {
       .expect("raw multi-stark accepts 2-shard WideStage ROM-equivocation");
 
     let err = vk
-      .verify(&[forged_claim.clone()], &forged_proof)
+      .verify(std::slice::from_ref(&forged_claim), &forged_proof)
       .expect_err("2-shard WideStage unsegmented ROM must be rejected");
     assert!(
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
@@ -3040,9 +3040,9 @@ mod tests {
         Node::Neg(inner) => inner,
         other => panic!("expected Neg(var) from 0 - main(0), got {other:?}"),
       };
-      let zero_id = NodeId(g.nodes.len() as u32);
+      let zero_id = NodeId(u32::try_from(g.nodes.len()).unwrap());
       g.nodes.push(Node::Const(Val::ZERO));
-      let sub_id = NodeId(g.nodes.len() as u32);
+      let sub_id = NodeId(u32::try_from(g.nodes.len()).unwrap());
       g.nodes.push(Node::Sub(zero_id, var_id));
       g.lookups[0].multiplicity = sub_id;
     }
@@ -3151,11 +3151,9 @@ mod tests {
     assert!(!node_references_main(compact_nodes, compact_args[1].0 as usize));
     assert!(node_references_main(compact_nodes, compact_args[2].0 as usize));
 
-    let compact_vk = VerifyingKey::from_bytes_below_floor(&stark_key::to_bytes(
-      &compact_sys,
-      cp,
-      fp,
-    ))
+    let compact_vk = VerifyingKey::from_bytes_below_floor(
+      &stark_key::to_bytes(&compact_sys, cp, fp),
+    )
     .expect("decode Periodic.Compact-style key");
     let compact_w = SystemWitness::from_stage_1(
       vec![RowMajorMatrix::new(Val::zero_vec(8 * 2), 2)],
@@ -3181,9 +3179,9 @@ mod tests {
     compact_sys
       .verify_batch(&compact_2)
       .expect("raw multi-stark accepts 2-shard Periodic.Compact proof");
-    let err = compact_vk
-      .verify(&empty_claims, &compact_2)
-      .expect_err("Periodic.Compact-style circuit must be rejected on 2 shards");
+    let err = compact_vk.verify(&empty_claims, &compact_2).expect_err(
+      "Periodic.Compact-style circuit must be rejected on 2 shards",
+    );
     assert!(
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
       "unexpected err: {err}"
@@ -3199,10 +3197,7 @@ mod tests {
       constraints: vec![],
       lookups: vec![Lookup::push(
         Expr::preprocessed(0) * Expr::main(0),
-        vec![
-          Expr::preprocessed(0),
-          Expr::constant(Val::ONE) + Expr::main(2),
-        ],
+        vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
       )],
       ..Default::default()
     };
@@ -3214,10 +3209,7 @@ mod tests {
     assert_eq!(single_sys.circuits[0].preprocessed_height, 8);
     let single_nodes = &single_sys.circuits[0].graph.nodes;
     let single_args = &single_sys.circuits[0].graph.lookups[0].args;
-    assert!(matches!(
-      single_nodes[single_args[1].0 as usize],
-      Node::Add(_, _)
-    ));
+    assert!(matches!(single_nodes[single_args[1].0 as usize], Node::Add(_, _)));
     assert!(!node_references_main(single_nodes, single_args[0].0 as usize));
     assert!(node_references_main(single_nodes, single_args[1].0 as usize));
     assert!(circuit_has_unsegmented_rom_pull(&single_sys.circuits[0]));
@@ -3249,9 +3241,9 @@ mod tests {
       ],
       vec![],
     );
-    let err = single_vk
-      .verify(&empty_claims, &single_2)
-      .expect_err("SingleCircuit.pack-style circuit must be rejected on 2 shards");
+    let err = single_vk.verify(&empty_claims, &single_2).expect_err(
+      "SingleCircuit.pack-style circuit must be rejected on 2 shards",
+    );
     assert!(
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
       "unexpected err: {err}"
@@ -3290,9 +3282,7 @@ mod tests {
     assert!(!circuit_has_unsegmented_rom_pull(&table_sys.circuits[0]));
     assert!(!has_unsegmented_rom(&table_sys.circuits));
     let table_vk = VerifyingKey::from_bytes_below_floor(&stark_key::to_bytes(
-      &table_sys,
-      cp,
-      fp,
+      &table_sys, cp, fp,
     ))
     .expect("decode read-only fixed map table key");
     let table_w = SystemWitness::from_stage_1(

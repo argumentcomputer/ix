@@ -363,8 +363,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   if let (some rc, some ifc, some med) := (rowCap?, inlinedFnCount?, maxExpandDepth?) then
     unless checkGroupedCallDepthCap rc ifc med do
       failures := failures.push s!"grouped_call_depth: (row_cap={rc} * inlined_fn_count={ifc}) * (max_expand_depth={med} + 1) + max_expand_depth + 1 = {groupedCallDepth rc ifc med + 1} exceeds natLimit {compiledIxvmMaxCallDepth} (2^56)"
-  if let (some rc, some psl, some rd, some rdpr) := (rowCap?, ptrSlope?, romDepth?, romDepthPerRow?) then
-    if psl > 0 && rd != rc * rdpr then
+  if let (some rc, some rd, some rdpr) := (rowCap?, romDepth?, romDepthPerRow?) then
+    if rd != rc * rdpr then
       failures := failures.push s!"rom_depth_per_row={rdpr} inconsistent with rom_depth={rd} at row_cap={rc} (expected {rc * rdpr})"
   if let (some rc, some mf, some ifc, some med,
           some bsl, some bsk, some psl, some psk, some rd, some ud) :=

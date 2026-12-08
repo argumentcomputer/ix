@@ -1782,12 +1782,12 @@ mod tests {
     let mut overflow_pin =
       make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
     let obj = overflow_pin.as_object_mut().unwrap();
-    obj.insert("row_cap".into(), serde_json::json!(GOLDILOCKS_MAX_ROW_CAP));
-    obj.insert("inlined_fn_count".into(), serde_json::json!(16384u64));
-    obj.insert("max_expand_depth".into(), serde_json::json!(8u64));
-    obj.insert("bind_slope".into(), serde_json::json!(63u64));
-    obj.insert("bind_slack".into(), serde_json::json!(256u64));
-    obj.insert("fuel_erase_min".into(), serde_json::json!(1u64 << 63));
+    obj.insert("row_cap".into(), json!(GOLDILOCKS_MAX_ROW_CAP));
+    obj.insert("inlined_fn_count".into(), json!(16384u64));
+    obj.insert("max_expand_depth".into(), json!(8u64));
+    obj.insert("bind_slope".into(), json!(63u64));
+    obj.insert("bind_slack".into(), json!(256u64));
+    obj.insert("fuel_erase_min".into(), json!(1u64 << 63));
     let bytes = serde_json::to_vec(&overflow_pin).unwrap();
 
     let err = check_pin_bytes_with_policy(
@@ -1822,10 +1822,10 @@ mod tests {
     let mut valid_pin =
       make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
     let vobj = valid_pin.as_object_mut().unwrap();
-    vobj.insert("row_cap".into(), serde_json::json!(GOLDILOCKS_MAX_ROW_CAP));
-    vobj.insert("inlined_fn_count".into(), serde_json::json!(3394u64));
-    vobj.insert("max_expand_depth".into(), serde_json::json!(5u64));
-    vobj.insert("fuel_erase_min".into(), serde_json::json!(1u64 << 61));
+    vobj.insert("row_cap".into(), json!(GOLDILOCKS_MAX_ROW_CAP));
+    vobj.insert("inlined_fn_count".into(), json!(3394u64));
+    vobj.insert("max_expand_depth".into(), json!(5u64));
+    vobj.insert("fuel_erase_min".into(), json!(1u64 << 61));
     check_pin_bytes_with_policy(
       "depth-ok-56",
       &serde_json::to_vec(&valid_pin).unwrap(),

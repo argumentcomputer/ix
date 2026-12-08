@@ -662,7 +662,10 @@ pub const V7_EP1_LINEAR_TENSOR_CAP: u128 = 1u128 << 32;
 /// - `log_blowup == 3` (inner): `25` transparent, `24` ZK (`logMaxHeight <= 28`),
 /// - `log_blowup == 4` (EP1): `23` transparent, `22` ZK (`logMaxHeight <= 27`).
 #[inline]
-pub const fn v7_max_log_degree(log_blowup: usize, is_zk: bool) -> Option<usize> {
+pub const fn v7_max_log_degree(
+  log_blowup: usize,
+  is_zk: bool,
+) -> Option<usize> {
   match (log_blowup, is_zk) {
     (V7_INNER_LOG_BLOWUP, false) => Some(25),
     (V7_INNER_LOG_BLOWUP, true) => Some(24),
@@ -1640,10 +1643,8 @@ mod tests {
   #[test]
   fn v7_pq_128_admits_proved_presets_and_rejects_off_preset_bypasses() {
     let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
-    let inner_cp = CommitmentParameters {
-      log_blowup: V7_INNER_LOG_BLOWUP,
-      cap_height: 0,
-    };
+    let inner_cp =
+      CommitmentParameters { log_blowup: V7_INNER_LOG_BLOWUP, cap_height: 0 };
     let inner_fp = FriParameters {
       log_final_poly_len: 0,
       max_log_arity: 1,
@@ -1651,10 +1652,8 @@ mod tests {
       commit_proof_of_work_bits: 0,
       query_proof_of_work_bits: V7_INNER_QUERY_POW_BITS,
     };
-    let ep1_cp = CommitmentParameters {
-      log_blowup: V7_EP1_LOG_BLOWUP,
-      cap_height: 0,
-    };
+    let ep1_cp =
+      CommitmentParameters { log_blowup: V7_EP1_LOG_BLOWUP, cap_height: 0 };
     let ep1_fp = FriParameters {
       log_final_poly_len: V7_EP1_LOG_FINAL_POLY_LEN,
       max_log_arity: V7_EP1_MAX_LOG_ARITY,
@@ -1769,7 +1768,7 @@ mod tests {
       ),
     ];
     for (label, cp, fp) in off_preset_cases {
-      let err = check_v7_pq_128(
+      let err = match check_v7_pq_128(
         EXTENSION_DEGREE_V7,
         PROTOCOL_VERSION_V7,
         DIGEST_BYTES_BLAKE2B512,
@@ -1777,8 +1776,10 @@ mod tests {
         &cp,
         &fp,
         wide,
-      )
-      .expect_err(&format!("off-preset {label} must be rejected"));
+      ) {
+        Err(err) => err,
+        Ok(()) => panic!("off-preset {label} must be rejected"),
+      };
       assert!(
         err.contains("outside proved preset"),
         "{label}: unexpected err: {err}"
@@ -1859,18 +1860,21 @@ mod tests {
     assert_eq!(v7_max_log_degree(4, true), Some(22));
     assert_eq!(v7_max_log_degree(2, false), None);
 
-    let mk = |k_col: usize, k_open: usize, log_max_height: usize| {
-      ShardTensorMetrics {
-        max_width: 1usize.checked_shl(k_col as u32).unwrap_or(usize::MAX),
-        max_openings_per_height: 1usize
-          .checked_shl(k_open as u32)
+    let mk =
+      |k_col: usize, k_open: usize, log_max_height: usize| ShardTensorMetrics {
+        max_width: u32::try_from(k_col)
+          .ok()
+          .and_then(|s| 1usize.checked_shl(s))
+          .unwrap_or(usize::MAX),
+        max_openings_per_height: u32::try_from(k_open)
+          .ok()
+          .and_then(|s| 1usize.checked_shl(s))
           .unwrap_or(usize::MAX),
         log_max_height,
         k_col,
         k_open,
         log_volume: k_col + k_open + log_max_height,
-      }
-    };
+      };
 
     // Inner (lb=3, cap 2^33): K=32, H=28 (32 * 2^28 = 2^33) passes;
     // K=16, H=29 (16 * 2^29 = 2^33) passes; K=17, H=29 (> 2^33) rejected.
@@ -1878,28 +1882,22 @@ mod tests {
       .unwrap();
     check_v7_linear_tensor_cap(&mk(8, 8, 29), V7_INNER_LINEAR_TENSOR_CAP)
       .unwrap();
-    let err = check_v7_linear_tensor_cap(
-      &mk(9, 8, 29),
-      V7_INNER_LINEAR_TENSOR_CAP,
-    )
-    .expect_err("17 * 2^29 > 2^33 must be rejected");
+    let err =
+      check_v7_linear_tensor_cap(&mk(9, 8, 29), V7_INNER_LINEAR_TENSOR_CAP)
+        .expect_err("17 * 2^29 > 2^33 must be rejected");
     assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
 
     // EP1 (lb=4, cap 2^32): K=32, H=27 (32 * 2^27 = 2^32) passes;
     // K=17, H=28 (> 2^32) and K=32, H=32 (2^37 > 2^32) rejected.
     check_v7_linear_tensor_cap(&mk(16, 16, 27), V7_EP1_LINEAR_TENSOR_CAP)
       .unwrap();
-    let err = check_v7_linear_tensor_cap(
-      &mk(9, 8, 28),
-      V7_EP1_LINEAR_TENSOR_CAP,
-    )
-    .expect_err("17 * 2^28 > 2^32 must be rejected");
+    let err =
+      check_v7_linear_tensor_cap(&mk(9, 8, 28), V7_EP1_LINEAR_TENSOR_CAP)
+        .expect_err("17 * 2^28 > 2^32 must be rejected");
     assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
-    let err = check_v7_linear_tensor_cap(
-      &mk(16, 16, 32),
-      V7_EP1_LINEAR_TENSOR_CAP,
-    )
-    .expect_err("32 * 2^32 = 2^37 > 2^32 must be rejected");
+    let err =
+      check_v7_linear_tensor_cap(&mk(16, 16, 32), V7_EP1_LINEAR_TENSOR_CAP)
+        .expect_err("32 * 2^32 = 2^37 > 2^32 must be rejected");
     assert!(err.contains("v7 linear tensor-PCS cap"), "{err}");
 
     // Tier-2 shape fail-closed (K > 32, H > 32, or overflow).

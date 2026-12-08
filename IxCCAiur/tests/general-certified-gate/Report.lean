@@ -82,6 +82,10 @@ private def samplePinJson (rowCap : Nat) (staticOk : Bool) : Lean.Json :=
     ("max_expand_depth", Lean.toJson 5),
     ("bind_slope", Lean.toJson 63),
     ("bind_slack", Lean.toJson 256),
+    ("ptr_slope", Lean.toJson 0),
+    ("ptr_slack", Lean.toJson 0),
+    ("rom_depth", Lean.toJson 0),
+    ("u32_d", Lean.toJson 0),
     ("row_cap", Lean.toJson rowCap),
     ("static_hfuel_ok", .bool staticOk)
   ]

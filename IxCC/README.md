@@ -28,7 +28,7 @@ The design combines three ideas:
 
 Release 0.5.0 (Lean `4.34.1`, `0` native externs in `docs/trusted-externs.json`,
 `9,437` proof + `641` grounding + `339` target-statement exact axiom fences in
-`nix/ci-coverage.json`, `180/180` `RootUse` capstones in
+`nix/ci-coverage.json`, `202/202` `RootUse` capstones in
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The Phase 1 scalar pipeline, general
 plain-RC compiler (`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`),
 closed-world defunctionalisation (P8), monomorphic unboxed scalar arrays, Phase B

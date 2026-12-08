@@ -179,10 +179,10 @@ pub fn check_batch_proof_log_degree_cap<SC: ProofConfig>(
   for (si, (hdr, proof)) in
     batch.preamble.headers.iter().zip(&batch.proofs).enumerate()
   {
-    let hdr_max =
-      check_batch_log_degree_cap(&hdr.log_degrees, max_log_degree).map_err(
-        |err| format!("shard {si} header failed log_degree cap check: {err}"),
-      )?;
+    let hdr_max = check_batch_log_degree_cap(&hdr.log_degrees, max_log_degree)
+      .map_err(|err| {
+        format!("shard {si} header failed log_degree cap check: {err}")
+      })?;
     let proof_max =
       check_batch_log_degree_cap(&proof.log_degrees, max_log_degree).map_err(
         |err| format!("shard {si} proof failed log_degree cap check: {err}"),
@@ -2037,10 +2037,14 @@ mod tests {
     let mut over_zk = bytes_zk.clone();
     over_zk[2] = 24;
     assert!(
-      decode_v6_zk_with_log_degree_cap(&sys_zk, &over_zk, QROM64_MAX_LOG_DEGREE)
-        .err()
-        .unwrap()
-        .contains("log_degree 24 exceeds max_log_degree cap 23")
+      decode_v6_zk_with_log_degree_cap(
+        &sys_zk,
+        &over_zk,
+        QROM64_MAX_LOG_DEGREE
+      )
+      .err()
+      .unwrap()
+      .contains("log_degree 24 exceeds max_log_degree cap 23")
     );
 
     // Real 1-shard pinned batch proof: check both compact decoder cap and BatchProof cap.

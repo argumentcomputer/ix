@@ -345,7 +345,7 @@ T4="$(date +%s)"
 echo "      done in $((T4 - T3))s"
 
 # ---------------------------------------------------------------------------
-# Stage 5: Kernel-check All.lean and RootUse.lean
+# Step 5: Kernel-check All.lean and RootUse.lean
 # ---------------------------------------------------------------------------
 echo "[5/6] Kernel-checking All.lean (-DmaxHeartbeats=40000000)..."
 set +e

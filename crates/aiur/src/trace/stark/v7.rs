@@ -263,11 +263,8 @@ fn check_v7_admission(
     return Err("Protocol v7 constraint bound exceeds QROM-Q1 budget".into());
   }
   let n_max = v7_pow2(max_log_degree);
-  let zeta_bound = circuits
-    .iter()
-    .map(|c| v7_zeta_degree(c, n_max, is_zk))
-    .max()
-    .unwrap_or(0);
+  let zeta_bound =
+    circuits.iter().map(|c| v7_zeta_degree(c, n_max, is_zk)).max().unwrap_or(0);
   let coset_bound =
     v7_coset_bound(circuits.len(), max_log_degree, log_blowup, is_zk);
   if V7_MAX_LIST_SIZE.saturating_mul(zeta_bound).saturating_add(coset_bound)
@@ -1680,7 +1677,7 @@ mod tests {
       .expect_err("wrong claim must be rejected");
     assert!(err.contains("claims mismatch"), "unexpected err: {err}");
     assert!(backend.verify_batch(&[c2.clone(), c1.clone()], &proof).is_err());
-    assert!(backend.verify_batch(&[c1.clone()], &proof).is_err());
+    assert!(backend.verify_batch(std::slice::from_ref(&c1), &proof).is_err());
     assert!(backend.verify_batch(&[], &proof).is_err());
     assert!(
       backend.verify_batch_with_htensor_cap(&[c1, c2], &proof, 1).is_err()
@@ -1703,13 +1700,14 @@ mod tests {
     let rc1 = rom_backend.claim("root", &[3], &[9]).expect("rom claim 1");
     let rc2 = rom_backend.claim("root", &[2], &[4]).expect("rom claim 2");
 
-    let single_proof = rom_backend.prove_batch(vec![(vec![rc1.clone()], rw1.clone())]);
+    let single_proof =
+      rom_backend.prove_batch(vec![(vec![rc1.clone()], rw1.clone())]);
     rom_backend
-      .verify_batch(&[rc1.clone()], &single_proof)
+      .verify_batch(std::slice::from_ref(&rc1), &single_proof)
       .expect("1-shard v7 batch on unsegmented ROM must pass");
 
-    let two_shard_proof =
-      rom_backend.prove_batch(vec![(vec![rc1.clone()], rw1), (vec![rc2.clone()], rw2)]);
+    let two_shard_proof = rom_backend
+      .prove_batch(vec![(vec![rc1.clone()], rw1), (vec![rc2.clone()], rw2)]);
     let err = rom_backend
       .verify_batch(&[rc1, rc2], &two_shard_proof)
       .expect_err("2-shard v7 batch on unsegmented ROM must fail closed");
@@ -1916,9 +1914,9 @@ mod tests {
         Node::Neg(inner) => inner,
         other => panic!("expected Neg(var) from 0 - main(0), got {other:?}"),
       };
-      let zero_id = NodeId(g.nodes.len() as u32);
+      let zero_id = NodeId(u32::try_from(g.nodes.len()).unwrap());
       g.nodes.push(Node::Const(Val::ZERO));
-      let sub_id = NodeId(g.nodes.len() as u32);
+      let sub_id = NodeId(u32::try_from(g.nodes.len()).unwrap());
       g.nodes.push(Node::Sub(zero_id, var_id));
       g.lookups[0].multiplicity = sub_id;
     }
@@ -2122,7 +2120,7 @@ mod tests {
     // V7Backend::verify_batch MUST reject it even when expected claims match
     // `headers[0].claims`.
     let err = backend
-      .verify_batch(&[forged_claim.clone()], &forged_proof)
+      .verify_batch(std::slice::from_ref(&forged_claim), &forged_proof)
       .expect_err("forged messages = [(c, -1)] must be rejected");
     assert!(
       err.contains("unpaired memory boundaries")
@@ -2408,7 +2406,7 @@ mod tests {
     let mut over_height_proof = proof.clone();
     over_height_proof.preamble.headers[0].log_degrees[0] = 26;
     let err = backend
-      .verify_batch(&[claim.clone()], &over_height_proof)
+      .verify_batch(std::slice::from_ref(&claim), &over_height_proof)
       .expect_err("log_degree > max_log_degree (25) must be rejected");
     assert!(err.contains("height cap"), "unexpected err: {err}");
 
@@ -2718,47 +2716,49 @@ mod tests {
       graph::{ConstraintGraph, NodeId},
     };
 
-    let make_circuit = |nodes: Vec<Node<Val>>,
-                        lookup_group_size: usize,
-                        max_constraint_degree: usize| Circuit {
-      preprocessed: None,
-      preprocessed_width: 0,
-      preprocessed_height: 0,
-      main_width: 1,
-      stage_2_width: EXTENSION_DEGREE_V7,
-      num_publics: 0,
-      num_lookups: 0,
-      lookup_group_size,
-      constraint_count: 0,
-      max_constraint_degree,
-      graph: ConstraintGraph {
-        degrees: vec![0; nodes.len()],
-        nodes,
-        zeros: vec![],
-        lookups: vec![],
-        lookup_prefix_len: 0,
-        max_constraint_degree: u32::try_from(max_constraint_degree)
-          .unwrap_or(u32::MAX),
-      },
-    };
+    let make_circuit =
+      |nodes: Vec<Node<Val>>,
+       lookup_group_size: usize,
+       max_constraint_degree: usize| Circuit {
+        preprocessed: None,
+        preprocessed_width: 0,
+        preprocessed_height: 0,
+        main_width: 1,
+        stage_2_width: EXTENSION_DEGREE_V7,
+        num_publics: 0,
+        num_lookups: 0,
+        lookup_group_size,
+        constraint_count: 0,
+        max_constraint_degree,
+        graph: ConstraintGraph {
+          degrees: vec![0; nodes.len()],
+          nodes,
+          zeros: vec![],
+          lookups: vec![],
+          lookup_prefix_len: 0,
+          max_constraint_degree: u32::try_from(max_constraint_degree)
+            .unwrap_or(u32::MAX),
+        },
+      };
 
     // Helper implementing the old (undercounted) ZK formula for contrast.
-    let old_zk_bound = |circuits: &[Circuit<Val>], ld: usize, lb: usize| -> u128 {
-      let n = v7_pow2(ld);
-      let z = circuits
-        .iter()
-        .map(|c| {
-          let factors = v7_as_u128(c.lookup_group_size.max(1)) + 1;
-          let node = v7_max_node_deg(n, n - 1, &c.graph.nodes);
-          let folded = factors * node.max(n.max(n - 1));
-          let qd = v7_as_u128(c.quotient_degree_for(true));
-          folded.max(n * qd + n)
-        })
-        .max()
-        .unwrap_or(0);
-      let coset = 8u128 * v7_as_u128(circuits.len()) * v7_pow2(ld + 1 + lb);
-      V7_MAX_LIST_SIZE * z + coset
-    };
+    let old_zk_bound =
+      |circuits: &[Circuit<Val>], ld: usize, lb: usize| -> u128 {
+        let n = v7_pow2(ld);
+        let z = circuits
+          .iter()
+          .map(|c| {
+            let factors = v7_as_u128(c.lookup_group_size.max(1)) + 1;
+            let node = v7_max_node_deg(n, n - 1, &c.graph.nodes);
+            let folded = factors * node.max(n.max(n - 1));
+            let qd = v7_as_u128(c.quotient_degree_for(true));
+            folded.max(n * qd + n)
+          })
+          .max()
+          .unwrap_or(0);
+        let coset = 8u128 * v7_as_u128(circuits.len()) * v7_pow2(ld + 1 + lb);
+        V7_MAX_LIST_SIZE * z + coset
+      };
 
     // 1. Exact numeric parity with `AdmissibleZk.lean:37-55`:
     //    - `dmask = 2*n` -> `n - 1 + dmask = 3*n - 1`
@@ -2772,7 +2772,7 @@ mod tests {
     let q8 = make_circuit(vec![Node::Const(Val::ZERO)], 1, 8);
     // ZK: q_term = 16 * (2 * 8) + 32 = 288 > folded = 94.
     assert_eq!(v7_zeta_degree(&q8, 16, true), 288);
-    assert_eq!(v7_coset_bound(1, 22, 4, false), 8 * 1 * (1u128 << 26));
+    assert_eq!(v7_coset_bound(1, 22, 4, false), 8 * (1u128 << 26));
     assert_eq!(v7_coset_bound(1, 22, 4, true), 8 * 2 * (1u128 << 27));
 
     // 2. Adversarial ZK circuit via `dcol = 2*N` (31 repeated squarings of a
@@ -2798,7 +2798,8 @@ mod tests {
 
     // 3. Adversarial ZK circuit driven purely by the lookup-boundary-mask
     //    `dmask = 2*N` (`3*N - 1` vs `N`):
-    let adv_dmask = make_circuit(vec![Node::Const(Val::ZERO)], 2_500_000_000, 1);
+    let adv_dmask =
+      make_circuit(vec![Node::Const(Val::ZERO)], 2_500_000_000, 1);
     assert!(
       old_zk_bound(std::slice::from_ref(&adv_dmask), 22, 4) <= V7_ROUND_BUDGET,
       "old undercounted formula would have admitted adv_dmask"
@@ -2838,7 +2839,8 @@ mod tests {
     assert_eq!(inner_v7.max_log_degree(), 25);
     let inner_w = inner_v7.generate(&record, "root", &[3]).expect("witness");
     let inner_claim = inner_v7.claim("root", &[3], &[9]).expect("claim");
-    let inner_proof = inner_v7.prove("root", &[3], &[9], inner_w).expect("prove");
+    let inner_proof =
+      inner_v7.prove("root", &[3], &[9], inner_w).expect("prove");
     inner_v7.verify("root", &[3], &[9], &inner_proof).expect("honest inner v7");
 
     // `ld = 26` (`H = 29`) must be rejected even if caller passes `u128::MAX`.
@@ -2886,8 +2888,7 @@ mod tests {
       max_log_arity: 3,
       log_final_poly_len: 2,
     };
-    let ep1_v7 =
-      V7Backend::new_below_floor(&plan, ep1_params).expect("ep1 v7");
+    let ep1_v7 = V7Backend::new_below_floor(&plan, ep1_params).expect("ep1 v7");
     assert_eq!(ep1_v7.max_log_degree(), 23);
     let ep1_w = ep1_v7.generate(&record, "root", &[3]).expect("ep1 witness");
     let ep1_proof = ep1_v7.prove("root", &[3], &[9], ep1_w).expect("ep1 prove");

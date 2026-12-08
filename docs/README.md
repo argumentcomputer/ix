@@ -7,7 +7,7 @@ Ix 0.5.0 (Lean `4.34.1`, CertiFRI `927cad7`) is a content-addressed proof-carryi
 1. **[Install](install.md)** — Nix and source builds, toolchain prerequisites (`4.34.1` / `1.98.1`), the ~56 GiB RAM peak for compiling `IxCK/Kernel/Binding/Witness.lean`, and CUDA builds.
 2. **[Quickstart](quickstart.md)** — End-to-end walkthrough of `ix compile`, `ix elab`, `ixck check`, `ix prove`, `ix verify`, `ix compress --stark` / `--stark-zk`, and `ix margin`.
 3. **[Claims & Formal Guarantees](claims.md)** — Claim kinds, default fail-closed admission policy, machine-checked theorems, and explicit named assumptions.
-4. **[Security & Trust Base](security.md)** — Classical byte-ROM bounds (124b / 123b transparent, 123.7b / 123b hiding), ideal-sponge post-quantum QROM bounds (~61.7b / 64.0b across inner, 1-shard outer compact, and multi-circuit stacks), 180-root `CompiledIxVMClosureManifest` & 78-root `Release05` closure manifest, zero-knowledge scope, TCB inventory, and legacy pairing status.
+4. **[Security & Trust Base](security.md)** — Classical byte-ROM bounds (124b / 123b transparent, 123.7b / 123b hiding), ideal-sponge post-quantum QROM bounds (~61.7b / 64.0b across inner, 1-shard outer compact, and multi-circuit stacks), 202-root `CompiledIxVMClosureManifest` & 78-root `Release05` closure manifest, zero-knowledge scope, TCB inventory, and legacy pairing status.
 5. **[Hardware & Resource Sizing](hardware.md)** — Reference hardware tiers (96 GiB Blackwell GPU, 48 GiB GPU, H200 `Init+Std` / `Mathlib` benchmarks, 8–16 GiB CPU verifier, source build host) and memory/sharding controls.
 6. **[CLI Reference](cli.md)** — Concise reference for `ix`, `ixck`, `ix elab`, `ix margin`, `ix legacy`, `ix dev`, `ixcc`, and verification policy gates.
 

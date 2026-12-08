@@ -1117,13 +1117,22 @@ mod tests {
     buf.extend_from_slice(&1u16.to_le_bytes()); // FriBatching::Tensor
     let digest_off = buf.len();
     buf.extend_from_slice(&[0u8; 32]); // placeholder vk_digest
-    buf.extend_from_slice(&(cp.log_blowup as u16).to_le_bytes());
-    buf.extend_from_slice(&(cp.cap_height as u16).to_le_bytes());
-    buf.extend_from_slice(&(fp.log_final_poly_len as u16).to_le_bytes());
-    buf.extend_from_slice(&(fp.max_log_arity as u16).to_le_bytes());
-    buf.extend_from_slice(&(fp.num_queries as u16).to_le_bytes());
-    buf.extend_from_slice(&(fp.commit_proof_of_work_bits as u16).to_le_bytes());
-    buf.extend_from_slice(&(fp.query_proof_of_work_bits as u16).to_le_bytes());
+    buf.extend_from_slice(&u16::try_from(cp.log_blowup).unwrap().to_le_bytes());
+    buf.extend_from_slice(&u16::try_from(cp.cap_height).unwrap().to_le_bytes());
+    buf.extend_from_slice(
+      &u16::try_from(fp.log_final_poly_len).unwrap().to_le_bytes(),
+    );
+    buf.extend_from_slice(
+      &u16::try_from(fp.max_log_arity).unwrap().to_le_bytes(),
+    );
+    buf
+      .extend_from_slice(&u16::try_from(fp.num_queries).unwrap().to_le_bytes());
+    buf.extend_from_slice(
+      &u16::try_from(fp.commit_proof_of_work_bits).unwrap().to_le_bytes(),
+    );
+    buf.extend_from_slice(
+      &u16::try_from(fp.query_proof_of_work_bits).unwrap().to_le_bytes(),
+    );
     buf.extend_from_slice(&1u16.to_le_bytes()); // stage_1_pinning = 1
     buf.extend_from_slice(&1u16.to_le_bytes()); // 1 circuit
     buf.extend_from_slice(&main_width.to_le_bytes());
@@ -1131,13 +1140,13 @@ mod tests {
     buf.extend_from_slice(&prep_height.to_le_bytes());
     buf.extend_from_slice(&max_constraint_degree.to_le_bytes());
     buf.push(1u8); // lookup_group_size = 1
-    buf.extend_from_slice(&(nodes.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&u16::try_from(nodes.len()).unwrap().to_le_bytes());
     buf.extend_from_slice(&0u16.to_le_bytes()); // lookup_prefix_len = 0
     for &(tag, payload) in nodes {
       buf.push(tag);
       buf.extend_from_slice(payload);
     }
-    buf.extend_from_slice(&(zeros.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&u16::try_from(zeros.len()).unwrap().to_le_bytes());
     for &z in zeros {
       buf.extend_from_slice(&z.to_le_bytes());
     }
@@ -1178,7 +1187,7 @@ mod tests {
               multi_stark::graph::NodeId(u32::from(a)),
               multi_stark::graph::NodeId(u32::from(b)),
             ),
-            degrees[a as usize] + degrees[b as usize],
+            degrees[usize::from(a)] + degrees[usize::from(b)],
           )
         },
         _ => (multi_stark::graph::Node::Const(Val::ZERO), 0),
@@ -1187,7 +1196,7 @@ mod tests {
       degrees.push(deg);
     }
     let user_max =
-      zeros.iter().map(|&z| degrees[z as usize]).max().unwrap_or(0);
+      zeros.iter().map(|&z| degrees[usize::from(z)]).max().unwrap_or(0);
     let circ = multi_stark::system::Circuit {
       graph: multi_stark::graph::ConstraintGraph {
         nodes: parsed_nodes,
@@ -1366,10 +1375,7 @@ mod tests {
       constraints: vec![],
       lookups: vec![Lookup::push(
         Expr::preprocessed(0) * Expr::main(0),
-        vec![
-          Expr::preprocessed(0),
-          Expr::constant(Val::ONE) + Expr::main(2),
-        ],
+        vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
       )],
       ..Default::default()
     }]);

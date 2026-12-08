@@ -4362,13 +4362,15 @@ fn check_outer_numeric_admission(
   max_log_degree: usize,
   is_zk: bool,
 ) -> Result<(), String> {
+  if circuits.is_empty() {
+    return Err("outer VK must contain at least one circuit".into());
+  }
   // Mirrors `OuterCompact.outerBounds` (`shards=1, claims=4, messages=0, len=64`),
   // `Preset.ultraZk.listBound = 10` (upper-bounding `balanced=8`, `fast=8`, `ultra=10`),
   // and CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
   const OUTER_LIST_SIZE: u128 = 10;
   const OUTER_SHARDS: u128 = 1;
   const OUTER_CLAIMS: u128 = 4;
-  const OUTER_MESSAGES: u128 = 0;
   const OUTER_MIN_LEN: u128 = 64;
   const EXT_DEGREE: u128 = 3;
   let round_budget = stark_key::admission::ROUND_BUDGET;
@@ -4499,7 +4501,6 @@ fn check_outer_numeric_admission(
     .max(max_log_degree as u128)
     .max(OUTER_SHARDS)
     .max(OUTER_CLAIMS)
-    .max(OUTER_MESSAGES)
     .max(len_bound);
   if bounds_max >= u128::from(Val::ORDER_U64) {
     return Err(format!(
@@ -4968,9 +4969,15 @@ pub fn decode_outer_vk_v6_zk(
       fp.max_log_arity
     ));
   }
+  let eff_log_arity_u32 = u32::try_from(eff_log_arity).map_err(|_err| {
+    format!(
+      "hiding outer VK max_log_arity {} overflows min_log_degree",
+      fp.max_log_arity
+    )
+  })?;
   let min_rows = fp
     .num_queries
-    .checked_shl(eff_log_arity as u32)
+    .checked_shl(eff_log_arity_u32)
     .and_then(|v| v.checked_add(2 * usize::from(stark_key::EXTENSION_DEGREE)))
     .and_then(usize::checked_next_power_of_two)
     .ok_or("hiding outer VK min_log_degree overflow")?;
@@ -5781,7 +5788,7 @@ mod tests {
     let mut acc_id = 0u32;
     let mut acc_deg = 1u32;
     for i in 1..=31u32 {
-      let next_id = zeta_nodes.len() as u32;
+      let next_id = u32::try_from(zeta_nodes.len()).unwrap();
       zeta_nodes.push(Node::Mul(NodeId(acc_id), NodeId(i)));
       acc_deg += 1u32 << i;
       zeta_degs.push(acc_deg);
@@ -5864,7 +5871,10 @@ mod tests {
     };
     Tiling2OuterBackend {
       layout,
-      fixed: Tiling2FixedMatrices::SingleCircuit(RowMajorMatrix::new(vec![], 0)),
+      fixed: Tiling2FixedMatrices::SingleCircuit(RowMajorMatrix::new(
+        vec![],
+        0,
+      )),
       target_heights: vec![16],
       names: vec!["test".into()],
       config,
@@ -5895,7 +5905,7 @@ mod tests {
     let mut arities = Vec::new();
     while rem > 0 {
       let step = rem.min(params.max_log_arity);
-      arities.push(step as u8);
+      arities.push(u8::try_from(step).unwrap());
       rem -= step;
     }
     let cap_roots = 1usize << params.cap_height;
@@ -5906,8 +5916,7 @@ mod tests {
     for &la in &arities {
       cur_log_h -= usize::from(la);
       let step_roots = 1usize << params.cap_height.min(cur_log_h);
-      commit_phase_commits
-        .push(Commitment::from(vec![[0u8; 32]; step_roots]));
+      commit_phase_commits.push(Commitment::from(vec![[0u8; 32]; step_roots]));
       let sibs = (1usize << usize::from(la)) - 1;
       commit_phase_openings.push(CommitPhaseMultiStep {
         log_arity: la,
@@ -5931,8 +5940,14 @@ mod tests {
         stage_2_trace: zero_comm(),
         quotient_chunks: zero_comm(),
       },
-      stage_1_opened_values: vec![vec![vec![ExtVal3::ZERO; c.main_width]; s1_pts]],
-      stage_2_opened_values: vec![vec![vec![ExtVal3::ZERO; c.stage_2_width]; 2]],
+      stage_1_opened_values: vec![vec![
+        vec![ExtVal3::ZERO; c.main_width];
+        s1_pts
+      ]],
+      stage_2_opened_values: vec![vec![
+        vec![ExtVal3::ZERO; c.stage_2_width];
+        2
+      ]],
       quotient_opened_values: vec![vec![vec![ExtVal3::ZERO; qw]]],
       preprocessed_opened_values: None,
       opening_proof: FriProof {
@@ -5972,7 +5987,7 @@ mod tests {
     let mut arities = Vec::new();
     while rem > 0 {
       let step = rem.min(params.max_log_arity);
-      arities.push(step as u8);
+      arities.push(u8::try_from(step).unwrap());
       rem -= step;
     }
     let cap_roots = 1usize << params.cap_height;
@@ -5983,8 +5998,7 @@ mod tests {
     for &la in &arities {
       cur_log_h -= usize::from(la);
       let step_roots = 1usize << params.cap_height.min(cur_log_h);
-      commit_phase_commits
-        .push(Commitment::from(vec![[0u8; 32]; step_roots]));
+      commit_phase_commits.push(Commitment::from(vec![[0u8; 32]; step_roots]));
       let sibs = (1usize << usize::from(la)) - 1;
       commit_phase_openings.push(CommitPhaseMultiStep {
         log_arity: la,
@@ -6031,8 +6045,14 @@ mod tests {
         stage_2_trace: zero_comm(),
         quotient_chunks: zero_comm(),
       },
-      stage_1_opened_values: vec![vec![vec![ExtVal3::ZERO; c.main_width]; s1_pts]],
-      stage_2_opened_values: vec![vec![vec![ExtVal3::ZERO; c.stage_2_width]; 2]],
+      stage_1_opened_values: vec![vec![
+        vec![ExtVal3::ZERO; c.main_width];
+        s1_pts
+      ]],
+      stage_2_opened_values: vec![vec![
+        vec![ExtVal3::ZERO; c.stage_2_width];
+        2
+      ]],
       quotient_opened_values: vec![
         vec![vec![ExtVal3::ZERO; qw]],
         vec![vec![ExtVal3::ZERO; rw]],
@@ -6111,9 +6131,12 @@ mod tests {
       sys_dev_v6.prove_committed(&pk_dev_v6, &expected_refs, s1);
     let wire_dev_v6 =
       compact_codec::encode_v6(&sys_dev_v6, &proof_dev_v6).unwrap();
-    let vk_dev_v6 =
-      stark_key::try_to_bytes(&sys_dev_v6, fast_dev.commitment(), fast_dev.fri())
-        .unwrap();
+    let vk_dev_v6 = stark_key::try_to_bytes(
+      &sys_dev_v6,
+      fast_dev.commitment(),
+      fast_dev.fri(),
+    )
+    .unwrap();
     let verifier_dev_v6 = Tiling2PinnedVkVerifier::from_vk_bytes(
       ShrinkMode::Stark128,
       fast_dev,
@@ -6140,10 +6163,7 @@ mod tests {
         .contains("do not match a proved 64.0b outer preset")
     );
     assert_eq!(
-      verifier_dev_v6
-        .verify_compact_proof(&args, &wire_dev_v6)
-        .unwrap()
-        .1,
+      verifier_dev_v6.verify_compact_proof(&args, &wire_dev_v6).unwrap().1,
       1
     );
     assert!(
@@ -6198,10 +6218,7 @@ mod tests {
         .contains("do not match a proved 64.0b outer ZK preset")
     );
     assert_eq!(
-      verifier_dev_zk
-        .verify_compact_proof(&args, &wire_dev_zk)
-        .unwrap()
-        .1,
+      verifier_dev_zk.verify_compact_proof(&args, &wire_dev_zk).unwrap().1,
       1
     );
     assert!(
@@ -6237,7 +6254,8 @@ mod tests {
           ),
           [pull_claim_circuit()],
         );
-        let wire_at_cap = synthetic_canonical_compact_v6(&sys, params, qrom_cap);
+        let wire_at_cap =
+          synthetic_canonical_compact_v6(&sys, params, qrom_cap);
         let wire_over_cap =
           synthetic_canonical_compact_v6(&sys, params, over_cap);
         let wire_23 = synthetic_canonical_compact_v6(&sys, params, 23);
@@ -6255,7 +6273,11 @@ mod tests {
         let backend = test_tiling2_backend_shell(
           ShrinkMode::Stark128,
           params,
-          Tiling2OuterSystem::Transparent { system: sys, key: None, fixed: vec![] },
+          Tiling2OuterSystem::Transparent {
+            system: sys,
+            key: None,
+            fixed: vec![],
+          },
         );
 
         // Default decode accepts at-cap, over-cap, and 2^23!
@@ -6285,8 +6307,9 @@ mod tests {
         );
         // Pinned verifier qrom64 accepts at-cap past cap gate (fails only crypto check)
         // and rejects over-cap at the cap gate!
-        let ok_cap_err =
-          verifier.verify_compact_proof_qrom64(&args, &wire_at_cap).unwrap_err();
+        let ok_cap_err = verifier
+          .verify_compact_proof_qrom64(&args, &wire_at_cap)
+          .unwrap_err();
         assert!(
           ok_cap_err.contains("pinned v6 outer verification failed"),
           "qrom64 at-cap should pass cap gate: {ok_cap_err}"
@@ -6359,8 +6382,9 @@ mod tests {
           "default verify_compact_proof (zk) must not reject ld=23 at cap gate: {def_err}"
         );
         // Pinned verifier qrom64 accepts at-cap past cap gate and rejects over-cap at cap gate!
-        let ok_cap_err =
-          verifier.verify_compact_proof_qrom64(&args, &wire_at_cap).unwrap_err();
+        let ok_cap_err = verifier
+          .verify_compact_proof_qrom64(&args, &wire_at_cap)
+          .unwrap_err();
         assert!(
           ok_cap_err.contains("pinned v6-zk outer verification failed"),
           "qrom64 zk at-cap should pass cap gate: {ok_cap_err}"
