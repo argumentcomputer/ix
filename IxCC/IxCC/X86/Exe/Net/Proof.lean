@@ -223,6 +223,78 @@ theorem netShell_seccomp_kills_wrong_arch (kind : NetKind) (inp : NetSeccompInpu
       some seccompRetKillProcess :=
   netSeccompBpf_kills_disallowed _ _ _ (.inl harch)
 
+/-- **Socket type hygiene**: BOTH `tcpEcho` and `udpEcho` seccomp filters strictly kill
+`socket(2)` whenever `¬ validSockType typeLo typeHi` (e.g., `SOCK_RAW`, `SOCK_RAW | SOCK_CLOEXEC`,
+`SOCK_SEQPACKET`, `SOCK_PACKET`, `0`, or nonzero `arg1Hi`), even with `AF_INET`. -/
+theorem netShell_seccomp_kills_bad_socktype (kind : NetKind) (domLo domHi typeLo typeHi : Nat)
+    (hbad : ¬ validSockType typeLo typeHi) :
+    evalNetSeccomp (netSeccompBpf (allowedNetCalls kind) allowedNetDomains)
+      { arch := auditArchX8664, nr := (netSpec .socket).nr,
+        arg0Lo := domLo, arg0Hi := domHi, arg1Lo := typeLo, arg1Hi := typeHi } =
+      some seccompRetKillProcess :=
+  netSeccompBpf_kills_bad_socktype _ _ domLo domHi typeLo typeHi hbad
+
+/-- Concrete socket-type negative control: both `tcpEcho` and `udpEcho` kill
+`socket(AF_INET, SOCK_RAW, 0)`, `socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, 0)`,
+`SOCK_SEQPACKET`, `SOCK_PACKET`, `type = 0`, and nonzero `arg1Hi` spoofing. -/
+theorem netShell_seccomp_kills_raw_and_packet (kind : NetKind) (typeLo typeHi : Nat)
+    (hcase : (typeLo = 3 ∧ typeHi = 0) ∨
+             (typeLo = (3 ||| SockFlags.cloexec) ∧ typeHi = 0) ∨
+             (typeLo = 5 ∧ typeHi = 0) ∨
+             (typeLo = 10 ∧ typeHi = 0) ∨
+             (typeLo = 0 ∧ typeHi = 0) ∨
+             (typeLo = SockType.stream.toNat ∧ typeHi ≠ 0)) :
+    evalNetSeccomp (netSeccompBpf (allowedNetCalls kind) allowedNetDomains)
+      { arch := auditArchX8664, nr := (netSpec .socket).nr,
+        arg0Lo := AddrFamily.inet.toNat, arg0Hi := 0,
+        arg1Lo := typeLo, arg1Hi := typeHi } =
+      some seccompRetKillProcess := by
+  apply netShell_seccomp_kills_bad_socktype
+  rintro ⟨hhi, hlo⟩
+  rcases hcase with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, hne⟩
+  · simp [sockTypeMask, SockType.toNat] at hlo
+  · simp [sockTypeMask, SockFlags.cloexec, SockType.toNat] at hlo
+  · simp [sockTypeMask, SockType.toNat] at hlo
+  · simp [sockTypeMask, SockType.toNat] at hlo
+  · simp [sockTypeMask, SockType.toNat] at hlo
+  · exact hne hhi
+
+/-- Structural `-EINTR` retry & short-write loop witness for `tcpEchoShell`'s readiness
+(`writeReadySys`/`writeReadyNeg`) and stderr error-report (`reportSys`/`reportNeg`) writers. -/
+theorem tcpEchoShell_writeReady_report_eintr_retry (cfg : NetServerConfig) (L : NetLayout)
+    (dataAddr : Nat) :
+    ((tcpEchoShell cfg L dataAddr).blocks[TcpB.writeReadySys]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .imm (UInt32.ofNat 0) }
+        .signedLt (UInt32.ofNat TcpB.writeReadyNeg) (UInt32.ofNat TcpB.writeReadyZero))) ∧
+    ((tcpEchoShell cfg L dataAddr).blocks[TcpB.writeReadyNeg]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .reg .rcx }
+        .eq (UInt32.ofNat TcpB.writeReadyLoop) (UInt32.ofNat TcpB.failNet))) ∧
+    ((tcpEchoShell cfg L dataAddr).blocks[TcpB.reportSys]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .imm (UInt32.ofNat 0) }
+        .signedLt (UInt32.ofNat TcpB.reportNeg) (UInt32.ofNat TcpB.reportZero))) ∧
+    ((tcpEchoShell cfg L dataAddr).blocks[TcpB.reportNeg]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .reg .rcx }
+        .eq (UInt32.ofNat TcpB.reportLoop) (UInt32.ofNat TcpB.reportExit))) := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Structural `-EINTR` retry & short-write loop witness for `udpEchoShell`'s readiness
+(`writeReadySys`/`writeReadyNeg`) and stderr error-report (`reportSys`/`reportNeg`) writers. -/
+theorem udpEchoShell_writeReady_report_eintr_retry (cfg : NetServerConfig) (L : NetLayout)
+    (dataAddr : Nat) :
+    ((udpEchoShell cfg L dataAddr).blocks[UdpB.writeReadySys]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .imm (UInt32.ofNat 0) }
+        .signedLt (UInt32.ofNat UdpB.writeReadyNeg) (UInt32.ofNat UdpB.writeReadyZero))) ∧
+    ((udpEchoShell cfg L dataAddr).blocks[UdpB.writeReadyNeg]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .reg .rcx }
+        .eq (UInt32.ofNat UdpB.writeReadyLoop) (UInt32.ofNat UdpB.failNet))) ∧
+    ((udpEchoShell cfg L dataAddr).blocks[UdpB.reportSys]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .imm (UInt32.ofNat 0) }
+        .signedLt (UInt32.ofNat UdpB.reportNeg) (UInt32.ofNat UdpB.reportZero))) ∧
+    ((udpEchoShell cfg L dataAddr).blocks[UdpB.reportNeg]?.map (·.terminator) =
+      some (Terminator.compare { width := .w64, left := .rax, right := .reg .rcx }
+        .eq (UInt32.ofNat UdpB.reportLoop) (UInt32.ofNat UdpB.reportExit))) := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-! ## 3. Real x86-64 `ByteEval` Machine-Code Verification of Core Network Stub Blocks -/
 
 /-- Encode an array of `Shell.Instr` into its exact x86-64 machine-code bytes. -/

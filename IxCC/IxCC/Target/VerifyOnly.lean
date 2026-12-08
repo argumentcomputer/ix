@@ -1,0 +1,499 @@
+import IxCC.Recheck.BinaryCert
+
+/-!
+# Verify-Only Target Closure Admission Gate (`wasm32` / `wasm64`)
+
+Enforces the verify-only secret-isolation policy for WebAssembly targets
+(`wasm32`, `wasm64`): any transitive call closure admitted for a verify-only
+target must contain zero declarations that:
+
+1. carry the `@[constant_time]` attribute (`isConstantTime = true`),
+2. accept or construct `Secret` / `SecretBuf` (`usesSecretType` or referencing
+   a secret type name),
+3. are marked as a secret-key entry point (`isSecretKeyEntry = true`), or
+4. reference an unresolved declaration missing from the closure environment.
+
+Any violation fails closed with error code `"wasm.verify_only_violation"`.
+Pure verifier closures (such as `CertiFRI`, `BlackQuartz` verify, and `Ixon`)
+pass admission and receive a `ClosureCert`.
+
+`admitClosure_sound` proves that every transitively reachable declaration from
+an admitted root set exists in the environment and satisfies all verify-only
+policy invariants; `admitClosure_rejects_violation` proves that any reachable
+violation or unresolved callee forces a `"wasm.verify_only_violation"` error.
+-/
+
+set_option autoImplicit false
+
+namespace IxCC.Target.VerifyOnly
+
+/-- Canonical error code for verify-only secret-policy rejections. -/
+def violationErrorCode : String := "wasm.verify_only_violation"
+
+/-- Verify-only WebAssembly compilation targets. -/
+inductive VerifyOnlyTarget where
+  | wasm32
+  | wasm64
+  deriving DecidableEq, Repr, Inhabited
+
+def VerifyOnlyTarget.toString : VerifyOnlyTarget → String
+  | .wasm32 => "wasm32"
+  | .wasm64 => "wasm64"
+
+def VerifyOnlyTarget.targetClass : VerifyOnlyTarget → IxCC.Recheck.BinaryCert.TargetClass
+  | .wasm32 => .verifyOnly
+  | .wasm64 => .verifyOnly
+
+/-- Category of verify-only policy violation. -/
+inductive ViolationKind where
+  | constantTimeAttr
+  | secretType
+  | secretKeyEntry
+  | unresolvedDecl
+  | closureFuelExhausted
+  deriving DecidableEq, Repr, Inhabited
+
+def ViolationKind.toString : ViolationKind → String
+  | .constantTimeAttr => "constant_time_attribute"
+  | .secretType => "secret_type"
+  | .secretKeyEntry => "secret_key_entry"
+  | .unresolvedDecl => "unresolved_declaration"
+  | .closureFuelExhausted => "closure_fuel_exhausted"
+
+/-- Fail-closed diagnostic returned when `admitClosure` rejects a closure. -/
+structure VerifyOnlyError where
+  code : String := violationErrorCode
+  target : VerifyOnlyTarget
+  offendingDecl : String
+  kind : ViolationKind
+  message : String
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Recognizes bare or module-qualified `Secret` / `SecretBuf` type names. -/
+def isSecretTypeName (tyName : String) : Bool :=
+  tyName == "Secret" || tyName == "SecretBuf" ||
+  tyName.endsWith ".Secret" || tyName.endsWith ".SecretBuf"
+
+/-- Declaration metadata inspected during verify-only closure admission. -/
+structure DeclMeta where
+  id : Nat
+  name : String
+  /-- Marked with `@[constant_time]`. -/
+  isConstantTime : Bool := false
+  /-- Type names appearing in parameters, return type, or constructors. -/
+  referencedTypes : List String := []
+  /-- Explicit flag indicating acceptance or construction of `Secret` / `SecretBuf`. -/
+  usesSecretType : Bool := false
+  /-- Marked as a secret-key entry point (e.g., signing or key generation). -/
+  isSecretKeyEntry : Bool := false
+  /-- Direct callee declaration IDs. -/
+  callees : List Nat := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- True iff `d` accepts, constructs, or references `Secret` or `SecretBuf`. -/
+def DeclMeta.touchesSecretType (d : DeclMeta) : Bool :=
+  d.usesSecretType || d.referencedTypes.any isSecretTypeName
+
+/-- Inspect one declaration against the verify-only secret policy. -/
+def DeclMeta.violation? (d : DeclMeta) : Option ViolationKind :=
+  if d.isConstantTime then some .constantTimeAttr
+  else if d.touchesSecretType then some .secretType
+  else if d.isSecretKeyEntry then some .secretKeyEntry
+  else none
+
+/-- Environment of declarations participating in closure analysis. -/
+structure ClosureEnv where
+  decls : List DeclMeta
+  deriving DecidableEq, Repr, Inhabited
+
+def ClosureEnv.lookup (env : ClosureEnv) (id : Nat) : Option DeclMeta :=
+  env.decls.find? (fun d => d.id == id)
+
+/-- Admission certificate returned when a closure passes verify-only checks. -/
+structure ClosureCert where
+  target : VerifyOnlyTarget
+  roots : List Nat
+  admittedIds : List Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-! ## Fail-closed transitive closure admission -/
+
+/-- Validate a single declaration ID, failing closed with `wasm.verify_only_violation`. -/
+def checkDecl (target : VerifyOnlyTarget) (env : ClosureEnv) (id : Nat) :
+    Except VerifyOnlyError DeclMeta :=
+  match env.lookup id with
+  | none =>
+    .error {
+      code := violationErrorCode
+      target
+      offendingDecl := s!"#{id}"
+      kind := .unresolvedDecl
+      message := s!"unresolved declaration #{id} in verify-only closure for {target.toString}"
+    }
+  | some dm =>
+    match dm.violation? with
+    | some k =>
+      .error {
+        code := violationErrorCode
+        target
+        offendingDecl := dm.name
+        kind := k
+        message := s!"declaration '{dm.name}' violates verify-only policy ({k.toString}) on {target.toString}"
+      }
+    | none => .ok dm
+
+/-- Expand one frontier layer, adding newly validated declarations to `visited`
+and collecting their callees into `nextFrontier`. -/
+def expandFrontier (target : VerifyOnlyTarget) (env : ClosureEnv)
+    (visited : List Nat) (nextFrontier : List Nat) :
+    List Nat → Except VerifyOnlyError (List Nat × List Nat)
+  | [] => .ok (visited, nextFrontier)
+  | u :: rest =>
+    if visited.contains u then
+      expandFrontier target env visited nextFrontier rest
+    else
+      match checkDecl target env u with
+      | .error e => .error e
+      | .ok dm =>
+        expandFrontier target env (u :: visited) (dm.callees ++ nextFrontier) rest
+
+/-- Fuel-bounded BFS closure validator; fails closed if fuel is exhausted while
+unvisited frontier nodes remain. -/
+def admitLoop (target : VerifyOnlyTarget) (env : ClosureEnv) :
+    Nat → List Nat → List Nat → Except VerifyOnlyError (List Nat)
+  | 0, visited, frontier =>
+    if frontier.all (fun id => visited.contains id) then
+      .ok visited
+    else
+      .error {
+        code := violationErrorCode
+        target
+        offendingDecl := "<closure>"
+        kind := .closureFuelExhausted
+        message := s!"verify-only closure traversal exhausted fuel on {target.toString}"
+      }
+  | k + 1, visited, frontier =>
+    match expandFrontier target env visited [] frontier with
+    | .error e => .error e
+    | .ok (visited', nextFrontier) =>
+      match nextFrontier with
+      | [] => .ok visited'
+      | _ :: _ => admitLoop target env k visited' nextFrontier
+
+/-- Fail-closed admission gate for `VerifyOnlyTarget` (`wasm32` / `wasm64`). -/
+def admitClosure (target : VerifyOnlyTarget) (env : ClosureEnv) (roots : List Nat) :
+    Except VerifyOnlyError ClosureCert := do
+  let admittedIds ← admitLoop target env (env.decls.length + 1) [] roots
+  .ok { target, roots, admittedIds }
+
+/-! ## Transitive reachability & soundness proofs -/
+
+/-- Inductive transitive call-graph reachability from `roots` in `env`. -/
+inductive Reachable (env : ClosureEnv) (roots : List Nat) : Nat → Prop where
+  | root {r : Nat} : r ∈ roots → Reachable env roots r
+  | step {u v : Nat} {dm : DeclMeta} :
+      Reachable env roots u →
+      env.lookup u = some dm →
+      v ∈ dm.callees →
+      Reachable env roots v
+
+/-- A declaration satisfies the verify-only secret policy iff it is present in `env`
+and has no `@[constant_time]` attribute, no `Secret`/`SecretBuf` usage, and is not
+a secret-key entry point. -/
+def DeclPolicyOk (env : ClosureEnv) (id : Nat) : Prop :=
+  ∃ dm : DeclMeta,
+    env.lookup id = some dm ∧
+    dm.isConstantTime = false ∧
+    dm.touchesSecretType = false ∧
+    dm.isSecretKeyEntry = false
+
+private theorem violation_none_iff (dm : DeclMeta) :
+    dm.violation? = none ↔
+      dm.isConstantTime = false ∧
+      dm.touchesSecretType = false ∧
+      dm.isSecretKeyEntry = false := by
+  unfold DeclMeta.violation?
+  cases hct : dm.isConstantTime <;>
+    cases hsec : dm.touchesSecretType <;>
+    cases hkey : dm.isSecretKeyEntry <;>
+    simp
+
+private theorem checkDecl_ok {target : VerifyOnlyTarget} {env : ClosureEnv} {id : Nat}
+    {dm : DeclMeta} (h : checkDecl target env id = .ok dm) :
+    env.lookup id = some dm ∧ dm.violation? = none := by
+  unfold checkDecl at h
+  cases hlook : env.lookup id with
+  | none => simp [hlook] at h
+  | some d =>
+    simp [hlook] at h
+    cases hv : d.violation? with
+    | some k => simp [hv] at h
+    | none =>
+      simp [hv] at h
+      subst h
+      exact ⟨rfl, hv⟩
+
+private theorem checkDecl_error_code {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {id : Nat} {e : VerifyOnlyError} (h : checkDecl target env id = .error e) :
+    e.code = violationErrorCode := by
+  unfold checkDecl at h
+  cases hlook : env.lookup id with
+  | none =>
+    simp [hlook] at h
+    cases h
+    rfl
+  | some d =>
+    simp [hlook] at h
+    cases hv : d.violation? with
+    | some k =>
+      simp [hv] at h
+      cases h
+      rfl
+    | none => simp [hv] at h
+
+private theorem expandFrontier_error_code {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {visited nextFrontier frontier : List Nat} {e : VerifyOnlyError}
+    (h : expandFrontier target env visited nextFrontier frontier = .error e) :
+    e.code = violationErrorCode := by
+  induction frontier generalizing visited nextFrontier with
+  | nil => simp [expandFrontier] at h
+  | cons u rest ih =>
+    unfold expandFrontier at h
+    split at h
+    · exact ih h
+    · cases hchk : checkDecl target env u with
+      | error e' =>
+        simp [hchk] at h
+        subst h
+        exact checkDecl_error_code hchk
+      | ok dm =>
+        simp [hchk] at h
+        exact ih h
+
+private theorem admitLoop_error_code {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {fuel : Nat} {visited frontier : List Nat} {e : VerifyOnlyError}
+    (h : admitLoop target env fuel visited frontier = .error e) :
+    e.code = violationErrorCode := by
+  induction fuel generalizing visited frontier with
+  | zero =>
+    unfold admitLoop at h
+    split at h
+    · simp at h
+    · cases h
+      rfl
+  | succ k ih =>
+    unfold admitLoop at h
+    cases hexp : expandFrontier target env visited [] frontier with
+    | error e' =>
+      simp [hexp] at h
+      subst h
+      exact expandFrontier_error_code hexp
+    | ok res =>
+      rcases res with ⟨visited', nextFrontier⟩
+      simp [hexp] at h
+      cases nextFrontier with
+      | nil => simp at h
+      | cons nh nt => exact ih h
+
+/-- Every error returned by `admitClosure` carries the canonical code
+`"wasm.verify_only_violation"`. -/
+theorem admitClosure_error_code {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {roots : List Nat} {e : VerifyOnlyError}
+    (h : admitClosure target env roots = .error e) :
+    e.code = violationErrorCode := by
+  unfold admitClosure at h
+  cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
+  | error e' =>
+    simp [hloop, bind, Except.bind] at h
+    subst h
+    exact admitLoop_error_code hloop
+  | ok ids =>
+    simp [hloop, bind, Except.bind] at h
+
+/-- Closed-frontier invariant maintained across `expandFrontier`. -/
+private def FrontierInv (env : ClosureEnv) (visited nextFrontier frontier : List Nat) : Prop :=
+  ∀ u ∈ visited, ∃ dm : DeclMeta,
+    env.lookup u = some dm ∧
+    dm.violation? = none ∧
+    ∀ v ∈ dm.callees, v ∈ visited ∨ v ∈ nextFrontier ∨ v ∈ frontier
+
+private theorem expandFrontier_inv {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {visited nextFrontier frontier visited' nextFrontier' : List Nat}
+    (hinv : FrontierInv env visited nextFrontier frontier)
+    (hexp : expandFrontier target env visited nextFrontier frontier =
+      .ok (visited', nextFrontier')) :
+    (∀ x ∈ visited, x ∈ visited') ∧
+    (∀ x ∈ frontier, x ∈ visited') ∧
+    (∀ x ∈ nextFrontier, x ∈ nextFrontier') ∧
+    (∀ u ∈ visited', ∃ dm : DeclMeta,
+      env.lookup u = some dm ∧
+      dm.violation? = none ∧
+      ∀ v ∈ dm.callees, v ∈ visited' ∨ v ∈ nextFrontier') := by
+  induction frontier generalizing visited nextFrontier with
+  | nil =>
+    simp only [expandFrontier, Except.ok.injEq, Prod.mk.injEq] at hexp
+    rcases hexp with ⟨rfl, rfl⟩
+    refine ⟨fun _ hx => hx, fun _ hx => (by cases hx), fun _ hx => hx, fun u hu => ?_⟩
+    obtain ⟨dm, hlook, hv, hcal⟩ := hinv u hu
+    refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+    rcases hcal v hvc with h1 | h2 | h3
+    · exact Or.inl h1
+    · exact Or.inr h2
+    · cases h3
+  | cons w rest ih =>
+    unfold expandFrontier at hexp
+    by_cases hmem : visited.contains w
+    · simp only [hmem, ↓reduceIte] at hexp
+      have hwVis : w ∈ visited := List.contains_iff_mem.mp hmem
+      have hinv' : FrontierInv env visited nextFrontier rest := by
+        intro u hu
+        obtain ⟨dm, hlook, hv, hcal⟩ := hinv u hu
+        refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+        rcases hcal v hvc with h1 | h2 | h3
+        · exact Or.inl h1
+        · exact Or.inr (Or.inl h2)
+        · rcases List.mem_cons.mp h3 with rfl | hr
+          · exact Or.inl hwVis
+          · exact Or.inr (Or.inr hr)
+      obtain ⟨hsubV, hsubR, hsubN, hclosed⟩ := ih hinv' hexp
+      refine ⟨hsubV, fun x hx => ?_, hsubN, hclosed⟩
+      rcases List.mem_cons.mp hx with rfl | hr
+      · exact hsubV x hwVis
+      · exact hsubR x hr
+    · simp only [hmem, Bool.false_eq_true, ↓reduceIte] at hexp
+      cases hchk : checkDecl target env w with
+      | error e => simp [hchk] at hexp
+      | ok dmw =>
+        simp only [hchk] at hexp
+        obtain ⟨hlookW, hvW⟩ := checkDecl_ok hchk
+        have hinv' : FrontierInv env (w :: visited) (dmw.callees ++ nextFrontier) rest := by
+          intro u hu
+          rcases List.mem_cons.mp hu with rfl | huVis
+          · refine ⟨dmw, hlookW, hvW, fun v hvc => ?_⟩
+            exact Or.inr (Or.inl (List.mem_append_left nextFrontier hvc))
+          · obtain ⟨dm, hlook, hv, hcal⟩ := hinv u huVis
+            refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+            rcases hcal v hvc with h1 | h2 | h3
+            · exact Or.inl (List.mem_cons_of_mem w h1)
+            · exact Or.inr (Or.inl (List.mem_append_right dmw.callees h2))
+            · rcases List.mem_cons.mp h3 with rfl | hr
+              · exact Or.inl (List.mem_cons_self)
+              · exact Or.inr (Or.inr hr)
+        obtain ⟨hsubV, hsubR, hsubN, hclosed⟩ := ih hinv' hexp
+        refine ⟨fun x hx => hsubV x (List.mem_cons_of_mem w hx), fun x hx => ?_,
+          fun x hx => hsubN x (List.mem_append_right dmw.callees hx), hclosed⟩
+        rcases List.mem_cons.mp hx with rfl | hr
+        · exact hsubV x List.mem_cons_self
+        · exact hsubR x hr
+
+private theorem admitLoop_sound {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {fuel : Nat} {visited frontier finalVisited : List Nat}
+    (hinv : ∀ u ∈ visited, ∃ dm : DeclMeta,
+      env.lookup u = some dm ∧
+      dm.violation? = none ∧
+      ∀ v ∈ dm.callees, v ∈ visited ∨ v ∈ frontier)
+    (hloop : admitLoop target env fuel visited frontier = .ok finalVisited) :
+    (∀ x ∈ visited, x ∈ finalVisited) ∧
+    (∀ x ∈ frontier, x ∈ finalVisited) ∧
+    (∀ u ∈ finalVisited, ∃ dm : DeclMeta,
+      env.lookup u = some dm ∧
+      dm.violation? = none ∧
+      ∀ v ∈ dm.callees, v ∈ finalVisited) := by
+  induction fuel generalizing visited frontier with
+  | zero =>
+    unfold admitLoop at hloop
+    by_cases hall : frontier.all (fun id => visited.contains id)
+    · simp only [hall, ↓reduceIte, Except.ok.injEq] at hloop
+      subst hloop
+      have hfrSub : ∀ x ∈ frontier, x ∈ visited := fun x hx =>
+        List.contains_iff_mem.mp (List.all_eq_true.mp hall x hx)
+      refine ⟨fun _ hx => hx, hfrSub, fun u hu => ?_⟩
+      obtain ⟨dm, hlook, hv, hcal⟩ := hinv u hu
+      refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+      rcases hcal v hvc with h1 | h2
+      · exact h1
+      · exact hfrSub v h2
+    · simp only [hall] at hloop
+      cases hloop
+  | succ k ih =>
+    unfold admitLoop at hloop
+    cases hexp : expandFrontier target env visited [] frontier with
+    | error e => simp [hexp] at hloop
+    | ok res =>
+      rcases res with ⟨visited', nextFrontier⟩
+      simp only [hexp] at hloop
+      have hfinv : FrontierInv env visited [] frontier := by
+        intro u hu
+        obtain ⟨dm, hlook, hv, hcal⟩ := hinv u hu
+        refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+        rcases hcal v hvc with h1 | h2
+        · exact Or.inl h1
+        · exact Or.inr (Or.inr h2)
+      obtain ⟨hsubV, hsubF, _, hclosed'⟩ := expandFrontier_inv hfinv hexp
+      cases nextFrontier with
+      | nil =>
+        simp only [Except.ok.injEq] at hloop
+        subst hloop
+        refine ⟨hsubV, hsubF, fun u hu => ?_⟩
+        obtain ⟨dm, hlook, hv, hcal⟩ := hclosed' u hu
+        refine ⟨dm, hlook, hv, fun v hvc => ?_⟩
+        rcases hcal v hvc with h1 | h2
+        · exact h1
+        · cases h2
+      | cons nh nt =>
+        obtain ⟨hsubV', _, hclosed''⟩ := ih hclosed' hloop
+        exact ⟨fun x hx => hsubV' x (hsubV x hx),
+               fun x hx => hsubV' x (hsubF x hx),
+               hclosed''⟩
+
+/-- **Verify-only closure soundness**: if `admitClosure` accepts a root set on a
+verify-only target (`wasm32` / `wasm64`), then every transitively reachable
+declaration exists in `env` and has zero verify-only policy violations
+(`@[constant_time]`, `Secret` / `SecretBuf`, or secret-key entry). -/
+theorem admitClosure_sound {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {roots : List Nat} {cert : ClosureCert}
+    (hok : admitClosure target env roots = .ok cert) :
+    ∀ d : Nat, Reachable env roots d → DeclPolicyOk env d := by
+  unfold admitClosure at hok
+  cases hloop : admitLoop target env (env.decls.length + 1) [] roots with
+  | error e => simp [hloop, bind, Except.bind] at hok
+  | ok ids =>
+    simp only [hloop, bind, Except.bind, Except.ok.injEq] at hok
+    subst hok
+    have hinv0 : ∀ u ∈ ([] : List Nat), ∃ dm : DeclMeta,
+        env.lookup u = some dm ∧
+        dm.violation? = none ∧
+        ∀ v ∈ dm.callees, v ∈ ([] : List Nat) ∨ v ∈ roots :=
+      fun _ hu => by cases hu
+    obtain ⟨_, hroots, hclosed⟩ := admitLoop_sound hinv0 hloop
+    have hmem : ∀ d : Nat, Reachable env roots d → d ∈ ids := by
+      intro d hr
+      induction hr with
+      | root hr => exact hroots _ hr
+      | @step u v dm _ hlook hcallee ih =>
+        obtain ⟨dm', hlook', _, hcal'⟩ := hclosed u ih
+        rw [hlook] at hlook'
+        cases hlook'
+        exact hcal' v hcallee
+    intro d hr
+    obtain ⟨dm, hlook, hv, _⟩ := hclosed d (hmem d hr)
+    obtain ⟨hct, hsec, hkey⟩ := (violation_none_iff dm).mp hv
+    exact ⟨dm, hlook, hct, hsec, hkey⟩
+
+/-- **Fail-closed rejection**: if any transitively reachable declaration is
+unresolved or violates the verify-only secret policy, `admitClosure` rejects
+the closure with error code `"wasm.verify_only_violation"`. -/
+theorem admitClosure_rejects_violation {target : VerifyOnlyTarget} {env : ClosureEnv}
+    {roots : List Nat} {d : Nat}
+    (hreach : Reachable env roots d)
+    (hbad : ¬ DeclPolicyOk env d) :
+    ∃ e : VerifyOnlyError,
+      admitClosure target env roots = .error e ∧
+      e.code = violationErrorCode := by
+  cases hres : admitClosure target env roots with
+  | ok cert =>
+    exact False.elim (hbad (admitClosure_sound hres d hreach))
+  | error e =>
+    exact ⟨e, rfl, admitClosure_error_code hres⟩
+
+end IxCC.Target.VerifyOnly

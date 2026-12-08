@@ -145,7 +145,7 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
     let obj := work / s!"{root}.{mode}.o"
     let cert := work / s!"{root}.{mode}.cert"
     let rootArgs := ["--root", s!"IxCCTests.Cert.Deep.{root}"]
-    let code ← ixcc (["compile"] ++ base ++ rootArgs ++ ["--rc", mode, "-o", obj.toString,
+    let code ← ixcc (["compile"] ++ base ++ rootArgs ++ ["--no-opt", "--rc", mode, "-o", obj.toString,
       "--emit-cert", cert.toString])
     expect r (code == 0) s!"{root} --rc {mode}: compile exit {code}"
     if code != 0 then continue

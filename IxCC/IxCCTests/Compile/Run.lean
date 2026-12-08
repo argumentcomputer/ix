@@ -19,10 +19,10 @@ and that it is the compiler the command line already runs:
   change or break a compile that read them, and at other addresses (the loader's
   randomization), and what it writes is compared with the output of this process.
 * **Against the command line**, where the comparison is like for like:
-  `ixcc compile CLOSURE --root <address> --rc MODE --exe F -o O --emit-cert C`
+  `ixcc compile CLOSURE --root <address> --no-opt --rc MODE --exe F -o O --emit-cert C`
   (in process, `IxCC.Cli.main`) writes the same executable, an object with the
   claim's digest, and the same certificate text; and
-  `ixcc compile … --exe F --embed-cert` writes exactly the returned executable
+  `ixcc compile … --no-opt --exe F --embed-cert` writes exactly the returned executable
   with the `.ix.cert` v1 trailer made from what `compile` and `check` return
   (`package`), which `Exe.Cert.verifyExeBytes` accepts for the claim's six-field
   projection (`Claim.legacy`). So the developer path loses nothing. `compile` runs the
@@ -278,7 +278,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
   let cert := work / "cli.cert"
   for f in [exe, obj, cert] do
     if ← f.pathExists then IO.FS.removeFile f
-  let base := ["compile", c.closure.toString, "--root", toString c.target, "--rc", modeName opts.rc]
+  let base := ["compile", c.closure.toString, "--root", toString c.target, "--no-opt", "--rc", modeName opts.rc]
   let code ← ixcc (base ++ ["--exe", exe.toString, "-o", obj.toString, "--emit-cert", cert.toString] ++
     kindArgs opts ++ layoutArgs opts)
   n.modify fun k => { k with cli := k.cli + 1 }
@@ -352,7 +352,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
       let side := work / "cli.sidecar"
       if ← side.pathExists then IO.FS.removeFile side
       let code ← ixcc (["compile", c.closure.toString, "--equations", eqs.toString, "--root", c.root,
-        "--rc", modeName opts.rc, "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
+        "--no-opt", "--rc", modeName opts.rc, "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
       match first, code == 0 with
       | .ok out, true =>
         let sideExe ← IO.FS.readBinFile side

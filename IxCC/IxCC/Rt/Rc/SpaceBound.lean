@@ -1,5 +1,8 @@
 import IxCC.Rt.Rc.Classes
 import IxCC.Rt.Rc.Gen.Proof.AllocatorReady
+import IxCC.Rt.Rc.Gen.Proof.AllocTotal
+import IxCC.Rt.Rc.Gen.Proof.InPlace
+import IxCC.Rt.Rc.Gen.Proof.FreeTable
 import IxCC.Own.Rc.Proof.LeakFreedom
 import IxCC.Sys.Prog
 
@@ -27,7 +30,7 @@ namespace IxCC.Rt.Rc.SpaceBound
 
 open IxCC.Lir (Word)
 open IxCC.Rt.Rc
-open IxCC.Rt.Rc.Procs (Slot SlotKind)
+open IxCC.Rt.Rc.Procs (Slot SlotKind AddressMap)
 open IxCC.Own (Heap RVal Body OMode Cell)
 open IxCC.Own.Rc (Balance HeapOk refsIn)
 open IxCC.Sys (Prog Action Answer)
@@ -455,5 +458,93 @@ def multiClassInitOps : List ArenaOp :=
 
 def multiClassStepOps : List ArenaOp :=
   [.alloc 10, .alloc 2, .alloc 3, .free 2, .free 10, .free 3]
+
+/-! ## 6. Concrete `AllocatorReady` Trace Bridge (`ArenaSync`) -/
+
+/-- Publish a freshly reserved slot at `cell` as a `.live loc` slot. -/
+def publishReservedSlot (cell : Word) (loc : Nat) (slots : List Slot) : List Slot :=
+  slots.map fun slot => if slot.address = cell then { slot with kind := .live loc } else slot
+
+/-- Per-class slot conservation: every valid size class keeps the exact same total slot count
+(live + free + pending + reserved), as preserved by release/reclamation and in-place reuse. -/
+def SlotClassConserved (slots slots' : List Slot) : Prop :=
+  ∀ c, validClass c → slotClassCount slots' c = slotClassCount slots c
+
+/-- Concrete physical state of IxCC's 71-class verified RC allocator in a fixed region
+`[base, limit)` anchored at `context`. -/
+structure PhysState (nc : Bool) (cmax : Nat) (context base limit : Word) where
+  heap : Heap nc
+  addresses : AddressMap
+  mem : X86.Memory
+  external : Nat → Nat
+  bump : Word
+  slots : List Slot
+  lists : Nat → List Word
+  ready : Gen.AllocatorReady cmax heap addresses mem external context base bump limit slots lists
+  idle : BoundaryIdle slots
+
+/-- Single concrete allocator step on `PhysState` corresponding to IxCC's verified LIR operations:
+- `alloc`: concrete `Gen.allocProgram L` reservation (`reserve_free` or `reserve_bump`) + slot publication;
+- `reuse`: concrete in-place reuse (`Gen.inPlace_ready` via `Gen.relabelSlot`);
+- `freeLeaf`: concrete single unique-leaf recycle (`Gen.freeLeaf_caller_complete_frame`);
+- `release`: concrete multi-cell release (`Gen.AllocatorReady.release_caller_ready` / `Gen.freeDeep_caller_complete_frame`);
+- `inc`: concrete reference-count increment (`Gen.AllocatorReady.increment_ready`) or immediate no-op. -/
+inductive ConcreteStep {nc : Bool} {cmax : Nat} {context base limit : Word}
+    (need : ClassProfile) :
+    PhysState nc cmax context base limit → PhysState nc cmax context base limit → Prop where
+  | alloc {s s' : PhysState nc cmax context base limit}
+      (L : CellLayout) (cls clock loc : Nat) (cell : Word) (after : X86.Memory)
+      (slotsRes : List Slot) :
+      L.ok = true →
+      L.cls? = some cls →
+      cls ≤ cmax →
+      liveClassCount s.slots cls + 1 ≤ need cls →
+      Lir.eval (Gen.allocProgram L) clock [] s.mem context = .ok ([cell], after) →
+      Gen.AllocatorReady cmax s.heap s.addresses after s.external context base s'.bump limit
+        slotsRes s'.lists →
+      ((∃ tail, s.lists cls = cell :: tail ∧ s'.bump = s.bump ∧
+          slotsRes = Gen.reserveSlots cell s.slots ∧ s'.lists = Gen.popFree s.lists cls) ∨
+       (s.lists cls = [] ∧ cell = s.bump ∧
+          s'.bump = s.bump + UInt64.ofNat (classBytes cls) ∧
+          slotsRes = Gen.bumpSlot s.bump cls :: s.slots ∧ s'.lists = s.lists)) →
+      s'.slots = publishReservedSlot cell loc slotsRes →
+      ConcreteStep need s s'
+  | reuse {s s' : PhysState nc cmax context base limit}
+      (oldLoc freshLoc cls : Nat) :
+      validClass cls →
+      0 < liveClassCount s.slots cls →
+      s'.bump = s.bump →
+      s'.lists = s.lists →
+      s'.slots = s.slots.map (Gen.relabelSlot oldLoc freshLoc) →
+      ConcreteStep need s s'
+  | freeLeaf {s s' : PhysState nc cmax context base limit}
+      (parent : Slot) (loc : Nat) :
+      parent ∈ s.slots →
+      parent.kind = .live loc →
+      s'.bump = s.bump →
+      s'.slots = Gen.recycleSlots parent.address s.slots →
+      s'.lists = Gen.pushFree s.lists parent.cls parent.address →
+      ConcreteStep need s s'
+  | release {s s' : PhysState nc cmax context base limit} :
+      s'.bump = s.bump →
+      SlotClassConserved s.slots s'.slots →
+      (∀ c, validClass c → liveClassCount s'.slots c ≤ liveClassCount s.slots c) →
+      ConcreteStep need s s'
+  | inc {s s' : PhysState nc cmax context base limit} :
+      s'.bump = s.bump →
+      s'.slots = s.slots →
+      s'.lists = s.lists →
+      ConcreteStep need s s'
+
+/-- Multi-step concrete `AllocatorReady` execution trace respecting peak profile `need`. -/
+inductive ConcreteTrace {nc : Bool} {cmax : Nat} {context base limit : Word}
+    (need : ClassProfile) :
+    PhysState nc cmax context base limit → PhysState nc cmax context base limit → Prop where
+  | refl (s : PhysState nc cmax context base limit) :
+      ConcreteTrace need s s
+  | tail {s₀ s₁ s₂ : PhysState nc cmax context base limit} :
+      ConcreteTrace need s₀ s₁ →
+      ConcreteStep need s₁ s₂ →
+      ConcreteTrace need s₀ s₂
 
 end IxCC.Rt.Rc.SpaceBound

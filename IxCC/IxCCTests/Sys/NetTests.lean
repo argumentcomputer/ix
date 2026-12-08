@@ -260,16 +260,38 @@ def runAll : IO UInt32 := do
       "lossless decode failed"
     for c in allowedNetCalls kind do
       let arg0 := if c == .socket then AddrFamily.inet.toNat else 0
+      let arg1 := if c == .socket then
+        (match kind with
+         | .tcpEcho => SockFlags.streamCloexec
+         | .udpEcho => SockFlags.dgramCloexec)
+        else 0
       checkCond failures s!"seccomp_allow_{repr kind}_{(netSpec c).name}"
-        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := (netSpec c).nr, arg0Lo := arg0 } ==
+        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := (netSpec c).nr, arg0Lo := arg0, arg1Lo := arg1 } ==
           some seccompRetAllow)
         s!"allowed call {(netSpec c).name} rejected"
-    -- Disallowed socket domains & arg0Hi spoofing
+    -- Positive controls for SOCK_STREAM / SOCK_DGRAM with optional SOCK_NONBLOCK | SOCK_CLOEXEC
+    for (tLabel, tLo) in [("stream", SockType.stream.toNat), ("dgram", SockType.dgram.toNat),
+        ("stream_cloexec", SockFlags.streamCloexec), ("dgram_cloexec", SockFlags.dgramCloexec),
+        ("stream_nonblock_cloexec", SockFlags.streamCloexec ||| 0x800)] do
+      checkCond failures s!"seccomp_allow_{repr kind}_{tLabel}"
+        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat, arg1Lo := tLo } ==
+          some seccompRetAllow)
+        s!"valid socket type {tLabel} rejected"
+    -- Disallowed socket domains & arg0Hi spoofing (even with valid SOCK_STREAM)
     for (label, dLo, dHi) in [("af_packet", afPacket, 0), ("af_netlink", afNetlink, 0),
         ("af_unix", AddrFamily.unix.toNat, 0), ("af_inet6", AddrFamily.inet6.toNat, 0),
         ("arg0hi_spoof", AddrFamily.inet.toNat, 1)] do
       checkCond failures s!"seccomp_kill_{repr kind}_{label}"
-        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := dLo, arg0Hi := dHi } ==
+        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := dLo, arg0Hi := dHi, arg1Lo := SockType.stream.toNat } ==
+          some seccompRetKillProcess)
+        s!"{label} was not killed"
+    -- Disallowed socket types & arg1Hi spoofing (even with valid AF_INET)
+    for (label, tLo, tHi) in [("sock_raw", 3, 0),
+        ("sock_raw_cloexec", 3 ||| SockFlags.cloexec, 0),
+        ("sock_seqpacket", 5, 0), ("sock_packet", 10, 0), ("sock_type_zero", 0, 0),
+        ("arg1hi_spoof", SockType.stream.toNat, 1)] do
+      checkCond failures s!"seccomp_kill_{repr kind}_{label}"
+        (evalNetSeccomp bpfProg { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat, arg0Hi := 0, arg1Lo := tLo, arg1Hi := tHi } ==
           some seccompRetKillProcess)
         s!"{label} was not killed"
     -- Disallowed syscalls (openat, execve, fork) & wrong arch
@@ -289,14 +311,18 @@ def runAll : IO UInt32 := do
         some seccompRetKillProcess)
       s!"UDP filter allowed {(netSpec c).name}"
 
-  -- Multi-domain hygiene filter allows AF_UNIX, AF_INET, AF_INET6 and kills AF_PACKET/AF_NETLINK
+  -- Multi-domain hygiene filter allows AF_UNIX, AF_INET, AF_INET6 (with SOCK_STREAM/SOCK_DGRAM)
+  -- and kills AF_PACKET/AF_NETLINK and SOCK_RAW
   let allDomBpf := netSeccompBpf [.socket, .close, .exitGroup] AddrFamily.all
   for d in AddrFamily.all do
     checkCond failures s!"alldom_allow_{repr d}"
-      (evalNetSeccomp allDomBpf { arch := auditArchX8664, nr := 41, arg0Lo := d.toNat } ==
+      (evalNetSeccomp allDomBpf { arch := auditArchX8664, nr := 41, arg0Lo := d.toNat, arg1Lo := SockType.stream.toNat } ==
         some seccompRetAllow)
   checkCond failures "alldom_kill_af_packet"
-    (evalNetSeccomp allDomBpf { arch := auditArchX8664, nr := 41, arg0Lo := afPacket } ==
+    (evalNetSeccomp allDomBpf { arch := auditArchX8664, nr := 41, arg0Lo := afPacket, arg1Lo := SockType.stream.toNat } ==
+      some seccompRetKillProcess)
+  checkCond failures "alldom_kill_sock_raw"
+    (evalNetSeccomp allDomBpf { arch := auditArchX8664, nr := 41, arg0Lo := AddrFamily.inet.toNat, arg1Lo := 3 } ==
       some seccompRetKillProcess)
 
   -- 3. Certified ELF64 builder, layout & refusal checks
@@ -339,6 +365,8 @@ def runAll : IO UInt32 := do
   let udpCliExe := workDir / "net_udp_client.elf"
   let killPktExe := workDir / "net_kill_af_packet.elf"
   let killUdpListenExe := workDir / "net_kill_udp_listen.elf"
+  let killRawTcpExe := workDir / "net_kill_sock_raw_tcp.elf"
+  let killRawUdpExe := workDir / "net_kill_sock_raw_udp.elf"
 
   let tcpMsg := "HELLO_IXCC_TCP_ECHO_P3E5\n"
   let udpMsg := "HELLO_IXCC_UDP_ECHO_P3E5\n"
@@ -346,10 +374,14 @@ def runAll : IO UInt32 := do
   let udpCliBytes ← IO.ofExcept (buildUdpClientElf udpPort udpMsg)
   let killPktBytes ← IO.ofExcept (buildSeccompKillElf .tcpEcho 41 afPacket 3)
   let killUdpListenBytes ← IO.ofExcept (buildSeccompKillElf .udpEcho 50 3 1)
+  let killRawTcpBytes ← IO.ofExcept (buildSeccompKillElf .tcpEcho 41 AddrFamily.inet.toNat 3)
+  let killRawUdpBytes ← IO.ofExcept
+    (buildSeccompKillElf .udpEcho 41 AddrFamily.inet.toNat (3 ||| SockFlags.cloexec))
 
   for (p, bs) in [(tcpSrvExe, tcpCert.checked.bytes), (udpSrvExe, udpCert.checked.bytes),
                   (tcpCliExe, tcpCliBytes), (udpCliExe, udpCliBytes),
-                  (killPktExe, killPktBytes), (killUdpListenExe, killUdpListenBytes)] do
+                  (killPktExe, killPktBytes), (killUdpListenExe, killUdpListenBytes),
+                  (killRawTcpExe, killRawTcpBytes), (killRawUdpExe, killRawUdpBytes)] do
     IO.FS.writeBinFile p bs
     IO.setAccessRights p { user := { read := true, write := true, execution := true } }
 
@@ -363,6 +395,16 @@ def runAll : IO UInt32 := do
   checkCond failures "live_seccomp_udp_kills_listen"
     (outKillUdpL.exitCode != 0 && outKillUdpL.exitCode != 75)
     s!"expected SIGSYS kill (159), got exit={outKillUdpL.exitCode}"
+
+  let outKillRawTcp ← IO.Process.output { cmd := killRawTcpExe.toString, args := #[] }
+  checkCond failures "live_seccomp_tcp_kills_sock_raw"
+    (outKillRawTcp.exitCode != 0 && outKillRawTcp.exitCode != 75)
+    s!"expected SIGSYS kill (159), got exit={outKillRawTcp.exitCode}"
+
+  let outKillRawUdp ← IO.Process.output { cmd := killRawUdpExe.toString, args := #[] }
+  checkCond failures "live_seccomp_udp_kills_sock_raw_cloexec"
+    (outKillRawUdp.exitCode != 0 && outKillRawUdp.exitCode != 75)
+    s!"expected SIGSYS kill (159), got exit={outKillRawUdp.exitCode}"
 
   -- 5a. Live loopback TCP echo server test (epoll_wait + accept4 + read/write + shutdown/close)
   let tcpProc ← IO.Process.spawn {

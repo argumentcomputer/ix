@@ -108,7 +108,7 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectErr (base ++ ["--signatures", "./out.o"])
 #guard expectErr (base ++ ["--exe", "c.ixe"])
 
-/-! ## Modular command enum & extension hooks -/
+/-! ## Modular command enum, Wave-2 flags & subcommand dispatch -/
 
 #guard Command.ofString? "compile" == some .compile
 #guard Command.ofString? "check-cert" == some .checkCert
@@ -118,5 +118,45 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   Command.verifyExe.name == "verify-exe")
 #guard (dispatchExternalSubcommand? "compile" []).isNone
 #guard (dispatchExternalSubcommand? "unknown" []).isNone
+#guard (dispatchExternalSubcommand? "thread-exe" ["--help"]).isSome
+#guard (dispatchExternalSubcommand? "threads" ["--help"]).isSome
+#guard (dispatchExternalSubcommand? "--threads" ["--help"]).isSome
+
+/-! ## `--split-recheck` & `--check-ct` parsing, path routing, and CT policy -/
+
+#guard expectOk (base ++ ["--split-recheck"]) fun o =>
+  o.splitRecheck && !o.checkCt && !o.defaultPath
+
+#guard expectOk (base ++ ["--no-opt", "--split-recheck"]) fun o =>
+  !o.opt && o.splitRecheck && !o.defaultPath
+
+#guard expectOk (base ++ ["--check-ct"]) fun o =>
+  o.checkCt && !o.splitRecheck && !o.defaultPath
+
+#guard expectOk (base ++ ["--no-opt", "--check-ct"]) fun o =>
+  !o.opt && o.checkCt && !o.defaultPath
+
+#guard expectOk (base ++ ["--split-recheck", "--check-ct"]) fun o =>
+  o.splitRecheck && o.checkCt && !o.defaultPath
+
+#guard expectOk ["check-cert", "c.ixe", "--cert", "c.json", "--split-recheck", "--check-ct"] fun o =>
+  o.command == "check-cert" && o.splitRecheck && o.checkCt
+
+#guard expectErr ["verify-exe", "a.out", "--split-recheck"]
+#guard expectErr ["verify-exe", "a.out", "--check-ct"]
+
+-- `ctPolicyForRoot`: `rdi` (ctx) & `rsp` public; value parameter registers secret up to arity
+#guard (ctPolicyForRoot 0).gpr .rdi == .pub && (ctPolicyForRoot 0).gpr .rsi == .pub
+#guard (ctPolicyForRoot 1).gpr .rdi == .pub && (ctPolicyForRoot 1).gpr .rsi == .secret &&
+  (ctPolicyForRoot 1).gpr .rdx == .pub
+#guard (ctPolicyForRoot 2).gpr .rdi == .pub && (ctPolicyForRoot 2).gpr .rsi == .secret &&
+  (ctPolicyForRoot 2).gpr .rdx == .secret && (ctPolicyForRoot 2).gpr .rcx == .pub
+#guard (ctPolicyForRoot 5).gpr .rsp == .pub && (ctPolicyForRoot 5).gpr .r9 == .secret &&
+  (ctPolicyForRoot 5).memDefault == .secret && (ctPolicyForRoot 5).roMem == .pub
+
+-- `usage` documents wired Wave-2 commands & flags
+#guard (usage.splitOn "thread-exe").length > 1
+#guard (usage.splitOn "--split-recheck").length > 1
+#guard (usage.splitOn "--check-ct").length > 1
 
 end IxCCTests.Cli.DefaultsTests

@@ -88,15 +88,22 @@ def allowedNetDomains : List AddrFamily :=
 def embeddedAllNetCalls (kind : NetKind) : List NetCall :=
   embeddedStartupNetCalls ++ allowedNetCalls kind
 
-/-- Every post-confinement syscall in `allowedNetCalls kind` (with `AF_INET` for `socket`) is
-permitted by `netSeccompBpf (allowedNetCalls kind) allowedNetDomains`. -/
+/-- Every post-confinement syscall in `allowedNetCalls kind` (with `AF_INET` and the server's
+`SOCK_STREAM | SOCK_CLOEXEC` or `SOCK_DGRAM | SOCK_CLOEXEC` type for `socket`) is permitted by
+`netSeccompBpf (allowedNetCalls kind) allowedNetDomains`. -/
 theorem netShell_syscalls_confined (kind : NetKind) {c : NetCall}
     (hc : c ∈ allowedNetCalls kind) :
     evalNetSeccomp (netSeccompBpf (allowedNetCalls kind) allowedNetDomains)
       { arch := auditArchX8664
         nr := (netSpec c).nr
         arg0Lo := if c == .socket then AddrFamily.inet.toNat else 0
-        arg0Hi := 0 } = some seccompRetAllow := by
+        arg0Hi := 0
+        arg1Lo := if c == .socket then
+          (match kind with
+           | .tcpEcho => SockFlags.streamCloexec
+           | .udpEcho => SockFlags.dgramCloexec)
+          else 0
+        arg1Hi := 0 } = some seccompRetAllow := by
   rw [netSeccompBpf_sound]
   apply ite_eq_left_iff.mpr
   intro hneg
@@ -104,7 +111,13 @@ theorem netShell_syscalls_confined (kind : NetKind) {c : NetCall}
   apply hneg
   by_cases hs : c = .socket
   · subst hs
-    exact ⟨rfl, .inr ⟨hc, rfl, rfl, .inet, by simp [allowedNetDomains], by decide⟩⟩
+    cases kind with
+    | tcpEcho =>
+        exact ⟨rfl, .inr ⟨hc, rfl, rfl, ⟨.inet, by simp [allowedNetDomains], by dsimp; decide⟩,
+          ⟨rfl, .inl (by dsimp; decide)⟩⟩⟩
+    | udpEcho =>
+        exact ⟨rfl, .inr ⟨hc, rfl, rfl, ⟨.inet, by simp [allowedNetDomains], by dsimp; decide⟩,
+          ⟨rfl, .inr (by dsimp; decide)⟩⟩⟩
   · exact ⟨rfl, .inl ⟨c, hc, hs, rfl⟩⟩
 
 /-! ## Memory Layout with Unmapped 4 KiB Guard Page -/
@@ -297,51 +310,59 @@ def doListen := 6
 def mkEpoll := 7
 def epollPrep := 8
 def epollAdd := 9
-def writeReady := 10
-def waitLoop := 11
-def waitNeg := 12
-def doAccept := 13
-def acceptNeg := 14
-def acceptOk := 15
-def readLoop := 16
-def readNeg := 17
-def readZero := 18
-def readCheck := 19
-def writeInit := 20
-def writeLoop := 21
-def writeSys := 22
-def writeNeg := 23
-def writeZero := 24
-def writeCheck := 25
-def writeAdv := 26
-def closeConn := 27
-def checkLimit := 28
-def decLimit := 29
-def cleanExit := 30
-def failNet := 31
-def failConfine := 32
-def reportLoop := 33
-def reportSys := 34
-def reportCheck := 35
-def reportAdv := 36
-def reportExit := 37
--- CallSpec-generated syscall procedure blocks (38..53)
-def sysRtSigaction := 38
-def sysPrctl := 39
-def sysSeccomp := 40
-def sysSocket := 41
-def sysSetsockopt := 42
-def sysBind := 43
-def sysListen := 44
-def sysEpollCreate1 := 45
-def sysEpollCtl := 46
-def sysEpollWait := 47
-def sysAccept4 := 48
-def sysRead := 49
-def sysWrite := 50
-def sysShutdown := 51
-def sysClose := 52
-def sysExit := 53
+def writeReadyInit := 10
+def writeReadyLoop := 11
+def writeReadySys := 12
+def writeReadyNeg := 13
+def writeReadyZero := 14
+def writeReadyCheck := 15
+def writeReadyAdv := 16
+def waitLoop := 17
+def waitNeg := 18
+def doAccept := 19
+def acceptNeg := 20
+def acceptOk := 21
+def readLoop := 22
+def readNeg := 23
+def readZero := 24
+def readCheck := 25
+def writeInit := 26
+def writeLoop := 27
+def writeSys := 28
+def writeNeg := 29
+def writeZero := 30
+def writeCheck := 31
+def writeAdv := 32
+def closeConn := 33
+def checkLimit := 34
+def decLimit := 35
+def cleanExit := 36
+def failNet := 37
+def failConfine := 38
+def reportLoop := 39
+def reportSys := 40
+def reportNeg := 41
+def reportZero := 42
+def reportCheck := 43
+def reportAdv := 44
+def reportExit := 45
+-- CallSpec-generated syscall procedure blocks (46..61)
+def sysRtSigaction := 46
+def sysPrctl := 47
+def sysSeccomp := 48
+def sysSocket := 49
+def sysSetsockopt := 50
+def sysBind := 51
+def sysListen := 52
+def sysEpollCreate1 := 53
+def sysEpollCtl := 54
+def sysEpollWait := 55
+def sysAccept4 := 56
+def sysRead := 57
+def sysWrite := 58
+def sysShutdown := 59
+def sysClose := 60
+def sysExit := 61
 end TcpB
 
 /-- **Certified Zero-Libc TCP Echo Server Shell (`tcpEchoShell`)**:
@@ -399,78 +420,94 @@ def tcpEchoShell (cfg : NetServerConfig) (L : NetLayout) (dataAddr : Nat) : Shel
       -- 9 epollAdd: epoll_ctl(r14, EPOLL_CTL_ADD, r12, epollRegAddr)
       blk #[movR .rdi .r14, movI .rsi EpollConst.ctlAdd, movR .rdx .r12,
             movI .rcx L.epollRegAddr, callBlk TcpB.sysEpollCtl]
-        (cmpI .rax 0 .signedLt TcpB.failNet TcpB.writeReady),
-      -- 10 writeReady: write(1, "READY\n", 6)
-      blk #[movI .rdi 1, movI .rsi readyAddr, movI .rdx readyLen, callBlk TcpB.sysWrite]
-        (jump TcpB.waitLoop),
-      -- 11 waitLoop: epoll_wait(r14, epollWaitBufAddr, maxEpollBatch, -1)
+        (cmpI .rax 0 .signedLt TcpB.failNet TcpB.writeReadyInit),
+      -- 10 writeReadyInit: rbp := readyAddr, rbx := readyLen
+      blk #[movI .rbp readyAddr, movI .rbx readyLen] (jump TcpB.writeReadyLoop),
+      -- 11 writeReadyLoop: drain "READY\n" to stdout (fd 1)
+      blk #[] (cmpI .rbx 0 .eq TcpB.waitLoop TcpB.writeReadySys),
+      -- 12 writeReadySys: write(1, rbp, rbx)
+      blk #[movI .rdi 1, movR .rsi .rbp, movR .rdx .rbx, callBlk TcpB.sysWrite]
+        (cmpI .rax 0 .signedLt TcpB.writeReadyNeg TcpB.writeReadyZero),
+      -- 13 writeReadyNeg: retry on -EINTR, else failNet
+      blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.writeReadyLoop TcpB.failNet),
+      -- 14 writeReadyZero: zero-byte write -> failNet
+      blk #[] (cmpI .rax 0 .eq TcpB.failNet TcpB.writeReadyCheck),
+      -- 15 writeReadyCheck: guard kernel overrun rax > rbx
+      blk #[] (cmpR .rax .rbx .unsignedGt TcpB.failNet TcpB.writeReadyAdv),
+      -- 16 writeReadyAdv: advance cursor (ByteEval-verified block!)
+      blk writeAdvInstrs (jump TcpB.writeReadyLoop),
+      -- 17 waitLoop: epoll_wait(r14, epollWaitBufAddr, maxEpollBatch, -1)
       blk #[movR .rdi .r14, movI .rsi L.epollWaitBufAddr, movI .rdx maxEpollBatch,
             movI .rcx negOneWord, callBlk TcpB.sysEpollWait]
         (cmpI .rax 0 .signedLt TcpB.waitNeg TcpB.doAccept),
-      -- 12 waitNeg: retry on -EINTR, else failNet
+      -- 18 waitNeg: retry on -EINTR, else failNet
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.waitLoop TcpB.failNet),
-      -- 13 doAccept: accept4(r12, NULL, NULL, SOCK_CLOEXEC)
+      -- 19 doAccept: accept4(r12, NULL, NULL, SOCK_CLOEXEC)
       blk #[movR .rdi .r12, movI .rsi 0, movI .rdx 0, movI .rcx SockFlags.cloexec,
             callBlk TcpB.sysAccept4]
         (cmpI .rax 0 .signedLt TcpB.acceptNeg TcpB.acceptOk),
-      -- 14 acceptNeg: retry on -EINTR, else back to waitLoop
+      -- 20 acceptNeg: retry on -EINTR, else back to waitLoop
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.doAccept TcpB.waitLoop),
-      -- 15 acceptOk: r15 := connFd
+      -- 21 acceptOk: r15 := connFd
       blk #[movR .r15 .rax] (jump TcpB.readLoop),
-      -- 16 readLoop: read(r15, ioBufStart, ioBufSize)
+      -- 22 readLoop: read(r15, ioBufStart, ioBufSize)
       blk #[movR .rdi .r15, movI .rsi L.ioBufStart, movI .rdx L.ioBufSize,
             callBlk TcpB.sysRead]
         (cmpI .rax 0 .signedLt TcpB.readNeg TcpB.readZero),
-      -- 17 readNeg: retry on -EINTR, else close connection
+      -- 23 readNeg: retry on -EINTR, else close connection
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.readLoop TcpB.closeConn),
-      -- 18 readZero: 0 -> EOF
+      -- 24 readZero: 0 -> EOF
       blk #[] (cmpI .rax 0 .eq TcpB.closeConn TcpB.readCheck),
-      -- 19 readCheck: guard kernel overrun rax > ioBufSize
+      -- 25 readCheck: guard kernel overrun rax > ioBufSize
       blk #[movI .rcx L.ioBufSize] (cmpR .rax .rcx .unsignedGt TcpB.closeConn TcpB.writeInit),
-      -- 20 writeInit: rbp := ioBufStart, rbx := n
+      -- 26 writeInit: rbp := ioBufStart, rbx := n
       blk #[movI .rbp L.ioBufStart, movR .rbx .rax] (jump TcpB.writeLoop),
-      -- 21 writeLoop: drain rbx bytes from rbp back to connFd (r15)
+      -- 27 writeLoop: drain rbx bytes from rbp back to connFd (r15)
       blk #[] (cmpI .rbx 0 .eq TcpB.readLoop TcpB.writeSys),
-      -- 22 writeSys: write(r15, rbp, rbx)
+      -- 28 writeSys: write(r15, rbp, rbx)
       blk #[movR .rdi .r15, movR .rsi .rbp, movR .rdx .rbx, callBlk TcpB.sysWrite]
         (cmpI .rax 0 .signedLt TcpB.writeNeg TcpB.writeZero),
-      -- 23 writeNeg: retry on -EINTR, else close connection
+      -- 29 writeNeg: retry on -EINTR, else close connection
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.writeLoop TcpB.closeConn),
-      -- 24 writeZero: zero-byte write -> close connection
+      -- 30 writeZero: zero-byte write -> close connection
       blk #[] (cmpI .rax 0 .eq TcpB.closeConn TcpB.writeCheck),
-      -- 25 writeCheck: guard overrun rax > rbx
+      -- 31 writeCheck: guard overrun rax > rbx
       blk #[] (cmpR .rax .rbx .unsignedGt TcpB.closeConn TcpB.writeAdv),
-      -- 26 writeAdv: advance cursor (ByteEval-verified block!)
+      -- 32 writeAdv: advance cursor (ByteEval-verified block!)
       blk writeAdvInstrs (jump TcpB.writeLoop),
-      -- 27 closeConn: shutdown(r15, SHUT_RDWR) + close(r15)
+      -- 33 closeConn: shutdown(r15, SHUT_RDWR) + close(r15)
       blk #[movR .rdi .r15, movI .rsi ShutdownHow.rdwr.toNat, callBlk TcpB.sysShutdown,
             movR .rdi .r15, callBlk TcpB.sysClose]
         (jump TcpB.checkLimit),
-      -- 28 checkLimit: if r13 == 0 (infinite) -> waitLoop, else decLimit
+      -- 34 checkLimit: if r13 == 0 (infinite) -> waitLoop, else decLimit
       blk #[] (cmpI .r13 0 .eq TcpB.waitLoop TcpB.decLimit),
-      -- 29 decLimit: r13 -= 1; if 0 -> cleanExit else waitLoop
+      -- 35 decLimit: r13 -= 1; if 0 -> cleanExit else waitLoop
       blk #[subI .r13 1] (cmpI .r13 0 .eq TcpB.cleanExit TcpB.waitLoop),
-      -- 30 cleanExit: close(epfd), close(listenFd), exit_group(0)
+      -- 36 cleanExit: close(epfd), close(listenFd), exit_group(0)
       blk #[movR .rdi .r14, callBlk TcpB.sysClose,
             movR .rdi .r12, callBlk TcpB.sysClose,
             movI .rdi 0]
         (jump TcpB.sysExit),
-      -- 31 failNet: write error to stderr, exit 1
+      -- 37 failNet: write error to stderr, exit 1
       blk #[movI .rbp errAddr, movI .rbx errLen, movI .r15 1] (jump TcpB.reportLoop),
-      -- 32 failConfine: write confinement error to stderr, exit 75
+      -- 38 failConfine: write confinement error to stderr, exit 75
       blk #[movI .rbp confAddr, movI .rbx confLen, movI .r15 75] (jump TcpB.reportLoop),
-      -- 33 reportLoop
+      -- 39 reportLoop
       blk #[] (cmpI .rbx 0 .eq TcpB.reportExit TcpB.reportSys),
-      -- 34 reportSys
+      -- 40 reportSys
       blk #[movI .rdi 2, movR .rsi .rbp, movR .rdx .rbx, callBlk TcpB.sysWrite]
-        (cmpI .rax 0 .signedLe TcpB.reportExit TcpB.reportCheck),
-      -- 35 reportCheck
+        (cmpI .rax 0 .signedLt TcpB.reportNeg TcpB.reportZero),
+      -- 41 reportNeg: retry on -EINTR, else reportExit
+      blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq TcpB.reportLoop TcpB.reportExit),
+      -- 42 reportZero: zero-byte write -> reportExit
+      blk #[] (cmpI .rax 0 .eq TcpB.reportExit TcpB.reportCheck),
+      -- 43 reportCheck
       blk #[] (cmpR .rax .rbx .unsignedGt TcpB.reportExit TcpB.reportAdv),
-      -- 36 reportAdv
+      -- 44 reportAdv
       blk writeAdvInstrs (jump TcpB.reportLoop),
-      -- 37 reportExit
+      -- 45 reportExit
       blk #[movR .rdi .r15] (jump TcpB.sysExit),
-      -- 38..53: NetCallSpec-generated syscall procedure blocks
+      -- 46..61: NetCallSpec-generated syscall procedure blocks
       (netSpec .rtSigaction).emitBlock,
       (netSpec .prctl).emitBlock,
       (netSpec .seccomp).emitBlock,
@@ -501,41 +538,49 @@ def doBind := 5
 def mkEpoll := 6
 def epollPrep := 7
 def epollAdd := 8
-def writeReady := 9
-def waitLoop := 10
-def waitNeg := 11
-def resetPeerLen := 12
-def doRecv := 13
-def recvNeg := 14
-def recvCheck := 15
-def prepSend := 16
-def doSend := 17
-def sendNeg := 18
-def checkLimit := 19
-def decLimit := 20
-def cleanExit := 21
-def failNet := 22
-def failConfine := 23
-def reportLoop := 24
-def reportSys := 25
-def reportCheck := 26
-def reportAdv := 27
-def reportExit := 28
--- CallSpec-generated syscall procedure blocks (29..42)
-def sysRtSigaction := 29
-def sysPrctl := 30
-def sysSeccomp := 31
-def sysSocket := 32
-def sysSetsockopt := 33
-def sysBind := 34
-def sysEpollCreate1 := 35
-def sysEpollCtl := 36
-def sysEpollWait := 37
-def sysRecvfrom := 38
-def sysSendto := 39
-def sysWrite := 40
-def sysClose := 41
-def sysExit := 42
+def writeReadyInit := 9
+def writeReadyLoop := 10
+def writeReadySys := 11
+def writeReadyNeg := 12
+def writeReadyZero := 13
+def writeReadyCheck := 14
+def writeReadyAdv := 15
+def waitLoop := 16
+def waitNeg := 17
+def resetPeerLen := 18
+def doRecv := 19
+def recvNeg := 20
+def recvCheck := 21
+def prepSend := 22
+def doSend := 23
+def sendNeg := 24
+def checkLimit := 25
+def decLimit := 26
+def cleanExit := 27
+def failNet := 28
+def failConfine := 29
+def reportLoop := 30
+def reportSys := 31
+def reportNeg := 32
+def reportZero := 33
+def reportCheck := 34
+def reportAdv := 35
+def reportExit := 36
+-- CallSpec-generated syscall procedure blocks (37..50)
+def sysRtSigaction := 37
+def sysPrctl := 38
+def sysSeccomp := 39
+def sysSocket := 40
+def sysSetsockopt := 41
+def sysBind := 42
+def sysEpollCreate1 := 43
+def sysEpollCtl := 44
+def sysEpollWait := 45
+def sysRecvfrom := 46
+def sysSendto := 47
+def sysWrite := 48
+def sysClose := 49
+def sysExit := 50
 end UdpB
 
 /-- **Certified Zero-Libc UDP Echo Server Shell (`udpEchoShell`)**:
@@ -591,62 +636,78 @@ def udpEchoShell (cfg : NetServerConfig) (L : NetLayout) (dataAddr : Nat) : Shel
       -- 8 epollAdd: epoll_ctl(r14, EPOLL_CTL_ADD, r12, epollRegAddr)
       blk #[movR .rdi .r14, movI .rsi EpollConst.ctlAdd, movR .rdx .r12,
             movI .rcx L.epollRegAddr, callBlk UdpB.sysEpollCtl]
-        (cmpI .rax 0 .signedLt UdpB.failNet UdpB.writeReady),
-      -- 9 writeReady: write(1, "READY\n", 6)
-      blk #[movI .rdi 1, movI .rsi readyAddr, movI .rdx readyLen, callBlk UdpB.sysWrite]
-        (jump UdpB.waitLoop),
-      -- 10 waitLoop: epoll_wait(r14, epollWaitBufAddr, maxEpollBatch, -1)
+        (cmpI .rax 0 .signedLt UdpB.failNet UdpB.writeReadyInit),
+      -- 9 writeReadyInit: rbp := readyAddr, rbx := readyLen
+      blk #[movI .rbp readyAddr, movI .rbx readyLen] (jump UdpB.writeReadyLoop),
+      -- 10 writeReadyLoop: drain "READY\n" to stdout (fd 1)
+      blk #[] (cmpI .rbx 0 .eq UdpB.waitLoop UdpB.writeReadySys),
+      -- 11 writeReadySys: write(1, rbp, rbx)
+      blk #[movI .rdi 1, movR .rsi .rbp, movR .rdx .rbx, callBlk UdpB.sysWrite]
+        (cmpI .rax 0 .signedLt UdpB.writeReadyNeg UdpB.writeReadyZero),
+      -- 12 writeReadyNeg: retry on -EINTR, else failNet
+      blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq UdpB.writeReadyLoop UdpB.failNet),
+      -- 13 writeReadyZero: zero-byte write -> failNet
+      blk #[] (cmpI .rax 0 .eq UdpB.failNet UdpB.writeReadyCheck),
+      -- 14 writeReadyCheck: guard kernel overrun rax > rbx
+      blk #[] (cmpR .rax .rbx .unsignedGt UdpB.failNet UdpB.writeReadyAdv),
+      -- 15 writeReadyAdv: advance cursor (ByteEval-verified block!)
+      blk writeAdvInstrs (jump UdpB.writeReadyLoop),
+      -- 16 waitLoop: epoll_wait(r14, epollWaitBufAddr, maxEpollBatch, -1)
       blk #[movR .rdi .r14, movI .rsi L.epollWaitBufAddr, movI .rdx maxEpollBatch,
             movI .rcx negOneWord, callBlk UdpB.sysEpollWait]
         (cmpI .rax 0 .signedLt UdpB.waitNeg UdpB.resetPeerLen),
-      -- 11 waitNeg: retry on -EINTR, else failNet
+      -- 17 waitNeg: retry on -EINTR, else failNet
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq UdpB.waitLoop UdpB.failNet),
-      -- 12 resetPeerLen: r10 := peerLenAddr; *(u32*)r10 := 16 (ByteEval-verified block!)
+      -- 18 resetPeerLen: r10 := peerLenAddr; *(u32*)r10 := 16 (ByteEval-verified block!)
       blk (#[movI .r10 L.peerLenAddr] ++ peerLenResetInstrs) (jump UdpB.doRecv),
-      -- 13 doRecv: recvfrom(r12, ioBufStart, ioBufSize, 0, peerAddrAddr, peerLenAddr)
+      -- 19 doRecv: recvfrom(r12, ioBufStart, ioBufSize, 0, peerAddrAddr, peerLenAddr)
       blk #[movR .rdi .r12, movI .rsi L.ioBufStart, movI .rdx L.ioBufSize,
             movI .rcx 0, movI .r8 L.peerAddrAddr, movI .r9 L.peerLenAddr,
             callBlk UdpB.sysRecvfrom]
         (cmpI .rax 0 .signedLt UdpB.recvNeg UdpB.recvCheck),
-      -- 14 recvNeg: retry on -EINTR, else back to waitLoop
+      -- 20 recvNeg: retry on -EINTR, else back to waitLoop
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq UdpB.resetPeerLen UdpB.waitLoop),
-      -- 15 recvCheck: guard kernel overrun rax > ioBufSize
+      -- 21 recvCheck: guard kernel overrun rax > ioBufSize
       blk #[movI .rcx L.ioBufSize] (cmpR .rax .rcx .unsignedGt UdpB.waitLoop UdpB.prepSend),
-      -- 16 prepSend: r15 := n; rbx := *(u32*)peerLenAddr; require rbx <= 16
+      -- 22 prepSend: r15 := n; rbx := *(u32*)peerLenAddr; require rbx <= 16
       blk #[movR .r15 .rax, movI .r10 L.peerLenAddr, ld32 .rbx (at_ .r10 0)]
         (cmpI .rbx sockaddrInSize .unsignedGt UdpB.waitLoop UdpB.doSend),
-      -- 17 doSend: sendto(r12, ioBufStart, r15, 0, peerAddrAddr, rbx)
+      -- 23 doSend: sendto(r12, ioBufStart, r15, 0, peerAddrAddr, rbx)
       blk #[movR .rdi .r12, movI .rsi L.ioBufStart, movR .rdx .r15,
             movI .rcx 0, movI .r8 L.peerAddrAddr, movR .r9 .rbx,
             callBlk UdpB.sysSendto]
         (cmpI .rax 0 .signedLt UdpB.sendNeg UdpB.checkLimit),
-      -- 18 sendNeg: retry on -EINTR, else checkLimit
+      -- 24 sendNeg: retry on -EINTR, else checkLimit
       blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq UdpB.doSend UdpB.checkLimit),
-      -- 19 checkLimit: if r13 == 0 (infinite) -> waitLoop, else decLimit
+      -- 25 checkLimit: if r13 == 0 (infinite) -> waitLoop, else decLimit
       blk #[] (cmpI .r13 0 .eq UdpB.waitLoop UdpB.decLimit),
-      -- 20 decLimit: r13 -= 1; if 0 -> cleanExit else waitLoop
+      -- 26 decLimit: r13 -= 1; if 0 -> cleanExit else waitLoop
       blk #[subI .r13 1] (cmpI .r13 0 .eq UdpB.cleanExit UdpB.waitLoop),
-      -- 21 cleanExit: close(epfd), close(sockFd), exit_group(0)
+      -- 27 cleanExit: close(epfd), close(sockFd), exit_group(0)
       blk #[movR .rdi .r14, callBlk UdpB.sysClose,
             movR .rdi .r12, callBlk UdpB.sysClose,
             movI .rdi 0]
         (jump UdpB.sysExit),
-      -- 22 failNet
+      -- 28 failNet
       blk #[movI .rbp errAddr, movI .rbx errLen, movI .r15 1] (jump UdpB.reportLoop),
-      -- 23 failConfine
+      -- 29 failConfine
       blk #[movI .rbp confAddr, movI .rbx confLen, movI .r15 75] (jump UdpB.reportLoop),
-      -- 24 reportLoop
+      -- 30 reportLoop
       blk #[] (cmpI .rbx 0 .eq UdpB.reportExit UdpB.reportSys),
-      -- 25 reportSys
+      -- 31 reportSys
       blk #[movI .rdi 2, movR .rsi .rbp, movR .rdx .rbx, callBlk UdpB.sysWrite]
-        (cmpI .rax 0 .signedLe UdpB.reportExit UdpB.reportCheck),
-      -- 26 reportCheck
+        (cmpI .rax 0 .signedLt UdpB.reportNeg UdpB.reportZero),
+      -- 32 reportNeg: retry on -EINTR, else reportExit
+      blk #[movI .rcx negEintr] (cmpR .rax .rcx .eq UdpB.reportLoop UdpB.reportExit),
+      -- 33 reportZero: zero-byte write -> reportExit
+      blk #[] (cmpI .rax 0 .eq UdpB.reportExit UdpB.reportCheck),
+      -- 34 reportCheck
       blk #[] (cmpR .rax .rbx .unsignedGt UdpB.reportExit UdpB.reportAdv),
-      -- 27 reportAdv
+      -- 35 reportAdv
       blk writeAdvInstrs (jump UdpB.reportLoop),
-      -- 28 reportExit
+      -- 36 reportExit
       blk #[movR .rdi .r15] (jump UdpB.sysExit),
-      -- 29..42: NetCallSpec-generated syscall procedure blocks
+      -- 37..50: NetCallSpec-generated syscall procedure blocks
       (netSpec .rtSigaction).emitBlock,
       (netSpec .prctl).emitBlock,
       (netSpec .seccomp).emitBlock,
@@ -708,7 +769,8 @@ theorem tcpEchoShell_syscall_blocks_confined (cfg : NetServerConfig) (L : NetLay
   rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl
   all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, st, st32, subI, addR, subR, callBlk,
@@ -741,7 +803,8 @@ theorem udpEchoShell_syscall_blocks_confined (cfg : NetServerConfig) (L : NetLay
   simp only [udpEchoShell, toArray_toList, List.mem_cons, List.not_mem_nil, or_false] at hb
   rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl
   all_goals try (simp [blockHasSyscall, blk, ins, movI, movR, ld32, st, st32, subI, addR, subR,

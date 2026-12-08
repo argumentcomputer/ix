@@ -1,6 +1,7 @@
 import IxCC.Recheck
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.BigNatReplayCore
+import IxCC.Recheck.Split.BackHalf
 import IxCC.Compile
 import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
@@ -14,20 +15,26 @@ import IxCC.Exe.Cert
 import IxCC.VerifySound
 import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
+import IxCC.Cli.Thread
+import IxCC.X86.Ct.Check
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--bignat [--bignat-lib FILE]]
+    [--rc auto|on|off] [--no-opt] [--split-recheck] [--check-ct] [--bignat [--bignat-lib FILE]]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
-    [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]
+    [--split-recheck] [--check-ct] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
+    [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--expect-target ADDR] [--expect-env ADDR] [--grounded]
     [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]
+ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]
+    [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE] [--stats]
+ixcc thread-exe verify OUT.elf [--stats]
 ```
 
 **Production defaults.** `ixcc compile` defaults to `--rc auto` (certified zero-RC when heap-free,
@@ -249,6 +256,12 @@ structure Options where
   `"ixcc/rc-opt-cert/1"`), enabled by default on `compile`; disable with `--no-opt`. -/
   opt : Bool := true
   optExplicit : Bool := false
+  /-- `--split-recheck`: run the certified per-function split back-half rechecker
+  (`IxCC.Recheck.Split`) when verifying certificates on `compile` or `check-cert`. -/
+  splitRecheck : Bool := false
+  /-- `--check-ct`: run the certified x86-64 constant-time taint & information-flow
+  checker (`IxCC.X86.Ct.ctVerifyBytes`) on every compiled root export. -/
+  checkCt : Bool := false
   /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
   (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
   bignat : Bool := false
@@ -292,18 +305,24 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc auto|on|off] [--no-opt] [--bignat [--bignat-lib FILE]]",
+    "      [--rc auto|on|off] [--no-opt] [--split-recheck] [--check-ct] [--bignat [--bignat-lib FILE]]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
+    "      [--split-recheck] [--check-ct] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
+    "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--expect-target ADDR] [--expect-env ADDR] [--grounded]",
     "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
+    "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
+    "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE] [--stats]",
+    "  ixcc thread-exe verify OUT.elf [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
     "      and certified validated Lir SSA optimization enabled (OptReplay, ixcc/opt-cert/1 or",
     "      ixcc/rc-opt-cert/1; pass --no-opt for unoptimized baseline, --opt is accepted);",
+    "--split-recheck uses the certified per-function split back-half rechecker (Recheck.Split);",
+    "--check-ct verifies constant-time non-interference on compiled x86-64 machine code (X86.Ct);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
     "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; check-cert and",
     "      verify-exe fail closed without --bignat-lib FILE or --expect-bignat-digest ADDR);",
@@ -335,6 +354,8 @@ def parseRest (o : Options) : List String → Except String Options
     | none => throw s!"unknown --rc mode {m}"
   | "--opt" :: rest => parseRest { o with opt := true, optExplicit := true } rest
   | "--no-opt" :: rest => parseRest { o with opt := false, optExplicit := true } rest
+  | "--split-recheck" :: rest => parseRest { o with splitRecheck := true } rest
+  | "--check-ct" :: rest => parseRest { o with checkCt := true } rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
@@ -454,7 +475,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
     throw "--grounded refuses uncertified --bignat (--bignat-lib / --expect-bignat-digest / --bignat-validated-lib)"
   if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
       o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
-      o.bignat || o.layoutGiven ||
+      o.splitRecheck || o.checkCt || o.bignat || o.layoutGiven ||
       o.machine || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
     throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
       [--expect-target ADDR] [--expect-env ADDR] [--grounded] \
@@ -620,6 +641,75 @@ def checkText (cfg : Config) (inp : Input) (text : String)
     let bnArt ← BigNatReplay.run cfg lib inp.program cert
     BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
     return (cc, bnArt.toRecheckArtifact)
+
+/-- Split back-half twin of `checkText` (`--split-recheck`): runs the certified per-function
+split back-half rechecker (`Recheck.Split`) with identical Stage A relevance, `DefAsserts`,
+and `Compile.zeroPolicy` enforcement. -/
+def checkTextSplit (cfg : Config) (inp : Input) (text : String)
+    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
+  let cc ← CliCert.ofText text
+  unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
+    throw { stage := .relevance, code := "relevance-canonical",
+            message := "certificate relevance annotation does not match canonical annotator output" }
+  match cc with
+  | .zeroRc cert =>
+    let a ← Recheck.Split.runSplit cfg inp.program cert
+    DefAsserts.checkWithReading inp.kernel.rd a cert
+    let _ ← Compile.zeroPolicy a
+    return (cc, a)
+  | .plainRc cert =>
+    let rcArt ← Recheck.Split.runRcUnifiedSplit cfg inp.program cert
+    DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert
+    let a ← rcArt.toRecheckArtifact cert
+    return (cc, a)
+  | .zeroRcOpt cert =>
+    let optArt ← Recheck.Split.runOptSplit cfg inp.program cert
+    OptReplay.checkOptWithReading inp.kernel.rd optArt cert
+    let a := optArt.toRecheckArtifact
+    let _ ← Compile.zeroPolicy a
+    return (cc, a)
+  | .plainRcOpt cert =>
+    let rcOptArt ← Recheck.Split.runOptRcSplit cfg inp.program cert
+    OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
+    return (cc, rcOptArt.toRecheckArtifact)
+  | .bigNat cert =>
+    let lib ← Exe.Cert.resolveBigNatLib bigNatTrust cert
+    let bnArt ← BigNatReplay.run cfg lib inp.program cert
+    BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
+    return (cc, bnArt.toRecheckArtifact)
+
+/-- Default constant-time security policy for an IxCC root export of `arity` value parameters:
+`rdi` (runtime context), `rsp`, and callee-saved registers are public; the `arity` SysV value
+parameter registers (`rsi`, `rdx`, `rcx`, `r8`, `r9`) and writable memory default to secret;
+read-only memory and the return-address slot are public/read-only. -/
+def ctPolicyForRoot (arity : Nat) : X86.Ct.CtPolicy :=
+  let secretRegs : List X86.GPR := [.rsi, .rdx, .rcx, .r8, .r9].take arity
+  { gpr := fun r => if secretRegs.contains r then .secret else .pub
+    xmm := fun _ => .pub
+    flag := fun _ => .pub
+    memDefault := .secret
+    roMem := .pub }
+
+/-- Verify constant-time non-interference (`X86.Ct.ctVerifyBytes`) on every root export in
+artifact `a`'s encoded x86-64 machine code (`--check-ct`). -/
+def checkArtifactCt (a : Artifact) : Except Err (Array String) := do
+  let text := a.backend.encoded.text
+  let textBase : X86.Word := 0x400000
+  let mut lines : Array String := #[]
+  for r in a.roots do
+    let some (_, blockId) := a.backend.exports.find? (·.1 == r.symbol)
+      | throw { stage := .x86, code := "x86.ct",
+                message := s!"{r.symbol}: root export not found in backend exports" }
+    let some entryOff := a.backend.encoded.blockOffsets[blockId.toNat]?
+      | throw { stage := .x86, code := "x86.ct",
+                message := s!"{r.symbol}: missing encoded offset for block {blockId}" }
+    match X86.Ct.ctVerifyBytes text textBase entryOff (ctPolicyForRoot r.params) with
+    | .ok cert =>
+      lines := lines.push s!"ct: verified {r.symbol} ({cert.invariants.length} reachable offsets, {r.params} secret params)"
+    | .error viol =>
+      throw { stage := .x86, code := "x86.ct",
+              message := s!"{r.symbol}: constant-time violation at offset {viol.offset} (rip {viol.rip}): {repr viol.kind}" }
+  pure lines
 
 /-- Automatic RC policy production (`--rc auto`) parameterized by whether certified LIR
 optimization (`opt`) is enabled. Never falls back to immortal if written contracts or
@@ -969,9 +1059,11 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
 /-! ## The pure-compiler path (`Compile.compile`) -/
 
 /-- Whether a run delegates directly to `IxCC.Compile.compile` (`compile --no-opt` with no
-`--equations` sidecar, no given certificate, and no `--bignat`). -/
+`--equations` sidecar, no given certificate, no `--bignat`, no `--split-recheck`, and no
+`--check-ct`). -/
 def Options.defaultPath (o : Options) : Bool :=
-  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt && !o.bignat
+  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt && !o.bignat &&
+    !o.splitRecheck && !o.checkCt
 
 /-- The pure compiler's policy request for `--rc`. -/
 def RcMode.toCompile : RcMode → Compile.Rc
@@ -1332,13 +1424,23 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
         "lir.opt: enabled (BigNatReplay + certified OptReplay; covered by LIR opt replay)"
       else
         "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
+    if o.splitRecheck then
+      stdout := stdout.push "split-recheck: enabled (Recheck.Split per-function back-half rechecker)"
     for l in statsLines a outcomes do stdout := stdout.push l
     for d in hints do stdout := stdout.push s!"hint: {d.message}"
   pure { outputs, stdout }
 
+/-- Construct `PipelineHooks` from parsed CLI `Options` (`--split-recheck`, `--check-ct`). -/
+def hooksOfOptions (o : Options) : PipelineHooks :=
+  { verifyCertText :=
+      if o.splitRecheck then fun cfg inp text trust => checkTextSplit cfg inp text trust
+      else fun cfg inp text trust => checkText cfg inp text trust
+    postObjectCheck :=
+      if o.checkCt then checkArtifactCt else fun _ => .ok #[] }
+
 /-- Dispatch a parsed core `Command` to its plan builder. -/
 def dispatchPlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
-    (hooks : PipelineHooks := {}) : ExceptT Failure IO Plan :=
+    (hooks : PipelineHooks := hooksOfOptions o) : ExceptT Failure IO Plan :=
   match Command.ofString? o.command with
   | some .verifyExe => verifyPlan o limits
   | some .compile | some .checkCert => compilePlan o limits hooks
@@ -1348,7 +1450,7 @@ def dispatchPlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
 (`dispatchPlan`), then written all or nothing (`commit`) and printed. A failure writes nothing
 and removes the files the run would have written (`removeOutputs`). -/
 def executeWith (o : Options) (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (hooks : PipelineHooks := {}) : ExceptT Failure IO Unit := do
+    (hooks : PipelineHooks := hooksOfOptions o) : ExceptT Failure IO Unit := do
   let plan ← tryCatch (dispatchPlan o limits hooks)
     fun f => do removeOutputs o; throw f
   commit plan.outputs.toList
@@ -1372,10 +1474,12 @@ def limitOfCode (code : String) : Option Ix.Kernel.Admission.Resource :=
     Ix.Kernel.Admission.Resource.levelBudget].find?
     (kernelLimitCode · == code)
 
-/-- Pre-dispatch table for self-contained subcommands (e.g., `thread-exe`, `net-exe`,
-`session-exe`, `decline-census`) that manage their own option parsing and exit codes. -/
-def dispatchExternalSubcommand? (_cmd : String) (_rest : List String) : Option (IO UInt32) :=
-  none
+/-- Pre-dispatch table for self-contained subcommands that manage their own option parsing
+and exit codes (`thread-exe` / `threads` / `--threads`). -/
+def dispatchExternalSubcommand? (cmd : String) (rest : List String) : Option (IO UInt32) :=
+  match cmd with
+  | "thread-exe" | "threads" | "--threads" => some (IxCC.Cli.Thread.run rest)
+  | _ => none
 
 /-- The command line; the exit code (the module's table): 0, 1 declined, 2 a usage error, 3
 rejected, 4 an internal error, 6 a decline by a kernel limit (with one more line naming the

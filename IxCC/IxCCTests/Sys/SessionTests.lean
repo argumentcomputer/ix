@@ -129,6 +129,101 @@ private def fPathMissing : ByteArray := ⟨#[0x6e, 0x6f, 0x70, 0x65]⟩
 #guard BpfProgram.decode (seccompFilter (sessionAllowedCalls fileReadTags)) == some (seccompBpf (sessionAllowedCalls fileReadTags))
 #guard BpfProgram.decode (seccompFilter (sessionAllowedCalls allP0Tags)) == some (seccompBpf (sessionAllowedCalls allP0Tags))
 
+-- opTagDispatchTarget exhaustive routing checks (0..12 + out-of-range fail-closed)
+#guard opTagDispatchTarget 0 == SB.dispRead
+#guard opTagDispatchTarget 1 == SB.dispWrite
+#guard opTagDispatchTarget 2 == SB.dispOpenat
+#guard opTagDispatchTarget 3 == SB.dispClose
+#guard opTagDispatchTarget 4 == SB.dispLseek
+#guard opTagDispatchTarget 5 == SB.dispPread64
+#guard opTagDispatchTarget 6 == SB.dispPwrite64
+#guard opTagDispatchTarget 7 == SB.dispStatx
+#guard opTagDispatchTarget 8 == SB.dispGetdents64
+#guard opTagDispatchTarget 9 == SB.dispClock
+#guard opTagDispatchTarget 10 == SB.dispGetrandom
+#guard opTagDispatchTarget 11 == SB.dispExit
+#guard opTagDispatchTarget 12 == SB.doneOk
+#guard opTagDispatchTarget 13 == SB.failDisallowed
+#guard opTagDispatchTarget 0xFFFF == SB.failDisallowed
+
+/-! ### Standard-Axiom Fences for `Session.Proof` `ByteEval` & Trace Theorems -/
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.start_to_rtSigaction_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.start_to_rtSigaction_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.prctl_to_syscall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.prctl_to_syscall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.seccomp_to_syscall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.seccomp_to_syscall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.initCall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.initCall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.initBack_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.initBack_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.sessionInit_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.sessionInit_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.loop_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.loop_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.stepBack_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.stepBack_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.dispatchOpTag_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispatchOpTag_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.dispRead_allowed_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispRead_allowed_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.doRead_to_syscall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.doRead_to_syscall_byteEval
+
+/--
+info: 'IxCC.X86.Exe.Session.Proof.dispWrite_allowed_to_syscall_byteEval' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispWrite_allowed_to_syscall_byteEval
+
+/--
+info: 'IxCC.X86.Exe.Session.Proof.dispOpenat_allowed_to_syscall_byteEval' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispOpenat_allowed_to_syscall_byteEval
+
+/--
+info: 'IxCC.X86.Exe.Session.Proof.dispClose_allowed_to_syscall_byteEval' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispClose_allowed_to_syscall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.decodeBounded_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.decodeBounded_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.decodeUnbounded_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.decodeUnbounded_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.doneOk_to_syscall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.doneOk_to_syscall_byteEval
+
+/--
+info: 'IxCC.X86.Exe.Session.Proof.dispExit_allowed_to_syscall_byteEval' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.dispExit_allowed_to_syscall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.failStatus_to_syscall_byteEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.failStatus_to_syscall_byteEval
+
+/-- info: 'IxCC.X86.Exe.Session.Proof.FullSessionTrace.capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.FullSessionTrace.capstone
+
 /-! ## 2. x86-64 X4 Heap-State Session Objects (`cat` and `wc` + Negative Controls) -/
 
 private def dummyProvenance : ELF.Provenance :=
