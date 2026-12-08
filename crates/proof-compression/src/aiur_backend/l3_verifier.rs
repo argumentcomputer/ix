@@ -552,11 +552,13 @@ impl L3VerifierPins {
           crate::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
-      if self.root_statement_prefix
-        != crate::statement::RELEASE_STATEMENT_PREFIX
-      {
+      let allowed_prefixes = [
+        crate::statement::RELEASE_STATEMENT_PREFIX,
+        crate::statement::IXVM_A_STATEMENT_PREFIX,
+      ];
+      if !allowed_prefixes.contains(&self.root_statement_prefix) {
         return Err(
-          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix (ceremony bundles must bind the release statement prefix even with --dev-srs)"
+          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefixes (ceremony bundles must bind a release statement prefix even with --dev-srs)"
             .into(),
         );
       }
@@ -1160,6 +1162,12 @@ mod tests {
     };
     pins.validate(false).unwrap();
 
+    // Ceremony bundles also accept the Aiur-authored IxVM-A release prefix.
+    let mut ixvm_a_pins = pins.clone();
+    ixvm_a_pins.root_statement_prefix =
+      crate::statement::IXVM_A_STATEMENT_PREFIX;
+    ixvm_a_pins.validate(false).unwrap();
+
     // Ceremony bundles must reject a non-release root VK or non-release
     // statement prefix even when `--dev-srs` (`allow_development = true`) is
     // passed (D2b-2).
@@ -1457,7 +1465,7 @@ mod tests {
     // wrapper STARK key K* under the SAME terminal PLONK verifying key.
     let rogue_wrap_stmt = derive_l3_statement_from_claim_bytes(
       &root_vk,
-      &RELEASE_05_PREFIX,
+      &pins.root_statement_prefix,
       &rogue_wrap_policy,
       fx::CLAIM_BYTES,
     )
@@ -1495,7 +1503,7 @@ mod tests {
     // root STARK key K_root* under the SAME terminal PLONK verifying key.
     let rogue_root_stmt = derive_l3_statement_from_claim_bytes(
       &rogue_root_vk,
-      &RELEASE_05_PREFIX,
+      &pins.root_statement_prefix,
       &wrap_policy,
       fx::CLAIM_BYTES,
     )

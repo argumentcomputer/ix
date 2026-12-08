@@ -60,6 +60,7 @@ struct RuntimeArtifact {
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
   println!("cargo:rerun-if-changed=../../tools/formal-aiur.keys");
+  println!("cargo:rerun-if-changed=../../tools/ixvm-c.pin.json");
   generate_release_pins();
   for source in SOURCES {
     println!("cargo:rerun-if-changed={source}");
@@ -356,9 +357,11 @@ fn cuda_compile_command(
   command
 }
 
-/// Derive `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and
-/// `RELEASE_STATEMENT_PREFIX` directly from `tools/formal-aiur.keys` so the
-/// Rust verifier shares one source of truth with Lean's `FormalKeys`.
+/// Derive `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`,
+/// `RELEASE_STATEMENT_PREFIX` (compiled `ixvm-c` + `aggregation`), and
+/// `IXVM_A_STATEMENT_PREFIX` (Aiur-authored `ixvm` + `aggregation`) directly
+/// from `tools/formal-aiur.keys` so the Rust verifier shares one source of
+/// truth with Lean's `FormalKeys`.
 fn generate_release_pins() {
   let manifest_dir = PathBuf::from(
     env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
@@ -372,6 +375,7 @@ fn generate_release_pins() {
     panic!("{} is not valid UTF-8: {error}", keys_path.display())
   });
 
+  let mut ixvm_c: Option<([u8; 32], u64)> = None;
   let mut ixvm: Option<([u8; 32], u64)> = None;
   let mut aggregation: Option<(String, [u8; 32], u64)> = None;
 
@@ -382,6 +386,30 @@ fn generate_release_pins() {
     }
     let fields: Vec<&str> = line.split_whitespace().collect();
     match fields.as_slice() {
+      ["ixvm-c", identity_hex, key_hex, entry_str] => {
+        assert!(
+          ixvm_c.is_none(),
+          "{}:{}: duplicate `ixvm-c` line",
+          keys_path.display(),
+          line_no + 1
+        );
+        let _ = parse_lowercase_hex32(identity_hex, "ixvm-c identity", line_no);
+        let key = parse_lowercase_hex32(key_hex, "ixvm-c key", line_no);
+        let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
+          panic!(
+            "tools/formal-aiur.keys:{}: invalid ixvm-c entry index {entry_str:?}: {error}",
+            line_no + 1
+          )
+        });
+        ixvm_c = Some((key, entry));
+      },
+      ["ixvm-c", ..] => {
+        panic!(
+          "{}:{}: malformed `ixvm-c` pin line",
+          keys_path.display(),
+          line_no + 1
+        );
+      },
       ["ixvm", identity_hex, key_hex, entry_str] => {
         assert!(
           ixvm.is_none(),
@@ -398,6 +426,13 @@ fn generate_release_pins() {
           )
         });
         ixvm = Some((key, entry));
+      },
+      ["ixvm", ..] => {
+        panic!(
+          "{}:{}: malformed `ixvm` pin line",
+          keys_path.display(),
+          line_no + 1
+        );
       },
       ["aggregation", identity_hex, key_hex, entry_str] => {
         assert!(
@@ -417,10 +452,20 @@ fn generate_release_pins() {
         });
         aggregation = Some(((*key_hex).to_owned(), key, entry));
       },
+      ["aggregation", ..] => {
+        panic!(
+          "{}:{}: malformed `aggregation` pin line",
+          keys_path.display(),
+          line_no + 1
+        );
+      },
       _ => {},
     }
   }
 
+  let (ixvm_c_key, ixvm_c_entry) = ixvm_c.unwrap_or_else(|| {
+    panic!("{} is missing an `ixvm-c` pin line", keys_path.display())
+  });
   let (ixvm_key, ixvm_entry) = ixvm.unwrap_or_else(|| {
     panic!("{} is missing an `ixvm` pin line", keys_path.display())
   });
@@ -428,12 +473,54 @@ fn generate_release_pins() {
     panic!("{} is missing an `aggregation` pin line", keys_path.display())
   });
 
+  let release_prefix =
+    compute_statement_prefix(&ixvm_c_key, ixvm_c_entry, &aggr_key, aggr_entry);
+  let ixvm_a_prefix =
+    compute_statement_prefix(&ixvm_key, ixvm_entry, &aggr_key, aggr_entry);
+  let release_words = format_prefix_words(&release_prefix);
+  let ixvm_a_words = format_prefix_words(&ixvm_a_prefix);
+
+  let out_dir =
+    PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+  let dest = out_dir.join("release_pins.rs");
+  let contents = format!(
+    "/// BLAKE3 root commitment to the exact `tools/formal-aiur.keys` pin file\n\
+     /// used to derive [`RELEASE_ROOT_VK_BLAKE3`], [`RELEASE_STATEMENT_PREFIX`],\n\
+     /// and [`IXVM_A_STATEMENT_PREFIX`].\n\
+     pub const RELEASE_KEYS_ROOT: &str = \"{keys_root}\";\n\n\
+     /// Serialized aggregation backend key of this release, derived at build\n\
+     /// time from `tools/formal-aiur.keys` (`aggregation` line).\n\
+     pub const RELEASE_ROOT_VK_BLAKE3: &str = \"{aggr_key_hex}\";\n\n\
+     /// Backend and entrypoint words of the aggregation program for the default\n\
+     /// certified compiled IxVM-C (`ixvm-c`), derived at build time from\n\
+     /// `tools/formal-aiur.keys` (`ixvm-c` and `aggregation` lines).\n\
+     pub const RELEASE_STATEMENT_PREFIX: [u64; 10] = [\n\
+     \x20 {release_words},\n\
+     ];\n\n\
+     /// Backend and entrypoint words of the aggregation program for the\n\
+     /// Aiur-authored IxVM-A (`ixvm`), derived at build time from\n\
+     /// `tools/formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
+     pub const IXVM_A_STATEMENT_PREFIX: [u64; 10] = [\n\
+     \x20 {ixvm_a_words},\n\
+     ];\n"
+  );
+  std::fs::write(&dest, contents).unwrap_or_else(|error| {
+    panic!("failed to write {}: {error}", dest.display())
+  });
+}
+
+fn compute_statement_prefix(
+  ixvm_key: &[u8; 32],
+  ixvm_entry: u64,
+  aggr_key: &[u8; 32],
+  aggr_entry: u64,
+) -> [u64; 10] {
   // Match `Aggr.allowedOfDigests` / `statement::backend_prefix`:
   // ixvm_vk_blake3 (32) || ixvm_entry (le u64) || aggr_vk_blake3 (32) || aggr_entry (le u64).
   let mut blob = Vec::with_capacity(80);
-  blob.extend_from_slice(&ixvm_key);
+  blob.extend_from_slice(ixvm_key);
   blob.extend_from_slice(&ixvm_entry.to_le_bytes());
-  blob.extend_from_slice(&aggr_key);
+  blob.extend_from_slice(aggr_key);
   blob.extend_from_slice(&aggr_entry.to_le_bytes());
   let blob_digest = blake3::hash(&blob);
   let mut prefix = [0u64; 10];
@@ -444,37 +531,11 @@ fn generate_release_pins() {
   {
     *word = u64::from(u32::from_le_bytes(*chunk));
   }
+  prefix
+}
 
-  let out_dir =
-    PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
-  let dest = out_dir.join("release_pins.rs");
-  let contents = format!(
-    "/// BLAKE3 root commitment to the exact `tools/formal-aiur.keys` pin file\n\
-     /// used to derive [`RELEASE_ROOT_VK_BLAKE3`] and [`RELEASE_STATEMENT_PREFIX`].\n\
-     pub const RELEASE_KEYS_ROOT: &str = \"{keys_root}\";\n\n\
-     /// Serialized aggregation backend key of this release, derived at build\n\
-     /// time from `tools/formal-aiur.keys` (`aggregation` line).\n\
-     pub const RELEASE_ROOT_VK_BLAKE3: &str = \"{aggr_key_hex}\";\n\n\
-     /// Backend and entrypoint words of the aggregation program, the statement\n\
-     /// prefix every compressed claim of this release carries, derived at build\n\
-     /// time from `tools/formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
-     pub const RELEASE_STATEMENT_PREFIX: [u64; 10] = [\n\
-     \x20 {}, {}, {}, {}, {}, {}, {}, {}, {}, {},\n\
-     ];\n",
-    prefix[0],
-    prefix[1],
-    prefix[2],
-    prefix[3],
-    prefix[4],
-    prefix[5],
-    prefix[6],
-    prefix[7],
-    prefix[8],
-    prefix[9],
-  );
-  std::fs::write(&dest, contents).unwrap_or_else(|error| {
-    panic!("failed to write {}: {error}", dest.display())
-  });
+fn format_prefix_words(prefix: &[u64; 10]) -> String {
+  prefix.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
 }
 
 fn parse_lowercase_hex32(hex: &str, label: &str, line_no: usize) -> [u8; 32] {

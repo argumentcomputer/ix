@@ -11,11 +11,12 @@ pub const WORDS: usize = 18;
 pub type Statement = [u64; WORDS];
 
 // `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3` (the serialized aggregation
-// backend key of this release) and `RELEASE_STATEMENT_PREFIX` (the backend and
-// entrypoint words every compressed claim of this release carries,
-// [`backend_prefix`] of the IxVM and aggregation keys) are generated at build
-// time by `build.rs` from `tools/formal-aiur.keys`, so the Rust verifier shares
-// one source of truth with Lean's `FormalKeys` (base `b39b66cc3b`).
+// backend key of this release), `RELEASE_STATEMENT_PREFIX` (the backend and
+// entrypoint words for the default certified compiled IxVM-C `ixvm-c` plus
+// aggregation), and `IXVM_A_STATEMENT_PREFIX` (the backend and entrypoint
+// words for the Aiur-authored IxVM-A `ixvm` plus aggregation) are generated at
+// build time by `build.rs` from `tools/formal-aiur.keys`, so the Rust verifier
+// shares one source of truth with Lean's `FormalKeys`.
 include!(concat!(env!("OUT_DIR"), "/release_pins.rs"));
 
 /// Where the packed claim digest sits in the statement.
@@ -193,8 +194,8 @@ mod tests {
   }
 
   /// Drift guard: the build-time generated `RELEASE_KEYS_ROOT`,
-  /// `RELEASE_ROOT_VK_BLAKE3` and `RELEASE_STATEMENT_PREFIX` match
-  /// `tools/formal-aiur.keys` (base `b39b66cc3b`).
+  /// `RELEASE_ROOT_VK_BLAKE3`, `RELEASE_STATEMENT_PREFIX` (`ixvm-c`), and
+  /// `IXVM_A_STATEMENT_PREFIX` (`ixvm`) match `tools/formal-aiur.keys`.
   #[test]
   fn release_pins_match_formal_aiur_keys_file() {
     let keys_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -207,6 +208,7 @@ mod tests {
     );
 
     let text = std::str::from_utf8(&raw).expect("UTF-8 formal-aiur.keys");
+    let mut ixvm_c = None;
     let mut ixvm = None;
     let mut aggr = None;
     for raw_line in text.lines() {
@@ -216,6 +218,13 @@ mod tests {
       }
       let parts: Vec<&str> = line.split_whitespace().collect();
       match parts.as_slice() {
+        ["ixvm-c", _id, key, entry] => {
+          let digest = *blake3::Hash::from_hex(key)
+            .expect("valid ixvm-c key hex")
+            .as_bytes();
+          let idx: u64 = entry.parse().expect("valid ixvm-c entry");
+          assert!(ixvm_c.replace((digest, idx)).is_none(), "duplicate ixvm-c");
+        },
         ["ixvm", _id, key, entry] => {
           let digest = *blake3::Hash::from_hex(key)
             .expect("valid ixvm key hex")
@@ -237,6 +246,7 @@ mod tests {
       }
     }
 
+    let (c_key, c_idx) = ixvm_c.expect("missing ixvm-c line");
     let (ixvm_key, ixvm_idx) = ixvm.expect("missing ixvm line");
     let (aggr_hex, aggr_key, aggr_idx) =
       aggr.expect("missing aggregation line");
@@ -246,13 +256,25 @@ mod tests {
     );
     assert_eq!(
       RELEASE_STATEMENT_PREFIX,
-      backend_prefix_from_digests(&ixvm_key, ixvm_idx, &aggr_key, aggr_idx),
+      backend_prefix_from_digests(&c_key, c_idx, &aggr_key, aggr_idx),
       "RELEASE_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
     );
     assert_eq!(RELEASE_STATEMENT_PREFIX[0], 1);
     assert_eq!(RELEASE_STATEMENT_PREFIX[1], aggr_idx);
     assert!(
       RELEASE_STATEMENT_PREFIX[2..]
+        .iter()
+        .all(|&word| u32::try_from(word).is_ok())
+    );
+    assert_eq!(
+      IXVM_A_STATEMENT_PREFIX,
+      backend_prefix_from_digests(&ixvm_key, ixvm_idx, &aggr_key, aggr_idx),
+      "IXVM_A_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
+    );
+    assert_eq!(IXVM_A_STATEMENT_PREFIX[0], 1);
+    assert_eq!(IXVM_A_STATEMENT_PREFIX[1], aggr_idx);
+    assert!(
+      IXVM_A_STATEMENT_PREFIX[2..]
         .iter()
         .all(|&word| u32::try_from(word).is_ok())
     );
