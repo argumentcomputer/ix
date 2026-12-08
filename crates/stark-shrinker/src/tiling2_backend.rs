@@ -5557,6 +5557,8 @@ mod pinned_eval {
     point: ExtVal3,
   ) -> Vec<Option<Vec<ExtVal3>>> {
     let pcs = system.config.pcs();
+    let mut cached_by_ptr: std::collections::HashMap<usize, Vec<ExtVal3>> =
+      std::collections::HashMap::new();
     active
       .iter()
       .enumerate()
@@ -5565,13 +5567,20 @@ mod pinned_eval {
           return None;
         }
         if let Some(prep) = system.circuits[ci].preprocessed.as_ref() {
-          if prep.height() == 0 {
-            let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
-            return Some(vec![zero; prep.width()]);
+          let ptr_key = std::sync::Arc::as_ptr(prep) as usize;
+          if let Some(prev) = cached_by_ptr.get(&ptr_key) {
+            return Some(prev.clone());
           }
-          let shift =
-            pcs.natural_domain_for_degree(prep.height()).first_point();
-          Some(evaluate_columns(prep, shift, point))
+          let vals = if prep.height() == 0 {
+            let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
+            vec![zero; prep.width()]
+          } else {
+            let shift =
+              pcs.natural_domain_for_degree(prep.height()).first_point();
+            evaluate_columns(prep, shift, point)
+          };
+          cached_by_ptr.insert(ptr_key, vals.clone());
+          Some(vals)
         } else {
           Some(system.fixed_values_at(key, ci, point))
         }
