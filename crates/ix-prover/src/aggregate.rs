@@ -825,15 +825,18 @@ impl Lane {
     Ok(prover)
   }
 
-  /// Trim retained CUDA device memory pools when switching between `Ixvm` and
-  /// `Aggr` provers on the same GPU device.
+  /// Trim retained CUDA device memory pools before every subsequent GPU proof
+  /// on the same device (including consecutive `Ixvm` claims as well as
+  /// `Ixvm` ↔ `Aggr` switches) so idle cached pool blocks from a large claim
+  /// never fragment VRAM for the next claim's device record and trace LDEs.
+  /// Live resident prover tables are unaffected.
   fn prepare_for_prover(&self, kind: ChildKind) {
     let mut last =
       self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
-    let switched = last.is_some_and(|prev| prev != kind);
+    let had_prev = last.is_some();
     *last = Some(kind);
     drop(last);
-    if switched && self.device.is_some() {
+    if had_prev && self.device.is_some() {
       #[cfg(feature = "cuda")]
       multi_stark::cuda::release_device_memory();
     }
