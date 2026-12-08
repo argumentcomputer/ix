@@ -87,10 +87,12 @@ private theorem arrShape_params_eq {fs : Fir.Shape.FunShapes} {ps : List Fir.Var
 private theorem arrShape_args_valRepOk {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry} {code : Own.Plain.Code}
+    {fs : Fir.Shape.FunShapes}
     (hparts : ArrLayoutOkParts F (arrLayoutOf F))
-    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins code) :
+    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins code)
+    (href : FsRefines fs ((arrLayoutOf F).cert.fn f)) :
     ∀ {args : List Fir.Arg} {σs : List Shape.Shape} {vs : List Own.RVal},
-      Fir.Shape.ArgsOk ((arrLayoutOf F).cert.fn f) args σs →
+      Fir.Shape.ArgsOk fs args σs →
       Fir.ShapeInfer.argsFlowData (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert)
         ((arrLayoutOf F).cert.fn f) args σs = true →
       Own.evalArgs ownedEnv args = some vs →
@@ -109,15 +111,15 @@ private theorem arrShape_args_valRepOk {F : Fir.Program} {H : Own.Heap} {address
         simp only [Own.evalArgs, hv0, hvs', Option.some.injEq] at hvs
         subst hvs
         have hr0 := arrShape_arg_valRepOk hshape hv0 (fun y hy => hav y (hy ▸ List.mem_cons_self))
-        have hrep0 := flowOkRep_sound_rep hparts.allBoxedOk
+        have hrep0 := href.flowOkRep_sound_rep hparts.allBoxedOk
           (ShapeLeRep.of_le (arrShape_argOk_le ha)) hfl.1 hr0
-        exact .cons hrep0 (arrShape_args_valRepOk hparts hshape has hfl.2 hvs'
+        exact .cons hrep0 (arrShape_args_valRepOk hparts hshape href has hfl.2 hvs'
           (fun y hy => hav y (List.mem_cons_of_mem _ hy)))
 
-private theorem arrShape_args_valOk {F : Fir.Program} {f : Nat} {sourceEnv : Fir.Env}
-    (henv : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc ((arrLayoutOf F).cert.fn f) sourceEnv) :
+private theorem arrShape_args_valOk {F : Fir.Program} {fs : Fir.Shape.FunShapes} {sourceEnv : Fir.Env}
+    (henv : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fs sourceEnv) :
     ∀ {args : List Fir.Arg} {σs : List Shape.Shape} {ws : List Fir.Val},
-      Fir.Shape.ArgsOk ((arrLayoutOf F).cert.fn f) args σs →
+      Fir.Shape.ArgsOk fs args σs →
       Fir.evalArgs sourceEnv args = some ws →
       Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc σs ws
   | [], [], _, .nil, hws => by
@@ -135,9 +137,11 @@ private theorem arrShape_args_valOk {F : Fir.Program} {f : Nat} {sourceEnv : Fir
           (arrShape_args_valOk henv has hws')
 
 private theorem arrShape_wantsFit_params {F : Fir.Program} {g : Nat} {gfd : Fir.Fun} {H : Own.Heap}
+    {fs : Fir.Shape.FunShapes}
     (hparts : ArrLayoutOkParts F (arrLayoutOf F)) (hgfd : F.fun? g = some gfd)
+    (href : FsRefines fs ((arrLayoutOf F).cert.fn g))
     {ps : List Fir.Var} {σs : List Shape.Shape} {vs : List Own.RVal} {ws : List Fir.Val}
-    (hps : Fir.Shape.ParamsOk ((arrLayoutOf F).cert.fn g) ps σs)
+    (hps : Fir.Shape.ParamsOk fs ps σs)
     (hws : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc σs ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws) :
     WantsFit (ps.map ((arrLayoutOf F).varWidth g)) vs := by
@@ -152,7 +156,9 @@ private theorem arrShape_wantsFit_params {F : Fir.Program} {g : Nat} {gfd : Fir.
       cases hds with
       | cons hd hds' =>
         simp only [List.map_cons]
-        exact .cons (arrShape_wantFit_var hparts hgfd hd hw) (ih hws' hds')
+        have hwBase := Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _
+          (href.var_le _) hw
+        exact .cons (arrShape_wantFit_var hparts hgfd hd hwBase) (ih hws' hds')
 
 private theorem arrShape_bindAll_repOk {cert : Fir.Shape.ShapeCert} {rep : RawW.RepModel Own.RVal}
     {fs : Fir.Shape.FunShapes} :
@@ -202,8 +208,12 @@ private theorem arrShape_entry {F : Fir.Program} {H : Own.Heap} {addresses : Add
       (Fir.bindAll .leaf (fd.params.map Prod.fst) logical)
       (Own.bindAll .leaf (fd.params.map Prod.fst) values) [] [] body := by
   obtain ⟨hpsOk, hbodyOk⟩ := hparts.checked.funs f fd hfd
+  have henv0 : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc ((arrLayoutOf F).cert.fn f)
+      (Fir.bindAll .leaf (fd.params.map Prod.fst) logical) :=
+    Fir.Proof.Shape.envOk_bindAll (fd.params.map Prod.fst) _ logical .leaf
+      (fun _ _ h => by simp [Src.NatMap.get?] at h) hpsOk hvalsOk
   refine {
-    codeOk := herased ▸ hbodyOk
+    codeOk := ⟨(arrLayoutOf F).cert.fn f, FsRefines.refl _, .inl (herased ▸ hbodyOk), henv0⟩
     codeFlows := herased ▸ hparts.flowsOk hfd
     arrCode := herased ▸ hparts.arrCodeOk hfd
     noSwitchRaw := fun x hx => by
@@ -213,8 +223,7 @@ private theorem arrShape_entry {F : Fir.Program} {H : Own.Heap} {addresses : Add
         have hno := (hparts.varsOk hfd hvw).1
         rw [herased] at hx
         simp [hx] at hno
-    envOk := Fir.Proof.Shape.envOk_bindAll (fd.params.map Prod.fst) _ logical .leaf
-      (fun _ _ h => by simp [Src.NatMap.get?] at h) hpsOk hvalsOk
+    envOk := henv0
     envRepOk := fun x v _ hx => by
       have hm : x ∈ fd.params.map Prod.fst :=
         Classical.byContradiction fun hnot => by
@@ -581,18 +590,21 @@ theorem ArrActivation.return_value
       obtain ⟨_, u', hu', hvu⟩ := before.owned.uniqOk y (hretU hru y rfl)
       have : u' = value := Option.some.inj (hu'.symm.trans ownValue); subst this
       exact hvu.sameRefs (fun k => by simpa using refs k)
-  have hcodeOk := before.shape.codeOk
+  obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
   cases hcodeOk with | ret hargOk =>
   have hretValOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-      ((arrLayoutOf F).cert.fn source.fn).ret logical :=
-    Fir.Proof.Shape.argSound before.shape.envOk hargOk sourceValue
+      ((arrLayoutOf F).cert.fn source.fn).ret logical := by
+    rw [← href.retEq]
+    exact Fir.Proof.Shape.argSound henvFs hargOk sourceValue
   have hretFlow : Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert)
       (Fir.Shape.argShape ((arrLayoutOf F).cert.fn source.fn) arg)
       ((arrLayoutOf F).cert.fn source.fn).ret = true :=
     before.shape.codeFlows
   have hretRepOk : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
       ((arrLayoutOf F).cert.fn source.fn).ret value :=
-    flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le (arrShape_argOk_le hargOk))
+    href.flowOkRep_sound_rep hparts.allBoxedOk
+      (by rw [← href.retEq]; exact ShapeLeRep.of_le (arrShape_argOk_le hargOk))
       hretFlow (arrShape_arg_valRepOk before.shape ownValue havArg)
   have hretFit : WantFit ((arrLayoutOf F).retWidth source.fn) value :=
     arrShape_wantFit_ret hparts sourceLookup den hretValOk
@@ -1258,6 +1270,18 @@ private theorem armEdges_args_nil (alts : List Own.Alt) :
       · rfl
       · exact ih _ ke hm'
 
+private theorem armEdges_skeletonAlts_keys (n first : Nat) (ctors : List Lam.CtorInfo)
+    (sb : Nat) (alts : List Own.Plain.Alt) (next : Nat) :
+    (Cfg.Lower.armEdges next (skeletonAlts n first alts ctors sb)).map Prod.fst =
+      (Own.Plain.eraseAlts alts).map (·.key) := by
+  induction alts generalizing first next with
+  | nil => rfl
+  | cons a rest ih =>
+    cases a with
+    | mk key body =>
+      simp only [skeletonAlts, Own.Plain.eraseAlts, Cfg.Lower.armEdges, List.map_cons]
+      exact congrArg (key :: ·) (ih _ _)
+
 /-- Enter the selected branch of a `case` on the certified RC array route (via `CursorRaw.switch_step`). -/
 theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {uniqSets : ArrayUniq.ProgramUniqSets}
@@ -1271,7 +1295,12 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
     {key : Key.CtorKey} {body : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
     (sourceState : At F P source ρ saved (.case x alts default) rslots)
     (selected : ownCase key alts default = some body)
-    (hxTagged : (arrLayoutOf F).varWidth source.fn x = none)
+    (hxOk : (arrLayoutOf F).varWidth source.fn x = none ∨
+      ((arrTablesOf P pairs).known.natZero ≠ (arrTablesOf P pairs).known.natSucc ∧
+        Own.Plain.eraseAlts alts ≠ [] ∧
+        ∀ a ∈ Own.Plain.eraseAlts alts,
+          (arrTablesOf P pairs).known.natZero = some a.key ∨
+          (arrTablesOf P pairs).known.natSucc = some a.key))
     {addresses : AddressMap} {H : Own.Heap} {bound : Nat} {function : Cfg.Fun}
     (frame : ArrFrameState F P pairs lp addresses H.size bound function source target uniqSets)
     (range : source.fn < P.base.size) (real : bound ≤ supOf function)
@@ -1299,7 +1328,8 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
   obtain ⟨fd, block, edges, fallback, edge, targetBlock, sourceLookup, blockLookup,
     finished, terminal, choice, noArgs, forward, targetLookup, noParams, enteredLayout⟩ :=
     case_layout sourceState selected
-  have hswitchEdges : ∀ ke ∈ edges, ke.2.args = [] := by
+  have hswitchEdges : (∀ ke ∈ edges, ke.2.args = []) ∧
+      edges.map Prod.fst = (Own.Plain.eraseAlts alts).map (·.key) := by
     obtain ⟨fd0, scope0, ps0, acc0, next0, first0, lo0, sb0, lkp0, _, lay0, _⟩ := sourceState
     have hfdEq : fd0 = fd := Option.some.inj (lkp0.symm.trans sourceLookup)
     subst fd0
@@ -1316,7 +1346,7 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
     have htermEq : block0.term = .switch x edges fallback := hblkEq ▸ terminal
     simp only [block0, Cfg.Term.switch.injEq] at htermEq
     rw [← htermEq.2.1]
-    exact armEdges_args_nil _ next0
+    exact ⟨armEdges_args_nil _ next0, armEdges_skeletonAlts_keys _ _ _ _ _ next0⟩
   have hdNil : ∀ e', fallback = some e' → e'.args = [] := by
     obtain ⟨fd0, scope0, ps0, acc0, next0, first0, lo0, sb0, lkp0, _, lay0, _⟩ := sourceState
     have hfdEq : fd0 = fd := Option.some.inj (lkp0.symm.trans sourceLookup)
@@ -1338,7 +1368,27 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
     cases default with
     | none => simp [fallback0] at he'
     | some _ => simp only [fallback0, Option.map_some, Option.some.injEq] at he'; subst he'; rfl
-  have haltsNil := hswitchEdges
+  have haltsNil := hswitchEdges.1
+  have hedgesKeys := hswitchEdges.2
+  have hxOkEdges : (arrRawTablesOf F P pairs).varWidth source.fn x = none ∨
+      ((arrRawTablesOf F P pairs).base.known.natZero ≠ (arrRawTablesOf F P pairs).base.known.natSucc ∧
+        edges ≠ [] ∧
+        ∀ ke ∈ edges,
+          (arrRawTablesOf F P pairs).base.known.natZero = some ke.1 ∨
+          (arrRawTablesOf F P pairs).base.known.natSucc = some ke.1) := by
+    rcases hxOk with hnone | ⟨hdisj, hneNil, hnatAlts⟩
+    · exact .inl hnone
+    · right
+      refine ⟨hdisj, ?_, ?_⟩
+      · intro hempty; subst hempty
+        have : (Own.Plain.eraseAlts alts).map (·.key) = [] := hedgesKeys.symm
+        exact hneNil (List.map_eq_nil_iff.mp this)
+      · intro ke hke
+        have hmemK : ke.1 ∈ (Own.Plain.eraseAlts alts).map (·.key) := by
+          rw [← hedgesKeys]; exact List.mem_map.mpr ⟨ke, hke, rfl⟩
+        obtain ⟨a, ha, hkeyEq⟩ := List.mem_map.mp hmemK
+        rw [← hkeyEq]
+        exact hnatAlts a ha
   obtain ⟨original, actual, originalLookup, receipt, actualLookup⟩ :=
     arrConsumeAll_entry consuming range
   have originalEqual : original = fd := Option.some.inj (originalLookup.symm.trans sourceLookup)
@@ -1356,16 +1406,16 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
   rw [hsrc] at rawCursor
   obtain ⟨pins, accepted⟩ := arr_admitted_switch_checks pairs switches sourceLookup blockLookup terminal
   rcases CursorRaw.switch_step frame.lookup actualBlockLookup rawCursor finished terminal
-      hxTagged haltsNil hdNil frame.words frame.raws real (done { block with body := body' } actualBlockLookup)
+      hxOkEdges haltsNil hdNil frame.words frame.raws real (done { block with body := body' } actualBlockLookup)
       (lexical x value lookup) constructor choice actualTargetLookup noParams
       running mem context callers
-      (fun {F' starts off chunk state final} hF held hrun hl ho hC hfresh hnotFused => by
+      (fun {F' starts off chunk state final} hF held hrun hl ho hC hfresh hnotFused hxTagged => by
         have hnotOmit : ¬ RawW.OmitW ((arrLayoutOf F).varWidth source.fn)
             (Fused (arrTablesOf P pairs) function) x := by
           intro hOmit
           rcases hOmit with h1 | h2
           · exact hnotFused h1
-          · rw [hxTagged] at h2; cases h2
+          · rw [arrRawTablesOf_varWidth] at hxTagged; rw [hxTagged] at h2; cases h2
         have hneArr : key ≠ .arr :=
           arr_selectEdge_ne_arr hrun (arr_keyKind_arr_none hnoArr hnoZ hnoS) accepted choice
         have hdis : Dispatches (arrTablesOf P pairs) H value edges :=
@@ -1494,26 +1544,53 @@ private theorem firCase_arrCode {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
       · simp only [Option.some.injEq] at hsel; subst hsel; exact hal.1
       · exact ih hal.2 hsel
 
-private theorem firCase_switchOrSuccVars {K : Lam.Known} {key : Key.CtorKey} {alts : List Fir.Alt}
+private theorem firCase_codeOkBound {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {fs : Fir.Shape.FunShapes} {fact : Fir.Shape.NatBoundFact}
+    {key : Key.CtorKey} {alts : List Fir.Alt} {d : Option Fir.Code} {body : Fir.Code}
+    (hal : Fir.Shape.AltsOkBound F cert fs fact alts) (hd : Fir.Shape.OptOk F cert fs d)
+    (hsel : firCase key alts d = some body) :
+    Fir.Shape.CodeOk F cert fs body ∨
+      (fact.matchesKey F.known key = true ∧
+        Fir.Shape.CodeOk F cert (fs.refineVar fact.var fact.bound) body) := by
+  induction alts with
+  | nil =>
+    cases hd with
+    | absent => simp [firCase] at hsel
+    | present hc => simp only [firCase, Option.some.injEq] at hsel; subst hsel; exact .inl hc
+  | cons a rest ih =>
+    cases a with
+    | mk k b =>
+      cases hal with
+      | cons hb hrest =>
+        simp only [firCase] at hsel
+        split at hsel
+        · rename_i hkeq
+          simp only [Option.some.injEq] at hsel; subst hsel; subst hkeq
+          cases hm : fact.matchesKey F.known k with
+          | false => simp only [hm, Bool.false_eq_true, ↓reduceIte] at hb; exact .inl hb
+          | true => simp only [hm, ↓reduceIte] at hb; exact .inr ⟨rfl, hb⟩
+        · exact ih hrest hsel
+
+private theorem firCase_nonNatSwitchVars {K : Lam.Known} {key : Key.CtorKey} {alts : List Fir.Alt}
     {d : Option Fir.Code} {body : Fir.Code} (hsel : firCase key alts d = some body)
     {s : Src.NatSet} {y : Nat}
-    (hy : (Raw.switchOrSuccVars K body .leaf).contains y = true) :
-    (Raw.switchOrSuccOpt K d (Raw.switchOrSuccAlts K alts s)).contains y = true := by
+    (hy : (Raw.nonNatSwitchVars K body .leaf).contains y = true) :
+    (Raw.nonNatSwitchOpt K d (Raw.nonNatSwitchAlts K alts s)).contains y = true := by
   induction alts generalizing s with
   | nil =>
     cases d with
     | none => simp [firCase] at hsel
     | some c =>
       simp only [firCase, Option.some.injEq] at hsel; subst hsel
-      exact switchOrSuccVars_of_leaf K c s y hy
+      exact nonNatSwitchVars_of_leaf K c s y hy
   | cons a rest ih =>
     cases a with
     | mk k b =>
       simp only [firCase] at hsel
       split at hsel
       · simp only [Option.some.injEq] at hsel; subst hsel
-        exact switchOrSuccOpt_mono K d _ y
-          (switchOrSuccAlts_mono K rest _ y (switchOrSuccVars_of_leaf K b s y hy))
+        exact nonNatSwitchOpt_mono K d _ y
+          (nonNatSwitchAlts_mono K rest _ y (nonNatSwitchVars_of_leaf K b s y hy))
       · exact ih hsel
 
 section CaseStep
@@ -1620,13 +1697,26 @@ theorem arr_case_result
           Option.some.inj (actualLookup.symm.trans before.frame.lookup)
         subst actual
         have real := arrChecked_consumed_sup admission.scopedProgram range sourceLookup fdLookup receipt
-        have hxTagged : (arrLayoutOf F).varWidth source.fn x = none := by
-          apply before.shape.noSwitchRaw x
-          simp only [Own.Plain.eraseCode, Raw.switchOrSuccVars]
-          exact switchOrSuccOpt_mono F.known _ _ x
-            (switchOrSuccAlts_mono F.known _ _ x (by simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]))
+        have hxOk : (arrLayoutOf F).varWidth source.fn x = none ∨
+            ((arrTablesOf P pairs).known.natZero ≠ (arrTablesOf P pairs).known.natSucc ∧
+              Own.Plain.eraseAlts alts ≠ [] ∧
+              ∀ a ∈ Own.Plain.eraseAlts alts,
+                (arrTablesOf P pairs).known.natZero = some a.key ∨
+                (arrTablesOf P pairs).known.natSucc = some a.key) := by
+          by_cases hnat : Raw.isNatCaseAlts F.known (Own.Plain.eraseAlts alts) = true
+          · right
+            rw [known]
+            simp only [Raw.isNatCaseAlts, Bool.and_eq_true, bne_iff_ne, Bool.not_eq_true',
+              List.isEmpty_eq_false_iff, List.all_eq_true, Bool.or_eq_true, beq_iff_eq] at hnat
+            exact ⟨hnat.1.1, hnat.1.2, hnat.2⟩
+          · left
+            apply before.shape.noSwitchRaw x
+            simp only [Own.Plain.eraseCode, Raw.nonNatSwitchVars, hnat, Bool.false_eq_true, ↓reduceIte]
+            exact nonNatSwitchOpt_mono F.known _ _ x
+              (nonNatSwitchAlts_mono F.known _ _ x
+                (by simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]))
         rcases arr_case_entry admission.consuming admission.switches admission.noArrCtor
-            admission.noArrNatZero admission.noArrNatSucc before.layout chosen hxTagged before.frame
+            admission.noArrNatZero admission.noArrNatSucc before.layout chosen hxOk before.frame
             nativeRange real before.fused ownedLookup ctor heap.ready heap.compatible
             before.running callers with success | failure
         · obtain ⟨after, final, cost, layout, frame, trace, running, sameFn, fused⟩ := success
@@ -1648,8 +1738,24 @@ theorem arr_case_result
             rcases hΓb with rfl | rfl
             · exact before.uok
             · exact before.uok.setCtor x key
-          have hcodeOk := before.shape.codeOk
-          cases hcodeOk with | case haltsOk hoptOk =>
+          obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+          have hnextCode : ∃ fs' : Fir.Shape.FunShapes,
+              FsRefines fs' ((arrLayoutOf F).cert.fn source.fn) ∧
+              ArrCodeOk F fs' sourceEnv (Own.Plain.eraseCode body) ∧
+              Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fs' sourceEnv := by
+            rcases hco0 with hcodeOk | ⟨b, fact, alts', d', rv, hEq, hgetB, hbound, haltsB, hdB⟩
+            · cases hcodeOk with | case haltsOk hoptOk =>
+              exact ⟨fs, href, .inl (erased ▸ firCase_codeOk haltsOk hoptOk selected), henvFs⟩
+            · simp only [Own.Plain.eraseCode, Fir.Code.case.injEq] at hEq
+              obtain ⟨rfl, rfl, rfl⟩ := hEq
+              have hrvEq : rv = logical := Option.some.inj (hgetB.symm.trans lookup)
+              subst hrvEq
+              rcases firCase_codeOkBound haltsB hdB selected with hplain | ⟨hmatch, hrefBody⟩
+              · exact ⟨fs, href, .inl (erased ▸ hplain), henvFs⟩
+              · obtain ⟨n, hgetVar, hltN⟩ := hbound key fields constructor hmatch
+                exact ⟨fs.refineVar fact.var fact.bound, href.refineVar fact.var fact.bound,
+                  .inl (erased ▸ hrefBody),
+                  Fir.Proof.Shape.envOk_refineVar henvFs hgetVar hltN⟩
           have hflows := before.shape.codeFlows
           simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Bool.and_eq_true] at hflows
           have harrC := before.shape.arrCode
@@ -1665,13 +1771,14 @@ theorem arr_case_result
               sourceJoins ownedJoins body := by
             rw [sameFn]
             exact {
-              codeOk := by rw [erased]; exact firCase_codeOk haltsOk hoptOk selected
+              codeOk := hnextCode
               codeFlows := by rw [erased]; exact firCase_codeFlows hflows.1 hflows.2 selected
               arrCode := by rw [erased]; exact firCase_arrCode harrC.1 harrC.2 selected
               noSwitchRaw := fun y hy => by
                 apply before.shape.noSwitchRaw y
                 rw [erased] at hy
-                simpa [Own.Plain.eraseCode, Raw.switchOrSuccVars] using firCase_switchOrSuccVars selected hy
+                simp only [Own.Plain.eraseCode, Raw.nonNatSwitchVars]
+                exact firCase_nonNatSwitchVars selected hy
               envOk := before.shape.envOk
               envRepOk := fun z v hz hv => before.shape.envRepOk z v (hΓbAvail z hz) hv
               immEnvRepOk := before.shape.immEnvRepOk
@@ -1956,57 +2063,67 @@ theorem arr_jump_result
         fun fd fdLookup label block blockLookup =>
           checked_block_params admission.scopedProgram sourceRange sourceLookup fdLookup blockLookup
       have hparts := admission.arrLayoutParts
-      have hcodeOk := before.shape.codeOk
+      obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+      have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
       cases hcodeOk with | jmp hargsOk =>
       have hmemE := lookupJ_mem found
       have hmemO := lookupJ_own_mem ownedLookup
       have hjeOk := before.shape.joinsOk entry hmemE.1
+      obtain ⟨fsJ, hrefJ, hpsJ, hbodyJ, hflowsJ, harrJ, hnswJ, henvJ⟩ := hjeOk
       have hid : entry.id = j := Own.Plain.Fir.lookupJ_id found
-      have hpsOk : Fir.Shape.ParamsOk ((arrLayoutOf F).cert.fn source.fn) entry.params
-          (((arrLayoutOf F).cert.fn source.fn).join j) := hid ▸ hjeOk.1
-      have hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-          (((arrLayoutOf F).cert.fn source.fn).join j) ws :=
-        arrShape_args_valOk before.shape.envOk hargsOk sourceArgs
+      have hjoinEq : fs.join j = fsJ.join j := by
+        rw [href.join_eq j, hrefJ.join_eq j]
+      have hpsOkJ : Fir.Shape.ParamsOk fsJ entry.params (fsJ.join j) := hid ▸ hpsJ
+      have hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc (fsJ.join j) ws := by
+        rw [← hjoinEq]
+        exact arrShape_args_valOk henvFs hargsOk sourceArgs
       have hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory))
-          (((arrLayoutOf F).cert.fn source.fn).join j) vs :=
-        arrShape_args_valRepOk hparts before.shape hargsOk before.shape.codeFlows ownArgs havArgs
+          (fsJ.join j) vs := by
+        rw [← hjoinEq]
+        exact arrShape_args_valRepOk hparts before.shape href hargsOk
+          (by rw [href.join_eq j]; exact before.shape.codeFlows) ownArgs havArgs
       have hfit : WantsFit (eo.params.map ((arrLayoutOf F).varWidth source.fn)) vs := by
-        rw [params]; exact arrShape_wantsFit_params hparts sourceLookup hpsOk hvalsOk hds
+        rw [params]; exact arrShape_wantsFit_params hparts sourceLookup hrefJ hpsOkJ hvalsOk hds
       rcases arr_jump_entry admission.consuming before.layout ownedLookup ownArgs arity hfit before.frame
           nativeRange real realParams before.running memory context callers with entered | failure
       · obtain ⟨after, final, cost, afterLayout, afterFrame, trace, costBound, running, sameFn,
           fused⟩ := entered
+        have henvFsJ : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fsJ
+            (Fir.bindAll entry.env entry.params ws) :=
+          Fir.Proof.Shape.envOk_bindAll entry.params _ ws entry.env henvJ hpsOkJ hvalsOk
         have hshapeJ : ArrShapeState F H addresses memory after.fn Γb
             (Fir.bindAll entry.env entry.params ws) (Own.bindAll eo.env eo.params vs)
             (entry.after rest) (eo.after resto) eo.body := by
           rw [sameFn]
           refine {
-            codeOk := by rw [erased]; exact hjeOk.2.1
-            codeFlows := by rw [erased]; exact hjeOk.2.2.1
-            arrCode := by rw [erased]; exact hjeOk.2.2.2.1
-            noSwitchRaw := fun y hy => by rw [erased] at hy; exact hjeOk.2.2.2.2.1 y hy
-            envOk := Fir.Proof.Shape.envOk_bindAll entry.params _ ws entry.env
-              hjeOk.2.2.2.2.2 hpsOk hvalsOk
+            codeOk := ⟨fsJ, hrefJ, .inl (erased ▸ hbodyJ), henvFsJ⟩
+            codeFlows := by rw [erased]; exact hflowsJ
+            arrCode := by rw [erased]; exact harrJ
+            noSwitchRaw := fun y hy => by rw [erased] at hy; exact hnswJ y hy
+            envOk := fun z w hz => Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
+              _ _ w (hrefJ.var_le z) (henvFsJ z w hz)
             envRepOk := fun y val hy hv => by
               rcases hΓbCases y hy with hp | himm | ⟨hlex, hav0⟩
               · rw [params] at hv
-                exact arrShape_bindAll_repOk hpsOk hrepsOk y val hp hv
+                exact (hrefJ.valRepOk_iff y val).mp (arrShape_bindAll_repOk hpsOkJ hrepsOk y val hp hv)
               · obtain ⟨v', hv', himmV⟩ := state.immOk y himm
                 have hEqV : v' = val := Option.some.inj (hv'.symm.trans hv); subst hEqV
                 rw [params] at hv
-                exact arrShape_bindAll_immRepOk hpsOk hrepsOk
-                  (fun z u hz hu => before.shape.joinsImmRepOk eo hmemO.1 z u hz hu) y v' hv himmV
+                exact (hrefJ.valRepOk_iff y v').mp (arrShape_bindAll_immRepOk hpsOkJ hrepsOk
+                  (fun z u hz hu => (hrefJ.valRepOk_iff z u).mpr
+                    (before.shape.joinsImmRepOk eo hmemO.1 z u hz hu)) y v' hv himmV)
               · rw [params, Own.Plain.get_bindAll_untouched _ _ _ _ (hLexFresh y hlex),
                   hLexAgree y hlex] at hv
                 exact before.shape.envRepOk y val hav0 hv
             immEnvRepOk := fun y v hv himmV => by
               rw [params] at hv
-              exact arrShape_bindAll_immRepOk hpsOk hrepsOk
-                (fun z u hz hu => before.shape.joinsImmRepOk eo hmemO.1 z u hz hu) y v hv himmV
+              exact (hrefJ.valRepOk_iff y v).mp (arrShape_bindAll_immRepOk hpsOkJ hrepsOk
+                (fun z u hz hu => (hrefJ.valRepOk_iff z u).mpr
+                  (before.shape.joinsImmRepOk eo hmemO.1 z u hz hu)) y v hv himmV)
             joinsOk := fun je hje => by
               rcases hmemE.2 je hje with hmem | rfl
               · exact before.shape.joinsOk je hmem
-              · exact hjeOk
+              · exact ⟨fsJ, hrefJ, hpsJ, hbodyJ, hflowsJ, harrJ, hnswJ, henvJ⟩
             joinsImmRepOk := fun je hje z u hz hu => by
               rcases hmemO.2 je hje with hmem | rfl
               · exact before.shape.joinsImmRepOk je hmem z u hz hu
@@ -2212,7 +2329,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
     rw [hpw]
     change WantsFit ((entryBlock.params.map Prod.fst).map ((arrLayoutOf F).varWidth source.fn)) fields
     rw [entryParams]
-    exact arrShape_wantsFit_params hparts sourceLookup hpsOk hvalsOk den
+    exact arrShape_wantsFit_params hparts sourceLookup (FsRefines.refl _) hpsOk hvalsOk den
   have length : entryBlock.params.length = fields.length := entryLength.trans arity.symm
   have hpsReal : ∀ p ∈ ({ entryBlock with body := entryBody } : Cfg.Block).params,
       p.1 < funcFirst bodies source.fn sourceFunction := by
@@ -2527,18 +2644,19 @@ theorem arr_call_result
   rw [ite_eq_left arity]
   -- Shape & width-fit facts for the call arguments and return value
   have hparts := admission.arrLayoutParts
-  have hcodeOk := before.shape.codeOk
-  cases hcodeOk with | bind hrhsOk _ =>
+  obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+  cases hcodeOk with | bind hrhsOk hkOk =>
   obtain ⟨hargsOk, hretValFn, hretLeRep⟩ := rhsOk_call_inv hrhsOk
   have hflows := before.shape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Fir.ShapeInfer.rhsFlowsData,
     Bool.and_eq_true] at hflows
   have hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
       ((arrLayoutOf F).cert.fn f).params logical :=
-    arrShape_args_valOk before.shape.envOk hargsOk sourceArgs
+    arrShape_args_valOk henvFs hargsOk sourceArgs
   have hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory))
       ((arrLayoutOf F).cert.fn f).params fields :=
-    arrShape_args_valRepOk hparts before.shape hargsOk hflows.1.1 ownArgs havArgs
+    arrShape_args_valRepOk hparts before.shape href hargsOk hflows.1.1 ownArgs havArgs
   obtain ⟨hpsCallee, _⟩ := hparts.checked.funs f calleeSource calleeLookup
   obtain ⟨bodyCallee, _, bodyCalleeLkp, _, _, _, _⟩ :=
     checked_owned_body admission.scopedProgram calleeLookup
@@ -2555,7 +2673,7 @@ theorem arr_call_result
     rw [← calleeParamsEq, List.map_map]; rfl
   have hfitArgs : WantsFit ((arrRawTablesOf F P pairs).paramWidths f 0) fields := by
     rw [hpwCallee]
-    exact arrShape_wantsFit_params hparts calleeLookup hpsCallee hvalsOk den
+    exact arrShape_wantsFit_params hparts calleeLookup (FsRefines.refl _) hpsCallee hvalsOk den
   have hcons := arrConsume_user_call (P := P) (l := layoutOf P) (L := arrLayoutOf F)
     (f := source.fn) (x := x) (args := args) (arrUniqSetsOf F bodies borrows uniqs) true range
   obtain ⟨actual, restTail, hactEq, hrestTail, rawCursor⟩ := before.frame.cursor.next head
@@ -2651,13 +2769,19 @@ theorem arr_call_result
             have hr' := Own.Plain.balance_resume returned.balance
             refine Own.Plain.SameRefs.balance ?_ hr'
             intro l; simp only [List.cons_append, refsIn_append, refsIn]; omega
+          have hvalOkXFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+              (fs.var x) value :=
+            hretValFn value returned.retValOk
           have hvalOkX : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
               (((arrLayoutOf F).cert.fn source.fn).var x) value :=
-            hretValFn value returned.retValOk
+            Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ value
+              (href.var_le x) hvalOkXFs
           have hrepOkX : RawW.ValRepOk (arrLayoutOf F).cert
               (arrRepModel returned.heap returned.addresses returned.memory)
               (((arrLayoutOf F).cert.fn source.fn).var x) returned.value :=
-            flowOkRep_sound_rep hparts.allBoxedOk hretLeRep hflows.1.2 returned.retRepOk
+            flowOkRep_sound_rep hparts.allBoxedOk
+              (ShapeLeRep.trans hretLeRep (ShapeLeRep.of_le (href.var_le x)))
+              hflows.1.2 returned.retRepOk
           have hfitX : WantFit ((arrLayoutOf F).varWidth source.fn x) returned.value :=
             arrShape_wantFit_var hparts sourceLookup returned.den hvalOkX
           have returnStep : Lir.step (arrSourceStage P (arrRawSource config F P pairs) main ll)
@@ -2752,7 +2876,9 @@ theorem arr_call_result
               have hshape' := arrShape_bind_update
                 (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x)
                 before.shape heap.ready heap.ordered
-                returned.arrKinds returned.liveBack before.lexical.2.2.2.1 hvalOkX hrepOkX
+                returned.arrKinds returned.liveBack before.lexical.2.2.2.1
+                ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
+                hvalOkX hrepOkX
                 (fun z hne hz => by
                   have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
                     simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.addUniqOwn,
@@ -2819,7 +2945,9 @@ theorem arr_call_result
               have hshape' := arrShape_bind_update
                 (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
                 before.shape heap.ready heap.ordered
-                returned.arrKinds returned.liveBack before.lexical.2.2.2.1 hvalOkX hrepOkX
+                returned.arrKinds returned.liveBack before.lexical.2.2.2.1
+                ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
+                hvalOkX hrepOkX
                 (fun z hne hz => by
                   have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
                     simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.addOwn,
@@ -2973,16 +3101,18 @@ theorem arr_tail_result
     Own.Plain.PrivPreserved.refl before.owned.privNoEdge
   have history : HeapHistory H.size addresses H.size addresses := ⟨Nat.le_refl _, fun _ _ => rfl⟩
   have hparts := admission.arrLayoutParts
-  have hcodeOk := before.shape.codeOk
+  obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
   cases hcodeOk with | tcall hargsOk hretLe =>
+  rw [href.retEq] at hretLe
   have hflows := before.shape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Bool.and_eq_true] at hflows
   have hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
       ((arrLayoutOf F).cert.fn f).params logical :=
-    arrShape_args_valOk before.shape.envOk hargsOk sourceArgs
+    arrShape_args_valOk henvFs hargsOk sourceArgs
   have hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory))
       ((arrLayoutOf F).cert.fn f).params fields :=
-    arrShape_args_valRepOk hparts before.shape hargsOk hflows.1 ownArgs havArgs
+    arrShape_args_valRepOk hparts before.shape href hargsOk hflows.1 ownArgs havArgs
   rw [Fir.eval_tcall, sourceArgs]
   simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
   rw [Fir.evalCall_of F clock calleeLookup logical]
@@ -3072,7 +3202,7 @@ theorem arr_tail_result
       rw [← calleeParamsEq, List.map_map]; rfl
     have hfitArgs : WantsFit ((arrRawTablesOf F P pairs).paramWidths f 0) fields := by
       rw [hpwCallee]
-      exact arrShape_wantsFit_params hparts calleeLookup hpsCallee hvalsOk den
+      exact arrShape_wantsFit_params hparts calleeLookup (FsRefines.refl _) hpsCallee hvalsOk den
     rcases CursorRaw.tail_step before.frame.lookup consumedBlock position finished terminal
         before.frame.words before.frame.raws hsup frameArgs hfitArgs
         before.running memory context callers with success | failure

@@ -36,8 +36,14 @@ open IxCC IxCC.Own.Plain IxCC.Cfg.Rc
 
 /-! ## 1. Axiom fences -/
 
+/-- info: 'IxCC.Fir.Proof.Shape.checkSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.Shape.checkSound
+
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.CursorRaw.step_prim_nonWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.CursorRaw.step_prim_nonWord
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.CursorRaw.switch_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.CursorRaw.switch_step
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_public_entry_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_public_entry_eval_sim
@@ -53,10 +59,11 @@ private structure RawNatLirStats where
   retagOrCount : Nat
   binOps : List Lir.BinOp
   selectCount : Nat
+  brEqZeroCount : Nat
   deriving Repr, DecidableEq
 
 private def inspectFunc (F : Lir.Func) : RawNatLirStats :=
-  F.blocks.foldl (init := ⟨0, 0, 0, [], 0⟩) fun st b =>
+  F.blocks.foldl (init := ⟨0, 0, 0, [], 0, 0⟩) fun st b =>
     let st1 := b.body.foldl (init := st) fun acc s =>
       match s with
       | .assign _ (.bin o .w64 _ (.imm k)) =>
@@ -71,6 +78,7 @@ private def inspectFunc (F : Lir.Func) : RawNatLirStats :=
       | _ => acc
     match b.term with
     | .brOvf .. => { st1 with brOvfCount := st1.brOvfCount + 1 }
+    | .br .eq .w64 _ (.imm 0) _ _ => { st1 with brEqZeroCount := st1.brEqZeroCount + 1 }
     | _ => st1
 
 private def lowerArray (F : Fir.Program) : Option Lir.Program := do
@@ -469,5 +477,340 @@ private def progStepLoop : Fir.Program :=
 -- while `fuel` (`v2`, `v8`), `rem` (`v6`), and `half` (`v9`) stay bounded or raw where inferred.
 -- Verify exact parity across all inputs!
 #guard checkParity progStepLoop 0 [[0, 7], [5, 6], [10, 7], [15, 27]]
+
+/-! ## 9. Fixture 5: `CodeOk.caseNatBound` branch narrowing (`if 10^9 < x then 1 else x*x + x + 2`) -/
+
+-- Exported `guardedEntry (x : Nat) : Nat`:
+--   b := natBlt [1000000000, x]   -- true iff 1000000000 < x
+--   case b of
+--   | true  => ret 1
+--   | false => tcall guardedPoly [x]   -- narrowed to `natLt 1000000001`!
+-- Internal `guardedPoly (x : Nat) : Nat`:
+--   sq := x * x; s1 := sq + x; s2 := s1 + 2; ret s2
+private def guardedPolyFun : Fir.Fun :=
+  { key := .const 980 []
+    params := [(0, .tobj)]
+    vars := 4
+    body :=
+      .bind 1 (.prim .natMul [.var 0, .var 0])
+        (.bind 2 (.prim .natAdd [.var 1, .var 0])
+          (.bind 3 (.prim .natAdd [.var 2, .lit (.nat 2)])
+            (.ret (.var 3)))) }
+
+private def guardedEntryFun : Fir.Fun :=
+  { key := .const 981 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .bind 1 (.prim .natBlt [.lit (.nat 1000000000), .var 0])
+        (.case 1
+          [ .mk boolTrueKey (.ret (.lit (.nat 1))),
+            .mk boolFalseKey (.tcall 1 [.var 0]) ]
+          none) }
+
+private def progGuarded : Fir.Program :=
+  { funs := Src.NatMap.ofDense [guardedEntryFun, guardedPolyFun]
+    size := 2
+    exports := [0]
+    ctors := boolCtors
+    known := boolKnown }
+
+-- `ShapeInfer` infers `guardedPoly`'s param `x : natLt 1000000001` and `Fir.Shape.check` accepts it!
+#guard
+  let cert := Fir.ShapeInfer.infer progGuarded
+  Fir.Shape.check progGuarded cert &&
+    (cert.fn 1).var 0 == .natLt 1000000001
+
+-- `guardedPoly` lowers with ZERO `brOvf`, ZERO `shr 1` untags, ZERO `or 1` retags, direct `mul.64` + `add.64`!
+#guard match lowerArray progGuarded with
+  | none => false
+  | some lp =>
+    match lp.funcs[1]? with
+    | none => false
+    | some fn =>
+      let st := inspectFunc fn
+      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+        st.binOps.contains .mul && st.binOps.contains .add
+
+#guard checkParity progGuarded 0 [[0], [1], [1000], [1000000], [1000000000], [1000000001], [2000000000]]
+#guard evalFirNat progGuarded 0 [1000000000] == some 1000000001000000002
+#guard evalFirNat progGuarded 0 [1000000001] == some 1
+
+/-! ## 10. Fixture 6: All 4 `natBlt`/`natBle` branch-narrowing orientations (`x < k`, `x ≤ k`, `!(k < x)`, `!(k ≤ x)`) -/
+
+private def orientHelperFun : Fir.Fun :=
+  { key := .const 982 []
+    params := [(0, .tobj)]
+    vars := 3
+    body :=
+      .bind 1 (.prim .natMul [.var 0, .var 0])
+        (.bind 2 (.prim .natAdd [.var 1, .lit (.nat 7)])
+          (.ret (.var 2))) }
+
+-- Entry 0: `x < 1000` (true branch narrows `x : natLt 1000`)
+private def orientLtEntry : Fir.Fun :=
+  { key := .const 983 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .bind 1 (.prim .natBlt [.var 0, .lit (.nat 1000)])
+        (.case 1
+          [ .mk boolTrueKey (.tcall 3 [.var 0]),
+            .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+          none) }
+
+-- Entry 1: `x ≤ 1000` (true branch narrows `x : natLt 1001`)
+private def orientLeEntry : Fir.Fun :=
+  { key := .const 984 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .bind 1 (.prim .natBle [.var 0, .lit (.nat 1000)])
+        (.case 1
+          [ .mk boolTrueKey (.tcall 3 [.var 0]),
+            .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+          none) }
+
+-- Entry 2: `!(1000 ≤ x)` (false branch narrows `x : natLt 1000`)
+private def orientNotGeEntry : Fir.Fun :=
+  { key := .const 985 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .bind 1 (.prim .natBle [.lit (.nat 1000), .var 0])
+        (.case 1
+          [ .mk boolTrueKey (.ret (.lit (.nat 0))),
+            .mk boolFalseKey (.tcall 3 [.var 0]) ]
+          none) }
+
+private def progOrient : Fir.Program :=
+  { funs := Src.NatMap.ofDense [orientLtEntry, orientLeEntry, orientNotGeEntry, orientHelperFun]
+    size := 4
+    exports := [0, 1, 2]
+    ctors := boolCtors
+    known := boolKnown }
+
+#guard
+  let cert := Fir.ShapeInfer.infer progOrient
+  Fir.Shape.check progOrient cert &&
+    (cert.fn 3).var 0 == .natLt 1001
+
+#guard match lowerArray progOrient with
+  | none => false
+  | some lp =>
+    match lp.funcs[3]? with
+    | none => false
+    | some fn =>
+      let st := inspectFunc fn
+      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+        st.binOps.contains .mul && st.binOps.contains .add
+
+#guard checkParity progOrient 0 [[0], [999], [1000], [1001]]
+#guard checkParity progOrient 1 [[0], [999], [1000], [1001]]
+#guard checkParity progOrient 2 [[0], [999], [1000], [1001]]
+
+/-! ## 11. Negative controls for `Fir.Shape.check` `caseNatBound` -/
+
+-- 11a. Colliding `boolTrue = boolFalse` must reject narrowing `x : natLt 100`
+#guard
+  let badKnown : Lam.Known := { boolFalse := some boolFalseKey, boolTrue := some boolFalseKey }
+  let P : Fir.Program := { progGuarded with known := badKnown }
+  let cert := Fir.ShapeInfer.infer progGuarded
+  !Fir.Shape.check P cert
+
+-- 11b. Swapped arm (using the narrowed bound in the FALSE arm of `x < 1000`) must be rejected
+#guard
+  let swappedEntry : Fir.Fun :=
+    { key := .const 986 []
+      params := [(0, .tobj)]
+      vars := 2
+      body :=
+        .bind 1 (.prim .natBlt [.var 0, .lit (.nat 1000)])
+          (.case 1
+            [ .mk boolTrueKey (.ret (.lit (.nat 0))),
+              .mk boolFalseKey (.tcall 1 [.var 0]) ]
+            none) }
+  let P : Fir.Program :=
+    { funs := Src.NatMap.ofDense [swappedEntry, guardedPolyFun]
+      size := 2
+      exports := [0]
+      ctors := boolCtors
+      known := boolKnown }
+  let fakeCert := Fir.ShapeInfer.infer progGuarded
+  !Fir.Shape.check P fakeCert
+
+-- 11c. Self-bound (`b = fact.var`) must be rejected by `Fir.Shape.check` when trying to narrow `b`
+#guard
+  let selfEntry : Fir.Fun :=
+    { key := .const 986 []
+      params := [(0, .tobj)]
+      vars := 1
+      body :=
+        .bind 0 (.prim .natBlt [.var 0, .lit (.nat 1000)])
+          (.case 0
+            [ .mk boolTrueKey (.tcall 1 [.var 0]),
+              .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+            none) }
+  let P : Fir.Program :=
+    { funs := Src.NatMap.ofDense [selfEntry, guardedPolyFun]
+      size := 2
+      exports := [0]
+      ctors := boolCtors
+      known := boolKnown }
+  let fakeCert := Fir.ShapeInfer.infer progGuarded
+  !Fir.Shape.check P fakeCert
+
+/-! ## 12. Fixture 7: Raw `Nat` `.case` (`natZero`/`natSucc`) + `.proj _ natSucc 0` fuel loop -/
+
+private def natZeroKey : Key.CtorKey := .src 962
+private def natSuccKey : Key.CtorKey := .src 963
+
+private def natCtors : List Lam.CtorInfo :=
+  boolCtors ++
+    [ { key := natZeroKey, tag := 0, arity := 0 },
+      { key := natSuccKey, tag := 1, arity := 1 } ]
+
+private def natKnown : Lam.Known :=
+  { boolFalse := some boolFalseKey
+    boolTrue := some boolTrueKey
+    natZero := some natZeroKey
+    natSucc := some natSuccKey }
+
+-- Internal `fuelSum (fuel acc : Nat) : Nat` using structural `Nat` `.case` + `.proj _ natSucc 0`:
+--   jp loop(k, a):
+--     case k of
+--     | natZero => ret a
+--     | natSucc =>
+--         k' := proj k natSucc 0
+--         s  := a + k
+--         a' := s &&& 1048575
+--         jmp loop(k', a')
+-- Exported `fuelEntry (n : Nat) : Nat`:
+--   if 1000 < n then ret 0 else tcall fuelSum [n, 0]
+-- (Combines Part 1 branch narrowing AND Part 2 raw `Nat` `.case` + `.proj natSucc`!)
+private def fuelSumFun : Fir.Fun :=
+  { key := .const 987 []
+    params := [(0, .tobj), (1, .tobj)]
+    vars := 7
+    body :=
+      .jp 0 [2, 3] true
+        (.case 2
+          [ .mk natZeroKey (.ret (.var 3)),
+            .mk natSuccKey
+              (.bind 4 (.proj 2 natSuccKey 0)
+                (.bind 5 (.prim .natAdd [.var 3, .var 2])
+                  (.bind 6 (.prim .natLand [.lit (.nat 1048575), .var 5])
+                    (.jmp 0 [.var 4, .var 6])))) ]
+          none)
+        (.jmp 0 [.var 0, .var 1]) }
+
+private def fuelEntryFun : Fir.Fun :=
+  { key := .const 988 []
+    params := [(0, .tobj)]
+    vars := 2
+    body :=
+      .bind 1 (.prim .natBlt [.lit (.nat 1000), .var 0])
+        (.case 1
+          [ .mk boolTrueKey (.ret (.lit (.nat 0))),
+            .mk boolFalseKey (.tcall 1 [.var 0, .lit (.nat 0)]) ]
+          none) }
+
+private def progFuel : Fir.Program :=
+  { funs := Src.NatMap.ofDense [fuelEntryFun, fuelSumFun]
+    size := 2
+    exports := [0]
+    ctors := natCtors
+    known := natKnown }
+
+-- Verify `fuelSum` keeps `k` (`v2`) and `k'` (`v4`) raw `.w64` (not blocked by `nonNatSwitchVars`),
+-- lowers with ZERO `brOvf`, ZERO `shr 1` untags, ZERO `or 1` retags, emits `br .eq .w64 _ 0`
+-- (from `natSwitchRaw`) and `sub.64` (from raw `natSucc` `.proj`)!
+#guard
+  let L := Cfg.Rc.Raw.inferArr progFuel
+  L.varWidth 1 0 == some .w16 && L.varWidth 1 2 == some .w16 && L.varWidth 1 4 == some .w16
+
+#guard match lowerArray progFuel with
+  | none => false
+  | some lp =>
+    match lp.funcs[1]? with
+    | none => false
+    | some fn =>
+      let st := inspectFunc fn
+      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+        st.brEqZeroCount ≥ 1 && st.binOps.contains .sub
+
+#guard checkParity progFuel 0 [[0], [1], [2], [10], [100], [1000], [1001]]
+#guard evalFirNat progFuel 0 [10] == some 55
+#guard evalFirNat progFuel 0 [100] == some 5050
+#guard evalFirNat progFuel 0 [1000] == some 500500
+#guard evalFirNat progFuel 0 [1001] == some 0
+
+/-! ## 13. Fixture 8: Raw `Nat` `.proj _ natSucc 0` into a tagged destination (`deliverRaw` path) -/
+
+-- `rawProjTaggedHelper (k : Nat) : Nat`: `k` is raw `.w64` (`natLt 1001`),
+-- `res := proj k natSucc 0` is returned from a function whose second arm returns a tagged `any`
+-- or an unbounded `Nat` parameter `m`, so `res` is tagged (`varWidth = none`) while `k` is raw!
+private def rawProjTaggedHelper : Fir.Fun :=
+  { key := .const 989 []
+    params := [(0, .tobj), (1, .tobj)]
+    vars := 3
+    body :=
+      .case 0
+        [ .mk natZeroKey (.ret (.var 1)),
+          .mk natSuccKey
+            (.bind 2 (.proj 0 natSuccKey 0)
+              (.ret (.var 2))) ]
+        none }
+
+private def rawProjTaggedEntry : Fir.Fun :=
+  { key := .const 990 []
+    params := [(0, .tobj), (1, .tobj)]
+    vars := 3
+    body :=
+      .bind 2 (.prim .natBlt [.lit (.nat 1000), .var 0])
+        (.case 2
+          [ .mk boolTrueKey (.ret (.var 1)),
+            .mk boolFalseKey (.tcall 1 [.var 0, .var 1]) ]
+          none) }
+
+private def progRawProjTagged : Fir.Program :=
+  { funs := Src.NatMap.ofDense [rawProjTaggedEntry, rawProjTaggedHelper]
+    size := 2
+    exports := [0]
+    ctors := natCtors
+    known := natKnown }
+
+#guard
+  let L := Cfg.Rc.Raw.inferArr progRawProjTagged
+  L.varWidth 1 0 == some .w16 && L.retWidth 1 == none
+
+#guard checkParity progRawProjTagged 0 [[0, 77], [1, 77], [2, 77], [42, 77], [1000, 77], [1001, 77]]
+#guard evalFirNat progRawProjTagged 0 [42, 77] == some 41
+#guard evalFirNat progRawProjTagged 0 [0, 77] == some 77
+
+-- Direct `LowerRaw.function` unit test for raw `natSucc` `.proj` into a tagged destination (`deliverRaw`)
+#guard
+  let blk : Cfg.Block :=
+    { params := [(0, Own.PSig.plain .tobj)]
+      body := [.bind 1 (.proj 0 natSuccKey 0)]
+      term := .ret (.var 1) }
+  let fd : Cfg.Fun :=
+    { key := .const 991 []
+      sig := { params := [Own.PSig.plain .tobj], result := .shared }
+      blocks := [blk]
+      vars := 2 }
+  let tbl : Rt.Lower.Tables := { emptyTables with ctors := natCtors, known := natKnown }
+  let R : Rt.LowerRaw.RawTables :=
+    { base := tbl
+      varWidth := fun _ x => if x == 0 then some .w64 else none
+      paramWidths := fun _ _ => [some .w64]
+      retWidth := fun _ => none }
+  match Rt.LowerRaw.function R 0 fd .internal with
+  | .error _ => false
+  | .ok fn =>
+    let lp : Lir.Program := { funcs := #[fn], main := 0 }
+    match Lir.eval lp 100 [UInt64.ofNat 42] X86.Memory.unmapped 0 with
+    | .ok ([w], _) => w.toNat == 2 * 41 + 1 && (inspectFunc fn).binOps.contains .sub
+    | _ => false
 
 end IxCCTests.Own.Plain.NatRawTests

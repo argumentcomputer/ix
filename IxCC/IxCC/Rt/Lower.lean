@@ -948,6 +948,15 @@ def natSwitch (x : VReg) (es : List (KeyKind × PEdge)) (dd : Option PEdge) : M 
   | some e, none, none | none, some e, none | none, none, some e => close (.jump e)
   | none, none, none => close .trap
 
+/-- A switch on `Nat` keys for a raw word (`zero = 0`). -/
+def natSwitchRaw (x : VReg) (es : List (KeyKind × PEdge)) (dd : Option PEdge) : M Unit :=
+  match zeroEdge es, succEdge es, dd with
+  | some ez, some es, _ => close (.br .eq (.v x) (.imm 0) ez es)
+  | some ez, none, some ed => close (.br .eq (.v x) (.imm 0) ez ed)
+  | none, some es, some ed => close (.br .eq (.v x) (.imm 0) ed es)
+  | some e, none, none | none, some e, none | none, none, some e => close (.jump e)
+  | none, none, none => close .trap
+
 /-- The test on a field-less constructor's word. -/
 def immTest : KeyKind × PEdge → Option (Lir.Arg × PEdge)
   | (.imm w, e) => some (Lir.Arg.imm w, e)
@@ -3144,7 +3153,16 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
   | .bind x (.alloc c as _) =>
     withCoercedArgs f R (List.replicate as.length none) as (alloc f R.base x c)
   | .bind x (.proj y c i) => do
-    if (R.varWidth f x).isSome then do
+    if R.base.known.natSucc == some c && (R.varWidth f y).isSome then
+      if i == 0 then
+        match R.varWidth f x with
+        | some _ => assign x (.bin .sub .w64 (.v y) (.imm 1))
+        | none =>
+          let t ← freshReg
+          assign t (.bin .sub .w64 (.v y) (.imm 1))
+          deliverRaw x none ((R.varWidth f y).getD .w64) (.v t)
+      else throw (.form f "a projection past the Nat successor's field")
+    else if (R.varWidth f x).isSome then do
       let t ← freshReg
       proj f R.base t y c i
       assign x (.bin .shr .w64 (.v t) (.imm 1))
@@ -3190,7 +3208,7 @@ def switchRaw (f : FunId) (R : RawTables) (src : Nat) (x : VReg)
     unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
     let es' ← es.mapM fun (k, e) => do pure (k, ← edgeRaw f R src e)
     let dd ← d.mapM (edgeRaw f R src)
-    natSwitch x es' dd
+    if (R.varWidth f x).isSome then natSwitchRaw x es' dd else natSwitch x es' dd
   else
     let cells := es.filterMap fun (k, e) => match k with | .cell t => some (Lir.Arg.imm (UInt64.ofNat t), e) | _ => none
     let imms := es.filterMap fun (k, e) => match k with | .imm w => some (Lir.Arg.imm w, e) | _ => none

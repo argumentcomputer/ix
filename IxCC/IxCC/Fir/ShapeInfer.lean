@@ -709,10 +709,22 @@ def jmpArgs (t : Tables) (widen : Bool) : List Var → List Arg → W → W
 mutual
 
 def goCode (cx : Cx) : Code → W → W
+  | .bind x (.prim op as) (.case b alts d), w =>
+    let (s, w1) := rhsShape cx w (.prim op as)
+    let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
+    let w2 : W := { vm, st := w1.st.touch ch }
+    if b == x && cx.P.known.boolTrue != cx.P.known.boolFalse then
+      match natBoundOfPrim op as with
+      | some fact =>
+        if fact.var != x then goOpt cx d (goAltsBound cx fact alts w2)
+        else goOpt cx d (goAlts cx alts w2)
+      | none => goOpt cx d (goAlts cx alts w2)
+    else goOpt cx d (goAlts cx alts w2)
   | .bind x r k, w =>
     let (s, w1) := rhsShape cx w r
     let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
-    goCode cx k { vm, st := w1.st.touch ch }
+    let w2 : W := { vm, st := w1.st.touch ch }
+    goCode cx k w2
   | .jp _ _ _ body k, w => goCode cx k (goCode cx body w)
   | .jmp j as, w => jmpArgs cx.t cx.widen (cx.jps.getD j []) as w
   | .case _ alts d, w => goOpt cx d (goAlts cx alts w)
@@ -725,6 +737,26 @@ def goCode (cx : Cx) : Code → W → W
 def goAlts (cx : Cx) : List Alt → W → W
   | [], w => w
   | .mk _ b :: rest, w => goAlts cx rest (goCode cx b w)
+
+def goAltsBound (cx : Cx) (fact : NatBoundFact) : List Alt → W → W
+  | [], w => w
+  | .mk key b :: rest, w =>
+    if fact.matchesKey cx.P.known key then
+      let saved := w.vm.get? fact.var
+      let refined : Shape :=
+        match saved with
+        | some σ =>
+          if (Shape.natLt fact.bound).le σ && !σ.le (.natLt fact.bound) then .natLt fact.bound
+          else σ
+        | none => .natLt fact.bound
+      let wAfter := goCode cx b { w with vm := w.vm.insert fact.var refined }
+      let vmRestored :=
+        match saved with
+        | some σ => wAfter.vm.insert fact.var σ
+        | none => wAfter.vm.insert fact.var .any
+      goAltsBound cx fact rest { wAfter with vm := vmRestored }
+    else
+      goAltsBound cx fact rest (goCode cx b w)
 
 def goOpt (cx : Cx) : Option Code → W → W
   | none, w => w

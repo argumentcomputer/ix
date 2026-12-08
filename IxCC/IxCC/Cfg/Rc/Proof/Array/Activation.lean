@@ -2476,107 +2476,95 @@ private theorem natMap_contains_insert {α : Type} (s : Src.NatMap α) (k : Nat)
   · simp [h, beq_false_of_ne h]
 
 mutual
-theorem switchOrSuccVars_mono (K : Lam.Known) (c : Fir.Code) (s : Src.NatSet) (x : Nat)
-    (hx : s.contains x = true) : (Raw.switchOrSuccVars K c s).contains x = true := by
+theorem nonNatSwitchVars_mono (K : Lam.Known) (c : Fir.Code) (s : Src.NatSet) (x : Nat)
+    (hx : s.contains x = true) : (Raw.nonNatSwitchVars K c s).contains x = true := by
   cases c with
-  | bind _ r k =>
-    apply switchOrSuccVars_mono K k _ x
-    cases r with
-    | proj y c _ =>
-      dsimp only
-      split
-      · simp [Src.NatSet.insert, natMap_contains_insert, hx]
-      · exact hx
-    | arg _ | ctor _ _ | prim _ _ | call _ _ => exact hx
+  | bind _ _ k =>
+    exact nonNatSwitchVars_mono K k s x hx
   | jp _ _ _ b k =>
-    exact switchOrSuccVars_mono K k _ x (switchOrSuccVars_mono K b s x hx)
+    exact nonNatSwitchVars_mono K k _ x (nonNatSwitchVars_mono K b s x hx)
   | case y alts d =>
-    exact switchOrSuccOpt_mono K d _ x
-      (switchOrSuccAlts_mono K alts _ x (by simp [Src.NatSet.insert, natMap_contains_insert, hx]))
+    apply nonNatSwitchOpt_mono K d _ x
+    apply nonNatSwitchAlts_mono K alts _ x
+    split
+    · exact hx
+    · simp [Src.NatSet.insert, natMap_contains_insert, hx]
   | jmp _ _ | ret _ | tcall _ _ | trap => exact hx
 
-theorem switchOrSuccAlts_mono (K : Lam.Known) (alts : List Fir.Alt) (s : Src.NatSet) (x : Nat)
-    (hx : s.contains x = true) : (Raw.switchOrSuccAlts K alts s).contains x = true := by
+theorem nonNatSwitchAlts_mono (K : Lam.Known) (alts : List Fir.Alt) (s : Src.NatSet) (x : Nat)
+    (hx : s.contains x = true) : (Raw.nonNatSwitchAlts K alts s).contains x = true := by
   cases alts with
   | nil => exact hx
   | cons a rest =>
     cases a with
-    | mk _ b => exact switchOrSuccAlts_mono K rest _ x (switchOrSuccVars_mono K b s x hx)
+    | mk _ b => exact nonNatSwitchAlts_mono K rest _ x (nonNatSwitchVars_mono K b s x hx)
 
-theorem switchOrSuccOpt_mono (K : Lam.Known) (o : Option Fir.Code) (s : Src.NatSet) (x : Nat)
-    (hx : s.contains x = true) : (Raw.switchOrSuccOpt K o s).contains x = true := by
+theorem nonNatSwitchOpt_mono (K : Lam.Known) (o : Option Fir.Code) (s : Src.NatSet) (x : Nat)
+    (hx : s.contains x = true) : (Raw.nonNatSwitchOpt K o s).contains x = true := by
   cases o with
   | none => exact hx
-  | some c => exact switchOrSuccVars_mono K c s x hx
+  | some c => exact nonNatSwitchVars_mono K c s x hx
 end
 
 mutual
-theorem switchOrSuccVars_sub (K : Lam.Known) (c : Fir.Code) (s₁ s₂ : Src.NatSet)
+theorem nonNatSwitchVars_sub (K : Lam.Known) (c : Fir.Code) (s₁ s₂ : Src.NatSet)
     (hsub : ∀ x, s₁.contains x = true → s₂.contains x = true) (x : Nat)
-    (hx : (Raw.switchOrSuccVars K c s₁).contains x = true) :
-    (Raw.switchOrSuccVars K c s₂).contains x = true := by
+    (hx : (Raw.nonNatSwitchVars K c s₁).contains x = true) :
+    (Raw.nonNatSwitchVars K c s₂).contains x = true := by
   cases c with
-  | bind _ r k =>
-    apply switchOrSuccVars_sub K k _ _ _ x hx
-    intro y hy
-    cases r with
-    | proj z ci _ =>
-      dsimp only at hy ⊢
-      split at hy <;> rename_i heq
-      · simp only [heq, ↓reduceIte, Src.NatSet.insert, natMap_contains_insert, Bool.or_eq_true] at hy ⊢
-        rcases hy with h1 | h2
-        · exact .inl h1
-        · exact .inr (hsub y h2)
-      · simp only [heq]; exact hsub y hy
-    | arg _ | ctor _ _ | prim _ _ | call _ _ => exact hsub y hy
+  | bind _ _ k =>
+    exact nonNatSwitchVars_sub K k s₁ s₂ hsub x hx
   | jp _ _ _ b k =>
-    exact switchOrSuccVars_sub K k _ _ (switchOrSuccVars_sub K b s₁ s₂ hsub) x hx
+    exact nonNatSwitchVars_sub K k _ _ (nonNatSwitchVars_sub K b s₁ s₂ hsub) x hx
   | case z alts d =>
-    apply switchOrSuccOpt_sub K d _ _ _ x hx
-    apply switchOrSuccAlts_sub K alts _ _
+    apply nonNatSwitchOpt_sub K d _ _ _ x hx
+    apply nonNatSwitchAlts_sub K alts _ _
     intro y hy
-    simp only [Src.NatSet.insert, natMap_contains_insert, Bool.or_eq_true] at hy ⊢
-    rcases hy with h1 | h2
-    · exact .inl h1
-    · exact .inr (hsub y h2)
+    split at hy <;> rename_i hnat
+    · rw [ite_eq_left hnat]; exact hsub y hy
+    · rw [ite_eq_right hnat]
+      simp only [Src.NatSet.insert, natMap_contains_insert, Bool.or_eq_true] at hy ⊢
+      rcases hy with h1 | h2
+      · exact .inl h1
+      · exact .inr (hsub y h2)
   | jmp _ _ | ret _ | tcall _ _ | trap => exact hsub x hx
 
-theorem switchOrSuccAlts_sub (K : Lam.Known) (alts : List Fir.Alt) (s₁ s₂ : Src.NatSet)
+theorem nonNatSwitchAlts_sub (K : Lam.Known) (alts : List Fir.Alt) (s₁ s₂ : Src.NatSet)
     (hsub : ∀ x, s₁.contains x = true → s₂.contains x = true) (x : Nat)
-    (hx : (Raw.switchOrSuccAlts K alts s₁).contains x = true) :
-    (Raw.switchOrSuccAlts K alts s₂).contains x = true := by
+    (hx : (Raw.nonNatSwitchAlts K alts s₁).contains x = true) :
+    (Raw.nonNatSwitchAlts K alts s₂).contains x = true := by
   cases alts with
   | nil => exact hsub x hx
   | cons a rest =>
     cases a with
     | mk _ b =>
-      exact switchOrSuccAlts_sub K rest _ _ (switchOrSuccVars_sub K b s₁ s₂ hsub) x hx
+      exact nonNatSwitchAlts_sub K rest _ _ (nonNatSwitchVars_sub K b s₁ s₂ hsub) x hx
 
-theorem switchOrSuccOpt_sub (K : Lam.Known) (o : Option Fir.Code) (s₁ s₂ : Src.NatSet)
+theorem nonNatSwitchOpt_sub (K : Lam.Known) (o : Option Fir.Code) (s₁ s₂ : Src.NatSet)
     (hsub : ∀ x, s₁.contains x = true → s₂.contains x = true) (x : Nat)
-    (hx : (Raw.switchOrSuccOpt K o s₁).contains x = true) :
-    (Raw.switchOrSuccOpt K o s₂).contains x = true := by
+    (hx : (Raw.nonNatSwitchOpt K o s₁).contains x = true) :
+    (Raw.nonNatSwitchOpt K o s₂).contains x = true := by
   cases o with
   | none => exact hsub x hx
-  | some c => exact switchOrSuccVars_sub K c s₁ s₂ hsub x hx
+  | some c => exact nonNatSwitchVars_sub K c s₁ s₂ hsub x hx
 end
 
-theorem switchOrSuccVars_of_leaf (K : Lam.Known) (c : Fir.Code) (s : Src.NatSet) (x : Nat)
-    (hx : (Raw.switchOrSuccVars K c .leaf).contains x = true) :
-    (Raw.switchOrSuccVars K c s).contains x = true :=
-  switchOrSuccVars_sub K c .leaf s (fun _ h => by simp [Src.NatMap.contains, Src.NatMap.get?] at h) x hx
+theorem nonNatSwitchVars_of_leaf (K : Lam.Known) (c : Fir.Code) (s : Src.NatSet) (x : Nat)
+    (hx : (Raw.nonNatSwitchVars K c .leaf).contains x = true) :
+    (Raw.nonNatSwitchVars K c s).contains x = true :=
+  nonNatSwitchVars_sub K c .leaf s (fun _ h => by simp [Src.NatMap.contains, Src.NatMap.get?] at h) x hx
 
-theorem switchOrSuccAlts_mem (K : Lam.Known) {alts : List Fir.Alt} {s : Src.NatSet}
+theorem nonNatSwitchAlts_mem (K : Lam.Known) {alts : List Fir.Alt} {s : Src.NatSet}
     {a : Fir.Alt} (ha : a ∈ alts) {x : Nat}
-    (hx : (Raw.switchOrSuccVars K a.body .leaf).contains x = true) :
-    (Raw.switchOrSuccAlts K alts s).contains x = true := by
+    (hx : (Raw.nonNatSwitchVars K a.body .leaf).contains x = true) :
+    (Raw.nonNatSwitchAlts K alts s).contains x = true := by
   induction alts generalizing s with
   | nil => cases ha
   | cons hd tl ih =>
     cases hd with
     | mk _ b =>
       rcases List.mem_cons.mp ha with rfl | hmem
-      · exact switchOrSuccAlts_mono K tl _ x (switchOrSuccVars_of_leaf K b s x hx)
+      · exact nonNatSwitchAlts_mono K tl _ x (nonNatSwitchVars_of_leaf K b s x hx)
       · exact ih hmem
 
 /-- Consumed cursor for `ArrayNative.consume` over `arrRawTablesOf` (`LowerRaw`). -/
@@ -2679,19 +2667,137 @@ structure ArrHeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
   compatible : ArrHeapCtorOk (arrTablesOf P pairs) H
   extent : limit.toNat - base.toNat ≤ regionBytes
 
+/-- `fs` is a branch-narrowing refinement of `fs0` (via zero or more `FunShapes.refineVar` steps):
+same `ret` and `joins`, and every variable either has its original shape or a tighter `.natLt k`. -/
+structure FsRefines (fs fs0 : Fir.Shape.FunShapes) : Prop where
+  retEq : fs.ret = fs0.ret
+  joinsEq : fs.joins = fs0.joins
+  varEqOrNatLt : ∀ z, fs.var z = fs0.var z ∨
+    ∃ k, fs.var z = .natLt k ∧ (Shape.Shape.natLt k).le (fs0.var z) = true
+
+theorem FsRefines.refl (fs : Fir.Shape.FunShapes) : FsRefines fs fs :=
+  ⟨rfl, rfl, fun _ => .inl rfl⟩
+
+theorem FsRefines.var_le {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0) (z : Fir.Var) :
+    (fs.var z).le (fs0.var z) = true := by
+  rcases h.varEqOrNatLt z with heq | ⟨k, hk, hle⟩
+  · rw [heq]; exact Shape.Shape.le_refl _
+  · rw [hk]; exact hle
+
+theorem FsRefines.join_eq {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0) (j : Fir.JoinId) :
+    fs.join j = fs0.join j := by
+  simp only [Fir.Shape.FunShapes.join, h.joinsEq]
+
+theorem FsRefines.refineVar {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0)
+    (x : Fir.Var) (bound : Nat) : FsRefines (fs.refineVar x bound) fs0 where
+  retEq := (Fir.Proof.Shape.refineVar_ret fs x bound).trans h.retEq
+  joinsEq := (Fir.Proof.Shape.refineVar_joins fs x bound).trans h.joinsEq
+  varEqOrNatLt := fun z => by
+    by_cases hzx : z = x
+    · subst hzx
+      unfold Fir.Shape.FunShapes.refineVar
+      dsimp only
+      split
+      · rename_i hcond
+        rw [Bool.and_eq_true] at hcond
+        right
+        refine ⟨bound, by simp [Fir.Shape.FunShapes.var, Src.NatMap.getD, Src.NatMap.get?_insert], ?_⟩
+        rcases h.varEqOrNatLt z with heq | ⟨k, hk, hle0⟩
+        · rw [← heq]; exact hcond.1
+        · rw [hk] at hcond
+          cases hσ : fs0.var z <;> rw [hσ] at hle0 <;> simp [Shape.Shape.le] at hle0 hcond ⊢ <;> omega
+      · exact h.varEqOrNatLt z
+    · rw [Fir.Proof.Shape.refineVar_var_ne fs bound hzx]
+      exact h.varEqOrNatLt z
+
+theorem FsRefines.var_eq_of_not_natLt {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0)
+    (z : Fir.Var) (hnot : ∀ k, fs.var z ≠ .natLt k) : fs.var z = fs0.var z := by
+  rcases h.varEqOrNatLt z with heq | ⟨k, hk, _⟩
+  · exact heq
+  · exact absurd hk (hnot k)
+
+theorem FsRefines.argShape_eq_or_natLt {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0)
+    (a : Fir.Arg) :
+    Fir.Shape.argShape fs a = Fir.Shape.argShape fs0 a ∨
+      ∃ k, Fir.Shape.argShape fs a = .natLt k ∧
+        (Shape.Shape.natLt k).le (Fir.Shape.argShape fs0 a) = true := by
+  cases a with
+  | var z => exact h.varEqOrNatLt z
+  | lit l => cases l <;> exact .inl rfl
+  | erased => exact .inl rfl
+
+theorem FsRefines.valRepOk_iff {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RawW.RepModel α}
+    {fs fs0 : Fir.Shape.FunShapes} (h : FsRefines fs fs0) (z : Fir.Var) (v : α) :
+    RawW.ValRepOk cert rep (fs.var z) v ↔ RawW.ValRepOk cert rep (fs0.var z) v := by
+  rcases h.varEqOrNatLt z with heq | ⟨k, hk, hle⟩
+  · rw [heq]
+  · rw [hk]
+    cases hσ : fs0.var z with
+    | any => exact ⟨fun hv => by cases hv with | natLt hb => exact .any hb,
+        fun hv => by cases hv with | any hb => exact .natLt hb⟩
+    | nat => exact ⟨fun hv => by cases hv with | natLt hb => exact .nat hb,
+        fun hv => by cases hv with | nat hb => exact .natLt hb⟩
+    | natLt _ => exact ⟨fun hv => by cases hv with | natLt hb => exact .natLt hb,
+        fun hv => by cases hv with | natLt hb => exact .natLt hb⟩
+    | word _ => exact ⟨fun hv => by cases hv with | natLt hb => exact .word hb,
+        fun hv => by cases hv with | word hb => exact .natLt hb⟩
+    | _ => rw [hσ] at hle; simp [Shape.Shape.le] at hle
+
+/-- Active `CodeOk` invariant for an activation: either ordinary `CodeOk` under `fs`, or the
+post-comparison intermediate state of `CodeOk.caseNatBound` right before `.case b alts d`
+(preserved across any `.inc`/`.dec` instructions inserted between the comparison and the case). -/
+def ArrCodeOk (F : Fir.Program) (fs : Fir.Shape.FunShapes) (sourceEnv : Fir.Env)
+    (code : Fir.Code) : Prop :=
+  Fir.Shape.CodeOk F (arrLayoutOf F).cert fs code ∨
+    ∃ (b : Fir.Var) (fact : Fir.Shape.NatBoundFact) (alts : List Fir.Alt)
+      (d : Option Fir.Code) (rv : Fir.Val),
+      code = .case b alts d ∧
+      sourceEnv.get? b = some rv ∧
+      (∀ key flds, rv.asCtor F.known = some (key, flds) →
+        fact.matchesKey F.known key = true →
+        ∃ n, sourceEnv.get? fact.var = some (.lit (.nat n)) ∧ n < fact.bound) ∧
+      Fir.Shape.AltsOkBound F (arrLayoutOf F).cert fs fact alts ∧
+      Fir.Shape.OptOk F (arrLayoutOf F).cert fs d
+
+theorem ArrCodeOk.of_nonCase {F : Fir.Program} {fs : Fir.Shape.FunShapes} {sourceEnv : Fir.Env}
+    {c : Fir.Code} (h : ArrCodeOk F fs sourceEnv c) (hne : ∀ b alts d, c ≠ .case b alts d) :
+    Fir.Shape.CodeOk F (arrLayoutOf F).cert fs c := by
+  rcases h with hco | ⟨b, _, alts, d, _, heq, _⟩
+  · exact hco
+  · exact absurd heq (hne b alts d)
+
+theorem ArrCodeOk.step_prim {F : Fir.Program} {fs : Fir.Shape.FunShapes} {sourceEnv : Fir.Env}
+    {x : Fir.Var} {op : Lam.Prim} {args : List Fir.Arg} {k : Fir.Code} {rv : Fir.Val}
+    (h : ArrCodeOk F fs sourceEnv (.bind x (.prim op args) k))
+    (heval : Fir.evalRhs F sourceEnv (.prim op args) = .ok rv) :
+    Fir.Shape.RhsOk F (arrLayoutOf F).cert fs (.prim op args) (fs.var x) ∧
+      ArrCodeOk F fs (sourceEnv.insert x rv) k := by
+  have hco := h.of_nonCase (fun _ _ _ heq => by cases heq)
+  cases hco with
+  | bind hrhsOk hkOk => exact ⟨hrhsOk, .inl hkOk⟩
+  | caseNatBound hfact hne hboolNe hrhsOk haltsB hd =>
+    rename_i fact alts d
+    refine ⟨hrhsOk, .inr ⟨x, fact, alts, d, rv, rfl,
+      by rw [Src.NatMap.get?_insert_self], ?_, haltsB, hd⟩⟩
+    intro key flds hasc hmatch
+    obtain ⟨n, hget, hltN⟩ := Fir.Proof.Shape.natBound_sound hfact hboolNe heval hasc hmatch
+    exact ⟨n, by rw [Src.NatMap.get?_insert, ite_eq_right hne]; exact hget, hltN⟩
+
 /-- Certified shape & static array-representation invariant for an activation on the array route. -/
 structure ArrShapeState (F : Fir.Program) (H : Own.Heap nc) (addresses : AddressMap)
     (memory : X86.Memory) (f : Nat) (Γ : Ctx) (sourceEnv : Fir.Env) (ownedEnv : Own.Env)
     (sourceJoins : List Fir.JEntry) (ownedJoins : List Own.Plain.JEntry)
     (code : Own.Plain.Code) : Prop where
-  codeOk : Fir.Shape.CodeOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f)
-    (Own.Plain.eraseCode code)
+  codeOk : ∃ fs : Fir.Shape.FunShapes,
+    FsRefines fs ((arrLayoutOf F).cert.fn f) ∧
+    ArrCodeOk F fs sourceEnv (Own.Plain.eraseCode code) ∧
+    Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fs sourceEnv
   codeFlows : Fir.ShapeInfer.codeFlowsData F (arrLayoutOf F).cert
     (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) ((arrLayoutOf F).cert.fn f)
     (Own.Plain.eraseCode code) = true
   arrCode : Raw.arrCodeConsistent F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f)
     (Own.Plain.eraseCode code) = true
-  noSwitchRaw : ∀ x, (Raw.switchOrSuccVars F.known (Own.Plain.eraseCode code) .leaf).contains x = true →
+  noSwitchRaw : ∀ x, (Raw.nonNatSwitchVars F.known (Own.Plain.eraseCode code) .leaf).contains x = true →
     (arrLayoutOf F).varWidth f x = none
   envOk : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc
     ((arrLayoutOf F).cert.fn f) sourceEnv
@@ -2702,15 +2808,16 @@ structure ArrShapeState (F : Fir.Program) (H : Own.Heap nc) (addresses : Address
     RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
       (((arrLayoutOf F).cert.fn f).var x) v
   joinsOk : ∀ je ∈ sourceJoins,
-    Fir.Shape.ParamsOk ((arrLayoutOf F).cert.fn f) je.params (((arrLayoutOf F).cert.fn f).join je.id) ∧
-    Fir.Shape.CodeOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f) je.body ∧
-    Fir.ShapeInfer.codeFlowsData F (arrLayoutOf F).cert
-      (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) ((arrLayoutOf F).cert.fn f) je.body = true ∧
-    Raw.arrCodeConsistent F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f) je.body = true ∧
-    (∀ x, (Raw.switchOrSuccVars F.known je.body .leaf).contains x = true →
-      (arrLayoutOf F).varWidth f x = none) ∧
-    Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-      ((arrLayoutOf F).cert.fn f) je.env
+    ∃ fsJ : Fir.Shape.FunShapes,
+      FsRefines fsJ ((arrLayoutOf F).cert.fn f) ∧
+      Fir.Shape.ParamsOk fsJ je.params (fsJ.join je.id) ∧
+      Fir.Shape.CodeOk F (arrLayoutOf F).cert fsJ je.body ∧
+      Fir.ShapeInfer.codeFlowsData F (arrLayoutOf F).cert
+        (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) ((arrLayoutOf F).cert.fn f) je.body = true ∧
+      Raw.arrCodeConsistent F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f) je.body = true ∧
+      (∀ x, (Raw.nonNatSwitchVars F.known je.body .leaf).contains x = true →
+        (arrLayoutOf F).varWidth f x = none) ∧
+      Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fsJ je.env
   joinsImmRepOk : ∀ je ∈ ownedJoins, ∀ x v, je.env.get? x = some v → Own.Plain.ImmVal v →
     RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
       (((arrLayoutOf F).cert.fn f).var x) v
@@ -3501,24 +3608,25 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, decide_eq_true_eq,
     and_assoc] at scopeFacts
   obtain ⟨hnone, fresh, bodyScope, contScope⟩ := scopeFacts
-  have hcodeOk := before.shape.codeOk
+  obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
   cases hcodeOk with | jp hpsOk hbodyOk hcontOk =>
   have hflows := before.shape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Bool.and_eq_true] at hflows
   have harrC := before.shape.arrCode
   simp only [Own.Plain.eraseCode, Raw.arrCodeConsistent, Bool.and_eq_true] at harrC
-  have hnswB : ∀ x, (Raw.switchOrSuccVars F.known (Own.Plain.eraseCode body) .leaf).contains x = true →
+  have hnswB : ∀ x, (Raw.nonNatSwitchVars F.known (Own.Plain.eraseCode body) .leaf).contains x = true →
       (arrLayoutOf F).varWidth source.fn x = none := fun x hx =>
-    before.shape.noSwitchRaw x (switchOrSuccVars_mono F.known (Own.Plain.eraseCode cont) _ x hx)
-  have hnswC : ∀ x, (Raw.switchOrSuccVars F.known (Own.Plain.eraseCode cont) .leaf).contains x = true →
+    before.shape.noSwitchRaw x (nonNatSwitchVars_mono F.known (Own.Plain.eraseCode cont) _ x hx)
+  have hnswC : ∀ x, (Raw.nonNatSwitchVars F.known (Own.Plain.eraseCode cont) .leaf).contains x = true →
       (arrLayoutOf F).varWidth source.fn x = none := fun x hx =>
-    before.shape.noSwitchRaw x (switchOrSuccVars_of_leaf F.known (Own.Plain.eraseCode cont) _ x hx)
+    before.shape.noSwitchRaw x (nonNatSwitchVars_of_leaf F.known (Own.Plain.eraseCode cont) _ x hx)
   have hshape' : ArrShapeState F H addresses memory source.fn Γ sourceEnv ownedEnv
       ({ id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
          isRec := rec } :: sourceJoins)
       ({ id := j, charged := false, env := ownedEnv, params, body, isRec := rec } :: ownedJoins)
       cont := {
-    codeOk := hcontOk
+    codeOk := ⟨fs, href, .inl hcontOk, henvFs⟩
     codeFlows := hflows.2
     arrCode := harrC.2
     noSwitchRaw := hnswC
@@ -3527,7 +3635,7 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
     immEnvRepOk := before.shape.immEnvRepOk
     joinsOk := fun je hje => by
       rcases List.mem_cons.mp hje with rfl | hmem
-      · exact ⟨hpsOk, hbodyOk, hflows.1, harrC.1, hnswB, before.shape.envOk⟩
+      · exact ⟨fs, href, hpsOk, hbodyOk, hflows.1, harrC.1, hnswB, henvFs⟩
       · exact before.shape.joinsOk je hmem
     joinsImmRepOk := fun je hje x v hx himm => by
       rcases List.mem_cons.mp hje with rfl | hmem

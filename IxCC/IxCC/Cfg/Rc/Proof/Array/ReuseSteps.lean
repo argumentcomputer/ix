@@ -434,13 +434,14 @@ private theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap} {addresses :
     joinsImmRepOk := s.joinsImmRepOk }
 
 private theorem reuse_args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
-    {fs : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
+    {fs fs0 : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
+    (href : FsRefines fs fs0)
     (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true) :
     ∀ {as : List Fir.Arg} {σs : List Shape.Shape} {vs : List Own.RVal},
       Fir.Shape.ArgsOk fs as σs →
-      Fir.ShapeInfer.argsFlowData tbl fs as σs = true →
+      Fir.ShapeInfer.argsFlowData tbl fs0 as σs = true →
       Own.evalArgs ρ as = some vs →
-      (∀ a v, a ∈ as → Own.evalArg ρ a = some v → ValRepOk cert rep (Fir.Shape.argShape fs a) v) →
+      (∀ a v, a ∈ as → Own.evalArg ρ a = some v → ValRepOk cert rep (Fir.Shape.argShape fs0 a) v) →
       ValsRepOk cert rep σs vs
   | [], [], [], .nil, _, _, _ => .nil
   | [], [], _ :: _, .nil, _, hev, _ => by simp [Own.evalArgs] at hev
@@ -457,8 +458,8 @@ private theorem reuse_args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : 
         have hle : (Fir.Shape.argShape fs a).le σ = true := by
           cases ha with | var h => exact h | nat h => exact h | str => rfl | erased h => exact h
         exact .cons
-          (flowOkRep_sound htbl hle hflow.1 (hrep a v0 List.mem_cons_self hav))
-          (reuse_args_valRepOk_of_flow htbl hrest hflow.2 hvas
+          (href.flowOkRep_sound_rep htbl (ShapeLeRep.of_le hle) hflow.1 (hrep a v0 List.mem_cons_self hav))
+          (reuse_args_valRepOk_of_flow href htbl hrest hflow.2 hvas
             (fun b u hb hu => hrep b u (List.mem_cons_of_mem _ hb) hu))
 
 private theorem reuse_args_allBoxed_of_flow_any {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
@@ -828,11 +829,15 @@ theorem arr_physical_reuse
           · apply (joins.agree ?_).mono (show lo ≤ x + 1 by omega)
             intro y hy; exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ x)
         have hparts := admission.arrLayoutParts
-        have hcodeOk := before.shape.codeOk
-        cases hcodeOk with | bind hrhsOk _ =>
+        obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+        have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+        cases hcodeOk with | bind hrhsOk hkOk =>
+        have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+            (fs.var x) (.ctor ctor logical) :=
+          Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk hfirRhs
         have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
             (((arrLayoutOf F).cert.fn source.fn).var x) (.ctor ctor logical) :=
-          Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk hfirRhs
+          Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
         have hdenNew : Own.Proof.Den H' (.loc H.size) (.ctor ctor logical) := by
           have hxAv : Γ'.avail x = true := by
             rw [hΓ'eq]; simp [Ctx.avail_eq, Ctx.addUniqOwn, Ctx.addOwn, Ctx.tokens,
@@ -873,12 +878,12 @@ theorem arr_physical_reuse
             (((arrLayoutOf F).cert.fn source.fn).var x) (.loc H.size) := by
           have hflRhs := hflows.1
           have hctorShape : ∀ {r τ},
-              Fir.Shape.RhsOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn) r τ →
+              Fir.Shape.RhsOk F (arrLayoutOf F).cert fs r τ →
               r = .ctor ctor args →
               τ = .any ∨
               (∃ d D fl, τ = .data d ∧ (arrLayoutOf F).cert.data? d = some D ∧
                 (ctor.key, fl) ∈ D.ctors ∧
-                Fir.Shape.ArgsOk ((arrLayoutOf F).cert.fn source.fn) args fl) ∨
+                Fir.Shape.ArgsOk fs args fl) ∨
               (∃ σ₁ σ₂, τ = .fn σ₁ σ₂) := by
             intro r τ hr hEq
             induction hr with
@@ -901,10 +906,14 @@ theorem arr_physical_reuse
                 | _ => simp [Shape.Shape.le] at hle
             | _ => cases hEq
           rcases hctorShape hrhsOk rfl with hAny | ⟨d, D, fl, hData, hD, hmem, hargsOk⟩ | ⟨σ₁, σ₂, hFn⟩
-          · rw [hAny] at hflRhs ⊢
+          · have hAny0 : ((arrLayoutOf F).cert.fn source.fn).var x = .any :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+            rw [hAny0] at hflRhs ⊢
             exact .any (.ctor hnoArrNew hctorNew
               (reuse_args_allBoxed_of_flow_any hparts.allBoxedOk hflRhs ownArgs hargRep'))
-          · rw [hData] at hflRhs ⊢
+          · have hData0 : ((arrLayoutOf F).cert.fn source.fn).var x = .data d :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hData] at h; cases h)).symm.trans hData
+            rw [hData0] at hflRhs ⊢
             have hcf : Fir.Shape.ctorFields D ctor.key = some fl := by
               unfold Fir.Shape.ctorFields
               cases hf : D.ctors.find? (·.1 == ctor.key) with
@@ -917,8 +926,10 @@ theorem arr_physical_reuse
                 simp [heqFl]
             simp only [hD, Option.bind_some, hcf] at hflRhs
             exact .data hD hmem hnoArrNew hctorNew
-              (reuse_args_valRepOk_of_flow hparts.allBoxedOk hargsOk hflRhs ownArgs hargRep')
-          · rw [hFn] at hflRhs ⊢
+              (reuse_args_valRepOk_of_flow href hparts.allBoxedOk hargsOk hflRhs ownArgs hargRep')
+          · have hFn0 : ((arrLayoutOf F).cert.fn source.fn).var x = .fn σ₁ σ₂ :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hFn] at h; cases h)).symm.trans hFn
+            rw [hFn0] at hflRhs ⊢
             exact .fn (.ctor hnoArrNew hctorNew
               (reuse_args_allBoxed_of_flow_any hparts.allBoxedOk hflRhs ownArgs hargRep'))
         have hshapeAsBind : ArrShapeState F H addresses memory source.fn Γ sourceEnv ownedEnv
@@ -928,6 +939,7 @@ theorem arr_physical_reuse
             (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x (.loc H.size))
             sourceJoins ownedJoins k :=
           arrShape_bind_update hshapeAsBind heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩
             hvalOk hresRep havailSub (fun z u hne ha hz => by
               obtain ⟨v', w', hv', _, hdw⟩ := state.den z ha
               rw [Src.NatMap.get?_insert_ne _ _ hne] at hv'

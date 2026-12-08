@@ -289,32 +289,84 @@ inductive RhsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Rhs → Shap
       ArgsOk fs args (cert.fn g).params → RhsOk P cert fs (.call g args) (cert.fn g).ret
   | weaken {r : Rhs} {σ τ : Shape} : RhsOk P cert fs r σ → σ.le τ = true → RhsOk P cert fs r τ
 
+/-- A branch-refinement fact derived from a `Nat` comparison `b := op args` against a literal:
+`var < bound` holds on the `boolTrue` arm (when `onTrue = true`) or `boolFalse` arm
+(when `onTrue = false`). -/
+structure NatBoundFact where
+  var    : Var
+  bound  : Nat
+  onTrue : Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Extract a branch-narrowing bound from `natBlt`/`natBle` against a literal:
+- `natBlt [.var x, .lit (.nat k)]` → `boolTrue` refines `x : natLt k`
+- `natBle [.var x, .lit (.nat k)]` → `boolTrue` refines `x : natLt (k + 1)`
+- `natBlt [.lit (.nat k), .var x]` (`x > k`) → `boolFalse` refines `x : natLt (k + 1)`
+- `natBle [.lit (.nat k), .var x]` (`x ≥ k`) → `boolFalse` refines `x : natLt k`. -/
+def natBoundOfPrim : Lam.Prim → List Arg → Option NatBoundFact
+  | .natBlt, [.var x, .lit (.nat k)] => some ⟨x, k, true⟩
+  | .natBle, [.var x, .lit (.nat k)] => some ⟨x, k + 1, true⟩
+  | .natBlt, [.lit (.nat k), .var x] => some ⟨x, k + 1, false⟩
+  | .natBle, [.lit (.nat k), .var x] => some ⟨x, k, false⟩
+  | _, _ => none
+
+/-- Whether case arm `key` is the constructor on which `fact` refines `fact.var < fact.bound`. -/
+def NatBoundFact.matchesKey (K : Lam.Known) (fact : NatBoundFact) (key : Key.CtorKey) : Bool :=
+  if fact.onTrue then K.boolTrue == some key else K.boolFalse == some key
+
+/-- Narrow `x` in `fs` to `.natLt bound` when `.natLt bound` is strictly tighter than `fs.var x`
+and sound under `Shape.le`. Leaves `.ret`, `.joins`, and every `y ≠ x` untouched. -/
+def FunShapes.refineVar (fs : FunShapes) (x : Var) (bound : Nat) : FunShapes :=
+  let σ := fs.var x
+  if (Shape.natLt bound).le σ && !σ.le (.natLt bound) then
+    { fs with vars := fs.vars.insert x (.natLt bound) }
+  else fs
+
 mutual
 
 /-- **Code of a function checks against its shapes.** -/
-inductive CodeOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Code → Prop
-  | bind {x : Var} {r : Rhs} {k : Code} :
+inductive CodeOk (P : Program) (cert : ShapeCert) : FunShapes → Code → Prop
+  | bind {fs : FunShapes} {x : Var} {r : Rhs} {k : Code} :
       RhsOk P cert fs r (fs.var x) → CodeOk P cert fs k → CodeOk P cert fs (.bind x r k)
-  | jp {j : JoinId} {ps : List Var} {isRec : Bool} {body k : Code} :
+  | jp {fs : FunShapes} {j : JoinId} {ps : List Var} {isRec : Bool} {body k : Code} :
       ParamsOk fs ps (fs.join j) → CodeOk P cert fs body → CodeOk P cert fs k →
       CodeOk P cert fs (.jp j ps isRec body k)
-  | jmp {j : JoinId} {args : List Arg} : ArgsOk fs args (fs.join j) → CodeOk P cert fs (.jmp j args)
-  | case {x : Var} {alts : List Alt} {d : Option Code} :
+  | jmp {fs : FunShapes} {j : JoinId} {args : List Arg} :
+      ArgsOk fs args (fs.join j) → CodeOk P cert fs (.jmp j args)
+  | case {fs : FunShapes} {x : Var} {alts : List Alt} {d : Option Code} :
       AltsOk P cert fs alts → OptOk P cert fs d → CodeOk P cert fs (.case x alts d)
-  | ret {a : Arg} : ArgOk fs a fs.ret → CodeOk P cert fs (.ret a)
-  | tcall {g : FunId} {args : List Arg} :
+  | caseNatBound {fs : FunShapes} {b : Var} {op : Lam.Prim} {args : List Arg}
+      {fact : NatBoundFact} {alts : List Alt} {d : Option Code} :
+      natBoundOfPrim op args = some fact →
+      fact.var ≠ b →
+      P.known.boolTrue ≠ P.known.boolFalse →
+      RhsOk P cert fs (.prim op args) (fs.var b) →
+      AltsOkBound P cert fs fact alts →
+      OptOk P cert fs d →
+      CodeOk P cert fs (.bind b (.prim op args) (.case b alts d))
+  | ret {fs : FunShapes} {a : Arg} : ArgOk fs a fs.ret → CodeOk P cert fs (.ret a)
+  | tcall {fs : FunShapes} {g : FunId} {args : List Arg} :
       ArgsOk fs args (cert.fn g).params → (cert.fn g).ret.le fs.ret = true →
       CodeOk P cert fs (.tcall g args)
-  | trap : CodeOk P cert fs .trap
+  | trap {fs : FunShapes} : CodeOk P cert fs .trap
 
-inductive AltsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : List Alt → Prop
-  | nil : AltsOk P cert fs []
-  | cons {key : Key.CtorKey} {body : Code} {rest : List Alt} :
+inductive AltsOk (P : Program) (cert : ShapeCert) : FunShapes → List Alt → Prop
+  | nil {fs : FunShapes} : AltsOk P cert fs []
+  | cons {fs : FunShapes} {key : Key.CtorKey} {body : Code} {rest : List Alt} :
       CodeOk P cert fs body → AltsOk P cert fs rest → AltsOk P cert fs (.mk key body :: rest)
 
-inductive OptOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Option Code → Prop
-  | absent : OptOk P cert fs Option.none
-  | present {c : Code} : CodeOk P cert fs c → OptOk P cert fs (Option.some c)
+inductive AltsOkBound (P : Program) (cert : ShapeCert) :
+    FunShapes → NatBoundFact → List Alt → Prop
+  | nil {fs : FunShapes} {fact : NatBoundFact} : AltsOkBound P cert fs fact []
+  | cons {fs : FunShapes} {fact : NatBoundFact} {key : Key.CtorKey} {body : Code} {rest : List Alt} :
+      CodeOk P cert
+        (if fact.matchesKey P.known key then fs.refineVar fact.var fact.bound else fs) body →
+      AltsOkBound P cert fs fact rest →
+      AltsOkBound P cert fs fact (.mk key body :: rest)
+
+inductive OptOk (P : Program) (cert : ShapeCert) : FunShapes → Option Code → Prop
+  | absent {fs : FunShapes} : OptOk P cert fs Option.none
+  | present {fs : FunShapes} {c : Code} : CodeOk P cert fs c → OptOk P cert fs (Option.some c)
 
 end
 
@@ -327,13 +379,14 @@ structure Checked (P : Program) (cert : ShapeCert) : Prop where
       CodeOk P cert (cert.fn f) fd.body
 
 /-- **The join stack of checked code**: every entry was pushed by a checked `jp` of the
-function, in an environment that had its shapes. This is the invariant a back end's simulation
-carries from a function's entry (where the stack is empty) to any point of its body. -/
+function, in an environment that had its shapes (under the `FunShapes` active at its `jp`,
+sharing `ret` and `joins` with `fs`). -/
 inductive JStackOk (P : Program) (cert : ShapeCert) (enc : ArrEnc) (fs : FunShapes) :
     List Fir.JEntry → Prop
   | nil : JStackOk P cert enc fs []
-  | cons {e : Fir.JEntry} {rest : List Fir.JEntry} :
-      EnvOk cert enc fs e.env → ParamsOk fs e.params (fs.join e.id) → CodeOk P cert fs e.body →
+  | cons {e : Fir.JEntry} {fs_e : FunShapes} {rest : List Fir.JEntry} :
+      fs_e.ret = fs.ret → fs_e.joins = fs.joins →
+      EnvOk cert enc fs_e e.env → ParamsOk fs_e e.params (fs_e.join e.id) → CodeOk P cert fs_e e.body →
       JStackOk P cert enc fs rest → JStackOk P cert enc fs (e :: rest)
 
 /-! ## Soundness: the statements
@@ -610,9 +663,20 @@ def rhsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Rhs → Shape → 
 
 mutual
 
-/-- Decides `CodeOk`. -/
+/-- Decides `CodeOk` (including `CodeOk.caseNatBound` branch narrowing). -/
 def codeOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Code → Bool
-  | .bind x r k => rhsOk P cert fs r (fs.var x) && codeOk P cert fs k
+  | .bind x (.prim op args) (.case b alts d) =>
+    rhsOk P cert fs (.prim op args) (fs.var x) &&
+      if b == x && P.known.boolTrue != P.known.boolFalse then
+        match natBoundOfPrim op args with
+        | some fact =>
+          if fact.var != x then
+            altsOkBound P cert fs fact alts && optOk P cert fs d
+          else altsOk P cert fs alts && optOk P cert fs d
+        | none => altsOk P cert fs alts && optOk P cert fs d
+      else altsOk P cert fs alts && optOk P cert fs d
+  | .bind x r k =>
+    rhsOk P cert fs r (fs.var x) && codeOk P cert fs k
   | .jp j ps _ body k =>
     paramsOk fs ps (fs.join j) && codeOk P cert fs body && codeOk P cert fs k
   | .jmp j args => argsOk fs args (fs.join j)
@@ -624,6 +688,13 @@ def codeOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Code → Bool
 def altsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : List Alt → Bool
   | [] => true
   | .mk _ body :: rest => codeOk P cert fs body && altsOk P cert fs rest
+
+def altsOkBound (P : Program) (cert : ShapeCert) (fs : FunShapes) (fact : NatBoundFact) :
+    List Alt → Bool
+  | [] => true
+  | .mk key body :: rest =>
+    let fs' := if fact.matchesKey P.known key then fs.refineVar fact.var fact.bound else fs
+    codeOk P cert fs' body && altsOkBound P cert fs fact rest
 
 def optOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Option Code → Bool
   | none => true

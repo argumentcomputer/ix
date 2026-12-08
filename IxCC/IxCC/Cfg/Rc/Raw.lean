@@ -354,25 +354,30 @@ def arrRetKind (L : ArrLayout) (f : Nat) : Rt.Rc.Array.ElemKind :=
 
 end ArrLayout
 
+/-- Whether `alts` is a non-empty list of pure `Nat` (`natZero` / `natSucc`) case alternatives
+with distinct `natZero` and `natSucc` keys. -/
+def isNatCaseAlts (K : Lam.Known) (alts : List Fir.Alt) : Bool :=
+  K.natZero != K.natSucc && !alts.isEmpty &&
+    alts.all fun a => K.natZero == some a.key || K.natSucc == some a.key
+
 mutual
-/-- Collect variables used as a `.case` scrutinee or `.proj _ natSucc _` target in `c`. -/
-def switchOrSuccVars (K : Lam.Known) : Fir.Code → Src.NatSet → Src.NatSet
-  | .bind _ r k, s =>
-    let s1 := match r with
-      | .proj y c _ => if K.natSucc == some c then s.insert y else s
-      | _ => s
-    switchOrSuccVars K k s1
-  | .jp _ _ _ b k, s => switchOrSuccVars K k (switchOrSuccVars K b s)
-  | .case x alts d, s => switchOrSuccOpt K d (switchOrSuccAlts K alts (s.insert x))
+/-- Collect variables used as a non-`Nat` `.case` scrutinee in `c`. Pure `Nat` `.case`
+scrutinees (`isNatCaseAlts`) and `.proj _ natSucc 0` targets lower directly on raw words. -/
+def nonNatSwitchVars (K : Lam.Known) : Fir.Code → Src.NatSet → Src.NatSet
+  | .bind _ _ k, s => nonNatSwitchVars K k s
+  | .jp _ _ _ b k, s => nonNatSwitchVars K k (nonNatSwitchVars K b s)
+  | .case x alts d, s =>
+    let s1 := if isNatCaseAlts K alts then s else s.insert x
+    nonNatSwitchOpt K d (nonNatSwitchAlts K alts s1)
   | .jmp .., s | .ret _, s | .tcall .., s | .trap, s => s
 
-def switchOrSuccAlts (K : Lam.Known) : List Fir.Alt → Src.NatSet → Src.NatSet
+def nonNatSwitchAlts (K : Lam.Known) : List Fir.Alt → Src.NatSet → Src.NatSet
   | [], s => s
-  | .mk _ b :: rest, s => switchOrSuccAlts K rest (switchOrSuccVars K b s)
+  | .mk _ b :: rest, s => nonNatSwitchAlts K rest (nonNatSwitchVars K b s)
 
-def switchOrSuccOpt (K : Lam.Known) : Option Fir.Code → Src.NatSet → Src.NatSet
+def nonNatSwitchOpt (K : Lam.Known) : Option Fir.Code → Src.NatSet → Src.NatSet
   | none, s => s
-  | some c, s => switchOrSuccVars K c s
+  | some c, s => nonNatSwitchVars K c s
 end
 
 /-- Check that an array primitive binding's static `ElemKind` matches its operand/element shapes. -/
@@ -455,7 +460,7 @@ def exportParamShapeOk (_tbl : Array Bool) (σ : Shape.Shape) : Bool :=
 1. `Fir.Shape.check F L.cert = true` (every variable/param/join/ret obeys `ValOk`);
 2. `Fir.ShapeInfer.flowsOkArr F L.cert = true` (packed arrays never cross into mismatched kinds);
 3. Every raw scalar register/return width `w` is justified by `σ.le (.natLt w.size) = true` and
-   never collides with a `.case` scrutinee or `.proj _ natSucc _` target;
+   never collides with a non-`Nat` `.case` scrutinee;
 4. Exported functions have tagged SysV scalar ABI and no packed-array parameter assumptions;
 5. Every array primitive has consistent static `ElemKind` and fitting element shapes. -/
 def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
@@ -464,7 +469,7 @@ def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
   Fir.ShapeInfer.flowsOkArr F L.cert &&
   F.funs.toList.all (fun (f, fd) =>
     let fs := L.cert.fn f
-    let bad := switchOrSuccVars F.known fd.body .leaf
+    let bad := nonNatSwitchVars F.known fd.body .leaf
     let vm := L.vars.getD f .leaf
     let varsOk := vm.toList.all fun (x, w) =>
       !bad.contains x && (fs.var x).le (.natLt w.size)
@@ -497,7 +502,7 @@ def inferArr (F : Fir.Program) : ArrLayout :=
         let isExp := F.exports.contains f
         let expPs : Src.NatSet :=
           if isExp then Src.NatSet.ofList (fd.params.map (·.1)) else .leaf
-        let bad := switchOrSuccVars F.known fd.body expPs
+        let bad := nonNatSwitchVars F.known fd.body expPs
         let addIfRaw (m : Src.NatMap Src.Width) (x : Fir.Var) (σ : Shape.Shape) :=
           if bad.contains x then m
           else match σ.slot with
