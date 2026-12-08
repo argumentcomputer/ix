@@ -10,7 +10,9 @@ use aiur::{
   library::{advice::ReadChannelObserver, io::Invocation},
   trace::{
     TracePlan,
-    stark::{Backend, Parameters, VerifyingKey, planning::Options},
+    stark::{
+      Backend, LookupGroupPolicy, Parameters, VerifyingKey, planning::Options,
+    },
   },
 };
 use ixvm::fft::{FftSummary, mega, ms_per_gbfly, pct, ratio_u128};
@@ -1206,11 +1208,13 @@ pub(super) fn run(
     let options = Options::read(None, None, None)?;
     let compiled_plan = TracePlan::new(&compiled.program, compiled_trace)?;
     let hand_plan = TracePlan::new(&handwritten.program, hand_trace)?;
-    let compiled_backend = Backend::for_batch_on_device(
-      &compiled_plan,
-      Parameters::default(),
-      options.device,
-    )?;
+    let compiled_backend =
+      Backend::for_batch_on_device_with_lookup_group_policy(
+        &compiled_plan,
+        Parameters::default(),
+        options.device,
+        LookupGroupPolicy::FriAware,
+      )?;
     let hand_backend = Backend::for_batch_on_device(
       &hand_plan,
       Parameters::default(),

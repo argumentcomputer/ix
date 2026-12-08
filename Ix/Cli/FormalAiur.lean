@@ -170,23 +170,33 @@ def compiledIxvmMinFuelErase : Nat := 2 ^ 55
 (`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `CertifiedBuild.goldilocksMaxRowCap`). -/
 def compiledIxvmMaxRowCap : Nat := 2 ^ 39
 
+/-- Clock slack added by optional FIR constant folding (`GuessLower.closedCallFuel = 1024`). -/
+def compiledIxvmConstFoldFuelSlack (constFold : Bool) : Nat :=
+  if constFold then 1024 else 0
+
 /-- Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
-`rowCap * slope + slack ≤ minFuel`, preventing a spoofed `"static_hfuel_ok": true` in unsigned
-`.ixa.pin.json` metadata. -/
+`rowCap * slope + (slack + constFoldFuelSlack) ≤ minFuel`, preventing a spoofed
+`"static_hfuel_ok": true` in unsigned `.ixa.pin.json` metadata. -/
 def checkStaticHfuelParametric (inlineFuse : Bool)
     (rowCap minFuel inlinedFnCount maxExpandDepth
-     bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat) : Bool :=
+     bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat)
+    (constFold : Bool := false) (joinPointInline : Bool := false) : Bool :=
   let slope :=
-    if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
-    else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    if inlineFuse || joinPointInline then
+      8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    else
+      (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
   let slack :=
     if inlineFuse then
       (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
         Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+    else if joinPointInline then
+      (bindSlope + 1) * (8 * maxExpandDepth + 7) +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
     else
       (bindSlope + 1) * maxExpandDepth +
         Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
-  decide (rowCap * slope + slack ≤ minFuel)
+  decide (rowCap * slope + (slack + compiledIxvmConstFoldFuelSlack constFold) ≤ minFuel)
 
 /-- Parsed and validated `ixcc-aiur-pin/1` metadata for a compiled IxVM artifact. -/
 structure CompiledIxvmPin where
@@ -201,6 +211,7 @@ structure CompiledIxvmPin where
   paramsEntry : Bool
   constFold : Bool
   inlineFuse : Bool
+  joinPointInline : Bool := false
   fuelEraseMin : Nat
   rowCap? : Option Nat := none
   staticHfuelOk : Bool := false
@@ -216,6 +227,14 @@ private def pinOptBool (j : Json) (pinPath key : String) : Except String (Option
   match j.getObjVal? key with
   | .error _ | .ok .null => .ok none
   | .ok (.bool b) => .ok (some b)
+  | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid boolean field '{key}'"
+
+/-- Parse an optional boolean pin field fail-closed: an absent key defaults to
+`false` for legacy pins, while a present `null` or non-boolean value is rejected. -/
+private def pinOptBoolStrict (j : Json) (pinPath key : String) : Except String Bool :=
+  match j.getObjVal? key with
+  | .error _ => .ok false
+  | .ok (.bool b) => .ok b
   | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid boolean field '{key}'"
 
 private def pinOptNat (j : Json) (pinPath key : String) : Except String (Option Nat) :=
@@ -270,6 +289,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let paramsEntry? ← pinOptBool j pinPath "params_entry"
   let constFold? ← pinOptBool j pinPath "const_fold"
   let inlineFuse? ← pinOptBool j pinPath "inline_fuse"
+  let joinPointInline ← pinOptBoolStrict j pinPath "join_point_inline"
   let fuelEraseMin? ← pinOptNat j pinPath "fuel_erase_min"
   let rowCap? ← pinOptNat j pinPath "row_cap"
   let staticHfuelOk? ← pinOptBool j pinPath "static_hfuel_ok"
@@ -300,6 +320,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     failures := failures.push s!"const_fold={reprStr constFold?} (required false)"
   if inlineFuse? != some false then
     failures := failures.push s!"inline_fuse={reprStr inlineFuse?} (required false)"
+  if joinPointInline then
+    failures := failures.push "join_point_inline=true (required false)"
   match fuelEraseMin? with
   | some n =>
     if n < compiledIxvmMinFuelErase then
@@ -332,8 +354,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       (rowCap?, fuelEraseMin?, inlinedFnCount?, maxExpandDepth?,
        bindSlope?, bindSlack?, ptrSlope?, ptrSlack?, romDepth?, u32D?) then
     unless checkStaticHfuelParametric (inlineFuse?.getD false) rc mf ifc med
-        bsl bsk psl psk rd ud do
-      failures := failures.push s!"static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}"
+        bsl bsk psl psk rd ud (constFold?.getD false) joinPointInline do
+      failures := failures.push s!"static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}, const_fold={constFold?.getD false}, join_point_inline={joinPointInline}"
   if vectorized? != some false then
     failures := failures.push s!"vectorized={reprStr vectorized?} (required false)"
   if vectorizedCount? != some 0 then
@@ -361,7 +383,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       some bsl, some bsk, some psl, some psk, some rd, some ud =>
       if !(inlineFuse?.getD false) && mf ≥ compiledIxvmMinFuelErase && ifc > 0 then
         checkStaticHfuelParametric false compiledIxvmMaxRowCap mf ifc med
-          bsl bsk psl psk rd ud
+          bsl bsk psl psk rd ud (constFold?.getD false) joinPointInline
       else false
     | _, _, _, _, _, _, _, _, _ => false
   return {
@@ -376,6 +398,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     paramsEntry := paramsEntry?.getD false
     constFold := constFold?.getD false
     inlineFuse := inlineFuse?.getD false
+    joinPointInline
     fuelEraseMin := fuelEraseMin?.getD 0
     rowCap?
     staticHfuelOk := staticHfuelOk?.getD false
@@ -895,9 +918,14 @@ def Selected.load (registry : FormalProver.Registry) (path : String) : IO Select
   return { registry, program := ← registry.load path, path }
 
 /-- The program's system under the default STARK parameters, prepared once
-per registry. -/
+per registry. Compiled-IxVM artifacts use `LookupGroupPolicy::FriAware` to
+narrow Stage-2 LogUp columns while leaving pinned hand-written systems on
+`FftDominance`. -/
 def Selected.system (s : Selected) : IO FormalProver.System :=
-  s.registry.system s.program {}
+  if s.compiledPin?.isSome then
+    s.registry.systemFriAware s.program {}
+  else
+    s.registry.system s.program {}
 
 /-- The name a target's generated sources and native executor are filed
 under (`ix_prover::codegen::PROGRAMS`). -/

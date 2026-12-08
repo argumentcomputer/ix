@@ -68,6 +68,12 @@ opaque Registry.load (registry : @& Registry) (path : @& String) : IO Program
 opaque Registry.system (registry : @& Registry) (program : @& Program)
   (params : @& ProtocolParameters) : IO System
 
+/-- `program` under `params` with `LookupGroupPolicy::FriAware`, prepared once
+per registry. -/
+@[extern "rs_formal_registry_system_fri_aware"]
+opaque Registry.systemFriAware (registry : @& Registry) (program : @& Program)
+  (params : @& ProtocolParameters) : IO System
+
 /-- The BLAKE3 digest of the package a program was loaded from. -/
 @[extern "rs_formal_program_identity"]
 opaque Program.identity (program : @& Program) : IO ByteArray

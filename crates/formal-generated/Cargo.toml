@@ -24,7 +24,7 @@ aiur = { path = "../aiur", features = ["native"] }
 multi-stark = { workspace = true }
 
 [build-dependencies]
-aiur-tracegen = { path = "../aiur-tracegen", optional = true }
+aiur-tracegen = { path = "../aiur-tracegen", default-features = false, optional = true }
 
 [lints]
 workspace = true

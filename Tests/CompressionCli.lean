@@ -83,9 +83,14 @@ public def runHost : IO Unit := do
       throw <| IO.userError s!"unexpected legacyPairingNotice: {Ix.Cli.AiurCompression.legacyPairingNotice}"
     -- Endpoint 1 STARK preflight descriptions and envelope version decoding
     let preV6 ← Ix.Cli.CompressCmd.preflight default { stark := some false }
-    unless (preV6.splitOn "COMPACT_400KB_BALANCED").length > 1
+    unless (preV6.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (preV6.splitOn "NON-ZK").length > 1 do
       throw <| IO.userError s!"unexpected --stark preflight: {preV6}"
+    let preV6Balanced ← Ix.Cli.CompressCmd.preflight default
+      { stark := some false, compact := false }
+    unless (preV6Balanced.splitOn "COMPACT_400KB_BALANCED").length > 1
+        && (preV6Balanced.splitOn "NON-ZK").length > 1 do
+      throw <| IO.userError s!"unexpected --stark --balanced preflight: {preV6Balanced}"
     let preZkCompact ← Ix.Cli.CompressCmd.preflight default { stark := some true, compact := true }
     unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (preZkCompact.splitOn "zero-knowledge").length > 1 do
@@ -140,6 +145,10 @@ public def runHost : IO Unit := do
       "not used with --stark / --stark-zk"
     rejects home #["compress", toString old, "--compact"]
       "--compact requires --stark or --stark-zk"
+    rejects home #["compress", toString old, "--balanced"]
+      "--balanced requires --stark or --stark-zk"
+    rejects home #["compress", toString old, "--stark", "--compact", "--balanced"]
+      "choose at most one"
     rejects home #["compress", toString old, "--root-vk", "vk.bin"]
       "require --aiur-stages"
     let shrunk : Ixon.Proof := { claim, proof := "IXSTARK6\x00".toUTF8 }

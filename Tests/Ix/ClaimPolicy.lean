@@ -1140,6 +1140,26 @@ def compiledAggrTests : IO Spec := do
     (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
       ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
 
+  let autoBindingDecisionOk :=
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 0 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 1 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      (Ix.Cli.FormalAggregate.autoBindingMinShards - 1) false false &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards true false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false true &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 28 true true
+  let autoBindingCliOk :=
+    parseOk proveCmd ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--no-assume-binding"]) &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd
+      ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate",
+       "--no-assume-binding", "--binding-proof", "b.proof"])
+
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
       fixedPkgOk
@@ -1180,6 +1200,8 @@ def compiledAggrTests : IO Spec := do
       extraCliFlagsOk
     itBool "--dev-keys fails closed without --ixvm-compiled (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"
       devKeysFailClosedOk
+    itBool "FormalAggregate.shouldAutoAmortizeBinding and prove --no-assume-binding guard behave and fail closed"
+      (autoBindingDecisionOk && autoBindingCliOk)
 
 def suite : IO Spec := do
   let standing ← standingTests

@@ -207,9 +207,10 @@ manifest: the statement of every slot of the fold plan, in plan order, the
 root last. -/
 def expectedSlotsFromManifest (env : Ixon.Env)
     (view : Ix.Shard.IxesManifestView) (structuralAbove : Nat)
-    (assumeBinding : Bool := false) :
+    (assumeBinding : Bool := false)
+    (inert? : Option (Std.HashSet Address) := none) :
     Except String (Array Aggr.CheckEnvTrees) := do
-  let inert := IxVM.ClaimHarness.inertUsers env
+  let inert := inert?.getD (IxVM.ClaimHarness.inertUsers env)
   let (view, counts) ← view.pruneEmpty env inert
   let owned := Ix.Shard.ownedConstsPer env view.shards inert
   let plan ← Aggr.Reference.schedulePlan view.aggregationTree.foldPlan
@@ -235,9 +236,10 @@ def expectedSlotsFromManifest (env : Ixon.Env)
 /-- The root statement of `expectedSlotsFromManifest`. -/
 def expectedFromManifest (env : Ixon.Env)
     (view : Ix.Shard.IxesManifestView) (structuralAbove : Nat)
-    (assumeBinding : Bool := false) :
+    (assumeBinding : Bool := false)
+    (inert? : Option (Std.HashSet Address) := none) :
     Except String Aggr.CheckEnvTrees := do
-  let slots ← expectedSlotsFromManifest env view structuralAbove assumeBinding
+  let slots ← expectedSlotsFromManifest env view structuralAbove assumeBinding inert?
   let some root := slots.back? | throw "aggregate manifest produced no root"
   pure root
 

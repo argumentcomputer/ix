@@ -563,14 +563,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           if device.height(ci).is_none() {
             continue;
           }
-          let trace = gpu::DeviceTrace {
-            record: Arc::clone(device),
-            circuit: ci,
+          let trace = gpu::DeviceTrace::new(
+            Arc::clone(device),
+            ci,
             base,
             height,
             real_rows,
-            rows: None,
-          };
+            None,
+          );
           let mut output = vec![Val::ZERO; tile_rows * width];
           let start = std::time::Instant::now();
           multi_stark::witness::TraceGenerator::write_rows(

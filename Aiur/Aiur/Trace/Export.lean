@@ -664,7 +664,8 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (quiet : Bool := false) :
     IO (Execution.Export F × ByteArray) := do
   let t0 ← IO.monoMsNow
   let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
@@ -699,8 +700,9 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
       maxGrpMs := gms
       maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
   let t3 ← IO.monoMsNow
-  IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
-    c2Singles={keptSingles}, slowest={maxGrpDesc})"
+  unless quiet do
+    IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
+      c2Singles={keptSingles}, slowest={maxGrpDesc})"
   let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
   let t4 ← IO.monoMsNow
   unless Grouping.checkPlanCertificate system plan.singles plan.groups do
@@ -715,7 +717,7 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
       let ok ← IO.lazyPure fun _ => Tiling.Bridge.checkChipEnables c
       let ee ← IO.monoMsNow
       let dt := ee - es
-      if dt ≥ 5000 then
+      if !quiet && dt ≥ 5000 then
         IO.println s!"[slow-enables] {c.name}: {dt}ms \
           (cs={c.constraints.length} sends={c.sends.length} mem={c.memory.length} ok={ok})"
       pure (c.name, ok, dt)
@@ -732,7 +734,8 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
       maxEnMs := ems
       maxEnDesc := s!"{cname}({ems}ms)"
   let t6 ← IO.monoMsNow
-  IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
+  unless quiet do
+    IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
   let coreOk :=
     exportCoreSafetyOk modulus program physical cfg measures callableNames system.chips plan
   let safetyOk := coreOk && enablesChecked.all (·.2)
@@ -753,10 +756,11 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
   let trace ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
     exported.bytecode cfg system plan replays)
   let t8 ← IO.monoMsNow
-  IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
-    group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
-    preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
-    depthPlan={t7 - t6}ms, serialize={t8 - t7}ms"
+  unless quiet do
+    IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
+      group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
+      preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
+      depthPlan={t7 - t6}ms, serialize={t8 - t7}ms"
   return ({ exported with bytecode }, trace)
 
 /-- The trace section of an artifact (`exportTraceSection`), with `exported`
@@ -834,8 +838,8 @@ def exportPlanParallelWithEncoding [Field F] [DecidableEq F] (encoding : FieldEn
   let artifact ← IO.ofExcept (compileParallel program entries config)
   let physical ← IO.ofExcept (Physical.prepare artifact)
   let replays ← replays.mapM fun replay => do IO.ofExcept (← IO.wait replay)
-  IO.ofExcept (exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported groups
-    (some replays))
+  exportPreparedPlanTimedIO encoding modulus encode program artifact physical exported groups
+    (some replays) (quiet := true)
 
 /-- Parallel export with the default version-two field encoding. -/
 def exportPlanParallel [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)

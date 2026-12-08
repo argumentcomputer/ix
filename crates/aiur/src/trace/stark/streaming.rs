@@ -1808,14 +1808,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       && device.height(ci).is_some()
     {
       return Ok((
-        TraceSource::Generated(std::sync::Arc::new(gpu::DeviceTrace {
-          record: device.clone(),
-          circuit: ci,
-          base: slice.first,
-          height: slice.height,
-          real_rows: slice.rows,
-          rows: rows.cloned(),
-        })),
+        TraceSource::Generated(std::sync::Arc::new(gpu::DeviceTrace::new(
+          device.clone(),
+          ci,
+          slice.first,
+          slice.height,
+          slice.rows,
+          rows.cloned(),
+        ))),
         RangeCounts::default(),
       ));
     }
@@ -2334,11 +2334,21 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         #[cfg(feature = "cuda")]
         {
           let budget = gpu::memory_budget(self.device)?;
+          let non_sharded_rec = if sharded_record {
+            0
+          } else {
+            shard_record_bytes
+              .as_ref()
+              .and_then(|v| v.first().copied())
+              .map_or(0, u128::from)
+          };
           // Keep full 4× Stage-1 co-residency strictly conservative (74% of
-          // device budget minus fixed tables) so extra retained full shards
-          // never inflate peak VRAM on 2.0B proofs, preserving headroom for
-          // evictable 1× device trace retention.
-          (u128::from(budget) * 74 / 100).saturating_sub(fixed_vram)
+          // device budget minus fixed tables and any non-sharded device record)
+          // so extra retained full shards never starve later shards or inflate
+          // peak VRAM on large records.
+          (u128::from(budget) * 74 / 100)
+            .saturating_sub(fixed_vram)
+            .saturating_sub(non_sharded_rec)
         }
         #[cfg(not(feature = "cuda"))]
         {

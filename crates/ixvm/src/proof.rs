@@ -10,7 +10,10 @@ use aiur::{
   },
   trace::{
     TracePlan,
-    stark::{Backend, BatchProof, Parameters, VerifyingKey, planning::Options},
+    stark::{
+      Backend, BatchProof, LookupGroupPolicy, Parameters, VerifyingKey,
+      planning::Options,
+    },
   },
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
@@ -692,6 +695,11 @@ fn main() -> Result<(), Box<dyn Error>> {
   if let Some(trace) = &package.trace {
     program.track_depth(trace)?;
   }
+  let lookup_group_policy = if compiled_pin_target || pin_report.is_some() {
+    LookupGroupPolicy::FriAware
+  } else {
+    LookupGroupPolicy::FftDominance
+  };
   let artifact_resident = aiur::trace::stark::planning::resident_memory();
   if mode == "key" {
     let entry = ixvm::resolve_entry(&program)?;
@@ -707,8 +715,11 @@ fn main() -> Result<(), Box<dyn Error>> {
       &program,
       package.trace.ok_or("artifact has no circuits")?,
     )?;
-    let backend =
-      Backend::for_batch_verification(&plan, Parameters::default())?;
+    let backend = Backend::for_batch_verification_with_lookup_group_policy(
+      &plan,
+      Parameters::default(),
+      lookup_group_policy,
+    )?;
     let key = backend.verifying_key_bytes()?;
     let claim = backend.claim(entry, &program.field().decode(&[0; 8])?, &[])?;
     let dir = std::path::Path::new(&cli[3]);
@@ -979,14 +990,22 @@ fn main() -> Result<(), Box<dyn Error>> {
   let plan =
     TracePlan::new(&program, package.trace.ok_or("artifact has no circuits")?)?;
   let backend = match mode {
-    "verify" => Backend::for_batch_verification(&plan, Parameters::default())?,
-    "plan" => {
-      Backend::for_planning(&plan, Parameters::default(), options.device)?
-    },
-    _ => Backend::for_batch_on_device(
+    "verify" => Backend::for_batch_verification_with_lookup_group_policy(
+      &plan,
+      Parameters::default(),
+      lookup_group_policy,
+    )?,
+    "plan" => Backend::for_planning_with_lookup_group_policy(
       &plan,
       Parameters::default(),
       options.device,
+      lookup_group_policy,
+    )?,
+    _ => Backend::for_batch_on_device_with_lookup_group_policy(
+      &plan,
+      Parameters::default(),
+      options.device,
+      lookup_group_policy,
     )?,
   };
   if mode == "verify" {

@@ -943,8 +943,9 @@ impl Formal {
         .filter(|&n| n > 0)
         .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
       Err(std::env::VarError::NotPresent) => {
-        let cells = usize::try_from(planning::configured_cells()?)
-          .map_err(|e| e.to_string())?;
+        let cells =
+          usize::try_from(planning::configured_cells_for_device(device)?)
+            .map_err(|e| e.to_string())?;
         let mut ws =
           cell_workspace(cells).ok_or("prover workspace budget overflow")?;
         if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()

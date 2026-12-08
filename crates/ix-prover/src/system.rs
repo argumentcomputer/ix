@@ -21,7 +21,7 @@ use std::{
 
 use aiur::trace::{
   TraceArtifact, TracePlan,
-  stark::{Backend, BatchProof, Parameters},
+  stark::{Backend, BatchProof, LookupGroupPolicy, Parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 
@@ -345,9 +345,27 @@ impl System {
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<Self, String> {
+    Self::prepare_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::prepare`], selecting an explicit [`LookupGroupPolicy`]
+  /// (changing the policy changes circuit lookup grouping and verifying keys).
+  pub fn prepare_with_lookup_group_policy(
+    program: &Program,
+    parameters: ProtocolParameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let t_prepare = Instant::now();
     let plan = program.plan()?;
-    let verifier = Backend::for_batch_verification(plan, parameters.into())?;
+    let verifier = Backend::for_batch_verification_with_lookup_group_policy(
+      plan,
+      parameters.into(),
+      lookup_group_policy,
+    )?;
     let key = verifier.verifying_key_bytes()?;
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
     let entry = program.first_entry().unwrap_or("<unknown>");
@@ -481,7 +499,7 @@ impl System {
 
 /// One entry, initialized once even when requested concurrently.
 type Slot<T> = Arc<Mutex<Option<T>>>;
-type SystemKey = ([u8; 32], ProtocolParameters);
+type SystemKey = ([u8; 32], ProtocolParameters, LookupGroupPolicy);
 
 fn slot<K: std::hash::Hash + Eq, T>(
   map: &Mutex<HashMap<K, Slot<T>>>,
@@ -526,14 +544,44 @@ impl Registry {
     get_or_init(&slot(&self.programs, key.to_owned())?, make)
   }
 
-  /// `program` under `parameters`.
+  /// `program` under `parameters` with the default `FftDominance` lookup
+  /// grouping policy.
   pub fn system(
     &self,
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<System, String> {
-    let entry = slot(&self.systems, (*program.identity(), parameters))?;
-    get_or_init(&entry, || System::prepare(program, parameters))
+    self.system_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// `program` under `parameters` with `LookupGroupPolicy::FriAware`.
+  pub fn system_fri_aware(
+    &self,
+    program: &Program,
+    parameters: ProtocolParameters,
+  ) -> Result<System, String> {
+    self.system_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FriAware,
+    )
+  }
+
+  /// `program` under `parameters` with an explicit [`LookupGroupPolicy`].
+  pub fn system_with_lookup_group_policy(
+    &self,
+    program: &Program,
+    parameters: ProtocolParameters,
+    policy: LookupGroupPolicy,
+  ) -> Result<System, String> {
+    let entry = slot(&self.systems, (*program.identity(), parameters, policy))?;
+    get_or_init(&entry, || {
+      System::prepare_with_lookup_group_policy(program, parameters, policy)
+    })
   }
 }
 
