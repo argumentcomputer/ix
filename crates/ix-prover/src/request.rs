@@ -588,6 +588,35 @@ pub(crate) fn bind_advice<'a>(
   args: &[u64],
   advice: &Advice<Field>,
   charge: &impl Charge,
+  report: serde_json::Map<String, serde_json::Value>,
+) -> Result<Bound<'a>, PrepFailure> {
+  bind_advice_with_blobs(
+    program,
+    advice_program,
+    needed_assumed,
+    None,
+    kind,
+    entry,
+    args,
+    advice,
+    charge,
+    report,
+  )
+}
+
+/// Like [`bind_advice`], also forwarding an optional `ixvm.params.*` channel-4
+/// blob allowlist (`needed_blobs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bind_advice_with_blobs<'a>(
+  program: &'a Program,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  kind: Kind,
+  entry: String,
+  args: &[u64],
+  advice: &Advice<Field>,
+  charge: &impl Charge,
   mut report: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Bound<'a>, PrepFailure> {
   use serde_json::json;
@@ -617,11 +646,12 @@ pub(crate) fn bind_advice<'a>(
   charge.reserve(retained.metadata)?;
   let binding = Instant::now();
   let hints = match kind {
-    Kind::Ixvm => ixvm::prepare_advice_with_shared_and_lazy(
+    Kind::Ixvm => ixvm::prepare_advice_with_shared_and_params(
       program,
       advice,
       advice_program,
       needed_assumed,
+      needed_blobs,
       None,
     ),
     Kind::Recursion => stark_verifier::prepare_advice(program, advice),

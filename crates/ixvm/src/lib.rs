@@ -32,7 +32,7 @@ mod params;
 pub use params::{
   ALL_PARAMS_CHANNELS, PARAMS_CLAIM_LEN_CHANNEL, PARAMS_COUNT_CHANNEL,
   PARAMS_KEY_CHANNEL, PARAMS_SPAN_CHANNEL, PARAMS_TAGKEY_CHANNEL,
-  has_all_params_channels, missing_params_channels,
+  has_all_params_channels, missing_params_channels, uses_params_channels,
 };
 pub mod pin;
 
@@ -164,13 +164,19 @@ pub struct AdviceConfig<'a> {
   /// Optional observer recording the first queried arena offset per
   /// `ixvm.io.read` channel (`< 64`) during execution.
   pub read_observer: Option<Arc<ReadChannelObserver>>,
-  /// Optional Channel-8 lazy-assumed allowlist (`ixvm.io.tag(8, ...)`).
+  /// Optional Channel-8 lazy-assumed / `ixvm.params.*` constant allowlist.
   /// When `Some(needed)`:
-  /// - `(8, [0u8; 32])` returns `1` (activation sentinel: enabled),
-  /// - `(8, addr)` returns `0` (load) if `addr` is in `needed`, else `1` (skip).
+  /// - for Channel-8 programs (`ixvm.io.tag(8, ...)`): `(8, [0u8; 32])` returns
+  ///   `1` (enabled), `(8, addr)` returns `0` if `addr` is in `needed`, else `1`;
+  /// - for `--params-entry` programs (`ixvm.params.*`): channels `2` (constants),
+  ///   `3` (hints), and `7` (model advice) expose only entries in `needed`.
   ///
-  /// When `None`, every `(8, _)` query returns `0` (disabled / eager fallback).
+  /// When `None`, every `(8, _)` query returns `0` and `ixvm.params.*` exposes
+  /// all entries unfiltered.
   pub needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  /// Optional `ixvm.params.*` channel-4 blob allowlist. When `Some(blobs)`,
+  /// `ixvm.params.*` exposes only channel-4 blob entries in `blobs`.
+  pub needed_blobs: Option<Arc<HashSet<[u8; 32]>>>,
   /// Optional observer recording every 32-byte constant address queried on
   /// channel 2 via `"ixvm.io.info"`.
   pub info_observer: Option<Arc<InfoKeyObserver>>,
@@ -278,13 +284,33 @@ pub fn prepare_advice_with_shared<'a, B: FieldBackend<Word = u64>>(
 }
 
 /// Like [`prepare_advice_with_shared`], additionally attaching an optional
-/// Channel-8 lazy-assumed allowlist (`needed_assumed`) and/or channel-2
-/// `"ixvm.io.info"` key observer (`info_observer`).
+/// Channel-8 / `ixvm.params.*` constant allowlist (`needed_assumed`) and/or
+/// channel-2 `"ixvm.io.info"` key observer (`info_observer`).
 pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
   program: &'a CheckedProgram<B>,
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  info_observer: Option<Arc<InfoKeyObserver>>,
+) -> Result<PreparedHints<'a, B>, String> {
+  prepare_advice_with_shared_and_params(
+    program,
+    advice,
+    shared_advice,
+    needed_assumed,
+    None,
+    info_observer,
+  )
+}
+
+/// Like [`prepare_advice_with_shared_and_lazy`], also attaching an optional
+/// `ixvm.params.*` channel-4 blob allowlist (`needed_blobs`).
+pub fn prepare_advice_with_shared_and_params<'a, B: FieldBackend<Word = u64>>(
+  program: &'a CheckedProgram<B>,
+  advice: &Advice<B>,
+  shared_advice: Option<&PreparedAdviceProgram<B>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
 ) -> Result<PreparedHints<'a, B>, String> {
   let mut channels = HintChannels::new();
@@ -299,6 +325,7 @@ pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
     program,
     advice,
     needed_assumed,
+    needed_blobs,
     info_observer,
     &mut channels,
   )?;
@@ -513,6 +540,7 @@ fn bind_stream_metadata<B: FieldBackend>(
   program: &CheckedProgram<B>,
   arenas: &impl StreamAdvice<B>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<Vec<HintEntry>, String> {
@@ -546,6 +574,8 @@ fn bind_stream_metadata<B: FieldBackend>(
       &claim_entries,
       &info_entries,
       &tag_entries,
+      needed_assumed.as_deref(),
+      needed_blobs,
       channels,
     )?;
   }
@@ -569,7 +599,8 @@ fn bind_streams<'a, B: FieldBackend>(
   aiur::library::u64::register(&mut channels, program.field())?;
   aiur::library::ixcc::register(&mut channels, program.field())?;
   arenas.register_read::<1>(io::READ_CHANNEL, true, &mut channels)?;
-  let data = bind_stream_metadata(program, arenas, None, None, &mut channels)?;
+  let data =
+    bind_stream_metadata(program, arenas, None, None, None, &mut channels)?;
   let hints = program.prepare_hint_channels(&data, &channels)?;
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(program, &mut maps)?;
@@ -606,6 +637,7 @@ fn bind_streams_with<'a, B: FieldBackend<Word = u64>>(
     program,
     arenas,
     config.needed_assumed.clone(),
+    config.needed_blobs.as_deref(),
     config.info_observer.clone(),
     &mut channels,
   )?;
@@ -624,7 +656,7 @@ pub fn prepare<'a, B: FieldBackend>(
   entries: &[HintEntry],
 ) -> Result<PreparedHints<'a, B>, String> {
   let mut channels = HintChannels::new();
-  params::register_entries(program, entries, &mut channels)?;
+  params::register_entries(program, entries, None, None, &mut channels)?;
   let hints = if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
     program.prepare_hint_channels(entries, &channels)?
   } else {
@@ -669,7 +701,13 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
   config: &AdviceConfig<'_>,
 ) -> Result<PreparedAdvice<'a, B>, String> {
   let mut channels = HintChannels::new();
-  params::register_entries(program, entries, &mut channels)?;
+  params::register_entries(
+    program,
+    entries,
+    config.needed_assumed.as_deref(),
+    config.needed_blobs.as_deref(),
+    &mut channels,
+  )?;
   let (hints, guess_channels, tamper_hits) =
     if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
       (program.prepare_hint_channels(entries, &channels)?, Vec::new(), None)

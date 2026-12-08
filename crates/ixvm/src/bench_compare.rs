@@ -510,6 +510,7 @@ fn prove_one(
     divmod64_calls: divmod64_counter.clone(),
     read_observer: read_observer.clone(),
     needed_assumed,
+    needed_blobs: None,
     info_observer: None,
   };
   let prepared =

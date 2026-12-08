@@ -55,7 +55,10 @@ use rustc_hash::FxHashSet;
 use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
-  request::{LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice},
+  request::{
+    LazyAssumedCache, LeafAdvice, bind_advice, bind_advice_with_blobs,
+    leaf_advice,
+  },
   system::{ProtocolParameters, Prover, System},
 };
 
@@ -1900,6 +1903,7 @@ impl Backend for Formal {
     .map_err(prep_failure)?;
     let mut claim_bytes = Vec::new();
     expected.put(&mut claim_bytes);
+    let uses_params = ixvm::uses_params_channels(program);
     let cached_assumed = self
       .lazy_assumed_cache
       .as_ref()
@@ -1908,10 +1912,28 @@ impl Backend for Formal {
       || !crate::lazy_assumed::auto_lazy_assumed_enabled()
       || self.systems[0].program().final_trie_locator().is_none()
     {
-      let bound = bind_advice(
+      let (consts, blobs) = if let Some(needed) = cached_assumed {
+        if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, (*needed).clone());
+          (Some(Arc::new(c)), Some(b))
+        } else {
+          (Some(needed), None)
+        }
+      } else if uses_params && crate::lazy_assumed::auto_lazy_assumed_enabled()
+      {
+        let roles = self.role_maps(env);
+        let (c, b) =
+          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        (Some(Arc::new(c)), Some(b))
+      } else {
+        (None, None)
+      };
+      let bound = bind_advice_with_blobs(
         program,
         self.systems[0].program().prepared_advice(),
-        cached_assumed,
+        consts,
+        blobs.as_ref(),
         Kind::Ixvm,
         self.ixvm_entry.to_owned(),
         &args,
@@ -1926,10 +1948,23 @@ impl Backend for Formal {
       let locator =
         self.systems[0].program().final_trie_locator().expect("checked");
       let advice_bytes = advice.retained_bytes().total();
-      let bound_eager = bind_advice(
+      let static_scope = if uses_params {
+        let roles = self.role_maps(env);
+        let (sc, sb) =
+          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        Some((Arc::new(sc), sb))
+      } else {
+        None
+      };
+      let (eager_consts, eager_blobs) = match &static_scope {
+        Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+        None => (None, None),
+      };
+      let bound_eager = bind_advice_with_blobs(
         program,
         self.systems[0].program().prepared_advice(),
-        None,
+        eager_consts,
+        eager_blobs,
         Kind::Ixvm,
         self.ixvm_entry.to_owned(),
         &args,
@@ -1938,10 +1973,12 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
+      let effective_scope =
+        static_scope.as_ref().map_or(scope_constants, |(c, _)| c.len());
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         self.systems[0].program().executor().is_native(),
         owned.len(),
-        scope_constants,
+        effective_scope,
       );
       if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
@@ -2056,20 +2093,40 @@ impl Backend for Formal {
 
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
-        let closed_count = extracted.needed.len();
-        let use_lazy = installed_count > 0
-          && closed_count.saturating_mul(100)
-            < installed_count.saturating_mul(95);
+        let (lean_consts, lean_blobs) = if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+          (c, Some(b))
+        } else {
+          (extracted.needed, None)
+        };
+        let closed_count = lean_consts.len();
+        let prune_base = if uses_params {
+          effective_scope.max(installed_count)
+        } else {
+          installed_count
+        };
+        let use_lazy = prune_base > 0
+          && closed_count.saturating_mul(100) < prune_base.saturating_mul(95);
         let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
         drop(bound_eager);
         reservation.release(eager_meta);
 
         // Pass 2 ALWAYS runs full sound execution (never reusing the untrusted
         // Pass-1 DemandExecution for proving).
-        let bound_lean = bind_advice(
+        let (pass2_consts, pass2_blobs) = if use_lazy {
+          (Some(Arc::new(lean_consts)), lean_blobs.as_ref())
+        } else {
+          match &static_scope {
+            Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+            None => (None, None),
+          }
+        };
+        let bound_lean = bind_advice_with_blobs(
           program,
           self.systems[0].program().prepared_advice(),
-          use_lazy.then(|| Arc::new(extracted.needed)),
+          pass2_consts,
+          pass2_blobs,
           Kind::Ixvm,
           self.ixvm_entry.to_owned(),
           &args,
@@ -2198,23 +2255,35 @@ impl Backend for Formal {
         );
         // Avoid full re-execution on coarse claims pruning <15%, keeping full
         // lazy-assumed pruning on fine/Mathlib shards.
-        if extracted.installed_count > 0
-          && extracted.needed.len().saturating_mul(100)
-            < extracted.installed_count.saturating_mul(85)
+        let (lean_consts, lean_blobs) = if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+          (c, Some(b))
+        } else {
+          (extracted.needed, None)
+        };
+        let closed_count = lean_consts.len();
+        let prune_base = if uses_params {
+          effective_scope.max(extracted.installed_count)
+        } else {
+          extracted.installed_count
+        };
+        if prune_base > 0
+          && closed_count.saturating_mul(100) < prune_base.saturating_mul(85)
         {
           let demanded_raw = extracted.demanded_raw;
           let installed_count = extracted.installed_count;
-          let closed_count = extracted.needed.len();
           drop(eager_record);
           let eager_exec_bytes =
             reservation.bytes().saturating_sub(pre_eager_bytes);
           let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
           drop(bound_eager);
           reservation.release(eager_exec_bytes.saturating_add(eager_meta));
-          let bound_lean = bind_advice(
+          let bound_lean = bind_advice_with_blobs(
             program,
             self.systems[0].program().prepared_advice(),
-            Some(Arc::new(extracted.needed)),
+            Some(Arc::new(lean_consts)),
+            lean_blobs.as_ref(),
             Kind::Ixvm,
             self.ixvm_entry.to_owned(),
             &args,
@@ -2295,7 +2364,7 @@ impl Backend for Formal {
             "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
-            extracted.needed.len(),
+            closed_count,
             owned.len(),
           );
           let eager_args = bound_eager.args.clone();

@@ -6,7 +6,7 @@ use crate::{
   protocol::{Kind, Request},
   request::{
     IXVM_ENTRY, LazyAssumedCache, Leaf, LeafAdvice, RECURSIVE_ENTRIES,
-    Uncharged, bind_advice, leaf_advice,
+    Uncharged, bind_advice, bind_advice_with_blobs, leaf_advice,
   },
   system::{Program, System},
 };
@@ -233,6 +233,7 @@ fn bind_and_run(
       Ok(_) | Err(std::env::VarError::NotPresent) => None,
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
+    let uses_params = ixvm::uses_params_channels(program.checked());
     let auto_locator = if cached_assumed.is_none()
       && crate::lazy_assumed::auto_lazy_assumed_enabled()
     {
@@ -240,7 +241,10 @@ fn bind_and_run(
     } else {
       None
     };
-    if cached_assumed.is_some() || auto_locator.is_some() {
+    if cached_assumed.is_some()
+      || auto_locator.is_some()
+      || (uses_params && crate::lazy_assumed::auto_lazy_assumed_enabled())
+    {
       let mut report = serde_json::Map::new();
       let assume_binding =
         expected.context().is_some_and(|c| c.binding_assumed);
@@ -270,10 +274,20 @@ fn bind_and_run(
       )
       .map_err(bind_error)?;
       if let Some(needed) = cached_assumed {
-        let bound = bind_advice(
+        let (consts, blobs) = if uses_params {
+          let (c, b) = crate::lazy_assumed::expand_params_filter(
+            env.env(),
+            (*needed).clone(),
+          );
+          (Arc::new(c), Some(b))
+        } else {
+          (needed, None)
+        };
+        let bound = bind_advice_with_blobs(
           program.checked(),
           program.prepared_advice(),
-          Some(needed),
+          Some(consts),
+          blobs.as_ref(),
           Kind::Ixvm,
           IXVM_ENTRY.to_owned(),
           &args,
@@ -291,11 +305,133 @@ fn bind_and_run(
           ran,
         });
       }
-      let locator = auto_locator.expect("checked");
-      let mut bound_eager = bind_advice(
+      // For `--params-entry` compiled IxVM (`PureVerify`), compute the static
+      // maximal `(consts, blobs)` scope reachable from the claim's roots so
+      // unrelated `binding_roots` and `primitive_addresses` are never loaded
+      // upfront into `VerifyParams`. Self-contained `Check` claims have no
+      // assumptions to prune further and run in a single sound pass.
+      let static_scope = if uses_params {
+        let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
+        let roots: Vec<Address> = match leaf {
+          Leaf::Check(target) => vec![target.clone()],
+          Leaf::Shard(_) => owned.clone(),
+        };
+        let (sc, sb) = crate::lazy_assumed::pure_verify_static_scope(
+          env.env(),
+          &roles,
+          &roots,
+        );
+        Some((Arc::new(sc), sb))
+      } else {
+        None
+      };
+      if uses_params && matches!(leaf, Leaf::Check(_)) {
+        if let Some((ref sc, ref sb)) = static_scope {
+          let bound = bind_advice_with_blobs(
+            program.checked(),
+            program.prepared_advice(),
+            Some(Arc::clone(sc)),
+            Some(sb),
+            Kind::Ixvm,
+            IXVM_ENTRY.to_owned(),
+            &args,
+            &advice,
+            &Uncharged,
+            report.clone(),
+          )
+          .map_err(bind_error)?;
+          if let Ok((record, ran)) = run(program, &bound)
+            && record.output.is_empty()
+          {
+            return Ok(ExecutedRequest {
+              entry: bound.entry,
+              args: bound.args,
+              report: bound.report,
+              record,
+              ran,
+            });
+          }
+        }
+        let bound = bind_advice(
+          program.checked(),
+          program.prepared_advice(),
+          None,
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report,
+        )
+        .map_err(bind_error)?;
+        let (record, ran) = run(program, &bound)?;
+        return Ok(ExecutedRequest {
+          entry: bound.entry,
+          args: bound.args,
+          report: bound.report,
+          record,
+          ran,
+        });
+      }
+      let Some(locator) = auto_locator else {
+        let (sc, sb) = match &static_scope {
+          Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+          None => (None, None),
+        };
+        let bound = bind_advice_with_blobs(
+          program.checked(),
+          program.prepared_advice(),
+          sc,
+          sb,
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report.clone(),
+        )
+        .map_err(bind_error)?;
+        if let Ok((record, ran)) = run(program, &bound)
+          && record.output.is_empty()
+        {
+          return Ok(ExecutedRequest {
+            entry: bound.entry,
+            args: bound.args,
+            report: bound.report,
+            record,
+            ran,
+          });
+        }
+        let bound = bind_advice(
+          program.checked(),
+          program.prepared_advice(),
+          None,
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report,
+        )
+        .map_err(bind_error)?;
+        let (record, ran) = run(program, &bound)?;
+        return Ok(ExecutedRequest {
+          entry: bound.entry,
+          args: bound.args,
+          report: bound.report,
+          record,
+          ran,
+        });
+      };
+      let (eager_consts, eager_blobs) = match &static_scope {
+        Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+        None => (None, None),
+      };
+      let mut bound_eager = bind_advice_with_blobs(
         program.checked(),
         program.prepared_advice(),
-        None,
+        eager_consts,
+        eager_blobs,
         Kind::Ixvm,
         IXVM_ENTRY.to_owned(),
         &args,
@@ -304,10 +440,12 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
+      let effective_scope =
+        static_scope.as_ref().map_or(scope_constants, |(c, _)| c.len());
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         program.executor().is_native(),
         owned.len(),
-        scope_constants,
+        effective_scope,
       );
       if use_fast_demand {
         let t_demand = Instant::now();
@@ -357,23 +495,45 @@ fn bind_and_run(
         }
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
-        let closed_count = extracted.needed.len();
-        let use_lazy = installed_count > 0
-          && closed_count.saturating_mul(100)
-            < installed_count.saturating_mul(95);
+        let (lean_consts, lean_blobs) = if uses_params {
+          let (c, b) = crate::lazy_assumed::expand_params_filter(
+            env.env(),
+            extracted.needed,
+          );
+          (c, Some(b))
+        } else {
+          (extracted.needed, None)
+        };
+        let closed_count = lean_consts.len();
+        let prune_base = if uses_params {
+          effective_scope.max(installed_count)
+        } else {
+          installed_count
+        };
+        let use_lazy = prune_base > 0
+          && closed_count.saturating_mul(100) < prune_base.saturating_mul(95);
         drop(bound_eager);
 
         // Pass 2 ALWAYS runs full sound execution.
-        let mut bound_lean = bind_advice(
+        let (pass2_consts, pass2_blobs) = if use_lazy {
+          (Some(Arc::new(lean_consts)), lean_blobs.as_ref())
+        } else {
+          match &static_scope {
+            Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+            None => (None, None),
+          }
+        };
+        let mut bound_lean = bind_advice_with_blobs(
           program.checked(),
           program.prepared_advice(),
-          use_lazy.then(|| Arc::new(extracted.needed)),
+          pass2_consts,
+          pass2_blobs,
           Kind::Ixvm,
           IXVM_ENTRY.to_owned(),
           &args,
           &advice,
           &Uncharged,
-          report,
+          report.clone(),
         )
         .map_err(bind_error)?;
         let t_lean = Instant::now();
@@ -418,6 +578,36 @@ fn bind_and_run(
               Ok(_) => "claim verifier returned a value".to_owned(),
               Err(e) => e,
             };
+            if use_lazy {
+              eprintln!(
+                "[ix-prover] self-contained ch8 lean retry -> eager (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+              );
+              let (retry_consts, retry_blobs) = match &static_scope {
+                Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+                None => (None, None),
+              };
+              let bound_retry = bind_advice_with_blobs(
+                program.checked(),
+                program.prepared_advice(),
+                retry_consts,
+                retry_blobs,
+                Kind::Ixvm,
+                IXVM_ENTRY.to_owned(),
+                &args,
+                &advice,
+                &Uncharged,
+                report,
+              )
+              .map_err(bind_error)?;
+              let (rec, ran) = run(program, &bound_retry)?;
+              return Ok(ExecutedRequest {
+                entry: bound_retry.entry,
+                args: bound_retry.args,
+                report: bound_retry.report,
+                record: rec,
+                ran,
+              });
+            }
             return Err(format!(
               "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
             ));
@@ -447,25 +637,39 @@ fn bind_and_run(
         &owned,
         &eager_rec,
       );
-      if extracted.installed_count > 0
-        && extracted.needed.len().saturating_mul(100)
-          < extracted.installed_count.saturating_mul(95)
+      let (lean_consts, lean_blobs) = if uses_params {
+        let (c, b) = crate::lazy_assumed::expand_params_filter(
+          env.env(),
+          extracted.needed,
+        );
+        (c, Some(b))
+      } else {
+        (extracted.needed, None)
+      };
+      let closed_count = lean_consts.len();
+      let prune_base = if uses_params {
+        effective_scope.max(extracted.installed_count)
+      } else {
+        extracted.installed_count
+      };
+      if prune_base > 0
+        && closed_count.saturating_mul(100) < prune_base.saturating_mul(95)
       {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
-        let closed_count = extracted.needed.len();
         drop(eager_rec);
         drop(bound_eager);
-        let mut bound_lean = bind_advice(
+        let mut bound_lean = bind_advice_with_blobs(
           program.checked(),
           program.prepared_advice(),
-          Some(Arc::new(extracted.needed)),
+          Some(Arc::new(lean_consts)),
+          lean_blobs.as_ref(),
           Kind::Ixvm,
           IXVM_ENTRY.to_owned(),
           &args,
           &advice,
           &Uncharged,
-          report,
+          report.clone(),
         )
         .map_err(bind_error)?;
         let t_lean = Instant::now();
@@ -508,9 +712,34 @@ fn bind_and_run(
               Ok(_) => "claim verifier returned a value".to_owned(),
               Err(e) => e,
             };
-            return Err(format!(
-              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
-            ));
+            eprintln!(
+              "[ix-prover] self-contained ch8 lean retry -> eager (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+            );
+            let (retry_consts, retry_blobs) = match &static_scope {
+              Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+              None => (None, None),
+            };
+            let bound_retry = bind_advice_with_blobs(
+              program.checked(),
+              program.prepared_advice(),
+              retry_consts,
+              retry_blobs,
+              Kind::Ixvm,
+              IXVM_ENTRY.to_owned(),
+              &args,
+              &advice,
+              &Uncharged,
+              report,
+            )
+            .map_err(bind_error)?;
+            let (rec, ran) = run(program, &bound_retry)?;
+            return Ok(ExecutedRequest {
+              entry: bound_retry.entry,
+              args: bound_retry.args,
+              report: bound_retry.report,
+              record: rec,
+              ran,
+            });
           },
         }
       }
@@ -518,7 +747,7 @@ fn bind_and_run(
         "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
         extracted.demanded_raw,
         extracted.installed_count,
-        extracted.needed.len(),
+        closed_count,
       );
       bound_eager
         .report
@@ -533,9 +762,7 @@ fn bind_and_run(
       bound_eager
         .report
         .insert("ch8_installed_count".into(), json!(extracted.installed_count));
-      bound_eager
-        .report
-        .insert("ch8_closed_count".into(), json!(extracted.needed.len()));
+      bound_eager.report.insert("ch8_closed_count".into(), json!(closed_count));
       return Ok(ExecutedRequest {
         entry: bound_eager.entry,
         args: bound_eager.args,

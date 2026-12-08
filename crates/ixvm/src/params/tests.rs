@@ -575,3 +575,124 @@ fn params_explicit_rows_and_legacy_programs_preserve_data_binding() {
   entry.channel = PARAMS_CLAIM_LEN_CHANNEL.into();
   prepare(&program, &[entry]).unwrap().execute(IXVM_ENTRY, vec![]).unwrap();
 }
+
+#[test]
+fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
+  use std::collections::HashSet;
+  let field = NativeField::<Val>::new();
+  let claim_digest = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let addr_c0 = addr_from_seed(0x11);
+  let addr_c1 = addr_from_seed(0x22);
+  let addr_b0 = addr_from_seed(0x33);
+  let addr_b1 = addr_from_seed(0x44);
+  let addr_tree = addr_from_seed(0x55);
+  let addr_role = addr_from_seed(0x66);
+  let streams = Streams(vec![
+    Stream {
+      channel: 0,
+      key: claim_digest.to_vec(),
+      values: vec![0xAA, 0xBB],
+    },
+    Stream {
+      channel: 1,
+      key: addr_key_u64s(&addr_tree),
+      values: vec![0xE2, 0x01],
+    },
+    Stream {
+      channel: 2,
+      key: addr_key_u64s(&addr_c0),
+      values: vec![0x01, 0x02, 0x03],
+    },
+    Stream {
+      channel: 2,
+      key: addr_key_u64s(&addr_c1),
+      values: vec![0x04, 0x05],
+    },
+    Stream { channel: 3, key: addr_key_u64s(&addr_c0), values: vec![10] },
+    Stream { channel: 3, key: addr_key_u64s(&addr_c1), values: vec![20] },
+    Stream {
+      channel: 4,
+      key: addr_key_u64s(&addr_b0),
+      values: vec![0x10, 0x20],
+    },
+    Stream {
+      channel: 4,
+      key: addr_key_u64s(&addr_b1),
+      values: vec![0x30, 0x40, 0x50],
+    },
+    Stream {
+      channel: 6,
+      key: addr_key_u64s(&addr_role),
+      values: vec![0xE8, 0x03],
+    },
+    Stream {
+      channel: 7,
+      key: addr_key_u64s(&addr_c0),
+      values: vec![0x99],
+    },
+    Stream {
+      channel: 7,
+      key: addr_key_u64s(&addr_c1),
+      values: vec![0x88, 0x77],
+    },
+  ]);
+
+  let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+
+  let mut b = Builder::new(0);
+  // Only c1 (at ch2 offset 3, len 2), its hint tag, its ch7 model (offset 1, len 2),
+  // and b1 (at ch4 offset 2, len 3) are kept; trees (ch1) and roles (ch6) are unfiltered.
+  for (ch, expected) in [(1u64, 1u64), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
+    let ch_r = b.lit(ch);
+    let cnt = b.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
+    b.assert_eq_lit(cnt, expected, "filtered count mismatch");
+  }
+  let i0 = b.lit(0);
+  let ch2 = b.lit(2);
+  let k2 =
+    b.hint(PARAMS_KEY_CHANNEL, pair.clone(), words8.clone(), vec![ch2, i0], 8);
+  for (reg, expected) in k2.into_iter().zip(expected_le_words(&addr_c1)) {
+    b.assert_eq_lit(reg, expected, "kept ch2 key mismatch");
+  }
+  let s2 =
+    b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair.clone(), vec![ch2, i0], 2);
+  b.assert_eq_lit(s2[0], 3, "kept ch2 arena offset must stay 3");
+  b.assert_eq_lit(s2[1], 2, "kept ch2 length mismatch");
+  let ch4 = b.lit(4);
+  let s4 =
+    b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair.clone(), vec![ch4, i0], 2);
+  b.assert_eq_lit(s4[0], 2, "kept ch4 arena offset must stay 2");
+  b.assert_eq_lit(s4[1], 3, "kept ch4 length mismatch");
+  let ch3 = b.lit(3);
+  let tk = b.hint(
+    PARAMS_TAGKEY_CHANNEL,
+    pair.clone(),
+    bytes32.clone(),
+    vec![ch3, i0],
+    32,
+  );
+  for (reg, &expected) in tk.iter().zip(&addr_c1) {
+    b.assert_eq_lit(*reg, u64::from(expected), "kept ch3 tagkey mismatch");
+  }
+  let ch7 = b.lit(7);
+  let s7 = b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair, vec![ch7, i0], 2);
+  b.assert_eq_lit(s7[0], 1, "kept ch7 arena offset must stay 1");
+  b.assert_eq_lit(s7[1], 2, "kept ch7 length mismatch");
+
+  let program = b.finish(IXVM_ENTRY, 0).check_field::<Val>().unwrap();
+  let advice = Advice::from_streams(field, &streams).unwrap();
+  let needed_consts: HashSet<[u8; 32]> = [addr_c1].into_iter().collect();
+  let needed_blobs: HashSet<[u8; 32]> = [addr_b1].into_iter().collect();
+  let hints = crate::prepare_advice_with_shared_and_params(
+    &program,
+    &advice,
+    None,
+    Some(Arc::new(needed_consts)),
+    Some(&needed_blobs),
+    None,
+  )
+  .unwrap();
+  hints.execute(IXVM_ENTRY, vec![]).unwrap();
+}

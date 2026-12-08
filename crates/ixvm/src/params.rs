@@ -5,7 +5,7 @@ use aiur::{
   field::FieldBackend,
   hints::{HintChannels, HintEntry},
 };
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 /// Channel 0 claim byte-length hint (`Field -> Field`, key `0`).
 pub const PARAMS_CLAIM_LEN_CHANNEL: &str = "ixvm.params.claim_len";
@@ -64,6 +64,13 @@ pub fn has_all_params_channels(program: &aiur::bytecode::Program) -> bool {
   missing_params_channels(program).is_empty()
 }
 
+/// Returns whether `program` queries any `ixvm.params.*` channel.
+pub fn uses_params_channels<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+) -> bool {
+  used_by(program)
+}
+
 pub(super) fn used_by<B: FieldBackend>(program: &CheckedProgram<B>) -> bool {
   program.program().functions.iter().any(|f| {
     f.code.iter().any(|op| {
@@ -75,6 +82,8 @@ pub(super) fn used_by<B: FieldBackend>(program: &CheckedProgram<B>) -> bool {
 pub(super) fn register_entries<B: FieldBackend>(
   program: &CheckedProgram<B>,
   entries: &[HintEntry],
+  needed_consts: Option<&HashSet<[u8; 32]>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   if !used_by(program) || entries.iter().any(|e| is_params_channel(&e.channel))
@@ -86,6 +95,8 @@ pub(super) fn register_entries<B: FieldBackend>(
     entries.iter().filter(|e| e.channel == "ixvm.io.claim"),
     entries.iter().filter(|e| e.channel == "ixvm.io.info"),
     entries.iter().filter(|e| e.channel == "ixvm.io.tag"),
+    needed_consts,
+    needed_blobs,
     channels,
   )
 }
@@ -173,6 +184,15 @@ struct ParamsData<E> {
 /// (`claim_len`, `count`, `key`, `span`, `tagkey`) derived from the stream
 /// metadata entries for channels `0, 1, 2, 3, 4, 6, 7`.
 ///
+/// When `needed_consts` is `Some(allowlist)`, channels `2` (constants), `3`
+/// (reducibility hints), and `7` (model advice) expose only entries whose
+/// 32-byte address is in `allowlist` (omitted constants appear absent to
+/// `Store.absent` and are never read upfront by the compiled parameter reader).
+/// When `needed_blobs` is `Some(allowlist)`, channel `4` (blobs) likewise
+/// exposes only entries in `allowlist`. Channels `0`, `1`, and `6` are never
+/// filtered. Every entry's signature and consistency are still validated before
+/// filtering.
+///
 /// Missing or non-zero-offset channel-0 claim entries do not fail registration
 /// (preserving legacy fixtures that never query `ixvm.params.claim_len`), but
 /// fail closed if `ixvm.params.claim_len` is queried.
@@ -181,6 +201,8 @@ pub(super) fn register<'a, B: FieldBackend>(
   claim_entries: impl IntoIterator<Item = &'a HintEntry>,
   info_entries: impl IntoIterator<Item = &'a HintEntry>,
   tag_entries: impl IntoIterator<Item = &'a HintEntry>,
+  needed_consts: Option<&HashSet<[u8; 32]>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
@@ -251,6 +273,14 @@ pub(super) fn register<'a, B: FieldBackend>(
       continue;
     }
     seen_info.insert((ch, addr), out);
+    let keep = match ch {
+      2 | 7 => needed_consts.is_none_or(|allow| allow.contains(&addr)),
+      4 => needed_blobs.is_none_or(|allow| allow.contains(&addr)),
+      _ => true,
+    };
+    if !keep {
+      continue;
+    }
     let span = [decoded_out[0], decoded_out[1]];
     byte_channels[slot].push(ByteStreamEntry { addr, span });
   }
@@ -278,6 +308,9 @@ pub(super) fn register<'a, B: FieldBackend>(
       continue;
     }
     seen_tags.insert(addr, tag);
+    if needed_consts.is_some_and(|allow| !allow.contains(&addr)) {
+      continue;
+    }
     tag_keys.push(addr);
   }
 
