@@ -48,7 +48,8 @@ jobs:
             HEAD:Aiur HEAD:IxVM HEAD:MultiStark | sha256sum | cut -d' ' -f1)
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
-            HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:tools/formal-aiur.keys
           )
           if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
             ixvmc_trees+=(HEAD:tools/ixvm-c.pin.json)
@@ -58,6 +59,10 @@ jobs:
             echo "key=ixa-v2-${ixa_hash}"
             echo "ixvmc_key=ixvmc-v1-${ixvmc_hash}"
           } >> "$GITHUB_OUTPUT"
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+        with:
+          key: ${{ steps.ixa-key.outputs.ixvmc_key }}
       - name: Build IxTests, IxVMTests, ix and IxVM exporter
         run: |
           lake build --wfail IxTests IxVMTests ix ixvm/ixvm
@@ -77,41 +82,6 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           lake env IxVM/.lake/build/bin/ixvm export-claim-trace "$OUT_DIR/ixvm.ixa"
-      - name: Restore certified IxVM-C artifact from S3 cache
-        id: ixvmc-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-ixvmc
-          key: ${{ steps.ixa-key.outputs.ixvmc_key }}
-      - name: Export certified IxVM-C artifact on cache miss
-        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
-        env:
-          OUT_DIR: ${{ runner.temp }}/ci-ixvmc
-        run: |
-          lake -d IxCCAiur build IxCCAiur.IxVM.PureVerify ixcc-aiur
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          printf 'import IxCCAiur.IxVM.PureVerify\n' > "$tmp/ExportRoot.lean"
-          base_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
-          LEAN_PATH="$base_lean_path" .lake/build/bin/ix compile --no-build "$tmp/ExportRoot.lean" \
-            --consts IxCCAiur.IxVM.verify \
-            --equations --word-equations \
-            --out "$tmp/pureVerify.ixe" \
-            --equations-out "$tmp/pureVerify.eq.json"
-          mkdir -p "$OUT_DIR"
-          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
-            "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
-            --preset ixvm --certified-build \
-            --root IxCCAiur.IxVM.verify \
-            -o "$OUT_DIR/ixvm-c.ixa"
-          test -s "$OUT_DIR/ixvm-c.ixa"
-          test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
-      - name: Save certified IxVM-C artifact to S3 cache
-        if: steps.ixvmc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-ixvmc
-          key: ${{ steps.ixa-key.outputs.ixvmc_key }}
       - name: Compile Init+Std reference artifact for admission-hash-diff-initstd
         run: lake env .lake/build/bin/IxTests initstd-reference
       - name: Run ci:nightly host sweeps
@@ -193,6 +163,8 @@ jobs:
             Aiur/.lake
             IxVM/.lake
             MultiStark/.lake
+            IxCC/.lake
+            IxCCAiur/.lake
           key: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
           restore-keys: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-
       # `ix` imports the Mathlib-backed Aiur proofs, so fetch Mathlib's
@@ -206,6 +178,8 @@ jobs:
         run: cargo check --release --locked --workspace --all-targets --features ix-ffi/parallel,ix-ffi/cuda,ix-proof-compression/cuda,ixvm/cuda,stark-verifier/cuda,ix-prover/cuda,stark-shrinker/cuda
       - name: Link separate Aiur CUDA hosts
         run: cargo build --release --locked -p ixvm -p stark-verifier -p ix-prover --features parallel,cuda --bin ixvm-proof --bin stark-verifier --bin ix-prover
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
       - name: Build ix for CUDA
         run: IX_CUDA=1 lake build ix
       # Saved before the next build so the cache holds the products of the
@@ -220,6 +194,8 @@ jobs:
             Aiur/.lake
             IxVM/.lake
             MultiStark/.lake
+            IxCC/.lake
+            IxCCAiur/.lake
           key: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
       # IX_FORMAL_COMPILED_TRACE=1 adds the `formal-compiled-trace` feature,
       # the only configuration that compiles the CUDA trace writers

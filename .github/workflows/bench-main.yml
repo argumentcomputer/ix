@@ -71,9 +71,11 @@ jobs:
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
+              - 'IxCCAiur/**'
               - 'crates/**'
               - 'Benchmarks/**'
               - 'lean-toolchain'
@@ -121,7 +123,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Log build CPU
         uses: $/.github/actions/log-cpu
@@ -133,10 +135,15 @@ jobs:
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false
-          build: true
-          build-args: "ix bench-ixvm --wfail -v"
+          build: false
           use-github-cache: false
-          use-mathlib-cache: false
+          use-mathlib-cache: true
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+        with:
+          stage-dir: ${{ env.IX_AIUR_CACHE }}
+      - name: Build benchmark binaries
+        run: lake build ix bench-ixvm --wfail -v
       - run: |
           mkdir -p ~/.local/bin
           echo | lake run install            # copies ix -> ~/.local/bin/ix

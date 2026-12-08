@@ -1,9 +1,8 @@
 # IxVM-A (`IxVM/`): Isolated Independent-TCB Aiur-Authored Bootstrapping Program
 
-> **TCB Isolation Notice:** This package tree (`IxVM/`, planned to be renamed `IxVMA/` in the
-> post-merge namespace refactor) contains **IxVM-A** — the standalone, Aiur-authored IxVM
-> circuit program (`--ixvm-handwritten` / independent bootstrapper). It is **NOT** part of
-> the default Release 0.5.0 compiled **IxVM-C** (`IxCC` → `IxCCAiur`) proving/verification
+> **TCB Isolation Notice:** This package tree (`IxVM/`) contains **IxVM-A** — the standalone,
+> Aiur-authored IxVM circuit program (`--ixvm-a` / independent bootstrapper). It is **NOT** part
+> of the default Release 0.5.0 compiled **IxVM-C** (`IxCC` → `IxCCAiur`) proving/verification
 > path or the `Ix/Cli/` verification runtime.
 
 ## Role in the Architecture

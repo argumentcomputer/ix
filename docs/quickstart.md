@@ -122,8 +122,9 @@ ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
 
 If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).
 
-To build a `Reveal` claim committing to specific fields of a committed constant:
+To build a `Reveal` claim committing to specific fields of a committed constant (`$COMM_ADDR`), write a JSON file encoding `Ix.RevealConstantInfo` (tagged by `"variant"` in `{defn, recr, axio, quot, cPrj, rPrj, iPrj, dPrj, muts}`) and pass `--info` (optionally with `--binders "$BINDERS_ADDR"`):
 
 ```sh
-ix claim reveal "$ADDR" --field type --out-addr "$TYPE_ADDR"
+printf '{"variant":"defn","typ":"%s"}\n' "$TYPE_ADDR" > reveal.json
+ix claim reveal "$COMM_ADDR" --info reveal.json
 ```

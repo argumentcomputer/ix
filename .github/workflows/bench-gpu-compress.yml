@@ -68,7 +68,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=MultiStark/.lake
+            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
@@ -125,6 +125,10 @@ jobs:
           cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --lib aiur_backend:: | tee bench-results/rust-aiur-backend.log
           cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --test bls12_381_e2e | tee bench-results/rust-bls12-381-e2e.log
           cargo test --release --locked --features "parallel,cuda" -p ix-ffi --lib | tee bench-results/rust-ffi.log
+
+      - name: Ensure certified IxVM-C artifact
+        if: inputs.suite == 'all' || inputs.suite == 'stark'
+        uses: $/.github/actions/ensure-ixvm-c
 
       - name: Build CUDA ix CLI and Lean exporters
         if: inputs.suite == 'all' || inputs.suite == 'stark'

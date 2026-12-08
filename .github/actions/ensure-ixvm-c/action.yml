@@ -1,0 +1,151 @@
+name: Ensure certified IxVM-C artifact
+description: >-
+  Restore the certified compiled IxVM (IxVM-C) artifact and its provenance pin
+  from the content-addressed S3 cache, build them via `ix-compile` and
+  `IxCCAiur` on a cache miss, stage `ixvm-c-<package_blake3>.ixa` (and its
+  `.pin.json`) into the artifact cache directory, and export
+  `IX_IXVM_COMPILED_ARTIFACT`.
+
+inputs:
+  key:
+    description: >-
+      Precomputed content-addressed cache key (`ixvmc-v1-<sha256>`). When
+      omitted, computed from the repository git trees.
+    required: false
+    default: ""
+  out-dir:
+    description: Directory holding the restored/built `ixvm-c.ixa` and `.pin.json`
+    required: false
+    default: ""
+  stage-dir:
+    description: >-
+      Artifact cache directory where `ixvm-c-<package_blake3>.ixa` (and its
+      `.pin.json`) are staged. Defaults to `$IX_AIUR_CACHE` when set, else
+      `.lake/aiur`.
+    required: false
+    default: ""
+  save-cache:
+    description: Save freshly built artifacts back to the S3 cache on miss
+    required: false
+    default: "true"
+
+outputs:
+  key:
+    description: Content-addressed cache key used for the IxVM-C artifact
+    value: ${{ steps.resolve.outputs.key }}
+  artifact-path:
+    description: Staged path of the certified `ixvm-c` artifact
+    value: ${{ steps.stage.outputs.artifact_path }}
+  cache-hit:
+    description: Whether the IxVM-C artifact was restored from cache
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve IxVM-C cache key and paths
+      id: resolve
+      shell: bash
+      env:
+        INPUT_KEY: ${{ inputs.key }}
+        INPUT_OUT_DIR: ${{ inputs.out-dir }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INPUT_KEY" ]; then
+          key="$INPUT_KEY"
+        else
+          ixvmc_trees=(
+            HEAD:lean-toolchain HEAD:lake-manifest.json
+            HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:tools/formal-aiur.keys
+          )
+          if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
+            ixvmc_trees+=(HEAD:tools/ixvm-c.pin.json)
+          fi
+          ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
+          key="ixvmc-v1-${ixvmc_hash}"
+        fi
+        out_dir="${INPUT_OUT_DIR:-${RUNNER_TEMP}/ci-ixvmc}"
+        {
+          echo "key=$key"
+          echo "out_dir=$out_dir"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore certified IxVM-C artifact from S3 cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.resolve.outputs.out_dir }}
+        key: ${{ steps.resolve.outputs.key }}
+
+    - name: Export certified IxVM-C artifact on cache miss
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        OUT_DIR: ${{ steps.resolve.outputs.out_dir }}
+      run: |
+        set -euo pipefail
+        lake build --wfail ix-compile
+        lake -d IxCCAiur build IxCCAiur.IxVM.PureVerify ixcc-aiur
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        printf 'import IxCCAiur.IxVM.PureVerify\n' > "$tmp/ExportRoot.lean"
+        ixcc_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
+        root_lean_path=$(lake env printenv LEAN_PATH)
+        if [ -n "$ixcc_lean_path" ] && [ -n "$root_lean_path" ]; then
+          merged_lean_path="${ixcc_lean_path}:${root_lean_path}"
+        else
+          merged_lean_path="${ixcc_lean_path}${root_lean_path}"
+        fi
+        LEAN_PATH="$merged_lean_path" .lake/build/bin/ix-compile --no-build "$tmp/ExportRoot.lean" \
+          --consts IxCCAiur.IxVM.verify \
+          --equations --word-equations \
+          --out "$tmp/pureVerify.ixe" \
+          --equations-out "$tmp/pureVerify.eq.json"
+        mkdir -p "$OUT_DIR"
+        lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
+          "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
+          --preset ixvm --certified-build \
+          --root IxCCAiur.IxVM.verify \
+          -o "$OUT_DIR/ixvm-c.ixa"
+        test -s "$OUT_DIR/ixvm-c.ixa"
+        test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+
+    - name: Save certified IxVM-C artifact to S3 cache
+      if: inputs.save-cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.resolve.outputs.out_dir }}
+        key: ${{ steps.resolve.outputs.key }}
+
+    # The staged path combines the workspace/cache directory with the validated
+    # 64-hex `package_blake3` digest from the artifact pin file, not untrusted
+    # event metadata.
+    - name: Stage IxVM-C artifact into cache directory and export IX_IXVM_COMPILED_ARTIFACT
+      id: stage
+      shell: bash
+      env:
+        OUT_DIR: ${{ steps.resolve.outputs.out_dir }}
+        INPUT_STAGE_DIR: ${{ inputs.stage-dir }}
+      run: | # zizmor: ignore[github-env]
+        set -euo pipefail
+        test -s "$OUT_DIR/ixvm-c.ixa"
+        test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+        stage_dir="${INPUT_STAGE_DIR:-${IX_AIUR_CACHE:-$PWD/.lake/aiur}}"
+        mkdir -p "$stage_dir"
+        stage_dir=$(cd "$stage_dir" && pwd)
+        pkg_blake3=$(sed -n 's/.*"package_blake3"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "$OUT_DIR/ixvm-c.ixa.pin.json" | head -n 1 | tr '[:upper:]' '[:lower:]')
+        if [[ ! "$pkg_blake3" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::failed to parse 64-hex package_blake3 from $OUT_DIR/ixvm-c.ixa.pin.json" >&2
+          exit 1
+        fi
+        staged_ixa="$stage_dir/ixvm-c-${pkg_blake3}.ixa"
+        cp "$OUT_DIR/ixvm-c.ixa" "$staged_ixa"
+        cp "$OUT_DIR/ixvm-c.ixa.pin.json" "${staged_ixa}.pin.json"
+        if [ "$stage_dir" = "$PWD/.lake/aiur" ]; then
+          cp "$OUT_DIR/ixvm-c.ixa" "$stage_dir/ixvm-c.ixa"
+          cp "$OUT_DIR/ixvm-c.ixa.pin.json" "$stage_dir/ixvm-c.ixa.pin.json"
+        fi
+        echo "artifact_path=$staged_ixa" >> "$GITHUB_OUTPUT"
+        echo "IX_IXVM_COMPILED_ARTIFACT=$staged_ixa" >> "$GITHUB_ENV"

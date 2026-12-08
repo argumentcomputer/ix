@@ -71,10 +71,13 @@
             sha256 = "sha256-p8h3Sl/YRByZfZTAKXdsvF6xEenXKrXSVvpphmZENH4=";
           };
 
-          # IxCC/ is a package of its own that selects its own sources (see
-          # `ixcc` below). No host source set includes it, so editing it
-          # rebuilds nothing of the host.
-          withoutIxcc = fileset: pkgs.lib.fileset.difference fileset ./IxCC;
+          # IxCC/ and IxCCAiur/ are standalone nested packages not imported by
+          # the root Lake or Cargo workspace (`IxCC/` selects its own sources in
+          # `ixcc` below). Excluding them keeps host Nix builds decoupled from
+          # edits to those trees.
+          withoutIxcc =
+            fileset:
+            pkgs.lib.fileset.difference (pkgs.lib.fileset.difference fileset ./IxCC) ./IxCCAiur;
           # Rust package
           craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
           # The Cargo files the workspace builds from.

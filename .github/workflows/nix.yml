@@ -78,6 +78,7 @@ jobs:
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
               - 'c/**'
               - 'crates/**'
               - 'contracts/plonk/**'

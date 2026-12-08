@@ -1,7 +1,6 @@
 # IxVM-A Refinement (`IxVMRefinement/`): Isolated Independent-TCB Soundness Proof
 
-> **TCB Isolation Notice:** This proof tree (`IxVMRefinement/`, planned to be renamed
-> `IxVMARefinement/` in the post-merge namespace refactor) proves source-to-circuit soundness
+> **TCB Isolation Notice:** This proof tree (`IxVMRefinement/`) proves source-to-circuit soundness
 > for **IxVM-A** (the standalone Aiur-authored bootstrapping program in `IxVM/`). It is
 > **NOT** part of the default Release 0.5.0 compiled **IxVM-C** (`IxCC` → `IxCCAiur`)
 > proving/verification path or the `Ix/Cli/` verification runtime.
