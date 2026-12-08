@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.Blake3Linear
 import IxCC.Ixon.PureHash
 
 /-! # Pure First-Order `VerifyParams` Single-Source Verifier (`IxCCAiur.IxVM.PureVerify`)
@@ -53,13 +54,17 @@ open IxCCAiur.IxVM.ClaimVerify
 
 /-! ## Section 1: Pure BLAKE3 & `VerifyParams` / `Store` Indexing -/
 
-/-- Pure total 32-byte BLAKE3 hash over `Wire.ByteList` (`Blake3.Pure.hash`). -/
+/-- Pure total O(n) linear-time 32-byte BLAKE3 hash over `Wire.ByteList`
+(`Blake3Linear.blake3LinearByteList`, unconditionally equal to `Blake3.Pure.digest`
+with exact Fir call depth `k ≤ (0 + 1) * (d' + 1) + 137`). -/
 def blake3PureBytes (bs : ByteList) : ByteList :=
-  byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
+  Blake3Linear.blake3LinearByteList bs
 
-/-- Pure total 8-word little-endian BLAKE3 digest over `Wire.ByteList`. -/
+/-- Pure total O(n) linear-time 8-word little-endian BLAKE3 digest over `Wire.ByteList`
+(`Blake3Linear.blake3LinearByteListWords`, unconditionally equal to `Blake3.Pure.digest`
+with exact Fir call depth `k ≤ (0 + 1) * (d' + 1) + 136`). -/
 def blake3PureWords (bs : ByteList) : DigestWords :=
-  digestWordsOfByteList (blake3PureBytes bs)
+  Blake3Linear.blake3LinearByteListWords bs
 
 /-- Everything the prover supplies. Strictly first-order, `Nat`-only.
 Keys are *claimed* addresses; authenticated records are hash-checked on first lookup. -/
@@ -219,6 +224,31 @@ def axiomsTreeOkStore (s : Store) (hasAxioms : Bool) (axiomsAddr : DigestWords) 
   match hasAxioms with
   | false => true
   | true => (loadAssumptionTreeStore s axiomsAddr).ok
+
+/-- Check trailing claim bytes after `optAsm`: validators `10`/`11` must carry a 32-byte
+`eval_root` before EOF whose `AssumptionTree` authenticates in `s.trees` with non-empty leaves;
+validators `3`/`4` must end immediately at EOF. -/
+def checkTrailingEvalRootStore (s : Store) (validator : Nat) (rest : ByteList) : Bool :=
+  match Nat.beq validator 10 || Nat.beq validator 11 with
+  | true =>
+    let pEval := parseAddrWords rest
+    match pEval.ok with
+    | false => false
+    | true =>
+      match pEval.rest with
+      | .cons _ _ => false
+      | .nil =>
+        let evalRes := loadAssumptionTreeStore s pEval.addr
+        match evalRes.ok with
+        | false => false
+        | true =>
+          match evalRes.leaves with
+          | .nil => false
+          | .cons _ _ => true
+  | false =>
+    match rest with
+    | .nil => true
+    | .cons _ _ => false
 
 /-- Load and authenticate a `RoleTable` from `s.roles`. -/
 def loadRoleTableStore (s : Store) (bindingAddr : DigestWords) : Option WRoleTable :=
@@ -402,6 +432,14 @@ def loadEvProofsStore (s : Store) (rt : WRoleTable) : List DigestWords → Loade
       | false => { ok := false, st := st, childDeps := [] }
       | true => { ok := true, st := r2.st, childDeps := listAppendDigestWords r1.childDeps r2.childDeps }
 
+/-- Verify that no role-bound address in `bs` (`rt.bound`) is remapped by channel-7 `modelKeys`. -/
+def noRoleBoundInModelKeys (mk : AddrModelTrie) : List WRoleBinding → Bool
+  | [] => true
+  | b :: rest =>
+    match addrModelLookup mk b.addr with
+    | some _ => false
+    | none => noRoleBoundInModelKeys mk rest
+
 def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv) :
     ModelAdviceStep :=
   let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
@@ -490,14 +528,17 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                           match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
+                            let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
                             let st2 : LoadedEnv :=
                               { st1 with
                                 adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
+                                modelKeys := match roleSafe with
+                                  | true => mk4
+                                  | false => st1.modelKeys
                                 modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
                             let nextW := listAppendWorkItem (mkWorkItems false recDeps)
                               (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                            { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def preloadIndRefsStore (s : Store) (rt : WRoleTable) (asmSet : AddrNatTrie) :
@@ -1424,7 +1465,7 @@ def prepareCheckStore (s : Store) (validator : Nat) (payload : ByteList) :
         match pAsm.ok with
         | false => none
         | true =>
-          match checkTrailingRest validator pAsm.rest with
+          match checkTrailingEvalRootStore s validator pAsm.rest with
           | false => none
           | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
@@ -1527,7 +1568,7 @@ def prepareCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) :
         match pAsm.ok with
         | false => none
         | true =>
-          match checkTrailingRest validator pAsm.rest with
+          match checkTrailingEvalRootStore s validator pAsm.rest with
           | false => none
           | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
@@ -2073,5 +2114,149 @@ theorem index_advice_mem {p : VerifyParams} {k : DigestWords} {bs : ByteList}
   rcases blobTrieOfList_lookup_mem p.advice .empty h with hIn | hEmpty
   · exact hIn
   · exact nomatch hEmpty
+
+/-- For validators `3` and `4`, `checkTrailingEvalRootStore` holds iff `rest = .nil`. -/
+theorem checkTrailingEvalRootStore_3_4 {s : Store} {v : Nat} {rest : ByteList}
+    (hv : v = 3 ∨ v = 4) :
+    checkTrailingEvalRootStore s v rest = true ↔ rest = .nil := by
+  rcases hv with rfl | rfl <;> (unfold checkTrailingEvalRootStore; cases rest <;> simp [Nat.beq])
+
+/-- For validators `10` and `11`, `checkTrailingEvalRootStore` holds iff `rest` parses to a
+32-byte `eval_root` at EOF whose `AssumptionTree` authenticates in `s.trees` with non-empty
+leaves. -/
+theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
+    (hv : v = 10 ∨ v = 11) :
+    checkTrailingEvalRootStore s v rest = true ↔
+      ∃ (pEval : ParseAddrWords) (evalRes : ParseATreeLoad),
+        parseAddrWords rest = pEval ∧
+        pEval.ok = true ∧
+        pEval.rest = .nil ∧
+        loadAssumptionTreeStore s pEval.addr = evalRes ∧
+        evalRes.ok = true ∧
+        evalRes.leaves ≠ .nil := by
+  rcases hv with rfl | rfl <;>
+  · unfold checkTrailingEvalRootStore
+    dsimp only
+    constructor
+    · intro h
+      cases hp : parseAddrWords rest with
+      | mk ok addr r =>
+        rw [hp] at h; dsimp only at h
+        cases ok with
+        | false => exact nomatch h
+        | true =>
+          cases r with
+          | cons _ _ => exact nomatch h
+          | nil =>
+            dsimp only at h
+            cases he : loadAssumptionTreeStore s addr with
+            | mk eok leaves =>
+              rw [he] at h; dsimp only at h
+              cases eok with
+              | false => exact nomatch h
+              | true =>
+                cases leaves with
+                | nil => exact nomatch h
+                | cons a as =>
+                  exact ⟨⟨true, addr, .nil⟩, ⟨true, .cons a as⟩, rfl, rfl, rfl, he, rfl,
+                    by intro hc; cases hc⟩
+    · rintro ⟨pEval, evalRes, hp, hok, hr, he, heok, hne⟩
+      rw [hp, hok, hr]
+      dsimp only
+      rw [he, heok]
+      cases hl : evalRes.leaves with
+      | nil => exact absurd hl hne
+      | cons _ _ => rfl
+
+-- Negative control: validator 10 rejects an unauthenticated eval_root in an empty store.
+#guard checkTrailingEvalRootStore default 10 (digestWordsToByteList { w0 := 1, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }) == false
+
+-- Negative control: validator 10 rejects an authenticated empty AssumptionTree (0xE2 0x01).
+#guard
+  let emptyTree : ByteList := .cons 226 (.cons 1 .nil)
+  let root := zeroDigestWords
+  let p : VerifyParams := { claim := .nil, trees := [(root, emptyTree)] }
+  checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == false
+
+-- Positive control: validator 10 accepts an authenticated 1-leaf eval_root tree.
+#guard
+  let leaf : DigestWords := { w0 := 42, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let treeBytes : ByteList := .cons 226 (.cons 0 (digestWordsToByteList leaf))
+  let root := hashLeaf33Pure leaf
+  let p : VerifyParams := { claim := .nil, trees := [(root, treeBytes)] }
+  checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == true
+
+/-! ## Section 4: Unconditional `Blake3Linear` ↔ `Blake3.Pure.digest` Bridge Lemmas (`P0-2`) -/
+
+/-- Unconditional extensional equality between `blake3PureBytes` (`Blake3Linear`) and
+`Blake3.Pure.digest` on EVERY `Wire.ByteList`. -/
+theorem blake3PureBytes_eq_digest_all (bs : ByteList) :
+    blake3PureBytes bs =
+      byteListOfUInt8List (Blake3.Pure.digest (byteListToUInt8List bs)).toList :=
+  Blake3Linear.blake3LinearByteList_eq_digest_all bs
+
+/-- Unconditional extensional equality between `blake3PureBytes` and the legacy
+`IxCC.Ixon.Address.blake3Pure` expression on EVERY `Wire.ByteList`. -/
+theorem blake3PureBytes_eq_ixcc (bs : ByteList) :
+    blake3PureBytes bs =
+      byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash := by
+  rw [blake3PureBytes_eq_digest_all]
+  rfl
+
+private theorem popWordLE_prependWordLE_u32 (w : UInt32) (rest : ByteList) :
+    popWordLE (prependWordLE w.toNat rest) = { ok := true, word := w.toNat, rest := rest } := by
+  unfold popWordLE prependWordLE packWordLE splitWord4
+  dsimp only
+  have hlt : w.toNat < 4294967296 := w.toNat_lt
+  have hrecon :
+      Nat.mod w.toNat 256 +
+        256 * (Nat.mod (Nat.div w.toNat 256) 256 +
+          256 * (Nat.mod (Nat.div (Nat.div w.toNat 256) 256) 256 +
+            256 * Nat.mod (Nat.div (Nat.div (Nat.div w.toNat 256) 256) 256) 256)) = w.toNat := by
+    change w.toNat % 256 +
+        256 * ((w.toNat / 256) % 256 +
+          256 * (((w.toNat / 256) / 256) % 256 +
+            256 * ((((w.toNat / 256) / 256) / 256) % 256))) = w.toNat
+    omega
+  rw [hrecon]
+
+private theorem digestWordsOfByteList_toByteList_ofCV (cv : Blake3.Pure.CV) :
+    digestWordsOfByteList (digestWordsToByteList (Blake3Linear.digestWordsOfCV cv)) =
+      Blake3Linear.digestWordsOfCV cv := by
+  unfold digestWordsOfByteList parseAddrWords digestWordsToByteList prependDigestWords
+    Blake3Linear.digestWordsOfCV
+  simp only [popWordLE_prependWordLE_u32]
+
+/-- Unconditional round-trip law: `blake3PureWords bs` equals
+`digestWordsOfByteList (blake3PureBytes bs)` on EVERY `Wire.ByteList`. -/
+theorem blake3PureWords_eq_digestWordsOfByteList (bs : ByteList) :
+    blake3PureWords bs = digestWordsOfByteList (blake3PureBytes bs) := by
+  unfold blake3PureWords blake3PureBytes Blake3Linear.blake3LinearByteList
+  rw [Blake3Linear.blake3LinearByteListWords_eq_U8, Blake3Linear.blake3LinearWords_eq_rootCV]
+  exact (digestWordsOfByteList_toByteList_ofCV _).symm
+
+/-- Unconditional extensional equality between `blake3PureWords` and the legacy
+`digestWordsOfByteList (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure ...).hash)` expression. -/
+theorem blake3PureWords_eq_ixcc (bs : ByteList) :
+    blake3PureWords bs =
+      digestWordsOfByteList
+        (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash) := by
+  rw [blake3PureWords_eq_digestWordsOfByteList, blake3PureBytes_eq_ixcc]
+
+/-- info: 'IxCCAiur.IxVM.blake3PureBytes_eq_digest_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureBytes_eq_digest_all
+
+/-- info: 'IxCCAiur.IxVM.blake3PureBytes_eq_ixcc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureBytes_eq_ixcc
+
+/-- info: 'IxCCAiur.IxVM.blake3PureWords_eq_digestWordsOfByteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureWords_eq_digestWordsOfByteList
+
+/-- info: 'IxCCAiur.IxVM.blake3PureWords_eq_ixcc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms blake3PureWords_eq_ixcc
 
 end IxCCAiur.IxVM

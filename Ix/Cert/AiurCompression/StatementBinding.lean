@@ -488,7 +488,7 @@ theorem PackedPolicy.encode_length_for {curve : OuterPairingCurve} {p : PackedPo
   obtain ⟨ha, hgl, _, hnr, _⟩ := hp
   have hm : packedPolicyMagic.length = 8 := rfl
   unfold PackedPolicy.encode OuterPairingCurve.policyBytes
-  simp only [List.length_append, hm, ha, hgl, hnr, encodeU32LE_length] <;> omega
+  simp only [List.length_append, hm, ha, hgl, hnr, encodeU32LE_length]
 
 theorem PackedPolicy.encode_length_bls12381 {p : PackedPolicy} (hp : p.WellFormedFor .bls12381) :
     p.encode.length = 272 :=

@@ -582,15 +582,19 @@ fn is_field_tuple(ty: &Type, len: Option<usize>) -> bool {
 
 /// Returns `true` when `action` is supported by GPU trace population
 /// (matching `aiur::trace::stark::gpu::host_steps` / `step_hint_kind`), and
-/// `false` for host-only hints (`ixvm.io.{claim,info,tag}`, `ixcc.guess.*`,
-/// etc.) or unsupported fixed maps.
+/// `false` for host-only hints (`ixvm.io.{claim,info,tag}`, `ixvm.params.*`,
+/// `ixcc.guess.*`, `stark.io.info`, `kzg.io.div`, etc.) or unsupported fixed
+/// maps.
 pub fn action_gpu_eligible(
   action: &Action<u64>,
   map_names: &HashSet<&str>,
 ) -> bool {
   match action {
     Action::Hint { channel, key_type, r#type, .. } => {
-      if channel.starts_with("ixcc.guess.") {
+      if channel.starts_with("ixcc.guess.")
+        || channel.starts_with("ixvm.params.")
+        || matches!(channel.as_str(), "stark.io.info" | "kzg.io.div")
+      {
         return false;
       }
       if GPU_DEVICE_HINTS.contains(&channel.as_str()) {
@@ -1557,6 +1561,39 @@ mod tests {
     ));
     assert!(!action_gpu_eligible(
       &hint("ixcc.guess.two_field", two_fields.clone(), Type::Field),
+      &map_names
+    ));
+    let fields8 = Type::Tuple { items: vec![Type::Field; 8] };
+    assert!(!action_gpu_eligible(
+      &hint("ixvm.params.claim_len", Type::Field, Type::Field),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixvm.params.count", Type::Field, Type::Field),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixvm.params.key", two_fields.clone(), fields8),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixvm.params.span", two_fields.clone(), two_fields.clone()),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint(
+        "ixvm.params.tagkey",
+        two_fields.clone(),
+        Type::Tuple { items: vec![Type::Field; 32] },
+      ),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("stark.io.info", two_fields.clone(), two_fields.clone()),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("kzg.io.div", two_fields.clone(), Type::Field),
       &map_names
     ));
     assert!(action_gpu_eligible(

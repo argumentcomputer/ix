@@ -229,7 +229,7 @@ lists the signatures.
   lists); CakeML allocates fresh cells and relies on its copying GC. That is
   CakeML's execution model, not a change to the program.
 
-## Test procedure (box, `~/runs/bench-peers/twin-tests/cakeml/`)
+## Test procedure (`bench-peers/twin-tests/cakeml/`)
 
 The procedure has four steps:
 

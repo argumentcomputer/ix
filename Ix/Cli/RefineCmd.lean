@@ -1,17 +1,3 @@
-/-
-  `ix shard refine <path.ixe> --ixes M.ixes --out M2.ixes [--shards SEL]
-  [--max-ram G] [--jobs N] [--report R.json] [--no-index]`: the local
-  refinement of an existing partition, run as `ix check --ram-budget`.
-  Every selected leaf (default: all) is executed and its proof planned
-  against the per-leaf budget; a leaf whose trace-shard batch cannot fit is
-  cut into the part count the peak model suggests and the parts re-executed,
-  until everything fits or is a single block. The result is written as a
-  refinement of the source manifest: untouched leaves keep their records,
-  ids and tree positions, and each split leaf becomes a balanced subtree over
-  its parts. A leaf whose claim already has a verified proof in the
-  shard-proof index is never executed or split: refinement must never orphan
-  a proof. Any failure exits 1 and writes no manifest.
--/
 module
 public import Cli
 public import Ix.Common
@@ -19,6 +5,18 @@ public import Ix.Aiur.Protocol
 public import Ix.Shard.Check
 public import Ix.Shard.Environment
 public import Ix.Cli.FormalAiur
+
+/-! # `ix shard refine`: Local Budget-Guided Shard Refinement CLI
+
+Refines an existing `.ixes` shard partition (`ix shard refine <path.ixe> --ixes M.ixes --out
+M2.ixes [--shards SEL] [--max-ram G] [--jobs N] [--report R.json] [--no-index]`), executed as
+`ix check --ram-budget`. Every selected leaf (default: all) is executed and its proof planned
+against the per-leaf budget; any leaf whose trace-shard batch cannot fit is split into the
+part count the peak model suggests and re-executed until everything fits or is a single block.
+Untouched leaves keep their records, ids, and tree positions, and each split leaf becomes a
+balanced subtree over its parts. A leaf whose claim already has a verified proof in the
+shard-proof index is never executed or split so refinement never orphans a proof. Any failure
+exits `1` and writes no manifest. Forwards `--ixvm-compiled` flags to `ix check`. -/
 
 public section
 
@@ -37,7 +35,13 @@ def resolveBudget (p : Cli.Parsed) : IO Nat := do
 
 /-- The destination budget is per leaf, independent of execution concurrency. -/
 def checkArgs (ixe manifest out : String) (shards report : Option String)
-    (budgetGib concurrent : Nat) (index : Bool) (execRam : Option Nat := none) : Array String :=
+    (budgetGib concurrent : Nat) (index : Bool) (execRam : Option Nat := none)
+    (ixvmCompiled : Option String := none) (ixvmCompiledPin : Option String := none)
+    (ixvmCompiledDigest : Option String := none) (ixvmCompiledVkDigest : Option String := none)
+    (ixvmCompiledEntry : Option Nat := none) (allowUncertifiedIxvm : Bool := false)
+    (devKeys : Bool := false) (ixvmCompiledPinDigest : Option String := none)
+    (ixvmA : Bool := false) :
+    Array String :=
   #["check", "--ixe", ixe, "--ixes", manifest, "--out-ixes", out,
     "--ram-budget", toString budgetGib, "--jobs", toString concurrent,
     "--keep-going"]
@@ -45,12 +49,39 @@ def checkArgs (ixe manifest out : String) (shards report : Option String)
     ++ (match report with | some r => #["--report", r] | none => #[])
     ++ (match execRam with | some n => #["--exec-ram", toString n] | none => #[])
     ++ (if index then #["--skip-proven"] else #[])
+    ++ (if ixvmA then #["--ixvm-a"] else #[])
+    ++ (match ixvmCompiled with | some s => #["--ixvm-compiled", s] | none => #[])
+    ++ (match ixvmCompiledPin with | some s => #["--ixvm-compiled-pin", s] | none => #[])
+    ++ (match ixvmCompiledPinDigest with | some s => #["--ixvm-compiled-pin-digest", s] | none => #[])
+    ++ (match ixvmCompiledDigest with | some s => #["--ixvm-compiled-digest", s] | none => #[])
+    ++ (match ixvmCompiledVkDigest with | some s => #["--ixvm-compiled-vk-digest", s] | none => #[])
+    ++ (match ixvmCompiledEntry with | some n => #["--ixvm-compiled-entry", toString n] | none => #[])
+    ++ (if allowUncertifiedIxvm then #["--allow-uncertified-ixvm"] else #[])
+    ++ (if devKeys then #["--dev-keys"] else #[])
 
 #guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true ==
   #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
     "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven"]
 
+#guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true (ixvmA := true) ==
+  #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
+    "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven",
+    "--ixvm-a"]
+
+#guard checkArgs "e.ixe" "m.ixes" "o.ixes" none none 64 3 true none
+    (some "c.ixa") (some "c.pin") (some "pkghex") (some "vkhex") (some 0) true true ==
+  #["check", "--ixe", "e.ixe", "--ixes", "m.ixes", "--out-ixes", "o.ixes",
+    "--ram-budget", "64", "--jobs", "3", "--keep-going", "--skip-proven",
+    "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
+    "--ixvm-compiled-digest", "pkghex", "--ixvm-compiled-vk-digest", "vkhex",
+    "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"]
+
 def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.checkDevKeysIxvmGuard p
+  catch e =>
+    IO.eprintln s!"{e}"; return 1
   let some pathArg := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe file"; return 1
   let ixePath := pathArg.as! String
@@ -67,6 +98,15 @@ def runShardRefineCmd (p : Cli.Parsed) : IO UInt32 := do
   let budget ← resolveBudget p
   let args := checkArgs ixePath manifest out shards ((p.flag? "report").map (·.as! String))
     budget concurrent (!p.hasFlag "no-index") ((p.flag? "exec-ram").map (·.as! Nat))
+    ((p.flag? "ixvm-compiled").map (·.as! String))
+    ((p.flag? "ixvm-compiled-pin").map (·.as! String))
+    ((p.flag? "ixvm-compiled-digest").map (·.as! String))
+    ((p.flag? "ixvm-compiled-vk-digest").map (·.as! String))
+    ((p.flag? "ixvm-compiled-entry").map (·.as! Nat))
+    (p.hasFlag "allow-uncertified-ixvm")
+    (p.hasFlag "dev-keys")
+    ((p.flag? "ixvm-compiled-pin-digest").map (·.as! String))
+    (p.hasFlag "ixvm-a")
   FormalAiur.commandStatus (← IO.appPath).toString args
 
 end Ix.Cli.RefineCmd
@@ -85,6 +125,15 @@ def shardRefineCmd : Cli.Cmd := `[Cli|
     "exec-ram" : Nat;    "Shared execution-memory budget in GiB (default: MemTotal less 20%), independent of the per-leaf --max-ram."
     report     : String; "Write the ix-formal-run/1 report (per-leaf parts, status, plans) to this path."
     "no-index";          "Do not consult the shard-proof index (`~/.ix/cache/formal-shard-proofs`): execute and split leaves even when a verified proof of their claim exists."
+    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend (forwarded to `ix check`)."
+    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact forwarded to `ix check`."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file forwarded to `ix check`."
+    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file forwarded to `ix check`."
+    "ixvm-compiled-digest" : String; "Pin the BLAKE3 digest of --ixvm-compiled forwarded to `ix check`."
+    "ixvm-compiled-vk-digest" : String; "Pin the BLAKE3 digest of the compiled IxVM Protocol v6 VK forwarded to `ix check`."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index forwarded to `ix check`."
+    "allow-uncertified-ixvm"; "With default compiled IxVM-C (or --ixvm-compiled): forward --allow-uncertified-ixvm to `ix check`."
+    "dev-keys"; "With an explicit custom compiled IxVM-C override (--ixvm-compiled or non-pinned IX_IXVM_COMPILED_ARTIFACT): forward --dev-keys to `ix check` (bare --dev-keys cannot bypass the committed ixvm-c pin; unsupported with --ixvm-a; not production-secure)."
 
   ARGS:
     path : String; "Path to the serialized `.ixe` environment the manifest partitions."

@@ -676,55 +676,172 @@ private def isOutlinedJpWrap (j : JoinId) : Code → Bool
 
 mutual
 
-/-- Count direct/tail calls in `c` while rejecting any nested `.jp`/`.jmp` (returns
-`none` if a join point or jump appears, preventing transitive exponential inlining). -/
-private def countCallsNoJp : Code → Option Nat
+/-- Whether `c` jumps to `j` from inside a nested `.jp`'s body (respecting shadowing).
+When `false`, every jump to `j` in `c` lies directly in `c`'s mutually-exclusive
+control-flow tree and cannot be multiplied by inlining an inner join point. -/
+private def hasIndirectJump (j : JoinId) : Code → Bool
+  | .bind _ _ k => hasIndirectJump j k
+  | .jp j' _ isRec b k =>
+    (!(j' == j && isRec) && countJumps j b != 0) ||
+    (j' != j && hasIndirectJump j k)
+  | .case _ alts d => hasIndirectJumpAlts j alts || hasIndirectJumpOpt j d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+private def hasIndirectJumpAlts (j : JoinId) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasIndirectJump j b || hasIndirectJumpAlts j rest
+
+private def hasIndirectJumpOpt (j : JoinId) : Option Code → Bool
+  | none => false
+  | some c => hasIndirectJump j c
+
+end
+
+mutual
+
+/-- Whether `c` contains a `.jmp` to a join point not bound inside `c`. -/
+private def hasFreeJmp (bound : List JoinId) : Code → Bool
+  | .bind _ _ k => hasFreeJmp bound k
+  | .jp j _ isRec b k =>
+    hasFreeJmp (if isRec then j :: bound else bound) b ||
+    hasFreeJmp (j :: bound) k
+  | .jmp j _ => !bound.contains j
+  | .case _ alts d => hasFreeJmpAlts bound alts || hasFreeJmpOpt bound d
+  | .ret _ | .tcall .. | .trap => false
+
+private def hasFreeJmpAlts (bound : List JoinId) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasFreeJmp bound b || hasFreeJmpAlts bound rest
+
+private def hasFreeJmpOpt (bound : List JoinId) : Option Code → Bool
+  | none => false
+  | some c => hasFreeJmp bound c
+
+end
+
+/-- Effective in-chip `Fir` AST metrics of a `Code` block after accounting for which
+nested `.jp`s will be inlined vs lifted to dedicated non-inline chips. -/
+private structure InChipStats where
+  /-- Effective in-chip `Fir` AST nodes (non-inlined nested `.jp` bodies contribute 0). -/
+  nodes : Nat
+  /-- Effective in-chip external call sites (`.call`, `.tcall`, and jumps to non-inlined `.jp`s). -/
+  calls : Nat
+  /-- Effective in-chip `case` switches. -/
+  cases : Nat
+  /-- Maximum nesting depth of inlined inner `.jp`s inside this block. -/
+  inlineDepth : Nat
+
+/-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` from its already-computed
+effective in-chip body stats `sb` and jump count `jumps := countJumps j k`.
+
+Design invariants (`Q2-B`, strictly P1 — zero new Lean proofs):
+1. Recursive join points, `!sched.autoInline`, and explicit `SplitFastpath` outlining wrappers
+   (`k = .jmp j []`) never inline.
+2. `@[circuit_split_fastpath]` functions (`splitFastpath = true`) cap inlined join-point bodies
+   at `sb.nodes ≤ 24` so fast-path dispatchers stay narrow.
+3. Single-jump join points (`jumps ≤ 1`, zero duplication) inline using *effective* in-chip
+   node counts (`sb.nodes ≤ singleCap`, `sb.inlineDepth ≤ 8`), automatically chunking long
+   sequential chains into balanced `≤ singleCap` chips instead of either leaving 1-hop chains
+   of tiny wrappers or collapsing a full chain into a wide `global=1` GPU `quotient_eval` chip.
+4. Multi-jump join points (`jumps ≥ 2`) preserve the baseline leaf rule (`isLeafCode && sz ≤ 32`)
+   and additionally inline small mutually-exclusive value-merge / tail-call continuations ONLY
+   when they are strict depth-1 leaves in the inlined-jp graph (`!hasIndirectJump j k`,
+   `!hasFreeJmp [] body`, `sb.inlineDepth == 0`) with bounded total duplicated work, preventing
+   exponential transitive expansion and protecting GPU `quotient_eval` SMEM `mem_slots`. -/
+private def decideInlineJpStats (sched : CircuitSchedule) (splitFastpath : Bool)
+    (j : JoinId) (isRec : Bool) (body k : Code) (sb : InChipStats) (jumps : Nat) : Bool :=
+  if isRec || !sched.autoInline then false
+  else if isOutlinedJpWrap j k then false
+  else if splitFastpath && sb.nodes > 24 then false
+  else if jumps == 0 then true
+  else
+    let singleCap := if sched.inlineMaxNodes == 0 then 0 else 5 * sched.inlineMaxNodes
+    let indirect := hasIndirectJump j k
+    if jumps == 1 then
+      if !indirect then
+        sb.nodes ≤ singleCap && sb.inlineDepth ≤ 8
+      else
+        sb.nodes ≤ min singleCap 192 && sb.inlineDepth ≤ 4
+    else
+      (isLeafCode body && codeSize body ≤ 32) ||
+      (!indirect && !hasFreeJmp [] body && sb.inlineDepth == 0 &&
+        (
+          (sb.calls == 0 && sb.cases ≤ 4 && jumps ≤ 4 &&
+            sb.nodes ≤ 48 && jumps * sb.nodes ≤ 128) ||
+          (sb.calls ≤ 1 && sb.cases ≤ 1 && jumps ≤ 6 &&
+            sb.nodes ≤ 16 && jumps * sb.nodes ≤ 64) ||
+          (jumps == 2 &&
+            ((sb.calls ≤ 1 && sb.cases ≤ 3 && sb.nodes ≤ 48) ||
+             (sb.calls ≤ 2 && sb.cases ≤ 2 && sb.nodes ≤ 32))) ||
+          (jumps ≤ 4 && sb.calls ≤ 1 && sb.cases ≤ 2 &&
+            sb.nodes ≤ 24 && jumps * sb.nodes ≤ 80)
+        ))
+
+mutual
+
+private def evalInChipStats (sched : CircuitSchedule) (splitFastpath : Bool) :
+    Code → InChipStats
   | .bind _ r k =>
-    match countCallsNoJp k with
-    | none => none
-    | some n =>
-      match r with
-      | .call .. => some (n + 1)
-      | _ => some n
-  | .jp .. | .jmp .. => none
-  | .tcall .. => some 1
+    let sk := evalInChipStats sched splitFastpath k
+    let isCall := match r with | .call .. => 1 | _ => 0
+    { sk with nodes := 1 + sk.nodes, calls := isCall + sk.calls }
+  | .jp j' _ isRec' b' k' =>
+    let sk := evalInChipStats sched splitFastpath k'
+    let jumps := countJumps j' k'
+    if isRec' || !sched.autoInline || isOutlinedJpWrap j' k' then
+      { sk with calls := sk.calls + jumps }
+    else
+      let sb := evalInChipStats sched splitFastpath b'
+      if decideInlineJpStats sched splitFastpath j' isRec' b' k' sb jumps then
+        if jumps == 0 then sk
+        else
+          { nodes := sk.nodes + jumps * sb.nodes
+            calls := sk.calls + jumps * sb.calls
+            cases := sk.cases + jumps * sb.cases
+            inlineDepth := max sk.inlineDepth (sb.inlineDepth + 1) }
+      else
+        { sk with calls := sk.calls + jumps }
   | .case _ alts d =>
-    match countCallsNoJpAlts alts, countCallsNoJpOpt d with
-    | some a, some b => some (a + b)
-    | _, _ => none
-  | .ret _ | .trap => some 0
+    let sa := evalInChipStatsAlts sched splitFastpath alts
+    let sd := evalInChipStatsOpt sched splitFastpath d
+    { nodes := 1 + sa.nodes + sd.nodes
+      calls := sa.calls + sd.calls
+      cases := 1 + sa.cases + sd.cases
+      inlineDepth := max sa.inlineDepth sd.inlineDepth }
+  | .tcall .. => { nodes := 1, calls := 1, cases := 0, inlineDepth := 0 }
+  | .jmp .. | .ret _ | .trap => { nodes := 1, calls := 0, cases := 0, inlineDepth := 0 }
 
-private def countCallsNoJpAlts : List Alt → Option Nat
-  | [] => some 0
+private def evalInChipStatsAlts (sched : CircuitSchedule) (splitFastpath : Bool) :
+    List Alt → InChipStats
+  | [] => { nodes := 0, calls := 0, cases := 0, inlineDepth := 0 }
   | .mk _ b :: rest =>
-    match countCallsNoJp b, countCallsNoJpAlts rest with
-    | some a, some b => some (a + b)
-    | _, _ => none
+    let sb := evalInChipStats sched splitFastpath b
+    let sr := evalInChipStatsAlts sched splitFastpath rest
+    { nodes := sb.nodes + sr.nodes
+      calls := sb.calls + sr.calls
+      cases := sb.cases + sr.cases
+      inlineDepth := max sb.inlineDepth sr.inlineDepth }
 
-private def countCallsNoJpOpt : Option Code → Option Nat
-  | none => some 0
-  | some c => countCallsNoJp c
+private def evalInChipStatsOpt (sched : CircuitSchedule) (splitFastpath : Bool) :
+    Option Code → InChipStats
+  | none => { nodes := 0, calls := 0, cases := 0, inlineDepth := 0 }
+  | some c => evalInChipStats sched splitFastpath c
 
 end
 
 /-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`.
-Explicit outlining wrappers (`k = .jmp j []`) and recursive join points remain dedicated
-non-inline chips; single-jump join points inline up to `max (4 * sched.inlineMaxNodes) 192`
-with zero duplication; multi-jump join points inline when small and call/jump-free
-(`codeSize ≤ 32 && isLeafCode`), or when `countJumps ≤ 2`, `codeSize ≤ 20`, and `body`
-contains no nested `.jp`/`.jmp` and at most one call. -/
+Uses effective in-chip AST metrics (`evalInChipStats`) so non-inlined inner join points
+(such as recursive loops, `SplitFastpath` cold arms, or chunk breakpoints in long sequential
+chains) count as single calls rather than inflating outer join points, while bounding multi-jump
+inlining to strict depth-1 mutually-exclusive continuations with capped duplicated work. -/
 def shouldInlineJp (sched : CircuitSchedule) (j : JoinId) (isRec : Bool)
     (body k : Code) (splitFastpath : Bool := false) : Bool :=
   if isRec || !sched.autoInline then false
   else if isOutlinedJpWrap j k then false
-  else if splitFastpath && codeSize body > 24 then false
   else
+    let sb := evalInChipStats sched splitFastpath body
     let jumps := countJumps j k
-    let sz := codeSize body
-    (jumps ≤ 1 && sz ≤ max (4 * sched.inlineMaxNodes) 192) ||
-    (sz ≤ 32 && isLeafCode body) ||
-    (jumps ≤ 2 && sz ≤ 20 &&
-      match countCallsNoJp body with | some n => n ≤ 1 | none => false)
+    decideInlineJpStats sched splitFastpath j isRec body k sb jumps
 
 /-! ## `ShapeInfer` Helper for `IxCCAiur` -/
 
@@ -750,5 +867,63 @@ falling back cleanly to monovariant `ShapeInfer.run` / `ShapeInfer.trivial` if
 def inferCheckedShapes (src : Src.Program) (P : Program) : ShapeCert × Bool :=
   let (cert, ok, _) := inferCheckedShapesWithDiag src P
   (cert, ok)
+
+section Q2BGuardTests
+
+private def mkTestBinds : Nat → Code → Code
+  | 0, tail => tail
+  | n + 1, tail => .bind (n + 1) (.arg (.var 0)) (mkTestBinds n tail)
+
+private def mkSingleStepK (j : JoinId) : Code :=
+  mkTestBinds 27 (.case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (.jmp j [])] none)
+
+private def mkSingleChain : Nat → Code
+  | 0 => mkTestBinds 29 (.ret (.var 0))
+  | d + 1 => .jp (d + 1) [] false (mkSingleChain d) (mkSingleStepK (d + 1))
+
+private def mkTwoJumpK (j : JoinId) : Code :=
+  .case 0 [.mk (.src 0) (.jmp j []), .mk (.src 1) (.jmp j [])] none
+
+-- 1. Long single-jump chains break cleanly at `singleCap = 240` effective nodes and
+--    immediately resume inlining outer 30-node steps instead of turning them into lockstep chips.
+#guard !(shouldInlineJp {} 9 false (mkSingleChain 8) (mkSingleStepK 9))
+#guard shouldInlineJp {} 10 false (mkSingleChain 9) (mkSingleStepK 10)
+
+-- 2. Multi-arm switch jumping to a small 1-call / tail-call continuation inlines cleanly.
+#guard shouldInlineJp {} 0 false
+  (.bind 1 (.call 1 [.var 0]) (.ret (.var 1)))
+  (.case 0 [
+    .mk (.src 0) (.jmp 0 []), .mk (.src 1) (.jmp 0 []),
+    .mk (.src 2) (.jmp 0 []), .mk (.src 3) (.jmp 0 [])
+  ] none)
+
+-- 3. 2-jump value-merge continuation (31 nodes, 1 call) inlines cleanly.
+#guard shouldInlineJp {} 0 false (mkTestBinds 30 (.tcall 1 [.var 0])) (mkTwoJumpK 0)
+
+-- 4. Nested multi-jump chains never trigger transitive `k₁ × k₂` exponential blowup.
+#guard !(shouldInlineJp {} 1 false
+  (.jp 2 [] false (.tcall 1 [.var 0]) (mkTwoJumpK 2))
+  (mkTwoJumpK 1))
+
+-- 5. Free jumps to outer join points and indirect jumps inside nested `.jp` bodies are rejected
+--    for multi-jump inlining.
+#guard !(shouldInlineJp {} 1 false (.jmp 99 []) (mkTwoJumpK 1))
+#guard !(shouldInlineJp {} 1 false
+  (mkTestBinds 25 (.tcall 1 [.var 0]))
+  (.jp 2 [] false (.jmp 1 [])
+    (.case 0 [.mk (.src 0) (.jmp 2 []), .mk (.src 1) (.jmp 1 [])] none)))
+
+-- 6. Recursive join points, `SplitFastpath` wrappers, and wide `splitFastpath` bodies stay outlined.
+#guard !(shouldInlineJp {} 0 true (.ret (.var 0)) (.jmp 0 []))
+#guard !(shouldInlineJp {} 0 false (.ret (.var 0)) (.jmp 0 []))
+#guard !(shouldInlineJp {} 0 false (mkTestBinds 30 (.ret (.var 0))) (mkSingleStepK 0) true)
+
+-- 7. A huge non-inlined `SplitFastpath` cold wrapper inside a tiny 2-jump continuation counts as
+--    a single call rather than inflating the outer continuation's effective size.
+#guard shouldInlineJp {} 1 false
+  (.bind 1 (.arg (.var 0)) (.jp 9 [] false (mkTestBinds 300 (.ret (.var 0))) (.jmp 9 [])))
+  (mkTwoJumpK 1)
+
+end Q2BGuardTests
 
 end IxCC.AiurBackend.TypedRep

@@ -1,7 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Physical.ScalarTail
 
 /-! Exact axiom fences for Deliverable 4: scalar-tail (`CtorInfo.nscalar ≥ 0`) physical allocation,
-publication, constructor-table invariant (`ScalarHeapCtorOk`), release (`Gen.dec`), `@unique`
+publication, constructor-table invariant (`ScalarHeapCtorOk`), release (`Gen.dec`), `@[unique]`
 in-place reuse (`Gen.inPlace_ready`), and `word-w2` readback compatibility. -/
 
 /-- info: 'IxCC.Cfg.Rc.Native.unique_header_reads_gen' depends on axioms: [propext, Classical.choice, Quot.sound] -/

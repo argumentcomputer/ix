@@ -1,12 +1,12 @@
 //! Witness of the Lean-checked terminal constraint system (`ix-aiur-scs-v1`,
-//! `plonk_export`; docs/aiur-plonk-lean-backend.md).
+//! `plonk_export`; `docs/archive/aiur-plonk-lean-backend.md`).
 //!
 //! The circuit's secret inputs are the file's input wires: the root table
 //! (the public statement limbs, then the private pairing outputs) and every
-//! other table's cells at `cell_base + row·width + column`. gnark's prover
-//! computes every other wire. The input layout comes from the prepared
-//! circuit (`inputs.json`, written by gnark's preparation from the pinned
-//! file); a value in the wrong place fails the solve, never soundness.
+//! other table's cells at `cell_base + row·width + column`. The native Rust
+//! (+ optional Ix-CUDA) PLONK solver/prover (`super::native`) computes every
+//! remaining wire directly from the pinned `ixscs001` binary (`Inputs::from_ixscs`);
+//! a value in the wrong place fails the solve, never soundness.
 
 use super::{put_scalar_for, rom_rows_for};
 use crate::aiur_backend::{
@@ -212,7 +212,8 @@ pub fn pairing<F: AiurField>(
 /// terminal schema's format (`ix-aiur-plonk-terminal-v1`): the function and
 /// ROM circuits at these capacities and the public and output counts. The
 /// exporter reads only these; the circuits' expressions come from the
-/// `.ixa`, so they are left empty.
+/// `.ixa`, so they are left empty. The entry either checks the pairing itself
+/// and has no output, or returns the accumulator's affine words.
 pub fn stage<F: AiurField>(
   plan: &TracePlan<'_, F>,
   compiler: &Compiler<'_, '_, F>,
@@ -223,9 +224,11 @@ pub fn stage<F: AiurField>(
 ) -> Result<serde_json::Value, String> {
   let accumulator_words = F::Curve::TERMINAL_OUTPUT_WORDS;
   let claim = plan.public_claim(entry, public_args, output)?;
-  if output.len() != accumulator_words || claim.len() != 4 + accumulator_words {
+  if (!output.is_empty() && output.len() != accumulator_words)
+    || claim.len() != 4 + output.len()
+  {
     return Err(format!(
-      "terminal requires two public statement limbs and {accumulator_words} private outputs"
+      "terminal requires two public statement limbs and no or {accumulator_words} private outputs"
     ));
   }
   let names = compiler.names();
@@ -245,7 +248,7 @@ pub fn stage<F: AiurField>(
     .collect();
   Ok(
     serde_json::json!({"format": super::TERMINAL_FORMAT, "callable": F::default().try_to_u64(claim[1])?,
-    "public_inputs": 2, "private_outputs": accumulator_words, "boolean_requests": true, "circuits": circuits}),
+    "public_inputs": 2, "private_outputs": output.len(), "boolean_requests": true, "circuits": circuits}),
   )
 }
 

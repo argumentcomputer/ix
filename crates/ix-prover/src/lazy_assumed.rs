@@ -2840,6 +2840,216 @@ fn close_compiled_demanded_with_overlay(
   needed
 }
 
+/// Implicit prerequisite roles for a constant bound to `role`, mirroring
+/// `IxCCAiur.IxVM.ClaimVerify.roleImplicitRoles`.
+fn role_implicit_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::Quot => &[Role::Eq],
+    Role::QuotMk | Role::QuotLift | Role::QuotInd | Role::QuotSound => {
+      &[Role::Eq, Role::Quot]
+    },
+    Role::NatDiv | Role::NatMod => &[
+      Role::Nat,
+      Role::NatPred,
+      Role::NatSub,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatGcd => &[
+      Role::Nat,
+      Role::NatBle,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatLand | Role::NatLor | Role::NatXor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatMul,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatShiftLeft => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::NatShiftRight => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+      Role::Eq,
+    ],
+    Role::Propext => &[Role::Iff, Role::IffIntro, Role::IffRec, Role::Eq],
+    Role::Choice => &[Role::Nonempty, Role::NonemptyIntro, Role::NonemptyRec],
+    _ => &[],
+  }
+}
+
+/// Expand a compiled-IxVM constant allowlist for `--params-entry`
+/// (`ixvm.params.*`) binding:
+/// 1. Adds each kept projection's parent `Muts` block address so
+///    `PureVerify.loadBlockCachedStore` finds the parent block of an assumed
+///    `.dPrj` (or `.rPrj`/`.iPrj`/`.cPrj`) in `s.consts`.
+/// 2. Collects every channel-4 blob address referenced by `c.refs` of any
+///    kept constant (from `env.consts` or `env.models.records`).
+pub fn expand_params_filter(
+  env: &ixon::Env,
+  mut needed: HashSet<[u8; 32]>,
+) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
+  let mut parent_blocks: Vec<[u8; 32]> = Vec::new();
+  for &raw in &needed {
+    let Ok(addr) = Address::from_slice(&raw) else {
+      continue;
+    };
+    let constant = env
+      .consts
+      .get(&addr)
+      .and_then(|l| l.value().get().ok())
+      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+    let Some(c) = constant else {
+      continue;
+    };
+    let owner = match &c.info {
+      ConstantInfo::IPrj(p) => Some(&p.block),
+      ConstantInfo::CPrj(p) => Some(&p.block),
+      ConstantInfo::RPrj(p) => Some(&p.block),
+      ConstantInfo::DPrj(p) => Some(&p.block),
+      _ => None,
+    };
+    if let Some(blk) = owner {
+      parent_blocks.push(*blk.as_bytes());
+    }
+  }
+  needed.extend(parent_blocks);
+
+  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+  for &raw in &needed {
+    let Ok(addr) = Address::from_slice(&raw) else {
+      continue;
+    };
+    let constant = env
+      .consts
+      .get(&addr)
+      .and_then(|l| l.value().get().ok())
+      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+    let Some(c) = constant else {
+      continue;
+    };
+    for r in &c.refs {
+      if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+        blobs.insert(*r.as_bytes());
+      }
+    }
+  }
+  (needed, blobs)
+}
+
+/// Static maximal `(consts, blobs)` scope reachable by `PureVerify`'s
+/// `collectStoreFuel` starting from `roots` (without unrelated `binding_roots`
+/// or unused `primitive_addresses`).
+///
+/// Mirrors `PureVerify.collectStoreFuel`: follows `Env::closure_edges`,
+/// `env.models.deps` / `env.models.records`, literal implicit roles, role
+/// prerequisite roles (`ClaimVerify.roleImplicitRoles`), and `Nat` div/mod
+/// evidence proofs (`ClaimVerify.evProofAddrsForDivMod`).
+pub fn pure_verify_static_scope(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  roots: &[Address],
+) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
+  let mut consts: HashSet<[u8; 32]> = HashSet::with_capacity(roots.len() * 4);
+  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+  let mut queue: Vec<Address> = Vec::with_capacity(roots.len() * 4);
+  for r in roots {
+    if consts.insert(*r.as_bytes()) {
+      queue.push(r.clone());
+    }
+  }
+  let mut edges: Vec<Address> = Vec::new();
+  while let Some(addr) = queue.pop() {
+    let raw = *addr.as_bytes();
+    if let Some(deps) = env.models.deps.get(&addr) {
+      for dep in deps {
+        if consts.insert(*dep.as_bytes()) {
+          queue.push(dep.clone());
+        }
+      }
+    }
+    if let Some(&role) = roles.role_by_addr.get(&raw) {
+      for &imp in role_implicit_roles(role) {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+          && consts.insert(imp_raw)
+          && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+        {
+          queue.push(imp_addr);
+        }
+      }
+      if (48..=55).contains(&role.index())
+        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
+      {
+        for &p_raw in proofs {
+          if consts.insert(p_raw)
+            && let Ok(p_addr) = Address::from_slice(&p_raw)
+          {
+            queue.push(p_addr);
+          }
+        }
+      }
+    }
+    let constant = env
+      .consts
+      .get(&addr)
+      .and_then(|l| l.value().get().ok())
+      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+    let Some(c) = constant else {
+      continue;
+    };
+    for r in &c.refs {
+      if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+        blobs.insert(*r.as_bytes());
+      }
+    }
+    let (has_nat, has_str) = const_has_lits(&c);
+    for &imp in lit_implicit_roles(has_nat, has_str) {
+      if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+        && consts.insert(imp_raw)
+        && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+      {
+        queue.push(imp_addr);
+      }
+    }
+    edges.clear();
+    ixon::Env::closure_edges(&addr, &c, &mut edges);
+    for e in edges.drain(..) {
+      if consts.insert(*e.as_bytes()) {
+        queue.push(e);
+      }
+    }
+  }
+  (consts, blobs)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -4956,5 +5166,137 @@ mod tests {
       needed.contains(dep_addr.as_bytes()),
       "assumed modeled structure block and its deps must be promoted when an owned projection defn targets it"
     );
+  }
+
+  #[test]
+  fn pure_verify_static_scope_and_expand_params_filter_prune_unrelated_entries()
+  {
+    use ixon::constant::{Axiom, DefinitionProj};
+    use std::sync::Arc;
+    let env = ixon::Env::new();
+    let root = Address::hash(b"pv-scope-root");
+    let dep = Address::hash(b"pv-scope-dep");
+    let used_blob = Address::hash(b"pv-scope-blob-used");
+    let unused_const = Address::hash(b"pv-scope-unused-const");
+    let unused_blob = Address::hash(b"pv-scope-blob-unused");
+    let nat_role_addr = Address::hash(b"pv-scope-nat-role");
+    let dprj_blk = Address::hash(b"pv-scope-dprj-blk");
+    let dprj_addr = Address::hash(b"pv-scope-dprj");
+
+    env.blobs.insert(used_blob.clone(), vec![1, 2, 3]);
+    env.blobs.insert(unused_blob.clone(), vec![9, 9, 9]);
+    env.store_const(
+      dep.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Nat(0)),
+        }),
+        vec![],
+        vec![used_blob.clone()],
+        vec![],
+      ),
+    );
+    env.store_const(
+      root.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![dep.clone()],
+        vec![],
+      ),
+    );
+    env.store_const(
+      nat_role_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      unused_const.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Nat(0)),
+        }),
+        vec![],
+        vec![unused_blob.clone()],
+        vec![],
+      ),
+    );
+    env.store_const(
+      dprj_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Nat(0)),
+        }),
+        vec![],
+        vec![used_blob.clone()],
+        vec![],
+      ),
+    );
+    env.store_const(
+      dprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj {
+          idx: 0,
+          block: dprj_blk.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+
+    let mut roles = RoleMaps::default();
+    roles.addr_by_role.insert(Role::Nat, *nat_role_addr.as_bytes());
+    roles.role_by_addr.insert(*nat_role_addr.as_bytes(), Role::Nat);
+
+    let (sc, sb) =
+      pure_verify_static_scope(&env, &roles, std::slice::from_ref(&root));
+    assert!(sc.contains(root.as_bytes()));
+    assert!(sc.contains(dep.as_bytes()));
+    assert!(
+      sc.contains(nat_role_addr.as_bytes()),
+      "Nat literal implicit role must be included"
+    );
+    assert!(
+      !sc.contains(unused_const.as_bytes()),
+      "unrelated constant must be pruned from static scope"
+    );
+    assert!(sb.contains(used_blob.as_bytes()));
+    assert!(
+      !sb.contains(unused_blob.as_bytes()),
+      "unrelated blob must be pruned from static scope"
+    );
+
+    // expand_params_filter adds parent block of DPrj and its referenced blobs.
+    let base: HashSet<[u8; 32]> = [*dprj_addr.as_bytes()].into_iter().collect();
+    let (ec, eb) = expand_params_filter(&env, base);
+    assert!(ec.contains(dprj_addr.as_bytes()));
+    assert!(
+      ec.contains(dprj_blk.as_bytes()),
+      "DPrj parent block must be included in params filter"
+    );
+    assert!(
+      eb.contains(used_blob.as_bytes()),
+      "blobs referenced by parent block must be included"
+    );
+    assert!(!eb.contains(unused_blob.as_bytes()));
   }
 }

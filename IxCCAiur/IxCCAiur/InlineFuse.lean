@@ -476,20 +476,123 @@ def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes :
     else maxInlineNodes
   else maxInlineNodes
 
-/-- Build the table of small non-recursive `isInline = true` functions eligible for
-pre-peephole inlining (excluding self-recursive functions and functions larger than
-their size limit). Single-call non-recursive `j*` join points and `f*` helpers that
-are already marked `isInline = true` get a higher AST node cap (`maxSingleCallJpNodes`
-/ `maxSingleCallFunNodes`) with zero code duplication so `simpExpr`, `flattenLets`,
-and `Peephole.rewriteExpr` fold across the boundary before `Aiur.Inlining`. -/
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedSingleJpNodes : Nat := 128
+
+/-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
+non-recursive two-call join point `j*` outside wide (`≥ 4`-arm) switches. -/
+def maxUnmarkedTwoCallJpNodes : Nat := 48
+
+/-- Upper bound on `maxCallerNodes + exprNodes callee.body` when fusing an unmarked `j*`
+join point, preventing wide callers from exceeding compact chip widths. -/
+def maxUnmarkedJpFusedNodes : Nat := 384
+
+mutual
+
+/-- Collect function names called inside any arm of a wide (`≥ 4`-arm) `matchValue`
+so post-lowering join-point fusion never undoes `SplitFastpath` outlining of cold switch arms. -/
+def collectWideMatchCalls (inWideArm : Bool) (acc : Std.HashSet String) :
+    Expr → Std.HashSet String
+  | .call nm _ xs =>
+    let acc' := if inWideArm then acc.insert nm else acc
+    collectWideMatchCallsList inWideArm acc' xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => acc
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs =>
+    collectWideMatchCallsList inWideArm acc xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x =>
+    collectWideMatchCalls inWideArm acc x
+  | .letValue _ x b | .binary _ x b =>
+    collectWideMatchCalls inWideArm (collectWideMatchCalls inWideArm acc x) b
+  | .matchValue x arms =>
+    let acc1 := collectWideMatchCalls inWideArm acc x
+    collectWideMatchCallsArms (inWideArm || arms.length ≥ 4) acc1 arms
+
+def collectWideMatchCallsList (inWideArm : Bool) (acc : Std.HashSet String) :
+    List Expr → Std.HashSet String
+  | [] => acc
+  | x :: xs => collectWideMatchCallsList inWideArm (collectWideMatchCalls inWideArm acc x) xs
+
+def collectWideMatchCallsArms (inWideArm : Bool) (acc : Std.HashSet String) :
+    List (Pat × Expr) → Std.HashSet String
+  | [] => acc
+  | (_, b) :: rest =>
+    collectWideMatchCallsArms inWideArm (collectWideMatchCalls inWideArm acc b) rest
+
+end
+
+def collectWideMatchCallsInFns (fns : List Fn) : Std.HashSet String :=
+  fns.foldl (init := {}) fun acc f => collectWideMatchCalls false acc f.body
+
+mutual
+
+def collectCallerMaxNodes (callerSize : Nat) (acc : Std.HashMap String Nat) :
+    Expr → Std.HashMap String Nat
+  | .call nm _ xs =>
+    let acc' := acc.insert nm (max (acc.getD nm 0) callerSize)
+    collectCallerMaxNodesList callerSize acc' xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => acc
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs =>
+    collectCallerMaxNodesList callerSize acc xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x =>
+    collectCallerMaxNodes callerSize acc x
+  | .letValue _ x b | .binary _ x b =>
+    collectCallerMaxNodes callerSize (collectCallerMaxNodes callerSize acc x) b
+  | .matchValue x arms =>
+    collectCallerMaxNodesArms callerSize (collectCallerMaxNodes callerSize acc x) arms
+
+def collectCallerMaxNodesList (callerSize : Nat) (acc : Std.HashMap String Nat) :
+    List Expr → Std.HashMap String Nat
+  | [] => acc
+  | x :: xs =>
+    collectCallerMaxNodesList callerSize (collectCallerMaxNodes callerSize acc x) xs
+
+def collectCallerMaxNodesArms (callerSize : Nat) (acc : Std.HashMap String Nat) :
+    List (Pat × Expr) → Std.HashMap String Nat
+  | [] => acc
+  | (_, b) :: rest =>
+    collectCallerMaxNodesArms callerSize (collectCallerMaxNodes callerSize acc b) rest
+
+end
+
+def collectCallerMaxNodesInFns (fns : List Fn) : Std.HashMap String Nat :=
+  fns.foldl (init := {}) fun acc f => collectCallerMaxNodes (exprNodes f.body) acc f.body
+
+/-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` is eligible for
+post-lowering fusion: called once (`≤ maxUnmarkedSingleJpNodes`) or twice
+(`≤ maxUnmarkedTwoCallJpNodes`), not targeted by a wide (`≥ 4`-arm) switch arm, and
+bounded so `maxCallerNodes + exprNodes f.body ≤ maxUnmarkedJpFusedNodes`. -/
+def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
+    (wideMatchCalls : Std.HashSet String) (f : Fn) : Bool :=
+  f.name.startsWith "j" &&
+    !wideMatchCalls.contains f.name &&
+    let sz := exprNodes f.body
+    let cnt := callCounts.getD f.name 0
+    maxCallerNodes.getD f.name 0 + sz ≤ maxUnmarkedJpFusedNodes &&
+      ((cnt == 1 && sz ≤ maxUnmarkedSingleJpNodes) ||
+       (cnt == 2 && sz ≤ maxUnmarkedTwoCallJpNodes))
+
+/-- Build the table of small non-recursive functions eligible for pre-peephole inlining
+(excluding self-recursive functions and functions larger than their size limit). Single-call
+non-recursive `j*` join points and `f*` helpers that are already marked `isInline = true` get
+a higher AST node cap (`maxSingleCallJpNodes` / `maxSingleCallFunNodes`) with zero code
+duplication, and small unmarked (`isInline = false`) non-recursive `j*` continuations outside
+wide (`≥ 4`-arm) switches also fuse (`jpFuseEligible`) so `simpExpr`, `flattenLets`, and
+`Peephole.rewriteExpr` fold across the boundary before `Aiur.Inlining`. -/
 def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
     (maxSingleCallJpNodes : Nat := 1536) (maxSingleCallFunNodes : Nat := 768) :
     List (String × Fn) :=
   let callCounts := countCallsInFns fns
+  let maxCallerNodes := collectCallerMaxNodesInFns fns
+  let wideMatchCalls := collectWideMatchCallsInFns fns
   fns.filterMap fun f =>
     -- Only inline lowered user functions (`f*`, `j*`), never arithmetic helpers like
     -- `u32_of_field` (whose constant calls are matched directly by `Peephole.rewriteExpr`).
-    if f.isInline && f.typeParams.isEmpty &&
+    if (f.isInline || jpFuseEligible callCounts maxCallerNodes wideMatchCalls f) && f.typeParams.isEmpty &&
         (f.name.startsWith "f" || f.name.startsWith "j") &&
         !Lower.hasDoubleColon f.name.toList &&
         Lower.allDistinct (f.params.map Prod.fst) &&
@@ -497,6 +600,29 @@ def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
         exprNodes f.body ≤ inlineNodeLimit maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes callCounts f then
       some (f.name, f)
     else none
+
+#guard
+  let jSeq : Fn :=
+    { name := "j7_34", params := [("x", .field)], result := .field, isInline := false
+      body := .binary .add (.var "x") (.literal 1) }
+  let jCold : Fn :=
+    { name := "j9_0", params := [("x", .field)], result := .field, isInline := false
+      body := .binary .add (.var "x") (.literal 2) }
+  let jRec : Fn :=
+    { name := "j10_0", params := [("x", .field)], result := .field, isInline := false
+      body := .call "j10_0" (some []) [.var "x"] }
+  let caller : Fn :=
+    { name := "f7", params := [("x", .field)], result := .field, isInline := false
+      body := .matchValue (.var "x")
+        [ (.literal 0, .call "j7_34" (some []) [.var "x"])
+        , (.wildcard, .matchValue (.var "x")
+            [ (.literal 1, .call "j9_0" (some []) [.var "x"])
+            , (.literal 2, .call "j10_0" (some []) [.var "x"])
+            , (.literal 3, .literal 3)
+            , (.wildcard, .literal 0) ]) ] }
+  let imap := buildInlineMap [caller, jSeq, jCold, jRec]
+  let names := imap.map Prod.fst
+  names.contains "j7_34" && !names.contains "j9_0" && !names.contains "j10_0" && !names.contains "f7"
 
 /-- One round of inlining + known-constructor folding across `fns`. -/
 def inlineAndFoldOnce (fns : List Fn) (counter : Nat) : List Fn × Nat :=

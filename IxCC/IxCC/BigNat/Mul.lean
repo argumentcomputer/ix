@@ -28,8 +28,8 @@ exponentiation (`pow`) over canonical little-endian `Array UInt64`.
 - All functions are monomorphic, first-order, and tail-recursive (except the
   structurally terminating Karatsuba recursion of depth `O(log n)`).
 - No `Nat` literal or intermediate value `≥ 2^63` is constructed.
-- Operands `a`, `b`, `base` are `@borrowed`; product accumulators `acc` are
-  allocated once and mutated `@unique` in place.
+- Operands `a`, `b`, `base` are `@[borrowed]`; product accumulators `acc` are
+  allocated once and mutated `@[unique]` in place.
 
 ## References
 
@@ -54,7 +54,7 @@ def toom3Threshold : Nat := 96
 /-! ### Schoolbook Multiplication (`mulSchoolbook`) -/
 
 /-- Inner multiply-accumulate row: adds `a_i * b[j..b.size) * B^i + carry * B^(i+j)`
-into `acc` in place (`@borrowed b`, `@unique acc`). -/
+into `acc` in place (`@[borrowed] b`, `@[unique] acc`). -/
 def mulAddRow (a_i : UInt64) (b : Array UInt64) (i j : Nat) (carry : UInt64)
     (acc : Array UInt64) : Array UInt64 :=
   if h : j < b.size then
@@ -64,7 +64,7 @@ def mulAddRow (a_i : UInt64) (b : Array UInt64) (i j : Nat) (carry : UInt64)
     setLimb acc (i + b.size) carry
 termination_by b.size - j
 
-/-- Outer loop of schoolbook multiplication (`@borrowed a`, `@borrowed b`, `@unique acc`). -/
+/-- Outer loop of schoolbook multiplication (`@[borrowed] a`, `@[borrowed] b`, `@[unique] acc`). -/
 def mulOuterLoop (a b : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
     let acc' := mulAddRow a[i] b i 0 0 acc
@@ -73,14 +73,14 @@ def mulOuterLoop (a b : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UIn
     acc
 termination_by a.size - i
 
-/-- Schoolbook `O(m·n)` multiplication (`@borrowed a`, `@borrowed b`). -/
+/-- Schoolbook `O(m·n)` multiplication (`@[borrowed] a`, `@[borrowed] b`). -/
 def mulSchoolbook (a b : Array UInt64) : Array UInt64 :=
   if a.size == 0 || b.size == 0 then #[]
   else normalize (mulOuterLoop a b 0 (mkZeros (a.size + b.size)))
 
 /-! ### Dedicated Squaring (`sqrSchoolbook`) -/
 
-/-- Accumulate off-diagonal products `a_i * a[j..a.size)` into `acc` (`@borrowed a`, `@unique acc`). -/
+/-- Accumulate off-diagonal products `a_i * a[j..a.size)` into `acc` (`@[borrowed] a`, `@[unique] acc`). -/
 def sqrOffRow (a : Array UInt64) (a_i : UInt64) (i j : Nat) (carry : UInt64)
     (acc : Array UInt64) : Array UInt64 :=
   if h : j < a.size then
@@ -90,7 +90,7 @@ def sqrOffRow (a : Array UInt64) (a_i : UInt64) (i j : Nat) (carry : UInt64)
     setLimb acc (i + a.size) carry
 termination_by a.size - j
 
-/-- Outer loop for off-diagonal terms `∑_{i < j} a[i] * a[j] * B^(i+j)` (`@borrowed a`, `@unique acc`). -/
+/-- Outer loop for off-diagonal terms `∑_{i < j} a[i] * a[j] * B^(i+j)` (`@[borrowed] a`, `@[unique] acc`). -/
 def sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
     let acc' := sqrOffRow a a[i] i (i + 1) 0 acc
@@ -99,7 +99,7 @@ def sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64
     acc
 termination_by a.size - i
 
-/-- Double a limb array in place using `addCarry64 v v carry` (`@unique acc`). -/
+/-- Double a limb array in place using `addCarry64 v v carry` (`@[unique] acc`). -/
 def doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : Bool) : Array UInt64 :=
   if h : i < acc.size then
     let v := acc[i]
@@ -111,7 +111,7 @@ def doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : Bool) : Array UInt
 termination_by acc.size - i
 
 /-- Add diagonal squares `∑_{i < a.size} a[i]^2 * B^(2*i)` into `acc` in place
-(`@borrowed a`, `@unique acc`). -/
+(`@[borrowed] a`, `@[unique] acc`). -/
 def sqrAddDiagLoop (a : Array UInt64) (i : Nat) (carry : Bool)
     (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
@@ -126,7 +126,7 @@ def sqrAddDiagLoop (a : Array UInt64) (i : Nat) (carry : Bool)
     acc
 termination_by a.size - i
 
-/-- Dedicated schoolbook squaring (`@borrowed a`). -/
+/-- Dedicated schoolbook squaring (`@[borrowed] a`). -/
 def sqrSchoolbook (a : Array UInt64) : Array UInt64 :=
   if a.size == 0 then #[]
   else
@@ -139,7 +139,7 @@ def sqrSchoolbook (a : Array UInt64) : Array UInt64 :=
 /-! ### Karatsuba Multiplication & Squaring (`K = 32` limbs) -/
 
 /-- Karatsuba multiplication loop with structural recursion on `fuel`
-(threshold `karatsubaThreshold = 32` limbs; `@borrowed a`, `@borrowed b`). -/
+(threshold `karatsubaThreshold = 32` limbs; `@[borrowed] a`, `@[borrowed] b`). -/
 def mulKaratsubaLoop (a b : Array UInt64) : Nat → Array UInt64
   | 0 => mulSchoolbook a b
   | fuel + 1 =>
@@ -159,11 +159,11 @@ def mulKaratsubaLoop (a b : Array UInt64) : Nat → Array UInt64
       let z1Full := mulKaratsubaLoop sA sB fuel
       karatsubaCombine z0 z2 z1Full m (a.size + b.size)
 
-/-- Karatsuba multiplication with threshold `karatsubaThreshold = 32` limbs (`@borrowed a`, `@borrowed b`). -/
+/-- Karatsuba multiplication with threshold `karatsubaThreshold = 32` limbs (`@[borrowed] a`, `@[borrowed] b`). -/
 def mulKaratsuba (a b : Array UInt64) : Array UInt64 :=
   mulKaratsubaLoop a b (if a.size ≤ b.size then b.size else a.size)
 
-/-- Karatsuba squaring loop with structural recursion on `fuel` (`@borrowed a`). -/
+/-- Karatsuba squaring loop with structural recursion on `fuel` (`@[borrowed] a`). -/
 def sqrKaratsubaLoop (a : Array UInt64) : Nat → Array UInt64
   | 0 => sqrSchoolbook a
   | fuel + 1 =>
@@ -179,7 +179,7 @@ def sqrKaratsubaLoop (a : Array UInt64) : Nat → Array UInt64
       let z1Full := sqrKaratsubaLoop sA fuel
       karatsubaCombine z0 z2 z1Full m (2 * a.size)
 
-/-- Karatsuba squaring with threshold `karatsubaThreshold = 32` limbs (`@borrowed a`). -/
+/-- Karatsuba squaring with threshold `karatsubaThreshold = 32` limbs (`@[borrowed] a`). -/
 def sqrKaratsuba (a : Array UInt64) : Array UInt64 :=
   sqrKaratsubaLoop a a.size
 
@@ -216,12 +216,12 @@ def mulToom3Loop (a b : Array UInt64) : Nat → Array UInt64
         toom3Interp r0 r1 rm1 r2 rInf (pm1Neg != qm1Neg) k (n + y.size)
 
 /-- Balanced Toom-Cook 3-way multiplication (`O(n^1.465)`), falling back to `mulKaratsuba`
-below `toom3Threshold` (`@borrowed a`, `@borrowed b`). -/
+below `toom3Threshold` (`@[borrowed] a`, `@[borrowed] b`). -/
 def mulToom3 (a b : Array UInt64) : Array UInt64 :=
   mulToom3Loop a b (if a.size ≤ b.size then b.size else a.size)
 
 /-- Dedicated Toom-Cook 3-way squaring loop (`O(n^1.465)`) with structural recursion on
-`fuel`, delegating below `toom3Threshold` to recursive `sqrKaratsubaLoop` (`@borrowed a`). -/
+`fuel`, delegating below `toom3Threshold` to recursive `sqrKaratsubaLoop` (`@[borrowed] a`). -/
 def sqrToom3Loop (a : Array UInt64) : Nat → Array UInt64
   | 0 => sqrKaratsuba a
   | fuel + 1 =>
@@ -238,7 +238,7 @@ def sqrToom3Loop (a : Array UInt64) : Nat → Array UInt64
       toom3Interp r0 r1 rm1 r2 rInf false k (2 * a.size)
 
 /-- Dedicated Toom-Cook 3-way squaring (`O(n^1.465)`), falling back to `sqrKaratsuba`
-below `toom3Threshold` (`@borrowed a`). -/
+below `toom3Threshold` (`@[borrowed] a`). -/
 def sqrToom3 (a : Array UInt64) : Array UInt64 :=
   sqrToom3Loop a a.size
 
@@ -268,7 +268,7 @@ termination_by n
 def natBitLen (n : Nat) : Nat :=
   natBitLenLoop n 0
 
-/-- Left-to-right binary squaring loop processing bits `i - 1` down to `0` (`@borrowed base`). -/
+/-- Left-to-right binary squaring loop processing bits `i - 1` down to `0` (`@[borrowed] base`). -/
 def powLoop (base : Array UInt64) (exp : Nat) : Nat → Array UInt64 → Array UInt64
   | 0, acc => acc
   | i + 1, acc =>
@@ -276,7 +276,7 @@ def powLoop (base : Array UInt64) (exp : Nat) : Nat → Array UInt64 → Array U
     let next := if ((exp >>> i) &&& 1) == 1 then mul sq base else sq
     powLoop base exp i next
 
-/-- Multi-precision exponentiation by left-to-right binary squaring (`@borrowed base`). -/
+/-- Multi-precision exponentiation by left-to-right binary squaring (`@[borrowed] base`). -/
 def pow (base : Array UInt64) (exp : Nat) : Array UInt64 :=
   if exp == 0 then one
   else

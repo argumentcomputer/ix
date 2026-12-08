@@ -317,7 +317,7 @@ def boxCasesTy : Ty := .arr .many .shared .box (.arr .many .shared (.arr .many .
 
 def helperDefs : List (Ref × RunDef) := [
   (addP, .prim .add),
-  -- consume (@unique xs : List Nat) : Nat := 0
+  -- consume (@[unique] xs : List Nat) : Nat := 0
   (consumeR, .body #[Ty.list.param .unique] .shared .leaf .data (.natLit 0)),
   -- len (xs : List Nat) : Nat := match xs with | [] => 0 | _ :: t => len t + 1
   (lenR, .body #[Ty.list.param .many] .shared .leaf .data

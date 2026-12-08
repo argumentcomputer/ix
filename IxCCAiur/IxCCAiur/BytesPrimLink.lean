@@ -389,17 +389,29 @@ def bytesPrimOpExpr (op : BytesPrimOp) (args : List Expr) : Option Expr :=
     some (callE op.qualifiedCall args)
   else none
 
-/-- Synthesize a strictly plain (`Lower.isPlainExpr = true`), zero-`Rep.obj` function body
-for `op` matching `params` and `resTy`.
+/-- Permit unboxing a single `Obj`-boxed `UInt8` parameter (`Obj::N(b)`) ONLY for
+`.byteCrumbs4` when `resTy` is non-`Obj` and `enums` declares `Obj::N`. -/
+private def allowObjParamForOp (enums : List Aiur.Generic.EnumDecl) (op : BytesPrimOp)
+    (params : List (String × Lower.Ty)) (resTy : Lower.Ty) : Bool :=
+  match op, params with
+  | .byteCrumbs4, [(_, bTy)] =>
+    bTy == Lower.objTy && !isObjTy resTy &&
+      enums.any fun ed => ed.name == Lower.objName && ed.constructors.any (·.name == "N")
+  | _, _ => false
+
+/-- Synthesize a strictly plain (`Lower.isPlainExpr = true`) function body for `op` matching
+`params` and `resTy`.
 Supports:
 1. Exact canonical `BytesPrim` ABI (`Bytes::AddressRef`, `[Field; 8]`, `Bytes::Stream`,
-   `UInt64::U64`, `Field`, `(Field, Field, Field, Field)`), and
+   `UInt64::U64`, `Field`, `(Field, Field, Field, Field)`),
 2. Monomorphic lowered struct/enum ABIs (`DigestWordsDesc`, `BoolEnumDesc`, `QuadFieldDesc`,
-   stream-variant `u64_to_stream` / `u64_from_stream`, and `Bytes::Stream` `addr_eq`),
-   while strictly rejecting `Prog::Obj` (`isObjTy`) fail-closed! -/
+   stream-variant `u64_to_stream` / `u64_from_stream`, and `Bytes::Stream` `addr_eq`), and
+3. `Obj::N(b)` unboxing strictly for `.byteCrumbs4` (`UInt8` parameter boxed in `Prog::Obj`),
+   while rejecting `Prog::Obj` (`isObjTy`) fail-closed everywhere else. -/
 def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
     (resTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := []) : Option Expr :=
-  if params.any (fun p => isObjTy p.2) || isObjTy resTy then
+  if (params.any (fun p => isObjTy p.2) || isObjTy resTy) &&
+      !allowObjParamForOp enums op params resTy then
     none
   else if params.map Prod.snd == op.canonicalParamTys && resTy == op.canonicalResultTy then
     some (callE op.qualifiedCall (params.map fun p => vE p.1))
@@ -431,8 +443,14 @@ def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
               callE "BytesPrim::digest_words_eq" [ea, eb]
           else none
         | _, _ => none
-    | .byteCrumbs4, [(bNm, .field)] =>
-      wrapQuadResult? enums resTy (callE "BytesPrim::byte_crumbs4" [vE bNm])
+    | .byteCrumbs4, [(bNm, bTy)] =>
+      if bTy == .field then
+        wrapQuadResult? enums resTy (callE "BytesPrim::byte_crumbs4" [vE bNm])
+      else if bTy == Lower.objTy &&
+          enums.any (fun ed => ed.name == Lower.objName && ed.constructors.any (·.name == "N")) then
+        (wrapQuadResult? enums resTy (callE "BytesPrim::byte_crumbs4" [vE "_bp_b"])).map
+          fun out => .letValue (Lower.pN (.bind "_bp_b")) (vE bNm) out
+      else none
     | .digestToAddr, [(dNm, dTy)] =>
       if resTy == addressRefTy then
         match findDigestWordsDesc enums dTy with
@@ -604,6 +622,47 @@ private def funAddress? (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) :
     Option IxCC.Ixon.Address :=
   (gkeySourceCId? fd.key).bind fun cid => (src.entry? cid).map (·.addr)
 
+private def digestSourceLayout (op : BytesPrimOp) (addr : String)
+    (enums : List Aiur.Generic.EnumDecl) (params : List Lower.Ty) (result : Lower.Ty) : Bool :=
+  let digestOk := fun (ty : Lower.Ty) => match ty with
+    | .named _ [] => (findDigestWordsDesc enums ty).isSome
+    | _ => false
+  let bytesOk := (CompressionIntrinsics.findDataByteListDesc enums result).isSome
+  match op, params with
+  | .digestToStream, [digest] =>
+    addr == "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2" &&
+      bytesOk && digestOk digest
+  | .prependDigest, [digest, tail] =>
+    addr == "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864" &&
+      bytesOk && tail == result && digestOk digest
+  | _, _ => false
+
+/-- The structured ABI retains a typed byte list. The two pinned Wire definitions serialize
+digest words directly into that list in Lean. Their content addresses also identify their
+dependencies. Other bodies carrying the same intrinsic name still require an adapter. -/
+private def keepDigestSource (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) (op : BytesPrimOp)
+    (fnDef : Fn) (enums : List Aiur.Generic.EnumDecl) : Bool := Id.run do
+  if fd.body matches .trap then return false
+  let some cid := gkeySourceCId? fd.key | return false
+  let some (.defn .defn .safe _ _ (.lam ..)) := src.decl? cid | return false
+  let some entry := src.entry? cid | return false
+  return digestSourceLayout op entry.addr.toHex enums (fnDef.params.map Prod.snd) fnDef.result
+
+#guard Id.run do
+  let bytes : Lower.Ty := .named "Bytes" []
+  let digest : Lower.Ty := .named "Digest" []
+  let enums : List Aiur.Generic.EnumDecl := [
+    { name := "Bytes", constructors := [{ name := "nil", fields := [] }, { name := "cons", fields := [.field, .ptr bytes] }] },
+    { name := "Digest", constructors := [{ name := "mk", fields := List.replicate 8 .field }] }]
+  let convert := "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2"
+  let prepend := "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864"
+  return digestSourceLayout .digestToStream convert enums [digest] bytes &&
+    digestSourceLayout .prependDigest prepend enums [digest, bytes] bytes &&
+    !digestSourceLayout .digestToStream prepend enums [digest] bytes &&
+    !digestSourceLayout .digestToStream convert enums [Lower.objTy] bytes &&
+    !digestSourceLayout .prependDigest prepend enums [digest, byteStreamTy] bytes &&
+    !digestSourceLayout .digestToStream convert enums [digest] Lower.objTy
+
 /-- Resolve all `@[circuit_intrinsic "ixvm.bytes.*"]` / `"blake3.hash_*"` directives from
 a `Schedule.CircuitSchedule` into concrete `BytesPrimBinding`s against `fns` and `enums`. -/
 def resolveBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
@@ -627,7 +686,8 @@ def resolveBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
 def validateBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
     (enums : List Aiur.Generic.EnumDecl)
-    (enableBytes enableBlake3Fixed : Bool := true) : Except String Unit := do
+    (enableBytes enableBlake3Fixed : Bool := true)
+    (allowPinnedSource : Bool := false) : Except String Unit := do
   for (fid, fd) in P.funList do
     let fs := resolvedSched.forFun fid (funAddress? src fd)
     if let some intrName := fs.intrinsic then
@@ -643,7 +703,8 @@ def validateBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
           | some fnDef =>
             if !fnDef.typeParams.isEmpty then
               throw s!"bytes primitive intrinsic '{intrName}' on {nm}: polymorphic function not supported"
-            if (bytesPrimOpBody op fnDef.params fnDef.result enums).isNone then
+            if (bytesPrimOpBody op fnDef.params fnDef.result enums).isNone &&
+                !(allowPinnedSource && keepDigestSource src fd op fnDef enums) then
               throw s!"bytes primitive intrinsic '{intrName}' on {nm}: unsupported/Rep.obj signature (params={reprStr fnDef.params}, result={reprStr fnDef.result})"
 
 /-! ## Section 3: Plainness Preservation Theorems (`Lower.isPlainExpr = true`) -/
@@ -759,7 +820,13 @@ theorem bytesPrimOpBody_plain {op : BytesPrimOp} {params : List (String × Lower
                     simp [callE, isPlainExpr, isPlainList, ha, hb]) h
             · cases h
           · cases h
-      · exact isPlainExpr_wrapQuadResult? (by simp [callE, isPlainExpr, isPlainList, vE]) h
+      · split at h
+        · exact isPlainExpr_wrapQuadResult? (by simp [callE, isPlainExpr, isPlainList, vE]) h
+        · split at h
+          · rcases Option.map_eq_some_iff.mp h with ⟨out, hout, rfl⟩
+            have hp := isPlainExpr_wrapQuadResult? (by simp [callE, isPlainExpr, isPlainList, vE]) hout
+            simp [isPlainExpr, vE, hp]
+          · cases h
       · split at h
         · split at h
           · injection h with h; subst h
@@ -992,7 +1059,10 @@ def linkedProgramWithBytesPrimNat (cfg : LinkConfig) (lp : LoweredProgram)
   let acc := if needBytesPrim then acc.append bytesPrimModule else acc
   let progMod : Aiur.Modules.Program Nat :=
     { modules := [{ name := moduleName, body := .definitions { program := prog } }] }
-  acc.append progMod
+  let acc := acc.append progMod
+  match cfg.aliasSpec?.bind (·.extraModule?) with
+  | some extraMod => acc.append { modules := [extraMod] }
+  | none => acc
 
 /-- Field-polymorphic wrapper around `linkedProgramWithBytesPrimNat`. -/
 def linkedProgramWithBytesPrim (F : Type) [NatCast F] (cfg : LinkConfig)
@@ -1612,9 +1682,12 @@ private theorem bytesPrimOpBody_nil_enums_inv {op : BytesPrimOp}
           · injection h with heq; subst heq; exact ⟨.digestWordsEq, Or.inl rfl, rfl, rfl⟩
           · cases h
         · cases h
-      · simp only [wrapQuadResult?_nil] at h
+      · simp only [wrapQuadResult?_nil, List.any_nil, Bool.and_false, Bool.false_eq_true,
+          ↓reduceIte] at h
         split at h
-        · injection h with heq; subst heq; exact ⟨.byteCrumbs4, Or.inl rfl, rfl, rfl⟩
+        · split at h
+          · injection h with heq; subst heq; exact ⟨.byteCrumbs4, Or.inl rfl, rfl, rfl⟩
+          · cases h
         · cases h
       · simp only [findDigestWordsDesc_nil] at h
         split at h <;> cases h
@@ -2002,7 +2075,7 @@ def smokeCheckBytesPrimLink : String :=
     [ { name := "DW", constructors := [{ name := "mk", fields := List.replicate 8 .field }] }
     , { name := "MyBool", constructors := [{ name := "False", fields := [] }, { name := "True", fields := [] }] }
     , { name := "Quad4", constructors := [{ name := "mk", fields := List.replicate 4 .field }] }
-    , { name := "Obj", constructors := [{ name := "mk", fields := [.field] }] } ]
+    , { name := "Obj", constructors := [{ name := "N", fields := [.field] }] } ]
   let dummyDW : Expr := .construct "DW" (some []) "mk" (List.replicate 8 (litE 0))
   let dummyBool : Expr := .construct "MyBool" (some []) "False" []
   let dummyQuad : Expr := .construct "Quad4" (some []) "mk" (List.replicate 4 (litE 0))
@@ -2015,6 +2088,7 @@ def smokeCheckBytesPrimLink : String :=
     , { name := "fn_a2d", params := [("a", addressRefTy)], result := dwTy, isInline := false, body := dummyDW }
     , { name := "fn_dweq", params := [("a", dwTy), ("b", dwTy)], result := boolTy, isInline := false, body := dummyBool }
     , { name := "fn_crumbs", params := [("b", .field)], result := quadTy, isInline := false, body := dummyQuad }
+    , { name := "fn_crumbs_obj", params := [("b", objTy)], result := quadTy, isInline := false, body := dummyQuad }
     , { name := "fn_d2s", params := [("d", dwTy)], result := byteStreamTy, isInline := false, body := dummyStream }
     , { name := "fn_pre", params := [("d", dwTy), ("t", byteStreamTy)], result := byteStreamTy, isInline := false, body := dummyStream }
     , { name := "fn_a2s", params := [("a", addressRefTy)], result := byteStreamTy, isInline := false, body := dummyStream }
@@ -2040,6 +2114,7 @@ def smokeCheckBytesPrimLink : String :=
           letE "dw2" (callE "fn_a2d" [vE "a1"]) <|
           letE "eqD" (callE "fn_dweq" [vE "dw", vE "dw2"]) <|
           letE "q" (callE "fn_crumbs" [vE "x"]) <|
+          letE "qo" (callE "fn_crumbs_obj" [Lower.natE (vE "x")]) <|
           letE "s1" (callE "fn_d2s" [vE "dw"]) <|
           letE "s2" (callE "fn_pre" [vE "dw2", vE "s1"]) <|
           letE "s3" (callE "fn_a2s" [vE "a1"]) <|
@@ -2062,15 +2137,19 @@ def smokeCheckBytesPrimLink : String :=
              (.construct (.named "MyBool" []) "True" [], litE 1)]) <|
           letE "q0" (matchE (vE "q")
             [(.construct (.named "Quad4" []) "mk" [.bind "c0", .wildcard, .wildcard, .wildcard], vE "c0")]) <|
+          letE "qo0" (matchE (vE "qo")
+            [(.construct (.named "Quad4" []) "mk" [.bind "co0", .wildcard, .wildcard, .wildcard], vE "co0")]) <|
           letE "p0" (matchE (vE "hP")
             [(.construct (.named "DW" []) "mk"
               [.bind "d0", .wildcard, .wildcard, .wildcard, .wildcard, .wildcard, .wildcard, .wildcard],
               vE "d0")]) <|
           addE (vE "bA") (addE (vE "bD") (addE (vE "bS") (addE (vE "ux")
-            (addE (vE "okU") (addE (vE "uv") (addE (vE "q0") (vE "p0"))))))) } ]
+            (addE (vE "okU") (addE (vE "uv") (addE (vE "q0") (addE (vE "qo0") (vE "p0")))))))) } ]
   let objRejected : Bool :=
     (bytesPrimOpBody .addrEq [("a", objTy), ("b", objTy)] .field enums).isNone &&
-    (bytesPrimOpBody .digestWordsEq [("a", dwTy), ("b", dwTy)] objTy enums).isNone
+    (bytesPrimOpBody .digestWordsEq [("a", dwTy), ("b", dwTy)] objTy enums).isNone &&
+    (bytesPrimOpBody .byteCrumbs4 [("b", objTy)] objTy enums).isNone &&
+    (bytesPrimOpBody .byteCrumbs4 [("b", objTy)] quadTy []).isNone
   if !objRejected then "fail: obj_not_rejected"
   else
     let lp0 : LoweredProgram :=
@@ -2086,6 +2165,7 @@ def smokeCheckBytesPrimLink : String :=
           , { fnName := "fn_a2d", op := .addrToDigest }
           , { fnName := "fn_dweq", op := .digestWordsEq }
           , { fnName := "fn_crumbs", op := .byteCrumbs4 }
+          , { fnName := "fn_crumbs_obj", op := .byteCrumbs4 }
           , { fnName := "fn_d2s", op := .digestToStream }
           , { fnName := "fn_pre", op := .prependDigest }
           , { fnName := "fn_a2s", op := .addrToStream, canInline := true }
@@ -2172,5 +2252,26 @@ section AxiomFences
 #print axioms accepted_bytesPrim_nat
 
 end AxiomFences
+
+/-! ## Regression `#guard`: `linkedProgramWithBytesPrimNat` preserves `aliasSpec?.extraModule?` (`S5-14`) -/
+
+#guard
+  let emptyProg : Aiur.Generic.Program Nat := { functions := [] }
+  let extraMod : Aiur.Modules.Module Nat :=
+    { name := "CustomAliasMod", body := .definitions { program := emptyProg } }
+  let spec : AliasSpec :=
+    { entry := "CustomAliasMod::verify"
+      modName := "CustomAliasMod"
+      fnName := "verify"
+      targetEntry := "Prog::main0"
+      paramNames := []
+      assertOk := false
+      hasWrapper := true
+      prog := emptyProg
+      extraModule? := some extraMod }
+  let cfg : LinkConfig := { aliasSpec? := some spec }
+  let lp : LoweredProgram :=
+    { program := emptyProg, tier := .none, exportReps := [], demand := {}, cert := default }
+  (linkedProgramWithBytesPrimNat cfg lp).modules.any (·.name == "CustomAliasMod")
 
 end IxCC.AiurBackend.BytesPrimLink

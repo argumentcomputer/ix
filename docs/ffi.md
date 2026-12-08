@@ -37,22 +37,11 @@ This code path is unused for now as the Rust FFI is designed to clone if mutatio
 However, the `linear.h` file is well-documented in case we want to revisit it later for
 performance-critical applications.
 
-## Rust to gnark
+## Removed Go / gnark backend
 
-`ix-proof-compression::pipeline::gnark` wraps a Go C archive linked into `ix`.
-`IX_PLONK` and `IX_GROTH16` enable the `plonk` and `groth16` features for the
-`ix` executable only; both are off by default, so other executables, tests and
-the default build do not link Go. Rust owns setup admission,
-artifact policy and publication; Go owns gnark objects and the verifier circuit.
-
-The private C interface exchanges byte views, owned output buffers and integer
-`runtime/cgo.Handle` values. `Prover` is neither `Send` nor `Sync`; its mutable
-proof method excludes concurrent use, and drop releases the handle. Returned
-C allocations are copied and freed through the adapter. Go panics on the exported
-call's goroutine become errors; fatal Go runtime and device failures end the
-`ix` process, and a rerun resumes compression from its last complete stage.
-There is no ABI version or compatibility dispatcher.
-
-The [backend guide](../tools/gnark/README.md) describes builds and tests.
-Cargo forwards `plonk` and `groth16` to Go build tags so unselected native
-backends are excluded. Direct Go builds without tags include both CPU backends.
+The earlier Go/gnark CGo integration (`tools/gnark/**`, `ix-proof-compression::pipeline::gnark`,
+and the `IX_PLONK` / `IX_GROTH16` Go build flags) has been completely removed (**0 `.go` files**
+in the repository). Legacy pairing-based PLONK and Groth16 demonstrations now run in pure Rust +
+Ix-CUDA inside [`crates/proof-compression`](../crates/proof-compression/README.md), while
+production Ix 0.5 compression uses the transparent Rust/Lean Endpoint 1 STARK shrinker
+(`crates/stark-shrinker`).

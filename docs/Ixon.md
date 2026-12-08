@@ -1059,7 +1059,7 @@ Not claimed:
   same bytes for every stored constant of Init and Init+Std, a Mathlib
   sample, and every constant of the merge-queue test environment compiled by
   both compilers (sharing-minimum §12.10, §14.4;
-  [performance](sharing-minimum-performance.md)). That evidence is history;
+  [performance](archive/sharing-minimum-performance.md)). That evidence is history;
   a new implementation would have to be held to the Lean one again.
   Lengths are computed in arbitrary-precision `Nat`, so a long unshared
   length is never a refusal.
@@ -1170,7 +1170,7 @@ The primary table is built first and never depends on metadata. No compiler
 emits a `Share` in metadata expressions, and there is no canonical metadata
 construction. On Mathlib, metadata expressions total 42,929 bytes (0.0013%
 of the environment file), and no metadata expression contains a `Share`
-([measurements](sharing-minimum-measurements.md#metasharing)).
+([measurements](archive/sharing-minimum-measurements.md#metasharing)).
 
 
 ---
@@ -1250,7 +1250,7 @@ function an explicit delta `1 − 1 − 0 = 0`.
 
 Name addresses are serialized as indices into a `NameIndex` for
 compactness. Measurements and the design are in
-[`sharing-minimum-arena.md`](sharing-minimum-arena.md).
+[`sharing-minimum-arena.md`](archive/sharing-minimum-arena.md).
 
 ### ConstantMeta
 

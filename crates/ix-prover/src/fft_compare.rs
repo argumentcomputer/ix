@@ -1140,14 +1140,16 @@ fn execute_demand_with_budget(
 fn run_compiled_exec(
   ctx: &CompiledCtx<'_, '_, '_>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   collect_fn_rows: bool,
 ) -> Result<CompiledExecResult, String> {
   let obs = Arc::new(ixvm::InfoKeyObserver::new());
-  let hints = ixvm::prepare_advice_with_shared_and_lazy(
+  let hints = ixvm::prepare_advice_with_shared_and_params(
     ctx.program,
     ctx.advice,
     ctx.shared_advice,
     needed_assumed,
+    needed_blobs,
     Some(Arc::clone(&obs)),
   )
   .map_err(|e| {
@@ -1213,7 +1215,7 @@ fn run_compiled_shard(
   comp_ctx: &CompiledCtx<'_, '_, '_>,
 ) -> Result<(CompiledExecResult, Vec<[u8; 32]>), String> {
   if !lazy_assumed {
-    let res = run_compiled_exec(comp_ctx, None, collect_fn_rows)?;
+    let res = run_compiled_exec(comp_ctx, None, None, collect_fn_rows)?;
     return Ok((res, Vec::new()));
   }
   let locator = comp_ctx.locator.ok_or_else(|| {
@@ -1223,12 +1225,21 @@ fn run_compiled_shard(
     )
   })?;
 
+  let uses_params = ixvm::uses_params_channels(comp_ctx.program);
+  let (pass1_consts, pass1_blobs) = if uses_params {
+    let (sc, sb) =
+      crate::lazy_assumed::pure_verify_static_scope(env, &pre.roles, owned);
+    (Some(Arc::new(sc)), Some(Arc::new(sb)))
+  } else {
+    (None, None)
+  };
   let eager_obs = Arc::new(ixvm::InfoKeyObserver::new());
-  let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
+  let eager_hints = ixvm::prepare_advice_with_shared_and_params(
     comp_ctx.program,
     comp_ctx.advice,
     comp_ctx.shared_advice,
-    None,
+    pass1_consts,
+    pass1_blobs.as_deref(),
     Some(Arc::clone(&eager_obs)),
   )
   .map_err(|e| {
@@ -1426,8 +1437,15 @@ fn run_compiled_shard(
   drop(eager_hints);
   release_host_memory();
 
+  let (lean_consts, lean_blobs) = if uses_params {
+    let (c, b) =
+      crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+    (c, Some(b))
+  } else {
+    (extracted.needed, None)
+  };
   let lazy_assumed_addrs = if collect_lazy_cache {
-    let mut list: Vec<[u8; 32]> = extracted.needed.iter().copied().collect();
+    let mut list: Vec<[u8; 32]> = lean_consts.iter().copied().collect();
     list.sort_unstable();
     list
   } else {
@@ -1436,7 +1454,8 @@ fn run_compiled_shard(
 
   let mut comp_run = run_compiled_exec(
     comp_ctx,
-    Some(Arc::new(extracted.needed)),
+    Some(Arc::new(lean_consts)),
+    lean_blobs.as_ref(),
     collect_fn_rows,
   )?;
   comp_run.demand_exec_ms = demand_exec_ms;
@@ -1864,16 +1883,18 @@ fn prove_side(
   backend: &Backend<'_, '_, NativeField<Val>>,
   shared_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   demand_exec_ms: f64,
   advice: &aiur::library::advice::Advice<NativeField<Val>>,
   args: &[Val],
   options: &Options,
 ) -> Result<ProveSideSample, String> {
-  let hints = ixvm::prepare_advice_with_shared_and_lazy(
+  let hints = ixvm::prepare_advice_with_shared_and_params(
     program,
     advice,
     shared_advice,
     needed_assumed,
+    needed_blobs,
     None,
   )?;
   let t0 = Instant::now();
@@ -3931,18 +3952,31 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       let args = field.decode(&raw_args)?;
       drop(claim_witness);
 
-      let (sample_needed, sample_demand_ms) = if cfg.lazy_assumed {
+      let (sample_needed, sample_blobs, sample_demand_ms) = if cfg.lazy_assumed
+      {
         let locator = compiled_locator.as_ref().ok_or_else(|| {
           format!(
             "shard {}: lazy_assumed enabled without self-contained FinalTrieLocator",
             row.shard_id
           )
         })?;
-        let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
+        let uses_params = ixvm::uses_params_channels(&compiled.program);
+        let (p1_consts, p1_blobs) = if uses_params {
+          let (sc, sb) = crate::lazy_assumed::pure_verify_static_scope(
+            env.env(),
+            &pre.roles,
+            &owned,
+          );
+          (Some(Arc::new(sc)), Some(Arc::new(sb)))
+        } else {
+          (None, None)
+        };
+        let eager_hints = ixvm::prepare_advice_with_shared_and_params(
           &compiled.program,
           &advice,
           prepared_advice.as_ref(),
-          None,
+          p1_consts,
+          p1_blobs.as_deref(),
           None,
         )?;
         let (extracted, demand_ms) = if cfg.fast_demand {
@@ -4029,9 +4063,18 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         };
         drop(eager_hints);
         release_host_memory();
-        (Some(Arc::new(extracted.needed)), demand_ms)
+        let (c, b) = if uses_params {
+          let (ec, eb) = crate::lazy_assumed::expand_params_filter(
+            env.env(),
+            extracted.needed,
+          );
+          (Some(Arc::new(ec)), Some(eb))
+        } else {
+          (Some(Arc::new(extracted.needed)), None)
+        };
+        (c, b, demand_ms)
       } else {
-        (None, 0.0)
+        (None, None, 0.0)
       };
 
       eprintln!(
@@ -4047,6 +4090,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         &comp_prove_backend,
         prepared_advice.as_ref(),
         sample_needed,
+        sample_blobs.as_ref(),
         sample_demand_ms,
         &advice,
         &args,
@@ -4057,6 +4101,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         row.shard_id,
         &handwritten.program,
         &hand_prove_backend,
+        None,
         None,
         None,
         0.0,

@@ -303,27 +303,34 @@ fn streamed_supplier_rejects_a_changed_second_round() {
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let backend = host_lookups(&plan);
   let record = program.execute("root", vec![3]).unwrap();
-  let mut calls = 0;
-  let result = backend.prove_streamed_stage_1(
-    "root",
-    &[3],
-    &record.output,
-    StreamPlan {
-      shards: 2,
-      memory_intervals: backend.record_shape(&record).unwrap().memory_intervals,
-      retention: Retention::Regenerate,
-    },
-    |_| {
-      calls += 1;
-      let mut traces = backend.generate_stage_1(&record, "root", &[3])?;
-      // Round one supplies shards one and zero; round two regenerates one.
-      if calls == 3 {
-        traces[0].values[0] += Val::ONE;
-      }
-      Ok(traces)
-    },
-  );
-  assert!(result.err().unwrap().contains("changed between rounds"));
+  // Round one supplies shards one and zero; shard one is supplied again to
+  // evaluate it at `z₀` (call 3) and to prove it (call 4).
+  for (changed, error) in [(3, "z0"), (4, "changed between rounds")] {
+    let mut calls = 0;
+    let result = backend.prove_streamed_stage_1(
+      "root",
+      &[3],
+      &record.output,
+      StreamPlan {
+        shards: 2,
+        memory_intervals: backend
+          .record_shape(&record)
+          .unwrap()
+          .memory_intervals,
+        retention: Retention::Regenerate,
+      },
+      |_| {
+        calls += 1;
+        let mut traces = backend.generate_stage_1(&record, "root", &[3])?;
+        if calls == changed {
+          traces[0].values[0] += Val::ONE;
+        }
+        Ok(traces)
+      },
+    );
+    let message = result.err().unwrap();
+    assert!(message.contains(error), "call {changed}: {message}");
+  }
 }
 
 #[test]
@@ -660,17 +667,24 @@ fn pipelined_population_matches_serial_proofs() {
         prove_scheduled(&backend, &record, &layout, retention, true);
       let shards = layout.shards.len();
       // Shard zero's commitment carries over the barrier; the others are
-      // supplied again when regenerated.
-      let supplies = if matches!(retention, Retention::Retain) {
-        shards
-      } else {
-        2 * shards - 1
-      };
+      // supplied again when regenerated (twice under stage-1 pinning: once
+      // for pinning evaluation and once to prove).
+      let pinned = backend.system.config.stage_1_pinning();
+      let unretained =
+        if matches!(retention, Retention::Retain) { 0 } else { shards - 1 };
+      let supplies = shards + unretained * if pinned { 2 } else { 1 };
       assert_eq!(backend.supply_order(shards, retention).len(), supplies);
       assert_eq!(report.pipelined, supplies > 1);
       assert_eq!(pipelined, serial, "cap {rows}, {retention:?}");
       assert_eq!(report.shards.len(), supplies);
-      assert_eq!(report.rounds.len(), if supplies > shards { 2 } else { 1 });
+      let expected_rounds = if unretained == 0 {
+        1
+      } else if pinned {
+        3
+      } else {
+        2
+      };
+      assert_eq!(report.rounds.len(), expected_rounds);
       assert!(!report.top_circuits.is_empty());
     }
   }
@@ -1237,4 +1251,370 @@ fn dyadic_threshold_sweep_saves_shards_without_opening_bloat() {
     c0_slack_slices, 1,
     "threshold sweep must reject splits that save zero shards"
   );
+}
+
+#[test]
+fn width_priced_packer_avoids_splitting_wide_circuit_tail_when_shards_tie() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend = host_lookups(&plan);
+  let dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 2);
+  let wide_ci = dynamic[0];
+  let narrow_ci = dynamic[1];
+  // Model a Blake3::compress-like wide circuit (~3,000 committed columns),
+  // and give `narrow_ci` enough cells so `shard_floor >= 5` and
+  // `max_parts >= 2` for `wide_ci`, ensuring Standard actually produces a
+  // 5-piece candidate that width-priced scoring rejects in favor of the
+  // 4-piece unsplit tail.
+  backend.system.circuits[wide_ci].main_width = 2_400;
+  backend.system.circuits[wide_ci].stage_2_width = 681;
+  backend.system.circuits[narrow_ci].main_width = 400;
+  let width_of = |ci: usize| -> u128 {
+    let c = &backend.system.circuits[ci];
+    (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
+  };
+  let wide_w = width_of(wide_ci);
+  assert!(wide_w >= 3_000);
+  // 3 full 2^18 chunks + 80,568-row trailing piece (whose naive dyadic split
+  // `[65_536, 15_032]` saves 49,152 rows = ~152M cells > room/10 = 150M,
+  // yet adds a ~3,093-column re-opening without reducing shard count).
+  let mut rows: Vec<usize> =
+    backend.system.circuits.iter().map(|c| c.preprocessed_height).collect();
+  rows[wide_ci] = 3 * (1 << 18) + 80_568;
+  rows[narrow_ci] = 1 << 23;
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| n as u128 * width_of(ci))
+    .sum();
+  let room = 1_500_000_000u128;
+  let packed =
+    backend.packed_layout(&rows, &[], fixed_cost + room, None).unwrap();
+  backend.validate_layout(&rows, &packed).unwrap();
+  let wide_pieces =
+    packed.shards.iter().filter(|s| s.circuits[wide_ci].rows > 0).count();
+  assert_eq!(
+    wide_pieces, 4,
+    "wide circuit tail must stay unsplit (4 pieces, not 5) when splitting saves zero shards"
+  );
+}
+
+#[test]
+fn select_retained_shards_picks_peak_optimal_round2_order() {
+  use super::super::streaming::select_retained_shards;
+  // Shard 0: full shard (s1=38, extra=30, peak=68).
+  // Shard 1: small tail shard (s1=8, extra=14, peak=22).
+  // Shard 2: full shard (s1=38, extra=30, peak=68).
+  // Under a 70-unit VRAM limit: retaining [0, 1] fits with peak 68 when
+  // proving shard 1 first (held=46+14=60, then held=38+30=68), whereas
+  // proving shard 0 first would peak at 76 and adding shard 2 exceeds 70.
+  let s1 = [38u128, 8, 38];
+  let extra = [30u128, 14, 30];
+  let (mask, order) = select_retained_shards(&s1, &extra, 70);
+  assert_eq!(mask, vec![true, true, false]);
+  assert_eq!(order, vec![1, 0]);
+
+  // Under a generous limit, all shards are retained in ascending extra_peak.
+  let (all_mask, all_order) = select_retained_shards(&s1, &extra, 200);
+  assert_eq!(all_mask, vec![true, true, true]);
+  assert_eq!(all_order, vec![1, 0, 2]);
+}
+
+#[test]
+fn partial_and_full_stage1_retention_and_unverified_produce_bit_exact_proofs() {
+  use super::super::batch::StreamSchedule;
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let record = program.execute("Grouped::run", vec![3]).unwrap();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  let shards = layout.shards.len();
+  assert!(shards >= 3, "fixture needs >= 3 shards for partial retention test");
+  let prepared =
+    backend.prepare_incremental(&record, Some(("Grouped::run", &[3]))).unwrap();
+
+  let run_with = |mask: Vec<bool>, order: Vec<usize>, pipelined: bool| {
+    let feed = pipelined.then(|| ShardFeed::new(2).unwrap());
+    let schedule = StreamSchedule {
+      retained: Some(&mask),
+      round2_order: Some(&order),
+      verify: true,
+      ..Default::default()
+    };
+    backend
+      .prove_streamed_scheduled_with(
+        "Grouped::run",
+        &[3],
+        &record.output,
+        StreamPlan {
+          shards,
+          memory_intervals: layout.memory_intervals.clone(),
+          retention: Retention::Regenerate,
+        },
+        schedule,
+        feed.as_ref(),
+        |_round, shard| {
+          backend.incremental_witness(&prepared, &layout.shards[shard])
+        },
+      )
+      .unwrap()
+  };
+
+  let mut only_zero = vec![false; shards];
+  only_zero[0] = true;
+  let baseline = run_with(only_zero, vec![0], false);
+  assert_eq!(baseline.phases.shards_total, shards);
+  assert_eq!(baseline.phases.shards_retained, 1);
+  assert_eq!(baseline.phases.shards_regenerated, shards - 1);
+  let expected_bytes = baseline.proof.to_bytes().unwrap();
+
+  let mut partial = vec![false; shards];
+  partial[0] = true;
+  partial[shards - 1] = true;
+  for pipelined in [false, true] {
+    let partial_run = run_with(partial.clone(), vec![shards - 1, 0], pipelined);
+    assert_eq!(partial_run.phases.shards_retained, 2);
+    assert_eq!(partial_run.phases.shards_regenerated, shards - 2);
+    assert_eq!(partial_run.proof.to_bytes().unwrap(), expected_bytes);
+  }
+
+  let all = vec![true; shards];
+  let rev_order: Vec<usize> = (0..shards).rev().collect();
+  let full_run = run_with(all, rev_order, true);
+  assert_eq!(full_run.phases.shards_retained, shards);
+  assert_eq!(full_run.phases.shards_regenerated, 0);
+  assert_eq!(full_run.proof.to_bytes().unwrap(), expected_bytes);
+
+  // `prove_prepared_unverified` must skip inline verify (`verify_seconds == 0`)
+  // and emit a bit-identical proof that passes `verify_batch`.
+  let output = record.output.clone();
+  let host_prepared =
+    backend.prepare_host(record, "Grouped::run", &[3]).unwrap();
+  let unverified = backend
+    .prove_prepared_unverified(
+      &host_prepared,
+      &output,
+      &layout,
+      Retention::Regenerate,
+      None,
+    )
+    .unwrap();
+  assert_eq!(unverified.verify_seconds, 0.0);
+  assert_eq!(unverified.phases.verify_seconds, 0.0);
+  assert_eq!(unverified.proof.to_bytes().unwrap(), expected_bytes);
+  backend
+    .verify_batch("Grouped::run", &[3], &output, &unverified.proof)
+    .unwrap();
+}
+
+#[test]
+fn select_retained_shards_with_r1_admits_tail_and_blocks_r1_overflow() {
+  use super::super::streaming::select_retained_shards_with_r1;
+  // Shard 0: full 2.0B shard (s1=44, s1_commit=52, extra=38 -> solo peak 82 > limit 80).
+  // Shard 1: full 2.0B shard (s1=44, s1_commit=52, extra=38).
+  // Shard 2: small 0.25x tail shard (s1=10, s1_commit=14, extra=12 -> peak 22).
+  // Under vram_limit=80:
+  // - Retaining [0, 2] fits R1 (10 + 52 = 62 <= 80) and R2 while both coexist
+  //   (shard 2 proved first: 44 + 10 + 12 = 66 <= 80; then shard 0 runs solo).
+  // - Retaining shard 1 would overflow R1 (44 + 52 = 96 > 80) and is rejected.
+  let s1 = [44u128, 44, 10];
+  let s1_commit = [52u128, 52, 14];
+  let extra = [38u128, 38, 12];
+  let (mask, order) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, 80);
+  assert_eq!(mask, vec![true, false, true]);
+  assert_eq!(order, vec![2, 0]);
+}
+
+#[test]
+fn plan_1x_retention_targets_prioritizes_host_then_earliest_full() {
+  use super::super::batch::{
+    Retain1xMode, ShardVramProfile, plan_1x_retention_targets,
+  };
+  let full_shard = ShardVramProfile {
+    s1_resident_bytes: 40,
+    s1_commit_bytes: 50,
+    prove_extra_bytes: 28,
+    host_1x_bytes: 3,
+    full_1x_bytes: 10,
+  };
+  // Shard 3 has a tighter proving peak (s1=40, extra=36 -> total 76), so only
+  // shard 1 (consumed before shard 3 runs) can upgrade to full-1x, while
+  // shards 2..=4 keep host-1x.
+  let mut vram = vec![full_shard; 5];
+  vram[3].prove_extra_bytes = 36;
+  let retained = [true, false, false, false, false];
+  let r2_retained = [0];
+  let r2_unretained = [1, 2, 3, 4];
+  // idle_free=100, reserve=10 -> avail at r2_ret[0]=22, at r2_unret[1..2]=22,
+  // at r2_unret[3]=14, at r1[0..4]=40.
+  let targets = plan_1x_retention_targets(
+    5,
+    &retained,
+    &r2_retained,
+    &r2_unretained,
+    Some(&vram),
+    Retain1xMode::Auto,
+    100,
+    10,
+  );
+  assert_eq!(targets[0], (false, false));
+  // Pass 1 reserves host (3 each) for shards 1..=4 (total 12 <= 14).
+  // Pass 2 upgrades shard 1 (+7, total at shard 0/r1 = 19 <= 22; shard 1 is
+  // freed before shard 3 runs, so shard 3's budget of 14 is untouched!).
+  // Shard 2 (+7 -> 26 > 22) does not upgrade.
+  assert_eq!(targets[1], (true, true));
+  assert_eq!(targets[2], (false, true));
+  assert_eq!(targets[3], (false, true));
+  assert_eq!(targets[4], (false, true));
+
+  let off = plan_1x_retention_targets(
+    5,
+    &retained,
+    &r2_retained,
+    &r2_unretained,
+    Some(&vram),
+    Retain1xMode::Off,
+    100,
+    10,
+  );
+  assert!(off.iter().all(|&t| t == (false, false)));
+}
+
+#[test]
+fn host_trace_cache_enforces_budget_and_roundtrips() {
+  use super::super::batch::HostTraceCache;
+
+  let m1 = RowMajorMatrix::new(vec![Val::from_u64(7); 16], 4); // 128 bytes
+  let m2 = RowMajorMatrix::new(vec![Val::from_u64(9); 16], 4); // 128 bytes
+  let cache = HostTraceCache::new(3, 200);
+  assert!(cache.insert(1, vec![Some(m1.clone()), None]));
+  // Second 128-byte shard exceeds 200-byte budget and is rejected cleanly.
+  assert!(!cache.insert(2, vec![Some(m2.clone()), None]));
+  let recovered = cache.take(1).expect("cached shard 1");
+  assert_eq!(recovered[0].as_ref().unwrap(), &m1);
+  assert!(recovered[1].is_none());
+  // Taking shard 1 frees its budget so shard 2 now fits.
+  assert!(cache.insert(2, vec![Some(m2.clone()), None]));
+  assert_eq!(cache.take(2).unwrap()[0].as_ref().unwrap(), &m2);
+  assert!(cache.take(2).is_none());
+
+  let disabled = HostTraceCache::new(2, 0);
+  assert!(!disabled.insert(0, vec![Some(m1)]));
+  assert!(disabled.take(0).is_none());
+}
+
+/// `backend`'s system and key without stage-1 pinning: the same circuits and
+/// fixed tables under the unpinned configuration of its parameters.
+fn unpinned<'p, 'a>(
+  backend: &Backend<'p, 'a, PrimeField>,
+) -> Backend<'p, 'a, PrimeField> {
+  let mut prover = backend.to_prover_on_device(None).unwrap();
+  let System {
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64,
+    ..
+  } = prover.system;
+  prover.system = System {
+    config: prover.parameters.config(None, false),
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64,
+  };
+  prover
+}
+
+#[test]
+fn pinned_batches_bind_their_values_at_z0() {
+  use multi_stark::p3_field::PrimeCharacteristicRing as _;
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  assert!(backend.system.config.stage_1_pinning());
+  assert!(backend.row_budget().is_some());
+  let record = program.execute("Grouped::run", vec![3]).unwrap();
+  let output = record.output.clone();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  assert!(layout.shards.len() > 1);
+  let prove = |backend: &Backend<'_, '_, PrimeField>, layout: &BatchLayout| {
+    backend.prove_incremental(
+      &record,
+      "Grouped::run",
+      &[3],
+      &output,
+      layout,
+      Retention::Retain,
+    )
+  };
+  let proof = prove(&backend, &layout).unwrap();
+  assert_eq!(proof.pinned.len(), proof.proofs.len());
+  let bytes = proof.to_bytes().unwrap();
+  let proof = BatchProof::from_bytes(&bytes).unwrap();
+  assert_eq!(proof.to_bytes().unwrap(), bytes);
+  backend.verify_batch("Grouped::run", &[3], &output, &proof).unwrap();
+
+  let key_bytes = backend.verifying_key_bytes().unwrap();
+  let key = VerifyingKey::from_bytes_below_floor(&key_bytes).unwrap();
+  assert!(key.system().config.stage_1_pinning());
+  assert_eq!(key.system().config.batch_row_budget(), backend.row_budget());
+  let claims = [backend.claim("Grouped::run", &[3], &output).unwrap()];
+  key.verify(&claims, &proof).unwrap();
+
+  let wrap =
+    Backend::for_one_shard_batch_on_device(&plan, Parameters::DEFAULT, None)
+      .unwrap();
+  let wrap_key =
+    VerifyingKey::from_bytes(&wrap.verifying_key_bytes().unwrap()).unwrap();
+  assert!(wrap_key.system().config.stage_1_pinning());
+  assert!(wrap.row_budget().is_some());
+  assert_eq!(wrap_key.system().config.batch_row_budget(), wrap.row_budget());
+
+  let mut changed = proof.clone();
+  changed.pinned[1][0][0] += ExtVal3::ONE;
+  assert!(
+    backend.verify_batch("Grouped::run", &[3], &output, &changed).is_err()
+  );
+  assert!(key.verify(&claims, &changed).is_err());
+
+  let mut stripped = proof.clone();
+  stripped.pinned.clear();
+  assert!(
+    backend.verify_batch("Grouped::run", &[3], &output, &stripped).is_err()
+  );
+  assert!(key.verify(&claims, &stripped).is_err());
+
+  // The flag follows the seven parameters after the version header and the
+  // key digest; a key with it cleared seeds another transcript and expects
+  // no values at `z₀`.
+  let mut cleared = key_bytes.clone();
+  let flag = 38 + 2 * 7;
+  assert_eq!(cleared[flag..flag + 2], [1, 0]);
+  cleared[flag] = 0;
+  let error = VerifyingKey::from_bytes_below_floor(&cleared).unwrap_err();
+  assert!(error.contains("stage-1 pinning flag"), "{error}");
+
+  // Compare the underlying unpinned protocol with the pinned verifier.
+  let plain = unpinned(&backend);
+  assert_eq!(plain.verifying_key_bytes().unwrap(), cleared);
+  let verify_plain =
+    |proof| plain.verify_batch("Grouped::run", &[3], &output, proof);
+  assert!(verify_plain(&proof).is_err());
+  assert!(verify_plain(&stripped).is_err());
+  let one = backend.uniform_layout(&record, 1 << 20).unwrap();
+  assert_eq!(one.shards.len(), 1);
+  let single = prove(&plain, &one).unwrap();
+  assert!(single.pinned.is_empty());
+  verify_plain(&single).unwrap();
+  assert!(key.verify(&claims, &single).is_err());
+  let error = prove(&plain, &layout).err().unwrap();
+  assert!(error.contains("without stage-1 pinning"), "{error}");
 }

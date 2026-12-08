@@ -26,25 +26,7 @@ open IxCC.Src (Value Slot Term CId Program Levels Width WordOp WordResult)
 
 universe w
 
-/-- `@Eq.{1} T a b`. -/
-def eqK (T a b : KExpr) : KExpr := Expr.mkAppN (.const eqName [.succ .zero]) [T, a, b]
-
-/-- **A word entry's statement over keys** (every primitive operation but `ofNat`, whose theorem is
-the bridge): `kc` the operation's key, `tk` the width's keys, `tk'` the result width's, `f` the
-formula (`spec`); binder data as stored. -/
-def wordStmtK (kc : KKey) (op : WordOp) (tk tk' : TowKeys) (f : NForm) (m1 m2 : BinderMeta) :
-    KExpr :=
-  if op.arity = 2 then
-    .forallE natK (.forallE natK (eqK (.const tk'.ty [])
-      (.app (.app (.const kc []) (.app (.const tk.ofNat []) (.bvar 1)))
-        (.app (.const tk.ofNat []) (.bvar 0)))
-      (.app (.const tk'.ofNat []) (f.toK (.bvar 1) (.bvar 0)))) m2) m1
-  else if op = .toNat then
-    .forallE natK (eqK natK (.app (.const kc []) (.app (.const tk.ofNat []) (.bvar 0)))
-      (f.toK (.bvar 0) (.bvar 0))) m1
-  else
-    .forallE natK (eqK (.const tk'.ty []) (.app (.const kc []) (.app (.const tk.ofNat []) (.bvar 0)))
-      (.app (.const tk'.ofNat []) (f.toK (.bvar 0) (.bvar 0)))) m1
+-- `eqK`, `wordStmtK` live in production `IxCC.Ground.WordCheck`.
 
 /-- A key stored without level parameters. -/
 def KeyStored (env : KEnv) (k : KKey) : Prop :=

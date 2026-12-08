@@ -8217,6 +8217,55 @@ theorem boolean_of_checkChipEnables {c : Chip F}
       obtain ⟨m0, hm0, rfl⟩ := List.mem_map.mp hm
       simpa [Activation.memory, Activation.polynomial_active c.numVars m0.enable w h1] using hM m0 hm0
 
+omit [Field F] in
+private theorem mem_of_mem_fastDedupExprAux :
+    ∀ (xs : List (ArithExpr F)) (seen : Std.HashMap UInt64 (List (ArithExpr F)))
+      (acc : List (ArithExpr F)) (z : ArithExpr F),
+      z ∈ fastDedupExprAux seen acc xs → z ∈ acc ∨ z ∈ xs
+  | [], _, _, _, hz => Or.inl hz
+  | x :: rest, seen, acc, z, hz => by
+      unfold fastDedupExprAux at hz
+      dsimp only at hz
+      split_ifs at hz
+      · rcases mem_of_mem_fastDedupExprAux rest seen acc z hz with hza | hzr
+        · exact Or.inl hza
+        · exact Or.inr (List.mem_cons_of_mem _ hzr)
+      · rcases mem_of_mem_fastDedupExprAux rest _ (x :: acc) z hz with hza | hzr
+        · rcases List.mem_cons.mp hza with rfl | hza'
+          · exact Or.inr List.mem_cons_self
+          · exact Or.inl hza'
+        · exact Or.inr (List.mem_cons_of_mem _ hzr)
+
+/-- Any chip whose send and memory enables are all constant `0` or `1` passes
+`checkChipEnables` without requiring kernel reduction of `Std.HashMap`. -/
+theorem checkChipEnables_of_const_enables {c : Chip F}
+    (hs : ∀ s ∈ c.sends, s.enable = .const 0 ∨ s.enable = .const 1)
+    (hm : ∀ m ∈ c.memory, m.enable = .const 0 ∨ m.enable = .const 1) :
+    checkChipEnables c = true := by
+  unfold checkChipEnables
+  dsimp only
+  by_cases h1 : (fastDedupExpr (c.sends.map (·.enable) ++ c.memory.map (·.enable))).isEmpty = true
+  · rw [if_pos h1]
+  · rw [if_neg h1]
+    have hrem : (fastDedupExpr (c.sends.map (·.enable) ++ c.memory.map (·.enable))).filter
+        (fun e => !checkExprNoDfs (collectBoolAndPre c.constraints).boolSet
+          (collectFactsFromPre (collectBoolAndPre c.constraints).boolSet
+            (collectBoolAndPre c.constraints).directBool
+            (collectBoolAndPre c.constraints).directList
+            (collectBoolAndPre c.constraints).linAffs
+            (collectBoolAndPre c.constraints).mulAffs) e) = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro e he
+      have heIn : e ∈ c.sends.map (·.enable) ++ c.memory.map (·.enable) :=
+        (mem_of_mem_fastDedupExprAux _ {} [] e he).resolve_left (fun h => by cases h)
+      have hconst : e = .const 0 ∨ e = .const 1 := by
+        rcases List.mem_append.mp heIn with heS | heM
+        · obtain ⟨s, hsIn, rfl⟩ := List.mem_map.mp heS; exact hs s hsIn
+        · obtain ⟨m, hmIn, rfl⟩ := List.mem_map.mp heM; exact hm m hmIn
+      rcases hconst with rfl | rfl <;> simp [checkExprNoDfs]
+    rw [hrem]
+    rfl
+
 section SelfTests
 
 private local instance : Fact (Nat.Prime 97) := ⟨by decide⟩

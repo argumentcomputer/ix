@@ -1317,7 +1317,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     rw [IxCC.Src.eval_letE] at hrun
     have hden : DenotesIn M φ Γ (.lam A b' mb) := by
       cases hlam with
-      | lam _ _ hd => exact hd
+      | lam _ _ hd | lamDen _ hd => exact hd
     obtain ⟨X, hX⟩ := hden ρk hctx
     have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
         CtxSat M φ (A :: Γ) (push x ρk) := fun XA x hA hx =>
@@ -1369,6 +1369,99 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       obtain ⟨Y, hY⟩ := hdv ρ' hctx'
       exact ihb _ ρk w (mentions_let_body hcs) hlv
         (.some (.val (.irr hlv henv' htc hY)) (hdown Y hY) henv) hctx hrun
+  | @appDen σ Γ f a m r f' a' _ ha _ hsite ihf iha =>
+    intro ρ ρk v hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_app] at hrun
+    obtain ⟨fv, hfv, hrest⟩ := Result.bind_eq_ok_iff.mp hrun
+    obtain ⟨F, hF, hrelF⟩ := ihf ρ ρk fv (mentions_app_left hcs) hlv henv hctx hfv
+    obtain ⟨F', Xa, vv, A, B, hF', hXa, hvv, hFm, hXaA⟩ := hsite ρk hctx
+    rw [Denotes_functional hF' hF] at hFm
+    refine ⟨app F Xa, .app hF hXa, ?_⟩
+    split at hrest
+    · exact happly fv _ v F Xa vv A B hrest hrelF (.val (.irrDen hXa)) hvv hFm hXaA
+    · rename_i hi
+      have hi' : r.irrAt ls = false := by simpa using hi
+      cases m with
+      | strict =>
+        obtain ⟨x, hx, hap⟩ := Result.bind_eq_ok_iff.mp hrest
+        obtain ⟨Xa', hXa', hrelx⟩ := iha hi' ρ ρk x (mentions_app_right hcs) hlv henv hctx hx
+        obtain rfl := Denotes_functional hXa hXa'
+        exact happly fv _ v F Xa vv A B hap hrelF (.val hrelx) hvv hFm hXaA
+      | byName =>
+        exact happly fv _ v F Xa vv A B hrest hrelF
+          (.name hlv henv hctx (ha hi') (mentions_app_right hcs) hXa) hvv hFm hXaA
+  | @lamDen σ Γ b d body d' body' mb hbody hden _ =>
+    intro ρ ρk v hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_lam] at hrun
+    rw [← ok_inj hrun]
+    obtain ⟨X, hX⟩ := hden ρk hctx
+    exact ⟨X, hX, .clo hlv (fun _ _ _ _ => henv) hctx (.lamDen hbody hden) hcs hX⟩
+  | @piDen σ Γ b d c d' c' mb hden =>
+    intro ρ ρk v _ _ _ hctx hrun
+    rw [IxCC.Src.eval_pi] at hrun
+    rw [← ok_inj hrun]
+    obtain ⟨X, hX⟩ := hden ρk hctx
+    exact ⟨X, hX, .irrDen hX⟩
+  | @letIrrDen σ Γ nonDep m r ty v b e v' hr _ hdv _ ihb =>
+    intro ρ ρk w hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_letE] at hrun
+    simp only [hr, ↓reduceIte] at hrun
+    obtain ⟨Y, hY⟩ := hdv ρk hctx
+    exact ihb _ ρk w (mentions_let_body hcs) hlv (.some (.val (.irrDen hY)) hY henv) hctx hrun
+  | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub _ hlam ihv _ =>
+    intro ρ ρk w hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_letE] at hrun
+    have hden : DenotesIn M φ Γ (.lam A b' mb) := by
+      cases hlam with
+      | lam _ _ hd | lamDen _ hd => exact hd
+    obtain ⟨X, hX⟩ := hden ρk hctx
+    have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
+        CtxSat M φ (A :: Γ) (push x ρk) := fun XA x hA hx =>
+      .cons (by rw [push_tail]; exact hctx) (by rw [push_tail]; exact hA) hx
+    have hdown : ∀ (x Y : V), Denotes M.cval env φ (push x ρk) (v'.liftLooseBVars 1 0) Y →
+        Denotes M.cval env φ ρk v' Y := fun x Y h => by
+      rw [den_lift 1 v' 0 (push x ρk) Y, skipEnv_push_one] at h
+      exact h
+    have hcs' : ConstsIn S (.lam bz d body) := mentions_let_body hcs
+    cases hr : r.irrAt ls with
+    | false =>
+      simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
+      obtain ⟨y, hy, hb⟩ := Result.bind_eq_ok_iff.mp hrun
+      rw [IxCC.Src.eval_lam] at hb
+      rw [← ok_inj hb]
+      refine ⟨X, hX, .clo hlv (fun XA x hA hx => ?_) hctx hlam hcs' hX⟩
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ (push x ρk) y (mentions_let_val hcs) hlv
+        (relEnv_liftAll x henv) (hctx' XA x hA hx) hy
+      exact .some (.val hrelY) (hdown x Y hY) henv
+    | true =>
+      simp only [hr, ↓reduceIte] at hrun
+      rw [IxCC.Src.eval_lam] at hrun
+      rw [← ok_inj hrun]
+      refine ⟨X, hX, .clo hlv (fun XA x hA hx => ?_) hctx hlam hcs' hX⟩
+      obtain ⟨Y, hY⟩ := denotesIn_of_subAt0 hsub (denotesIn_lam_body hden) _ (hctx' XA x hA hx)
+      exact .some (.val (.irrDen hY)) (hdown x Y hY) henv
+  | @letWitDen σ Γ nonDep m r ty v b e v' Δ _ hext _ hiv _ ihv ihb =>
+    intro ρ ρk w hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_letE] at hrun
+    obtain ⟨ρ', hctx', hk⟩ := hext ρk hctx
+    have henv' := relEnv_liftN hk henv
+    have hdown : ∀ Y, Denotes M.cval env φ ρ' (v'.liftLooseBVars Δ.length 0) Y →
+        Denotes M.cval env φ ρk v' Y := fun Y h => by
+      have hsk : skipEnv ρ' Δ.length 0 = ρk := funext fun i => by simp [skipEnv, hk]
+      rw [den_lift Δ.length v' 0 ρ' Y, hsk] at h
+      exact h
+    cases hr : r.irrAt ls with
+    | false =>
+      simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
+      obtain ⟨x, hx, hb⟩ := Result.bind_eq_ok_iff.mp hrun
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ ρ' x (mentions_let_val hcs) hlv henv' hctx' hx
+      exact ihb (.val x :: ρ) ρk w (mentions_let_body hcs) hlv
+        (.some (.val hrelY) (hdown Y hY) henv) hctx hb
+    | true =>
+      simp only [hr, ↓reduceIte] at hrun
+      obtain ⟨Y, hY⟩ := hiv hr ρ' hctx'
+      exact ihb _ ρk w (mentions_let_body hcs) hlv
+        (.some (.val (.irrDen hY)) (hdown Y hY) henv) hctx hrun
   | @sort σ Γ u l hu =>
     intro ρ ρk v _ hlv henv _ hrun
     rw [IxCC.Src.eval_sort] at hrun

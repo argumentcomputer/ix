@@ -28,7 +28,67 @@ use std::{
 pub mod fft;
 pub mod fixture;
 mod io;
+mod params;
+pub use params::{
+  ALL_PARAMS_CHANNELS, PARAMS_CLAIM_LEN_CHANNEL, PARAMS_COUNT_CHANNEL,
+  PARAMS_KEY_CHANNEL, PARAMS_SPAN_CHANNEL, PARAMS_TAGKEY_CHANNEL,
+  has_all_params_channels, missing_params_channels, uses_params_channels,
+};
 pub mod pin;
+
+/// Canonical public entrypoint of the compiled IxVM verifier.
+pub const IXVM_ENTRY: &str = "IxVM::verify_claim";
+
+/// Unaliased `paramsEntryFn` entrypoint emitted inside `Prog` prior to
+/// `CompressionIntrinsics.aliasEntry`.
+pub const PARAMS_ENTRY: &str = "Prog::verify_claim";
+
+/// Recognized IxVM claim-verification entrypoints (canonical first).
+pub const ENTRY_NAMES: [&str; 2] = [IXVM_ENTRY, PARAMS_ENTRY];
+
+/// Returns whether `name` is a recognized IxVM claim-verification entrypoint.
+pub fn is_ixvm_entry(name: &str) -> bool {
+  ENTRY_NAMES.contains(&name)
+}
+
+/// Resolves the IxVM claim-verification entrypoint exposed by `program`.
+/// Prefers [`IXVM_ENTRY`] (`"IxVM::verify_claim"`), falling back to
+/// [`PARAMS_ENTRY`] (`"Prog::verify_claim"`) for unaliased `paramsEntryFn`
+/// artifacts. Fails closed if neither entrypoint exists or its flattened ABI
+/// is not 8 field inputs returning unit.
+pub fn resolve_entry<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+) -> Result<&'static str, String> {
+  for name in ENTRY_NAMES {
+    if let Ok(entry) = program.entry(name) {
+      if program.input_width(entry.function) != Some(8)
+        || program.output_width(entry.function) != Some(0)
+      {
+        return Err(format!(
+          "entrypoint {name:?} must take 8 field inputs and return unit"
+        ));
+      }
+      return Ok(name);
+    }
+  }
+  Err(format!("artifact exposes neither {IXVM_ENTRY:?} nor {PARAMS_ENTRY:?}"))
+}
+
+/// Resolves `requested` against `program`: if `requested` exists on `program`,
+/// returns it unchanged; otherwise if `requested` is a recognized IxVM claim
+/// entrypoint, resolves to the program's available IxVM claim entrypoint.
+pub fn resolve_invocation_entry<'a, B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  requested: &'a str,
+) -> Result<&'a str, String> {
+  if program.entry(requested).is_ok() {
+    return Ok(requested);
+  }
+  if is_ixvm_entry(requested) {
+    return resolve_entry(program);
+  }
+  Err(format!("unselected entrypoint {requested}"))
+}
 
 /// Host hint channel for optional lazy-assumed skip hints (`ixvm.io.tag(8, ...)`).
 pub const LAZY_ASSUMED_CHANNEL: u64 = 8;
@@ -104,13 +164,19 @@ pub struct AdviceConfig<'a> {
   /// Optional observer recording the first queried arena offset per
   /// `ixvm.io.read` channel (`< 64`) during execution.
   pub read_observer: Option<Arc<ReadChannelObserver>>,
-  /// Optional Channel-8 lazy-assumed allowlist (`ixvm.io.tag(8, ...)`).
+  /// Optional Channel-8 lazy-assumed / `ixvm.params.*` constant allowlist.
   /// When `Some(needed)`:
-  /// - `(8, [0u8; 32])` returns `1` (activation sentinel: enabled),
-  /// - `(8, addr)` returns `0` (load) if `addr` is in `needed`, else `1` (skip).
+  /// - for Channel-8 programs (`ixvm.io.tag(8, ...)`): `(8, [0u8; 32])` returns
+  ///   `1` (enabled), `(8, addr)` returns `0` if `addr` is in `needed`, else `1`;
+  /// - for `--params-entry` programs (`ixvm.params.*`): channels `2` (constants),
+  ///   `3` (hints), and `7` (model advice) expose only entries in `needed`.
   ///
-  /// When `None`, every `(8, _)` query returns `0` (disabled / eager fallback).
+  /// When `None`, every `(8, _)` query returns `0` and `ixvm.params.*` exposes
+  /// all entries unfiltered.
   pub needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  /// Optional `ixvm.params.*` channel-4 blob allowlist. When `Some(blobs)`,
+  /// `ixvm.params.*` exposes only channel-4 blob entries in `blobs`.
+  pub needed_blobs: Option<Arc<HashSet<[u8; 32]>>>,
   /// Optional observer recording every 32-byte constant address queried on
   /// channel 2 via `"ixvm.io.info"`.
   pub info_observer: Option<Arc<InfoKeyObserver>>,
@@ -218,13 +284,33 @@ pub fn prepare_advice_with_shared<'a, B: FieldBackend<Word = u64>>(
 }
 
 /// Like [`prepare_advice_with_shared`], additionally attaching an optional
-/// Channel-8 lazy-assumed allowlist (`needed_assumed`) and/or channel-2
-/// `"ixvm.io.info"` key observer (`info_observer`).
+/// Channel-8 / `ixvm.params.*` constant allowlist (`needed_assumed`) and/or
+/// channel-2 `"ixvm.io.info"` key observer (`info_observer`).
 pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
   program: &'a CheckedProgram<B>,
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  info_observer: Option<Arc<InfoKeyObserver>>,
+) -> Result<PreparedHints<'a, B>, String> {
+  prepare_advice_with_shared_and_params(
+    program,
+    advice,
+    shared_advice,
+    needed_assumed,
+    None,
+    info_observer,
+  )
+}
+
+/// Like [`prepare_advice_with_shared_and_lazy`], also attaching an optional
+/// `ixvm.params.*` channel-4 blob allowlist (`needed_blobs`).
+pub fn prepare_advice_with_shared_and_params<'a, B: FieldBackend<Word = u64>>(
+  program: &'a CheckedProgram<B>,
+  advice: &Advice<B>,
+  shared_advice: Option<&PreparedAdviceProgram<B>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
 ) -> Result<PreparedHints<'a, B>, String> {
   let mut channels = HintChannels::new();
@@ -236,9 +322,10 @@ pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
     shared.register_into(&mut channels, None)?;
   }
   let data = bind_stream_metadata(
-    program.field(),
+    program,
     advice,
     needed_assumed,
+    needed_blobs,
     info_observer,
     &mut channels,
   )?;
@@ -450,13 +537,15 @@ fn register_guess_channels<B: FieldBackend<Word = u64>>(
 }
 
 fn bind_stream_metadata<B: FieldBackend>(
-  field: B,
+  program: &CheckedProgram<B>,
   arenas: &impl StreamAdvice<B>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<Vec<HintEntry>, String> {
   use aiur::bytecode::Type;
+  let field = program.field();
   let address_key = address_key_type();
   let info_entries = arenas.metadata(
     "ixvm.io.info",
@@ -465,19 +554,13 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| [1, 2, 4, 6, 7].contains(&channel),
     false,
   )?;
-  let mut data = if let Some(observer) = info_observer {
-    register_observed_info_channel(field, &info_entries, observer, channels)?;
-    Vec::new()
-  } else {
-    info_entries
-  };
-  data.extend(arenas.metadata(
+  let claim_entries = arenas.metadata(
     "ixvm.io.claim",
     &Type::Tuple { items: vec![Type::Field; 8] },
     Some(0),
     |channel, _| channel == 0,
     false,
-  )?);
+  )?;
   let tag_entries = arenas.metadata(
     "ixvm.io.tag",
     &address_key,
@@ -485,6 +568,24 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| channel == 3,
     true,
   )?;
+  if params::used_by(program) {
+    params::register(
+      field,
+      &claim_entries,
+      &info_entries,
+      &tag_entries,
+      needed_assumed.as_deref(),
+      needed_blobs,
+      channels,
+    )?;
+  }
+  let mut data = if let Some(observer) = info_observer {
+    register_observed_info_channel(field, &info_entries, observer, channels)?;
+    Vec::new()
+  } else {
+    info_entries
+  };
+  data.extend(claim_entries);
   register_tag_channel(field, &tag_entries, needed_assumed, channels)?;
   Ok(data)
 }
@@ -499,7 +600,7 @@ fn bind_streams<'a, B: FieldBackend>(
   aiur::library::ixcc::register(&mut channels, program.field())?;
   arenas.register_read::<1>(io::READ_CHANNEL, true, &mut channels)?;
   let data =
-    bind_stream_metadata(program.field(), arenas, None, None, &mut channels)?;
+    bind_stream_metadata(program, arenas, None, None, None, &mut channels)?;
   let hints = program.prepare_hint_channels(&data, &channels)?;
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(program, &mut maps)?;
@@ -533,9 +634,10 @@ fn bind_streams_with<'a, B: FieldBackend<Word = u64>>(
   let (guess_channels, tamper_hits) =
     register_guess_channels(&mut channels, program, config)?;
   let data = bind_stream_metadata(
-    program.field(),
+    program,
     arenas,
     config.needed_assumed.clone(),
+    config.needed_blobs.as_deref(),
     config.info_observer.clone(),
     &mut channels,
   )?;
@@ -553,10 +655,11 @@ pub fn prepare<'a, B: FieldBackend>(
   program: &'a CheckedProgram<B>,
   entries: &[HintEntry],
 ) -> Result<PreparedHints<'a, B>, String> {
+  let mut channels = HintChannels::new();
+  params::register_entries(program, entries, None, None, &mut channels)?;
   let hints = if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
-    program.prepare_hints(entries)?
+    program.prepare_hint_channels(entries, &channels)?
   } else {
-    let mut channels = HintChannels::new();
     aiur::library::u32::register(&mut channels, program.field())?;
     aiur::library::u64::register(&mut channels, program.field())?;
     aiur::library::ixcc::register(&mut channels, program.field())?;
@@ -597,11 +700,18 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
   entries: &[HintEntry],
   config: &AdviceConfig<'_>,
 ) -> Result<PreparedAdvice<'a, B>, String> {
+  let mut channels = HintChannels::new();
+  params::register_entries(
+    program,
+    entries,
+    config.needed_assumed.as_deref(),
+    config.needed_blobs.as_deref(),
+    &mut channels,
+  )?;
   let (hints, guess_channels, tamper_hits) =
     if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
-      (program.prepare_hints(entries)?, Vec::new(), None)
+      (program.prepare_hint_channels(entries, &channels)?, Vec::new(), None)
     } else {
-      let mut channels = HintChannels::new();
       aiur::library::u32::register(&mut channels, program.field())?;
       aiur::library::u64::register(&mut channels, program.field())?;
       register_ixcc_word_hints(
@@ -656,4 +766,633 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
     guess_channels,
     tamper_hits,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use aiur::{
+    bytecode::{Binary, Entry, Function, Instruction, Type, VERSION},
+    field::NativeField,
+    library::io::Stream,
+    value::IoType,
+  };
+  use multi_stark::types::Val;
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  struct Builder {
+    code: Vec<Instruction>,
+    next: usize,
+  }
+
+  impl Builder {
+    fn new(params: usize) -> Self {
+      Self { code: Vec::new(), next: params }
+    }
+
+    fn alloc(&mut self, count: usize) -> Vec<usize> {
+      let start = self.next;
+      self.next += count;
+      (start..start + count).collect()
+    }
+
+    fn lit(&mut self, value: u64) -> usize {
+      let dest = self.next;
+      self.next += 1;
+      self.code.push(Instruction::Literal { dest, value });
+      dest
+    }
+
+    fn add(&mut self, left: usize, right: usize) -> usize {
+      let dest = self.next;
+      self.next += 1;
+      self.code.push(Instruction::Binary {
+        dest,
+        operator: Binary::Add,
+        left,
+        right,
+      });
+      dest
+    }
+
+    fn hint(
+      &mut self,
+      channel: &str,
+      key_type: Type,
+      r#type: Type,
+      key: Vec<usize>,
+      width: usize,
+    ) -> Vec<usize> {
+      let dest = self.alloc(width);
+      self.code.push(Instruction::Hint {
+        channel: channel.into(),
+        r#type,
+        key_type,
+        key,
+        dest: dest.clone(),
+      });
+      dest
+    }
+
+    fn hint1(
+      &mut self,
+      channel: &str,
+      key_type: Type,
+      key: Vec<usize>,
+    ) -> usize {
+      self.hint(channel, key_type, Type::Field, key, 1)[0]
+    }
+
+    fn assert_eq_lit(&mut self, reg: usize, expected: u64, msg: &str) {
+      let rhs = self.lit(expected);
+      self.code.push(Instruction::AssertEq {
+        left: vec![reg],
+        right: vec![rhs],
+        message: Some(msg.into()),
+        runtime_check: true,
+      });
+    }
+
+    fn finish(mut self, name: &str, params: usize) -> Program {
+      self.code.push(Instruction::Ret { value: vec![] });
+      Program {
+        version: VERSION,
+        modulus: GOLDILOCKS,
+        functions: vec![Function {
+          name: name.into(),
+          params: vec![Type::Field; params],
+          result: Type::Tuple { items: vec![] },
+          registers: self.next,
+          code: self.code,
+        }],
+        enums: vec![],
+        tables: vec![],
+        maps: vec![],
+        entries: vec![Entry {
+          name: name.into(),
+          function: 0,
+          inputs: vec![IoType::Field; params],
+          output: Some(IoType::Tuple { items: vec![] }),
+        }],
+      }
+    }
+  }
+
+  fn addr_from_seed(seed: u8) -> [u8; 32] {
+    std::array::from_fn(|i| {
+      let step = u8::try_from(i).expect("index < 32");
+      seed.wrapping_add(step.wrapping_mul(7))
+    })
+  }
+
+  fn expected_le_words(addr: &[u8; 32]) -> [u64; 8] {
+    let (chunks, _) = addr.as_chunks::<4>();
+    std::array::from_fn(|j| u64::from(u32::from_le_bytes(chunks[j])))
+  }
+
+  fn addr_key_u64s(addr: &[u8; 32]) -> Vec<u64> {
+    addr.iter().map(|&b| u64::from(b)).collect()
+  }
+
+  fn probe_single_hint(
+    channel: &str,
+    key_type: Type,
+    r#type: Type,
+    key_vals: &[u64],
+    out_width: usize,
+  ) -> CheckedProgram<NativeField<Val>> {
+    let mut b = Builder::new(0);
+    let key_regs: Vec<usize> = key_vals.iter().map(|&v| b.lit(v)).collect();
+    b.hint(channel, key_type, r#type, key_regs, out_width);
+    b.finish(IXVM_ENTRY, 0).check_field::<Val>().unwrap()
+  }
+
+  #[test]
+  fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
+    let field = NativeField::<Val>::new();
+    let claim_digest = [10u64, 20, 30, 40, 50, 60, 70, 80];
+    let addr_c0 = addr_from_seed(0x11);
+    let addr_c1 = addr_from_seed(0x55);
+    let addr_role = addr_from_seed(0xA3);
+    let addr_t0 = addr_c0;
+    let addr_t1 = addr_c1;
+
+    let streams = Streams(vec![
+      Stream {
+        channel: 0,
+        key: claim_digest.to_vec(),
+        values: vec![0xDE, 0xAD, 0xBE],
+      },
+      // Two channel-2 entries: entry 0 is [0..3), entry 1 is [3..5).
+      Stream {
+        channel: 2,
+        key: addr_key_u64s(&addr_c0),
+        values: vec![0x11, 0x22, 0x33],
+      },
+      Stream {
+        channel: 2,
+        key: addr_key_u64s(&addr_c1),
+        values: vec![0xAB, 0xCD],
+      },
+      // Two channel-3 tag entries.
+      Stream { channel: 3, key: addr_key_u64s(&addr_t0), values: vec![301] },
+      Stream {
+        channel: 3,
+        key: addr_key_u64s(&addr_t1),
+        values: vec![0xFFFF_FFFF],
+      },
+      // One channel-6 role entry; channels 1, 4, 7 intentionally omitted.
+      Stream {
+        channel: 6,
+        key: addr_key_u64s(&addr_role),
+        values: vec![0xE8, 0x03, 0x02, 0x01],
+      },
+    ]);
+
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let addr_key = Type::Tuple { items: vec![Type::Field, bytes32.clone()] };
+
+    let mut b = Builder::new(8);
+    // 1. claim_len(0) == 3, read claim bytes 0..3.
+    let zero = b.lit(0);
+    let claim_len = b.hint1(PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
+    b.assert_eq_lit(claim_len, 3, "claim_len mismatch");
+    for (idx, expected) in [0xDEu64, 0xAD, 0xBE].into_iter().enumerate() {
+      let off = b.lit(u64::try_from(idx).unwrap());
+      let byte = b.hint1(io::READ_CHANNEL, pair.clone(), vec![zero, off]);
+      b.assert_eq_lit(byte, expected, "claim byte mismatch");
+    }
+
+    // 2. Counts across all 6 channels (empty channels return 0).
+    let counts = [(1u64, 0u64), (2, 2), (3, 2), (4, 0), (6, 1), (7, 0)];
+    for (ch, expected) in counts {
+      let ch_r = b.lit(ch);
+      let cnt = b.hint1(PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
+      b.assert_eq_lit(cnt, expected, "count mismatch");
+    }
+
+    // 3. Multi-entry channel 2: entry 0 at offset 0, entry 1 at byte offset 3!
+    let ch2 = b.lit(2);
+    let i0 = b.lit(0);
+    let i1 = b.lit(1);
+    let k2_0 = b.hint(
+      PARAMS_KEY_CHANNEL,
+      pair.clone(),
+      words8.clone(),
+      vec![ch2, i0],
+      8,
+    );
+    for (reg, expected) in k2_0.into_iter().zip(expected_le_words(&addr_c0)) {
+      b.assert_eq_lit(reg, expected, "ch2[0] key word mismatch");
+    }
+    let s2_0 =
+      b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair.clone(), vec![ch2, i0], 2);
+    b.assert_eq_lit(s2_0[0], 0, "ch2[0] offset mismatch");
+    b.assert_eq_lit(s2_0[1], 3, "ch2[0] len mismatch");
+
+    let k2_1 = b.hint(
+      PARAMS_KEY_CHANNEL,
+      pair.clone(),
+      words8.clone(),
+      vec![ch2, i1],
+      8,
+    );
+    for (reg, expected) in k2_1.into_iter().zip(expected_le_words(&addr_c1)) {
+      b.assert_eq_lit(reg, expected, "ch2[1] key word mismatch");
+    }
+    let s2_1 =
+      b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair.clone(), vec![ch2, i1], 2);
+    b.assert_eq_lit(s2_1[0], 3, "ch2[1] offset mismatch");
+    b.assert_eq_lit(s2_1[1], 2, "ch2[1] len mismatch");
+    let c1_b0 = b.hint1(io::READ_CHANNEL, pair.clone(), vec![ch2, s2_1[0]]);
+    b.assert_eq_lit(c1_b0, 0xAB, "ch2[1] byte 0 mismatch");
+    let one = b.lit(1);
+    let off1 = b.add(s2_1[0], one);
+    let c1_b1 = b.hint1(io::READ_CHANNEL, pair.clone(), vec![ch2, off1]);
+    b.assert_eq_lit(c1_b1, 0xCD, "ch2[1] byte 1 mismatch");
+
+    // 4. Channel 6 role stream.
+    let ch6 = b.lit(6);
+    let k6_0 = b.hint(
+      PARAMS_KEY_CHANNEL,
+      pair.clone(),
+      words8.clone(),
+      vec![ch6, i0],
+      8,
+    );
+    for (reg, expected) in k6_0.into_iter().zip(expected_le_words(&addr_role)) {
+      b.assert_eq_lit(reg, expected, "ch6[0] key word mismatch");
+    }
+    let s6_0 =
+      b.hint(PARAMS_SPAN_CHANNEL, pair.clone(), pair.clone(), vec![ch6, i0], 2);
+    b.assert_eq_lit(s6_0[0], 0, "ch6[0] offset mismatch");
+    b.assert_eq_lit(s6_0[1], 4, "ch6[0] len mismatch");
+    let r0 = b.hint1(io::READ_CHANNEL, pair.clone(), vec![ch6, s6_0[0]]);
+    b.assert_eq_lit(r0, 0xE8, "ch6[0] byte 0 mismatch");
+
+    // 5. Channel 3 tags: key + tagkey + ixvm.io.tag.
+    let ch3 = b.lit(3);
+    for (idx, (addr, expected_tag)) in
+      [(addr_t0, 301u64), (addr_t1, 0xFFFF_FFFF)].into_iter().enumerate()
+    {
+      let idx_r = b.lit(u64::try_from(idx).unwrap());
+      let k3 = b.hint(
+        PARAMS_KEY_CHANNEL,
+        pair.clone(),
+        words8.clone(),
+        vec![ch3, idx_r],
+        8,
+      );
+      for (reg, expected) in k3.into_iter().zip(expected_le_words(&addr)) {
+        b.assert_eq_lit(reg, expected, "ch3 key word mismatch");
+      }
+      let tk = b.hint(
+        PARAMS_TAGKEY_CHANNEL,
+        pair.clone(),
+        bytes32.clone(),
+        vec![ch3, idx_r],
+        32,
+      );
+      let mut tag_in = Vec::with_capacity(33);
+      tag_in.push(ch3);
+      tag_in.extend(tk);
+      let tag = b.hint1("ixvm.io.tag", addr_key.clone(), tag_in);
+      b.assert_eq_lit(tag, expected_tag, "ch3 tag mismatch");
+    }
+
+    let program = b.finish(IXVM_ENTRY, 8).check_field::<Val>().unwrap();
+    let args = field.decode(&claim_digest).unwrap();
+
+    // Path 1: prepare_streams (compact Advice).
+    let rec = prepare_streams(&program, &streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, args.clone())
+      .unwrap();
+    assert!(rec.output.is_empty());
+
+    // Path 2: prepare_streams_reference (field-element Arenas).
+    let rec = prepare_streams_reference(&program, &streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, args.clone())
+      .unwrap();
+    assert!(rec.output.is_empty());
+
+    // Path 3: prepare_advice_with_shared_and_lazy with InfoKeyObserver active.
+    let advice = Advice::from_streams(field, &streams).unwrap();
+    let info_obs = Arc::new(InfoKeyObserver::new());
+    let rec = prepare_advice_with_shared_and_lazy(
+      &program,
+      &advice,
+      None,
+      None,
+      Some(info_obs),
+    )
+    .unwrap()
+    .execute(IXVM_ENTRY, args.clone())
+    .unwrap();
+    assert!(rec.output.is_empty());
+
+    // Path 4: legacy HintEntry slice via prepare().
+    let entries = vec![
+      HintEntry {
+        channel: "ixvm.io.claim".into(),
+        key_type: words8.clone(),
+        key: claim_digest.to_vec(),
+        r#type: pair.clone(),
+        output: vec![0, 3],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![0, 0],
+        r#type: Type::Field,
+        output: vec![0xDE],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![0, 1],
+        r#type: Type::Field,
+        output: vec![0xAD],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![0, 2],
+        r#type: Type::Field,
+        output: vec![0xBE],
+      },
+      HintEntry {
+        channel: "ixvm.io.info".into(),
+        key_type: addr_key.clone(),
+        key: std::iter::once(2).chain(addr_key_u64s(&addr_c0)).collect(),
+        r#type: pair.clone(),
+        output: vec![0, 3],
+      },
+      HintEntry {
+        channel: "ixvm.io.info".into(),
+        key_type: addr_key.clone(),
+        key: std::iter::once(2).chain(addr_key_u64s(&addr_c1)).collect(),
+        r#type: pair.clone(),
+        output: vec![3, 2],
+      },
+      HintEntry {
+        channel: "ixvm.io.info".into(),
+        key_type: addr_key.clone(),
+        key: std::iter::once(6).chain(addr_key_u64s(&addr_role)).collect(),
+        r#type: pair.clone(),
+        output: vec![0, 4],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![2, 3],
+        r#type: Type::Field,
+        output: vec![0xAB],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![2, 4],
+        r#type: Type::Field,
+        output: vec![0xCD],
+      },
+      HintEntry {
+        channel: io::READ_CHANNEL.into(),
+        key_type: pair.clone(),
+        key: vec![6, 0],
+        r#type: Type::Field,
+        output: vec![0xE8],
+      },
+      HintEntry {
+        channel: "ixvm.io.tag".into(),
+        key_type: addr_key.clone(),
+        key: std::iter::once(3).chain(addr_key_u64s(&addr_t0)).collect(),
+        r#type: Type::Field,
+        output: vec![301],
+      },
+      HintEntry {
+        channel: "ixvm.io.tag".into(),
+        key_type: addr_key,
+        key: std::iter::once(3).chain(addr_key_u64s(&addr_t1)).collect(),
+        r#type: Type::Field,
+        output: vec![0xFFFF_FFFF],
+      },
+    ];
+    let rec =
+      prepare(&program, &entries).unwrap().execute(IXVM_ENTRY, args).unwrap();
+    assert!(rec.output.is_empty());
+  }
+
+  #[test]
+  fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let addr = addr_from_seed(7);
+
+    let no_claim_streams = Streams(vec![
+      Stream { channel: 2, key: addr_key_u64s(&addr), values: vec![1, 2] },
+      Stream { channel: 3, key: addr_key_u64s(&addr), values: vec![9] },
+    ]);
+
+    // Missing channel 0 fails lazily on claim_len query.
+    let prog = probe_single_hint(
+      PARAMS_CLAIM_LEN_CHANNEL,
+      Type::Field,
+      Type::Field,
+      &[0],
+      1,
+    );
+    let err = prepare_streams(&prog, &no_claim_streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("missing hint data"), "unexpected error: {err}");
+
+    // Non-zero key to claim_len fails closed even when channel 0 exists.
+    let with_claim_streams = Streams(vec![
+      Stream { channel: 0, key: vec![0; 8], values: vec![1] },
+      Stream { channel: 2, key: addr_key_u64s(&addr), values: vec![1, 2] },
+      Stream { channel: 3, key: addr_key_u64s(&addr), values: vec![9] },
+    ]);
+    let prog = probe_single_hint(
+      PARAMS_CLAIM_LEN_CHANNEL,
+      Type::Field,
+      Type::Field,
+      &[1],
+      1,
+    );
+    let err = prepare_streams(&prog, &with_claim_streams)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("missing hint data"), "unexpected error: {err}");
+
+    // Non-zero channel-0 offset fails closed on claim_len query.
+    let nonzero_off_entries = vec![HintEntry {
+      channel: "ixvm.io.claim".into(),
+      key_type: words8.clone(),
+      key: vec![0; 8],
+      r#type: pair.clone(),
+      output: vec![4, 1],
+    }];
+    let prog = probe_single_hint(
+      PARAMS_CLAIM_LEN_CHANNEL,
+      Type::Field,
+      Type::Field,
+      &[0],
+      1,
+    );
+    let err = prepare(&prog, &nonzero_off_entries)
+      .unwrap()
+      .execute(IXVM_ENTRY, vec![])
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("offset 0"), "unexpected error: {err}");
+
+    // Unknown channels on count, span (including ch3!), and tagkey (ch2!).
+    for ch in [0u64, 5, 8] {
+      let prog = probe_single_hint(
+        PARAMS_COUNT_CHANNEL,
+        Type::Field,
+        Type::Field,
+        &[ch],
+        1,
+      );
+      let err = prepare_streams(&prog, &with_claim_streams)
+        .unwrap()
+        .execute(IXVM_ENTRY, vec![])
+        .unwrap_err()
+        .to_string();
+      assert!(err.contains("missing hint data"), "ch {ch}: {err}");
+    }
+
+    for (channel, out_ty, width, key_vals) in [
+      (PARAMS_KEY_CHANNEL, words8.clone(), 8, [5u64, 0]),
+      (PARAMS_KEY_CHANNEL, words8, 8, [2, 1]),
+      (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [3, 0]),
+      (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [2, 1]),
+      (PARAMS_TAGKEY_CHANNEL, bytes32.clone(), 32, [2, 0]),
+      (PARAMS_TAGKEY_CHANNEL, bytes32, 32, [3, 1]),
+    ] {
+      let prog =
+        probe_single_hint(channel, pair.clone(), out_ty, &key_vals, width);
+      let err = prepare_streams(&prog, &with_claim_streams)
+        .unwrap()
+        .execute(IXVM_ENTRY, vec![])
+        .unwrap_err()
+        .to_string();
+      assert!(
+        err.contains("missing hint data"),
+        "{channel} {key_vals:?}: {err}"
+      );
+    }
+  }
+
+  fn dummy_program(
+    entries: &[(&str, usize, bool, Option<IoType>)],
+  ) -> CheckedProgram<NativeField<Val>> {
+    let mut functions = Vec::new();
+    let mut entry_decls = Vec::new();
+    for (idx, &(name, arity, returns_field, ref output)) in
+      entries.iter().enumerate()
+    {
+      let (result, code) = if returns_field {
+        (
+          Type::Field,
+          vec![
+            Instruction::Literal { dest: arity, value: 1 },
+            Instruction::Ret { value: vec![arity] },
+          ],
+        )
+      } else {
+        (
+          Type::Tuple { items: vec![] },
+          vec![Instruction::Ret { value: vec![] }],
+        )
+      };
+      functions.push(Function {
+        name: name.into(),
+        params: vec![Type::Field; arity],
+        result,
+        registers: arity + usize::from(returns_field),
+        code,
+      });
+      entry_decls.push(Entry {
+        name: name.into(),
+        function: idx,
+        inputs: vec![IoType::Field; arity],
+        output: output.clone(),
+      });
+    }
+    Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: entry_decls,
+    }
+    .check_field::<Val>()
+    .unwrap()
+  }
+
+  #[test]
+  fn entry_resolution_supports_canonical_and_unaliased_params_entry() {
+    let unit = Some(IoType::Tuple { items: vec![] });
+
+    let canonical_none = dummy_program(&[(IXVM_ENTRY, 8, false, None)]);
+    assert_eq!(resolve_entry(&canonical_none).unwrap(), IXVM_ENTRY);
+    assert_eq!(
+      resolve_invocation_entry(&canonical_none, IXVM_ENTRY).unwrap(),
+      IXVM_ENTRY
+    );
+    assert_eq!(
+      resolve_invocation_entry(&canonical_none, PARAMS_ENTRY).unwrap(),
+      IXVM_ENTRY
+    );
+
+    let canonical_unit = dummy_program(&[(IXVM_ENTRY, 8, false, unit.clone())]);
+    assert_eq!(resolve_entry(&canonical_unit).unwrap(), IXVM_ENTRY);
+
+    let unaliased = dummy_program(&[(PARAMS_ENTRY, 8, false, unit.clone())]);
+    assert_eq!(resolve_entry(&unaliased).unwrap(), PARAMS_ENTRY);
+    assert_eq!(
+      resolve_invocation_entry(&unaliased, IXVM_ENTRY).unwrap(),
+      PARAMS_ENTRY
+    );
+    assert_eq!(
+      resolve_invocation_entry(&unaliased, PARAMS_ENTRY).unwrap(),
+      PARAMS_ENTRY
+    );
+
+    let both = dummy_program(&[
+      (PARAMS_ENTRY, 8, false, unit.clone()),
+      (IXVM_ENTRY, 8, false, unit.clone()),
+    ]);
+    assert_eq!(resolve_entry(&both).unwrap(), IXVM_ENTRY);
+
+    let wrong_arity = dummy_program(&[(IXVM_ENTRY, 3, false, None)]);
+    assert!(resolve_entry(&wrong_arity).is_err());
+
+    let wrong_return =
+      dummy_program(&[(PARAMS_ENTRY, 8, true, Some(IoType::Field))]);
+    assert!(resolve_entry(&wrong_return).is_err());
+
+    let other = dummy_program(&[("Other::helper", 2, false, unit)]);
+    assert!(resolve_entry(&other).is_err());
+    assert_eq!(
+      resolve_invocation_entry(&other, "Other::helper").unwrap(),
+      "Other::helper"
+    );
+    assert!(resolve_invocation_entry(&other, "Missing::fn").is_err());
+    assert!(resolve_invocation_entry(&other, IXVM_ENTRY).is_err());
+  }
 }

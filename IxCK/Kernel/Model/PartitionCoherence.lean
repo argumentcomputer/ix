@@ -2168,7 +2168,7 @@ theorem projOkT_of_envExtThmBlind {env X : Env md}
     · exact Or.inl hle
     · exact Or.inr ⟨cv, hx.find?_isSome_eq_nonThm hchX rfl (hall i hi)⟩
 
-private theorem installIdempSpec_find_old {env : Env md} :
+theorem installIdempSpec_find_old {env : Env md} :
     ∀ {cis : List (ConstantInfo md)} {k : Key md} {c : ConstantInfo md},
       env.find? k = some c → (installIdempSpec env cis).find? k = some c
   | [], _, _, h => h
@@ -2861,5 +2861,445 @@ theorem LeafScheduleFrom.liftToPartition {n : Nat} (k : Fin n)
       · simp [hjk]
     rw [hfun] at hnext
     exact hnext
+
+/-! ## Part 7: Declaration Kept-In Extraction & Leaf-Schedule Monotonicity -/
+
+/-- Annotation preserves bare `.const n us` expressions identically. -/
+theorem annot_const_eq {d : Nat} {n : Key md} {us : List Level} {e' : Expr md}
+    (h : Rules.Annot d (.const n us) e') : e' = .const n us := by
+  cases h
+  rfl
+
+/-- Every lookup in `env` transfers across `EnvExtThmBlind env X` to a coherent entry `cX`
+in `X` with identical `toConstantVal` (name, level parameters, and annotated type). -/
+theorem EnvExtThmBlind.find?_coherent {env X : Env md} (hx : EnvExtThmBlind env X)
+    {k : Key md} {c : ConstantInfo md} (hf : env.find? k = some c) :
+    ∃ cX, X.find? k = some cX ∧ ConstCoherent c cX ∧ cX.toConstantVal = c.toConstantVal := by
+  cases c with
+  | thmInfo cv v =>
+    obtain ⟨v', hf'⟩ := hx.find hf
+    exact ⟨.thmInfo cv v', hf', rfl, rfl⟩
+  | axiomInfo _ | defnInfo _ _ _ | indInfo _ _ | ctorInfo _ _ _
+  | recInfo _ _ _ _ | projInfo _ =>
+    exact ⟨_, hx.find hf, rfl, rfl⟩
+
+/-- Every `LeafStep` is lookup-monotone on the leaf environment (`envLeaf → envLeaf'`). -/
+theorem LeafStep.find?_mono {envLeaf envLeaf' X X' : Env md}
+    (hstep : LeafStep envLeaf X envLeaf' X') {k : Key md} {c : ConstantInfo md}
+    (hf : envLeaf.find? k = some c) : envLeaf'.find? k = some c := by
+  cases hstep with
+  | assumed hinv hag hcaps hrc hadv _ =>
+    obtain ⟨_, _, _, _, _, henv', _⟩ := advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
+    rw [henv']
+    exact installIdempSpec_find_old hf
+  | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck _ _ _ _ _ =>
+    obtain ⟨_, _, _, _, _, _, _, hres⟩ :=
+      checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+    rcases hres with rfl | hrun
+    · exact hf
+    · exact (declRunJ_envExt_routes hrun).find hf
+  | ownedIdemp hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck _ _ =>
+    obtain ⟨_, _, _, _, _, _, _, hres⟩ :=
+      checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+    rcases hres with rfl | hrun
+    · exact hf
+    · exact (declRunJ_envExt_routes hrun).find hf
+
+/-- Multi-step `LeafScheduleFrom` is lookup-monotone on the leaf environment. -/
+theorem LeafScheduleFrom.find?_mono {envLeaf₀ envLeaf' X₀ X' : Env md}
+    (hsched : LeafScheduleFrom envLeaf₀ X₀ envLeaf' X') {k : Key md} {c : ConstantInfo md}
+    (hf : envLeaf₀.find? k = some c) : envLeaf'.find? k = some c := by
+  induction hsched with
+  | refl => exact hf
+  | step _ hstep ih => exact hstep.find?_mono ih
+
+private theorem env_cons_ne_self {env : Env md} (ci : ConstantInfo md) :
+    (⟨ci :: env.consts⟩ : Env md) ≠ env := by
+  intro h
+  have hl := congrArg (fun e : Env md => e.consts.length) h
+  simp only [List.length_cons] at hl
+  omega
+
+private theorem checkConstantValFinal_name_lps {fuel : Nat} {pre : Bool}
+    {ctx : FinalEnv md} {limit : Nat} {cv cv' : ConstantVal md}
+    (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
+    cv'.name = cv.name ∧ cv'.levelParams = cv.levelParams := by
+  unfold checkConstantValFinal at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases ha : annotateFinal fuel ctx pre 0 cv.type with
+  | error _ => simp only [ha] at h; exact nomatch h
+  | ok type' =>
+    simp only [ha] at h
+    split at h; · exact nomatch h
+    cases hi : inferFinal fuel ctx 0 type' with
+    | error _ => simp only [hi] at h; exact nomatch h
+    | ok stype =>
+      simp only [hi] at h
+      cases hs : ensureSortFinal fuel ctx 0 stype with
+      | error _ => simp only [hs] at h; exact nomatch h
+      | ok _ =>
+        simp only [hs] at h
+        obtain rfl := SilentM.ok.inj h
+        exact ⟨rfl, rfl⟩
+
+private theorem checkDefnValFinal_env_cons {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value jv : Expr md} {hint : ReducibilityHint}
+    (h : checkDefnValFinal fuel pre ctx limit env cv value hint = .ok (ctx', limit', env', jv)) :
+    env' = ⟨.defnInfo cv jv hint :: env.consts⟩ := by
+  unfold checkDefnValFinal at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases ha : annotateFinal fuel ctx pre 0 value with
+  | error _ => simp only [ha] at h; exact nomatch h
+  | ok jv0 =>
+    simp only [ha] at h
+    split at h; · exact nomatch h
+    cases hi : inferFinal fuel ctx 0 jv0 with
+    | error _ => simp only [hi] at h; exact nomatch h
+    | ok vtype =>
+      simp only [hi] at h
+      cases hd : isDefEqFinal fuel ctx 0 vtype cv.type with
+      | error _ => simp only [hd] at h; exact nomatch h
+      | ok ok =>
+        simp only [hd] at h
+        cases ok with
+        | false => exact nomatch h
+        | true =>
+          dsimp only at h
+          cases hsl : slotAdvance? ctx.trie limit (.defnInfo cv jv0 hint) with
+          | none => simp only [hsl] at h; exact nomatch h
+          | some lim' =>
+            simp only [hsl] at h
+            have ht := SilentM.ok.inj h
+            have he := congrArg (fun p => p.2.2.1) ht
+            have hj := congrArg (fun p => p.2.2.2) ht
+            subst hj
+            exact he.symm
+
+private theorem checkThmValFinal_env_cons {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value : Expr md}
+    (h : checkThmValFinal fuel pre ctx limit env cv value = .ok (ctx', limit', env')) :
+    ∃ jv, env' = ⟨.thmInfo cv jv :: env.consts⟩ := by
+  unfold checkThmValFinal at h
+  cases hi1 : inferFinal fuel ctx 0 cv.type with
+  | error _ => simp only [hi1] at h; exact nomatch h
+  | ok stype =>
+    simp only [hi1] at h
+    cases hs : ensureSortFinal fuel ctx 0 stype with
+    | error _ => simp only [hs] at h; exact nomatch h
+    | ok u =>
+      simp only [hs] at h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      cases ha : annotateFinal fuel ctx pre 0 value with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok jv0 =>
+        simp only [ha] at h
+        split at h; · exact nomatch h
+        cases hi2 : inferFinal fuel ctx 0 jv0 with
+        | error _ => simp only [hi2] at h; exact nomatch h
+        | ok vtype =>
+          simp only [hi2] at h
+          cases hd : isDefEqFinal fuel ctx 0 vtype cv.type with
+          | error _ => simp only [hd] at h; exact nomatch h
+          | ok ok =>
+            simp only [hd] at h
+            cases ok with
+            | false => exact nomatch h
+            | true =>
+              dsimp only at h
+              cases hsl : slotAdvance? ctx.trie limit (.thmInfo cv jv0) with
+              | none => simp only [hsl] at h; exact nomatch h
+              | some lim' =>
+                simp only [hsl] at h
+                have ht := SilentM.ok.inj h
+                have he := congrArg (fun p => p.2.2) ht
+                exact ⟨jv0, he.symm⟩
+
+private theorem checkOpaqueValFinal_env_cons {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value : Expr md}
+    (h : checkOpaqueValFinal fuel pre ctx limit env cv value = .ok (ctx', limit', env')) :
+    env' = ⟨.axiomInfo cv :: env.consts⟩ := by
+  unfold checkOpaqueValFinal at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases ha : annotateFinal fuel ctx pre 0 value with
+  | error _ => simp only [ha] at h; exact nomatch h
+  | ok jv0 =>
+    simp only [ha] at h
+    split at h; · exact nomatch h
+    cases hi : inferFinal fuel ctx 0 jv0 with
+    | error _ => simp only [hi] at h; exact nomatch h
+    | ok vtype =>
+      simp only [hi] at h
+      cases hd : isDefEqFinal fuel ctx 0 vtype cv.type with
+      | error _ => simp only [hd] at h; exact nomatch h
+      | ok ok =>
+        simp only [hd] at h
+        cases ok with
+        | false => exact nomatch h
+        | true =>
+          dsimp only at h
+          cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cv) with
+          | none => simp only [hsl] at h; exact nomatch h
+          | some lim' =>
+            simp only [hsl] at h
+            have ht := SilentM.ok.inj h
+            have he := congrArg (fun p => p.2.2) ht
+            exact he.symm
+
+private theorem checkDeclTrieFinal_ne_env_of_defn {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value : Expr md} {hint : ReducibilityHint}
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.defnDecl cv value hint) =
+      .ok (ctx', limit', env')) :
+    env' ≠ env := by
+  unfold checkDeclTrieFinal at h
+  dsimp only at h
+  by_cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
+  · rw [if_pos hct] at h; exact nomatch h
+  · rw [if_neg hct] at h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => simp only [hcv] at h; exact nomatch h
+    | ok cv' =>
+      simp only [hcv] at h
+      cases hdv : checkDefnValFinal fuel pre ctx limit env cv' value hint with
+      | error _ => simp only [hdv] at h; exact nomatch h
+      | ok res2 =>
+        obtain ⟨ctx2, limit2, env2, val2⟩ := res2
+        simp only [hdv] at h
+        have hcons := checkDefnValFinal_env_cons hdv
+        have htail : ∀ (natOk : SilentM md Unit),
+            ((match natOk with
+              | SilentM.error _ => SilentM.error ()
+              | SilentM.ok _ =>
+                if keyListContainsFO natDivModNames cv'.name then
+                  match checkDivModEvidenceFinal fuel pre ev ctx limit limit2 cv'.name val2 with
+                  | SilentM.ok _ => SilentM.ok (ctx2, limit2, env2)
+                  | SilentM.error _ => SilentM.error ()
+                else SilentM.ok (ctx2, limit2, env2)) : SilentM md (FinalEnv md × Nat × Env md)) =
+              SilentM.ok (ctx', limit', env') →
+            env' = env2 := by
+          intro natOk hno
+          cases natOk with
+          | error _ => exact nomatch hno
+          | ok _ =>
+            dsimp only at hno
+            by_cases hdm : keyListContainsFO natDivModNames cv'.name = true
+            · rw [if_pos hdm] at hno
+              cases hdmc : checkDivModEvidenceFinal fuel pre ev ctx limit limit2 cv'.name val2 with
+              | error _ => simp only [hdmc] at hno; exact nomatch hno
+              | ok _ =>
+                simp only [hdmc] at hno
+                exact (congrArg (fun p => p.2.2) (SilentM.ok.inj hno)).symm
+            · rw [if_neg hdm] at hno
+              exact (congrArg (fun p => p.2.2) (SilentM.ok.inj hno)).symm
+        have heq := htail _ h
+        rw [heq, hcons]
+        exact env_cons_ne_self _
+
+private theorem checkDeclTrieFinal_ne_env_of_thm {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value : Expr md}
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.thmDecl cv value) =
+      .ok (ctx', limit', env')) :
+    env' ≠ env := by
+  unfold checkDeclTrieFinal at h
+  dsimp only at h
+  by_cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
+  · rw [if_pos hct] at h; exact nomatch h
+  · rw [if_neg hct] at h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => simp only [hcv] at h; exact nomatch h
+    | ok cv' =>
+      simp only [hcv] at h
+      obtain ⟨jv, hcons⟩ := checkThmValFinal_env_cons h
+      rw [hcons]
+      exact env_cons_ne_self _
+
+private theorem checkDeclTrieFinal_ne_env_of_opaque {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md} {value : Expr md}
+    (hnotTrust : keyIsCompilerTrustOpaqueFO cv.name = false)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.opaqueDecl cv value) =
+      .ok (ctx', limit', env')) :
+    env' ≠ env := by
+  unfold checkDeclTrieFinal at h
+  dsimp only at h
+  simp only [hnotTrust, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases hct : (keyIsCompilerTrustAxiomFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
+  · rw [if_pos hct] at h; exact nomatch h
+  · rw [if_neg hct] at h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => simp only [hcv] at h; exact nomatch h
+    | ok cv' =>
+      simp only [hcv] at h
+      have hcons := checkOpaqueValFinal_env_cons h
+      rw [hcons]
+      exact env_cons_ne_self _
+
+private theorem checkDeclTrieFinal_ne_env_of_axiom {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
+    {cv : ConstantVal md}
+    (hnotTrust : keyIsCompilerTrustAxiomFO cv.name = false)
+    (hnotQuot : cv.name ≠ quotSoundName)
+    (hnotSorry : cv.name ≠ sorryAxName)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.axiomDecl cv) =
+      .ok (ctx', limit', env')) :
+    env' ≠ env := by
+  unfold checkDeclTrieFinal at h
+  dsimp only at h
+  have hqF : keyEqFO cv.name quotSoundName = false := by
+    rw [keyEqFO_eq, beq_eq_false_iff_ne]; exact hnotQuot
+  simp only [hqF, hnotTrust, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases hco : keyIsCompilerTrustOpaqueFO cv.name = true
+  · rw [if_pos hco] at h; exact nomatch h
+  · rw [if_neg hco] at h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => simp only [hcv] at h; exact nomatch h
+    | ok cvA =>
+      simp only [hcv] at h
+      have hnm : cvA.name = cv.name := (checkConstantValFinal_name_lps hcv).1
+      by_cases hstd : stdAxiomOkIdx ctx.trie limit cvA = true
+      · rw [if_pos hstd] at h
+        cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cvA) with
+        | none => simp only [hsl] at h; exact nomatch h
+        | some lim' =>
+          simp only [hsl] at h
+          have ht := SilentM.ok.inj h
+          have he := congrArg (fun p => p.2.2) ht
+          dsimp only at he
+          rw [← he]
+          exact env_cons_ne_self _
+      · rw [if_neg hstd] at h
+        by_cases hpc : (keyEqFO cvA.name propextName || keyEqFO cvA.name choiceName) = true
+        · rw [if_pos hpc] at h; exact nomatch h
+        · rw [if_neg hpc] at h
+          have hsF : keyEqFO cvA.name sorryAxName = false := by
+            rw [hnm, keyEqFO_eq, beq_eq_false_iff_ne]; exact hnotSorry
+          simp only [hsF, Bool.false_eq_true, ↓reduceIte] at h
+          exact nomatch h
+
+/-- **Declaration kept-in extraction for `.defnDecl`**: an accepted `checkDeclTrieFinal` step
+on `.defnDecl cv value hint` always installs `.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint`
+at `cv.name` with `Rules.Annot 0 cv.type type'`. -/
+theorem checkDeclTrieFinal_stores_defn
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env env' : Env md} {cv : ConstantVal md} {value : Expr md} {hint : ReducibilityHint}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.defnDecl cv value hint) =
+      .ok (ctx', limit', env')) :
+    ∃ type' value',
+      Rules.Annot 0 cv.type type' ∧
+      env' = ⟨.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint :: env.consts⟩ ∧
+      env'.find? cv.name = some (.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint) := by
+  obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
+    checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+  rcases hstep with heq | hrun
+  · exact absurd heq (checkDeclTrieFinal_ne_env_of_defn hcheck)
+  · obtain ⟨type', value', hcv, _, henv', _, _⟩ := hrun
+    refine ⟨type', value', hcv.2.2.2.2.2.2.1, henv', ?_⟩
+    rw [henv', Env.find?_cons]
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+
+/-- **Declaration kept-in extraction for `.thmDecl`**: an accepted `checkDeclTrieFinal` step
+on `.thmDecl cv value` always installs `.thmInfo ⟨cv.name, cv.levelParams, type'⟩ value'`
+at `cv.name` with `Rules.Annot 0 cv.type type'`. -/
+theorem checkDeclTrieFinal_stores_thm
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env env' : Env md} {cv : ConstantVal md} {value : Expr md}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.thmDecl cv value) =
+      .ok (ctx', limit', env')) :
+    ∃ type' value',
+      Rules.Annot 0 cv.type type' ∧
+      env' = ⟨.thmInfo ⟨cv.name, cv.levelParams, type'⟩ value' :: env.consts⟩ ∧
+      env'.find? cv.name = some (.thmInfo ⟨cv.name, cv.levelParams, type'⟩ value') := by
+  obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
+    checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+  rcases hstep with heq | hrun
+  · exact absurd heq (checkDeclTrieFinal_ne_env_of_thm hcheck)
+  · obtain ⟨type', value', hcv, _, _, henv'⟩ := hrun
+    refine ⟨type', rulesJND.thmValue value value', hcv.2.2.2.2.2.2.1, henv', ?_⟩
+    rw [henv', Env.find?_cons]
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+
+/-- **Declaration kept-in extraction for non-compiler-trust `.opaqueDecl`**: installs
+`.axiomInfo ⟨cv.name, cv.levelParams, type'⟩` at `cv.name` with `Rules.Annot 0 cv.type type'`. -/
+theorem checkDeclTrieFinal_stores_opaque
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env env' : Env md} {cv : ConstantVal md} {value : Expr md}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    (hnotTrust : keyIsCompilerTrustOpaqueFO cv.name = false)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.opaqueDecl cv value) =
+      .ok (ctx', limit', env')) :
+    ∃ type',
+      Rules.Annot 0 cv.type type' ∧
+      env' = ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩ ∧
+      env'.find? cv.name = some (.axiomInfo ⟨cv.name, cv.levelParams, type'⟩) := by
+  obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
+    checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+  rcases hstep with heq | hrun
+  · exact absurd heq (checkDeclTrieFinal_ne_env_of_opaque hnotTrust hcheck)
+  · obtain ⟨type', _, hcv, _, henv'⟩ := hrun
+    refine ⟨type', hcv.2.2.2.2.2.2.1, henv', ?_⟩
+    rw [henv', Env.find?_cons]
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+
+/-- **Declaration kept-in extraction for non-special `.axiomDecl`**: installs
+`.axiomInfo ⟨cv.name, cv.levelParams, type'⟩` at `cv.name` with `Rules.Annot 0 cv.type type'`. -/
+theorem checkDeclTrieFinal_stores_axiom
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env env' : Env md} {cv : ConstantVal md}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValidND ctx.prim env)
+    (hnotTrust : keyIsCompilerTrustAxiomFO cv.name = false)
+    (hnotQuot : cv.name ≠ quotSoundName)
+    (hnotSorry : cv.name ≠ sorryAxName)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.axiomDecl cv) =
+      .ok (ctx', limit', env')) :
+    ∃ type',
+      Rules.Annot 0 cv.type type' ∧
+      env' = ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩ ∧
+      env'.find? cv.name = some (.axiomInfo ⟨cv.name, cv.levelParams, type'⟩) := by
+  obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
+    checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+  rcases hstep with heq | hrun
+  · exact absurd heq (checkDeclTrieFinal_ne_env_of_axiom hnotTrust hnotQuot hnotSorry hcheck)
+  · rcases hrun with ⟨hq, _⟩ | ⟨type', hcv, hbr⟩
+    · exact absurd hq hnotQuot
+    · rcases hbr with ⟨_, henv'⟩ | ⟨_, _, _, hsor, _⟩
+      · refine ⟨type', hcv.2.2.2.2.2.2.1, henv', ?_⟩
+        rw [henv', Env.find?_cons]
+        simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+      · exact absurd hsor hnotSorry
 
 end Ix.Kernel

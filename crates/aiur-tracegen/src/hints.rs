@@ -5,9 +5,10 @@
 //! `HINT_ARENA_READ` in `crates/aiur/cuda/population.cu`). Each implementation
 //! mirrors the registered host/device behavior, including its errors.
 //!
-//! Host-advice channels such as `ixcc.guess.*` depend on per-invocation witness
-//! computation rather than a fixed word function, so [`WordHint::of`] returns
-//! `None` for them and leaves those circuits on the runtime fallback.
+//! Host-advice channels such as `ixcc.guess.*`, `ixvm.params.*`,
+//! `stark.io.info`, and `kzg.io.div` depend on per-invocation witness or
+//! metadata computation rather than device advice arenas, so [`WordHint::of`]
+//! returns `None` for them and leaves those circuits on the runtime fallback.
 use aiur::{bytecode::Type, trace::describe::HintSite};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,12 @@ fn fields(n: usize) -> Type {
   Type::Tuple { items: vec![Type::Field; n] }
 }
 
+fn is_host_only_hint(channel: &str) -> bool {
+  channel.starts_with("ixcc.guess.")
+    || channel.starts_with("ixvm.params.")
+    || matches!(channel, "stark.io.info" | "kzg.io.div")
+}
+
 impl WordHint {
   /// The contract implementation of `site`, if it has one.
   pub(crate) fn of(site: &HintSite) -> Option<Self> {
@@ -60,7 +67,7 @@ impl WordHint {
         bytes,
       ),
       _ => {
-        if site.channel.starts_with("ixcc.guess.") || site.key_type != pair {
+        if is_host_only_hint(&site.channel) || site.key_type != pair {
           return None;
         }
         let outputs = match &site.r#type {
@@ -404,10 +411,25 @@ mod tests {
     assert!(WordHint::of(&bad_divmod).is_none());
     let guess_site = HintSite {
       channel: "ixcc.guess.split".into(),
-      key_type: pair,
+      key_type: pair.clone(),
       r#type: Type::Field,
-      ..read1_site
+      ..read1_site.clone()
     };
     assert!(WordHint::of(&guess_site).is_none());
+    for (channel, out) in [
+      ("ixvm.params.key", fields(8)),
+      ("ixvm.params.span", pair.clone()),
+      ("ixvm.params.tagkey", fields(32)),
+      ("stark.io.info", pair.clone()),
+      ("kzg.io.div", Type::Field),
+    ] {
+      let host_site = HintSite {
+        channel: channel.into(),
+        key_type: pair.clone(),
+        r#type: out,
+        ..read1_site.clone()
+      };
+      assert!(WordHint::of(&host_site).is_none(), "{channel}");
+    }
   }
 }

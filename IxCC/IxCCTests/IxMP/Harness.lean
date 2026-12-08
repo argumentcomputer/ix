@@ -750,8 +750,10 @@ def ixccCompile (o : Opts) (p : Paths) (m : String) (exe : FilePath) (mode : Lis
     "-o", exe.toString ++ ".o", "--exe", exe.toString,
     "--stack", toString o.stack, "--region", toString o.region] ++ mode ++ ["--stats"] ++ extra)
 
-/-- The certified route: reference counting, validated optimisation, embedded certificate. -/
-def certifiedMode : List String := ["--rc", "on", "--opt", "--embed-cert", "--cert-mode", "01"]
+/-- The certified route: reference counting, validated optimisation, embedded certificate.
+Passes `--uncertified` (`--replay-only`) because S7-5's default `--certified` CLI refuses `--opt`;
+grounded verification of `--opt` executables runs via `ixmp-ground --exe` (`verifySoundShipped`). -/
+def certifiedMode : List String := ["--uncertified", "--rc", "on", "--opt", "--embed-cert", "--cert-mode", "01"]
 
 structure Verified where
   ok : Bool
@@ -762,10 +764,10 @@ structure Verified where
   bigNat : Bool
   deriving ToJson
 
-/-- `ixcc verify-exe`; accepted only as a plain executable without a BigNat line. -/
+/-- `ixcc verify-exe --uncertified`; accepted only as a plain executable without a BigNat line. -/
 def verifyExe (o : Opts) (exe : FilePath) (log : FilePath) : IO Verified := do
   let ixcc ← toolPath o.ixcc
-  let r ← exec ixcc ["verify-exe", exe.toString, "--stats"]
+  let r ← exec ixcc ["verify-exe", exe.toString, "--uncertified", "--stats"]
   IO.FS.writeFile log (r.stdout ++ r.stderr)
   let lines := r.stdout.splitOn "\n"
   let first := lines.headD ""
@@ -842,7 +844,7 @@ def firClosures (o : Opts) (p : Paths) (m : String) : IO FirClosures := do
   let ixcc ← toolPath o.ixcc
   let r ← exec ixcc ["compile", (p.out / s!"{m}.ixe").toString,
     "--equations", (p.out / s!"{m}.equations.json").toString, "--root", "entry",
-    "-o", (p.out / "subject-fir.o").toString, "--rc", "on", "--opt", "--dump-ir", "fir"]
+    "-o", (p.out / "subject-fir.o").toString, "--uncertified", "--rc", "on", "--opt", "--dump-ir", "fir"]
   IO.FS.writeFile (p.out / "subject.fir.txt") r.stdout
   let lines := r.stdout.splitOn "\n"
   let dispatchers := lines.countP fun l => !l.startsWith " " && hasSubstr l " [dispatch "
@@ -902,7 +904,7 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let mut bignat := "not built (no --bignat-lib)"
   if let some lib := o.bignatLib then
     let lib ← toolPath lib
-    let b ← ixccCompile o p f.natTwin p.natBignat ["--rc", "off", "--bignat", "--opt", "--bignat-lib", lib]
+    let b ← ixccCompile o p f.natTwin p.natBignat ["--uncertified", "--rc", "off", "--bignat", "--opt", "--bignat-lib", lib]
     IO.FS.writeFile (p.out / "nat-bignat.compile.log") (b.stdout ++ b.stderr)
     bignat := if b.exitCode == 0 then "built (diagnostic: --rc off --bignat --opt, no source-to-object theorem)"
       else s!"failed (exit {b.exitCode}): {firstLines b.stderr 3}"
@@ -1334,7 +1336,7 @@ def dump (o : Opts) (f : FixtureSpec) : IO Unit := do
   let ixcc ← toolPath o.ixcc
   let r ← exec ixcc ["compile", (p.out / s!"{f.subject}.ixe").toString,
     "--equations", (p.out / s!"{f.subject}.equations.json").toString, "--root", "entry",
-    "-o", (d / "subject.o").toString, "--rc", "on", "--opt",
+    "-o", (d / "subject.o").toString, "--uncertified", "--rc", "on", "--opt",
     "--dump-ir", "fir", "--dump-ir", "lir", "--dump-ir", "xl"]
   unless r.exitCode == 0 do
     throw (IO.userError s!"ixcc compile --dump-ir exited {r.exitCode}:\n{firstLines r.stderr 20}")

@@ -45,12 +45,14 @@ open Ix.Kernel
 open IxCCAiur.IxVM.Wire
 open IxCCAiur.IxVM.IxonWire
 
-/-- Pure kernel fuel (`2^40 ≥ 2^39`, `< 2^56`) used for `checkDeclsTrieFinalWithFinal` / `whnfFinal`
-inside `ClaimVerify` (enables exact `FuelErase` `exact2Pow39 = true`). -/
-def claimKernelFuel : Nat := 1099511627776
+/-- Pure kernel fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) used for
+`checkDeclsTrieFinalWithFinal` / `whnfFinal` inside `ClaimVerify` (enables exact `FuelErase`
+at `minFuel = 2^61`). -/
+def claimKernelFuel : Nat := 2305843009213693952
 
-/-- DFS / transitive-collection step fuel (`2^40 ≥ 2^39`, `< 2^56`, enables exact `FuelErase`). -/
-def claimWalkFuel : Nat := 1099511627776
+/-- DFS / transitive-collection step fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`,
+enables exact `FuelErase` at `minFuel = 2^61`). -/
+def claimWalkFuel : Nat := 2305843009213693952
 
 /-! ## Section 1: Claim Context & `Contains` (Variant 7) -/
 
@@ -8075,6 +8077,14 @@ def loadEvProofsCircuit (rt : WRoleTable) : List DigestWords → LoadedEnv → E
       | false => { ok := false, st := st, childDeps := [] }
       | true => { ok := true, st := r2.st, childDeps := listAppendDigestWords r1.childDeps r2.childDeps }
 
+/-- Verify that no role-bound address in `bs` (`rt.bound`) is remapped by channel-7 `modelKeys`. -/
+def noRoleBoundInModelKeysCV (mk : AddrModelTrie) : List WRoleBinding → Bool
+  | [] => true
+  | b :: rest =>
+    match addrModelLookup mk b.addr with
+    | some _ => false
+    | none => noRoleBoundInModelKeysCV mk rest
+
 /-- Check whether inductive `muts` block `blockAddr` takes the modeled route; if so,
 read untrusted channel-7 advice, authenticate its `recBlock`, install `auxKey ... .model`/`.iota`
 key overrides into `st.modelKeys`, record `blockAddr ↦ recBlock` in `st.modelRecBlocks`, and
@@ -8165,14 +8175,17 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
                           match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
+                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
                             let st2 : LoadedEnv :=
                               { st1 with
                                 adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
+                                modelKeys := match roleSafe with
+                                  | true => mk4
+                                  | false => st1.modelKeys
                                 modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
                             let nextW := listAppendWorkItem (mkWorkItems false recDeps)
                               (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                            { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 /-- Monomorphic result of loading/expanding one DFS node in `collectCircuitFuel`. -/
@@ -10497,7 +10510,9 @@ def verifyEvalCircuit (validator : Nat) (payload : ByteList) : Nat :=
       | some res => checkEvalEnvPair res.1 p.inKey p.outKey
 
 /-- Variant 10 (`Binding`, `validator == 3`) circuit verifier (strictly first-order, flat `DigestWords`;
-enforces `D5` all-108-roles-bound and `D2` all non-inert role seeds stored). -/
+enforces `D5` all-108-roles-bound, strict role equations `checkRoleEquationsStrictFO`, `res.1.hasStr`,
+`checkBindingRoleShapesFO`, and `D2` all non-inert role seeds stored, matching `PureVerify.verifyBindingStore`
+and `verifyBindingPure`). -/
 def verifyBindingCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 3 with
   | false => 0
@@ -10535,9 +10550,18 @@ def verifyBindingCircuit (validator : Nat) (payload : ByteList) : Nat :=
                     match checkRoleEquationsPure res.1 rt ev with
                     | false => 0
                     | true =>
-                      match seedsStoredCircuit rt st res.1.trie (nonInertBindingAddrs rt.bound) with
-                      | true => 1
+                      match checkRoleEquationsStrictFO res.1 rt ev with
                       | false => 0
+                      | true =>
+                        match res.1.hasStr with
+                        | false => 0
+                        | true =>
+                          match checkBindingRoleShapesFO res.1 with
+                          | false => 0
+                          | true =>
+                            match seedsStoredCircuit rt st res.1.trie (nonInertBindingAddrs rt.bound) with
+                            | true => 1
+                            | false => 0
 
 /-- Deterministic assumption-frontier extractor for `verifyClaimCircuit`:
 returns `some (rt, st)` iff the claim carries an `optAsm = some _` frontier and preparation
@@ -10795,14 +10819,17 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
                           match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
+                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
                             let st2 : LoadedEnv :=
                               { st1 with
                                 adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
+                                modelKeys := match roleSafe with
+                                  | true => mk4
+                                  | false => st1.modelKeys
                                 modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
                             let nextW := listAppendWorkItem (mkWorkItems false recDeps)
                               (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                            { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def loadBlockCachedPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)

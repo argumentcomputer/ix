@@ -260,7 +260,7 @@ theorem runs_peel {M : Model V env} {κ : CId → KKey} {Ok : CId → Levels →
   | (A, m) :: bs, n, Γ, t, t', b, h, hp => by
     have h' : Runs M κ Ok lps ls φ (idσ n) Γ t (.lam A (lamTele bs b) m) := h
     cases h' with
-    | lam _ hbody _ =>
+    | lam _ hbody _ | lamDen hbody _ =>
       rw [liftσ_idσ] at hbody
       have := runs_peel bs hbody (by simpa [IxCC.Src.peelLams] using hp)
       rw [show n + ((A, m) :: bs).length = n + 1 + bs.length by simp; omega]

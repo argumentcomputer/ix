@@ -1,4 +1,5 @@
 import IxCC.Exe.Plain.Exe
+import IxCC.Exe.CertShaped
 
 /-! Exact axiom fences for:
 1. Hardened `.ix.cert` v1 ELF64 trailer invariants (`X86.Exe.Cert.*`);
@@ -54,3 +55,12 @@ import IxCC.Exe.Plain.Exe
 
 /-- info: 'IxCC.Exe.Plain.verifyExeBytes_machine_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.verifyExeBytes_machine_sound
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesShaped_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesShaped_sound_at
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesShaped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesShaped_sound
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGrounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGrounded_sound

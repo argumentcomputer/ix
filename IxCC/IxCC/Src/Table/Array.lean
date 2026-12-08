@@ -326,10 +326,18 @@ def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Op
     | _ => none
   | .extract | .copySlice | .swap => none
 
-/-- Check a theorem-free pinned `Array` primitive entry `op` (same trust model as `checkPrim` for
-pinned `Nat` operations): exact 256-bit Ixon v5 address, safe 1-level-polymorphic declaration,
-exact Lean 4.34.1 type, and presence of pinned `Array.mk`/`List.nil`/`List.cons`/`Bool`
-constructors. -/
+/-- Check a theorem-free pinned `Array` primitive entry `op`: exact 256-bit Ixon v5 address, safe
+1-level-polymorphic declaration, exact Lean 4.34.1 type, and presence of pinned
+`Array.mk`/`List.nil`/`List.cons`/`Bool` constructors. It reads no body and asks for no theorem.
+What such an entry means is the source evaluator's hand-written list-level rule for the nine
+pinned array constants (F6a, `Program.arrayValue`). For every operation other than `Array.mk`,
+no theorem ties a theorem-free entry to the pinned Lean bodies, so it is refused by every
+grounding check (`wordB` refuses every `.array` entry, and `arrayB` refuses every theorem-free
+entry other than `Array.mk`, `IxCCGrounding.ArrayTheoremFree`; `Array.mk` is admitted in `arrayB`
+only as the `Array` structure's constructor key via `ArrayMkOk`). The standard shape check
+(`certOk`) has no rule for `.array` entries; the array-aware shape check (`certOkT`, E4) and
+array grounding (`groundPredA`, E1) cover certified runs whose other array operations carry their
+stored equation theorems. -/
 def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     Except String Unit := do
   unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do

@@ -1,13 +1,26 @@
-/-
-  Endpoint 1 native `Fp^3` STARK shrinker FFI bindings and envelope prefix checks.
-  Supports both `--stark-128` (transparent Protocol v6) and `--stark-128-zk`
-  (Protocol v6-zk, hiding by design, not formally stated) with zero trusted setup.
-  The hashes are 32-byte BLAKE3: about 85-bit post-quantum collision resistance.
--/
 module
+public import Lean.Data.Json
+public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
-public import Ix.FormalProver
 public import Ix.Store
+
+/-! # Endpoint 1 Native `Fp^3` STARK Shrinker Bridge (`Ix.Cli.StarkShrinker`)
+
+FFI bindings, envelope header decoders, and pinned-VK metadata parsers for Endpoint 1
+`IXSTARK6\0` v3 shrunk STARK proofs (zero trusted setup):
+- Supports `--stark` (alias `--stark-128`, transparent Protocol `v6`) and `--stark-zk`
+  (alias `--stark-128-zk`, Protocol `v6-zk`, hiding by design; CertiFRI proves Lean-model
+  ROM HVZK while no hiding property is proved for the shipped Rust prover).
+- Uses 32-byte `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling; `124b` single-proof /
+  `123b` multi-stage classical byte-ROM; `~61.7b` full-cap concrete ideal-sponge standard-QRO /
+  `~85b` BHT collision).
+- `CheckEnv` and `Catalog` roots shrink into `IXSTARK6\0` v3 envelopes (`1..=8` hops,
+  `maxAiurHops = 8`, across `lean-wide-v1`, `compiled-trace-v1`, and `lean-tiling2-v1`
+  lowerings). Pinned-VK `lean-tiling2-v1` envelopes (`1..=8` hops) verify via
+  `verifyAiurTiling2PinnedInputsRaw` + `parseTiling2PinnedMeta`, cross-checked in Lean mode by
+  `OuterCompact.outerAcceptsStrict`, `outerKeyChecksPinnedVk`, and `outerClaimOkTiling2Checked`.
+- All v3 shrinker keys are checked against the `shrinker` pins in `tools/formal-aiur.keys`
+  unless `--dev-keys` is explicitly passed. -/
 
 public section
 namespace Ix.Cli.StarkShrinker
@@ -21,11 +34,10 @@ def isShrunk (proof : ByteArray) : Bool :=
 
 /-- Schema version of an `IXSTARK6\0` envelope (bytes `9..11` little-endian), or
 `none` if `proof` does not start with the `IXSTARK6\0` magic or is truncated.
-- Version `1`: standalone `.ixa` Aiur shrinker (`Catalog` roots).
-- Version `2`: compact 1-circuit Plonkish `FixedRoot` (`B3_All`) shrinker.
-- Version `3`: either native 16-row `Blake3Air` Plonkish `FixedRoot` shrinker
-  (141-byte header) or Lean-compiled Aiur FRI-tailored shrinker (143-byte
-  header, disambiguated by `isAiurWideEnvelope`). -/
+- Version `1`: the retired standalone `.ixa` Aiur shrinker, which has no verifier.
+- Version `2`: the Plonkish `FixedRoot` shrinker, which has no verifier.
+- Version `3`: Lean-compiled Aiur shrinker (`CheckEnv` and `Catalog` roots; `lean-wide-v1`,
+  `compiled-trace-v1`, or `lean-tiling2-v1` lowering, `1..=8` hops). -/
 def envelopeVersion (proof : ByteArray) : Option UInt16 :=
   if isShrunk proof then
     match proof.data[magic.size]?, proof.data[magic.size + 1]? with
@@ -34,47 +46,47 @@ def envelopeVersion (proof : ByteArray) : Option UInt16 :=
   else
     none
 
-private def readU64LE? (b : ByteArray) (off : Nat) : Option UInt64 :=
-  if off + 8 <= b.size then
-    some (
-      (b.get! off).toUInt64 |||
-      ((b.get! (off + 1)).toUInt64 <<< 8) |||
-      ((b.get! (off + 2)).toUInt64 <<< 16) |||
-      ((b.get! (off + 3)).toUInt64 <<< 24) |||
-      ((b.get! (off + 4)).toUInt64 <<< 32) |||
-      ((b.get! (off + 5)).toUInt64 <<< 40) |||
-      ((b.get! (off + 6)).toUInt64 <<< 48) |||
-      ((b.get! (off + 7)).toUInt64 <<< 56))
+/-- Maximum supported recursion hops for `IXSTARK6\0` v3 Aiur envelopes (`MAX_AIUR_HOPS = 8`). -/
+def maxAiurHops : Nat := 8
+
+/-- Aiur outer circuit lowering carried in byte `19` (`magic.size + 10`) of an `IXSTARK6\0` v3
+envelope header (`crates/stark-shrinker/src/envelope.rs::AiurLowering`). -/
+inductive AiurLowering where
+  | leanWideV1
+  | compiledTraceV1
+  | leanTiling2V1
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Hop count of a v3 envelope (byte `18`: after the magic, the envelope,
+protocol and extension versions, the mode, FRI batching and codec bytes), or
+`none` when `proof` is not a v3 envelope or is truncated. -/
+def aiurEnvelopeHops (proof : ByteArray) : Option UInt8 :=
+  if envelopeVersion proof == some 3 then proof.data[magic.size + 9]? else none
+
+/-- Lowering tag of a v3 envelope (byte `19`: `1 = lean-wide-v1`, `2 = compiled-trace-v1`,
+`3 = lean-tiling2-v1`), or `none` when `proof` is not a v3 envelope, is truncated, or carries an
+unknown lowering tag. -/
+def aiurEnvelopeLowering (proof : ByteArray) : Option AiurLowering :=
+  if envelopeVersion proof == some 3 then
+    match proof.data[magic.size + 10]? with
+    | some 1 => some .leanWideV1
+    | some 2 => some .compiledTraceV1
+    | some 3 => some .leanTiling2V1
+    | _ => none
   else
     none
 
-/-- Disambiguate a version-`3` `IXSTARK6\0` envelope between the 143-byte
-Lean-compiled Aiur FRI-tailored header (`true`) and the 141-byte Plonkish
-`Blake3Air` header (`false`). -/
-def isAiurWideEnvelope (proof : ByteArray) : Bool :=
-  if envelopeVersion proof != some 3 then false
+/-- Whether a v3 `IXSTARK6\0` envelope uses Protocol `v6-zk` (`mode_tag = 2`,
+hiding) rather than transparent Protocol `v6` (`mode_tag = 1`), or `none` when
+`proof` is not a v3 envelope, is truncated, or carries another mode tag. -/
+def aiurEnvelopeIsZk (proof : ByteArray) : Option Bool :=
+  if envelopeVersion proof == some 3 then
+    match proof.data[magic.size + 6]? with
+    | some 1 => some false
+    | some 2 => some true
+    | _ => none
   else
-    let aiurExact :=
-      proof.size >= 143 &&
-      (let l := proof.get! 19; l >= 1 && l <= 3) &&
-      (proof.get! 134 <= 1) &&
-      (readU64LE? proof 135 == some (proof.size - 143).toUInt64)
-    if aiurExact then true
-    else
-      let plonkishExact :=
-        proof.size >= 141 &&
-        (readU64LE? proof 133 == some (proof.size - 141).toUInt64)
-      if plonkishExact then false
-      else
-        proof.size >= 143 &&
-        (let l := proof.get! 19; l >= 1 && l <= 3) &&
-        (let lb := (proof.get! 20).toUInt16 ||| ((proof.get! 21).toUInt16 <<< 8); lb >= 1 && lb <= 4) &&
-        (proof.get! 134 <= 1)
-
-/-- Hop count of an Aiur v3 envelope (byte `18`), or `none` when `proof` is not
-an Aiur v3 envelope or is truncated. -/
-def aiurEnvelopeHops (proof : ByteArray) : Option UInt8 :=
-  if isAiurWideEnvelope proof then proof.data[magic.size + 9]? else none
+    none
 
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in
 `tools/formal-aiur.keys`. -/
@@ -88,7 +100,9 @@ def pinnedVerifierDigest : IO ByteArray := do
 lowering: `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE` when both are set, else
 `repoRoot?`'s `MultiStark/.lake/build/bin/wide_export` with the cache
 `.lake/aiur/wide-export-cache` when that binary exists, else `("", "")`
-(standalone `.ixa` `compiled-trace-v1` lowering). Read only with `--dev-keys`. -/
+(standalone `.ixa` `compiled-trace-v1` lowering). Read only with development keys
+(`--dev-keys`); prover and verifier must call this with the same `repoRoot?`
+so they choose the same lowering. -/
 def resolveWideExport (repoRoot? : Option System.FilePath := none) : IO (String × String) := do
   match (← IO.getEnv "IX_WIDE_EXPORT"), (← IO.getEnv "IX_WIDE_EXPORT_CACHE") with
   | some bin, some cache =>
@@ -114,7 +128,15 @@ def devKeysWarning : String :=
     proofs and only `ix verify --dev-keys` accepts them"
 
 /-- `(outerArtifact, hop1Artifact, hop1Layout)` for the Aiur v3 shrinker with
-development keys (`--dev-keys`). -/
+development keys (`--dev-keys`):
+- The outer package is `IX_STARK_SHRINK_ARTIFACT` (the `StarkShrink` `.ixa`),
+  else `IX_COMPRESS_WRAP_ARTIFACT`, else `verifierPath`.
+- With `twoHop`, Hop 1 is `IX_COMPRESS_WRAP_ARTIFACT` (with optional
+  `IX_COMPRESS_WRAP_LAYOUT`), else `IX_STARK_SHRINK_ARTIFACT`; with neither,
+  the shrink runs in one hop over `verifierPath`.
+
+Without development keys none of these variables is read: the shrinker runs
+in its pinned configuration over the pinned recursive verifier artifact. -/
 def resolveAiurArtifacts (verifierPath : String) (twoHop : Bool) :
     IO (String × String × String) := do
   let shrinkEnv? ← nonEmptyEnv "IX_STARK_SHRINK_ARTIFACT"
@@ -149,18 +171,30 @@ def noteIgnoredDevVariables : IO Unit := do
 /-- The text the shrinker pins are read from (`tools/formal-aiur.keys`). -/
 def pinText : String := Ix.FormalAiurKeys.text
 
-/-- Shrink an inner Protocol `v6` proof into a self-verified `IXSTARK6\0` v3
-Aiur envelope (143-byte header) with the Lean-compiled Aiur shrinker. -/
+/-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) into a
+self-verified `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker,
+under `OuterFriParams` (`lb=4, mla=3, lfp=8`) with `compact-v1` encoding.
+Without `devKeys` the shrink runs in the pinned configuration (1-hop
+`compiled-trace-v1` over `outerArtifact`, or `1..=8`-hop `lean-tiling2-v1`
+verified via `verifyAiurTiling2PinnedInputsRaw`); the derived key must equal its
+`shrinker` pin in `pins`, and the Hop-1 and exporter arguments must be empty for
+wide lowering. With `devKeys` the pins are not read, the envelope is marked as a
+development proof, and wide lowering runs in 1 hop when `hop1Artifact = ""`, else
+2 (`CompressWrap`, then `StarkShrink`). -/
 @[extern "rs_stark_shrinker_shrink_aiur"]
 opaque shrinkAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
   (hop1Artifact hop1LayoutPath : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk compact hasDevice : Bool) (device : UInt32)
-  (wideExportBin wideExportCache : @& String)
+  (wideExportBin wideExportCache spillDir : @& String)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
 
-/-- Independently verify an `IXSTARK6\0` v3 Aiur envelope (143-byte header). -/
+/-- Independently verify an `IXSTARK6\0` v3 Aiur envelope against trusted local
+`.ixa` package(s), expected inner VK digest, and expected claim digest,
+returning the formatted honest trust & ZK metadata banner. Without `devKeys`
+the envelope must be a pinned-key proof whose key, and the key derived from
+`outerArtifact`, equal the `shrinker` pin in `pins`. -/
 @[extern "rs_stark_shrinker_verify_aiur"]
 opaque verifyAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
@@ -169,60 +203,158 @@ opaque verifyAiurRaw
   (wideExportBin wideExportCache : @& String)
   (pins : @& String) (devKeys : Bool) : IO String
 
+/-- [`verifyAiurRaw`], returning the banner and what an independent verifier of the outer proof
+reads (`OuterInputs.parse`). -/
+@[extern "rs_stark_shrinker_verify_aiur_inputs"]
+opaque verifyAiurInputsRaw
+  (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
+  (hop1Artifact hop1LayoutPath : @& String)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (wideExportBin wideExportCache : @& String)
+  (pins : @& String) (devKeys : Bool) : IO ByteArray
+
+/-- Independently verify a `lean-tiling2-v1` (`1..=8`-hop) `IXSTARK6\0` v3 envelope directly
+from compact pinned outer VK bytes and JSON claim-shape/hop-pin metadata, gated by
+`tools/formal-aiur.keys` (`1..=8 lean-tiling2-v1` pins) unless `devKeys = true`. -/
+@[extern "rs_stark_shrinker_verify_aiur_tiling2_pinned"]
+opaque verifyAiurTiling2PinnedRaw
+  (outerVkBytes expectedOuterVkDigest : @& ByteArray)
+  (metaJson : @& String)
+  (expectedOuterMetaDigest : @& ByteArray)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (pins : @& String) (devKeys : Bool) : IO String
+
+/-- [`verifyAiurTiling2PinnedRaw`], returning the banner and `OuterProofInputs` bytes
+(`OuterInputs.parse`, with empty `fixed` for Lean Decision #7 pinned-VK structural checking via
+`OuterCompact.outerKeyChecksPinnedVk`). -/
+@[extern "rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs"]
+opaque verifyAiurTiling2PinnedInputsRaw
+  (outerVkBytes expectedOuterVkDigest : @& ByteArray)
+  (metaJson : @& String)
+  (expectedOuterMetaDigest : @& ByteArray)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (pins : @& String) (devKeys : Bool) : IO ByteArray
+
+private def parseNatArray (label : String) (j : Lean.Json) : Except String (Array Nat) := do
+  let arr ← j.getArr? |>.mapError fun e => s!"{label}: {e}"
+  arr.mapM fun x => x.getNat? |>.mapError fun e => s!"{label}: {e}"
+
+private def parseRequestTemplate (label : String) (j : Lean.Json) :
+    Except String (Array (Array Nat)) := do
+  let rows ← j.getArr? |>.mapError fun e => s!"{label}: {e}"
+  if rows.isEmpty then
+    throw s!"{label}: request_template must be non-empty"
+  rows.mapM fun r => parseNatArray label r
+
+private def parseTiling2ClaimSpecJson (label : String) (j : Lean.Json) :
+    Except String BatchVerifier.OuterTiling2ClaimSpec := do
+  let shardWidth ← (j.getObjValAs? Nat "shard_width").mapError fun e =>
+    s!"{label}.shard_width: {e}"
+  let tmplJson ← (j.getObjVal? "request_template").mapError fun e =>
+    s!"{label}.request_template: {e}"
+  let requestTemplate ← parseRequestTemplate s!"{label}.request_template" tmplJson
+  return { shardWidth, requestTemplate }
+
+private def parseTiling2Entrypoint (name : String) : Except String Bool :=
+  match name with
+  | "CompressWrap::verify_root" | "FixedHop::verify_root" => .ok true
+  | "MultiStark::verify_multi_stark_proof" | "FixedHop::verify_pinned" => .ok false
+  | other =>
+    .error s!"unknown lean-tiling2-v1 entrypoint `{other}` \
+      (expected CompressWrap::verify_root, MultiStark::verify_multi_stark_proof, \
+      FixedHop::verify_root, or FixedHop::verify_pinned)"
+
+private def parseHopPinJson (idx : Nat) (j : Lean.Json) :
+    Except String BatchVerifier.OuterHopPin := do
+  let vkHex ← (j.getObjValAs? String "vk_digest").mapError fun e =>
+    s!"hop_pins[{idx}].vk_digest: {e}"
+  let some vkAddr := Address.fromString vkHex
+    | throw s!"hop_pins[{idx}].vk_digest: expected 64 lowercase hex digits, got '{vkHex}'"
+  let entryCallChannel ← (j.getObjValAs? Nat "entry_call_channel").mapError fun e =>
+    s!"hop_pins[{idx}].entry_call_channel: {e}"
+  let entryFnIndex ← (j.getObjValAs? Nat "entry_fn_index").mapError fun e =>
+    s!"hop_pins[{idx}].entry_fn_index: {e}"
+  let tiling2Spec? ← match j.getObjVal? "tiling2_claim_shape" with
+    | .ok Lean.Json.null => pure none
+    | .ok shapeJson =>
+      some <$> parseTiling2ClaimSpecJson s!"hop_pins[{idx}].tiling2_claim_shape" shapeJson
+    | .error _ => pure none
+  return { vkDigest := vkAddr.hash, entryCallChannel, entryFnIndex, tiling2Spec? }
+
+/-- Parse `lean-tiling2-v1` pinned-VK metadata JSON (exact Lean mirror of
+`crates/ffi/src/shrinker.rs::parse_tiling2_pinned_meta`) into `BatchVerifier.OuterTiling2ClaimCheck`
+for live `OuterCompact.outerClaimOkTiling2Checked` verification across `1..=8` hops. -/
+def parseTiling2PinnedMeta (metaJson : String) :
+    Except String BatchVerifier.OuterTiling2ClaimCheck := do
+  let j ← Lean.Json.parse metaJson |>.mapError fun e =>
+    s!"invalid lean-tiling2-v1 pinned metadata JSON: {e}"
+  let entryName ← (j.getObjValAs? String "entrypoint").mapError fun e =>
+    s!"lean-tiling2-v1 metadata entrypoint: {e}"
+  let statementRoot ← parseTiling2Entrypoint entryName
+  let spec ← parseTiling2ClaimSpecJson "lean-tiling2-v1 metadata" j
+  let hopPins : List BatchVerifier.OuterHopPin ← match j.getObjVal? "hop_pins" with
+    | .ok Lean.Json.null => pure []
+    | .ok arrJson =>
+      let arr ← arrJson.getArr? |>.mapError fun e => s!"lean-tiling2-v1 metadata hop_pins: {e}"
+      let mut out : Array BatchVerifier.OuterHopPin := #[]
+      for i in [0:arr.size] do
+        out := out.push (← parseHopPinJson i arr[i]!)
+      pure out.toList
+    | .error _ => pure []
+  let hops := hopPins.length + 1
+  if hops > maxAiurHops then
+    throw s!"lean-tiling2-v1 metadata specifies {hops} hops (maximum supported is {maxAiurHops})"
+  if hops ≥ 2 && !statementRoot then
+    throw s!"{hops}-hop lean-tiling2-v1 metadata requires a statement-root entrypoint \
+      (`CompressWrap::verify_root` or `FixedHop::verify_root`), got `{entryName}`"
+  return { spec, statementRoot, hopPins }
+
+/-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it
+is hiding, the outer FRI profile's name (`balanced`, `fast`, `compact`), the outer verifying key
+in CertiFRI's byte layout, derived by the Rust shrinker from the pinned package, the expected
+claim (CertiFRI's claims encoding), the compact proof bytes of the envelope and the outer
+system's fixed traces. -/
+structure OuterInputs where
+  zk : Bool
+  profile : String
+  key : ByteArray
+  claims : ByteArray
+  proof : ByteArray
+  /-- The outer system's fixed traces, from the Rust shrinker
+  (`stark_shrinker::fixed_trace_bytes`). -/
+  fixed : ByteArray
+
+private def readU32 (b : ByteArray) (pos : Nat) : Option Nat :=
+  if pos + 4 ≤ b.size then
+    some ((List.range 4).foldr (fun i acc => acc * 256 + (b.get! (pos + i)).toNat) 0)
+  else none
+
+private def readPart (b : ByteArray) (pos : Nat) : Option (ByteArray × Nat) := do
+  let len ← readU32 b pos
+  if pos + 4 + len ≤ b.size then some (b.extract (pos + 4) (pos + 4 + len), pos + 4 + len)
+  else none
+
+/-- The banner and the inputs `verifyAiurInputsRaw` returns. -/
+def OuterInputs.parse (b : ByteArray) : Option (String × OuterInputs) := do
+  let (banner, p0) ← readPart b 0
+  let zk ← if p0 < b.size then some (b.get! p0 != 0) else none
+  let (profile, p1) ← readPart b (p0 + 1)
+  let (key, p2) ← readPart b p1
+  let (claims, p3) ← readPart b p2
+  let (proof, p4) ← readPart b p3
+  let (fixed, p5) ← readPart b p4
+  if p5 != b.size then none
+  let banner ← String.fromUTF8? banner
+  let profile ← String.fromUTF8? profile
+  return (banner, { zk, profile, key, claims, proof, fixed })
+
 /-- The `shrinker` lines of `tools/formal-aiur.keys`, derived from the
-recursive verifier artifact `outerArtifact`. -/
+recursive verifier artifact `outerArtifact` (which must hash to
+`expectedOuterDigest`): one key of the pinned configuration per admitted
+`(mode, profile)`. Builds each outer system on the CPU without proving. -/
 @[extern "rs_stark_shrinker_aiur_pins"]
 opaque aiurPinLines (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray) :
   IO String
-
-/-- Shrink an inner Protocol `v6` proof into a self-verified `IXSTARK6\0` v1
-envelope under `--stark-128` (`isZk = false`) or `--stark-128-zk` (`isZk = true`)
-using the Aiur recursive verifier `.ixa` artifact. -/
-@[extern "rs_stark_shrinker_shrink"]
-opaque shrinkRaw (verifierArtifact : @& String) (expectedArtifactDigest : @& ByteArray)
-  (innerVk innerClaims innerProof : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32) : IO ByteArray
-
-/-- Independently verify an `IXSTARK6\0` v1 envelope against the pinned verifier
-artifact, expected inner VK digest, and expected claim digest, returning the
-formatted honest trust & ZK metadata banner. -/
-@[extern "rs_stark_shrinker_verify"]
-opaque verifyRaw (verifierArtifact : @& String) (expectedArtifactDigest : @& ByteArray)
-  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray) : IO String
-
-/-- Shrink a normalized `FixedRoot` aggregate root (`CheckEnv`) into a compact
-`~400 KiB` 1-circuit Plonkish `IXSTARK6\0` v2 envelope under `--stark-128`
-(`isZk = false`) or `--stark-128-zk` (`isZk = true`). -/
-@[extern "rs_stark_shrinker_shrink_fixed_root"]
-opaque shrinkFixedRootRaw (innerVk layoutBytes innerProof expectedClaim : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32) : IO ByteArray
-
-/-- Shrink a normalized `FixedRoot` aggregate root (`CheckEnv`) into a compact
-`~400 KiB` 1-circuit Plonkish `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`)
-envelope with explicit `blake3Air`, `compactRoot`, and `ProverKeyCache` options
-(`cacheDir` / `cacheMode` fall back to `IX_EP1_CACHE_DIR` / `IX_EP1_CACHE_MODE`
-when empty). -/
-@[extern "rs_stark_shrinker_shrink_fixed_root_with_options"]
-opaque shrinkFixedRootWithOptionsRaw
-  (innerVk layoutBytes innerProof expectedClaim : @& ByteArray)
-  (cacheDir cacheMode : @& String)
-  (isZk compact blake3Air compactRoot hasDevice : Bool)
-  (device : UInt32) : IO ByteArray
-
-/-- Independently verify a compact 1-circuit Plonkish `IXSTARK6\0` v2/v3 envelope
-against the trusted aggregate verifying key, release `FixedRoot` layout, and
-expected statement bytes (no `.ixa` recursive verifier artifact required),
-returning the formatted honest trust & ZK metadata banner. -/
-@[extern "rs_stark_shrinker_verify_fixed_root"]
-opaque verifyFixedRootRaw (innerVk layoutBytes envelope expectedClaim : @& ByteArray) : IO String
-
-/-- Independently verify a compact 1-circuit Plonkish `IXSTARK6\0` v2 (`B3_All`)
-or v3 (`Blake3Air`) envelope against the trusted `aggr` system, accepting both
-standard binary normalized roots (`innerVk`) and compact 8-ary normalized roots
-(whose verifying key is derived on demand from trusted `aggr` + `layoutBytes`). -/
-@[extern "rs_stark_shrinker_verify_fixed_root_with_system"]
-opaque verifyFixedRootWithSystemRaw (aggr : @& FormalProver.System)
-  (innerVk layoutBytes envelope expectedClaim : @& ByteArray) : IO String
 
 end Ix.Cli.StarkShrinker
 end

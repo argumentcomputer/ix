@@ -60,7 +60,7 @@ def ixFixture (a : Assert) : IO (Array String) := do
   let dir := fixtures / "src-diag"
   let mut out := #[]
   for (stem, name, expected) in [("diag", "SrcDiag.rootPartial", "opaque"),
-      ("diag", "SrcDiag.rootMixHash", "opaque"), ("diag", "SrcDiag.rootFloat", ""),
+      ("diag", "SrcDiag.rootMixHash", ""), ("diag", "SrcDiag.rootFloat", ""),
       ("diag", "SrcDiag.rootClassical", "relevant-axiom"), ("sorry", "SrcDiag.rootSorry", "kernel"),
       ("diag", "SrcDiag.rootOpaqueId", "")] do
     let bytes ← IO.FS.readBinFile (dir / s!"{stem}.ixe")

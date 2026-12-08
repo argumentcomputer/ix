@@ -72,15 +72,7 @@ universe u
 
 /-! ## The shape side -/
 
-/-- **The shape side of the check** at root `root` of `n` parameters and first-order result type
-`res` (see the module note). -/
-def shapeRootB (src : Program) (sc : Shape2.Cert) (root : CId) (n : Nat) : FoTy → Bool
-  | .nat =>
-    decide ((root, ([] : Levels), Shape2.arrows (List.replicate n .nat) .nat) ∈ sc.insts) &&
-      decide (Recheck.resultTy src root = some .nat)
-  | .enum D =>
-    decide ((root, ([] : Levels), Shape2.arrows (List.replicate n .nat) (.enum D)) ∈ sc.insts) &&
-      (Shape2.lookupEnum sc.enums D).isSome
+-- `shapeRootB` lives in production `IxCC.Ground.Pipeline`.
 
 /-- **SrcEval returns canonical forms, from the shape check.** A certificate that passes `certOk`
 and lists root 0's instance at its result type: whatever SrcEval returns at root 0 on literals is a
@@ -165,36 +157,7 @@ theorem neverWrong_of_groundShape {acc : Src.KernelFront.Accepted} {a : Recheck.
 
 /-! ## The combined check -/
 
-/-- **The pipeline check with the shape check**: `groundCheck` on what the certificate checker
-checked (`groundCheckRecheck`), then `certOk` on the checked source and the shape side at root 0.
-`.ok abi`: the calling convention `groundCheck` validated. -/
-def groundShapeCheck (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
-    (sc : Shape2.Cert) (target : Ixon.Address) : Except String Abi :=
-  match groundCheckRecheck inp c a target with
-  | .error e => .error e
-  | .ok abi =>
-    match a.src.roots.head? with
-    | none => .error "noRoot"
-    | some (_, root) =>
-      match resTy a.src root with
-      | none => .error "resultType"
-      | some res =>
-        if Shape2.certOk a.src sc then
-          if shapeRootB a.src sc root (arityOf a.src root) res then .ok abi
-          else .error "shape: the certificate does not list root 0 at its first-order type"
-        else .error "shape: certOk refused the certificate"
-
-/-- The same, with the certificate the untrusted producer proposes for root 0 (at most 4000
-steps; a certificate of 4000 instances or more is refused unchecked: the producer's instance list
-is quadratic, and `Closures.polyRec` does not converge). -/
-def groundShapeCheckP (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
-    (target : Ixon.Address) : Except String Abi :=
-  match a.src.roots.head? with
-  | none => .error "noRoot"
-  | some (_, root) =>
-    let sc := Shape2.Produce.produce a.src root 400 4000
-    if sc.insts.length < 4000 then groundShapeCheck inp c a sc target
-    else .error "shape: the producer did not converge (4000 instances)"
+-- `groundShapeCheck` and `groundShapeCheckP` live in production `IxCC.Ground.Pipeline`.
 
 /-- **What the combined check establishes**: `groundCheck`'s `GroundOk`, and on every input of the
 claim's arity the two facts about SrcEval the composed theorems take as hypotheses. -/
@@ -310,14 +273,7 @@ theorem GroundOk.target_key {acc : Src.KernelFront.Accepted} {src : Program} {I 
 
 /-! ## The check a `compile` calls, and the theorem about it -/
 
-/-- **The tier-1 check**: the committed environment the checker ingested has the claim's root and
-role table, and the combined check accepts the claim's target at the claim's calling convention. -/
-def tier1Check (claim : Claim) (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
-    (sc : Shape2.Cert) : Bool :=
-  decide (inp.env.root = claim.env) && decide (inp.env.bindingAddress = some claim.roleTable) &&
-    match groundShapeCheck inp c a sc claim.target with
-    | .ok abi => decide (abi = claim.abi)
-    | .error _ => false
+-- `tier1Check` lives in production `IxCC.Ground.Pipeline`.
 
 /-- **The tier-1 check is sound**: if ingress accepted the committed environment at the claim's
 limits, the certificate checker and the executable writer accepted, and `tier1Check` returned

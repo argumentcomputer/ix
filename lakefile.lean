@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package ix where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
   -- Lean's link-time stubs; each library is itself linked with -z defs. The
@@ -16,13 +16,13 @@ require ixvm from "IxVM"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "2baa40411f32521987069a8526ac3db50c7a5154"
+  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "2baa40411f32521987069a8526ac3db50c7a5154" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920" / "Proofs"
 
 require LSpec from git
-  "https://github.com/argumentcomputer/LSpec" @ "d8eb3e0d9a8e33fc116e6700df0418a1d8114508"
+  "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
 
 /- The pinned package supplies the pure Lean hash and host C/Rust
 accelerators. -/
@@ -49,11 +49,9 @@ The Rust static libraries use `target` + `moreLinkObjs` instead of `extern_lib` 
 - Other application targets inherit `ix_rs` (`parallel`, plus opt-in `cuda`)
   from the `Ix` `lean_lib`.
 
-Compression runs inside `ix`. Its final backends (`plonk`, `groth16`) are
-compiled into `ix_rs_net` only, so other executables never build Go. With
-`cuda`, the native libraries (multi-stark's, the BN254 KZG/PLONK library and,
-for Groth16, ICICLE) are copied to `.lake/build/lib` and found through
-`$ORIGIN/../lib`; each Rust archive target links them itself.
+Compression runs inside `ix`. With `cuda`, the native libraries (multi-stark's
+and the KZG/PLONK CUDA libraries) are copied to `.lake/build/lib` and found
+through `$ORIGIN/../lib`; each Rust archive target links them itself.
 
 Each Rust staticlib target traces its Rust sources, manifests and build env
 vars via Lake so Cargo only runs when inputs change. Every feature selection
@@ -96,18 +94,21 @@ def cudaEnabled : IO Bool := do
 programs (`formal_generated`). -/
 def nativeExecutors : Bool := true
 
+/-- Whether native executors are enabled after checking `IX_NATIVE_EXECUTORS=0`
+(or `false`/`no`) for lightweight or CI builds. -/
+def nativeExecutorsEnabled : IO Bool := do
+  if !nativeExecutors then return false
+  let disabled := (← IO.getEnv "IX_NATIVE_EXECUTORS") matches some "0" | some "false" | some "no"
+  return !disabled
+
 /-- Rust feature selection shared by compilation and native runtime linkage.
 IX_NO_PAR=1 disables parallel; `cudaEnabled` enables CUDA. `native` links the
 generated native executors (`formal_generated`), and with
 IX_FORMAL_COMPILED_TRACE=1 also the generated CUDA trace writers of formal
-IxVM (`AIUR_GPU_TRACE=compiled`). For `net` (the `ix` CLI), IX_PLONK and
-IX_GROTH16 add those final compression backends, which otherwise end at the
-recursive KZG proof; with CUDA, Groth16 links an installed ICICLE library. -/
+IxVM (`AIUR_GPU_TRACE=compiled`). -/
 def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool := false) :
     IO (Array String) := do
   let mut features := #[]
-  if net && (← enabled "IX_PLONK") then features := features.push "plonk"
-  if net && (← enabled "IX_GROTH16") then features := features.push "groth16"
   if (← IO.getEnv "IX_NO_PAR") != some "1" then features := features.push "parallel"
   if ← cudaEnabled then features := features.push "cuda"
   if native then
@@ -213,7 +214,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_PLONK", "IX_GROTH16", "IX_FORMAL_COMPILED_TRACE"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -303,6 +304,7 @@ target formal_generated pkg : FilePath := do
   let cuda ← cudaEnabled
   let compiledTrace ← formalCompiledTraceEnabled
   let genCuda := cuda && compiledTrace
+  let ixvmA ← enabled "IX_CODEGEN_IXVM_A"
   let directory := pkg.buildDir / "formal-generated"
   buildFileAfterDep (directory / "inputs") codegen (extraDepTrace := do
       let artifactTrace (envVar : String) : IO String := do
@@ -315,15 +317,33 @@ target formal_generated pkg : FilePath := do
             return s!"{path}@{h}"
           else
             return s!"{path}@missing"
+      let compiledIxvmTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
+      let compiledIxvmPinEnvTrace ← artifactTrace "IX_IXVM_COMPILED_PIN"
+      let envVal (name : String) : IO String := return (← IO.getEnv name).getD ""
+      let compiledPinDigestEnv ← envVal "IX_IXVM_COMPILED_PIN_DIGEST"
+      let compiledDigestEnv ← envVal "IX_IXVM_COMPILED_DIGEST"
+      let compiledVkDigestEnv ← envVal "IX_IXVM_COMPILED_VK_DIGEST"
+      let aggrFixedIxvmVkEnv ← envVal "IX_AGGR_FIXED_IXVM_VK"
       let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let ixvmCPinPath := pkg.dir / "tools" / "ixvm-c.pin.json"
+      let ixvmCPinTrace ← if ← ixvmCPinPath.pathExists then
+        pure (toString (Hash.ofByteArray (← IO.FS.readBinFile ixvmCPinPath)))
+      else
+        pure "missing"
       let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
+        s!"ixvmA={ixvmA};compiledIxvm={compiledIxvmTrace};compiledIxvmPin={compiledIxvmPinEnvTrace};" ++
+        s!"compiledPinDigest={compiledPinDigestEnv};compiledDigest={compiledDigestEnv};" ++
+        s!"compiledVkDigest={compiledVkDigestEnv};aggrFixedIxvmVk={aggrFixedIxvmVkEnv};" ++
+        s!"ixvmCPin={ixvmCPinTrace};" ++
         s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString
-      args := #[directory.toString] ++ (if genCuda then #["--cuda"] else #[])
+      args := #[directory.toString]
+        ++ (if genCuda then #["--cuda"] else #[])
+        ++ (if ixvmA then #["--ixvm-a"] else #[])
       cwd := pkg.dir
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
@@ -334,20 +354,22 @@ target formal_generated pkg : FilePath := do
         if entry != inputsPath && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
-    let mut manifest := s!"cuda {genCuda}\n"
+    let mut manifest := s!"cuda {genCuda}\nixvm-a {ixvmA}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
     IO.FS.writeFile inputsPath manifest
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
-executors generated from the certified programs. -/
+executors generated from the certified programs (unless disabled by
+`IX_NATIVE_EXECUTORS=0` or `nativeExecutors := false`). -/
 target ix_rs_net pkg : FilePath := do
-  let generated? ← if nativeExecutors then
+  let useNative ← nativeExecutorsEnabled
+  let generated? ← if useNative then
       some <$> formal_generated.fetch
     else pure none
-  let features ← cargoFeatures (net := true) (native := nativeExecutors)
-  buildRustStatic pkg features (← cargoArgs (net := true) (native := nativeExecutors)) "net" generated?
+  let features ← cargoFeatures (net := true) (native := useNative)
+  buildRustStatic pkg features (← cargoArgs (net := true) (native := useNative)) "net" generated?
 
 end FFI
 
@@ -363,10 +385,16 @@ input_file formalAiurKeys where
   path := "tools/formal-aiur.keys"
   text := true
 
+/-- The committed certified-build provenance pin of the default compiled
+IxVM (`IxVM-C`) artifact. -/
+input_file ixvmCPin where
+  path := "tools/ixvm-c.pin.json"
+  text := true
+
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
-whenever the pin file changes. -/
+whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
-  needs := #[formalAiurKeys]
+  needs := #[formalAiurKeys, ixvmCPin]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
@@ -387,6 +415,20 @@ lean_exe ix where
   supportInterpreter := true
   moreLinkObjs := #[ix_rs_net]
 
+/-- Standalone IxCK certified kernel checker and host admission verifier
+(`ixck check`, `ixck verify-host`). -/
+lean_exe ixck where
+  root := `Ix.Cli.IxckMain
+  moreLinkObjs := #[ix_rs]
+
+/-- Standalone certified Lean-to-Ixon compiler (`ix compile`), linked against
+`ix_rs` without `formal_generated` so compiled-IxVM artifact builds have no
+build-graph cycle through `ix`. -/
+lean_exe «ix-compile» where
+  root := `Ix.Cli.CompileMain
+  supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
+
 /-- FRI soundness estimates for a key's instance (`docs/stark-parameters.md`). -/
 lean_exe «fri-security» where
   root := `Scripts.FriSecurity
@@ -403,7 +445,8 @@ lean_exe «gen-paper-fixtures» where
 
 section Tests
 
-lean_lib Tests
+lean_lib Tests where
+  moreLeanArgs := #["-Dcompiler.extract_closed=false"]
 
 /-- The certified entry's host cases (`Tests.Ix.Kernel.EntryCaseDefs`), built as a
 library of their own so that suites can import them at run time (some host cases
@@ -432,6 +475,42 @@ lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
 
+/-- The Lean key calculation and its root-checking modules. Keeping these
+modules in their own Lake library leaves `ix_rs` out of both audit executables.
+The IxVM and MultiStark program modules import `Blake3.Rust` to compute source
+identities, so their BLAKE3 archive is also linked. Key construction, key
+comparison and the retained-function checks use their Lean implementations. -/
+lean_lib IxFormalKeyLean where
+  roots := #[`Ix.FormalKeyLean]
+  globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
+    `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
+    `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,
+    `Ix.Cert.MultiStark.ConsumerKeyCheck,
+    `Ix.Cert.MultiStark.FormalKey,
+    `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
+    `Ix.Cert.MultiStark.IxVMKey,
+    `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
+    `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
+    `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
+    `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
+    `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
+    `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
+    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
+    `Ix.Cert.ProgramBridge.Retained].map .one
+
+/-- Byte parity of the Lean-computed verifying keys of the certified programs
+with keys Rust wrote (`Tests/Ix/KeyParity.lean`). -/
+lean_exe «key-parity» where
+  root := `Tests.Ix.KeyParity
+  supportInterpreter := true
+
+/-- The root-message checks of the IxVM program (`Tests/Ix/RootChecks.lean`): the runnable
+hypothesis of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`. -/
+lean_exe «root-checks» where
+  root := `Tests.Ix.RootChecks
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
@@ -445,7 +524,7 @@ lean_exe «formal-package-tests» where
 lean_exe IxTests where
   root := `Tests.Main
   supportInterpreter := true
-  needs := #[`@/ix, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
+  needs := #[`@/ix, `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
   moreLinkObjs := #[ix_rs_test]
 
 /-- IxVM circuit-verdict and FFT-pin test runner (`--tier ci:ixvm`,
@@ -614,6 +693,9 @@ inductive ModuleExclusionKind where
   /-- A reproducer Lean itself rejects, kept so that `suite`'s record is
   complete; the suite expects `firstError`. -/
   | rejectedFixture (suite : String) (firstError : String)
+  /-- A module built from a nested workspace package (e.g. `IxCCAiur`) because it
+  imports modules defined in that nested package. -/
+  | nestedPackage (pkg : String)
 
 /-- A `.lean` file under a covered directory that `check-modules` leaves out. -/
 structure ModuleExclusion where
@@ -639,7 +721,10 @@ def moduleExclusions : Array ModuleExclusion := #[
     kind := .data },
   { module := `Tests.Fixtures.toolchains.Regenerate
     reason := "the toolchain fixtures' regeneration recipe, run with `lean --run`"
-    kind := .script }]
+    kind := .script },
+  { module := `Tests.Ix.TogetherCompat
+    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.H3.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
+    kind := .nestedPackage "IxCCAiur" }]
 
 /-- The directories whose modules `check-modules` builds, with the root files.
 `IxCK/` (its own package, globbed, `lake -d IxCK build --wfail`) and
@@ -699,6 +784,8 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   s.startsWith "Ix.Cert.Aggr." ||
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
+  s.startsWith "Ix.Cert.Release05." ||
+  s.startsWith "Ix.Cert.Pq." ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||

@@ -2705,6 +2705,24 @@ theorem run_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq (clockMap P) (firRun P i) (firRun (run P) i) :=
   unpackJpProg_sim P i
 
+/-- Call-level simulation for `SpecInline.run`: every call of `f` on `args` in `P` is simulated
+by the same call in `run P` at the same clock. -/
+theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
+    Sim Eq (clockMap P) (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) := by
+  let P1 := unpackJpStep P
+  let P2 := unpackJpStep P1
+  let P3 := unpackJpStep P2
+  have s12 : Sim Eq id (fun k => Fir.run P k f args) (fun k => Fir.run P2 k f args) :=
+    (Sim.comp (Fir.run_mono P2 f args) (unpackJpStep_call_sim P f args)
+      (unpackJpStep_call_sim P1 f args)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13 : Sim Eq id (fun k => Fir.run P k f args) (fun k => Fir.run P3 k f args) :=
+    (Sim.comp (Fir.run_mono P3 f args) s12 (unpackJpStep_call_sim P2 f args)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s : Sim Eq id (fun k => Fir.run P k f args) (fun k => Fir.run (run P) k f args) :=
+    (Sim.comp (Fir.run_mono (run P) f args) s13 (dropDeadCtorProg_call_sim P3 f args)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  exact s
+
 theorem run_retained (P : Program) (i : Nat × List Nat) :
     Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=
   (run_sim P i).refines (Lang.mono P i) (Lang.mono (run P) i)

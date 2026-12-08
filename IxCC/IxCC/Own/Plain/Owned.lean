@@ -63,7 +63,7 @@ def ctor0Valid (ctors : List Lam.CtorInfo) (c : Fir.CtorInfo) : Bool :=
   | none => true
 
 /-- One path's ownership context. `total` is the sum of `own` (kept so that terminals cost O(1)).
-`pbrw` holds caller-backed function-lifetime borrowed variables (parameters marked `@borrowed`
+`pbrw` holds caller-backed function-lifetime borrowed variables (parameters marked `@[borrowed]`
 and variables projected or copied from them); unlike epoch-scoped `brw`, `pbrw` survives releases
 and calls for the lifetime of the activation.
 `ctorOf` records known constructor keys from enclosing `case` arms; `projOf` records projections
@@ -108,7 +108,7 @@ def setImm (Γ : Ctx) (x : Var) : Ctx :=
            uniq := Γ.uniq.erase x, total := Γ.total - Γ.tokens x }
 
 /-- `x` is a table-valid immediate (literal, erased, prim/bool, or valid 0-arity ctor),
-safe to pass to `@unique` parameters and return from `@unique` functions. -/
+safe to pass to `@[unique]` parameters and return from `@[unique]` functions. -/
 def setImmUniq (Γ : Ctx) (x : Var) : Ctx :=
   { Γ.setImm x with uniq := Γ.uniq.insert x }
 
@@ -156,7 +156,7 @@ def takeOwnedArgs : Ctx → List Bool → List Arg → Except String Ctx
   | Γ, false :: bs, a :: as => do takeOwnedArgs (← Γ.takeArg a) bs as
   | Γ, [], a :: as => do takeOwnedArgs (← Γ.takeArg a) [] as
 
-/-- Consume tokens for non-borrowed (`false`) argument positions, verifying `@unique` positions
+/-- Consume tokens for non-borrowed (`false`) argument positions, verifying `@[unique]` positions
 hold a statically unique value (`isUniq`) at the moment they are consumed. -/
 def takeOwnedUniqueArgs : Ctx → List Bool → List Bool → List Arg → Except String Ctx
   | Γ, _, _, [] => .ok Γ
@@ -166,7 +166,7 @@ def takeOwnedUniqueArgs : Ctx → List Bool → List Bool → List Arg → Excep
     match a with
     | .var x =>
       unless Γ.isUniq x do
-        throw s!"v{x} passed to @unique parameter is not statically unique"
+        throw s!"v{x} passed to @[unique] parameter is not statically unique"
       takeOwnedUniqueArgs (← Γ.take x) bs us as
     | _ => takeOwnedUniqueArgs Γ bs us as
   | Γ, false :: bs, false :: us, a :: as => do
@@ -177,7 +177,7 @@ def takeOwnedUniqueArgs : Ctx → List Bool → List Bool → List Arg → Excep
     match a with
     | .var x =>
       unless Γ.isUniq x do
-        throw s!"v{x} passed to @unique parameter is not statically unique"
+        throw s!"v{x} passed to @[unique] parameter is not statically unique"
       takeOwnedUniqueArgs (← Γ.take x) [] us as
     | _ => takeOwnedUniqueArgs Γ [] us as
   | Γ, [], false :: us, a :: as => do
@@ -355,7 +355,7 @@ def dropSlot (Γ : Ctx) (s : Nat) : Except String Ctx := do
 
 /-- Check `.ensureUnique dst src`: consumes 1 owned token of non-immediate `src` (or reads
 immediate `src`), releases epoch borrows (since a shared/immortal `src` is dropped), and binds
-fresh `dst` as statically `@unique`. -/
+fresh `dst` as statically `@[unique]`. -/
 def ensureUnique (Γ : Ctx) (dst src : Var) : Except String Ctx := do
   if Γ.known dst then throw s!"v{dst} already in scope"
   if Γ.isImm src then
@@ -369,7 +369,7 @@ of the declaration, then its parameters. -/
 def entered (Γ : Ctx) (captured params : List Var) : List Var :=
   captured.filter (fun c => !Γ.isImm c) ++ params
 
-/-- Select parameters marked `@unique` by mask `us`. -/
+/-- Select parameters marked `@[unique]` by mask `us`. -/
 def entryUniqueParams : List Var → List Bool → List Var
   | [], _ => []
   | p :: ps, true :: us => p :: entryUniqueParams ps us
@@ -377,7 +377,7 @@ def entryUniqueParams : List Var → List Bool → List Var
   | _, [] => []
 
 /-- The context a join body starts from, inheriting `imm`, valid immediate `uniq`, caller-backed
-`pbrw`, and any join parameters certified `@unique` by `uniqParams`. Specializes definitionally to
+`pbrw`, and any join parameters certified `@[unique]` by `uniqParams`. Specializes definitionally to
 `enter` when `uniqParams = []`. -/
 def enterWith (Γ : Ctx) (captured params : List Var) (uniqParams : List Bool := []) : Ctx :=
   let owned := Γ.entered captured params
@@ -400,14 +400,14 @@ def entryOwned : List Var → List Bool → List Var
   | _ :: ps, true :: bs => entryOwned ps bs
   | ps, [] => ps
 
-/-- Borrowed parameters selected by borrow mask `bs` (`true` = `@borrowed`). -/
+/-- Borrowed parameters selected by borrow mask `bs` (`true` = `@[borrowed]`). -/
 def entryBorrowed : List Var → List Bool → List Var
   | [], _ => []
   | p :: ps, true :: bs => p :: entryBorrowed ps bs
   | _ :: ps, false :: bs => entryBorrowed ps bs
   | _, [] => []
 
-/-- Unique parameters selected by `(borrows, uniqs)`: owned and marked `@unique`. -/
+/-- Unique parameters selected by `(borrows, uniqs)`: owned and marked `@[unique]`. -/
 def entryUnique : List Var → List Bool → List Bool → List Var
   | [], _, _ => []
   | _ :: ps, true :: bs, _ :: us => entryUnique ps bs us
@@ -549,7 +549,7 @@ def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
 abbrev JCtx := Src.NatMap (List Var)
 
-/-- Join-point parameter uniqueness mask: join id to per-parameter `@unique` flags. -/
+/-- Join-point parameter uniqueness mask: join id to per-parameter `@[unique]` flags. -/
 abbrev JUniq := Src.NatMap (List Bool)
 
 mutual
@@ -624,14 +624,14 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
       match a with
       | .var y =>
         unless Γ.isUniq y do
-          throw s!"return v{y}: not statically unique for @unique return"
+          throw s!"return v{y}: not statically unique for @[unique] return"
       | _ => pure ()
     (← Γ.takeArg a).closed "return"
   | .tcall f args => do
     let bs := borrows.getD f []
     let (us, calleeRetU) := uniqs.getD f ([], false)
     if retUniq && !calleeRetU then
-      throw s!"tail call of f{f}: callee does not guarantee @unique return"
+      throw s!"tail call of f{f}: callee does not guarantee @[unique] return"
     let Γ₁ ← Γ.takeOwnedUniqueArgs bs us args
     Γ₁.checkTailBorrowed bs args
     Γ₁.closed s!"tail call of f{f}"
@@ -700,9 +700,9 @@ def borrowsValid (F : Fir.Program) (borrows : BorrowSigs) : Bool :=
     | _, none => true
     | none, some _ => false
 
-/-- Validate per-function uniqueness signatures: exported entry points never assume `@unique`
+/-- Validate per-function uniqueness signatures: exported entry points never assume `@[unique]`
 parameters (external ABI), every declared mask matches arity, and no parameter is both
-`@borrowed` and `@unique`. -/
+`@[borrowed]` and `@[unique]`. -/
 def uniqsValid (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) : Bool :=
   F.exports.all (fun f => ((uniqs.getD f ([], false)).1).all (!·)) &&
   (List.range F.size).all fun f =>
@@ -714,7 +714,7 @@ def uniqsValid (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) : Boo
     | _, none => true
     | none, some _ => false
 
-/-! ## Untrusted join-point `@unique` inference (validated fail-closed by `checkCode`) -/
+/-! ## Untrusted join-point `@[unique]` inference (validated fail-closed by `checkCode`) -/
 
 mutual
 def seedJUniqCode (c : Code) (acc : JUniq) : JUniq :=
@@ -819,12 +819,12 @@ def refineJUniqOpt (Γ : Ctx) (d : Option Code) (borrows : BorrowSigs) (uniqs : 
   | some c => refineJUniqCode Γ c borrows uniqs ctors known st
 end
 
-/-- Prune all-`false` join masks so joins with no `@unique` params take the fast `takeArgs` path. -/
+/-- Prune all-`false` join masks so joins with no `@[unique]` params take the fast `takeArgs` path. -/
 def pruneJUniq (ju : JUniq) : JUniq :=
   ju.toList.foldl (init := .leaf) fun acc (j, us) =>
     if us.any id then acc.insert j us else acc
 
-/-- Total fuel-bounded optimistic fixed-point inferring join-point `@unique` masks for one function
+/-- Total fuel-bounded optimistic fixed-point inferring join-point `@[unique]` masks for one function
 body (outside the TCB; validated fail-closed by `checkCode`). -/
 def inferJUniq (Γ0 : Ctx) (body : Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : JUniq :=
@@ -836,7 +836,7 @@ def inferJUniq (Γ0 : Ctx) (body : Code) (borrows : BorrowSigs := .leaf)
       if ch then go fuel ju' else ju'
   pruneJUniq (go 64 init)
 
-/-- Deterministic join-point `@unique` map selected by `checkBodyE`: prefers `inferJUniq` when
+/-- Deterministic join-point `@[unique]` map selected by `checkBodyE`: prefers `inferJUniq` when
 accepted by `checkCode`, falling back to `.leaf` otherwise (preserving backwards compatibility
 with canonical `lowerCode` proofs). -/
 def effectiveJUniq (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
@@ -850,7 +850,7 @@ def effectiveJUniq (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
   else .leaf
 
 /-- Check one function body against its Fir source, with the reason for refusal.
-Automatically infers join-point `@unique` masks (`inferJUniq`, falling back to `.leaf` if needed)
+Automatically infers join-point `@[unique]` masks (`inferJUniq`, falling back to `.leaf` if needed)
 with zero certificate format changes. -/
 def checkBodyE (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
@@ -905,7 +905,7 @@ def checkContractOwned (F : Fir.Program) (candidate : Src.NatMap Code)
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     (checkMapE F candidate borrows uniqs natCells).isOk
 
-/-- Check one function body strictly with inferred join-point `@unique` masks (no `.leaf` fallback). -/
+/-- Check one function body strictly with inferred join-point `@[unique]` masks (no `.leaf` fallback). -/
 def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
     (selfUniq : List Bool × Bool := ([], false))

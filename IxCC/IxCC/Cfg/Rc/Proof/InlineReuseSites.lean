@@ -3274,7 +3274,7 @@ theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
     fun r hr => (hagD r (by dsimp only [Lir.VReg] at hr ⊢; have := hcp.tmpGe; omega)).symm,
     hx', fun i hi => by rw [hvalsD i hi, hdeadGet i hi]⟩
 
-/-- Helper: fused static `@unique` `resetU` + `reuseU` inlined execution (0 extra blocks, 0 ticks). -/
+/-- Helper: fused static `@[unique]` `resetU` + `reuseU` inlined execution (0 extra blocks, 0 ticks). -/
 theorem inl_fusedResetUReuseU_exec {l : Layout} {raw : Lir.Program}
     {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
     {mem mem' : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
@@ -4117,7 +4117,7 @@ theorem exec_fusedResetU1_join {p : Lir.Program} {F' : Lir.Func} {joinBlk : Lir.
     simpa using hwrStar
   exact hwrStar'.trans (.free sAsn1 (.free sAsn2 (.refl _)))
 
-/-- Helper: fused static `@unique` 1-dead-field `resetU` + `reuseU` inlined execution
+/-- Helper: fused static `@[unique]` 1-dead-field `resetU` + `reuseU` inlined execution
 (hot immediate dead field skips shell+dec; cold pointer dead field writes shell and calls `decProc`). -/
 theorem inl_fusedResetUReuseU1_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
     {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}

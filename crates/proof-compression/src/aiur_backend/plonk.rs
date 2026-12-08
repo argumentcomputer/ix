@@ -18,7 +18,7 @@ pub const TERMINAL_FORMAT: &str = "ix-aiur-plonk-terminal-v1";
 /// Largest power-of-two PLONK domain within the Ignition/Filecoin ceremonies.
 /// Setup also requires an authenticated file containing the actual `domain + 3`
 /// powers.
-pub const MAX_DOMAIN: usize = crate::pipeline::plonk_limits::MAX_DOMAIN;
+pub const MAX_DOMAIN: usize = 1 << 26;
 pub const MAX_PUBLIC_INPUTS: usize = 1 << 15;
 
 /// Canonical big-endian field words, in typed public-call order, for curve `C`.

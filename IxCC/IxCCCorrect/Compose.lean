@@ -288,17 +288,7 @@ theorem rc_agrees {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay
 
 /-! ## The check on the checker's artifacts -/
 
-/-- **`groundCheck` on what `Recheck.run` checked**: the kernel's acceptance and reading from
-ingress, the checked source and its annotation from the artifact and the certificate, the view of
-root 0. This is the call a `compile` makes after the certificate checker accepts. -/
-def groundCheckRecheck (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
-    (target : Ixon.Address) : Except String Abi :=
-  groundCheck inp.kernel a.src a.checked c.relevance (a.front.view 0) target
-
-/-- The same on the plain-RC path. -/
-def groundCheckRc (inp : Recheck.Input) (c : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact)
-    (target : Ixon.Address) : Except String Abi :=
-  groundCheck inp.kernel a.front.src a.front.checked c.base.relevance (a.front.view 0) target
+-- `groundCheckRecheck` and `groundCheckRc` live in production `IxCC.Ground.Pipeline`.
 
 /-- **The pipeline check gives the composed theorem's hypothesis** (immortal and zero-RC). -/
 theorem groundCheckRecheck_sound {inp : Recheck.Input} {c : Recheck.Cert} {a : Recheck.Artifact}

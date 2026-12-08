@@ -19,6 +19,7 @@ public import Ix.IxEval
 public import Ix.KernelCheck
 public import Ix.Claim
 public import Ix.Merkle
+public import Ix.Margin
 public import Ix.AssumptionTree
 public import Ix.Commit
 public import Ix.Benchmark.Bench

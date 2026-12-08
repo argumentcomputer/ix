@@ -2,7 +2,7 @@
 //! Core configuration and expected root digests are independent caller inputs.
 use ix_proof_compression::{
   aiur_backend::chain::{Assets, Configuration, Envelope, Verifier},
-  pipeline::SetupClass,
+  kzg::setup::SetupClass,
 };
 use stark_verifier::compress_wrap::Statement;
 use std::{fs, path::Path};

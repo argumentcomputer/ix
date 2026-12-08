@@ -655,9 +655,9 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
   assert_eq!(prefix.g2, srs.g2);
   assert_eq!(prefix.tau_g2, srs.tau_g2);
 
-  // Also test pipeline::groth16::export_groth16_bundle artifact export.
+  // Export the verification bundle and check its file sizes.
   let out_dir = dir.join("bundle");
-  let bundle = crate::pipeline::groth16::export_groth16_bundle(
+  let bundle = crate::aiur_backend::groth16::export_groth16_bundle(
     &out_dir,
     &vk,
     &proof,

@@ -66,8 +66,12 @@ ix bench run --backend ixvm-ooc --env InitStd
 # --no-env-row skips the whole-env measurement:
 ix bench run --backend ixvm --env InitStd --constants Nat.add_comm --no-env-row
 
-# Also prove, aggregate, verify and KZG-compress the constant rows:
-ix bench run --backend ixvm --mode compress --env InitStd --no-env-row
+# Also prove and verify the constant rows:
+ix bench run --backend ixvm --mode prove --env InitStd --no-env-row
+
+# Prove and compress a whole environment with Endpoint 1 STARK shrinking
+# (--env-compression defaults to `stark`; also accepts `stark-zk`, or legacy `aiur-gl`/`aiur-bn`):
+ix bench run --backend ixvm --env InitStd --constants none --env-mode compress --env-compression stark
 
 # One ixvm constant row directly, without the driver (needs the .ixe):
 lake exe bench-ixvm --ixe InitStd.ixe --const Nat.add_comm --mode prove --json rows.json
@@ -171,21 +175,21 @@ and, if selected, its env row.
 | `ixvm` | constant | formal Aiur execution of the certified IxVM claim verifier, no proving, in one `bench-ixvm` process per constant that loads the env and programs once, outside every timed window: `execute-time` (the texray `aiur/execute` span around binding and executing the claim) and `peak-rss` (the process's peak, sampled over the execution) | `bench-ixvm --ixe <env>.ixe --const <name>` |
 | `ixvm` | env | the same execution over the whole env: `ix shard` partitions it for the runner's default budget, `MemTotal` less 20% (outside the timed window), then one `ix check` executes every shard's claim, one job per core: `execute-time` (the wall clock of that concurrent execution, after the env load, which `ix check --batch-time` records), `peak-rss`, `shards` | `ix check --ixe <env>.ixe --ixes <manifest> --jobs 0` |
 | `ixvm prove` | constant | the constant proven end to end, in the same `bench-ixvm` process after its execution: it extracts a one-constant env and splits it into two shards (setup, untimed; aggregation needs a join), proves both claims and joins them into a root on the in-process aggregate controller with no proof reused from the index or cache (`prove-time`, `prove-peak-rss`, `prove-proof-size`, and `prove-trace-shards`: the trace shards of the two claim proofs), checks the root proves the env's statement, and verifies it (`verify-time`) | `bench-ixvm --ixe <env>.ixe --const <name> --mode prove` |
-| `ixvm compress` | constant | executes and proves the constant (as `ixvm prove`), then `ix compress` compresses the root to KZG with development parameters (`compress-time`, `compress-peak-rss`, `compress-proof-size`) and verifies it (`compress-verify-time`) | `ix compress <root> --dev-kzg-srs` |
-| `ixvm-ooc` | constant | out-of-circuit Lean kernel (`IxCK`) over each constant's full closure, user axioms admitted as the `ixvm` claim context admits them: `check-time` wraps only the check — the env loads once, outside every row's timed window, and the rows share that process, so they report no peak RSS of their own | `ix check-lean --anon --allow-user-axioms --consts-file` |
-| `ixvm-ooc` | env | the same kernel over the whole env. An env with user axioms gets a `conditional` verdict (it holds only under the axioms listed); its row is measured and uploaded like an `ok` one | `ix check-lean --anon --allow-user-axioms --per-const` |
+| `ixvm` (env prove/compress) | env | whole-environment proving (`--env-mode prove`) and compression (`--env-mode compress`, `--env-compression stark|stark-zk|aiur-gl|aiur-bn`, defaulting to transparent Endpoint 1 `stark`; legacy pairing modes verify with `--allow-legacy`): `prove-time`, `compress-time`, `compress-peak-rss`, `compress-proof-size`, `compress-verify-time`, `e2e-time` | `ix prove --aggregate` + `ix compress --stark` / `--stark-zk` |
+| `ixvm-ooc` | constant | out-of-circuit Lean kernel (`IxCK`) over each constant's full closure, user axioms admitted as the `ixvm` claim context admits them: `check-time` wraps only the check — the env loads once, outside every row's timed window, and the rows share that process, so they report no peak RSS of their own | `ixck check` (invoked via the `ix check-lean` alias) `--anon --allow-user-axioms --consts-file` |
+| `ixvm-ooc` | env | the same kernel over the whole env. An env with user axioms gets a `conditional` verdict (it holds only under the axioms listed); its row is measured and uploaded like an `ok` one | `ixck check` (invoked via `ix check-lean`) `--anon --allow-user-axioms --per-const` |
 | `compile` | env | `ix compile <env>.lean → <env>.ixe`, the default certified compiler: compile-time, file-size, constants, throughput | `ix compile --json` |
 | `decompile` | env | inverse of compile — `ix decompile <env>.ixe → Lean consts`: decompile-time, throughput, peak-rss, constants, file-size (input `.ixe`). Consumes the compile cell's `.ixe` rather than producing one; a malformed decompile reddens the cell. Deep roundtrip fidelity is gated by the canonical checks (`ix validate` / roundtrip tests), which need the original Lean env the `.ixe` can't supply | `ix decompile --json` |
 
 The PR comment shows each backend's env and constant rows in one table
 (see [The PR comment](#the-pr-comment)).
 
-Proving applies to constant rows only: an env row stays execution-only
-(whole-env proving is too slow for CI), and `ix bench run` says so when
-both are selected. Each stage's measures are stage-qualified bencher
-measures with their own plots, and the PR comment gives each stage its own
-table. Locally, `ix bench run --backend ixvm --mode prove` and `--mode compress`
-select the same stages as the PR subcommands. bench-main measures execution only.
+Constant rows support `execute` and `prove` (`--mode compress` is rejected for
+constant rows). Whole-environment rows default to execution; `--env-mode prove`
+and `--env-mode compress` (defaulting to `--env-compression stark`) explicitly
+enable whole-environment proving and compression locally. Each stage's measures
+are stage-qualified bencher measures with their own plots, and the PR comment
+gives each stage its own table. bench-main measures execution only.
 
 The `compile` benchmark switches from the uncertified Rust compiler to the
 certified default in this change. Certified uploads use the distinct
@@ -288,11 +292,11 @@ and `!benchmark ixvm BENCH_ENVS=Mathlib` runs only the Mathlib env row.
 proving the larger constants on CPU would outlast the 60-minute job timeout:
 name other constants with `BENCH_CONSTANTS` to prove them.
 
-`ixvm execute` measures execution, `ixvm prove` also proves and verifies each
-constant, and `ixvm compress` additionally KZG-compresses and verifies the
-root. Bare `ixvm` and `all` default to execution. A mode immediately follows
-`ixvm`, so backends can be combined as `!benchmark ixvm compress ixvm-ooc`.
-Prove and compress require constant rows; whole-env rows remain execution-only.
+`ixvm execute` measures execution and `ixvm prove` also proves and verifies each
+constant (constant rows do not support `compress`; whole-env compression uses
+`--env-mode compress --env-compression stark|stark-zk`). Bare `ixvm` and `all`
+default to execution. A mode immediately follows `ixvm`, so backends can be
+combined as `!benchmark ixvm prove ixvm-ooc`.
 
 Add `fresh` to any request, for example `!benchmark ixvm compress fresh`, to
 bypass Bencher baseline results and persistent benchmark-product caches.
@@ -443,8 +447,8 @@ back to on-demand capacity and automatically retry interrupted jobs. There
 are no GPU benchmark jobs in CI; future GPU jobs should use `spot=false`.
 For manual measurements, follow the
 [Aiur proving guide](aiur-gpu-proving.md#6-benchmarking-a-multi-gpu-run) or the
-[KZG benchmark recipe](../crates/proof-compression/README.md#kzg-benchmarking),
-which defines input boundaries, NVMe/cache placement, and cold/warm state.
+[Endpoint 1 STARK shrinker guide](aiur-stark-shrinker-migration.md#benchmarking),
+which define input boundaries, NVMe/cache placement, and cold/warm state.
 The CUDA compile job runs its toolchain in an Ubuntu 26.04
 container on a CPU runner. Jobs that use `ubuntu-latest` remain on GitHub-hosted runners. See
 [CI and merge queue configuration](ci.md) for the required checks and retry

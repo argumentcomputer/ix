@@ -106,7 +106,7 @@ constructors F6a materializes only (`arrOkB`, not `Prod.mk`). -/
 theorem allPK_of_checkArr {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
     {limbAux : LimbAuxKeys} {seeds : List CId} {Inst : List (CId × Levels)}
-    (hchk : groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hchk : IxCC.Grounding.groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux = true)
     (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf seeds Inst = true)
     (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
@@ -152,7 +152,7 @@ structure GroundedA (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId 
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (Inst : List (CId × Levels))
     (aux : ArrayAuxKeys) (limbAux : LimbAuxKeys) (root : CId) (args : List FoTy) (res : FoTy) :
     Prop where
-  check : groundCheckBigNat p (selEnv p env κ Sl) κ lpsOf ann Sl aux limbAux = true
+  check : IxCC.Grounding.groundCheckBigNat p (selEnv p env κ Sl) κ lpsOf ann Sl aux limbAux = true
   noLimb : noLimbB p Sl = true
   noCanon : noCanonAB p (selEnv p env κ Sl) κ Sl = true
   litDefs : litDefsB (selEnv p env κ Sl) = true
@@ -400,7 +400,7 @@ def groundOkBA (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (limbAux : LimbAuxKeys) : Bool :=
   rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res &&
-  groundCheckBigNat src env' κ lpsOf ann Sl aux limbAux &&
+  IxCC.Grounding.groundCheckBigNat src env' κ lpsOf ann Sl aux limbAux &&
   noLimbB src Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
@@ -418,7 +418,7 @@ theorem groundOkBA_sound {src : Program} {ann : Src.Relevance.Ann} {I : Lam.Eras
     (h : groundOkBA src ann I view key target addr root res κ lpsOf Sl env' Inst aux limbAux =
       true) :
     rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res = true ∧
-    groundCheckBigNat src env' κ lpsOf ann Sl aux limbAux = true ∧ noLimbB src Sl = true ∧
+    IxCC.Grounding.groundCheckBigNat src env' κ lpsOf ann Sl aux limbAux = true ∧ noLimbB src Sl = true ∧
     noCanonAB src env' κ Sl = true ∧ litDefsB env' = true ∧
     instCheckB src env' κ lpsOf [root] Inst = true ∧
     headRegimeSB src env' κ lpsOf ann Sl = true ∧ arrOkB src ann Inst = true ∧

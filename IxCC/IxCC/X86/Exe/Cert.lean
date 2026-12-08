@@ -254,6 +254,8 @@ def checkTrailer (core payload image : ByteArray) : Bool :=
 inductive ExeKind where
   | plain
   | machine
+  /-- A root over standard input (`--stdin`, `X86/Exe/Bytes.lean`). -/
+  | bytes
   deriving BEq, DecidableEq, Repr, Inhabited
 
 namespace ExeKind
@@ -261,10 +263,12 @@ namespace ExeKind
 def toUInt8 : ExeKind → UInt8
   | .plain => 0
   | .machine => 1
+  | .bytes => 2
 
 def ofUInt8? : UInt8 → Option ExeKind
   | 0 => some .plain
   | 1 => some .machine
+  | 2 => some .bytes
   | _ => none
 
 @[simp] theorem ofUInt8?_toUInt8 (k : ExeKind) : ofUInt8? k.toUInt8 = some k := by
@@ -275,11 +279,11 @@ end ExeKind
 /-- Certification level recorded in a `.ix.cert` trailer (Mode `0x01` byte `[9]` high nibble
 and Mode `0x02` header byte `[11]`):
 - `replayOnly` (`0`): certificate replay only (stuck-source escape present, e.g. `--bignat`
-  or replay-only verification).
-- `shaped` (`1`): replay + `SrcShape` verification (`certOk` / `certOkT`, discharging
-  stuck-source escape; refuses `--bignat`).
-- `grounded` (`2`): replay + full grounded certification (refuses `--bignat` and enforces
-  `SrcShape` + `DefAsserts` + anti-downgrade floor). -/
+  or explicit `--uncertified` opt-out).
+- `shaped` (`1`): replay + HOOK (a) shape verified (`CompiledSound` /
+  `CorrectTodayShippedNoWrong`; no stuck-source escape, source-evaluator relative).
+- `grounded` (`2`): replay + HOOK (a) shape + HOOK (b) kernel-meaning grounding verified
+  (`Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`; zero `SrcEval`, zero `goesWrong`). -/
 inductive CertLevel where
   | replayOnly
   | shaped
@@ -961,9 +965,11 @@ def ofUInt8? : UInt8 → Option ProofProtocol
 end ProofProtocol
 
 /-- Certificate tier carried in a `.ix.cert` mode `0x02` payload:
-soundness-only (`Claim.checkEnv` + `Claim.eval verifySound`) or canonical
-reproducible production (`Claim.checkEnv` + `Claim.eval compile_produce` +
-`Claim.eval verifySound`). -/
+`soundness` (in-band replay-backed envelope, checked by `verify-exe` at the
+recorded `certLevel`: replay-only, HOOK (a) shape, or HOOK (a)+(b) grounding;
+succinct cryptographic `proofBytes` remain empty and fail closed until wired)
+or `production` (reserved for canonical reproducible production proofs, currently
+rejected fail-closed). -/
 inductive CertKind where
   | soundness
   | production

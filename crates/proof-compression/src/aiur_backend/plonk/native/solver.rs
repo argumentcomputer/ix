@@ -1,8 +1,8 @@
 //! Two-phase witness solver for `ix-aiur-scs-v1` constraint systems over both
 //! `Bn254` and `Bls12381`.
 //!
-//! Mirrors the exact semantics of `tools/gnark/aiur_plonk_scs_wires.go` without
-//! Go or `big.Int` overhead:
+//! Solves `ix-aiur-scs-v1` (`ixscs001`) wire hints in pure Rust with zero Go or
+//! `big.Int` overhead:
 //! - Phase 1 assigns input wires (`kind == 0`), solves all pre-commitment wires
 //!   needed by gates `0..scs.pre`, verifies all pre-commitment gates, and
 //!   extracts the committed wire values for the BSB22 commitment.

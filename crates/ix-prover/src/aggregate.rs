@@ -1,7 +1,14 @@
 //! The formal provers behind the aggregate controller: `IxVM::verify_claim`
 //! for environment claims and `MultiStark::ix_aggr` for joins and root
 //! wraps. The controller decides what runs when; this adapter
-//! executes, proves, verifies and encodes one unit of work.
+//! executes, proves, verifies and encodes one unit of work using streamed
+//! shard proving (`ShardFeed` + `prove_stage_1_streaming`).
+//!
+//! On CUDA lanes, each [`Lane`] serializes GPU prover initialization against
+//! active proving via `Lane::gpu_use`, skips background warming of the idle
+//! prover to avoid concurrent default-pool VRAM fragmentation, and trims
+//! retained CUDA device memory pools (`release_device_memory`) cleanly on
+//! `Ixvm` ↔ `Aggr` arena switches.
 //!
 //! A claim's witness is rebuilt from the environment and must reproduce the
 //! controller's statement, so every leaf also checks the Rust fold against
@@ -20,13 +27,11 @@ use std::{
 
 use aggregate_controller::{
   Backend, BackendSlot, ChildProof, ExtraNode, Identity, PrepareFailure,
-  ProvenClaim, Run, catalog,
+  ProvenAggregate, ProvenClaim, Run, catalog,
   discharge::BindingSource,
   lanes::{self, cell_workspace},
   plan::PlanOp,
-  protocol::{
-    ChildKind, WordIdentity, allowed_blob, packed_digest, serialize_claims,
-  },
+  protocol::{ChildKind, WordIdentity, packed_digest},
   store::{load_cached, persist_cached},
   streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
 };
@@ -51,7 +56,8 @@ use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
   request::{
-    IXVM_ENTRY, LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice,
+    LazyAssumedCache, LeafAdvice, bind_advice, bind_advice_with_blobs,
+    leaf_advice,
   },
   system::{ProtocolParameters, Prover, System},
 };
@@ -586,6 +592,7 @@ struct DeferredProver {
   kind: ChildKind,
   system: System,
   device: Option<i32>,
+  gpu_use: Arc<Mutex<()>>,
   cell: OnceLock<Result<Prover, String>>,
   init: Mutex<ProverInitState>,
 }
@@ -595,7 +602,14 @@ impl DeferredProver {
     lane: usize,
     system: &System,
     device: Option<i32>,
+    gpu_use: &Mutex<()>,
   ) -> Result<Prover, String> {
+    let _gpu_guard = device.map(|_| {
+      let guard = gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+      guard
+    });
     system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
   }
 
@@ -604,6 +618,7 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Result<JoinHandle<Result<Prover, String>>, String> {
     let tag = match kind {
       ChildKind::Ixvm => "ixvm",
@@ -611,7 +626,7 @@ impl DeferredProver {
     };
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
-      .spawn(move || Self::build_for(lane, &system, device))
+      .spawn(move || Self::build_for(lane, &system, device, &gpu_use))
       .map_err(|e| {
         format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
       })
@@ -622,13 +637,21 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Result<Self, String> {
-    let handle = Self::spawn_thread(lane, kind, system.clone(), device)?;
+    let handle = Self::spawn_thread(
+      lane,
+      kind,
+      system.clone(),
+      device,
+      Arc::clone(&gpu_use),
+    )?;
     Ok(Self {
       lane,
       kind,
       system,
       device,
+      gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Spawning(handle)),
     })
@@ -639,12 +662,14 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
   ) -> Self {
     Self {
       lane,
       kind,
       system,
       device,
+      gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Idle),
     }
@@ -659,11 +684,29 @@ impl DeferredProver {
     if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
       return;
     }
-    if let Ok(handle) =
-      Self::spawn_thread(self.lane, self.kind, self.system.clone(), self.device)
-    {
+    if let Ok(handle) = Self::spawn_thread(
+      self.lane,
+      self.kind,
+      self.system.clone(),
+      self.device,
+      Arc::clone(&self.gpu_use),
+    ) {
       *guard = ProverInitState::Spawning(handle);
     }
+  }
+
+  /// Returns the prover if it is already initialized (or its background thread
+  /// has finished), without triggering lazy initialization or blocking on an
+  /// active background build.
+  fn try_get(&self) -> Option<&Prover> {
+    if let Some(result) = self.cell.get() {
+      return result.as_ref().ok();
+    }
+    let finished = {
+      let guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+      matches!(&*guard, ProverInitState::Spawning(h) if h.is_finished())
+    };
+    if finished { self.get().ok() } else { None }
   }
 
   fn get(&self) -> Result<&Prover, String> {
@@ -686,9 +729,10 @@ impl DeferredProver {
           };
           ("overlapped", res)
         },
-        ProverInitState::Idle | ProverInitState::Taken => {
-          ("on-demand", Self::build_for(self.lane, &self.system, self.device))
-        },
+        ProverInitState::Idle | ProverInitState::Taken => (
+          "on-demand",
+          Self::build_for(self.lane, &self.system, self.device, &self.gpu_use),
+        ),
       };
       if res.is_ok() {
         eprintln!(
@@ -735,13 +779,22 @@ fn validate_lane_device(
 /// One resident prover per fixed system (`Ixvm`, `Aggr`) on one device, an
 /// LRU-bounded cache of dynamically linked `ixcc-aiur` provers sharing that
 /// same device, the threads it proves on, and as many that build its next
-/// trace shard meanwhile.
+/// trace shard meanwhile. GPU prover setup and proving are serialized by
+/// `gpu_use`, and `last_prover` tracks `Ixvm` ↔ `Aggr` switches so retained
+/// CUDA memory pools are released before changing arenas.
 pub struct Lane {
   provers: [DeferredProver; 2],
   dynamic_provers: DynamicProverCache,
   pool: rayon::ThreadPool,
   feed: ShardFeed,
   device: Option<i32>,
+  /// Serializes GPU prover initialization against active GPU proving on this
+  /// lane's device so lazy `Aggr` setup never collides with an in-flight `Ixvm`
+  /// proof.
+  gpu_use: Arc<Mutex<()>>,
+  /// Last fixed prover kind that executed on this lane's device, used to trim
+  /// cached CUDA memory pools cleanly on `Ixvm` ↔ `Aggr` switches.
+  last_prover: Mutex<Option<ChildKind>>,
 }
 
 impl Lane {
@@ -749,17 +802,41 @@ impl Lane {
     self.provers[index(kind)].get()
   }
 
+  fn prover_if_ready(&self, kind: ChildKind) -> Option<&Prover> {
+    self.provers[index(kind)].try_get()
+  }
+
   fn warm_prover(&self, kind: ChildKind) {
+    // On a CUDA device, skip background warming of a second prover while the
+    // lane is actively proving with the first prover: concurrent multi-thread
+    // CUDA default-pool allocations on one GPU fragment VRAM and risk OOM.
+    if self.device.is_some() {
+      return;
+    }
     self.provers[index(kind)].warm();
   }
 
   /// Wait for `Ixvm` prover readiness, then start background `Aggr`
-  /// initialization so it overlaps with leaf proving instead of stalling the
-  /// first join on this lane.
+  /// initialization on CPU lanes (on GPU lanes `Aggr` initializes lazily on
+  /// the lane thread after `Ixvm` releases its device pool).
   fn ensure_ixvm_and_warm_aggr(&self) -> Result<&Prover, String> {
     let prover = self.prover(ChildKind::Ixvm)?;
     self.warm_prover(ChildKind::Aggr);
     Ok(prover)
+  }
+
+  /// Trim retained CUDA device memory pools when switching between `Ixvm` and
+  /// `Aggr` provers on the same GPU device.
+  fn prepare_for_prover(&self, kind: ChildKind) {
+    let mut last =
+      self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+    let switched = last.is_some_and(|prev| prev != kind);
+    *last = Some(kind);
+    drop(last);
+    if switched && self.device.is_some() {
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    }
   }
 
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
@@ -799,7 +876,10 @@ pub(crate) fn select_ixvm_vk_mode(
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  ixvm_entry: &'static str,
   ixvm_vk_mode: IxvmVkMode,
+  ixvm_weights: Vec<u64>,
+  ixvm_row_cap: Option<u64>,
   eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
@@ -811,6 +891,11 @@ pub struct Formal {
   /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
   /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
+  /// Cached decoded [`crate::lazy_assumed::RoleMaps`] keyed by
+  /// `env.role_binding` address so leaf claims do not re-decode the role
+  /// table per shard.
+  role_maps_cache:
+    Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
 }
@@ -847,8 +932,20 @@ impl Formal {
       }
       Ok(identity.function_index)
     };
-    let ixvm_index = function_index(ixvm, IXVM_ENTRY, 8)?;
+    let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
+    let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
+    let ixvm_weights =
+      ixvm::pin::circuit_row_weights(&ixvm.verifier().system().circuits);
+    let ixvm_row_cap = ixvm.program().row_cap();
+    if let Some(cap) = ixvm_row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
     let identity = WordIdentity::new(
       FORMAL_CALL_CHANNEL,
       ixvm.key(),
@@ -866,7 +963,18 @@ impl Formal {
       Err(std::env::VarError::NotPresent) => {
         let cells = usize::try_from(planning::configured_cells()?)
           .map_err(|e| e.to_string())?;
-        cell_workspace(cells).ok_or("prover workspace budget overflow")?
+        let mut ws =
+          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
+        if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+          && let Some(budget) = record_pool::host::default_budget()
+        {
+          let min_ws = cell_workspace(1).unwrap_or(1);
+          let cap = (budget / 2) / lanes.max(1);
+          if cap >= min_ws && ws > cap {
+            ws = cap;
+          }
+        }
+        ws
       },
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
@@ -889,7 +997,10 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      ixvm_entry,
       ixvm_vk_mode,
+      ixvm_weights,
+      ixvm_row_cap,
       eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
@@ -900,8 +1011,27 @@ impl Formal {
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
       lazy_assumed_cache,
+      role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  fn role_maps(&self, env: &ixon::Env) -> Arc<crate::lazy_assumed::RoleMaps> {
+    let key = env.role_binding.as_ref().map(|b| b.address.clone());
+    {
+      let cache =
+        self.role_maps_cache.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some((cached_key, maps)) = &*cache
+        && *cached_key == key
+      {
+        return Arc::clone(maps);
+      }
+    }
+    let maps = Arc::new(crate::lazy_assumed::RoleMaps::extract(env));
+    let mut cache =
+      self.role_maps_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    *cache = Some((key, Arc::clone(&maps)));
+    maps
   }
 
   /// How `kind = 0` (`IxVM`) verifying keys are supplied to `ix_aggr`
@@ -909,6 +1039,24 @@ impl Formal {
   /// `IxVM` VK into `FixedIxvmKey` tables, [`IxvmVkMode::Dynamic`] otherwise).
   pub fn ixvm_vk_mode(&self) -> IxvmVkMode {
     self.ixvm_vk_mode
+  }
+
+  /// Configure the `S8-04` `C6`-weighted trace-row cap enforced on `IxVM` leaf
+  /// proofs produced or verified by this backend (`None` enforces `2^39`).
+  pub fn with_ixvm_row_cap(
+    mut self,
+    row_cap: Option<u64>,
+  ) -> Result<Self, String> {
+    if let Some(cap) = row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
+    self.ixvm_row_cap = row_cap;
+    Ok(self)
   }
 
   /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
@@ -1115,6 +1263,14 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
+    // Keep lazy GPU provers (notably `Aggr` while `Ixvm` leaf proofs are still
+    // running) off the device during off-lane host preparation; use the
+    // host-only verifying backend and defer GPU planning until the lane starts
+    // proving that phase.
+    if lane.device.is_some() && lane.prover_if_ready(kind).is_none() {
+      let verifier = self.systems[index(kind)].verifier();
+      return prepare_host_deferred(verifier, record, entry, args, reservation);
+    }
     let prover = lane.prover(kind).map_err(PrepareFailure::Other)?;
     prepare_host_with(prover, record, entry, args, options, reservation)
   }
@@ -1146,7 +1302,18 @@ impl Formal {
     kind: ChildKind,
     prepared: &HostPrepared<Field>,
   ) -> Result<FormalProof, String> {
-    self.prove_within(lane, kind, prepared, false, self.workspace)
+    self.prove_within_mode(lane, kind, prepared, false, self.workspace, true)
+  }
+
+  /// [`Self::prove`] without trailing inline `verify_batch`, so callers can
+  /// offload CPU verification onto a background worker off the GPU lane.
+  fn prove_unverified(
+    &self,
+    lane: &Lane,
+    kind: ChildKind,
+    prepared: &HostPrepared<Field>,
+  ) -> Result<FormalProof, String> {
+    self.prove_within_mode(lane, kind, prepared, false, self.workspace, false)
   }
 
   /// [`Self::prove`] within a `workspace`-byte host budget, as one trace
@@ -1159,9 +1326,25 @@ impl Formal {
     single_shard: bool,
     workspace: usize,
   ) -> Result<FormalProof, String> {
+    self.prove_within_mode(lane, kind, prepared, single_shard, workspace, true)
+  }
+
+  fn prove_within_mode(
+    &self,
+    lane: &Lane,
+    kind: ChildKind,
+    prepared: &HostPrepared<Field>,
+    single_shard: bool,
+    workspace: usize,
+    verify: bool,
+  ) -> Result<FormalProof, String> {
     let prover = lane.prover(kind)?;
+    let _gpu_guard = lane
+      .device
+      .map(|_| lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner));
+    lane.prepare_for_prover(kind);
     let options = self.lane_options(lane, single_shard, workspace);
-    let proof = prove_prepared_with(
+    let proof = prove_prepared_with_verify(
       prover,
       &lane.pool,
       &lane.feed,
@@ -1171,8 +1354,14 @@ impl Formal {
       &options,
       single_shard,
       workspace,
+      verify,
     )?;
     if matches!(kind, ChildKind::Ixvm) {
+      ixvm::pin::check_proof_row_cap_weighted(
+        &self.ixvm_weights,
+        &proof,
+        self.ixvm_row_cap,
+      )?;
       self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
     }
     FormalProof::new(kind, &proof)
@@ -1233,6 +1422,26 @@ fn execute_aggr_streams(
   execute_bound_on(aggr, bound, reservation)
 }
 
+fn prepare_host_deferred(
+  verifier: &Prover,
+  record: Execution<Field>,
+  entry: &str,
+  args: &[Element],
+  reservation: Option<&RecordReservation>,
+) -> Result<HostPrepared<Field>, PrepareFailure> {
+  let t0 = Instant::now();
+  let prepared = verifier.prepare_host(record, entry, args)?;
+  if let Some(reservation) = reservation {
+    reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
+  }
+  eprintln!(
+    "[lanes] prepare_host {entry} (deferred plan): {:.1}ms (retained {} B)",
+    t0.elapsed().as_secs_f64() * 1_000.0,
+    prepared.retained_bytes(),
+  );
+  Ok(prepared)
+}
+
 fn prepare_host_with(
   prover: &Prover,
   record: Execution<Field>,
@@ -1243,8 +1452,11 @@ fn prepare_host_with(
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
   let t0 = Instant::now();
   // A planning error surfaces when the prover plans the record again.
-  let _ = prover.plan_record(&record, options, 0);
-  let prepared = prover.prepare_host(record, entry, args)?;
+  let cached_plan = prover.plan_record(&record, options, 0).ok();
+  let mut prepared = prover.prepare_host(record, entry, args)?;
+  if let Some(plan) = cached_plan {
+    prepared.set_cached_plan(options.clone(), plan);
+  }
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
@@ -1268,9 +1480,42 @@ fn prove_prepared_with(
   single_shard: bool,
   workspace: usize,
 ) -> Result<BatchProof, String> {
+  prove_prepared_with_verify(
+    prover,
+    pool,
+    feed,
+    label,
+    prepared,
+    output,
+    options,
+    single_shard,
+    workspace,
+    true,
+  )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prove_prepared_with_verify(
+  prover: &Prover,
+  pool: &rayon::ThreadPool,
+  feed: &ShardFeed,
+  label: &str,
+  prepared: &HostPrepared<Field>,
+  output: &[Element],
+  options: &Options,
+  single_shard: bool,
+  workspace: usize,
+  verify: bool,
+) -> Result<BatchProof, String> {
   let record = prepared.record();
   let budget = workspace as u64;
-  let batch = prover.plan_record(record, options, 0)?;
+  let owned_batch;
+  let batch = if let Some(cached) = prepared.cached_plan(options) {
+    cached
+  } else {
+    owned_batch = prover.plan_record(record, options, 0)?;
+    &owned_batch
+  };
   if single_shard {
     eprintln!(
       "[lanes] final root wrap: one trace shard of {} cells, predicted \
@@ -1291,13 +1536,23 @@ fn prove_prepared_with(
     .as_ref()
     .ok_or("the proving plan has no incremental layout")?;
   let run = pool.install(|| {
-    prover.prove_prepared(
-      prepared,
-      output,
-      layout,
-      batch.retention(),
-      batch.pipelined.then_some(feed),
-    )
+    if verify {
+      prover.prove_prepared(
+        prepared,
+        output,
+        layout,
+        batch.retention(),
+        batch.pipelined.then_some(feed),
+      )
+    } else {
+      prover.prove_prepared_unverified(
+        prepared,
+        output,
+        layout,
+        batch.retention(),
+        batch.pipelined.then_some(feed),
+      )
+    }
   })?;
   let circuits = prover.statistics();
   let mut total_cells = 0u64;
@@ -1315,8 +1570,13 @@ fn prove_prepared_with(
       }
     }
   }
+  let verify_note = if verify {
+    format!("batch_verify_s {:.3}s", run.verify_seconds)
+  } else {
+    "verify offloaded".to_string()
+  };
   eprintln!(
-    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
+    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, {verify_note}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
     run.proof.proofs.len(),
     run.trace_seconds,
     run.proving_seconds,
@@ -1565,13 +1825,26 @@ impl Backend for Formal {
           })
           .transpose()?;
         validate_lane_device(lane, device)?;
+        let gpu_use = Arc::new(Mutex::new(()));
         let make_deferred =
           |kind: ChildKind| -> Result<DeferredProver, String> {
             let system = self.systems[index(kind)].clone();
             if kind == self.eager_prover {
-              DeferredProver::spawn_background(lane, kind, system, device)
+              DeferredProver::spawn_background(
+                lane,
+                kind,
+                system,
+                device,
+                Arc::clone(&gpu_use),
+              )
             } else {
-              Ok(DeferredProver::lazy(lane, kind, system, device))
+              Ok(DeferredProver::lazy(
+                lane,
+                kind,
+                system,
+                device,
+                Arc::clone(&gpu_use),
+              ))
             }
           };
         let provers =
@@ -1583,7 +1856,15 @@ impl Backend for Formal {
           .build()
           .map_err(|e| e.to_string())?;
         let feed = ShardFeed::new(self.threads_per_prover)?;
-        Ok(Lane { provers, dynamic_provers, pool, feed, device })
+        Ok(Lane {
+          provers,
+          dynamic_provers,
+          pool,
+          feed,
+          device,
+          gpu_use,
+          last_prover: Mutex::new(None),
+        })
       })
       .collect()
   }
@@ -1622,6 +1903,7 @@ impl Backend for Formal {
     .map_err(prep_failure)?;
     let mut claim_bytes = Vec::new();
     expected.put(&mut claim_bytes);
+    let uses_params = ixvm::uses_params_channels(program);
     let cached_assumed = self
       .lazy_assumed_cache
       .as_ref()
@@ -1630,12 +1912,30 @@ impl Backend for Formal {
       || !crate::lazy_assumed::auto_lazy_assumed_enabled()
       || self.systems[0].program().final_trie_locator().is_none()
     {
-      let bound = bind_advice(
+      let (consts, blobs) = if let Some(needed) = cached_assumed {
+        if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, (*needed).clone());
+          (Some(Arc::new(c)), Some(b))
+        } else {
+          (Some(needed), None)
+        }
+      } else if uses_params && crate::lazy_assumed::auto_lazy_assumed_enabled()
+      {
+        let roles = self.role_maps(env);
+        let (c, b) =
+          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        (Some(Arc::new(c)), Some(b))
+      } else {
+        (None, None)
+      };
+      let bound = bind_advice_with_blobs(
         program,
         self.systems[0].program().prepared_advice(),
-        cached_assumed,
+        consts,
+        blobs.as_ref(),
         Kind::Ixvm,
-        IXVM_ENTRY.to_owned(),
+        self.ixvm_entry.to_owned(),
         &args,
         &advice,
         reservation,
@@ -1648,22 +1948,37 @@ impl Backend for Formal {
       let locator =
         self.systems[0].program().final_trie_locator().expect("checked");
       let advice_bytes = advice.retained_bytes().total();
-      let bound_eager = bind_advice(
+      let static_scope = if uses_params {
+        let roles = self.role_maps(env);
+        let (sc, sb) =
+          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        Some((Arc::new(sc), sb))
+      } else {
+        None
+      };
+      let (eager_consts, eager_blobs) = match &static_scope {
+        Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+        None => (None, None),
+      };
+      let bound_eager = bind_advice_with_blobs(
         program,
         self.systems[0].program().prepared_advice(),
-        None,
+        eager_consts,
+        eager_blobs,
         Kind::Ixvm,
-        IXVM_ENTRY.to_owned(),
+        self.ixvm_entry.to_owned(),
         &args,
         &advice,
         reservation,
         report.clone(),
       )
       .map_err(prep_failure)?;
+      let effective_scope =
+        static_scope.as_ref().map_or(scope_constants, |(c, _)| c.len());
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         self.systems[0].program().executor().is_native(),
         owned.len(),
-        scope_constants,
+        effective_scope,
       );
       if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
@@ -1704,7 +2019,7 @@ impl Backend for Formal {
           reservation.release(demand_exec_bytes.saturating_add(charged));
           return Err("verifier returned a value".into());
         }
-        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let roles = self.role_maps(env);
         let extracted = locator.extract_needed_assumed_demand(
           program.field(),
           env,
@@ -1778,22 +2093,42 @@ impl Backend for Formal {
 
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
-        let closed_count = extracted.needed.len();
-        let use_lazy = installed_count > 0
-          && closed_count.saturating_mul(100)
-            < installed_count.saturating_mul(95);
+        let (lean_consts, lean_blobs) = if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+          (c, Some(b))
+        } else {
+          (extracted.needed, None)
+        };
+        let closed_count = lean_consts.len();
+        let prune_base = if uses_params {
+          effective_scope.max(installed_count)
+        } else {
+          installed_count
+        };
+        let use_lazy = prune_base > 0
+          && closed_count.saturating_mul(100) < prune_base.saturating_mul(95);
         let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
         drop(bound_eager);
         reservation.release(eager_meta);
 
         // Pass 2 ALWAYS runs full sound execution (never reusing the untrusted
         // Pass-1 DemandExecution for proving).
-        let bound_lean = bind_advice(
+        let (pass2_consts, pass2_blobs) = if use_lazy {
+          (Some(Arc::new(lean_consts)), lean_blobs.as_ref())
+        } else {
+          match &static_scope {
+            Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+            None => (None, None),
+          }
+        };
+        let bound_lean = bind_advice_with_blobs(
           program,
           self.systems[0].program().prepared_advice(),
-          use_lazy.then(|| Arc::new(extracted.needed)),
+          pass2_consts,
+          pass2_blobs,
           Kind::Ixvm,
-          IXVM_ENTRY.to_owned(),
+          self.ixvm_entry.to_owned(),
           &args,
           &advice,
           reservation,
@@ -1857,7 +2192,7 @@ impl Backend for Formal {
                 self.systems[0].program().prepared_advice(),
                 None,
                 Kind::Ixvm,
-                IXVM_ENTRY.to_owned(),
+                self.ixvm_entry.to_owned(),
                 &args,
                 &advice,
                 reservation,
@@ -1910,7 +2245,7 @@ impl Backend for Formal {
           reservation.release(charged);
           return Err("verifier returned a value".into());
         }
-        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let roles = self.role_maps(env);
         let extracted = locator.extract_needed_assumed(
           program.field(),
           env,
@@ -1920,25 +2255,37 @@ impl Backend for Formal {
         );
         // Avoid full re-execution on coarse claims pruning <15%, keeping full
         // lazy-assumed pruning on fine/Mathlib shards.
-        if extracted.installed_count > 0
-          && extracted.needed.len().saturating_mul(100)
-            < extracted.installed_count.saturating_mul(85)
+        let (lean_consts, lean_blobs) = if uses_params {
+          let (c, b) =
+            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+          (c, Some(b))
+        } else {
+          (extracted.needed, None)
+        };
+        let closed_count = lean_consts.len();
+        let prune_base = if uses_params {
+          effective_scope.max(extracted.installed_count)
+        } else {
+          extracted.installed_count
+        };
+        if prune_base > 0
+          && closed_count.saturating_mul(100) < prune_base.saturating_mul(85)
         {
           let demanded_raw = extracted.demanded_raw;
           let installed_count = extracted.installed_count;
-          let closed_count = extracted.needed.len();
           drop(eager_record);
           let eager_exec_bytes =
             reservation.bytes().saturating_sub(pre_eager_bytes);
           let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
           drop(bound_eager);
           reservation.release(eager_exec_bytes.saturating_add(eager_meta));
-          let bound_lean = bind_advice(
+          let bound_lean = bind_advice_with_blobs(
             program,
             self.systems[0].program().prepared_advice(),
-            Some(Arc::new(extracted.needed)),
+            Some(Arc::new(lean_consts)),
+            lean_blobs.as_ref(),
             Kind::Ixvm,
-            IXVM_ENTRY.to_owned(),
+            self.ixvm_entry.to_owned(),
             &args,
             &advice,
             reservation,
@@ -1996,7 +2343,7 @@ impl Backend for Formal {
                 self.systems[0].program().prepared_advice(),
                 None,
                 Kind::Ixvm,
-                IXVM_ENTRY.to_owned(),
+                self.ixvm_entry.to_owned(),
                 &args,
                 &advice,
                 reservation,
@@ -2017,7 +2364,7 @@ impl Backend for Formal {
             "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
-            extracted.needed.len(),
+            closed_count,
             owned.len(),
           );
           let eager_args = bound_eager.args.clone();
@@ -2033,7 +2380,7 @@ impl Backend for Formal {
       lane,
       ChildKind::Ixvm,
       record,
-      IXVM_ENTRY,
+      self.ixvm_entry,
       &args,
       &self.lane_options(lane, false, self.workspace),
       Some(reservation),
@@ -2113,6 +2460,18 @@ impl Backend for Formal {
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
+  fn prove_claim_unverified(
+    &self,
+    lane: &Lane,
+    record: ClaimRecord,
+  ) -> Result<ProvenClaim<FormalProof>, String> {
+    let ClaimRecord { claim, claim_bytes, prepared } = record;
+    let _ = lane.ensure_ixvm_and_warm_aggr()?;
+    let proof = self.prove_unverified(lane, ChildKind::Ixvm, &prepared)?;
+    drop(prepared);
+    Ok(ProvenClaim { claim, claim_bytes, proof })
+  }
+
   fn prove_aggregate(
     &self,
     lane: &Lane,
@@ -2157,6 +2516,38 @@ impl Backend for Formal {
       proof_address,
       claims_bytes: self.identity.claims_bytes(&spec.outer_claim),
     }))
+  }
+
+  fn prove_aggregate_unverified(
+    &self,
+    lane: &Lane,
+    run: Run<'_, Vec<u64>>,
+    slot: usize,
+    staged: Staged,
+  ) -> Result<ProvenAggregate<FormalProof>, String> {
+    let spec = run.specs.get(slot).ok_or("missing aggregate slot spec")?;
+    match staged {
+      Staged::Cached(proof, address) => {
+        Ok(ProvenAggregate::Cached { proof, address })
+      },
+      Staged::Executed(prepared) => {
+        let proof = self.prove_unverified(lane, ChildKind::Aggr, &prepared)?;
+        let args = prepared.args().to_vec();
+        drop(prepared);
+        let outer: Vec<u64> = lane
+          .prover(ChildKind::Aggr)?
+          .claim(AGGR_ENTRY, &args, &[])?
+          .iter()
+          .map(PrimeField64::as_canonical_u64)
+          .collect();
+        if outer != spec.outer_claim {
+          return Err(
+            "aggregate prover returned an unexpected outer claim".into(),
+          );
+        }
+        Ok(ProvenAggregate::Unverified(proof))
+      },
+    }
   }
 
   fn wrap_root(
@@ -2299,7 +2690,7 @@ impl Backend for Formal {
       return Err("proof belongs to the other recursion kind".into());
     }
     let (entry, arity) = match kind {
-      ChildKind::Ixvm => (IXVM_ENTRY, 8),
+      ChildKind::Ixvm => (self.ixvm_entry, 8),
       ChildKind::Aggr => (AGGR_ENTRY, 16),
     };
     let args = outer
@@ -2311,6 +2702,13 @@ impl Backend for Formal {
     let args = system.program().checked().field().decode(args)?;
     let batch =
       BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    if kind == ChildKind::Ixvm {
+      ixvm::pin::check_proof_row_cap_weighted(
+        &self.ixvm_weights,
+        &batch,
+        self.ixvm_row_cap,
+      )?;
+    }
     let t_verify = Instant::now();
     verifier.verify_batch(entry, &args, &[], &batch)?;
     let batch_verify_s = t_verify.elapsed().as_secs_f64();
@@ -2332,6 +2730,15 @@ impl Backend for Formal {
     proof: &FormalProof,
   ) -> Result<(), String> {
     self.verify(kind, outer, proof)
+  }
+
+  fn release_device_memory(&self, lane: &Lane) {
+    if lane.device.is_some() {
+      let _gpu_guard =
+        lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    }
   }
 
   fn trace_shards(&self, proof: &FormalProof) -> usize {
@@ -2529,638 +2936,6 @@ pub fn aggregate_catalog(
     Some(&config.expected_root),
   )?;
   store_address(root.trim())
-}
-
-/// Environment variable enabling compact 8-ary root normalization.
-pub const COMPACT_ROOT_ENV: &str = "IX_COMPACT_ROOT";
-
-/// Environment variable overriding the compact 8-ary normalized-root blowup
-/// profile (`"2"`, `"3"`, or `"4"`; default `"2"` so single-shard
-/// normalization fits cleanly in 96 GiB HBM with zero NVMe spilling).
-pub const COMPACT_ROOT_LB_ENV: &str = "IX_COMPACT_ROOT_LB";
-
-/// FRI shape limits admitted for real compact 8-ary normalized aggregate roots
-/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
-pub const COMPACT_ROOT_SHAPE_LIMITS: stark_key::security::ShapeLimits =
-  stark_key::security::ShapeLimits {
-    max_log_arity: 3,
-    max_log_final_poly_len: 8,
-  };
-
-/// Admitted compact 8-ary normalized-root FRI parameter profiles (all
-/// `cap_height = 0`, `max_log_arity = 3`, `log_final_poly_len = min(8, min_log - 1)`,
-/// and verified against [`stark_key::security::check_with_shape`] for >= 128b
-/// finite-`m` Johnson and >= 80b CertiFRI unique-decoding security).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CompactRootProfile {
-  /// `lb=2, q=108, qpow=28, mla=3` (131.14b Johnson, 101.22b UD, 244b conj).
-  /// Matches `aggr`'s default `lb=2` commitment parameters so single-shard
-  /// normalization fits inside 96 GiB HBM (~71.6 GiB peak VRAM, zero NVMe
-  /// spilling) and reuses `aggr`'s compiled circuits in < 5 ms.
-  #[default]
-  Lb2,
-  /// `lb=3, q=70, qpow=28, mla=3` (129.85b Johnson, 86.10b UD, 238b conj).
-  Lb3,
-  /// `lb=4, q=58, qpow=28, mla=3` (141.39b Johnson, 80.90b UD, 260b conj;
-  /// legacy W3-15 profile).
-  Lb4,
-}
-
-impl CompactRootProfile {
-  /// All verifier-admitted compact-root profiles in preference order (`Lb2`
-  /// first because its `lb=2` verifying key derives in < 1 ms from `aggr`).
-  pub const ALL: [Self; 3] = [Self::Lb2, Self::Lb3, Self::Lb4];
-
-  pub const fn log_blowup(self) -> usize {
-    match self {
-      Self::Lb2 => 2,
-      Self::Lb3 => 3,
-      Self::Lb4 => 4,
-    }
-  }
-
-  pub const fn num_queries(self) -> usize {
-    match self {
-      Self::Lb2 => 108,
-      Self::Lb3 => 70,
-      Self::Lb4 => 58,
-    }
-  }
-
-  pub const fn query_proof_of_work_bits(self) -> usize {
-    28
-  }
-
-  pub const fn label(self) -> &'static str {
-    match self {
-      Self::Lb2 => "lb2",
-      Self::Lb3 => "lb3",
-      Self::Lb4 => "lb4",
-    }
-  }
-
-  pub fn parse(raw: &str) -> Result<Self, String> {
-    match raw.trim() {
-      "" | "2" | "lb2" => Ok(Self::Lb2),
-      "3" | "lb3" => Ok(Self::Lb3),
-      "4" | "lb4" => Ok(Self::Lb4),
-      other => Err(format!(
-        "invalid {COMPACT_ROOT_LB_ENV}={other:?}: expected 2, 3, or 4"
-      )),
-    }
-  }
-
-  pub fn from_env() -> Result<Self, String> {
-    match std::env::var(COMPACT_ROOT_LB_ENV) {
-      Ok(raw) => Self::parse(&raw),
-      Err(std::env::VarError::NotPresent) => Ok(Self::default()),
-      Err(err) => Err(format!("{COMPACT_ROOT_LB_ENV}: {err}")),
-    }
-  }
-}
-
-/// Compact 8-ary normalized root parameters for `profile` (`cap_height = 0`,
-/// `max_log_arity = 3`, `lfp = min(8, min_log - 1)`), verified against
-/// [`stark_key::security::check_with_shape`].
-pub fn compact_root_parameters_for_profile(
-  log_heights: &[u8],
-  profile: CompactRootProfile,
-) -> Result<
-  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
-  String,
-> {
-  let min_log =
-    log_heights.iter().copied().min().ok_or("empty fixed root log_heights")?;
-  if min_log == 0 {
-    return Err("fixed root log_heights must be positive".into());
-  }
-  let log_final_poly_len = COMPACT_ROOT_SHAPE_LIMITS
-    .max_log_final_poly_len
-    .min(usize::from(min_log).saturating_sub(1));
-  let cp = multi_stark::types::CommitmentParameters {
-    log_blowup: profile.log_blowup(),
-    cap_height: 0,
-  };
-  let fp = multi_stark::types::FriParameters {
-    log_final_poly_len,
-    max_log_arity: COMPACT_ROOT_SHAPE_LIMITS.max_log_arity,
-    num_queries: profile.num_queries(),
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: profile.query_proof_of_work_bits(),
-  };
-  stark_key::security::check_with_shape(&cp, &fp, COMPACT_ROOT_SHAPE_LIMITS)?;
-  Ok((cp, fp))
-}
-
-/// Compact 8-ary normalized root parameters for the active
-/// [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`, default `Lb2`:
-/// `lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1)`).
-pub fn compact_root_parameters(
-  log_heights: &[u8],
-) -> Result<
-  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
-  String,
-> {
-  compact_root_parameters_for_profile(
-    log_heights,
-    CompactRootProfile::from_env()?,
-  )
-}
-
-/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
-/// `aggr` and `profile` on CPU without any proof or CUDA context.
-///
-/// When `profile`'s commitment parameters match `aggr`'s (e.g., default
-/// [`CompactRootProfile::Lb2`] with `aggr` at `lb=2`), re-encodes `aggr`'s
-/// already-compiled system directly in < 1 ms instead of rebuilding all 60
-/// aggregation circuits.
-pub fn compact_root_verifying_key_for_profile(
-  aggr: &System,
-  log_heights: &[u8],
-  profile: CompactRootProfile,
-) -> Result<Vec<u8>, String> {
-  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
-  if cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0 {
-    return aggr
-      .verifier()
-      .verifying_key_bytes_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS);
-  }
-  let plan = aggr.program().plan()?;
-  let verifier = aiur::trace::stark::Backend::for_batch_verification_with_fri(
-    plan,
-    cp,
-    fp,
-    COMPACT_ROOT_SHAPE_LIMITS,
-  )?;
-  verifier.verifying_key_bytes()
-}
-
-/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
-/// `aggr` under the active [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`,
-/// default `Lb2`) on CPU without any proof or CUDA context.
-pub fn compact_root_verifying_key(
-  aggr: &System,
-  log_heights: &[u8],
-) -> Result<Vec<u8>, String> {
-  compact_root_verifying_key_for_profile(
-    aggr,
-    log_heights,
-    CompactRootProfile::from_env()?,
-  )
-}
-
-/// Output of [`normalize_root_compact`] / [`normalize_root_compact_with_allowed`]:
-/// the compact 8-ary verifying key bytes and the raw single-shard normalized
-/// `BatchProof` bytes verified under that key.
-pub struct NormalizedCompactRoot {
-  pub verifying_key: Vec<u8>,
-  pub proof: Vec<u8>,
-}
-
-/// `ix compress` normalization of a formal aggregate root, as configured.
-pub struct NormalizeConfig {
-  /// The CUDA device to prove on; `None` proves on the CPU.
-  pub device: Option<i32>,
-  /// Planner options; the layout comes from the normalization's heights.
-  pub options: Options,
-}
-
-fn validate_allowed_for_aggr(
-  aggr: &System,
-  aggr_index: u64,
-  allowed: &[u8],
-) -> Result<(), String> {
-  if allowed.len() != 80 {
-    return Err(format!(
-      "allowed identity blob must be 80 bytes (got {})",
-      allowed.len()
-    ));
-  }
-  let expected_aggr_digest = *blake3::hash(aggr.key()).as_bytes();
-  if allowed[40..72] != expected_aggr_digest {
-    return Err(
-      "allowed identity blob aggregation verifying-key digest mismatch".into(),
-    );
-  }
-  let allowed_aggr_index = u64::from_le_bytes(
-    allowed[72..80].try_into().expect("allowed slice length checked to be 80"),
-  );
-  if allowed_aggr_index != aggr_index {
-    return Err(format!(
-      "allowed identity blob aggregation entry index {allowed_aggr_index} \
-       does not match system entry index {aggr_index}"
-    ));
-  }
-  if let Some(fixed) = aggr.fixed_ixvm_key()
-    && allowed[0..32] != fixed.vk_digest
-  {
-    return Err(
-      "allowed identity blob IxVM verifying-key digest does not match \
-       fixed-IxVM-VK aggregation artifact"
-        .into(),
-    );
-  }
-  Ok(())
-}
-
-fn allowed_for_systems(
-  ixvm: &System,
-  aggr: &System,
-) -> Result<Vec<u8>, String> {
-  if ixvm.parameters() != aggr.parameters() {
-    return Err(
-      "the IxVM and aggregation systems use different STARK parameters".into(),
-    );
-  }
-  let _ = select_ixvm_vk_mode(ixvm.key(), aggr.fixed_ixvm_key())?;
-  let ixvm_id = ixvm.identity(IXVM_ENTRY, 8)?;
-  if ixvm_id.call_channel != FORMAL_CALL_CHANNEL {
-    return Err("claim lacks its call namespace".into());
-  }
-  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
-  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
-    return Err("claim lacks its call namespace".into());
-  }
-  Ok(allowed_blob(
-    ixvm.key(),
-    ixvm_id.function_index,
-    aggr.key(),
-    aggr_id.function_index,
-  ))
-}
-
-fn decode_aggr_proof(bytes: &[u8]) -> Result<(&[u8], BatchProof), String> {
-  if bytes.starts_with(IXVM_MAGIC) {
-    return Err("normalization wraps an aggregate proof".into());
-  }
-  let Some(raw) = bytes.strip_prefix(AGGR_MAGIC) else {
-    return Err("not a formal Aiur proof".into());
-  };
-  let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
-  if batch.to_bytes().map_err(|e| e.to_string())? != raw {
-    return Err("noncanonical or trailing proof bytes".into());
-  }
-  Ok((raw, batch))
-}
-
-fn normalize_workspace(config: &NormalizeConfig) -> Result<usize, String> {
-  if let Some(bytes) = config.options.max_ram_bytes {
-    let n = usize::try_from(bytes)
-      .map_err(|e| format!("max_ram_bytes exceeds host address space: {e}"))?;
-    if n == 0 {
-      return Err("max_ram_bytes must be positive".into());
-    }
-    return Ok(n);
-  }
-  match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
-    Ok(value) => {
-      value.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
-        "AIUR_HOST_WORKSPACE_BYTES must be a positive integer".to_owned()
-      })
-    },
-    Err(std::env::VarError::NotPresent) => {
-      let cells = usize::try_from(planning::configured_cells()?)
-        .map_err(|e| e.to_string())?;
-      cell_workspace(cells)
-        .ok_or_else(|| "prover workspace budget overflow".to_owned())
-    },
-    Err(error) => Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
-  }
-}
-
-fn execute_root_wrap_with_allowed(
-  aggr: &System,
-  allowed: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-) -> Result<(Vec<u64>, Vec<Element>, Execution<Field>), String> {
-  let identity = aggr.identity(AGGR_ENTRY, 16)?;
-  if identity.call_channel != FORMAL_CALL_CHANNEL {
-    return Err("claim lacks its call namespace".into());
-  }
-  validate_allowed_for_aggr(aggr, identity.function_index, allowed)?;
-  let (raw, batch) = decode_aggr_proof(proof)?;
-  let mut public_args = packed_digest(allowed);
-  public_args.extend(packed_digest(claim));
-  let mut outer = Vec::with_capacity(2 + public_args.len());
-  outer.push(FORMAL_CALL_CHANNEL);
-  outer.push(identity.function_index);
-  outer.extend_from_slice(&public_args);
-  let field_args = aggr.program().checked().field().decode(&public_args)?;
-  let t_verify = Instant::now();
-  aggr
-    .verifier()
-    .verify_batch(AGGR_ENTRY, &field_args, &[], &batch)
-    .map_err(|e| format!("aggregate root: {e}"))?;
-  eprintln!(
-    "[lanes] verify root input ({} trace shards): batch_verify_s {:.3}s",
-    batch.proofs.len(),
-    t_verify.elapsed().as_secs_f64(),
-  );
-  let claims = serialize_claims(&[&outer]);
-  let ixvm_vk_mode = if aggr.fixed_ixvm_key().is_some() {
-    IxvmVkMode::FixedInCircuit
-  } else {
-    IxvmVkMode::Dynamic
-  };
-  let keys = Keys { allowed, ixvm: &[], aggr: aggr.key() };
-  let streams = streams::wrap_with_mode(
-    keys,
-    ixvm_vk_mode,
-    aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
-    Transport { kind: ChildKind::Aggr, proof: raw, claims: &claims },
-  );
-  let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
-  let reservation = pool
-    .try_admit()
-    .map_err(|e| format!("record admission: {e:?}"))?
-    .ok_or("record pool refused admission")?;
-  let (args, record) =
-    execute_aggr_streams(aggr, &streams, &public_args, &reservation)
-      .map_err(String::from)?;
-  drop(streams);
-  Ok((outer, args, record))
-}
-
-/// Like [`normalize_root`], taking the 80-byte `allowed` identity blob directly
-/// without loading or preparing the `IxVM` system.
-///
-/// Shape-1 (`ChildKind::Aggr`) root wrapping never verifies a `kind = 0`
-/// (`IxVM`) child; `allowed` is validated against `aggr`'s verifying key, entry
-/// index, and optional baked-in `FixedIxvmKey` digest before execution.
-pub fn normalize_root_with_allowed(
-  config: &NormalizeConfig,
-  aggr: &System,
-  allowed: &[u8],
-  log_heights: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-) -> Result<Vec<u8>, String> {
-  let mut prove_options = config.options.clone();
-  prove_options.fixed_log_heights = Some(log_heights.to_vec());
-  prove_options.validate()?;
-  validate_lane_device(0, config.device)?;
-  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
-  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
-    return Err("claim lacks its call namespace".into());
-  }
-  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
-  let workspace = normalize_workspace(config)?;
-  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
-
-  // Overlap Aggr prover setup on the target device with CPU stream execution.
-  let (prover_res, wrap_res) = thread::scope(|scope| {
-    let prover_handle = scope.spawn(|| aggr.prover(config.device));
-    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
-    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
-      Err("aggr prover initialization thread panicked".into())
-    });
-    (prover_res, wrap_res)
-  });
-  let (outer, args, record) = wrap_res?;
-  let prover = prover_res?;
-  let prover_claim: Vec<u64> = prover
-    .claim(AGGR_ENTRY, &args, &[])?
-    .iter()
-    .map(PrimeField64::as_canonical_u64)
-    .collect();
-  if prover_claim != outer {
-    return Err("normalized root prover outer claim mismatch".into());
-  }
-
-  let thread_pool = rayon::ThreadPoolBuilder::new()
-    .num_threads(threads)
-    .build()
-    .map_err(|e| e.to_string())?;
-  let feed = ShardFeed::new(threads)?;
-  prove_options.device = config.device;
-  prove_options.single_shard = false;
-  prove_options.max_ram_bytes = Some(workspace as u64);
-  let prepared = thread_pool
-    .install(|| {
-      prepare_host_with(
-        &prover,
-        record,
-        AGGR_ENTRY,
-        &args,
-        &prove_options,
-        None,
-      )
-    })
-    .map_err(String::from)?;
-  let normalized = prove_prepared_with(
-    &prover,
-    &thread_pool,
-    &feed,
-    "aggregate",
-    &prepared,
-    &[],
-    &prove_options,
-    false,
-    workspace,
-  )?;
-  let t_verify = Instant::now();
-  aggr
-    .verifier()
-    .verify_batch(AGGR_ENTRY, &args, &[], &normalized)
-    .map_err(|e| format!("normalized root: {e}"))?;
-  eprintln!(
-    "[lanes] verify normalized root ({} trace shards): batch_verify_s {:.3}s",
-    normalized.proofs.len(),
-    t_verify.elapsed().as_secs_f64(),
-  );
-  if normalized.proofs.len() != 1 {
-    return Err(format!(
-      "the normalized root has {} trace shards, not one",
-      normalized.proofs.len()
-    ));
-  }
-  normalized.to_bytes().map_err(|e| e.to_string())
-}
-
-/// Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
-/// once more with `ix_aggr` and prove the wrap as one trace shard with every
-/// circuit active at the log2 heights `log_heights`, in system circuit
-/// order. Every root that fits those heights then has a proof of one shape,
-/// which a verifier circuit fixed in advance checks. The root is verified
-/// before it is wrapped and the wrap after it is proved; returns the raw
-/// proof of the wrap, whose outer claim is the root's.
-pub fn normalize_root(
-  config: &NormalizeConfig,
-  ixvm: &System,
-  aggr: &System,
-  log_heights: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-) -> Result<Vec<u8>, String> {
-  let allowed = allowed_for_systems(ixvm, aggr)?;
-  normalize_root_with_allowed(config, aggr, &allowed, log_heights, claim, proof)
-}
-
-/// Like [`normalize_root_with_allowed`], proving the single-shard all-active
-/// wrap under compact 8-ary FRI for `profile` (`cap_height = 0, mla = 3,
-/// lfp = min(8, min_log - 1)`), without loading or preparing the `IxVM` system.
-///
-/// When `profile`'s commitment parameters match `aggr`'s (default
-/// [`CompactRootProfile::Lb2`]), reuses `aggr`'s compiled circuits directly via
-/// [`System::prover_with_fri`] (< 5 ms prover init, ~71.6 GiB peak VRAM, zero
-/// NVMe spill on 96 GiB GPUs).
-pub fn normalize_root_compact_with_profile_and_allowed(
-  config: &NormalizeConfig,
-  aggr: &System,
-  allowed: &[u8],
-  log_heights: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-  profile: CompactRootProfile,
-) -> Result<NormalizedCompactRoot, String> {
-  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
-  let mut prove_options = config.options.clone();
-  prove_options.fixed_log_heights = Some(log_heights.to_vec());
-  prove_options.validate()?;
-  validate_lane_device(0, config.device)?;
-  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
-  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
-    return Err("claim lacks its call namespace".into());
-  }
-  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
-  let workspace = normalize_workspace(config)?;
-  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
-  let reuse_aggr_circuits =
-    cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0;
-
-  // Overlap compact prover setup on the target device with CPU stream execution.
-  let (prover_res, wrap_res) = thread::scope(|scope| {
-    let prover_handle = scope.spawn(|| -> Result<Prover, String> {
-      if reuse_aggr_circuits {
-        aggr.prover_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS, config.device)
-      } else {
-        let plan = aggr.program().plan()?;
-        aiur::trace::stark::Backend::for_batch_on_device_with_fri(
-          plan,
-          cp,
-          fp,
-          COMPACT_ROOT_SHAPE_LIMITS,
-          config.device,
-        )
-      }
-    });
-    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
-    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
-      Err("compact root prover initialization thread panicked".into())
-    });
-    (prover_res, wrap_res)
-  });
-  let (outer, args, record) = wrap_res?;
-  let compact_prover = prover_res?;
-  let verifying_key = compact_prover.verifying_key_bytes()?;
-  let compact_claim: Vec<u64> = compact_prover
-    .claim(AGGR_ENTRY, &args, &[])?
-    .iter()
-    .map(PrimeField64::as_canonical_u64)
-    .collect();
-  if compact_claim != outer {
-    return Err("compact root prover outer claim mismatch".into());
-  }
-
-  let thread_pool = rayon::ThreadPoolBuilder::new()
-    .num_threads(threads)
-    .build()
-    .map_err(|e| e.to_string())?;
-  let feed = ShardFeed::new(threads)?;
-  prove_options.device = config.device;
-  prove_options.single_shard = false;
-  prove_options.max_ram_bytes = Some(workspace as u64);
-  let prepared = thread_pool
-    .install(|| {
-      prepare_host_with(
-        &compact_prover,
-        record,
-        AGGR_ENTRY,
-        &args,
-        &prove_options,
-        None,
-      )
-    })
-    .map_err(String::from)?;
-  let normalized = prove_prepared_with(
-    &compact_prover,
-    &thread_pool,
-    &feed,
-    "compact-root",
-    &prepared,
-    &[],
-    &prove_options,
-    false,
-    workspace,
-  )?;
-  compact_prover
-    .verify_normalized(AGGR_ENTRY, &args, &[], &normalized)
-    .map_err(|e| format!("compact normalized root: {e}"))?;
-  if normalized.proofs.len() != 1 {
-    return Err(format!(
-      "the compact normalized root has {} trace shards, not one",
-      normalized.proofs.len()
-    ));
-  }
-  let raw = normalized.to_bytes().map_err(|e| e.to_string())?;
-  eprintln!(
-    "[normalize] compact 8-ary root ({}): lb={} q={} qpow={} mla={} lfp={} ({} bytes)",
-    profile.label(),
-    cp.log_blowup,
-    fp.num_queries,
-    fp.query_proof_of_work_bits,
-    fp.max_log_arity,
-    fp.log_final_poly_len,
-    raw.len(),
-  );
-  Ok(NormalizedCompactRoot { verifying_key, proof: raw })
-}
-
-/// Like [`normalize_root_compact_with_profile_and_allowed`], selecting the
-/// compact-root profile from `IX_COMPACT_ROOT_LB` (default
-/// [`CompactRootProfile::Lb2`]).
-pub fn normalize_root_compact_with_allowed(
-  config: &NormalizeConfig,
-  aggr: &System,
-  allowed: &[u8],
-  log_heights: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-) -> Result<NormalizedCompactRoot, String> {
-  let profile = CompactRootProfile::from_env()?;
-  normalize_root_compact_with_profile_and_allowed(
-    config,
-    aggr,
-    allowed,
-    log_heights,
-    claim,
-    proof,
-    profile,
-  )
-}
-
-/// Like [`normalize_root`], proving the single-shard all-active wrap under the
-/// active compact 8-ary FRI profile (`IX_COMPACT_ROOT_LB`, default
-/// [`CompactRootProfile::Lb2`]: `lb=2, q=108, qpow=28, mla=3,
-/// lfp=min(8, min_log - 1)`).
-pub fn normalize_root_compact(
-  config: &NormalizeConfig,
-  ixvm: &System,
-  aggr: &System,
-  log_heights: &[u8],
-  claim: &[u8],
-  proof: &[u8],
-) -> Result<NormalizedCompactRoot, String> {
-  let allowed = allowed_for_systems(ixvm, aggr)?;
-  normalize_root_compact_with_allowed(
-    config,
-    aggr,
-    &allowed,
-    log_heights,
-    claim,
-    proof,
-  )
 }
 
 #[cfg(test)]
@@ -3362,10 +3137,16 @@ mod tests {
   fn deferred_prover_overlaps_and_lazy_inits_once() {
     let params = ProtocolParameters::default();
     let system = load_system(GROUPING_FIXTURE, params);
+    let gpu_use = Arc::new(Mutex::new(()));
 
     // Lazy prover builds nothing until warmed or requested.
-    let lazy =
-      Arc::new(DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None));
+    let lazy = Arc::new(DeferredProver::lazy(
+      0,
+      ChildKind::Aggr,
+      system.clone(),
+      None,
+      Arc::clone(&gpu_use),
+    ));
     assert!(lazy.cell.get().is_none());
 
     // Warming starts background init; concurrent callers share one Prover.
@@ -3391,6 +3172,7 @@ mod tests {
       ChildKind::Ixvm,
       system.clone(),
       None,
+      Arc::clone(&gpu_use),
     )
     .unwrap();
     assert_eq!(
@@ -3399,9 +3181,14 @@ mod tests {
     );
 
     // Dropping an un-awaited background prover joins cleanly.
-    let dropped =
-      DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
-        .unwrap();
+    let dropped = DeferredProver::spawn_background(
+      1,
+      ChildKind::Ixvm,
+      system,
+      None,
+      gpu_use,
+    )
+    .unwrap();
     drop(dropped);
   }
 
@@ -3409,15 +3196,23 @@ mod tests {
   fn aggr_prover_warms_in_background_after_ixvm_ready() {
     let params = ProtocolParameters::default();
     let system = load_system(GROUPING_FIXTURE, params);
+    let gpu_use = Arc::new(Mutex::new(()));
     let provers = [
       DeferredProver::spawn_background(
         0,
         ChildKind::Ixvm,
         system.clone(),
         None,
+        Arc::clone(&gpu_use),
       )
       .unwrap(),
-      DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None),
+      DeferredProver::lazy(
+        0,
+        ChildKind::Aggr,
+        system.clone(),
+        None,
+        Arc::clone(&gpu_use),
+      ),
     ];
     let lane = Lane {
       provers,
@@ -3425,6 +3220,8 @@ mod tests {
       pool: rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap(),
       feed: ShardFeed::new(1).unwrap(),
       device: None,
+      gpu_use,
+      last_prover: Mutex::new(None),
     };
 
     // Before the first claim proves, `Aggr` stays idle (zero startup contention).
@@ -3455,244 +3252,12 @@ mod tests {
         .as_slice(),
       system.key()
     );
-  }
 
-  #[test]
-  fn compact_root_parameters_and_8ary_normalized_proof_roundtrip() {
-    assert_eq!(CompactRootProfile::default(), CompactRootProfile::Lb2);
-    assert_eq!(CompactRootProfile::parse("").unwrap(), CompactRootProfile::Lb2);
-    assert_eq!(
-      CompactRootProfile::parse("2").unwrap(),
-      CompactRootProfile::Lb2
-    );
-    assert_eq!(
-      CompactRootProfile::parse("lb2").unwrap(),
-      CompactRootProfile::Lb2
-    );
-    assert_eq!(
-      CompactRootProfile::parse("3").unwrap(),
-      CompactRootProfile::Lb3
-    );
-    assert_eq!(
-      CompactRootProfile::parse("lb3").unwrap(),
-      CompactRootProfile::Lb3
-    );
-    assert_eq!(
-      CompactRootProfile::parse("4").unwrap(),
-      CompactRootProfile::Lb4
-    );
-    assert_eq!(
-      CompactRootProfile::parse("lb4").unwrap(),
-      CompactRootProfile::Lb4
-    );
-    assert!(CompactRootProfile::parse("1").is_err());
-    assert!(CompactRootProfile::parse("5").is_err());
-    assert!(CompactRootProfile::parse("bogus").is_err());
-
-    assert!(
-      compact_root_parameters_for_profile(&[], CompactRootProfile::Lb2)
-        .is_err()
-    );
-    assert!(
-      compact_root_parameters_for_profile(&[0, 5], CompactRootProfile::Lb2)
-        .is_err()
-    );
-    for (profile, expected_lb, expected_q) in [
-      (CompactRootProfile::Lb2, 2usize, 108usize),
-      (CompactRootProfile::Lb3, 3, 70),
-      (CompactRootProfile::Lb4, 4, 58),
-    ] {
-      for (logs, expected_lfp) in [
-        (&[1u8][..], 0usize),
-        (&[2, 5][..], 1),
-        (&[5, 10][..], 4),
-        (&[9, 16][..], 8),
-        (&[12, 20][..], 8),
-      ] {
-        let (cp, fp) =
-          compact_root_parameters_for_profile(logs, profile).unwrap();
-        assert_eq!(cp.log_blowup, expected_lb);
-        assert_eq!(cp.cap_height, 0);
-        assert_eq!(fp.num_queries, expected_q);
-        assert_eq!(fp.commit_proof_of_work_bits, 0);
-        assert_eq!(fp.query_proof_of_work_bits, 28);
-        assert_eq!(fp.max_log_arity, 3);
-        assert_eq!(fp.log_final_poly_len, expected_lfp);
-      }
-    }
-
-    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
-    let std_vk =
-      aiur::trace::stark::VerifyingKey::from_bytes(grouping.key()).unwrap();
-    let logs: Vec<u8> = std_vk
-      .system()
-      .circuits
-      .iter()
-      .map(|c| {
-        if c.preprocessed_height != 0 {
-          u8::try_from(c.preprocessed_height.ilog2()).unwrap()
-        } else {
-          5
-        }
-      })
-      .collect();
-
-    // Every profile derives a valid compact-root VK rejected by the binary decoder.
-    for profile in CompactRootProfile::ALL {
-      let (cp, fp) =
-        compact_root_parameters_for_profile(&logs, profile).unwrap();
-      let derived_vk =
-        compact_root_verifying_key_for_profile(&grouping, &logs, profile)
-          .unwrap();
-      assert!(
-        aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err()
-      );
-      let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
-        &derived_vk,
-        COMPACT_ROOT_SHAPE_LIMITS,
-      )
-      .unwrap();
-      assert_eq!(parsed_vk.commitment_parameters().log_blowup, cp.log_blowup);
-      assert_eq!(parsed_vk.commitment_parameters().cap_height, cp.cap_height);
-      let parsed_fp = parsed_vk.fri_parameters();
-      assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
-      assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
-      assert_eq!(parsed_fp.num_queries, fp.num_queries);
-      assert_eq!(
-        parsed_fp.commit_proof_of_work_bits,
-        fp.commit_proof_of_work_bits
-      );
-      assert_eq!(
-        parsed_fp.query_proof_of_work_bits,
-        fp.query_proof_of_work_bits
-      );
-      assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
-    }
-
-    // Fast-path Lb2 VK must be byte-for-byte identical to full circuit rebuild.
-    let (cp_lb2, fp_lb2) =
-      compact_root_parameters_for_profile(&logs, CompactRootProfile::Lb2)
-        .unwrap();
-    let fast_lb2_vk = compact_root_verifying_key_for_profile(
-      &grouping,
-      &logs,
-      CompactRootProfile::Lb2,
-    )
-    .unwrap();
-    let plan = grouping.program().plan().unwrap();
-    let rebuilt_lb2_vk =
-      aiur::trace::stark::Backend::for_batch_verification_with_fri(
-        plan,
-        cp_lb2,
-        fp_lb2,
-        COMPACT_ROOT_SHAPE_LIMITS,
-      )
-      .unwrap()
-      .verifying_key_bytes()
-      .unwrap();
-    assert_eq!(fast_lb2_vk, rebuilt_lb2_vk);
-
-    // Prove a real single-shard all-active 8-ary Lb2 compact root using the
-    // fast `System::prover_with_fri` circuit-reuse path and verify it through
-    // both the prover and the independently decoded VerifyingKey.
-    let parsed_lb2_vk =
-      aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
-        &fast_lb2_vk,
-        COMPACT_ROOT_SHAPE_LIMITS,
-      )
-      .unwrap();
-    let compact_prover = grouping
-      .prover_with_fri(fp_lb2, COMPACT_ROOT_SHAPE_LIMITS, None)
-      .unwrap();
-    assert_eq!(compact_prover.verifying_key_bytes().unwrap(), fast_lb2_vk);
-
-    let checked = grouping.program().checked();
-    let decoded_args = checked.field().decode(&[3]).unwrap();
-    let channels = default_ixcc_hints(checked.field()).unwrap();
-    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
-    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
-    let res = record_pool.try_admit().unwrap().unwrap();
-    let (record, _) = grouping.program().executor().execute(
-      &hints,
-      "Grouped::run",
-      decoded_args.clone(),
-      &res,
-    );
-    let record = record.unwrap();
-    let output = record.output.clone();
-    let public_args = grouping
-      .program()
-      .plan()
-      .unwrap()
-      .public_args(&record, "Grouped::run", &decoded_args)
-      .unwrap();
-    let prove_options = Options {
-      fixed_log_heights: Some(logs.clone()),
-      max_ram_bytes: Some(2 << 30),
-      ..Options::default()
-    };
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-    let feed = ShardFeed::new(2).unwrap();
-    let prepared = pool
-      .install(|| {
-        prepare_host_with(
-          &compact_prover,
-          record,
-          "Grouped::run",
-          &public_args,
-          &prove_options,
-          None,
-        )
-      })
-      .unwrap();
-    let proof = prove_prepared_with(
-      &compact_prover,
-      &pool,
-      &feed,
-      "compact-root-test",
-      &prepared,
-      &output,
-      &prove_options,
-      false,
-      2 << 30,
-    )
-    .unwrap();
-    assert_eq!(proof.proofs.len(), 1);
-    assert_eq!(proof.preamble.headers[0].log_degrees, logs);
-    compact_prover
-      .verify_normalized("Grouped::run", &public_args, &output, &proof)
-      .unwrap();
-    let claim =
-      compact_prover.claim("Grouped::run", &public_args, &output).unwrap();
-    parsed_lb2_vk.verify_normalized(&[claim], &proof).unwrap();
-  }
-
-  #[test]
-  fn validate_allowed_for_aggr_enforces_binding() {
-    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
-    let aggr_index = 42u64;
-    let valid = allowed_blob(b"ixvm-key", 7, grouping.key(), aggr_index);
-    validate_allowed_for_aggr(&grouping, aggr_index, &valid).unwrap();
-
-    // Wrong length rejected.
-    assert!(
-      validate_allowed_for_aggr(&grouping, aggr_index, &valid[..79]).is_err()
-    );
-    let mut too_long = valid.clone();
-    too_long.push(0);
-    assert!(
-      validate_allowed_for_aggr(&grouping, aggr_index, &too_long).is_err()
-    );
-
-    // Tampered aggr VK digest rejected.
-    let mut bad_vk = valid.clone();
-    bad_vk[40] ^= 1;
-    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &bad_vk).is_err());
-
-    // Wrong aggr entry index rejected.
-    assert!(
-      validate_allowed_for_aggr(&grouping, aggr_index + 1, &valid).is_err()
-    );
+    // Prover-switch tracking records transitions cleanly.
+    lane.prepare_for_prover(ChildKind::Ixvm);
+    assert_eq!(*lane.last_prover.lock().unwrap(), Some(ChildKind::Ixvm));
+    lane.prepare_for_prover(ChildKind::Aggr);
+    assert_eq!(*lane.last_prover.lock().unwrap(), Some(ChildKind::Aggr));
   }
 
   #[test]
@@ -3757,5 +3322,730 @@ mod tests {
     let mut tampered = grouping.key().to_vec();
     tampered[0] ^= 1;
     assert!(select_ixvm_vk_mode(&tampered, Some(&fixed)).is_err());
+  }
+
+  #[test]
+  fn prove_prepared_unverified_and_background_verify_fail_closed() {
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let prover = grouping.prover(None).unwrap();
+    let checked = grouping.program().checked();
+    let decoded_args = checked.field().decode(&[3]).unwrap();
+    let channels = default_ixcc_hints(checked.field()).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let res = record_pool.try_admit().unwrap().unwrap();
+    let (record, _) = grouping.program().executor().execute(
+      &hints,
+      "Grouped::run",
+      decoded_args.clone(),
+      &res,
+    );
+    let record = record.unwrap();
+    let output = record.output.clone();
+    let public_args = grouping
+      .program()
+      .plan()
+      .unwrap()
+      .public_args(&record, "Grouped::run", &decoded_args)
+      .unwrap();
+    let prove_options =
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(2).unwrap();
+    let prepared = pool
+      .install(|| {
+        prepare_host_with(
+          &prover,
+          record,
+          "Grouped::run",
+          &public_args,
+          &prove_options,
+          None,
+        )
+      })
+      .unwrap();
+    let proof = prove_prepared_with_verify(
+      &prover,
+      &pool,
+      &feed,
+      "unverified-test",
+      &prepared,
+      &output,
+      &prove_options,
+      false,
+      2 << 30,
+      false,
+    )
+    .unwrap();
+    // Valid proof passes offloaded CPU batch verification before and after
+    // `FormalProof` serialization round-trip.
+    let formal = FormalProof::new(ChildKind::Ixvm, &proof).unwrap();
+    let decoded = BatchProof::from_bytes(&formal.raw).unwrap();
+    grouping
+      .verifier()
+      .verify_batch("Grouped::run", &public_args, &output, &decoded)
+      .unwrap();
+
+    // Tampering serialized proof bytes must fail closed.
+    let mut tampered_raw = formal.raw.to_vec();
+    let mid = tampered_raw.len() / 2;
+    tampered_raw[mid] ^= 0xff;
+    let tampered_res = BatchProof::from_bytes(&tampered_raw)
+      .map_err(|e| e.to_string())
+      .and_then(|batch| {
+        grouping.verifier().verify_batch(
+          "Grouped::run",
+          &public_args,
+          &output,
+          &batch,
+        )
+      });
+    assert!(tampered_res.is_err());
+
+    // Valid proof against mismatched public args must fail closed in
+    // `verify_batch`.
+    let mut wrong_args = public_args.clone();
+    wrong_args[0] = checked.field().decode(&[999]).unwrap()[0];
+    assert!(
+      grouping
+        .verifier()
+        .verify_batch("Grouped::run", &wrong_args, &output, &decoded)
+        .is_err()
+    );
+  }
+
+  #[test]
+  fn formal_execute_claim_supports_compiled_ixvm_params_channels_and_dual_entries()
+   {
+    use aiur::{
+      bytecode::{
+        Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
+      },
+      trace::{
+        Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial, TraceArtifact,
+      },
+      value::IoType,
+    };
+    use ixon::{
+      Env,
+      constant::{Axiom, Constant, ConstantInfo},
+      env::RoleBinding,
+      expr::Expr,
+      role_table::{Role, RoleTable},
+      witness::{self, WitnessRequest},
+    };
+    use multi_stark::p3_field::PrimeField64;
+
+    // Build a minimal 1-constant bound environment with a valid 1-role binding.
+    let mut env = Env::new();
+    let const_addr = Address::hash(b"compiled-aggr-leaf-const");
+    let constant = Constant::with_tables(
+      ConstantInfo::Axio(Axiom {
+        is_unsafe: false,
+        lvls: 0,
+        typ: Arc::new(Expr::Sort(0)),
+      }),
+      Vec::new(),
+      Vec::new(),
+      Vec::new(),
+    );
+    env.store_const(const_addr.clone(), constant);
+    let role_bytes = RoleTable {
+      version: 2,
+      bound: vec![(Role::ALL[0], const_addr.clone())],
+      evidence: vec![],
+    }
+    .to_bytes()
+    .unwrap();
+    let binding_addr = Address::hash(&role_bytes);
+    env.role_binding =
+      Some(RoleBinding { address: binding_addr, bytes: role_bytes.into() });
+
+    let inert = ixon::shard_claim::inert_users(&env);
+    let owned = vec![const_addr.clone()];
+    let claim_witness = witness::witness(
+      &env,
+      WitnessRequest::ShardCheckEnv {
+        owned: &owned,
+        inert: &inert,
+        assume_binding: false,
+      },
+    )
+    .unwrap();
+    let expected_claim = claim_witness.claim.clone();
+    let claim_len =
+      u64::try_from(claim_witness.streams[0].payload.len()).unwrap();
+
+    // Minimal valid activated TraceArtifact with 1 chip over `n` field inputs, 0 outputs.
+    let make_trace =
+      |fn_name: &str, arity: usize, extra_fn: Option<&str>| -> TraceArtifact {
+        let active_constraint = |col: usize| {
+          Polynomial::Mul(Box::new([
+            Polynomial::Var(col),
+            Polynomial::Sub(Box::new([
+              Polynomial::Const(1),
+              Polynomial::Var(col),
+            ])),
+          ]))
+        };
+        let writes: Vec<ColumnWrite> = (0..arity)
+          .map(|i| ColumnWrite {
+            column: i,
+            source: i,
+            guard: Polynomial::Const(1),
+          })
+          .collect();
+        let mut functions = vec![FunctionPlan {
+          name: fn_name.into(),
+          chip: fn_name.into(),
+          witnesses: arity,
+          inputs: (0..arity).collect(),
+          output: vec![],
+          steps: vec![],
+          writes,
+        }];
+        let mut chips = vec![Chip {
+          name: fn_name.into(),
+          width: arity + 1,
+          activation: arity,
+          inputs: (0..arity).collect(),
+          output: vec![],
+          constraints: vec![active_constraint(arity)],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        }];
+        if let Some(extra) = extra_fn {
+          functions.push(FunctionPlan {
+            name: extra.into(),
+            chip: extra.into(),
+            witnesses: 0,
+            inputs: vec![],
+            output: vec![],
+            steps: vec![],
+            writes: vec![],
+          });
+          chips.push(Chip {
+            name: extra.into(),
+            width: 1,
+            activation: 0,
+            inputs: vec![],
+            output: vec![],
+            constraints: vec![active_constraint(0)],
+            sends: vec![],
+            memory: vec![],
+            depth: ChipDepth::default(),
+          });
+        }
+        TraceArtifact {
+          version: 3,
+          modulus: multi_stark::types::Val::ORDER_U64,
+          limbs: vec![],
+          functions,
+          chips,
+          groups: vec![],
+          vectorized: vec![],
+        }
+      };
+
+    // Synthetic compiled-IxVM program exercising all 5 `ixvm.params.*` channels
+    // (`claim_len`, `count`, `key`, `span`, `tagkey`) plus `ixvm.io.read` on a
+    // `ShardCheckEnv` leaf witness.
+    let make_compiled_ixvm = |entry_name: &str| -> System {
+      let pair = Type::Tuple { items: vec![Type::Field; 2] };
+      let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+      let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
+      let mut code = Vec::new();
+      let mut next = 8usize;
+      fn push_lit(
+        code: &mut Vec<Instruction>,
+        next: &mut usize,
+        v: u64,
+      ) -> usize {
+        let r = *next;
+        *next += 1;
+        code.push(Instruction::Literal { dest: r, value: v });
+        r
+      }
+      let zero = push_lit(&mut code, &mut next, 0);
+      let ch2 = push_lit(&mut code, &mut next, 2);
+      let ch3 = push_lit(&mut code, &mut next, 3);
+      let cl = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_CLAIM_LEN_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![zero],
+        dest: vec![cl],
+      });
+      let exp_cl = push_lit(&mut code, &mut next, claim_len);
+      code.push(Instruction::AssertEq {
+        left: vec![cl],
+        right: vec![exp_cl],
+        message: Some("claim_len".into()),
+        runtime_check: true,
+      });
+      let cnt2 = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![ch2],
+        dest: vec![cnt2],
+      });
+      let exp_one = push_lit(&mut code, &mut next, 1);
+      code.push(Instruction::AssertEq {
+        left: vec![cnt2],
+        right: vec![exp_one],
+        message: Some("ch2 count".into()),
+        runtime_check: true,
+      });
+      let key_regs: Vec<usize> = (next..next + 8).collect();
+      next += 8;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_KEY_CHANNEL.into(),
+        key_type: pair.clone(),
+        r#type: words8,
+        key: vec![ch2, zero],
+        dest: key_regs,
+      });
+      let span_regs: Vec<usize> = (next..next + 2).collect();
+      next += 2;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_SPAN_CHANNEL.into(),
+        key_type: pair.clone(),
+        r#type: pair.clone(),
+        key: vec![ch2, zero],
+        dest: span_regs.clone(),
+      });
+      let first_byte = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: "ixvm.io.read".into(),
+        key_type: pair.clone(),
+        r#type: Type::Field,
+        key: vec![ch2, span_regs[0]],
+        dest: vec![first_byte],
+      });
+      // Query `ixvm.params.count(3)` (0 tags here) and keep a dead-branch
+      // reference to `ixvm.params.tagkey` so all 5 `ixvm.params.*` channels
+      // are registered and checked.
+      let cnt3 = next;
+      next += 1;
+      code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![ch3],
+        dest: vec![cnt3],
+      });
+      code.push(Instruction::AssertEq {
+        left: vec![cnt3],
+        right: vec![zero],
+        message: Some("ch3 count".into()),
+        runtime_check: true,
+      });
+      code.push(Instruction::Ret { value: vec![] });
+
+      // Unused helper referencing `ixvm.params.tagkey` so `has_all_params_channels` holds.
+      let mut helper_code = Vec::new();
+      let hz = 0usize;
+      helper_code.push(Instruction::Literal { dest: hz, value: 0 });
+      helper_code.push(Instruction::Hint {
+        channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
+        key_type: pair,
+        r#type: addr32,
+        key: vec![hz, hz],
+        dest: (1..33).collect(),
+      });
+      helper_code.push(Instruction::Ret { value: vec![] });
+
+      let raw = RawProgram {
+        version: VERSION,
+        modulus: multi_stark::types::Val::ORDER_U64,
+        functions: vec![
+          Function {
+            name: entry_name.into(),
+            params: vec![Type::Field; 8],
+            result: Type::Tuple { items: vec![] },
+            registers: next,
+            code,
+          },
+          Function {
+            name: "tagkey_ref".into(),
+            params: vec![],
+            result: Type::Tuple { items: vec![] },
+            registers: 33,
+            code: helper_code,
+          },
+        ],
+        enums: vec![],
+        tables: vec![],
+        maps: vec![],
+        entries: vec![Entry {
+          name: entry_name.into(),
+          function: 0,
+          inputs: vec![IoType::Field; 8],
+          output: Some(IoType::Tuple { items: vec![] }),
+        }],
+      };
+      assert!(ixvm::has_all_params_channels(&raw));
+      let prog = crate::system::Program::new(
+        raw,
+        make_trace(entry_name, 8, Some("tagkey_ref")),
+        Digest(*blake3::hash(entry_name.as_bytes()).as_bytes()),
+      )
+      .unwrap();
+      System::prepare(&prog, ProtocolParameters::default()).unwrap()
+    };
+
+    let aggr_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![Function {
+        name: AGGR_ENTRY.into(),
+        params: vec![Type::Field; 16],
+        result: Type::Tuple { items: vec![] },
+        registers: 16,
+        code: vec![Instruction::Ret { value: vec![] }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: AGGR_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 16],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let aggr_prog = crate::system::Program::new(
+      aggr_raw,
+      make_trace(AGGR_ENTRY, 16, None),
+      Digest(*blake3::hash(b"synthetic-aggr").as_bytes()),
+    )
+    .unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+
+    // Test both canonical `IxVM::verify_claim` and unaliased `Prog::verify_claim`.
+    for entry_name in [ixvm::IXVM_ENTRY, ixvm::PARAMS_ENTRY] {
+      let ixvm_sys = make_compiled_ixvm(entry_name);
+      let id = crate::tools::identity(&ixvm_sys, Kind::Ixvm).unwrap();
+      assert_eq!(id.function_index, 0);
+      assert_eq!(id.call_channel, FORMAL_CALL_CHANNEL);
+
+      let formal = Formal::new(
+        &ixvm_sys,
+        &aggr_sys,
+        1,
+        None,
+        Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+      )
+      .unwrap();
+      assert_eq!(formal.ixvm_entry, entry_name);
+
+      let lanes = formal.lanes(1).unwrap();
+      let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+      let reservation = record_pool.try_admit().unwrap().unwrap();
+      let claim_rec = formal
+        .execute_claim(
+          &lanes[0],
+          &env,
+          &inert,
+          &owned,
+          &expected_claim,
+          None,
+          &reservation,
+        )
+        .unwrap();
+      drop(reservation);
+
+      let proven = formal.prove_claim(&lanes[0], claim_rec).unwrap();
+      let outer = formal.outer_claim(ChildKind::Ixvm, &proven.claim_bytes);
+      formal.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
+
+      let decoded_batch = BatchProof::from_bytes(&proven.proof.raw).unwrap();
+      let weighted_rows = ixvm::pin::batch_proof_trace_rows_weighted(
+        &formal.ixvm_weights,
+        &decoded_batch,
+      )
+      .unwrap();
+      assert_eq!(weighted_rows, 1);
+      let cap_ok = Formal::new(
+        &ixvm_sys,
+        &aggr_sys,
+        1,
+        None,
+        Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+      )
+      .unwrap()
+      .with_ixvm_row_cap(Some(u64::try_from(weighted_rows).unwrap()))
+      .unwrap();
+      cap_ok.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
+
+      let encoded = formal.encode_proof(&proven.proof).unwrap();
+      let args = &outer[2..];
+      crate::tools::verify(&ixvm_sys, ixvm::IXVM_ENTRY, args, &encoded)
+        .unwrap();
+    }
+  }
+
+  #[test]
+  fn formal_leaf_verify_enforces_weighted_row_cap_on_vectorized_circuits() {
+    use aiur::{
+      bytecode::{
+        Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
+      },
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+        PopulationStep, Send, TraceArtifact, VectorizedChip,
+      },
+      value::IoType,
+    };
+
+    let mut ixvm_code = Vec::new();
+    let mut reg = 8usize;
+    for _ in 0..4 {
+      ixvm_code.push(Instruction::Call {
+        function: 1,
+        args: vec![0],
+        dest: vec![reg],
+      });
+      reg += 1;
+    }
+    ixvm_code.push(Instruction::Ret { value: vec![] });
+    let ixvm_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![
+        Function {
+          name: ixvm::IXVM_ENTRY.into(),
+          params: vec![Type::Field; 8],
+          result: Type::Tuple { items: vec![] },
+          registers: reg,
+          code: ixvm_code,
+        },
+        Function {
+          name: "worker".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: ixvm::IXVM_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 8],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let ixvm_trace = TraceArtifact {
+      version: 4,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![
+        Chip {
+          name: ixvm::IXVM_ENTRY.into(),
+          width: 13,
+          activation: 12,
+          inputs: (0..8).collect(),
+          output: vec![],
+          constraints: vec![],
+          sends: (0..4)
+            .map(|i| Send {
+              channel: "worker".into(),
+              args: vec![Polynomial::Var(0)],
+              result: vec![8 + i],
+              enable: Polynomial::Var(12),
+            })
+            .collect(),
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+        Chip {
+          name: "worker".into(),
+          width: 3,
+          activation: 2,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(1)],
+          constraints: vec![],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+      ],
+      functions: vec![
+        FunctionPlan {
+          name: ixvm::IXVM_ENTRY.into(),
+          chip: ixvm::IXVM_ENTRY.into(),
+          witnesses: 12,
+          inputs: (0..8).collect(),
+          output: vec![],
+          steps: (0..4)
+            .map(|i| PopulationStep {
+              guard: Polynomial::Const(1),
+              action: Action::Call {
+                name: "worker".into(),
+                args: vec![Polynomial::Var(0)],
+                dest: vec![8 + i],
+              },
+            })
+            .collect(),
+          writes: (0..12)
+            .map(|col| ColumnWrite {
+              column: col,
+              source: col,
+              guard: Polynomial::Const(1),
+            })
+            .collect(),
+        },
+        FunctionPlan {
+          name: "worker".into(),
+          chip: "worker".into(),
+          witnesses: 1,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![],
+          writes: vec![
+            ColumnWrite { column: 0, source: 0, guard: Polynomial::Const(1) },
+            ColumnWrite { column: 1, source: 0, guard: Polynomial::Const(1) },
+          ],
+        },
+      ],
+      groups: vec![],
+      vectorized: vec![VectorizedChip { chip: "worker".into(), lanes: 4 }],
+    };
+    let ixvm_prog = crate::system::Program::new(
+      ixvm_raw,
+      ixvm_trace,
+      Digest(*blake3::hash(b"synthetic-vec-ixvm").as_bytes()),
+    )
+    .unwrap()
+    .with_row_cap(Some(4))
+    .unwrap();
+    let ixvm_sys =
+      System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
+
+    let aggr_raw = RawProgram {
+      version: VERSION,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      functions: vec![Function {
+        name: AGGR_ENTRY.into(),
+        params: vec![Type::Field; 16],
+        result: Type::Tuple { items: vec![] },
+        registers: 16,
+        code: vec![Instruction::Ret { value: vec![] }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: AGGR_ENTRY.into(),
+        function: 0,
+        inputs: vec![IoType::Field; 16],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let aggr_trace = TraceArtifact {
+      version: 3,
+      modulus: multi_stark::types::Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![Chip {
+        name: AGGR_ENTRY.into(),
+        width: 17,
+        activation: 16,
+        inputs: (0..16).collect(),
+        output: vec![],
+        constraints: vec![],
+        sends: vec![],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      }],
+      functions: vec![FunctionPlan {
+        name: AGGR_ENTRY.into(),
+        chip: AGGR_ENTRY.into(),
+        witnesses: 16,
+        inputs: (0..16).collect(),
+        output: vec![],
+        steps: vec![],
+        writes: (0..16)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      }],
+      groups: vec![],
+      vectorized: vec![],
+    };
+    let aggr_prog = crate::system::Program::new(
+      aggr_raw,
+      aggr_trace,
+      Digest(*blake3::hash(b"synthetic-vec-aggr").as_bytes()),
+    )
+    .unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+
+    let formal = Formal::new(
+      &ixvm_sys,
+      &aggr_sys,
+      1,
+      None,
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+    )
+    .unwrap();
+    assert_eq!(formal.ixvm_weights, vec![1, 4]);
+    assert_eq!(formal.ixvm_row_cap, Some(4));
+
+    let claim_bytes = vec![0u8; 32];
+    let outer = formal.outer_claim(ChildKind::Ixvm, &claim_bytes);
+    let args: Vec<Element> =
+      outer[2..].iter().copied().map(Element::new).collect();
+    let record =
+      ixvm_prog.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
+    let lanes = formal.lanes(1).unwrap();
+    let prover = lanes[0].prover(ChildKind::Ixvm).unwrap();
+    let prepared =
+      prover.prepare_host(record, ixvm::IXVM_ENTRY, &args).unwrap();
+
+    // `prove_within_mode` sees unweighted = 2 <= 4, weighted = 5 > 4 -> MUST fail closed!
+    let prove_err = formal
+      .prove_within_mode(
+        &lanes[0],
+        ChildKind::Ixvm,
+        &prepared,
+        false,
+        formal.workspace,
+        false,
+      )
+      .err()
+      .expect("prove_within_mode must refuse weighted row count > row_cap");
+    assert!(prove_err.contains("S8-04 row_cap refused"), "{prove_err}");
+
+    // With higher cap=5, proving succeeds, while `Formal::verify` under cap=4 refuses!
+    let cap_5 = Formal::new(
+      &ixvm_sys,
+      &aggr_sys,
+      1,
+      None,
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+    )
+    .unwrap()
+    .with_ixvm_row_cap(Some(5))
+    .unwrap();
+    let proven = cap_5.prove(&lanes[0], ChildKind::Ixvm, &prepared).unwrap();
+    cap_5.verify(ChildKind::Ixvm, &outer, &proven).unwrap();
+    let verify_err =
+      formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
+    assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
   }
 }

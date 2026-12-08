@@ -1,20 +1,30 @@
 import IxCCAiur.Progress
 import IxCCAiur.CompiledCert
+import IxCCAiur.ParamsEntryShape
+import IxCCAiur.RecursiveEntry
+import IxCCAiur.AggrRangeABI
 import IxCCAiur.TypedWorld
 import IxCCAiur.InlineFuse
 import IxCCAiur.GuessLower
 import IxCCAiur.PartialEval
 import IxCCAiur.FieldLower
+import IxCCAiur.GoldilocksLimbMul
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.KernelPrimLink
 import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
+import IxCCAiur.LinkPasses
 import IxCCAiur.BigNatLower
+import IxCCAiur.ParamsEntrySound
+import IxCCAiur.BigNatFragment
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
+import IxCCAiur.DeadJpErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
+import IxCCAiur.FirPassCompose
+import IxCCAiur.ConstFoldProof
 import IxCCAiur.Hints
 import IxCC.Compile
 import IxCC.Recheck.RunFir
@@ -97,10 +107,13 @@ structure CompressionOptions where
   emulateGoldilocks : Bool := false
   linkBlake3 : Bool := false
   witnessIO : Bool := false
+  fastGoldilocksLimbs : Bool := false
+  fastGoldilocksAdd : Bool := false
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def CompressionOptions.hasNonDefault (c : CompressionOptions) : Bool :=
-  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO
+  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment
 
 def CompressionOptions.toLinkConfig (c : CompressionOptions)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) :
@@ -250,6 +263,8 @@ structure FrontOptions where
   anfInlineSize : Option Nat := none
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
+  dictSpecFirst : Bool := false
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 /-- What the front half makes of a closure: the ingested program, the
 producer's certificate, and the levels down to Fir. -/
@@ -258,6 +273,25 @@ structure Front where
   cfg : Recheck.Config
   cert : Recheck.Cert
   levels : Recheck.FrontFir
+  /-- When temporary trailing roots (e.g. guess checkers) were appended during ingress,
+  records the original user root count so `levels` and `input` remain unmodified as
+  returned by `Recheck.runFir`. -/
+  origRootCount : Option Nat := none
+
+/-- User-requested root names (stripping any trailing temporary roots recorded by
+`origRootCount`). Definitionally `fr.input.names` when `origRootCount = none`. -/
+def Front.userNames (fr : Front) : List String :=
+  match fr.origRootCount with
+  | some n => fr.input.names.take n
+  | none => fr.input.names
+
+/-- `fr.levels.fir` with `exports` restricted to the user-requested roots when
+`origRootCount` is set. Definitionally `fr.levels.fir` when `origRootCount = none`.
+By `fir_run_withExports`, `Fir.run` is invariant under changing `exports`. -/
+def Front.userFir (fr : Front) : Fir.Program :=
+  match fr.origRootCount with
+  | some n => { fr.levels.fir with exports := fr.levels.fir.exports.take n }
+  | none => fr.levels.fir
 
 private def addNoInlineAddrs (cfg : Recheck.Config) (p : Src.Program)
     (addrs : List Ixon.Address) : Recheck.Config :=
@@ -1653,7 +1687,7 @@ falling back to `produceAnfDictSpec` when `Anf.defun` or `Anf.maxBackWork` rejec
 unspecialized or large program, and annotating `relevance-S1` / admit / ANF failures
 with diagnostics. Runs `produceSource` and `Lam.erase` only once. -/
 private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
-    (inlineAddrs : List Ixon.Address := []) :
+    (inlineAddrs : List Ixon.Address := []) (dictSpecFirst : Bool := false) :
     Except Recheck.Err Recheck.Cert :=
   match Recheck.produceSource cfg input with
   | .error e =>
@@ -1692,7 +1726,11 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           { e' with message := e'.message ++ diagnoseAnfFailure input src trace.cert.steps anf none cfg.maxBackWork }
         pure ({ table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert }, fir,
           Anf.firstOrder pre)
-      match stdRes with
+      if dictSpecFirst then
+        match runDictSpec () with
+        | .ok (dictCert, _, _) => .ok dictCert
+        | .error e2 => .error e2
+      else match stdRes with
       | .ok (stdCert, stdFir, stdFo) =>
         -- If standard `produceAnf` already reached first-order (`Anf.firstOrder stdPre`), use it
         -- directly; if it relied on P8 defunctionalization (`!stdFo`), run `produceAnfDictSpec`
@@ -1716,20 +1754,38 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           | .error e2 =>
             .error { e2 with message := s!"{e2.message} (standard producer failed with: {e.message})" }
 
-/-- Run `produceFir`, canonical relevance check, and `Recheck.runFir` on an ingested
-input, retrying without `retryInline` on failure when `retryInline` is enabled. -/
-def frontOfInput (input : Recheck.Input)
-    (noInlineAddrs : List Ixon.Address := [])
-    (opts : FrontOptions := {}) : Except String Front := do
-  let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+/-- Preserve the original source closure and kernel reading while changing the recheck's table
+proposals. Only `hints` is replaced, so `env`, `program`, `names` and `kernel` are those of
+`input` by definition. -/
+private def withFragmentHints (opts : FrontOptions) (input : Recheck.Input) : Recheck.Input :=
+  { input with
+    hints :=
+      if opts.bigNatProofFragment then
+        {input.hints with proposals := filterCertifiedProposals input.program.known.pins input.hints.proposals}
+      else input.hints }
+
+/-- Core front-end recheck runner on a prepared `(input, baseCfg)`: produces an adaptive
+FIR certificate, checks Stage A canonical relevance (`Recheck.checkCanonicalRelevance`),
+and runs `Recheck.runFir`, retrying without `retryInline` when enabled. -/
+private def frontOfCfg (input : Recheck.Input) (baseCfg : Recheck.Config)
+    (inlineAddrs : List Ixon.Address) (origRootCount : Option Nat := none)
+    (dictSpecFirst : Bool := false) : Except String Front :=
   let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
-    let cert ← produceFirAdaptive cfg input opts.inlineAddrs
+    let cert ← produceFirAdaptive cfg input inlineAddrs dictSpecFirst
     unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
       throw { stage := .relevance, code := "relevance-canonical"
               message := "certificate relevance annotation does not match canonical annotator output" }
     let levels ← Recheck.runFir cfg input.program cert
-    return { input, cfg, cert, levels }
+    return { input, cfg, cert, levels, origRootCount }
   (Compile.withRetry baseCfg attempt).mapError (·.render)
+
+/-- Run `produceFir`, canonical relevance check, and `Recheck.runFir` on an ingested
+input, retrying without `retryInline` on failure when `retryInline` is enabled. -/
+def frontOfInput (input : Recheck.Input)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front :=
+  let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+  frontOfCfg input baseCfg opts.inlineAddrs none opts.dictSpecFirst
 
 /-- Ingress with an explicit `ixcc/k1-equations/1` or `ix/compile-equations/2` JSON sidecar,
 `produceFir`, and `runFir`. -/
@@ -1770,7 +1826,7 @@ def front (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let input : Recheck.Input :=
     { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  frontOfInput input noInlineAddrs opts
+  frontOfInput (withFragmentHints opts input) noInlineAddrs opts
 
 /-- Auto-discovered ingress (`Src.AutoHints.resolveRoots` + `Compile.ingressRoots`),
 `produceFir`, and `runFir`, requiring no external `EQUATIONS.json` sidecar. -/
@@ -1803,7 +1859,7 @@ def frontAuto (bytes : ByteArray) (roots : List String := [])
     s!"ingress: faithful: {m}"
   let input : Recheck.Input :=
     { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  frontOfInput input noInlineAddrs opts
+  frontOfInput (withFragmentHints opts input) noInlineAddrs opts
 
 /-- A lowered program, linked with the `UInt64` library and prepared for the
 one entry `Prog::main<i>`. -/
@@ -1863,6 +1919,28 @@ def shapeCheck (f : Recheck.FrontFir) (n : Nat) : Bool :=
   match f.src.roots[0]? with
   | some (_, c) => Progress.checkShape f.src (SrcShape.Produce.produce f.src c) 0 n
   | none => false
+
+/-! ## Square 2 Aiur-supported source fragment -/
+
+/-- Whether a `Src.Resolve` unfolding-table entry is supported by the Aiur backend
+(forbids native-only `.array` and `.limb` entries). -/
+def aiurSupportedResolve : Src.Resolve → Bool
+  | .array .. | .limb .. => false
+  | _ => true
+
+/-- Decidable predicate characterizing the Aiur-supported Square 2 source fragment:
+1. Non-empty root list (`!P.roots.isEmpty`).
+2. First-order-friendly roots: every root has a declaration in `P` and takes no
+   relevant function/closure parameter (`Recheck.fnParam? P c == none`).
+3. No `.array` or `.limb` unfolding-table entries (`P.table.resolve`).
+4. No `opaqueByValue` entries (`P.table.opaqueByValue`).
+5. No unverified Tier-2 `guess` table entries (`P.table.guess`). -/
+def aiurSupportedFragment (P : Src.Program) : Bool :=
+  !P.roots.isEmpty &&
+  P.roots.all (fun (_, c) => (P.decl? c).isSome && (Recheck.fnParam? P c).isNone) &&
+  P.table.resolve.toList.all (fun (_, r) => aiurSupportedResolve r) &&
+  P.table.opaqueByValue.toList.isEmpty &&
+  P.table.guess.toList.isEmpty
 
 /-! ## The two evaluators -/
 
@@ -1958,8 +2036,15 @@ structure Compiled where
   inlinedFnCount : Nat := 0
   /-- Maximum inline expansion depth (`compiled.circuit.inlined.maxExpandDepth`) for `hfuel` telemetry. -/
   maxExpandDepth : Nat := 0
+  /-- Per-row static trace-ROM inline depth factor
+  (`(Aiur.Circuit.Erasure.memoryTypes sys).length * maxMemoryInlineDepth decls (memoryTypes sys)`),
+  matching `CompiledVerifyBridge.staticRomValDepthBound / romCap`. -/
+  romDepthPerRow : Nat := 0
   /-- `true` iff compiled via a proved `ArtifactValid` path (`compileAndReplayParCertified` or `compileParallel`). -/
   certifiedArtifact : Bool := false
+  /-- Resolved `(entryName, fnIdx)` table from `execution.bytecode.entries`, emitted as
+  `entry_index` in `.ixa.pin.json`. -/
+  entryIndices : List (String × Nat) := []
 
 /-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
 def blake3Hex (bytes : ByteArray) : String :=
@@ -1967,10 +2052,12 @@ def blake3Hex (bytes : ByteArray) : String :=
 
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) recording the
 closure/equations digests, roots, export index, entry, arguments, program-only
-digest (`program_blake3`), and full package digest (`package_blake3`) checked by
+digest (`program_blake3`), full package digest (`package_blake3`), and build-provenance
+flags (`certified_build`, `certified_artifact`, `const_fold`, `vectorized`) checked by
 `ixcc_prove --pin`. -/
 def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
-    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled) : Lean.Json :=
+    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
+    (certifiedBuild : Bool := false) (constFold : Bool := false) : Lean.Json :=
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -1980,12 +2067,20 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("roots", Lean.toJson roots),
     ("export", exportIdx),
     ("entry", entry),
+    ("entry_index", match (c.entryIndices.find? (fun p => p.1 == entry)).map Prod.snd with
+      | some idx => Lean.toJson idx
+      | none => .null),
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
     ("program_blake3", c.programDigest.toHex),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex)]
+    ("package_blake3", c.digest.toHex),
+    ("certified_build", certifiedBuild),
+    ("certified_artifact", c.certifiedArtifact),
+    ("const_fold", constFold),
+    ("vectorized", c.vectorizedCount != 0),
+    ("vectorized_count", c.vectorizedCount)]
 
 /-- Compile `l` once (`compileOptimized` or quotient-aware `DegreeBudget.compileQuotientAware`
 + parallel `Trace.exportPlanPar`), returning chip stats, the serialized `.ixa` artifact,
@@ -2020,6 +2115,7 @@ def compilePackage (l : Linked)
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := groups.length
+    entryIndices := execution.bytecode.entries
   }
 
 /-- Per chip of the compiled circuits: name, columns, call lookups, memory
@@ -2850,6 +2946,788 @@ def buildAutoGroups (entries : List String)
     groups := groups ++ [(s!"Prog::c2_single_{singleIdx}", bucket.toList)]
   return groups
 
+/-- Bucket a sorted candidate list with parameterized width/lookup/node/row budgets. -/
+private def packAutoGroupBucket (grpPrefix singlePrefix : String)
+    (cands : Array (String × Nat × Nat × Nat))
+    (chipMetrics : Std.HashMap String ChipGroupMetrics)
+    (rowMap : Std.HashMap String Nat)
+    (maxMembers maxColsPerMember maxGroupNodes maxGroupZeros maxGroupLookups : Nat)
+    (widthPct estW1Pct maxEstW1 lkMult lkAdd maxGroupRows : Nat)
+    (useEffCap mergeDeg3 mergeZeroLk : Bool) : List (String × List String) := Id.run do
+  let mut groups : List (String × List String) := []
+  let mut bucket : Array String := #[]
+  let mut bucketDeg := 0
+  let mut minCols := 0
+  let mut maxCols := 0
+  let mut minLookups := 0
+  let mut maxLookups := 0
+  let mut bucketNodes := 0
+  let mut bucketZeros := 0
+  let mut bucketLookups := 0
+  let mut bucketShared := 0
+  let mut bucketPriv := 0
+  let mut bucketRows := 0
+  let mut grpIdx := 0
+  let mut singleIdx := 0
+  let normDeg (d : Nat) : Nat :=
+    if mergeDeg3 && d ≤ 3 then 0 else degClass d
+  for (nm, cols, calls, mem) in cands do
+    if cols > maxColsPerMember then continue
+    let lk := calls + mem
+    let cm := metricsOf chipMetrics nm cols
+    if cm.nodes > maxGroupNodes || cm.zeros > maxGroupZeros || lk > maxGroupLookups then
+      continue
+    let dc := normDeg cm.maxDeg
+    let r := rowMap.getD nm 0
+    let effCap := if useEffCap then effectiveGroupMemberCap maxMembers minCols else maxMembers
+    let nextMinLk := min minLookups lk
+    let nextMaxLk := max maxLookups lk
+    let nextMaxCols := max maxCols cols
+    let nextShared := max bucketShared cm.shared
+    let nextPriv := bucketPriv + cm.privLifted
+    let nextEstW1 := nextShared + nextPriv
+    let estW1Limit :=
+      let rel := (estW1Pct * nextMaxCols) / 100 + (if useEffCap then 16 else 64)
+      if maxEstW1 == 0 then rel
+      else min rel (max maxEstW1 ((150 * nextMaxCols) / 100 + 64))
+    let rowsOk := maxGroupRows == 0 || bucketRows + r ≤ maxGroupRows
+    let compatible :=
+      !bucket.isEmpty &&
+      bucket.size < effCap &&
+      bucketDeg == dc &&
+      (mergeZeroLk || ((minLookups == 0) == (lk == 0))) &&
+      cols ≤ (widthPct * minCols) / 100 + (if useEffCap then 16 else 64) &&
+      nextEstW1 ≤ estW1Limit &&
+      nextMaxLk ≤ lkMult * nextMinLk + lkAdd &&
+      rowsOk &&
+      bucketNodes + cm.nodes ≤ maxGroupNodes &&
+      bucketZeros + cm.zeros ≤ maxGroupZeros &&
+      bucketLookups + lk ≤ maxGroupLookups
+    if compatible then
+      bucket := bucket.push nm
+      maxCols := nextMaxCols
+      minLookups := nextMinLk
+      maxLookups := nextMaxLk
+      bucketNodes := bucketNodes + cm.nodes
+      bucketZeros := bucketZeros + cm.zeros
+      bucketLookups := bucketLookups + lk
+      bucketShared := nextShared
+      bucketPriv := nextPriv
+      bucketRows := bucketRows + r
+    else
+      if bucket.size ≥ 2 then
+        groups := groups ++ [(s!"{grpPrefix}_{grpIdx}", bucket.toList)]
+        grpIdx := grpIdx + 1
+      else if bucket.size == 1 && minLookups ≥ 2 &&
+          bucketShared + bucketPriv ≤ (estW1Pct * maxCols) / 100 + 16 then
+        groups := groups ++ [(s!"{singlePrefix}_{singleIdx}", bucket.toList)]
+        singleIdx := singleIdx + 1
+      bucket := #[nm]
+      bucketDeg := dc
+      minCols := cols
+      maxCols := cols
+      minLookups := lk
+      maxLookups := lk
+      bucketNodes := cm.nodes
+      bucketZeros := cm.zeros
+      bucketLookups := lk
+      bucketShared := cm.shared
+      bucketPriv := cm.privLifted
+      bucketRows := r
+  if bucket.size ≥ 2 then
+    groups := groups ++ [(s!"{grpPrefix}_{grpIdx}", bucket.toList)]
+  else if bucket.size == 1 && minLookups ≥ 2 &&
+      bucketShared + bucketPriv ≤ (estW1Pct * maxCols) / 100 + 16 then
+    groups := groups ++ [(s!"{singlePrefix}_{singleIdx}", bucket.toList)]
+  return groups
+
+/-- Profile-guided dense cold-chip auto-grouping (`--auto-group-dense`): keeps hot
+chips (`rows > coldRowCutoff`) in tight narrow groups to preserve FFT cost, packs
+active cold chips (`1 ≤ rows ≤ coldRowCutoff`) densely into fewer shared circuits
+(with row-sum and stage-1 width budgets so FFT stays low while FRI leaf openings
+and recursive verifier cost plummet), and isolates uninvoked chips (`rows == 0`)
+so they never widen active groups. Zero TCB: every emitted group is certified by
+`Aiur.Optimized.Grouping.preparePlan`. -/
+def buildDenseAutoGroups (entries : List String)
+    (chips : List (String × Nat × Nat × Nat))
+    (existing : List (String × List String))
+    (maxMembers : Nat := 64)
+    (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
+    (pinnedSingletons : Std.HashSet String := {})
+    (maxMemberConstraintDeg : Nat := 5)
+    (profileRows : List (String × Nat) := [])
+    (coldRowCutoff : Nat := 64) : List (String × List String) := Id.run do
+  if maxMembers < 2 then return existing
+  let mut used : Std.HashSet String := pinnedSingletons
+  for e in entries do used := used.insert e
+  for (_, cs) in existing do
+    for c in cs do used := used.insert c
+  let eligible := chips.filter fun (nm, cols, _, _) =>
+    let cm := metricsOf chipMetrics nm cols
+    nm.startsWith "Prog::" && cm.maxDeg ≤ maxMemberConstraintDeg && !used.contains nm
+  let rowMap : Std.HashMap String Nat :=
+    profileRows.foldl (init := {}) fun m (nm, r) => m.insert nm (m.getD nm 0 + r)
+  let sortCands (xs : List (String × Nat × Nat × Nat)) (useBand mergeDeg3 useRowBand : Bool) :=
+    xs.toArray.qsort fun a b =>
+      let ma := metricsOf chipMetrics a.1 a.2.1
+      let mb := metricsOf chipMetrics b.1 b.2.1
+      let da := if mergeDeg3 && ma.maxDeg ≤ 3 then 0 else degClass ma.maxDeg
+      let db := if mergeDeg3 && mb.maxDeg ≤ 3 then 0 else degClass mb.maxDeg
+      let ra := if useRowBand then (if rowMap.getD a.1 0 ≤ 16 then 0 else 1) else 0
+      let rb := if useRowBand then (if rowMap.getD b.1 0 ≤ 16 then 0 else 1) else 0
+      let la := a.2.2.1 + a.2.2.2
+      let lb := b.2.2.1 + b.2.2.2
+      let za := if useBand then lookupBand la else 0
+      let zb := if useBand then lookupBand lb else 0
+      if ra != rb then ra < rb
+      else if da != db then da < db
+      else if za != zb then za < zb
+      else if a.2.1 != b.2.1 then a.2.1 < b.2.1
+      else if ma.privLifted != mb.privLifted then ma.privLifted < mb.privLifted
+      else if la != lb then la < lb
+      else a.1 < b.1
+  let denseCap := max maxMembers 64
+  if profileRows.isEmpty then
+    let sorted := sortCands eligible false true false
+    return existing ++ packAutoGroupBucket "Prog::dense_grp" "Prog::c2_single" sorted
+      chipMetrics rowMap denseCap 4500 26000 26000 1024 300 250 1800 16 64 0 false true true
+  else
+    let mut hot : List (String × Nat × Nat × Nat) := []
+    let mut cold : List (String × Nat × Nat × Nat) := []
+    let mut uninv : List (String × Nat × Nat × Nat) := []
+    for c in eligible do
+      let r := rowMap.getD c.1 0
+      if r == 0 then uninv := c :: uninv
+      else if r ≤ coldRowCutoff then cold := c :: cold
+      else hot := c :: hot
+    let maxColdRows := max 1024 (8 * coldRowCutoff)
+    let hotGrps := packAutoGroupBucket "Prog::hot_grp" "Prog::c2_hot"
+      (sortCands hot true false false) chipMetrics rowMap
+      (min maxMembers 24) 1024 24000 24000 512 150 135 0 2 4 0 true false false
+    let coldGrps := packAutoGroupBucket "Prog::cold_grp" "Prog::c2_cold"
+      (sortCands cold false true true) chipMetrics rowMap
+      denseCap 4500 26000 26000 1024 500 600 2000 32 128 maxColdRows false true true
+    let uninvGrps := packAutoGroupBucket "Prog::uninv_grp" "Prog::c2_uninv"
+      (sortCands uninv false true false) chipMetrics rowMap
+      denseCap 4500 26000 26000 1024 500 600 2000 32 128 0 false true true
+    return existing ++ hotGrps ++ coldGrps ++ uninvGrps
+
+/-- Automatic chip-grouping policy.
+- `conservative`: `buildAutoGroups` unchanged (sequential next-fit over `Prog::*` chips with
+  tight width, `W1`, and lookup-spread bounds).
+- `balanced`: first-fit packing over `Prog::*` and non-IO library chips (except
+  `Blake3::compress`) under the width/`W1`/lookup-spread bounds used for unprofiled chips by
+  `GroupingSearch.coldCompatible` (`W1 ≤ 1.5 × max + 24`, `max ≤ 2 × min + 32`,
+  `maxLookups ≤ 4 × minLookups + 16`).
+- `shrink`: first-fit-decreasing packing that minimizes the circuit count for FRI-dominated
+  proofs (wider width/lookup spreads, larger member caps, zero-lookup chips mixed with
+  lookup-bearing chips), still bounded by quotient-degree class and cumulative DAG size.
+Every emitted group is certified by `Aiur.Optimized.Grouping.preparePlan`, so the policy only
+affects cost, never soundness. -/
+inductive AutoGroupPolicy where
+  | conservative
+  | balanced
+  | shrink
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def AutoGroupPolicy.name : AutoGroupPolicy → String
+  | .conservative => "conservative"
+  | .balanced => "balanced"
+  | .shrink => "shrink"
+
+def AutoGroupPolicy.ofString? : String → Option AutoGroupPolicy
+  | "conservative" => some .conservative
+  | "balanced" => some .balanced
+  | "shrink" => some .shrink
+  | _ => none
+
+/-- Numeric bounds of a first-fit grouping policy. A chip of width `cols`, lookup count `lk`,
+and metrics `cm` joins a bucket only if the bucket stays within the member cap (indexed by
+its narrowest member), the width spread `max ≤ spanPct% × min + spanPad`, the estimated
+stage-1 width `max(shared) + Σ privLifted ≤ w1Pct% × max + w1Pad`, the lookup spread
+`maxLk ≤ lkMul × minLk + lkPad`, and the cumulative DAG node / zero / lookup caps. -/
+structure AutoGroupLimits where
+  smallCap : Nat
+  mediumCap : Nat
+  wideCap : Nat
+  spanPct : Nat
+  spanPad : Nat
+  w1Pct : Nat
+  w1Pad : Nat
+  maxGroupEstW1 : Nat
+  lkMul : Nat
+  lkPad : Nat
+  separateZeroLookups : Bool
+  maxGroupNodes : Nat
+  maxGroupZeros : Nat
+  maxGroupLookups : Nat
+  checkW1Ratio : Bool := true
+  maxRowRatio : Nat := 0
+  deriving Repr, Inhabited
+
+/-- Member cap of a bucket whose narrowest member has `minCols` columns. -/
+def AutoGroupLimits.memberCap (lim : AutoGroupLimits) (minCols : Nat) : Nat :=
+  if minCols ≤ 256 then lim.smallCap
+  else if minCols ≤ 512 then lim.mediumCap
+  else lim.wideCap
+
+def AutoGroupPolicy.limits (maxMembers : Nat) (profiledCold : Bool := false) :
+    AutoGroupPolicy → AutoGroupLimits
+  | .conservative =>
+    { smallCap := maxMembers, mediumCap := min maxMembers 12, wideCap := min maxMembers 8
+      spanPct := 150, spanPad := 16, w1Pct := 135, w1Pad := 16, maxGroupEstW1 := 1024
+      lkMul := 2, lkPad := 4
+      separateZeroLookups := true
+      maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512 }
+  | .balanced =>
+    if profiledCold then
+      { smallCap := max maxMembers 64, mediumCap := max maxMembers 32, wideCap := 16
+        spanPct := 400, spanPad := 64, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 640
+        lkMul := 8, lkPad := 32
+        separateZeroLookups := false
+        maxGroupNodes := 36000, maxGroupZeros := 36000, maxGroupLookups := 1024
+        checkW1Ratio := false }
+    else
+      { smallCap := max maxMembers 48, mediumCap := max (maxMembers / 2) 20, wideCap := 12
+        spanPct := 250, spanPad := 40, w1Pct := 180, w1Pad := 32, maxGroupEstW1 := 700
+        lkMul := 4, lkPad := 16
+        separateZeroLookups := true
+        maxGroupNodes := 28000, maxGroupZeros := 28000, maxGroupLookups := 640 }
+  | .shrink =>
+    { smallCap := max maxMembers 96, mediumCap := max maxMembers 48, wideCap := 24
+      spanPct := 500, spanPad := 96, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 768
+      lkMul := 12, lkPad := 48
+      separateZeroLookups := false
+      maxGroupNodes := 44000, maxGroupZeros := 44000, maxGroupLookups := 1024
+      checkW1Ratio := false }
+
+/-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
+chip except the hot `Blake3::compress` circuit and host-facing `*IO::*` readers. -/
+def autoGroupLibraryEligible (nm : String) : Bool :=
+  nm != "Blake3::compress" && (nm.splitOn "IO::").length == 1
+
+/-- Extract the `Prog::f<id>` parent chip name from a lifted join-point chip `Prog::j<id>_<uid>`. -/
+def jpParentFunChip? (nm : String) : Option String :=
+  if nm.startsWith "Prog::j" then
+    let rest := (nm.drop 7).toString
+    match rest.splitOn "_" with
+    | fid :: _ :: _ =>
+      if !fid.isEmpty && fid.all Char.isDigit then some s!"Prog::f{fid}" else none
+    | _ => none
+  else none
+
+/-- Whether `nm` is a `Prog::*` runtime/arithmetic utility chip (such as `Prog::check_u56`,
+`Prog::divmod_256_56`, `Prog::sub_borrow_56`, `Prog::mul_56`, `Prog::_ixvm_*`) rather than
+a lowered user function (`Prog::f*`), join point (`Prog::j*`), entry (`Prog::main*`), or
+one-shot aggregation header (`Prog::_aggregation_*`). -/
+def isProgRuntimeHelper (nm : String) : Bool :=
+  nm.startsWith "Prog::" &&
+    !nm.startsWith "Prog::f" &&
+    !nm.startsWith "Prog::j" &&
+    !nm.startsWith "Prog::main" &&
+    !nm.startsWith "Prog::_aggregation_"
+
+/-- Static hot-chip classifier operating purely on the compiled `Aiur.Circuit.System` call graph
+(zero runtime profile required). Marks narrow high-row inner loops and shared utilities so
+width-expanding cold groups never inflate hot circuits, while excluding outer list-walking
+drivers whose transitive call graph is large:
+1. Inner recursive loops: chips in a recursive call cycle (`u` reaches `u` in `≥ 1` step)
+   with narrow width (`numVars ≤ maxHotCols`, default `96`) and small transitive callee
+   closure (`≤ maxLoopReach`, default `16`).
+2. Every `Prog::*` runtime/arithmetic utility chip (`isProgRuntimeHelper`).
+3. Narrow high-fan-in utilities (`inDegree ≥ hotInDegree`, default `8`, and `numVars ≤ maxHotCols`).
+4. Any narrow chip (`numVars ≤ narrowCalleeCols`, default `64`) directly called by an inner
+   loop, and any `Prog::j<fid>_*` join point whose parent `Prog::f<fid>` is statically hot. -/
+def staticHotChipsOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip FieldTy))
+    (hotInDegree : Nat := 8) (narrowCalleeCols : Nat := 64)
+    (maxLoopReach : Nat := 16) (maxHotCols : Nat := 96) : Std.HashSet String := Id.run do
+  let mut adj : Std.HashMap String (List String) := {}
+  let mut chipCols : Std.HashMap String Nat := {}
+  let mut inDeg : Std.HashMap String Nat := {}
+  for c in chips do
+    chipCols := chipCols.insert c.name c.numVars
+    let callees := (c.sends.map (·.channel)).eraseDups
+    adj := adj.insert c.name callees
+    for dst in callees do
+      if dst != c.name then
+        inDeg := inDeg.insert dst (inDeg.getD dst 0 + 1)
+  let mut innerLoops : Std.HashSet String := {}
+  for c in chips do
+    if c.numVars ≤ maxHotCols then
+      let start := c.name
+      let mut visited : Std.HashSet String := {}
+      let mut stack : List String := []
+      let mut isRec := false
+      for w in adj.getD start [] do
+        if w == start then
+          isRec := true
+        else if adj.contains w && !visited.contains w then
+          visited := visited.insert w
+          stack := w :: stack
+      for _ in [0:chips.length] do
+        if visited.size > maxLoopReach then break
+        match stack with
+        | [] => break
+        | v :: rest =>
+          stack := rest
+          for w in adj.getD v [] do
+            if w == start then
+              isRec := true
+            else if adj.contains w && !visited.contains w then
+              visited := visited.insert w
+              stack := w :: stack
+      if isRec && visited.size ≤ maxLoopReach then
+        innerLoops := innerLoops.insert start
+  let mut hot : Std.HashSet String := innerLoops
+  for c in chips do
+    if isProgRuntimeHelper c.name ||
+        (inDeg.getD c.name 0 ≥ hotInDegree && c.numVars ≤ maxHotCols) then
+      hot := hot.insert c.name
+  for r in innerLoops do
+    for dst in adj.getD r [] do
+      if chipCols.getD dst (narrowCalleeCols + 1) ≤ narrowCalleeCols then
+        hot := hot.insert dst
+  for c in chips do
+    if let some parent := jpParentFunChip? c.name then
+      if hot.contains parent then
+        hot := hot.insert c.name
+  return hot
+
+/-- Grouping temperature tier of a chip:
+- `cold`: low-row (`rows < coldRowThreshold`, default `64`) or unprofiled non-hot chips;
+  packed directly up to `maxGroupEstW1` without the narrow-chip `w1Pct × max` bottleneck.
+- `warm`: moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`, default `64..255`) chips
+  when `--profile-rows` is supplied; packed in width-tight buckets (`w1Pct = 150`,
+  `maxGroupEstW1 = 384`, `maxRowRatio = 4`).
+- `hot`: high-row (`rows ≥ hotRowThreshold`, default `256`, or `staticHotChipsOf` when
+  unprofiled); isolated as singletons under `.balanced`, or grouped only with equal-width,
+  similar-row hot peers under `.shrink`. -/
+inductive AutoGroupTier where
+  | cold
+  | warm
+  | hot
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def AutoGroupTier.rank : AutoGroupTier → Nat
+  | .cold => 0
+  | .warm => 1
+  | .hot => 2
+
+/-- Optional per-chip execution row-count profile guiding 3-tier hot/warm/cold grouping. -/
+structure AutoGroupProfile where
+  rows? : Option (Std.HashMap String Nat) := none
+  hotRowThreshold : Nat := 256
+  coldRowThreshold : Nat := 64
+  deriving Inhabited
+
+/-- Parse per-chip execution row counts from a `trace-cells` JSON report (`callables` array
+with `{callable, rows}`, `circuits` array with `{name, real_rows}`/`{name, rows}`, or a flat
+`{chipName: rows}` object). Missing chips default to `0` (cold). -/
+def parseProfileRowsJson (text : String) : Except String (Std.HashMap String Nat) := do
+  let j ← Lean.Json.parse text
+  let mut rows : Std.HashMap String Nat := {}
+  if let .ok (.arr cs) := j.getObjVal? "callables" then
+    for item in cs do
+      if let (.ok nm, .ok r) := (item.getObjValAs? String "callable", item.getObjValAs? Nat "rows") then
+        rows := rows.insert nm (max (rows.getD nm 0) r)
+  if let .ok (.arr cs) := j.getObjVal? "circuits" then
+    for item in cs do
+      if let .ok nm := item.getObjValAs? String "name" then
+        let r? := (item.getObjValAs? Nat "real_rows").toOption.orElse fun _ =>
+          (item.getObjValAs? Nat "rows").toOption
+        if let some r := r? then
+          rows := rows.insert nm (max (rows.getD nm 0) r)
+  if rows.isEmpty then
+    match j with
+    | .obj m =>
+      for (k, v) in m.toList do
+        if let .ok r := v.getNat? then
+          rows := rows.insert k r
+    | _ => throw "profile-rows: expected JSON object with 'callables', 'circuits', or {chip: rows}"
+  if rows.isEmpty then
+    throw "profile-rows: no chip row counts found in JSON"
+  return rows
+
+/-- Width-tight limits for warm moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`)
+chips under profile-guided grouping. -/
+def warmPeerLimits : AutoGroupLimits :=
+  { smallCap := 16, mediumCap := 8, wideCap := 4
+    spanPct := 175, spanPad := 24, w1Pct := 150, w1Pad := 24, maxGroupEstW1 := 384
+    lkMul := 4, lkPad := 16
+    separateZeroLookups := true
+    maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512
+    checkW1Ratio := true, maxRowRatio := 4 }
+
+/-- Tight width- and row-count-preserving limits for grouping hot chips with equal-width,
+similar-row hot peers under `AutoGroupPolicy.shrink`. -/
+def hotPeerLimits : AutoGroupLimits :=
+  { smallCap := 6, mediumCap := 4, wideCap := 2
+    spanPct := 115, spanPad := 8, w1Pct := 120, w1Pad := 8, maxGroupEstW1 := 512
+    lkMul := 2, lkPad := 4
+    separateZeroLookups := true
+    maxGroupNodes := 16000, maxGroupZeros := 16000, maxGroupLookups := 256
+    checkW1Ratio := true, maxRowRatio := 2 }
+
+/-- Running summary of one first-fit grouping bucket. -/
+structure AutoGroupBucket where
+  members : Array String := #[]
+  tier : AutoGroupTier := .cold
+  deg : Nat := 0
+  zeroLk : Bool := false
+  minCols : Nat := 0
+  maxCols : Nat := 0
+  minLk : Nat := 0
+  maxLk : Nat := 0
+  minRows : Nat := 0
+  maxRows : Nat := 0
+  nodes : Nat := 0
+  zeros : Nat := 0
+  lookups : Nat := 0
+  shared : Nat := 0
+  priv : Nat := 0
+  deriving Inhabited
+
+def AutoGroupBucket.single (nm : String) (tier : AutoGroupTier) (cols lk dc rows : Nat)
+    (cm : ChipGroupMetrics) : AutoGroupBucket :=
+  { members := #[nm], tier, deg := dc, zeroLk := lk == 0, minCols := cols, maxCols := cols
+    minLk := lk, maxLk := lk, minRows := rows, maxRows := rows
+    nodes := cm.nodes, zeros := cm.zeros, lookups := lk
+    shared := cm.shared, priv := cm.privLifted }
+
+def AutoGroupBucket.accepts (lim : AutoGroupLimits) (b : AutoGroupBucket)
+    (tier : AutoGroupTier) (cols lk dc rows : Nat) (hasProfile : Bool)
+    (cm : ChipGroupMetrics) : Bool :=
+  let newMin := min b.minCols cols
+  let newMax := max b.maxCols cols
+  let newMinLk := min b.minLk lk
+  let newMaxLk := max b.maxLk lk
+  let newMinRows := min b.minRows rows
+  let newMaxRows := max b.maxRows rows
+  let estW1 := max b.shared cm.shared + b.priv + cm.privLifted
+  b.tier == tier &&
+  b.members.size < lim.memberCap newMin &&
+  b.deg == dc &&
+  (!lim.separateZeroLookups || b.zeroLk == (lk == 0)) &&
+  newMax ≤ (lim.spanPct * newMin) / 100 + lim.spanPad &&
+  (!lim.checkW1Ratio || estW1 ≤ (lim.w1Pct * newMax) / 100 + lim.w1Pad) &&
+  estW1 ≤ lim.maxGroupEstW1 &&
+  newMaxLk ≤ lim.lkMul * newMinLk + lim.lkPad &&
+  (!hasProfile || lim.maxRowRatio == 0 || newMaxRows ≤ lim.maxRowRatio * newMinRows + 64) &&
+  b.nodes + cm.nodes ≤ lim.maxGroupNodes &&
+  b.zeros + cm.zeros ≤ lim.maxGroupZeros &&
+  b.lookups + lk ≤ lim.maxGroupLookups
+
+def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk rows : Nat)
+    (cm : ChipGroupMetrics) : AutoGroupBucket :=
+  { b with
+    members := b.members.push nm
+    minCols := min b.minCols cols
+    maxCols := max b.maxCols cols
+    minLk := min b.minLk lk
+    maxLk := max b.maxLk lk
+    minRows := min b.minRows rows
+    maxRows := max b.maxRows rows
+    nodes := b.nodes + cm.nodes
+    zeros := b.zeros + cm.zeros
+    lookups := b.lookups + lk
+    shared := max b.shared cm.shared
+    priv := b.priv + cm.privLifted }
+
+/-- Classify chip `nm` into `cold | warm | hot` using `profile.rows?` when supplied,
+falling back to `hotChips` (`staticHotChipsOf`) when unprofiled. -/
+def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet String)
+    (nm : String) : AutoGroupTier × Nat :=
+  match profile.rows? with
+  | some rowMap =>
+    let r := rowMap.getD nm 0
+    if r ≥ profile.hotRowThreshold then (.hot, r)
+    else if r ≥ profile.coldRowThreshold then (.warm, r)
+    else (.cold, r)
+  | none =>
+    if hotChips.contains nm then (.hot, 0) else (.cold, 0)
+
+/-- First-fit-decreasing 3-tier (`cold` / `warm` / `hot`) automatic grouping of ungrouped
+non-entry chips under `policy`, preserving all `existing` groups and `pinnedSingletons`.
+- `.conservative`: delegates to `buildAutoGroups` unchanged.
+- `.balanced`: isolates `.hot` chips as singletons (zero hot-chip width bloat), packs `.warm`
+  chips in width-tight buckets (`warmPeerLimits`), and packs `.cold` chips aggressively
+  (dropping the narrow `w1Pct × max` cap when profiled, bounded directly by `maxGroupEstW1`).
+- `.shrink`: strictly separates `.cold`, `.warm`, and `.hot` tiers; packs `.cold` chips
+  aggressively up to `maxGroupEstW1 = 768` (both profiled and unprofiled), packs `.warm`
+  under `warmPeerLimits`, and merges `.hot` only with equal-width, similar-row hot peers
+  under `hotPeerLimits`. -/
+def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
+    (chips : List (String × Nat × Nat × Nat))
+    (existing : List (String × List String))
+    (maxMembers : Nat := 24)
+    (maxColsPerMember : Nat := 1024)
+    (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
+    (pinnedSingletons : Std.HashSet String := {})
+    (maxMemberConstraintDeg : Nat := 5)
+    (hotChips : Std.HashSet String := {})
+    (profile : AutoGroupProfile := {}) : List (String × List String) :=
+  match policy with
+  | .conservative =>
+    buildAutoGroups entries chips existing maxMembers maxColsPerMember chipMetrics
+      pinnedSingletons (maxMemberConstraintDeg := maxMemberConstraintDeg)
+  | _ => Id.run do
+    if maxMembers < 2 then return existing
+    let hasProfile := profile.rows?.isSome
+    let coldLim := policy.limits maxMembers hasProfile
+    let limitsOf : AutoGroupTier → AutoGroupLimits
+      | .cold => coldLim
+      | .warm => warmPeerLimits
+      | .hot => hotPeerLimits
+    let mut used : Std.HashSet String := pinnedSingletons
+    for e in entries do used := used.insert e
+    for (_, cs) in existing do
+      for c in cs do used := used.insert c
+    let cands := (chips.filter fun (nm, cols, calls, mem) =>
+      let (tier, _) := chipAutoGroupTier profile hotChips nm
+      let cm := metricsOf chipMetrics nm cols
+      let lim := limitsOf tier
+      !(policy == .balanced && tier == .hot) &&
+        (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
+        cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember &&
+        cm.nodes ≤ lim.maxGroupNodes && cm.zeros ≤ lim.maxGroupZeros &&
+        calls + mem ≤ lim.maxGroupLookups && !used.contains nm).toArray.qsort fun a b =>
+      let (ta, ra) := chipAutoGroupTier profile hotChips a.1
+      let (tb, rb) := chipAutoGroupTier profile hotChips b.1
+      let ma := metricsOf chipMetrics a.1 a.2.1
+      let mb := metricsOf chipMetrics b.1 b.2.1
+      let da := degClass ma.maxDeg
+      let db := degClass mb.maxDeg
+      if ta.rank != tb.rank then ta.rank < tb.rank
+      else if da != db then da < db
+      else if a.2.1 != b.2.1 then a.2.1 > b.2.1
+      else if ra != rb then ra > rb
+      else if ma.privLifted != mb.privLifted then ma.privLifted > mb.privLifted
+      else a.1 < b.1
+    let mut buckets : Array AutoGroupBucket := #[]
+    for (nm, cols, calls, mem) in cands do
+      let lk := calls + mem
+      let cm := metricsOf chipMetrics nm cols
+      let dc := degClass cm.maxDeg
+      let (tier, rows) := chipAutoGroupTier profile hotChips nm
+      let lim := limitsOf tier
+      match buckets.findIdx? (fun b => b.accepts lim tier cols lk dc rows hasProfile cm) with
+      | some i => buckets := buckets.modify i (·.push nm cols lk rows cm)
+      | none => buckets := buckets.push (AutoGroupBucket.single nm tier cols lk dc rows cm)
+    let mut groups := existing
+    let mut grpIdx := 0
+    let mut singleIdx := 0
+    for b in buckets do
+      if b.members.size ≥ 2 then
+        groups := groups ++ [(s!"Prog::auto_{policy.name}_grp_{grpIdx}", b.members.toList)]
+        grpIdx := grpIdx + 1
+      else if b.members.size == 1 && b.minLk ≥ 2 &&
+          b.shared + b.priv ≤ (135 * b.maxCols) / 100 + 16 then
+        groups := groups ++ [(s!"Prog::auto_{policy.name}_c2_{singleIdx}", b.members.toList)]
+        singleIdx := singleIdx + 1
+    return groups
+
+/-- One-line summary of a grouping plan before layout: circuit count (multi-member groups
+plus standalone chips), estimated stage-1 columns (`1 + max(shared) + Σ privLifted` per group
+plus raw width of standalone chips), widest estimated circuit, and largest group size.
+Members are counted once, in plan order; entries never join groups. A report line; it
+decides nothing (exact layouts are computed by `Aiur.Optimized.Grouping.compile`). -/
+def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × Nat × Nat))
+    (groups : List (String × List String))
+    (chipMetrics : Std.HashMap String ChipGroupMetrics := {}) : String := Id.run do
+  let chipCols : Std.HashMap String Nat :=
+    chips.foldl (init := {}) fun m (nm, cols, _, _) => m.insert nm cols
+  let mut covered : Std.HashSet String := {}
+  let mut multi := 0
+  let mut groupedCols := 0
+  let mut widest := 0
+  let mut largest := 0
+  for (_, ms) in groups do
+    let present := (ms.filter fun nm =>
+      chipCols.contains nm && !entries.contains nm && !covered.contains nm).eraseDups
+    if present.length ≥ 2 then
+      let shared := present.foldl (fun acc nm =>
+        max acc (metricsOf chipMetrics nm (chipCols.getD nm 0)).shared) 0
+      let priv := present.foldl (fun acc nm =>
+        acc + (metricsOf chipMetrics nm (chipCols.getD nm 0)).privLifted) 0
+      let w1 := 1 + shared + priv
+      multi := multi + 1
+      groupedCols := groupedCols + w1
+      widest := max widest w1
+      largest := max largest present.length
+      for nm in present do covered := covered.insert nm
+  let mut standalone := 0
+  let mut standaloneCols := 0
+  for (nm, cols, _, _) in chips do
+    if !covered.contains nm then
+      standalone := standalone + 1
+      standaloneCols := standaloneCols + cols
+      widest := max widest cols
+  return s!"circuits {multi + standalone} ({multi} multi-member groups, {standalone} standalone \
+    chips), estimated stage-1 columns {groupedCols + standaloneCols} (grouped {groupedCols}, \
+    standalone {standaloneCols}), widest estimated circuit {widest}, largest group {largest} \
+    members"
+
+#guard AutoGroupPolicy.ofString? "conservative" == some .conservative
+#guard AutoGroupPolicy.ofString? "balanced" == some .balanced
+#guard AutoGroupPolicy.ofString? "shrink" == some .shrink
+#guard AutoGroupPolicy.ofString? "unknown" == none
+#guard autoGroupLibraryEligible "Blake3::hash_blocks" == true
+#guard autoGroupLibraryEligible "KernelPrim::klimbs_add" == true
+#guard autoGroupLibraryEligible "Blake3::compress" == false
+#guard autoGroupLibraryEligible "StarkIO::read_byte_stream" == false
+#guard autoGroupLibraryEligible "IxVMIO::read_claim" == false
+#guard autoGroupLibraryEligible "KzgIO::read_proof" == false
+
+#guard
+  let chips : List (String × Nat × Nat × Nat) :=
+    [ ("Prog::main0", 16, 1, 0)
+    , ("Blake3::compress", 803, 417, 0)
+    , ("StarkIO::read_byte_stream", 36, 7, 8)
+    , ("Blake3::hash_blocks", 192, 8, 8)
+    , ("Blake3::finish", 164, 9, 4)
+    , ("Prog::f1", 40, 2, 0)
+    , ("Prog::f2", 95, 3, 0)
+    , ("Prog::f3", 120, 0, 0)
+    , ("Prog::f4", 180, 10, 0) ]
+  let entries := ["Prog::main0"]
+  let gCons := buildAutoGroupsWithPolicy .conservative entries chips []
+  let gBal := buildAutoGroupsWithPolicy .balanced entries chips []
+  let gShr := buildAutoGroupsWithPolicy .shrink entries chips []
+  let allMembers (gs : List (String × List String)) : List String := gs.flatMap Prod.snd
+  let noForbidden (gs : List (String × List String)) : Bool :=
+    let ms := allMembers gs
+    !ms.contains "Prog::main0" && !ms.contains "Blake3::compress" &&
+      !ms.contains "StarkIO::read_byte_stream"
+  noForbidden gCons && noForbidden gBal && noForbidden gShr &&
+    !(allMembers gCons).contains "Blake3::hash_blocks" &&
+    (allMembers gBal).contains "Blake3::hash_blocks" &&
+    (allMembers gShr).contains "Blake3::hash_blocks" &&
+    (allMembers gShr).contains "Prog::f3" &&
+    gShr.length == 1 && (allMembers gShr).length == 6
+
+#guard
+  let chips : List (String × Nat × Nat × Nat) :=
+    [("Prog::a", 40, 2, 0), ("Prog::b", 40, 2, 0)]
+  let metrics : Std.HashMap String ChipGroupMetrics :=
+    ({} : Std.HashMap String ChipGroupMetrics)
+      |>.insert "Prog::a" { maxDeg := 3, shared := 40 }
+      |>.insert "Prog::b" { maxDeg := 5, shared := 40 }
+  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
+  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics)
+  gBal.all (fun (_, ms) => ms.length < 2) && gShr.all (fun (_, ms) => ms.length < 2)
+
+#guard
+  let chips : List (String × Nat × Nat × Nat) :=
+    [("Prog::w1", 500, 4, 0), ("Prog::w2", 500, 4, 0)]
+  let metrics : Std.HashMap String ChipGroupMetrics :=
+    ({} : Std.HashMap String ChipGroupMetrics)
+      |>.insert "Prog::w1" { maxDeg := 3, shared := 200, privLifted := 275 }
+      |>.insert "Prog::w2" { maxDeg := 3, shared := 200, privLifted := 275 }
+  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
+  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics)
+  -- `estW1 = 200 + 275 + 275 = 750`: rejected by unprofiled `balanced` (`maxGroupEstW1 = 700`), accepted by `shrink` (`768`).
+  gBal.all (fun (_, ms) => ms.length < 2) && gShr.any (fun (_, ms) => ms.length == 2)
+
+#guard jpParentFunChip? "Prog::j7_34" == some "Prog::f7"
+#guard jpParentFunChip? "Prog::j245_551" == some "Prog::f245"
+#guard jpParentFunChip? "Prog::f7" == none
+#guard jpParentFunChip? "Blake3::compress" == none
+#guard isProgRuntimeHelper "Prog::check_u56" == true
+#guard isProgRuntimeHelper "Prog::divmod_256_56" == true
+#guard isProgRuntimeHelper "Prog::_ixvm_stream_to_D3" == true
+#guard isProgRuntimeHelper "Prog::f7" == false
+#guard isProgRuntimeHelper "Prog::j7_34" == false
+#guard isProgRuntimeHelper "Prog::main0" == false
+#guard isProgRuntimeHelper "Prog::_aggregation_range_inputs" == false
+
+#guard
+  let mkChip (nm : String) (cols : Nat) (callees : List String) : Aiur.Circuit.Chip F :=
+    { name := nm, inputs := [], output := .field (.const 0), numVars := cols
+      constraints := [], memory := []
+      sends := callees.map fun dst =>
+        { channel := dst, args := [], result := .field 0, enable := .const 1 } }
+  let sysChips : List (Aiur.Circuit.Chip F) :=
+    [ mkChip "Prog::f1" 20 ["Prog::f1", "Prog::f2"]
+    , mkChip "Prog::f2" 30 []
+    , mkChip "Prog::j2_0" 28 []
+    , mkChip "Prog::check_u56" 9 []
+    , mkChip "Prog::f50" 120 ["Prog::f50", "Prog::f99"]
+    , mkChip "Prog::f99" 200 [] ]
+  let hot := staticHotChipsOf sysChips
+  hot.contains "Prog::f1" &&
+    hot.contains "Prog::f2" &&
+    hot.contains "Prog::j2_0" &&
+    hot.contains "Prog::check_u56" &&
+    !hot.contains "Prog::f50" &&
+    !hot.contains "Prog::f99"
+
+#guard
+  let chips : List (String × Nat × Nat × Nat) :=
+    [ ("Prog::hot1", 28, 2, 0)
+    , ("Prog::hot2", 30, 2, 0)
+    , ("Prog::cold1", 30, 2, 0)
+    , ("Prog::cold2", 32, 2, 0) ]
+  let hot : Std.HashSet String := ({} : Std.HashSet String) |>.insert "Prog::hot1" |>.insert "Prog::hot2"
+  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (hotChips := hot)
+  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (hotChips := hot)
+  let balMembers := gBal.flatMap Prod.snd
+  -- `.balanced` isolates hot chips and groups cold chips; `.shrink` groups hot with hot and cold with cold, never mixing.
+  !balMembers.contains "Prog::hot1" && !balMembers.contains "Prog::hot2" &&
+    balMembers.contains "Prog::cold1" && balMembers.contains "Prog::cold2" &&
+    gShr.length == 2 &&
+    gShr.all (fun (_, ms) =>
+      (ms.all (hot.contains ·)) || (ms.all (!hot.contains ·)))
+
+#guard
+  match parseProfileRowsJson
+      "{\"callables\":[{\"callable\":\"Prog::f3\",\"rows\":33230},{\"callable\":\"Prog::f9\",\"rows\":12}]}" with
+  | .ok m => m.getD "Prog::f3" 0 == 33230 && m.getD "Prog::f9" 0 == 12 && m.getD "Prog::missing" 0 == 0
+  | .error _ => false
+
+#guard
+  match parseProfileRowsJson
+      "{\"circuits\":[{\"name\":\"Prog::f4\",\"real_rows\":48000}]}" with
+  | .ok m => m.getD "Prog::f4" 0 == 48000
+  | .error _ => false
+
+#guard
+  match parseProfileRowsJson "{\"Prog::f7\":4114}" with
+  | .ok m => m.getD "Prog::f7" 0 == 4114
+  | .error _ => false
+
+#guard (parseProfileRowsJson "{}").isOk == false
+#guard (parseProfileRowsJson "not json").isOk == false
+
+#guard
+  -- 3-tier profile-guided grouping: cold chips pack past narrow `w1Pct*max` up to `maxGroupEstW1`,
+  -- warm chips pack separately, and hot chips are isolated under `balanced` or row-ratio-gated under `shrink`.
+  let chips : List (String × Nat × Nat × Nat) :=
+    [ ("Prog::c1", 50, 2, 0), ("Prog::c2", 50, 2, 0), ("Prog::c3", 50, 2, 0)
+    , ("Prog::w1", 50, 2, 0), ("Prog::w2", 52, 2, 0)
+    , ("Prog::h_fast", 30, 2, 0), ("Prog::h_mid1", 30, 2, 0), ("Prog::h_mid2", 31, 2, 0) ]
+  let metrics : Std.HashMap String ChipGroupMetrics :=
+    ({} : Std.HashMap String ChipGroupMetrics)
+      |>.insert "Prog::c1" { maxDeg := 3, shared := 50, privLifted := 60 }
+      |>.insert "Prog::c2" { maxDeg := 3, shared := 50, privLifted := 60 }
+      |>.insert "Prog::c3" { maxDeg := 3, shared := 50, privLifted := 60 }
+  let rowMap : Std.HashMap String Nat :=
+    ({} : Std.HashMap String Nat)
+      |>.insert "Prog::c1" 1 |>.insert "Prog::c2" 2 |>.insert "Prog::c3" 3
+      |>.insert "Prog::w1" 100 |>.insert "Prog::w2" 120
+      |>.insert "Prog::h_fast" 30000 |>.insert "Prog::h_mid1" 1000 |>.insert "Prog::h_mid2" 1200
+  let prof : AutoGroupProfile := { rows? := some rowMap }
+  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics) (profile := prof)
+  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics) (profile := prof)
+  let balHasAllCold := gBal.any fun (_, ms) =>
+    ms.contains "Prog::c1" && ms.contains "Prog::c2" && ms.contains "Prog::c3" && ms.length == 3
+  let balHasWarm := gBal.any fun (_, ms) =>
+    ms.contains "Prog::w1" && ms.contains "Prog::w2" && ms.length == 2
+  let balNoHot := (gBal.flatMap Prod.snd).all fun nm =>
+    nm != "Prog::h_fast" && nm != "Prog::h_mid1" && nm != "Prog::h_mid2"
+  let shrMidHotPaired := gShr.any fun (_, ms) =>
+    ms.contains "Prog::h_mid1" && ms.contains "Prog::h_mid2" && !ms.contains "Prog::h_fast"
+  balHasAllCold && balHasWarm && balNoHot && shrMidHotPaired
+
 /-- Collect lowered `Prog` function names marked `FnSchedule.isStatic == true`
 via `sched.byFun` / `sched.byAddress` for `PartialEval.PEConfig.staticFns`. -/
 def resolveStaticFns (src : Src.Program) (P : Fir.Program)
@@ -2870,12 +3748,8 @@ def resolveIntrinsicBindings (src : Src.Program) (P : Fir.Program)
     let op ← FieldLower.FieldOp.ofIntrinsicName? intrName
     let nm := funName fid
     let fnDef ← fns.find? (·.name == nm)
-    if !FieldLower.allFieldParams fnDef then none
-    else if fnDef.params.length == op.arity then
-      some { fnName := nm, op, dropFirstParam := false }
-    else if fnDef.params.length == op.arity + 1 then
-      some { fnName := nm, op, dropFirstParam := true }
-    else none
+    let dropFirstParam ← op.dropModulus? (FieldLower.allFieldParams fnDef) fnDef.params.length
+    return { fnName := nm, op, dropFirstParam }
 
 private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
@@ -2885,8 +3759,17 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
-    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
-  let entryRoot := entryName i
+    (partialEvalTargeted : Bool := false)
+    (entryRootOverride? : Option String := none) (fastGoldilocksLimbs : Bool := false)
+    (fastGoldilocksAdd : Bool := false) : TypedLower.LoweredProgram :=
+  let entryRoot := entryRootOverride?.getD (entryName i)
+  let lpPre := if fieldLower && (fastGoldilocksLimbs || fastGoldilocksAdd) && fieldTarget == .goldilocks then
+    GoldilocksLimbMul.lowerProgram P
+      (fun id fd => fastGoldilocksLimbs &&
+        (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.mul") lpPre
+      (fun id fd => fastGoldilocksAdd &&
+        (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.add")
+    else lpPre
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
       let explicit := resolveIntrinsicBindings src P resolvedSched lpPre.program.functions
@@ -3005,6 +3888,8 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
   applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
+    none (compression.fastGoldilocksLimbs && !compression.emulateGoldilocks)
+    (compression.fastGoldilocksAdd && !compression.emulateGoldilocks)
 
 mutual
 
@@ -3088,6 +3973,251 @@ theorem firOptEq_eq : ∀ {o1 o2 : Option Fir.Code}, firOptEq o1 o2 = true → o
 
 end
 
+/-- Total proved-injective equality on `Fir.Fun`. -/
+def firFunEq (f1 f2 : Fir.Fun) : Bool :=
+  (f1.key == f2.key) &&
+  (f1.params == f2.params) &&
+  firCodeEq f1.body f2.body &&
+  (f1.result == f2.result) &&
+  (f1.contracts == f2.contracts) &&
+  (f1.letContracts == f2.letContracts) &&
+  (f1.vars == f2.vars) &&
+  (f1.joins == f2.joins)
+
+theorem firFunEq_eq {f1 f2 : Fir.Fun} (h : firFunEq f1 f2 = true) : f1 = f2 := by
+  cases f1; cases f2
+  simp only [firFunEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hbody⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  rw [firCodeEq_eq hbody]
+
+/-- Total proved-injective equality on `Option Fir.Fun`. -/
+def firFunOptEq : Option Fir.Fun → Option Fir.Fun → Bool
+  | none, none => true
+  | some f1, some f2 => firFunEq f1 f2
+  | _, _ => false
+
+theorem firFunOptEq_eq : ∀ {o1 o2 : Option Fir.Fun}, firFunOptEq o1 o2 = true → o1 = o2
+  | none, none, _ => rfl
+  | some _, some _, h => congrArg some (firFunEq_eq h)
+  | none, some _, h | some _, none, h => nomatch h
+
+/-- Total proved-injective structural equality on `Src.NatMap Fir.Fun`. -/
+def firNatMapEq : Src.NatMap Fir.Fun → Src.NatMap Fir.Fun → Bool
+  | .leaf, .leaf => true
+  | .node v1 z1 o1, .node v2 z2 o2 =>
+    firFunOptEq v1 v2 && firNatMapEq z1 z2 && firNatMapEq o1 o2
+  | _, _ => false
+
+theorem firNatMapEq_eq : ∀ {m1 m2 : Src.NatMap Fir.Fun}, firNatMapEq m1 m2 = true → m1 = m2
+  | .leaf, .leaf, _ => rfl
+  | .node _ _ _, .node _ _ _, h => by
+    simp only [firNatMapEq, Bool.and_eq_true] at h
+    rw [firFunOptEq_eq h.1.1, firNatMapEq_eq h.1.2, firNatMapEq_eq h.2]
+  | .leaf, .node _ _ _, h | .node _ _ _, .leaf, h => nomatch h
+
+/-- Total proved-injective equality on `Lam.Known`. -/
+def lamKnownEq (k1 k2 : Lam.Known) : Bool :=
+  (k1.natZero == k2.natZero) &&
+  (k1.natSucc == k2.natSucc) &&
+  (k1.boolFalse == k2.boolFalse) &&
+  (k1.boolTrue == k2.boolTrue) &&
+  (k1.listNil == k2.listNil) &&
+  (k1.listCons == k2.listCons)
+
+theorem lamKnownEq_eq {k1 k2 : Lam.Known} (h : lamKnownEq k1 k2 = true) : k1 = k2 := by
+  cases k1; cases k2
+  simp only [lamKnownEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  rfl
+
+/-- Total proved-injective equality on `Fir.Program` (used by `--certified-build` to
+formally verify identity/checker stages of `FirPassCompose.FirChain` and `PWork = PBase`). -/
+def firProgramEq (P1 P2 : Fir.Program) : Bool :=
+  firNatMapEq P1.funs P2.funs &&
+  (P1.size == P2.size) &&
+  (P1.exports == P2.exports) &&
+  (P1.ctors == P2.ctors) &&
+  lamKnownEq P1.known P2.known
+
+theorem firProgramEq_eq {P1 P2 : Fir.Program} (h : firProgramEq P1 P2 = true) : P1 = P2 := by
+  cases P1; cases P2
+  simp only [firProgramEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hm, rfl⟩, rfl⟩, rfl⟩, hk⟩ := h
+  rw [firNatMapEq_eq hm, lamKnownEq_eq hk]
+
+/-- Run `DeadFieldErase` while retaining the exact `isDead` predicate used so
+`--certified-build` and `Driver.linkTypedWithEnv_firChain` can formally verify `FirChain.dead`. -/
+private def runDeadFieldEraseWithPred (P : Fir.Program)
+    (protectedFuns : Std.HashSet Fir.FunId := {}) :
+    Fir.Program × Nat × (IxCC.Key.CtorKey → Nat → Bool) :=
+  if !DeadFieldErase.exportsAreFlat P then
+    (P, 0, fun _ _ => false)
+  else
+    let dead := DeadFieldErase.planDeadFields P protectedFuns
+    if dead.isEmpty then
+      (P, 0, fun _ _ => false)
+    else
+      let isDead : IxCC.Key.CtorKey → Nat → Bool := fun k idx =>
+        match k with
+        | .src cid => dead.contains (cid, idx)
+        | _ => false
+      match DeadFieldErase.eraseProgram? P isDead with
+      | some P' => (P', dead.size, isDead)
+      | none => (P, 0, fun _ _ => false)
+
+/-- Effective fuel-erasure threshold (`S3-8`): enforces at least `FuelErase.minFuel55Bound`
+(`2^55`) whenever `certifiedLink = true`. -/
+def effectiveFuelEraseMin (certifiedLink : Bool) (fuelEraseMin : Nat) : Nat :=
+  if certifiedLink then Nat.max fuelEraseMin FuelErase.minFuel55Bound else fuelEraseMin
+
+theorem minFuel55Bound_le_effectiveFuelEraseMin (fuelEraseMin : Nat) :
+    FuelErase.minFuel55Bound ≤ effectiveFuelEraseMin true fuelEraseMin :=
+  Nat.le_max_right _ _
+
+theorem effectiveFuelEraseMin_true_of_le {fuelEraseMin : Nat}
+    (h : FuelErase.minFuel55Bound ≤ fuelEraseMin) :
+    effectiveFuelEraseMin true fuelEraseMin = fuelEraseMin :=
+  Nat.max_eq_left h
+
+theorem effectiveFuelEraseMin_false (fuelEraseMin : Nat) :
+    effectiveFuelEraseMin false fuelEraseMin = fuelEraseMin :=
+  rfl
+
+/-- Local `Prog` function name used for the structured-parameter entry wrapper
+(`ParamsEntry.paramsEntryFn`) so the raw export `main<i>` stays intact in `lpRun` (`hRunSub`). -/
+def paramsEntryName (i : Nat) : String :=
+  s!"params_main{i}"
+
+private def findCtorIdxByKey (P : Fir.Program) (k : IxCC.Key.CtorKey) (arity : Nat) :
+    Option (Nat × String) :=
+  (P.ctors.zipIdx.find? fun (e, _) => e.key == k && e.arity == arity).map fun (e, idx) =>
+    (idx, ctorNameOf idx e.key)
+
+private def inferByteListLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (d : Nat) : Option ParamsEntry.ByteListLayoutDesc := do
+  let D ← cert.data? d
+  let (kNil, _) ← D.ctors.find? fun (_, fl) => fl.isEmpty
+  let (kCons, _) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  let (idxNil, nilCtor) ← findCtorIdxByKey P kNil 0
+  let (idxCons, consCtor) ← findCtorIdxByKey P kCons 2
+  pure { dataId := d, idxNil, idxCons, nilCtor, consCtor }
+
+private def inferDigestLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) : Option ParamsEntry.DigestLayoutDesc := do
+  let D ← cert.data? d
+  let (kMk, _) ← D.ctors.find? fun (_, fl) => fl.length == 8
+  let (idxMk, mkCtor) ← findCtorIdxByKey P kMk 8
+  pure {
+    dataId := d
+    idxMk
+    mkCtor
+    isPtr := TypedRep.dataIsPtr P cert feat d
+  }
+
+private def inferPairLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) :
+    Option (ParamsEntry.PairLayoutDesc × IxCC.Shape.Shape × IxCC.Shape.Shape) := do
+  let D ← cert.data? d
+  let (kMk, fl) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  match fl with
+  | [shFst, shSnd] =>
+    let (idxMk, mkCtor) ← findCtorIdxByKey P kMk 2
+    pure ({
+      dataId := d
+      idxMk
+      mkCtor
+      isPtr := TypedRep.dataIsPtr P cert feat d
+      fstNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shFst)
+      sndNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shSnd)
+    }, shFst, shSnd)
+  | _ => none
+
+private def inferListLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) :
+    Option (ParamsEntry.ListLayoutDesc × IxCC.Shape.Shape) := do
+  let D ← cert.data? d
+  let (kNil, _) ← D.ctors.find? fun (_, fl) => fl.isEmpty
+  let (kCons, fl) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  match fl with
+  | [shHd, shTl] =>
+    let (idxNil, nilCtor) ← findCtorIdxByKey P kNil 0
+    let (idxCons, consCtor) ← findCtorIdxByKey P kCons 2
+    pure ({
+      dataId := d
+      idxNil
+      idxCons
+      nilCtor
+      consCtor
+      isPtr := TypedRep.dataIsPtr P cert feat d
+      headNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shHd)
+      tailNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shTl)
+    }, shHd)
+  | _ => none
+
+/-- Infer and self-verify a `ParamsEntry.ParamsDesc` for a 9-argument pure verifier root
+`root(p : VerifyParams, d0..d7 : Nat) -> Nat` from `(P, cert)`. Guaranteed by construction
+to return `some desc` only when `desc.matches P cert root = true`. -/
+def inferParamsDesc? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (root : Fir.FunId) : Option ParamsEntry.ParamsDesc := do
+  let feat := TypedRep.scanFeatures P
+  let _ ← P.fun? root
+  let fsh := cert.fn root
+  match fsh.params with
+  | [.data dParams, _, _, _, _, _, _, _, _] =>
+    let DParams ← cert.data? dParams
+    let (kParams, flParams) ← DParams.ctors.find? fun (_, fl) => fl.length == 7
+    match flParams with
+    | [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice] =>
+      let (idxParams, mkParams) ← findCtorIdxByKey P kParams 7
+      let bytes ← inferByteListLayout? P cert dBytes
+      let (bytesList, shBP) ← inferListLayout? P cert feat dBytesList
+      let (tagsList, shTP) ← inferListLayout? P cert feat dTagsList
+      match shBP, shTP with
+      | .data dBP, .data dTP =>
+        let (bytesPair, shDig, _) ← inferPairLayout? P cert feat dBP
+        let (tagsPair, _, _) ← inferPairLayout? P cert feat dTP
+        match shDig with
+        | .data dDig =>
+          let digest ← inferDigestLayout? P cert feat dDig
+          let params : ParamsEntry.ParamsStructLayoutDesc := {
+            dataId := dParams
+            idxMk := idxParams
+            mkCtor := mkParams
+            isPtr := TypedRep.dataIsPtr P cert feat dParams
+            claimNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dBytes))
+            constsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dBytesList))
+            blobsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sBlobs)
+            rolesNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sRoles)
+            treesNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sTrees)
+            hintsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dTagsList))
+            adviceNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sAdvice)
+          }
+          let desc : ParamsEntry.ParamsDesc :=
+            { bytes, digest, bytesPair, bytesList, tagsPair, tagsList, params }
+          if desc.matches P cert root then some desc else none
+        | _ => none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- Append the 6 certified `ParamsEntry` readers and `paramsEntryFn` to `lp` without modifying
+any existing function in `lp.program.functions` (preserving `hRunSub`). -/
+def appendParamsEntryFns (desc : ParamsEntry.ParamsDesc) (entryLocal : String)
+    (root : Fir.FunId) (lp : TypedLower.LoweredProgram) : TypedLower.LoweredProgram :=
+  let extraFns : List Fn := [
+    WitnessIO.streamToDataByteListFn desc.byteListDesc,
+    ParamsEntry.checkU32Fn,
+    ParamsEntry.readDigestFn desc,
+    ParamsEntry.readKeyedBytesFn desc,
+    ParamsEntry.readKeyedTagsFn desc,
+    ParamsEntry.readParamsFn desc,
+    ParamsEntry.paramsEntryFn desc entryLocal (funName root)
+  ]
+  let existingNames := lp.program.functions.map (·.name)
+  let freshFns := extraFns.filter fun f => !existingNames.contains f.name
+  { lp with
+    program := { lp.program with functions := lp.program.functions ++ freshFns } }
+
 /-- Return all function IDs whose `Fir.Code` body differs between `P1` and `P2` (or exists
 in only one of them). -/
 def firProgramBodiesChanged (P1 P2 : Fir.Program) : List Fir.FunId :=
@@ -3162,12 +4292,23 @@ structure TypedOptsTrace where
   lowered : TypedLower.LoweredProgram
   loweredPreFuse : TypedLower.LoweredProgram
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   /-- Resolved intrinsic bindings across all 5 linkers: `(fnName, intrinsicName, canInline)`. -/
   linkedBindings : List (String × String × Bool) := []
+  /-- Exact `Fir.FunId`s bound by the 5 linkers (for `hRunSub` / `checkRunSub`). -/
+  boundFunIds : List Fir.FunId := []
+  /-- True iff certified linking (`inlineOps := false`, no whole-program type erasure) ran. -/
+  certifiedLinkMode : Bool := false
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order, returning both
-the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace. -/
+the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace.
+When `certifiedLink = true` (enabled by `--certified-build`), all 5 linkers are validated and
+resolved on `lowered0` and executed directly through the formally proved
+`LinkPasses.certifiedLinkFns` (`S5-15`), forcing `inlineOps := false`, `pruneRoots := none`,
+and no whole-program `ByteList`/`OpaqueContainer` type erasure so every unbound function from
+`lowered0` is preserved verbatim in `loweredPreFuse` (`LinkPasses.certifiedLinkFns_preserves_unbound`
+/ `LinkPasses.certifiedLinkFns_hRunSub`) and `lowered0.tier` is retained (`hRunTier`). -/
 private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
     (lowered0 : TypedLower.LoweredProgram)
@@ -3178,82 +4319,177 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
     (diagTail : String := "")
-    (partialEvalTargeted : Bool := false) : Except String TypedOptsTrace := do
-  (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
-    lowered0.program.functions lowered0.program.enums
-    (compression.emulateGoldilocks || fieldTarget == .goldilocks)
-    compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
-  let nonFieldBindings :=
-    (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
-      lowered0.program.functions lowered0.program.enums).filter
-      fun b => match b.op with
-        | .field _ => false
-        | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-        | .blake3 _ => compression.linkBlake3
-        | .witness _ => compression.witnessIO
-  let byteListElimFired : Bool :=
-    if nonFieldBindings.isEmpty then false
-    else
-      let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
-      match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
-        lowered0.program.functions activePairs with
-      | some d => CompressionIntrinsics.canElimByteList d lowered0.program
-      | none => false
-  let lpComp : TypedLower.LoweredProgram :=
-    if !nonFieldBindings.isEmpty then
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none)
+    (entryRoot? : Option String := none) :
+    Except String TypedOptsTrace := do
+  let (lpC, byteListElimFired, opaqueContainerElimFired,
+       nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds) ←
+    if certifiedLink then do
+      let fns0 := lowered0.program.functions
+      let enums0 := lowered0.program.enums
+      (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+        fns0 enums0
+        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+      let nonFieldBindings :=
+        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          fns0 enums0).filter
+          fun b => match b.op with
+            | .field _ => false
+            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+            | .blake3 _ => compression.linkBlake3
+            | .witness _ => compression.witnessIO
+      (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+        fns0 enums0).mapError (· ++ diagTail)
+      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+        fns0 enums0
+      (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+        fns0 enums0 (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
+      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+        fns0 enums0
+      (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+        fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
+      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+        fns0 enums0 (splitTagToU32 := true)
+      (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+        fns0 enums0).mapError (· ++ diagTail)
+      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+        fns0 enums0
       let cCfg : CompressionIntrinsics.CompressionConfig :=
         { bindings := nonFieldBindings
-          enums := lowered0.program.enums
+          enums := enums0
           enableField := false
           enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
           enableBlake3 := compression.linkBlake3
           enableWitnessIO := compression.witnessIO
-          inlineOps := true
+          inlineOps := false
           pruneRoots := none }
-      CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
-    else
-      lowered0
-  (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
-    lpComp.program.functions lpComp.program.enums).mapError (· ++ diagTail)
-  let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
-    lpComp.program.functions lpComp.program.enums
-  let lpK : TypedLower.LoweredProgram :=
-    if kpBinds.isEmpty then lpComp
-    else KernelPrimLink.lowerKernelPrimProgram
-      { bindings := kpBinds, enums := lpComp.program.enums } lpComp
-  (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-    lpK.program.functions lpK.program.enums).mapError (· ++ diagTail)
-  let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-    lpK.program.functions lpK.program.enums
-  let lpB : TypedLower.LoweredProgram :=
-    if bpBinds.isEmpty then lpK
-    else BytesPrimLink.lowerBytesPrimProgram
-      { bindings := bpBinds, inlineOps := true, enums := lpK.program.enums } lpK
-  (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
-    lpB.program.functions lpB.program.enums (splitTagToU32 := true)).mapError (· ++ diagTail)
-  let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-    lpB.program.functions lpB.program.enums (splitTagToU32 := true)
-  let lpCod : TypedLower.LoweredProgram :=
-    if codBinds.isEmpty then lpB
-    else CodecPrimLink.lowerCodecPrimProgram
-      { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true, inlineOps := true } lpB
-  (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
-    lpCod.program.functions lpCod.program.enums).mapError (· ++ diagTail)
-  let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
-    lpCod.program.functions lpCod.program.enums
-  let lpC : TypedLower.LoweredProgram :=
-    if cpBinds.isEmpty then lpCod
-    else ContainerPrimLink.lowerContainerPrimProgram
-      { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
+      let kCfg : KernelPrimLink.KernelPrimConfig :=
+        { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+      let bCfg : BytesPrimLink.BytesPrimConfig :=
+        { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+      let codCfg : CodecPrimLink.CodecPrimConfig :=
+        { bindings := codBinds, enums := enums0, splitTagToU32 := true,
+          inlineOps := false, pruneRoots := none }
+      let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+        { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+      let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
+      let lpC : TypedLower.LoweredProgram :=
+        { lowered0 with
+          program := { lowered0.program with functions := fnsLinked }
+          tier := lowered0.tier }
+      pure (lpC, false, false, nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
+    else do
+      (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+        lowered0.program.functions lowered0.program.enums
+        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+      let nonFieldBindings :=
+        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          lowered0.program.functions lowered0.program.enums).filter
+          fun b => match b.op with
+            | .field _ => false
+            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+            | .blake3 _ => compression.linkBlake3
+            | .witness _ => compression.witnessIO
+      let byteListElimFired : Bool :=
+        if nonFieldBindings.isEmpty then false
+        else
+          let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
+          match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
+            lowered0.program.functions activePairs with
+          | some d => CompressionIntrinsics.canElimByteList d lowered0.program
+          | none => false
+      let lpComp : TypedLower.LoweredProgram :=
+        if !nonFieldBindings.isEmpty then
+          let cCfg : CompressionIntrinsics.CompressionConfig :=
+            { bindings := nonFieldBindings
+              enums := lowered0.program.enums
+              enableField := false
+              enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+              enableBlake3 := compression.linkBlake3
+              enableWitnessIO := compression.witnessIO
+              inlineOps := true
+              pruneRoots := none }
+          CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
+        else
+          lowered0
+      (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+        lpComp.program.functions lpComp.program.enums).mapError (· ++ diagTail)
+      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+        lpComp.program.functions lpComp.program.enums
+      let lpK : TypedLower.LoweredProgram :=
+        if kpBinds.isEmpty then lpComp
+        else
+          let kCfg : KernelPrimLink.KernelPrimConfig :=
+            { bindings := kpBinds, inlineOps := true, enums := lpComp.program.enums, pruneRoots := none }
+          KernelPrimLink.lowerKernelPrimProgram kCfg lpComp
+      (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+        lpK.program.functions lpK.program.enums (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
+      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+        lpK.program.functions lpK.program.enums
+      let lpB : TypedLower.LoweredProgram :=
+        if bpBinds.isEmpty then lpK
+        else
+          let bCfg : BytesPrimLink.BytesPrimConfig :=
+            { bindings := bpBinds, inlineOps := true, enums := lpK.program.enums, pruneRoots := none }
+          BytesPrimLink.lowerBytesPrimProgram bCfg lpK
+      (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+        lpB.program.functions lpB.program.enums (splitTagToU32 := true)).mapError (· ++ diagTail)
+      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+        lpB.program.functions lpB.program.enums (splitTagToU32 := true)
+      let lpCod : TypedLower.LoweredProgram :=
+        if codBinds.isEmpty then lpB
+        else
+          let codCfg : CodecPrimLink.CodecPrimConfig :=
+            { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true,
+              inlineOps := true, pruneRoots := none }
+          CodecPrimLink.lowerCodecPrimProgram codCfg lpB
+      (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+        lpCod.program.functions lpCod.program.enums).mapError (· ++ diagTail)
+      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+        lpCod.program.functions lpCod.program.enums
+      let lpC : TypedLower.LoweredProgram :=
+        if cpBinds.isEmpty then lpCod
+        else
+          let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+            { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums, pruneRoots := none }
+          ContainerPrimLink.lowerContainerPrimProgram contCfg lpCod
+      let opaqueContainerElimFired : Bool :=
+        lpC.program.enums.length != lpCod.program.enums.length
+      pure (lpC, byteListElimFired, opaqueContainerElimFired,
+        nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
   let linkedBindings : List (String × String × Bool) :=
     (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (bpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (codBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (cpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline))
-  let lowered := applyPostPrimOpts src P i resolvedSched lpC
-    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
-  return { lowered, loweredPreFuse := lpC, byteListElimFired, linkedBindings }
+  let boundNameSet : Std.HashSet String :=
+    linkedBindings.foldl (init := {}) fun s (nm, _, _) => s.insert nm
+  let boundFunIds : List Fir.FunId :=
+    P.funList.filterMap fun (fid, _) =>
+      if boundNameSet.contains (funName fid) then some fid else none
+  let (lpRun, entryRootOverride?) : TypedLower.LoweredProgram × Option String :=
+    match paramsAppend? with
+    | some (desc, entryLocal, root) =>
+      (appendParamsEntryFns desc entryLocal root lpC, some entryLocal)
+    | none => (lpC, entryRoot?)
+  let lowered := applyPostPrimOpts src P i resolvedSched lpRun
+    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted entryRootOverride?
+    (compression.fastGoldilocksLimbs && !compression.emulateGoldilocks)
+    (compression.fastGoldilocksAdd && !compression.emulateGoldilocks)
+  return {
+    lowered
+    loweredPreFuse := lpRun
+    byteListElimFired
+    opaqueContainerElimFired
+    linkedBindings
+    boundFunIds
+    certifiedLinkMode := certifiedLink
+  }
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
@@ -3269,9 +4505,11 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
     (diagTail : String := "")
-    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
+    (partialEvalTargeted : Bool := false)
+    (entryRoot? : Option String := none) : Except String TypedLower.LoweredProgram := do
   let tr ← applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail partialEvalTargeted
+    false none entryRoot?
   return tr.lowered
 
 /-- Field-agnostic result of typed lowering and optimization passes (before field linking). -/
@@ -3284,6 +4522,7 @@ structure TypedLoweredResult where
   aliasSpec? : Option CompressionIntrinsics.AliasSpec := none
   fuelErase : FuelErase.FuelEraseResult := default
   deadFieldsErased : Nat := 0
+  deadJpsErased : Nat := 0
   splitFastpathArms : Nat := 0
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
@@ -3291,16 +4530,24 @@ structure TypedLoweredResult where
   /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
   firInput : Fir.Program := default
   firDead : Fir.Program := default
+  deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
+  firSplit : Fir.Program := default
   firBase : Fir.Program := default
   resolvedSched : Schedule.CircuitSchedule := {}
   constFoldChangedFns : List Fir.FunId := []
   loweredRaw? : Option TypedLower.LoweredProgram := none
   loweredPreFuse? : Option TypedLower.LoweredProgram := none
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   linkedBindings : List (String × String × Bool) := []
+  boundFunIds : List Fir.FunId := []
+  certifiedLinkMode : Bool := false
+  paramsDesc? : Option ParamsEntry.ParamsDesc := none
+  paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
+  paramsEntry? : Option (ParamsEntry.ParamsDesc × Fir.FunId) := none
 
 mutual
 
@@ -3781,7 +5028,7 @@ private def refineFunLocalNatShapes (P : Fir.Program) (cert : Fir.Shape.ShapeCer
 in pattern matches) to `Shape.nat` when their `Src` declaration type is `Nat`, then
 propagate `.nat` to local projections, aliases, join-point parameters, and return shapes.
 Fail-closed gated by `Fir.Shape.check P cert'` (zero TCB expansion). -/
-private def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
+def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
     (cert : Fir.Shape.ShapeCert) : Fir.Shape.ShapeCert × Nat := Id.run do
   let mut constructed : Std.HashSet Src.CId := {}
   for ((_, fd) : Fir.FunId × Fir.Fun) in P.funList do
@@ -3854,6 +5101,20 @@ private def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
   else
     return (cert, 0)
 
+/-- Select `BigNatPlan` inference mode (`S4-07`):
+- `allBigNat = true`: `BigNatLower.inferBigNatPlanAll P cert` (`--all-bignat`),
+- `soundMode = true`: `BigNatLower.inferBigNatPlanSound P cert` (sound flow-selective),
+- default: `BigNatLower.inferBigNatPlanFast P cert {} (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))`. -/
+def inferBigNatPlanForMode (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (allBigNat : Bool := false) (soundMode : Bool := false) : BigNatLower.BigNatPlan :=
+  if allBigNat then
+    BigNatLower.inferBigNatPlanAll P cert
+  else if soundMode then
+    BigNatLower.inferBigNatPlanSound P cert
+  else
+    BigNatLower.inferBigNatPlanFast P cert {}
+      (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))
+
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
 certified `FuelErase` and `DeadFieldErase`, lower with `TypedLower`, and apply optional
 `InlineFuse`, `PartialEval`, `FieldLower`, and `CompressionIntrinsics` / `aliasEntry`. -/
@@ -3867,69 +5128,148 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false) : Except String TypedLoweredResult := do
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false)
+    (paramsNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (recursiveNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (rangeNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLoweredResult := do
+  let structured := paramsNames?.isSome || recursiveNames?.isSome || rangeNames?.isSome
+  if paramsEntry && structured then
+    throw "params-entry: the VerifyParams entry (paramsEntry) and a structured entry ABI are exclusive"
   let resolvedSched := resolveSchedule src P sched
+  let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
   let feRes : FuelErase.FuelEraseResult :=
-    if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
+    if fuelErase then FuelErase.runFuelErase src P resolvedSched effFuelEraseMin false
     else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
-  let (PDead, deadFieldsErased) :=
+  let (PDead, deadFieldsErased, deadIsDead) :=
     if deadFieldErase then
-      DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
-    else (feRes.program, 0)
-  let (PPoly0, origOf, polyClones0) :=
-    PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
+      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
+    else (feRes.program, 0, fun _ _ => false)
+  let (PPoly, origOf, polyClones) :=
+    FirPassCompose.runPolyFunSpecializeChecked PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
-  let (PPoly, polyClones) :=
-    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
-    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let (cert0, shapeAccepted0, shapeDiag) := TypedRep.inferCheckedShapesWithDiag src PBase
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
+  let (cert0, shapeAccepted0, shapeDiag) ← match paramsNames?, recursiveNames?, rangeNames? with
+    | none, none, none => pure (TypedRep.inferCheckedShapesWithDiag src PBase)
+    | none, none, some names => do
+      let some root := PBase.exports[i]? | throw s!"aggregation range entry export {i} is missing"
+      let (cert, diag) ← AggrStreamABI.inferWithNames aggrEntry names src PBase root
+      pure (cert, true, diag)
+    | none, some names, none => do
+      let some root := PBase.exports[i]? | throw s!"recursive entry export {i} is missing"
+      let (cert, diag) ← RecursiveEntry.inferWithNames names src PBase root
+      pure (cert, true, diag)
+    | some names, none, none => do
+      let some root := PBase.exports[i]? | throw s!"params-entry: missing export {i}"
+      let (cert, diag) ← ParamsEntryShape.inferWithNames names src PBase root
+      pure (cert, true, diag)
+    | _, _, _ => throw "choose one structured entry ABI"
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
-      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      let folded := ConstFoldProof.constFoldProg PBase cert
+      let ok := shapeAccepted0 &&
+        (if certifiedLink then ConstFoldProof.checkConstFold PBase cert else true) &&
+        Fir.Shape.check folded cert
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
     if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+  let PWorkLower := if structured then { PWork with exports := [] } else PWork
+  let paramsEntry? ← match paramsNames? with
+    | none => pure none
+    | some _ => do
+      let some root := PWork.exports[i]? | throw s!"params-entry: missing export {i}"
+      let desc ← ParamsEntryShape.descriptor PWorkLower cert root
+      pure (some (desc, root))
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
+  let shapeDiag := match paramsEntry? with
+    | none => shapeDiag
+    | some (desc, root) =>
+      s!"{shapeDiag}; checked f{root} params=D{desc.params.dataId}, digest=D{desc.digest.dataId}, bytes=D{desc.bytes.dataId}"
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
+  let paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) ←
+    if paramsEntry then
+      let some root := PWork.exports[i]?
+        | throw s!"params-entry: missing export index {i}"
+      let some desc := inferParamsDesc? PWork cert root
+        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape"
+      pure (some (desc, paramsEntryName i, root))
+    else
+      pure none
+  let paramsDesc? := paramsAppend?.map (·.1)
+  let paramsEntryName? := paramsAppend?.map (·.2.1)
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
-  let lowered := optsTrace.lowered
-  let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
-    compression.entryName compression.assertOk
+    certifiedLink paramsAppend? (if structured then PWork.exports[i]?.map funName else none)
+  let optimized := optsTrace.lowered
+  let lowered ← match paramsEntry? with
+    | none =>
+      if recursiveNames?.isSome then do
+        let program ← RecursiveEntry.attach optimized.program PWork i
+        pure { optimized with program }
+      else if rangeNames?.isSome then do
+        let program ← AggrStreamABI.attach aggrEntry optimized.program PWork i
+        pure { optimized with program }
+      else pure optimized
+    | some (desc, root) => ParamsEntryShape.install PWorkLower cert resolvedSched optimized desc i root
+  if rangeNames?.isSome then
+    if let some name := compression.entryName then
+      unless aggrEntry.aliasAllowed name do
+        throw "a specialized aggregation step cannot use another aggregation entry's reserved name"
+  let entryName? := if rangeNames?.isSome then
+    compression.entryName.orElse (fun _ => some aggrEntry.publicName)
+    else compression.entryName
+  let aliasSpec ← match paramsEntryName? with
+    | some pEntry =>
+      LinkPasses.aliasEntryForName lowered.program pEntry compression.entryName false
+    | none =>
+      CompressionIntrinsics.aliasEntry lowered.program i
+        entryName? (!structured && compression.assertOk)
   let entry := aliasSpec.entry
   let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
-  let exportRep := lowered.exportReps[i]?.getD .obj
+  let exportRep := if structured then .irr else lowered.exportReps[i]?.getD .obj
   let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
   return {
     lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
-    fuelErase := feRes, deadFieldsErased, splitFastpathArms, bigNatPlan, firWork := PWork
+    fuelErase := feRes, deadFieldsErased, deadJpsErased, splitFastpathArms, bigNatPlan, firWork := PWork
     shapeDiag
     firInput := P
     firDead := PDead
+    deadIsDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
     loweredRaw? := some lowered0
     loweredPreFuse? := some optsTrace.loweredPreFuse
     byteListElimFired := optsTrace.byteListElimFired
+    opaqueContainerElimFired := optsTrace.opaqueContainerElimFired
     linkedBindings := optsTrace.linkedBindings
+    boundFunIds := optsTrace.boundFunIds
+    certifiedLinkMode := optsTrace.certifiedLinkMode
+    paramsDesc?
+    paramsEntryName?
     ptrEqWrapFns
+    paramsEntry?
   }
 
 /-- A typed/unboxed lowered program, demand-linked and prepared over Goldilocks
@@ -3945,6 +5285,7 @@ structure TypedLinked where
   aliasSpec? : Option CompressionIntrinsics.AliasSpec := none
   fuelErase : FuelErase.FuelEraseResult := default
   deadFieldsErased : Nat := 0
+  deadJpsErased : Nat := 0
   splitFastpathArms : Nat := 0
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
@@ -3952,15 +5293,22 @@ structure TypedLinked where
   /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
   firInput : Fir.Program := default
   firDead : Fir.Program := default
+  deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
+  firSplit : Fir.Program := default
   firBase : Fir.Program := default
   resolvedSched : Schedule.CircuitSchedule := {}
   constFoldChangedFns : List Fir.FunId := []
   loweredRaw? : Option TypedLower.LoweredProgram := none
   loweredPreFuse? : Option TypedLower.LoweredProgram := none
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   linkedBindings : List (String × String × Bool) := []
+  boundFunIds : List Fir.FunId := []
+  certifiedLinkMode : Bool := false
+  paramsDesc? : Option ParamsEntry.ParamsDesc := none
+  paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
 
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
@@ -3976,13 +5324,56 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false) : Except String TypedLinked := do
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false)
+    (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
+    (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLinked := do
+  let (paramsNames?, recursiveNames?, rangeNames?) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
+    | none, none, none => pure (none, none, none)
+    | some env, none, none =>
+      pure (some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none, none)
+    | none, some env, none =>
+      pure (none, some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none)
+    | none, none, some env => do
+      let names ← Src.AutoHints.extractNamedMap env
+      pure (none, none, some names)
+    | _, _, _ => throw "choose one structured entry ABI"
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
+    paramsNames? recursiveNames? rangeNames? aggrEntry
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
+  if let some (desc, root) := res.paramsEntry? then
+    unless ParamsEntry.checkParamsReadersWorld prepared.environment.source desc &&
+        World.checkFunction prepared.environment.source
+          (ParamsEntry.paramsEntryFn desc (entryName i) (funName root)) do
+      throw "params-entry: prepared entry or parameter readers failed the body check"
+    if let some aliasSpec := res.aliasSpec? then
+      unless ParamsEntry.checkParamsAliasEntry prepared.environment.source aliasSpec.entry aliasSpec.targetEntry do
+        throw "params-entry: prepared public alias failed the body check"
+  if rangeEnv?.isSome then
+    let some root := res.firWork.exports[i]? | throw "aggregation step export missing"
+    let d ← AggrStreamABI.layoutFor res.lowered.program root aggrEntry.slots.length
+    let source := prepared.environment.source
+    unless (AggrStreamABI.functions aggrEntry d root i).all (World.checkFunction source) &&
+        WitnessIO.checkStarkIOFunctions source do
+      throw "aggregation step entry: prepared argument or byte reader body differs"
+    if let some aliasSpec := res.aliasSpec? then
+      unless CompressionIntrinsics.checkAliasEntry source aliasSpec do
+        throw "aggregation step entry: prepared public alias differs"
+  if recursiveEnv?.isSome then
+    let some root := res.firWork.exports[i]? | throw "recursive entry export missing"
+    let d ← RecursiveEntry.layout res.lowered.program root
+    let source := prepared.environment.source
+    unless [ParamsEntry.checkU32Fn, RecursiveEntry.byteConverter d,
+        RecursiveEntry.bridge d root, RecursiveEntry.wrapper i].all (World.checkFunction source) do
+      throw "recursive entry: prepared argument conversion or acceptance assertion differs"
+    if let some aliasSpec := res.aliasSpec? then
+      unless CompressionIntrinsics.checkAliasEntry source aliasSpec do
+        throw "recursive entry: prepared public alias differs"
   return {
     lowered := res.lowered
     shapeAccepted := res.shapeAccepted
@@ -3994,21 +5385,29 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec? := res.aliasSpec?
     fuelErase := res.fuelErase
     deadFieldsErased := res.deadFieldsErased
+    deadJpsErased := res.deadJpsErased
     splitFastpathArms := res.splitFastpathArms
     bigNatPlan := res.bigNatPlan
     firWork := res.firWork
     shapeDiag := res.shapeDiag
     firInput := res.firInput
     firDead := res.firDead
+    deadIsDead := res.deadIsDead
     firPoly := res.firPoly
     polyOrigOf := res.polyOrigOf
+    firSplit := res.firSplit
     firBase := res.firBase
     resolvedSched := res.resolvedSched
     constFoldChangedFns := res.constFoldChangedFns
     loweredRaw? := res.loweredRaw?
     loweredPreFuse? := res.loweredPreFuse?
     byteListElimFired := res.byteListElimFired
+    opaqueContainerElimFired := res.opaqueContainerElimFired
     linkedBindings := res.linkedBindings
+    boundFunIds := res.boundFunIds
+    certifiedLinkMode := res.certifiedLinkMode
+    paramsDesc? := res.paramsDesc?
+    paramsEntryName? := res.paramsEntryName?
     ptrEqWrapFns := res.ptrEqWrapFns
   }
 
@@ -4035,15 +5434,16 @@ def typedWorldReportOfSource {p : Nat} [Fact (Nat.Prime p)]
     FieldLower.checkFieldsIsZero s
   let compOk := checkAllPrimsLinkedWorld s lp aliasSpec?
   let libOk := u32Ok && u64Ok && fieldsOk && compOk
-  let fnsOk := World.checkFunctions s lp.program
+  let checkFn := CodecPrimLink.checkPreparedFunction s lp.program.enums
+  let failing := (lp.program.functions.filter fun f => !checkFn f).map (·.name)
   let refuses :=
-    !World.checkFunctions s changed &&
+    !changed.functions.all checkFn &&
     (match lp.tier with
      | .byte256 => !World.checkTable s "U8Byte::byte_units" []
      | .u32 | .u64 => !World.checkTable s "UInt8::pair_units" []
      | .none => true)
-  { tables := tablesOk, library := libOk, functions := fnsOk
-    failing := World.failing s lp.program, refuses }
+  { tables := tablesOk, library := libOk, functions := failing.isEmpty
+    failing, refuses }
 
 /-- Evaluate the tier-aware world check on a Goldilocks typed prepared source. -/
 def typedWorldReport (l : TypedLinked) : WorldReport :=
@@ -4284,7 +5684,9 @@ def compileTypedPackage (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (vectorize : VectorizeOptions := {}) : Except String Compiled := do
+    (vectorize : VectorizeOptions := {})
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
@@ -4320,9 +5722,13 @@ def compileTypedPackage (l : TypedLinked)
         if vecPinned.isEmpty then pinnedSingles0
         else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
           if vecPinned.contains nm then s.insert nm else s
-      if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-        (maxMemberConstraintDeg := maxPlanDeg)
+      if autoGroup then
+        let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}
+          else staticHotChipsOf artifact.system.chips
+        buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips boundedGroups
+          autoGroupMaxMembers (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+          (maxMemberConstraintDeg := maxPlanDeg) (hotChips := hotChips)
+          (profile := autoGroupProfile)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let (execution, trace, vecSpecs) ←
@@ -4358,6 +5764,7 @@ def compileTypedPackage (l : TypedLinked)
     groupCount := finalGroups.length
     vectorizedCount := vecSpecs.length
     vectorizedSpecs := vecSpecs
+    entryIndices := execution.bytecode.entries
   }
 
 /-- The column budget of a compiled system at `logBlowup` (`DegreeBudget.budgetAnalysis`), as
@@ -4386,7 +5793,11 @@ def compileTypedPackageIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (vectorize : VectorizeOptions := {}) : IO Compiled := do
+    (vectorize : VectorizeOptions := {})
+    (autoGroupDense : Bool := false)
+    (autoGroupColdRows : Nat := 64)
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
@@ -4437,10 +5848,35 @@ def compileTypedPackageIO (l : TypedLinked)
         if vecPinned.isEmpty then pinnedSingles0
         else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
           if vecPinned.contains nm then s.insert nm else s
-      pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-        (maxMemberConstraintDeg := maxPlanDeg)
-      else boundedGroups)
+      if autoGroup && autoGroupDense then
+        pure (buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+          (maxMemberConstraintDeg := maxPlanDeg)
+          (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows))
+      else
+        let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
+            staticHotChipsOf artifact.system.chips
+          else {}
+        let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips
+            boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
+            (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
+            (hotChips := hotChips) (profile := autoGroupProfile)
+          else boundedGroups
+        if autoGroup then
+          let tierTag :=
+            match autoGroupProfile.rows? with
+            | some _ =>
+              let (nHot, nWarm, nCold) : Nat × Nat × Nat :=
+                chips.foldl (init := (0, 0, 0)) fun (h, w, c) (entry : String × Nat × Nat × Nat) =>
+                  match (chipAutoGroupTier autoGroupProfile hotChips entry.1).1 with
+                  | .hot => (h + 1, w, c)
+                  | .warm => (h, w + 1, c)
+                  | .cold => (h, w, c + 1)
+              s!"profile(≥{autoGroupProfile.hotRowThreshold}/≥{autoGroupProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}"
+            | none => s!"static, hot={hotChips.size}"
+          IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
+            {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
+        pure groups
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t3 ← IO.monoMsNow
   IO.println s!"physical: {t3 - t2b}ms (groups={finalGroups.length})"
@@ -4481,7 +5917,80 @@ def compileTypedPackageIO (l : TypedLinked)
     groupCount := finalGroups.length
     vectorizedCount := vecSpecs.length
     vectorizedSpecs := vecSpecs
+    entryIndices := execution.bytecode.entries
   }
+
+mutual
+
+private def layoutInlineDepth : Aiur.Layout → Nat
+  | .field => 0
+  | .ptr _ => 0
+  | .tuple ls => layoutListInlineDepth ls
+  | .enum _ ctors => 1 + layoutCtorListInlineDepth ctors
+termination_by l => sizeOf l
+
+private def layoutListInlineDepth : List Aiur.Layout → Nat
+  | [] => 0
+  | l :: ls => Nat.max (layoutInlineDepth l) (layoutListInlineDepth ls)
+termination_by ls => sizeOf ls
+
+private def layoutCtorListInlineDepth : List (String × Aiur.Layout) → Nat
+  | [] => 0
+  | (_, l) :: rest => Nat.max (layoutInlineDepth l) (layoutCtorListInlineDepth rest)
+termination_by cs => sizeOf cs
+
+end
+
+private def tyInlineDepth (decls : Aiur.Declarations) (ty : Aiur.Ty) : Nat :=
+  match (decls.layout ty).toOption with
+  | some layout => layoutInlineDepth layout
+  | none => 0
+
+private def maxMemoryInlineDepth (decls : Aiur.Declarations) (tys : List Aiur.Ty) : Nat :=
+  tys.foldl (fun acc ty => Nat.max acc (tyInlineDepth decls ty)) 0
+
+/-- Per-row static trace-ROM inline depth factor matching
+`CompiledVerifyBridge.staticRomValDepthBound sys decls romCap / romCap`. -/
+private def staticRomDepthPerRow {F : Type} (sys : Aiur.Circuit.System F)
+    (decls : Aiur.Declarations) : Nat :=
+  let memTys := Aiur.Circuit.Erasure.memoryTypes sys
+  memTys.length * maxMemoryInlineDepth decls memTys
+
+/-- Pure certified trace-plan exporter (`S8-06`): prepares `Physical.Prepared`, exports bytecode
+from `modArt.circuit.inlined`, and delegates directly to `Aiur.Trace.exportPreparedPlanWithEncoding`
+(rejecting active vectorization fail-closed). Mirrors the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`, whose depth-plan certification is formally discharged by
+`Driver.exportCertifiedTracePlan_depthCertified`. -/
+def exportCertifiedTracePlan (l : TypedLinked)
+    (modArt : Aiur.Optimized.ModulesArtifact l.prepared)
+    (finalGroups : List (String × List String) := [])
+    (replays : Option (List (Except String (Aiur.Trace.Replay F))) := none)
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Execution.Export F × ByteArray) := do
+  if vectorize.isActive then
+    throw "certified trace-plan export forbids active vectorization"
+  let inlinedProg := modArt.circuit.inlined.program
+  let typechecked := modArt.circuit.inlined.valid.1
+  let execution ← l.prepared.exportExecutionFromInlined inlinedProg typechecked
+  let physical ← Aiur.Optimized.Physical.prepare modArt.circuit.artifact
+  Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+    inlinedProg modArt.circuit.artifact physical execution finalGroups replays
+
+/-- Pure end-to-end certified compile + trace-plan export (`S8-06`): runs
+`Aiur.Trace.compileAndReplayParCertified` followed by `Driver.exportCertifiedTracePlan`
+(forbidding active vectorization), matching the non-vectorized `maxDegree? = none` path of
+`compileTypedPackageCertifiedIO`. -/
+def compileAndExportCertifiedTracePlan (l : TypedLinked)
+    (sched : Schedule.CircuitSchedule := {})
+    (logBlowup : Nat := 2)
+    (finalGroups : List (String × List String) := [])
+    (vectorize : VectorizeOptions := {}) :
+    Except String (Aiur.Optimized.ModulesArtifact l.prepared × Aiur.Execution.Export F × ByteArray × Nat) := do
+  let (modArt, replays, chosenMaxDegree) ←
+    Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+      true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+  let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize
+  return (modArt, execution, trace, chosenMaxDegree)
 
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
@@ -4492,7 +6001,10 @@ def compileTypedPackageIO (l : TypedLinked)
   `--auto-vectorize` support.
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
   via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
-  `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`). -/
+  `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`).
+* For all certified non-vectorized builds (`S8-06`), invokes the pure, formally specified
+  **`Aiur.Trace.exportPreparedPlanWithEncoding`** directly via `IO.ofExcept` rather than
+  the unverified `exportPreparedPlanTimedIO` IO mirror. -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
     (kind : CompiledCert.ArtifactKind := .program)
@@ -4502,7 +6014,11 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (vectorize : VectorizeOptions := {}) : IO Compiled := do
+    (vectorize : VectorizeOptions := {})
+    (autoGroupDense : Bool := false)
+    (autoGroupColdRows : Nat := 64)
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
   match maxDegree? with
   | none =>
     let t0 ← IO.monoMsNow
@@ -4516,6 +6032,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let typechecked := modArt.circuit.inlined.valid.1
     let inlinedFnCount := inlinedProg.functions.length
     let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
+    let romDepthPerRow := staticRomDepthPerRow artifact.system modArt.specialized.program.enums
     let t2 ← IO.monoMsNow
     IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup}"
     IO.println s!"certified-inlined: functions={inlinedFnCount}, maxExpandDepth={maxExpandDepth}"
@@ -4562,10 +6079,35 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecPinned.isEmpty then pinnedSingles0
           else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
             if vecPinned.contains nm then s.insert nm else s
-        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-          (maxMemberConstraintDeg := maxPlanDeg)
-        else boundedGroups)
+        if autoGroup && autoGroupDense then
+          pure (buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+            (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+            (maxMemberConstraintDeg := maxPlanDeg)
+            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows))
+        else
+          let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
+              staticHotChipsOf artifact.system.chips
+            else {}
+          let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips
+              boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
+              (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
+              (hotChips := hotChips) (profile := autoGroupProfile)
+            else boundedGroups
+          if autoGroup then
+            let tierTag :=
+              match autoGroupProfile.rows? with
+              | some _ =>
+                let (nHot, nWarm, nCold) : Nat × Nat × Nat :=
+                  chips.foldl (init := (0, 0, 0)) fun (h, w, c) (entry : String × Nat × Nat × Nat) =>
+                    match (chipAutoGroupTier autoGroupProfile hotChips entry.1).1 with
+                    | .hot => (h + 1, w, c)
+                    | .warm => (h, w + 1, c)
+                    | .cold => (h, w, c + 1)
+                s!"profile(≥{autoGroupProfile.hotRowThreshold}/≥{autoGroupProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}"
+              | none => s!"static, hot={hotChips.size}"
+            IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
+              {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
+          pure groups
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t3 ← IO.monoMsNow
     IO.println s!"physical: {t3 - t2b}ms (groups={finalGroups.length})"
@@ -4580,8 +6122,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (rowCounts := vectorize.rowCountFn) (replays := some replays)
         pure (ex, tr, specs)
       else
-        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-          inlinedProg artifact physical execution finalGroups (some replays)
+        let (ex, tr) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+            inlinedProg artifact physical execution finalGroups (some replays)
         pure (ex, tr, [])
     let t4 ← IO.monoMsNow
     let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
@@ -4608,7 +6151,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
-      certifiedArtifact := true
+      romDepthPerRow
+      certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
+      entryIndices := execution.bytecode.entries
     }
   | some d =>
     let t0 ← IO.monoMsNow
@@ -4632,6 +6177,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           ({(← IO.monoMsNow) - s0}ms)"
         pure artifact
     let chosenMaxDegree := artifact.config.maxDegree
+    let romDepthPerRow := staticRomDepthPerRow artifact.system specialized.program.enums
     let t2 ← IO.monoMsNow
     let replayTasks ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
       Aiur.Trace.replayFunction program artifact.config func (entries.contains func.name)
@@ -4671,10 +6217,35 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecPinned.isEmpty then pinnedSingles0
           else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
             if vecPinned.contains nm then s.insert nm else s
-        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-          (maxMemberConstraintDeg := maxPlanDeg)
-        else boundedGroups)
+        if autoGroup && autoGroupDense then
+          pure (buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+            (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+            (maxMemberConstraintDeg := maxPlanDeg)
+            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows))
+        else
+          let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
+              staticHotChipsOf artifact.system.chips
+            else {}
+          let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips
+              boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
+              (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
+              (hotChips := hotChips) (profile := autoGroupProfile)
+            else boundedGroups
+          if autoGroup then
+            let tierTag :=
+              match autoGroupProfile.rows? with
+              | some _ =>
+                let (nHot, nWarm, nCold) : Nat × Nat × Nat :=
+                  chips.foldl (init := (0, 0, 0)) fun (h, w, c) (entry : String × Nat × Nat × Nat) =>
+                    match (chipAutoGroupTier autoGroupProfile hotChips entry.1).1 with
+                    | .hot => (h + 1, w, c)
+                    | .warm => (h, w + 1, c)
+                    | .cold => (h, w, c + 1)
+                s!"profile(≥{autoGroupProfile.hotRowThreshold}/≥{autoGroupProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}"
+              | none => s!"static, hot={hotChips.size}"
+            IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
+              {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
+          pure groups
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t4 ← IO.monoMsNow
     IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
@@ -4689,8 +6260,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (rowCounts := vectorize.rowCountFn) (replays := some replays)
         pure (ex, tr, specs)
       else
-        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-          program artifact physical execution finalGroups (some replays)
+        let (ex, tr) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+            program artifact physical execution finalGroups (some replays)
         pure (ex, tr, [])
     let t5 ← IO.monoMsNow
     let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
@@ -4718,7 +6290,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
-      certifiedArtifact := true
+      romDepthPerRow
+      certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
+      entryIndices := execution.bytecode.entries
     }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
@@ -4739,7 +6313,9 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
-    (groupPlan? : Option (List (String × List String)) := none) : Except String Compiled := do
+    (groupPlan? : Option (List (String × List String)) := none)
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let prog := linkedProgramWithAllPrims (ZMod p)
     (compression.toLinkConfig aliasSpec?) lp
   let entry := match aliasSpec? with
@@ -4774,9 +6350,13 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
-      if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-        (maxMemberConstraintDeg := maxPlanDeg)
+      if autoGroup then
+        let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}
+          else staticHotChipsOf artifact.system.chips
+        buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips boundedGroups
+          autoGroupMaxMembers (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+          (maxMemberConstraintDeg := maxPlanDeg) (hotChips := hotChips)
+          (profile := autoGroupProfile)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let encoding : Aiur.Ixon.FieldEncoding := if isWide then .wide else .narrow
@@ -4807,6 +6387,7 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     artifactFormatVersion := fmtVer
     chosenMaxDegree
     groupCount := finalGroups.length
+    entryIndices := execution.bytecode.entries
   }
 
 /-- Compile a typed `LoweredProgram` for any of the 3 target fields
@@ -4824,17 +6405,22 @@ def compileTypedForField (target : FieldTarget)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
-    (groupPlan? : Option (List (String × List String)) := none) : Except String Compiled :=
+    (groupPlan? : Option (List (String × List String)) := none)
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled :=
   match target with
   | .goldilocks =>
     compileTypedForPrime FieldLower.goldilocksModulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
+      autoGroupPolicy autoGroupProfile
   | .bn254 =>
     compileTypedForPrime FieldLower.bn254Modulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
+      autoGroupPolicy autoGroupProfile
   | .bls12381 =>
     compileTypedForPrime FieldLower.bls12381Modulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
+      autoGroupPolicy autoGroupProfile
 
 /-- Per-chip stats for a typed linked Goldilocks program (with optional per-chip `DegreeBudget`). -/
 def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
@@ -4898,7 +6484,19 @@ def typedChipStatsForField (target : FieldTarget)
 3. Adds every `guess` checker address as a temporary root and adds both guess subjects and
    checkers to `budgets.«inline».noInline` so `Lam.erase`, `Anf.Inline`, and `Fir.lower` keep
    both `f` and `c` intact as distinct `Fir` functions.
-4. Strips the extra checker exports back to the original user root count after `runFir`. -/
+4. Keeps `levels` and `input` unmodified as returned by `Recheck.runFir` (so
+   `frontWithGuesses_runFir` / `frontAutoWithGuesses_runFir` hold without post-hoc mutation)
+   and records `origRootCount := some origRootCount` on `Front` (accessed via `Front.userFir`
+   and `Front.userNames`). -/
+private def frontWithHintsSelectRoots (env : Ixon.V3.Env) (sidecar : Src.Hints)
+    (roots : List String) : Except String (Array (Ixon.Address × Option String)) :=
+  if !roots.isEmpty then
+    (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  else if !sidecar.roots.isEmpty then
+    pure sidecar.roots
+  else
+    (Src.AutoHints.resolveRoots env []).mapError fun m => s!"cli: cli.root: {m}"
+
 private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
     (extraProposals : Array Src.Proposal) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits)
@@ -4909,13 +6507,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
   let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
     s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
-  let chosen : Array (Ixon.Address × Option String) ←
-    if !roots.isEmpty then
-      (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
-    else if !sidecar.roots.isEmpty then
-      pure sidecar.roots
-    else
-      (Src.AutoHints.resolveRoots env []).mapError fun m => s!"cli: cli.root: {m}"
+  let chosen ← frontWithHintsSelectRoots env sidecar roots
   let sidecarGuessSubjects : Array Ixon.Address :=
     sidecar.proposals.foldl (init := #[]) fun acc p =>
       if p.kind == .guess then acc.push p.subject else acc
@@ -4963,6 +6555,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
           | none => []
         sKeys ++ cKeys
       else []
+  let input := withFragmentHints opts input
   let baseCfg0 := applyFrontOptions (Recheck.Config.forInput {} input) p noInlineAddrs opts
   let baseCfg : Recheck.Config := {
     baseCfg0 with
@@ -4974,22 +6567,12 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
       }
     }
   }
-  let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
-    let cert ← produceFirAdaptive cfg input opts.inlineAddrs
-    unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
-      throw { stage := .relevance, code := "relevance-canonical"
-              message := "certificate relevance annotation does not match canonical annotator output" }
-    let levels ← Recheck.runFir cfg input.program cert
-    let fir' := { levels.fir with exports := levels.fir.exports.take origRootCount }
-    let levels' := { levels with fir := fir' }
-    let input' := { input with names := input.names.take origRootCount }
-    return { input := input', cfg, cert, levels := levels' }
-  (Compile.withRetry baseCfg attempt).mapError (·.render)
+  frontOfCfg input baseCfg opts.inlineAddrs (some origRootCount) opts.dictSpecFirst
 
 /-- Run the certified front-end on an `.ixe` closure + K1 equations/guesses JSON sidecar
 (optionally merged with Ixon §7 binary-embedded guesses), automatically adding every guess
-checker as a temporary FIR root (stripped from exports after lowering) and marking guess
-subjects/checkers `noInline`. -/
+checker as a temporary FIR root (tracked via `Front.origRootCount`, leaving `levels` unmodified
+for `Recheck.runFir`) and marking guess subjects/checkers `noInline`. -/
 def frontWithGuesses (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
     (noInlineAddrs : List Ixon.Address := [])
@@ -5123,7 +6706,7 @@ end
 /-- Retain only `EnumDecl`s transitively referenced by `fns` (signatures, bodies, or
 referenced enum constructor fields), eliminating dead-enum elaboration overhead in
 `Aiur.Modules.prepare` (especially for tiny advice programs). -/
-private def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
+def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
     (enums : List Aiur.Generic.EnumDecl) : List Aiur.Generic.EnumDecl := Id.run do
   if enums.isEmpty then return []
   let mut used : Std.HashSet String := {}
@@ -5171,7 +6754,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true)
+    (constFold : Bool := false)
     (partialEvalTargeted : Bool := false) : Except String TypedLinkedWithGuesses := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
@@ -5182,19 +6765,19 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0)
   let guessRoots := (GuessLower.guessFunPairs src PDead).flatMap fun (fFid, cFid) => [fFid, cFid]
-  let (PPoly0, origOf, polyClones0) :=
-    PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
+  let (PPoly, origOf, polyClones) :=
+    FirPassCompose.runPolyFunSpecializeChecked PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
-  let (PPoly, polyClones) :=
-    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
-    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
@@ -5205,8 +6788,9 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
     if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let gl := GuessLower.applyGuesses src PWork lowered0
   let advice ←
@@ -5254,6 +6838,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec?
     fuelErase := feRes
     deadFieldsErased
+    deadJpsErased
     splitFastpathArms
     bigNatPlan
     firWork := PWork
@@ -5262,6 +6847,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     firDead := PDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -5288,8 +6874,9 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false) : IO TypedLinkedWithGuesses := do
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (addrToName : Std.HashMap Ixon.Address String := {}) : IO TypedLinkedWithGuesses := do
   let logStage (msg : String) : IO Unit := do
     IO.println msg
     (← IO.getStdout).flush
@@ -5305,21 +6892,21 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
       DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0)
   let guessRoots := (GuessLower.guessFunPairs src PDead).flatMap fun (fFid, cFid) => [fFid, cFid]
-  let (PPoly0, origOf, polyClones0) :=
-    PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
+  let (PPoly, origOf, polyClones) :=
+    FirPassCompose.runPolyFunSpecializeChecked PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
-  let (PPoly, polyClones) :=
-    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
-    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let t2 ← IO.monoMsNow
-  logStage s!"  stage dead-field+split+poly-spec: {t2 - t1} ms (dead={deadFieldsErased}, split={splitFastpathArms}, polyClones={polyClones})"
+  logStage s!"  stage dead-field+split+poly-spec+dead-jp: {t2 - t1} ms (dead={deadFieldsErased}, split={splitFastpathArms}, polyClones={polyClones}, deadJps={deadJpsErased})"
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
   let (cert, unseenNatRefined) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
@@ -5333,8 +6920,9 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   let t3 ← IO.monoMsNow
   logStage s!"  stage poly-shape+fold: {t3 - t2} ms (accepted={shapeAccepted}, datas={cert.datas.length}, unseenNat={unseenNatRefined}, foldChanged={constFoldChangedFns.length})"
   let (lowered0, bigNatPlan) ← IO.ofExcept <|
-    (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+    (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
       e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  IO.ofExcept (BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan)
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let t4 ← IO.monoMsNow
   let ptrEqWrapCount := (lowered0.program.functions.filter (·.name.endsWith "_slow")).length
@@ -5364,18 +6952,18 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   if !anyParamFns.isEmpty then
     logStage s!"  any-param-fns: [{", ".intercalate (anyParamFns.take 12)}]"
   if let some dumpPath ← IO.getEnv "IXCC_DUMP_FIR_DIAG" then
-    let mut lines : Array String := #["fid\taddr\tgroup\tparams\tany_params\tpoly_size\tbase_size\twork_size\tin_line\tgkey"]
+    let mut lines : Array String := #["fid\taddr\tlean_name\tgroup\tparams\tany_params\tpoly_size\tbase_size\twork_size\tin_line\tgkey"]
     for ((fid, fd) : Fir.FunId × Fir.Fun) in PWork.funList do
       let fsh := cert.fn fid
       let anyCnt := (fd.params.filter fun p => fsh.var p.1 == .any).length
       let grp := (resolvedSched.forFun fid (funGroupAddress? src fd)).group.getD "-"
-      let addrHex := match funGroupAddress? src fd with
-        | some a => toString a
-        | none => "-"
+      let (addrHex, leanNm) := match funGroupAddress? src fd with
+        | some a => (toString a, addrToName.getD a "-")
+        | none => ("-", "-")
       let polySz := match PPoly.fun? fid with | some f => f.body.size | none => 0
       let baseSz := match PBase.fun? fid with | some f => f.body.size | none => 0
       let isInl := TypedRep.shouldInlineFun PWork resolvedSched fid fd
-      lines := lines.push s!"f{fid}\t{addrHex}\t{grp}\t{fd.params.length}\t{anyCnt}\t{polySz}\t{baseSz}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
+      lines := lines.push s!"f{fid}\t{addrHex}\t{leanNm}\t{grp}\t{fd.params.length}\t{anyCnt}\t{polySz}\t{baseSz}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
     IO.FS.writeFile dumpPath ("\n".intercalate lines.toList ++ "\n")
     logStage s!"  fir-diag: wrote {lines.size - 1} fns to {dumpPath}"
   let gl := GuessLower.applyGuesses src PWork lowered0
@@ -5433,6 +7021,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec?
     fuelErase := feRes
     deadFieldsErased
+    deadJpsErased
     splitFastpathArms
     bigNatPlan
     firWork := PWork
@@ -5441,6 +7030,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     firDead := PDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -5458,7 +7048,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
 /-- Evaluate a guess-lowered typed entry on `Nat` inputs via Formal Aiur's fuelled evaluator,
 answering `"ixcc.guess.<fn>"` channels automatically via `Hints.dispatcherWithAdvice`. -/
 def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
-    (advice : Option AdviceLinked) (args : List Nat) (fuel : Nat := 100000000) :
+    (advice : Option AdviceLinked) (args : List Nat) (fuel : Nat := 100000000)
+    (exportIdx : Nat := 0) :
     Except String (Aiur.SourceValue F × Option Sem.Obs) := do
   let advicePair := advice.map fun a => (⟨a.program, a.prepared⟩ : Σ p : Aiur.Modules.Program F, Aiur.Modules.Prepared p)
   let hints := l.prepared.environment.source.checkedHints
@@ -5466,14 +7057,2168 @@ def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
   let (value, heap) ← l.prepared.run l.entry (args.map fun n => .field (n : F)) fuel hints
   let feat := TypedRep.scanFeatures P
   let topRep : BigNatLower.BigRep :=
-    match l.exportRep, P.exports[0]? with
-    | .nat _, some fid => if l.bigNatPlan.isBigRet fid then .bigNat else .base l.exportRep
-    | _, _ => .base l.exportRep
+    match l.lowered.exportIsBigNat[exportIdx]? with
+    | some true => .bigNat
+    | some false => .base l.exportRep
+    | none =>
+      match l.exportRep, P.exports[exportIdx]? with
+      | .nat _, some fid => if l.bigNatPlan.isBigRet fid then .bigNat else .base l.exportRep
+      | _, _ => .base l.exportRep
   let obs :=
     if l.aliasSpec?.any (·.assertOk) && value == .tuple [] then
       some (.nat 1)
     else
       typedReadbackBigP P l.lowered.cert feat l.bigNatPlan heap 10000 topRep value
   return (value, obs)
+
+/-! ## S6 Certified Cutover Helpers (`--certified-build` + `--params-entry`) -/
+
+/-- Intrinsic prefixes incompatible with `--certified-link` / `--certified-build` (where
+whole-program `ByteList → Bytes::Stream` and opaque-container `&D<id> → &ContainerPrim::*`
+type erasure are disabled to preserve `hRunSub` and `hRunTier`):
+- `ixvm.bytes.{digest_to_stream,prepend_digest,addr_to_stream,u64_to_stream,u64_from_stream}`
+  require post-erasure `Bytes::Stream` signatures and fail closed without erasure;
+- `ixvm.map.*` and `ixvm.table.idx16_*` require whole-program opaque-container type rewriting;
+- `ixvm.codec.*` would incur `O(N²)` per-token `DataByteList ↔ Bytes::Stream` round-trips
+  without `ByteList → Bytes::Stream` erasure, whereas pure Lean `Wire`/`IxonWire` codec bodies
+  lower natively on `D<bytes>` in `O(1)` per byte with zero extra intrinsic obligations.
+
+Retains all certified `DataByteList`- and `DigestWords`-compatible intrinsics
+(`blake3.hash`, `blake3.hash_words`, `blake3.hash_leaf33`, `blake3.hash_node65`,
+`ixvm.bytes.digest_words_eq`, `ixvm.bytes.byte_crumbs4`, and `ixvm.prim.*`). -/
+def uncertifiedTypeErasureIntrinsics : List String :=
+  [ "ixvm.bytes.digest_to_stream"
+  , "ixvm.bytes.prepend_digest"
+  , "ixvm.bytes.addr_to_stream"
+  , "ixvm.bytes.bytes_eq_8"
+  , "ixvm.bytes.u64_to_le"
+  , "ixvm.bytes.u64_from_le"
+  , "ixvm.bytes.u64_to_stream"
+  , "ixvm.bytes.u64_from_stream"
+  , "ixvm.map."
+  , "ixvm.table.idx16_"
+  , "ixvm.codec."
+  , "goldilocks."
+  , "ixvm.io."
+  , "stark.io."
+  , "kzg.io."
+  , "field."
+  , "blake3.hash_proj" ]
+
+/-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
+retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
+and `.csimp` proposals, preserving `.eqn`/`.lazy`/`.inline`/`.case` proposals. -/
+def filterGroundedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
+    Array Src.Proposal :=
+  proposals.filter fun pr =>
+    match pr.kind with
+    | .word =>
+      match Src.Pinned.wordAt? pins pr.subject with
+      | some (.w8, .ofNat) | some (.w8, .toNat)
+      | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
+      | _ => false
+    | .array | .limb | .guess | .csimp => false
+    | _ => true
+
+/-- Certified twin of `Driver.front`: ingests `Src.Program` from the exact unfiltered `hints`,
+then filters table proposals via `filterCertifiedProposals` before `Recheck.runFir` so `Fir` stays
+strictly inside `BigNatWholeProof.bigAllowedPrim` (matching `Translate.frontDriverCertified`). -/
+private def frontCertifiedSelectRoots (env : Ixon.V3.Env) (sidecar : Src.Hints)
+    (roots : List String) : Except String (Array (Ixon.Address × Option String)) :=
+  if !sidecar.roots.isEmpty then
+    if roots.isEmpty then pure sidecar.roots
+    else
+      match Recheck.selectRoots sidecar.roots roots with
+      | .ok sel => pure sel
+      | .error _ =>
+        (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  else
+    (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+
+def frontCertified (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
+    (noInlineAddrs : List Ixon.Address := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let sidecar ← parseHintsForEnv env equations
+  let chosen ← frontCertifiedSelectRoots env sidecar roots
+  if chosen.isEmpty then
+    .error "ingress: roots: the sidecar names no root"
+  else do
+    let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+      s!"ingress: kernel: {r.report}"
+    let _ ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+      s!"ingress: mode-check: {r.report}"
+    let pins := Src.KernelFront.pinsOfTable acc.table
+    let proposals := appendInlineProposals sidecar.proposals opts.inlineAddrs
+    let seedHints : Src.Hints := { roots := chosen, proposals }
+    let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+      s!"ingress: decode: {m}"
+    let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
+      s!"ingress: ingress: {m}"
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+      s!"ingress: faithful: {m}"
+    let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+    let certHints : Src.Hints :=
+      { roots := chosen, proposals := filterCertifiedProposals pins proposals }
+    let input : Recheck.Input :=
+      { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+    frontOfInput input noInlineAddrs opts
+
+/-- Certified twin of `Driver.frontAuto`: ingests `Src.Program` from unfiltered auto-discovered
+proposals (preserving exact CId parity with `frontAuto`), then filters table proposals via
+`filterCertifiedProposals` before `Recheck.runFir`. -/
+def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    s!"ingress: kernel: {r.report}"
+  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let baseProposals := Src.AutoHints.discover env pins
+  let proposals :=
+    if opts.inlineAddrs.isEmpty then baseProposals
+    else appendInlineProposals baseProposals opts.inlineAddrs
+  let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    s!"ingress: ingress: {m}"
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    s!"ingress: faithful: {m}"
+  let certHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterCertifiedProposals pins proposals }
+  let input : Recheck.Input :=
+    { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  frontOfInput input noInlineAddrs opts
+
+/-- Build a temporary shape-inference-only augmented program `PAug` with a synthetic export
+wrapper constructing `VerifyParams` (`ByteList`, `DigestWords`, `List (DigestWords × ByteList)`,
+`List (DigestWords × Nat)`) and tail-calling `root(p, d0..d7)` so `PolyShapeInfer` infers
+exact unboxed `.data` shapes for `VerifyParams` and its fields instead of seeding `root`'s
+first parameter with `rootParam = .natLt natLimit`. Zero TCB impact: the resulting `ShapeCert`
+is independently checked against the unmodified `P` by `Fir.Shape.check P cert`. -/
+private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
+    (P : Fir.Program) (root : Fir.FunId) : Option Fir.Program := do
+  let named ← (Src.AutoHints.extractNamedMap env).toOption
+  let lookupCi (nm : String) (arity : Nat) : Option Fir.CtorInfo := do
+    let addr ← named[nm]?
+    let cid ← src.lookup addr
+    let ci ← Fir.CtorInfo.ofKey P.ctors (.src cid)
+    if ci.arity == arity then some ci else none
+  let ciByteNil  ← lookupCi "IxCCAiur.IxVM.Wire.ByteList.nil" 0
+  let ciByteCons ← lookupCi "IxCCAiur.IxVM.Wire.ByteList.cons" 2
+  let ciDigestMk ← lookupCi "IxCCAiur.IxVM.Wire.DigestWords.mk" 8
+  let ciListNil  ← lookupCi "List.nil" 0
+  let ciListCons ← lookupCi "List.cons" 2
+  let ciProdMk   ← lookupCi "Prod.mk" 2
+  let ciParamsMk ← lookupCi "IxCCAiur.IxVM.VerifyParams.mk" 7
+  let fdRoot ← P.fun? root
+  if fdRoot.params.length != 9 then none
+  let seedFid : Fir.FunId := P.funList.foldl (fun m (fid, _) => max m (fid + 1)) P.size
+  let u32Lit : Fir.Arg := .lit (.nat 4294967295)
+  let seedBody : Fir.Code :=
+    .bind 1 (.ctor ciByteNil []) <|
+    .bind 2 (.ctor ciByteCons [.lit (.nat 255), .var 1]) <|
+    .bind 3 (.ctor ciDigestMk (List.replicate 8 u32Lit)) <|
+    .bind 4 (.ctor ciProdMk [.var 3, .var 2]) <|
+    .bind 5 (.ctor ciListNil []) <|
+    .bind 6 (.ctor ciListCons [.var 4, .var 5]) <|
+    .bind 7 (.ctor ciProdMk [.var 3, .var 0]) <|
+    .bind 8 (.ctor ciListNil []) <|
+    .bind 9 (.ctor ciListCons [.var 7, .var 8]) <|
+    .bind 10 (.ctor ciParamsMk [.var 2, .var 6, .var 6, .var 6, .var 6, .var 9, .var 6]) <|
+    .tcall root (.var 10 :: List.replicate 8 u32Lit)
+  let seedFun : Fir.Fun :=
+    { key := .const 0 []
+      params := [(0, .tobj)]
+      body := seedBody
+      vars := 11
+      joins := 0 }
+  pure {
+    P with
+    funs := P.funs.insert seedFid seedFun
+    size := seedFid + 1
+    exports := [seedFid]
+  }
+
+/-- Infer and independently check (`Fir.Shape.check P`) a polyvariant `ShapeCert` seeded with
+a synthetic `VerifyParams` caller on `root` (falling back cleanly to standard
+`TypedRep.inferCheckedShapesWithDiag` if seeding is unavailable or fails `Fir.Shape.check P`). -/
+private def inferParamsEntryShapesWithDiag (env : Ixon.V3.Env) (src : Src.Program)
+    (P : Fir.Program) (root : Fir.FunId) : Fir.Shape.ShapeCert × Bool × String :=
+  match paramsSeedProgram? env src P root with
+  | none =>
+    let (c, ok, d) := TypedRep.inferCheckedShapesWithDiag src P
+    (c, ok, s!"params-seed-none({d})")
+  | some PAug =>
+    let (certAug, okAug, diagAug) := TypedRep.inferCheckedShapesWithDiag src PAug
+    let funsClean := P.funList.foldl (init := (.leaf : Src.NatMap Fir.Shape.FunShapes)) fun m (fid, _) =>
+      match certAug.funs.get? fid with
+      | some fsh => m.insert fid fsh
+      | none => m
+    let certClean : Fir.Shape.ShapeCert := { certAug with funs := funsClean }
+    if okAug && Fir.Shape.check P certClean then
+      (certClean, true, s!"params-seed({diagAug})")
+    else
+      let (c, ok, d) := TypedRep.inferCheckedShapesWithDiag src P
+      (c, ok, s!"params-seed-fallback(okAug={okAug},{diagAug}; base={d})")
+
+/-- Human-readable diagnostic explaining why `inferParamsDesc? P cert root` returned `none`. -/
+private def diagnoseParamsDesc (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (root : Fir.FunId) : String :=
+  let feat := TypedRep.scanFeatures P
+  let fsh := cert.fn root
+  let pStr := s!"params={reprStr fsh.params}, ret={reprStr fsh.ret} (retRep={reprStr (TypedRep.repOf P cert feat fsh.ret)})"
+  match fsh.params with
+  | .data dParams :: _ =>
+    match cert.data? dParams with
+    | none => s!"{pStr}, data?({dParams})=none"
+    | some DParams =>
+      let cStr := s!"D{dParams}.ctors={reprStr DParams.ctors}"
+      match DParams.ctors.find? fun (_, fl) => fl.length == 7 with
+      | some (kParams, [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice]) =>
+        let rBytes := (inferByteListLayout? P cert dBytes).map fun d =>
+          s!"bytes(ok={ParamsEntry.checkByteListDesc P cert feat d},d={d.dataId},isPtr={TypedRep.dataIsPtr P cert feat d.dataId},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
+        let rBL := (inferListLayout? P cert feat dBytesList).map fun (d, shBP) =>
+          s!"bytesList(d={d.dataId},shBP={reprStr shBP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
+        let rTL := (inferListLayout? P cert feat dTagsList).map fun (d, shTP) =>
+          s!"tagsList(d={d.dataId},shTP={reprStr shTP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
+        s!"{pStr}, {cStr}, kParams={reprStr kParams}, otherListShapes={reprStr [sBlobs, sRoles, sTrees, sAdvice]}, {rBytes.getD "bytes=none"}, {rBL.getD "bytesList=none"}, {rTL.getD "tagsList=none"}"
+      | _ => s!"{pStr}, {cStr}"
+  | _ => pStr
+
+private def resolveParamsAppend (paramsEntry : Bool) (PWork PWorkLower : Fir.Program)
+    (cert : Fir.Shape.ShapeCert) (i : Nat) (shapeAccepted : Bool) (shapeDiag : String) :
+    Except String (Option (ParamsEntry.ParamsDesc × String × Fir.FunId)) :=
+  if paramsEntry then
+    match PWork.exports[i]? with
+    | none => .error s!"params-entry: missing export index {i}"
+    | some root =>
+      match inferParamsDesc? PWorkLower cert root with
+      | none =>
+        .error s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape [shapeAccepted={shapeAccepted}, shapeDiag={shapeDiag}; {diagnoseParamsDesc PWorkLower cert root}]"
+      | some desc => .ok (some (desc, paramsEntryName i, root))
+  else
+    .ok none
+
+private def resolveAliasSpec (lowered : TypedLower.LoweredProgram) (i : Nat)
+    (compression : CompressionOptions) (paramsEntryName? : Option String) :
+    Except String CompressionIntrinsics.AliasSpec :=
+  match paramsEntryName? with
+  | some pEntry =>
+    LinkPasses.aliasEntryForName lowered.program pEntry compression.entryName false
+  | none =>
+    CompressionIntrinsics.aliasEntry lowered.program i
+      compression.entryName compression.assertOk
+
+private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (resolvedSched : Schedule.CircuitSchedule)
+    (feRes : FuelErase.FuelEraseResult)
+    (PDead : Fir.Program) (deadFieldsErased : Nat) (deadIsDead : Key.CtorKey → Nat → Bool)
+    (PPoly : Fir.Program) (origOf : Array Fir.FunId) (polyClones : Nat)
+    (PSplit PBase : Fir.Program) (deadJpsErased splitFastpathArms : Nat)
+    (cert : Fir.Shape.ShapeCert) (shapeAccepted0 : Bool) (shapeDiag : String)
+    (inlineFuse : Bool) (partialEval : Bool) (fieldLower : Bool)
+    (fieldTarget : FieldTarget) (compression : CompressionOptions)
+    (constFold : Bool) (partialEvalTargeted : Bool)
+    (certifiedLink : Bool) (paramsEntry : Bool) : Except String TypedLoweredResult := do
+  let workRes :=
+    if constFold then
+      let folded := ConstFoldProof.constFoldProg PBase cert
+      let ok := shapeAccepted0 &&
+        (if certifiedLink then ConstFoldProof.checkConstFold PBase cert else true) &&
+        Fir.Shape.check folded cert
+      if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
+    else
+      (PBase, shapeAccepted0, false)
+  let PWork := workRes.1
+  let shapeAccepted := workRes.2.1
+  let foldedOk := workRes.2.2
+  let constFoldChangedFns :=
+    if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
+  let PWorkLower := if paramsEntry then { PWork with exports := [] } else PWork
+  let lowRes ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched).mapError fun e =>
+    e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  let lowered0 := lowRes.1
+  let bigNatPlan := lowRes.2
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
+  let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
+  let paramsAppend? ← resolveParamsAppend paramsEntry PWork PWorkLower cert i shapeAccepted shapeDiag
+  let paramsDesc? := paramsAppend?.map (·.1)
+  let paramsEntryName? := paramsAppend?.map (·.2.1)
+  let diagTail :=
+    s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
+    s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
+  let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
+    inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
+    certifiedLink paramsAppend?
+  let lowered := optsTrace.lowered
+  let aliasSpec ← resolveAliasSpec lowered i compression paramsEntryName?
+  let entry := aliasSpec.entry
+  let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
+  let exportRep := lowered.exportReps[i]?.getD .obj
+  let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
+  return {
+    lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
+    fuelErase := feRes, deadFieldsErased, deadJpsErased, splitFastpathArms, bigNatPlan, firWork := PWork
+    shapeDiag
+    firInput := P
+    firDead := PDead
+    deadIsDead
+    firPoly := PPoly
+    polyOrigOf := origOf
+    firSplit := PSplit
+    firBase := PBase
+    resolvedSched
+    constFoldChangedFns
+    loweredRaw? := some lowered0
+    loweredPreFuse? := some optsTrace.loweredPreFuse
+    byteListElimFired := optsTrace.byteListElimFired
+    opaqueContainerElimFired := optsTrace.opaqueContainerElimFired
+    linkedBindings := optsTrace.linkedBindings
+    boundFunIds := optsTrace.boundFunIds
+    certifiedLinkMode := optsTrace.certifiedLinkMode
+    paramsDesc?
+    paramsEntryName?
+    ptrEqWrapFns
+  }
+
+/-- `lowerTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
+inference when `paramsEntry = true` (zero TCB expansion: `Fir.Shape.check PBase cert` verifies
+the certificate against unmodified `PBase`). -/
+def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (partialEval : Bool := false)
+    (fieldLower : Bool := false)
+    (fieldTarget : FieldTarget := .goldilocks)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : Except String TypedLoweredResult :=
+  let resolvedSched0 := resolveSchedule src P sched
+  let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
+  let feRes : FuelErase.FuelEraseResult :=
+    if fuelErase then FuelErase.runFuelErase src P resolvedSched0 effFuelEraseMin false
+    else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
+  let deadRes :=
+    if deadFieldErase then
+      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched0)
+    else (feRes.program, 0, fun _ _ => false)
+  let PDead := deadRes.1
+  let deadFieldsErased := deadRes.2.1
+  let deadIsDead := deadRes.2.2
+  let polyRes :=
+    FirPassCompose.runPolyFunSpecializeChecked PDead (TypedRep.shapeInferConfig src)
+      (protectedPolyFuns src PDead resolvedSched0)
+      (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
+      (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
+      (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
+  let PPoly := polyRes.1
+  let origOf := polyRes.2.1
+  let polyClones := polyRes.2.2
+  let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched0
+  let splitRes := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let PSplit := splitRes.1
+  let splitFastpathArms := splitRes.2
+  let deadJpRes := DeadJpErase.eraseProgram PSplit
+  let PBase := deadJpRes.1
+  let deadJpsErased := deadJpRes.2
+  let shape0Res :=
+    match paramsEntry, env?, PBase.exports[i]? with
+    | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
+    | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
+  let cert0 := shape0Res.1
+  let shapeAccepted0 := shape0Res.2.1
+  let shapeDiag0 := shape0Res.2.2
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag0}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag0
+  let certRes := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
+  lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+    PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms certRes.1 shapeAccepted0 shapeDiag
+    inlineFuse partialEval fieldLower fieldTarget compression constFold
+    partialEvalTargeted certifiedLink paramsEntry
+
+/-- `linkTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
+inference when `paramsEntry = true`. -/
+def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (partialEval : Bool := false)
+    (fieldLower : Bool := false)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := false)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : Except String TypedLinked := do
+  let res ← lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower .goldilocks compression
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
+  let program := linkedProgramWithAllPrims F
+    (compression.toLinkConfig res.aliasSpec?) res.lowered
+  let prepared ← Aiur.Modules.prepare program [res.entry]
+  return {
+    lowered := res.lowered
+    shapeAccepted := res.shapeAccepted
+    program
+    entry := res.entry
+    exportRep := res.exportRep
+    prepared
+    resolvedGroups := res.resolvedGroups
+    aliasSpec? := res.aliasSpec?
+    fuelErase := res.fuelErase
+    deadFieldsErased := res.deadFieldsErased
+    deadJpsErased := res.deadJpsErased
+    splitFastpathArms := res.splitFastpathArms
+    bigNatPlan := res.bigNatPlan
+    firWork := res.firWork
+    shapeDiag := res.shapeDiag
+    firInput := res.firInput
+    firDead := res.firDead
+    deadIsDead := res.deadIsDead
+    firPoly := res.firPoly
+    polyOrigOf := res.polyOrigOf
+    firSplit := res.firSplit
+    firBase := res.firBase
+    resolvedSched := res.resolvedSched
+    constFoldChangedFns := res.constFoldChangedFns
+    loweredRaw? := res.loweredRaw?
+    loweredPreFuse? := res.loweredPreFuse?
+    byteListElimFired := res.byteListElimFired
+    opaqueContainerElimFired := res.opaqueContainerElimFired
+    linkedBindings := res.linkedBindings
+    boundFunIds := res.boundFunIds
+    certifiedLinkMode := res.certifiedLinkMode
+    paramsDesc? := res.paramsDesc?
+    paramsEntryName? := res.paramsEntryName?
+    ptrEqWrapFns := res.ptrEqWrapFns
+  }
+
+/-- Certified convenience wrapper around `Driver.linkTypedWithEnv`: automatically strips
+`uncertifiedTypeErasureIntrinsics` from `sched` and enforces `constFold := false`,
+`certifiedLink := true`, `partialEval := false`, `fieldLower := false`, `inlineFuse := false`,
+`paramsEntry := true`, and `fuelEraseMin := FuelErase.minFuel55Bound` (`2^55`). -/
+def linkTypedCertified (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
+    (deadFieldErase : Bool := true)
+    (paramsEntry : Bool := true)
+    (env? : Option Ixon.V3.Env := none) : Except String TypedLinked :=
+  let (schedCert, _) := dropIntrinsics uncertifiedTypeErasureIntrinsics sched
+  linkTypedWithEnv env? src P i schedCert inlineFuse false false compression
+    fuelErase fuelEraseMin deadFieldErase false false true paramsEntry
+
+/-- Certified convenience wrapper matching `linkTypedWithEnv`'s leading `env?` argument order:
+automatically strips `uncertifiedTypeErasureIntrinsics` from `sched` and enforces
+`constFold := false`, `certifiedLink := true`, `inlineFuse := false`, `partialEval := false`,
+`fieldLower := false`, and `fuelEraseMin := FuelErase.minFuel55Bound` (`2^55`) (`S3-8`). -/
+def linkTypedWithEnvCertified (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program)
+    (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
+    (deadFieldErase : Bool := true)
+    (paramsEntry : Bool := true) : Except String TypedLinked :=
+  let (schedCert, _) := dropIntrinsics uncertifiedTypeErasureIntrinsics sched
+  linkTypedWithEnv env? src P i schedCert false false false compression
+    fuelErase fuelEraseMin deadFieldErase false false true paramsEntry
+
+/-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
+complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
+`chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
+`shape_canon_ok`, parametric `row_cap`, `bind_slope`, `bind_slack`, `ptr_slope`, `ptr_slack`,
+`rom_depth`, `rom_depth_per_row`, `u32_d`, `static_hfuel_ok`, and
+`certified_bindings_allowlist_count`). -/
+def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
+    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
+    (certifiedBuild : Bool := false) (constFold : Bool := false)
+    (paramsEntry : Bool := false) (inlineFuse : Bool := false)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (rootAddr? : Option Ixon.Address := none)
+    (shapeOk? : Option Bool := none)
+    (shapeCanonOk? : Option Bool := none)
+    (rowCap? : Option Nat := none)
+    (bindSlope : Nat := 0)
+    (bindSlack : Nat := 0)
+    (ptrSlope : Nat := 0)
+    (ptrSlack : Nat := 0)
+    (romDepth : Nat := 0)
+    (u32D : Nat := 0)
+    (staticHfuelOk? : Option Bool := none)
+    (certifiedBindingsAllowlistCount? : Option Nat := none)
+    (romDepthPerRow : Nat := c.romDepthPerRow) : Lean.Json :=
+  let fields1 : List (String × Lean.Json) := [
+    ("format", "ixcc-aiur-pin/1"),
+    ("closure_blake3", blake3Hex closure),
+    ("equations_blake3", match equations? with
+      | some eq => .str (blake3Hex eq)
+      | none => .null),
+    ("roots", Lean.toJson roots),
+    ("root_address", match rootAddr? with
+      | some a => .str a.toHex
+      | none => .null),
+    ("export", exportIdx),
+    ("entry", entry),
+    ("entry_index", match (c.entryIndices.find? (fun p => p.1 == entry)).map Prod.snd with
+      | some idx => Lean.toJson idx
+      | none => .null),
+    ("args", Lean.toJson args),
+    ("artifact_format_version", c.artifactFormatVersion),
+    ("program_bytes", c.programBytes.size),
+    ("program_blake3", c.programDigest.toHex),
+    ("package_bytes", c.bytes.size),
+    ("package_blake3", c.digest.toHex),
+    ("certified_build", certifiedBuild),
+    ("certified_artifact", c.certifiedArtifact),
+    ("const_fold", constFold),
+    ("params_entry", paramsEntry),
+    ("inline_fuse", inlineFuse),
+    ("fuel_erase_min", fuelEraseMin)]
+  let fields2 : List (String × Lean.Json) := [
+    ("row_cap", match rowCap? with
+      | some n => Lean.toJson n
+      | none => .null),
+    ("bind_slope", Lean.toJson bindSlope),
+    ("bind_slack", Lean.toJson bindSlack),
+    ("ptr_slope", Lean.toJson ptrSlope),
+    ("ptr_slack", Lean.toJson ptrSlack),
+    ("rom_depth", Lean.toJson romDepth),
+    ("rom_depth_per_row", Lean.toJson (if ptrSlope == 0 then 0 else romDepthPerRow)),
+    ("u32_d", Lean.toJson u32D),
+    ("static_hfuel_ok", match staticHfuelOk? with
+      | some b => .bool b
+      | none => .null),
+    ("certified_bindings_allowlist_count", match certifiedBindingsAllowlistCount? with
+      | some n => Lean.toJson n
+      | none => .null),
+    ("chosen_max_degree", c.chosenMaxDegree),
+    ("inlined_fn_count", c.inlinedFnCount),
+    ("max_expand_depth", c.maxExpandDepth),
+    ("vectorized", c.vectorizedCount != 0),
+    ("vectorized_count", c.vectorizedCount),
+    ("shape_ok", match shapeOk? with
+      | some b => .bool b
+      | none => .null),
+    ("shape_canon_ok", match shapeCanonOk? with
+      | some b => .bool b
+      | none => .null)]
+  Lean.Json.mkObj (fields1 ++ fields2)
+
+/-! ## S7 Driver Discharge Lemmas (`hFront`, `hlow`, `hRaw`) -/
+
+section DriverDischarge
+
+private theorem except_bind_eq_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_mapError_eq_ok {ε₁ ε₂ α : Type} {f : ε₁ → ε₂} {m : Except ε₁ α} {a : α}
+    (h : m.mapError f = .ok a) : m = .ok a := by
+  cases m with
+  | error _ => cases h
+  | ok _ => cases h; rfl
+
+private theorem withRetry_eq_ok {α : Type} {cfg : Recheck.Config}
+    {attempt : Recheck.Config → Except Recheck.Err α} {a : α}
+    (h : Compile.withRetry cfg attempt = .ok a) :
+    attempt cfg = .ok a ∨ attempt cfg.noRetry = .ok a := by
+  unfold Compile.withRetry at h
+  split at h
+  · cases h1 : attempt cfg with
+    | ok a' =>
+      rw [h1] at h
+      rw [Except.ok.injEq] at h
+      subst h
+      exact Or.inl rfl
+    | error _ => rw [h1] at h; exact Or.inr h
+  · exact Or.inl h
+
+private theorem frontOfCfg_spec {input : Recheck.Input} {baseCfg : Recheck.Config}
+    {inlineAddrs : List Ixon.Address} {origRootCount : Option Nat} {dictSpecFirst : Bool}
+    {fr : Front}
+    (h : frontOfCfg input baseCfg inlineAddrs origRootCount dictSpecFirst = .ok fr) :
+    fr.input = input ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontOfCfg at h
+  have h1 := except_mapError_eq_ok h
+  have hAttempt : ∀ cfg,
+      (do
+        let cert ← produceFirAdaptive cfg input inlineAddrs dictSpecFirst
+        unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
+          throw ({ stage := .relevance, code := "relevance-canonical",
+                   message := "certificate relevance annotation does not match canonical annotator output" } : Recheck.Err)
+        let levels ← Recheck.runFir cfg input.program cert
+        return ({ input, cfg, cert, levels, origRootCount } : Front)) = .ok fr →
+      fr.input = input ∧
+      Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+      Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+    intro cfg ha
+    obtain ⟨cert, _, ha1⟩ := except_bind_eq_ok ha
+    split at ha1
+    · next hrel =>
+      obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha1
+      dsimp only [pure, Except.pure] at ha3
+      cases ha3
+      exact ⟨rfl, hrel, hrun⟩
+    · dsimp only [throw, throwThe, MonadExceptOf.throw] at ha1
+      cases ha1
+  rcases withRetry_eq_ok h1 with hTry | hTry
+  · exact hAttempt _ hTry
+  · exact hAttempt _ hTry
+
+/-- Any `Front` returned by `Driver.frontOfInput` preserves `fr.input = input`, passes Stage A
+canonical relevance checking (`Recheck.checkCanonicalRelevance`), and satisfies `Recheck.runFir`. -/
+theorem frontOfInput_spec {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+    fr.input = input ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  frontOfCfg_spec h
+
+/-- Any `Front` returned by `Driver.frontOfInput` formally satisfies `Recheck.runFir`. -/
+theorem frontOfInput_runFir {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontOfInput_spec h).2.2
+
+/-- Full specification of `Driver.frontCertified` (`S1-06`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`),
+kernel reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), and `Recheck.runFir`. -/
+theorem frontCertified_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontCertified at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  split at h
+  · cases h
+  · obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+    obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+    cases u
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+    obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec h
+    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+    · rw [hinp]; exact except_mapError_eq_ok hdec
+    · rw [hinp]; exact except_mapError_eq_ok hacc
+    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; exact except_mapError_eq_ok hrd
+    · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
+theorem frontCertified_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontCertified_spec h).2.2.2.2.2.2
+
+/-- Full specification of `Driver.frontAutoCertified` (`S1-06`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`),
+kernel reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), and `Recheck.runFir`. -/
+theorem frontAutoCertified_spec {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontAutoCertified at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec h
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+  · rw [hinp]; exact except_mapError_eq_ok hdec
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontAutoCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
+theorem frontAutoCertified_runFir {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoCertified_spec h).2.2.2.2.2.2
+
+/-- `filterCertifiedProposals` drops `.array`, `.limb`, and `.guess` proposals (`S1-11`). -/
+theorem filterCertifiedProposals_mem {pins : Src.Pins} {proposals : Array Src.Proposal}
+    {pr : Src.Proposal} (h : pr ∈ (filterCertifiedProposals pins proposals).toList) :
+    pr.kind ≠ .array ∧ pr.kind ≠ .limb ∧ pr.kind ≠ .guess := by
+  unfold filterCertifiedProposals at h
+  rw [Array.toList_filter, List.mem_filter] at h
+  have hp := h.2
+  cases hk : pr.kind <;> simp [hk] at hp ⊢
+
+/-- `filterGroundedProposals` drops `.array`, `.limb`, `.guess`, and `.csimp` proposals
+(matching `IxCC.Ground.Check.noCsimpB`). -/
+theorem filterGroundedProposals_mem {pins : Src.Pins} {proposals : Array Src.Proposal}
+    {pr : Src.Proposal} (h : pr ∈ (filterGroundedProposals pins proposals).toList) :
+    pr.kind ≠ .array ∧ pr.kind ≠ .limb ∧ pr.kind ≠ .guess ∧ pr.kind ≠ .csimp := by
+  unfold filterGroundedProposals at h
+  rw [Array.toList_filter, List.mem_filter] at h
+  have hp := h.2
+  cases hk : pr.kind <;> simp [hk] at hp ⊢
+
+private theorem evalRhs_withExports (P : Fir.Program) (es : List Fir.FunId)
+    (ρ : Fir.Env) (r : Fir.Rhs) :
+    Fir.evalRhs { P with exports := es } ρ r = Fir.evalRhs P ρ r := by
+  cases r <;> rfl
+
+private theorem eval_withExports_aux (P : Fir.Program) (es : List Fir.FunId) :
+    ∀ k : Nat,
+      (∀ ρ J c, Fir.eval { P with exports := es } k ρ J c = Fir.eval P k ρ J c) ∧
+      (∀ f vs, Fir.evalCall { P with exports := es } k f vs = Fir.evalCall P k f vs) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ihK =>
+    let P' : Fir.Program := { P with exports := es }
+    have hCall : ∀ f vs, Fir.evalCall P' k f vs = Fir.evalCall P k f vs := by
+      intro f vs
+      have hfunEq : P'.fun? f = P.fun? f := rfl
+      rw [Fir.evalCall.eq_def, Fir.evalCall.eq_def, hfunEq]
+      cases P.fun? f with
+      | none => rfl
+      | some fd =>
+        dsimp only
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]
+          cases k with
+          | zero => rfl
+          | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ [] fd.body
+        · simp only [hlen, ↓reduceIte]
+    have hEvalM : ∀ m : Nat,
+        (∀ ρ J c, c.size + Fir.jweight J ≤ m →
+          Fir.eval P' k ρ J c = Fir.eval P k ρ J c) ∧
+        (∀ ρ J key alts d,
+          Fir.Code.altsSize alts + Fir.Code.optSize d + Fir.jweight J + 1 ≤ m →
+          Fir.evalAlts P' k ρ J key alts d = Fir.evalAlts P k ρ J key alts d) := by
+      intro m
+      induction m with
+      | zero =>
+        refine ⟨fun _ _ c hle => ?_, fun _ _ _ _ _ hle => by omega⟩
+        have := Fir.Code.size_pos c
+        omega
+      | succ m ihM =>
+        refine ⟨?_, ?_⟩
+        · intro ρ J c hle
+          cases c with
+          | bind x r c' =>
+            have hsz : c'.size + Fir.jweight J ≤ m := by
+              simp only [Fir.Code.size] at hle; omega
+            cases r with
+            | call f as =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              cases Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                rw [hCall f vs]
+                cases Fir.evalCall P k f vs with
+                | ok v => exact ihM.1 _ J c' hsz
+                | timeout | resource _ | trap | stuck => rfl
+            | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [evalRhs_withExports P es]
+              cases Fir.evalRhs P ρ _ with
+              | ok v => exact ihM.1 _ J c' hsz
+              | timeout | resource _ | trap | stuck => rfl
+          | jp j ps isRec b c' =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+            have hsz : c'.size +
+                Fir.jweight ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec } :: J) ≤ m := by
+              simp only [Fir.Code.size, Fir.jweight, Fir.JEntry.weight,
+                Bool.false_eq_true, ↓reduceIte] at hle ⊢
+              omega
+            exact ihM.1 ρ _ c' hsz
+          | jmp j as =>
+            cases hl : Fir.lookupJ j J with
+            | none =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [hl]
+            | some er =>
+              rcases er with ⟨e, rest⟩
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [hl]
+              cases Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                split
+                · split
+                  · cases k with
+                    | zero => rfl
+                    | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ _ e.body
+                  · rename_i hnc
+                    have hcf : e.charged = false := Bool.eq_false_iff.mpr hnc
+                    have hw := Fir.lookupJ_weight j hl
+                    have hsz : e.body.size + Fir.jweight (e.after rest) ≤ m := by
+                      rw [Fir.JEntry.jweight_after]
+                      simp only [Fir.JEntry.weight, hcf, Bool.false_eq_true, ↓reduceIte] at hw
+                      simp only [Fir.Code.size] at hle; omega
+                    exact ihM.1 _ _ e.body hsz
+                · rfl
+          | case x alts d =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only [P']
+            cases ρ.get? x with
+            | none => rfl
+            | some v =>
+              dsimp only
+              cases v.asCtor P.known with
+              | none => rfl
+              | some kc =>
+                exact ihM.2 ρ J kc.1 alts d (by simp only [Fir.Code.size] at hle; omega)
+          | ret _ | trap =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]
+          | tcall f as =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+            cases Fir.evalArgs ρ as with
+            | none => rfl
+            | some vs => exact hCall f vs
+        · intro ρ J key alts d hle
+          cases alts with
+          | nil =>
+            rw [Fir.evalAlts.eq_def, Fir.evalAlts.eq_def]; dsimp only
+            cases d with
+            | none => rfl
+            | some c =>
+              exact ihM.1 ρ J c (by
+                simp only [Fir.Code.altsSize, Fir.Code.optSize] at hle; omega)
+          | cons hd tl =>
+            rcases hd with ⟨key', body⟩
+            rw [Fir.evalAlts.eq_def, Fir.evalAlts.eq_def]; dsimp only
+            split
+            · exact ihM.1 ρ J body (by
+                simp only [Fir.Code.altsSize] at hle; omega)
+            · exact ihM.2 ρ J key tl d (by
+                simp only [Fir.Code.altsSize] at hle
+                have := Fir.Code.size_pos body; omega)
+    exact ⟨fun ρ J c => (hEvalM (c.size + Fir.jweight J)).1 ρ J c (Nat.le_refl _), hCall⟩
+
+/-- `Fir.run` is invariant under replacing `P.exports` (`S2-8`). -/
+theorem fir_run_withExports (P : Fir.Program) (es : List Fir.FunId)
+    (k : Nat) (f : Fir.FunId) (args : List Fir.Val) :
+    Fir.run { P with exports := es } k f args = Fir.run P k f args :=
+  (eval_withExports_aux P es k).2 f args
+
+/-- `Front.userFir` has identical `Fir.run` semantics to `fr.levels.fir` (`S2-8`). -/
+theorem Front.userFir_run (fr : Front) (k : Nat) (f : Fir.FunId) (args : List Fir.Val) :
+    Fir.run fr.userFir k f args = Fir.run fr.levels.fir k f args := by
+  unfold Front.userFir
+  cases fr.origRootCount with
+  | none => rfl
+  | some n => exact fir_run_withExports fr.levels.fir (fr.levels.fir.exports.take n) k f args
+
+/-- `Front.userFir` agrees with `fr.levels.fir` on `Fir.firRun` at every user root index (`S2-8`). -/
+theorem Front.userFir_firRun (fr : Front) {i : Nat} (args : List Nat) (k : Nat)
+    (hi : ∀ n, fr.origRootCount = some n → i < n) :
+    Fir.firRun fr.userFir (i, args) k = Fir.firRun fr.levels.fir (i, args) k := by
+  unfold Front.userFir
+  cases horig : fr.origRootCount with
+  | none => rfl
+  | some n =>
+    have hlt : i < n := hi n horig
+    unfold Fir.firRun
+    simp only [List.getElem?_take_of_lt hlt]
+    cases fr.levels.fir.exports[i]? with
+    | none => rfl
+    | some f =>
+      dsimp only [Fir.Program.fun?]
+      cases fr.levels.fir.funs.get? f with
+      | none => rfl
+      | some fd =>
+        dsimp only
+        congr 1
+        funext ns k'
+        exact fir_run_withExports fr.levels.fir _ k' f (Fir.litArgs ns)
+
+private theorem frontWithHints_spec {env : Ixon.V3.Env} {sidecar : Src.Hints}
+    {extraProposals : Array Src.Proposal} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontWithHints env sidecar extraProposals roots limits noInlineAddrs opts = .ok fr) :
+    fr.input.env = env ∧
+    Src.KernelFront.accept env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontWithHints at h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfCfg_spec h
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+  · rw [hinp]; rfl
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]; rfl
+
+/-- Full specification of `Driver.frontWithGuesses` (`S2-8`): `levels` is never mutated
+post-`runFir`, so `Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels` holds. -/
+theorem frontWithGuesses_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {extraProposals : Array Src.Proposal} {fr : Front}
+    (h : frontWithGuesses bytes equations roots limits noInlineAddrs opts extraProposals = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontWithGuesses at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨henv, hacc, hmode, hrd, hfe, hrel, hrun⟩ := frontWithHints_spec h
+  rw [← henv] at hacc
+  exact ⟨henv ▸ except_mapError_eq_ok hdec, hacc, hmode, hrd, hfe, hrel, hrun⟩
+
+/-- Any `Front` returned by `Driver.frontWithGuesses` formally satisfies `Recheck.runFir` (`S2-8`). -/
+theorem frontWithGuesses_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {extraProposals : Array Src.Proposal} {fr : Front}
+    (h : frontWithGuesses bytes equations roots limits noInlineAddrs opts extraProposals = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontWithGuesses_spec h).2.2.2.2.2.2
+
+/-- Full specification of `Driver.frontAutoWithGuesses` (`S2-8`): `levels` is never mutated
+post-`runFir`, so `Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels` holds. -/
+theorem frontAutoWithGuesses_spec {bytes : ByteArray} {embeddedGuesses : Array Src.Proposal}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List Ixon.Address} {opts : FrontOptions} {fr : Front}
+    (h : frontAutoWithGuesses bytes embeddedGuesses roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontAutoWithGuesses at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨henv, hacc, hmode, hrd, hfe, hrel, hrun⟩ := frontWithHints_spec h
+  rw [← henv] at hacc
+  exact ⟨henv ▸ except_mapError_eq_ok hdec, hacc, hmode, hrd, hfe, hrel, hrun⟩
+
+/-- Any `Front` returned by `Driver.frontAutoWithGuesses` formally satisfies `Recheck.runFir` (`S2-8`). -/
+theorem frontAutoWithGuesses_runFir {bytes : ByteArray} {embeddedGuesses : Array Src.Proposal}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List Ixon.Address} {opts : FrontOptions} {fr : Front}
+    (h : frontAutoWithGuesses bytes embeddedGuesses roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoWithGuesses_spec h).2.2.2.2.2.2
+
+/-- Specification unpacking `aiurSupportedFragment` (`S2-7`): non-empty first-order roots,
+no `.array`/`.limb` resolve entries, no `opaqueByValue` entries, and no `guess` entries. -/
+theorem aiurSupportedFragment_spec {P : Src.Program} (h : aiurSupportedFragment P = true) :
+    P.roots ≠ [] ∧
+    (∀ addr c, (addr, c) ∈ P.roots → (P.decl? c).isSome ∧ Recheck.fnParam? P c = none) ∧
+    (∀ c r, P.table.resolveOf c = some r → aiurSupportedResolve r = true) ∧
+    (∀ c, P.table.isOpaqueByValue c = false) ∧
+    (∀ c, P.table.guessOf c = none) := by
+  unfold aiurSupportedFragment at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+    List.all_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨⟨hroots, hfo⟩, hres⟩, hopaq⟩, hguess⟩ := h
+  refine ⟨hroots, ?_, ?_, ?_, ?_⟩
+  · intro addr c hmem
+    exact hfo (addr, c) hmem
+  · intro c r hr
+    exact hres (c, r) (Src.Table.natMap_mem_toList_of_get? hr)
+  · intro c
+    unfold Src.Table.isOpaqueByValue Src.NatMap.contains
+    cases hg : P.table.opaqueByValue.get? c with
+    | none => rfl
+    | some u =>
+      have hmem := Src.Table.natMap_mem_toList_of_get? hg
+      cases htl : P.table.opaqueByValue.toList with
+      | nil => rw [htl] at hmem; cases hmem
+      | cons _ _ => simp [htl] at hopaq
+  · intro c
+    cases hg : P.table.guessOf c with
+    | none => rfl
+    | some g =>
+      have hmem := Src.Table.natMap_mem_toList_of_get? hg
+      cases htl : P.table.guess.toList with
+      | nil => rw [htl] at hmem; cases hmem
+      | cons _ _ => simp [htl] at hguess
+
+private theorem typedLower_lowerProgram_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    (h : TypedLower.lowerProgram P cert sched = .ok lp) : lp.cert = cert := by
+  unfold TypedLower.lowerProgram at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  repeat (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [Except.ok.injEq] at h; subst h; rfl)
+
+private theorem lowerProgramWithBigNat_eq_map_of_empty {P : Fir.Program}
+    {cert : Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    (hE : (BigNatLower.inferBigNatPlanFast P cert sched
+      (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty = true) :
+    BigNatLower.lowerProgramWithBigNat P cert sched =
+      (TypedLower.lowerProgram P cert sched).map (fun lp => (lp, BigNatLower.BigNatPlan.empty)) := by
+  unfold BigNatLower.lowerProgramWithBigNat
+  simp only [hE, ↓reduceIte]
+  cases TypedLower.lowerProgram P cert sched <;> rfl
+
+/-- `BigNatLower.lowerProgramWithBigNat` preserves `cert` verbatim on `.ok (lp, plan)`. -/
+theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {plan : BigNatLower.BigNatPlan}
+    (h : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lp, plan)) :
+    lp.cert = cert := by
+  cases hE : (BigNatLower.inferBigNatPlanFast P cert sched
+      (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty with
+  | true =>
+    rw [lowerProgramWithBigNat_eq_map_of_empty hE] at h
+    cases htl : TypedLower.lowerProgram P cert sched with
+    | error _ => rw [htl] at h; cases h
+    | ok lp0 =>
+      rw [htl] at h
+      cases h
+      exact typedLower_lowerProgram_cert htl
+  | false =>
+    unfold BigNatLower.lowerProgramWithBigNat at h
+    simp only [hE, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+    repeat (split at h)
+    all_goals first
+      | (cases h; done)
+      | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
+         exact congrArg TypedLower.LoweredProgram.cert h.1.symm)
+
+private theorem applyTypedOptsCheckedWithTrace_certified_cert
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {diagTail : String} {partialEvalTargeted : Bool}
+    {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
+    {tr : TypedOptsTrace}
+    (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+      inlineFuse false false fieldTarget false compression diagTail partialEvalTargeted
+      true paramsAppend? = .ok tr) :
+    tr.lowered.cert = lowered0.cert := by
+  unfold applyTypedOptsCheckedWithTrace at h
+  simp only [↓reduceIte] at h
+  obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [bind, Except.bind, pure, Except.pure] at h5
+  cases h5
+  rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · cases inlineFuse <;>
+      simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  · cases inlineFuse <;>
+      simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        appendParamsEntryFns]
+
+/-- **Driver → `LinkPasses.certifiedLinkFns` Unbound-Function Preservation (`S5-15`):**
+Because `applyTypedOptsCheckedWithTrace` (`certifiedLink = true`) directly invokes
+`LinkPasses.certifiedLinkFns`, every certified run preserves `lowered0.tier` (`hRunTier`) and
+retains every unbound function `g ∈ lowered0.program.functions` verbatim in
+`tr.loweredPreFuse.program.functions` via `LinkPasses.certifiedLinkFns_preserves_unbound`. -/
+private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {forcePrune : Bool}
+    {compression : CompressionOptions} {diagTail : String}
+    {partialEvalTargeted : Bool}
+    {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
+    {tr : TypedOptsTrace}
+    (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+      inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail
+      partialEvalTargeted true paramsAppend? = .ok tr) :
+    tr.loweredPreFuse.tier = lowered0.tier ∧
+    ∀ g ∈ lowered0.program.functions,
+      (∀ x ∈ tr.linkedBindings, x.1 ≠ g.name) →
+      g ∈ tr.loweredPreFuse.program.functions := by
+  unfold applyTypedOptsCheckedWithTrace at h
+  simp only [↓reduceIte] at h
+  obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [bind, Except.bind, pure, Except.pure] at h5
+  cases h5
+  have hPres :
+      ∀ g ∈ lowered0.program.functions,
+        (∀ x ∈
+          ((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).filter
+              (fun b => match b.op with
+                | .field _ => false
+                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .blake3 _ => compression.linkBlake3
+                | .witness _ => compression.witnessIO) |>.map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)),
+          x.1 ≠ g.name) →
+        g ∈ LinkPasses.certifiedLinkFns
+          { bindings := (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).filter
+              (fun b => match b.op with
+                | .field _ => false
+                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .blake3 _ => compression.linkBlake3
+                | .witness _ => compression.witnessIO)
+            enums := lowered0.program.enums
+            enableField := false
+            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableBlake3 := compression.linkBlake3
+            enableWitnessIO := compression.witnessIO
+            inlineOps := false
+            pruneRoots := none }
+          { bindings := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          { bindings := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          { bindings := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+            enums := lowered0.program.enums
+            splitTagToU32 := true
+            inlineOps := false
+            pruneRoots := none }
+          { bindings := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          lowered0.program.functions := by
+    intro g hg hunb
+    refine LinkPasses.certifiedLinkFns_preserves_unbound hg ?_ ?_ ?_ ?_ ?_
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_left _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩))
+  rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · exact ⟨rfl, hPres⟩
+  · refine ⟨rfl, fun g hg hunb => ?_⟩
+    exact List.mem_append_left _ (hPres g hg hunb)
+
+private theorem lowerTypedWithEnvTail_certified_low_opt
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnvTail at h
+  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
+  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  exact ⟨rfl, lowered0, rfl, by
+    rw [hcert1, hcert0]
+    simp only [↓reduceIte] at hlow0 ⊢
+    exact hlow0⟩
+
+/-- Any certified `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
+(for arbitrary `inlineFuse` and `constFold`) formally satisfies `hlow` on
+`{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
+theorem lowerTypedWithEnv_certified_low_opt
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_certified_low_opt h
+
+/-- Any certified unfused `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
+formally satisfies `hlow` on `{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
+theorem lowerTypedWithEnv_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase : Bool} {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched false false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) :=
+  lowerTypedWithEnv_certified_low_opt h
+
+private theorem lowerTypedWithEnvTail_certified_preserves_unbound
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse partialEval fieldLower fieldTarget compression constFold partialEvalTargeted
+      true paramsEntry = .ok res) :
+    ∃ lpOrig lpPre,
+      res.loweredRaw? = some lpOrig ∧
+      res.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ res.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold lowerTypedWithEnvTail at h
+  obtain ⟨⟨lowered0, _⟩, _, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  obtain ⟨htier, hpres⟩ := applyTypedOptsCheckedWithTrace_certified_preserves_unbound htr
+  exact ⟨lowered0, optsTrace.loweredPreFuse, rfl, rfl, htier, hpres⟩
+
+/-- Any certified `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv` (`certifiedLink = true`)
+executes `LinkPasses.certifiedLinkFns` directly (`S5-15`), preserving `lpOrig.tier` (`hRunTier`)
+and retaining every unbound lowered function verbatim in `lpPre.program.functions`. -/
+theorem lowerTypedWithEnv_certified_preserves_unbound
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget
+      compression fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
+      true paramsEntry = .ok res) :
+    ∃ lpOrig lpPre,
+      res.loweredRaw? = some lpOrig ∧
+      res.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ res.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_certified_preserves_unbound h
+
+/-- Any certified `TypedLinked` returned by `Driver.linkTypedWithEnv` (`certifiedLink = true`)
+executes `LinkPasses.certifiedLinkFns` directly (`S5-15`), preserving `lpOrig.tier` (`hRunTier`)
+and retaining every unbound lowered function verbatim in `lpPre.program.functions`. -/
+theorem linkTypedWithEnv_certified_preserves_unbound
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule}
+    {inlineFuse partialEval fieldLower : Bool}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
+    ∃ lpOrig lpPre,
+      l.loweredRaw? = some lpOrig ∧
+      l.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ l.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_preserves_unbound hRes
+
+/-- Any certified `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
+(for arbitrary `inlineFuse` and `constFold`) formally discharges `hRaw`, `hlow` on
+`{ l.firWork with exports := [] }`, and `l.firInput = P`. -/
+theorem linkTypedWithEnv_certified_low_opt
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok l) :
+    l.firInput = P ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_low_opt hRes
+
+/-- Any certified unfused `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
+formally discharges `hRaw`, `hlow` on `{ l.firWork with exports := [] }`, and `l.firInput = P`. -/
+theorem linkTypedWithEnv_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched false false false compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok l) :
+    l.firInput = P ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) :=
+  linkTypedWithEnv_certified_low_opt h
+
+private theorem runDeadFieldEraseWithPred_step (P : Fir.Program)
+    (protectedFuns : Std.HashSet Fir.FunId) :
+    let r := runDeadFieldEraseWithPred P protectedFuns
+    r.1 = P ∨ DeadFieldErase.eraseProgram? P r.2.2 = some r.1 := by
+  dsimp only
+  generalize hr : runDeadFieldEraseWithPred P protectedFuns = r
+  simp only [runDeadFieldEraseWithPred] at hr
+  repeat' split at hr
+  all_goals subst hr
+  all_goals first
+    | exact Or.inl rfl
+    | exact Or.inr (by assumption)
+
+private theorem lowerTypedWithEnvTail_firFields
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted certifiedLink paramsEntry : Bool}
+    {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse partialEval fieldLower fieldTarget compression
+      constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
+    res.firInput = P ∧
+    res.fuelErase = feRes ∧
+    res.firDead = PDead ∧
+    res.deadIsDead = deadIsDead ∧
+    res.firPoly = PPoly ∧
+    res.polyOrigOf = origOf ∧
+    res.firSplit = PSplit ∧
+    res.firBase = PBase ∧
+    (constFold = false → res.firWork = PBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep PBase res.firWork res.lowered.cert constFold) := by
+  unfold lowerTypedWithEnvTail at h
+  obtain ⟨⟨lowered0, _⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun hcf => ?_, fun hcl hpe hfl => ?_⟩
+  · subst hcf
+    rfl
+  · subst hcl
+    subst hpe
+    subst hfl
+    have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+    rw [hcert1, hcert0]
+    cases constFold with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      exact .refl rfl
+    | true =>
+      simp only [↓reduceIte]
+      split
+      · rename_i hok
+        simp only [Bool.and_eq_true] at hok
+        exact .fold rfl hok.1.2
+      · exact .foldUnchanged rfl
+
+/-- Any `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv` formally carries the 4-stage
+`FirPassCompose.FirChain` (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`)
+to `res.firSplit`, the exact 0-slack `FirPassCompose.DeadJpStep res.firSplit res.firBase`, and
+certified `ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold`
+whenever `certifiedLink = true`, `partialEval = false`, and `fieldLower = false` (`S3-8`). -/
+theorem lowerTypedWithEnv_firChain
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
+    {certifiedLink paramsEntry : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
+    res.firInput = P ∧
+    FirPassCompose.FirChain res.firInput res.fuelErase.program res.firDead res.firPoly res.firSplit
+      res.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) res.deadIsDead res.polyOrigOf ∧
+    FirPassCompose.DeadJpStep res.firSplit res.firBase ∧
+    (constFold = false → res.firWork = res.firBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold) := by
+  unfold lowerTypedWithEnv at h
+  dsimp only at h
+  obtain ⟨hIn, hFe, hDeadEq, hIsDeadEq, hPolyEq, hOrigEq, hSplitEq, hBaseEq, hWorkEq, hCF⟩ :=
+    lowerTypedWithEnvTail_firFields h
+  have hFuel :
+      res.fuelErase.program = res.firInput ∨
+      FuelErase.eraseProgram? res.firInput res.fuelErase.plan
+        (effectiveFuelEraseMin certifiedLink fuelEraseMin) false = some res.fuelErase.program := by
+    rw [hIn, hFe]
+    cases fuelErase with
+    | false => exact Or.inl rfl
+    | true =>
+      exact FirPassCompose.runFuelErase_step src P (resolveSchedule src P sched)
+        (effectiveFuelEraseMin certifiedLink fuelEraseMin)
+  have hDead :
+      res.firDead = res.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? res.fuelErase.program res.deadIsDead = some res.firDead := by
+    rw [hDeadEq, hIsDeadEq, hFe]
+    cases deadFieldErase with
+    | false => exact Or.inl rfl
+    | true => exact runDeadFieldEraseWithPred_step _ _
+  have hPoly :
+      res.firPoly = res.firDead ∨
+      PolyFunSpecialize.checkCloneProgram res.firDead res.firPoly res.polyOrigOf = true := by
+    rw [hPolyEq, hOrigEq, hDeadEq]
+    exact FirPassCompose.runPolyFunSpecializeChecked_step _ _ _ _ _ _ _ _ _
+  have hSplit :
+      res.firSplit = res.firPoly ∨
+      SplitFastpath.checkSplitProgram res.firPoly res.firSplit = true := by
+    rw [hSplitEq, hPolyEq]
+    exact FirPassCompose.runSplitFastpath_step _ _ _ _ _ _
+  have hDeadJp : FirPassCompose.DeadJpStep res.firSplit res.firBase := by
+    rw [hSplitEq, hBaseEq]
+    exact FirPassCompose.DeadJpStep.ofErase _
+  refine ⟨hIn, ⟨hFuel, hDead, hPoly, hSplit⟩, hDeadJp, fun hcf => ?_, fun hcl hpe hfl => ?_⟩
+  · rw [hBaseEq]
+    exact hWorkEq hcf
+  · rw [hBaseEq]
+    exact hCF hcl hpe hfl
+
+/-- Any `TypedLinked` returned by `Driver.linkTypedWithEnv` formally carries `FirChain` to
+`l.firSplit`, `DeadJpStep l.firSplit l.firBase`, and certified `ConstFoldStep` when
+`certifiedLink = true`, `partialEval = false`, and `fieldLower = false` (`S3-8`). -/
+theorem linkTypedWithEnv_firChain
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse partialEval fieldLower : Bool}
+    {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
+    {certifiedLink paramsEntry : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok l) :
+    l.firInput = P ∧
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) l.deadIsDead l.polyOrigOf ∧
+    FirPassCompose.DeadJpStep l.firSplit l.firBase ∧
+    (constFold = false → l.firWork = l.firBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_firChain hRes
+
+/-- Certified corollary of `linkTypedWithEnv_firChain`: when `certifiedLink = true`,
+`partialEval = false`, `fieldLower = false`, and `FuelErase.minFuel55Bound ≤ fuelEraseMin`,
+`l` directly carries `FirChain` to `l.firSplit`, `DeadJpStep l.firSplit l.firBase`, and
+`ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold` (`S3-8`). -/
+theorem linkTypedWithEnv_certified_firChain
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool}
+    {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
+    {paramsEntry : Bool} {l : TypedLinked}
+    (hfloor : FuelErase.minFuel55Bound ≤ fuelEraseMin)
+    (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
+    l.firInput = P ∧
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf ∧
+    FirPassCompose.DeadJpStep l.firSplit l.firBase ∧
+    ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold := by
+  obtain ⟨hIn, hChain, hDeadJp, _, hCF⟩ := linkTypedWithEnv_firChain h
+  rw [effectiveFuelEraseMin_true_of_le hfloor] at hChain
+  exact ⟨hIn, hChain, hDeadJp, hCF rfl rfl rfl⟩
+
+/-- Certified wrapper corollary of `linkTypedWithEnv_firChain` for `Driver.linkTypedWithEnvCertified`
+(`S3-8`): enforces `FuelErase.minFuel55Bound ≤ effectiveFuelEraseMin true fuelEraseMin`,
+`l.firWork = l.firBase`, `FirChain` to `l.firSplit`, and `DeadJpStep l.firSplit l.firBase`. -/
+theorem linkTypedWithEnvCertified_firChain
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase paramsEntry : Bool}
+    {l : TypedLinked}
+    (h : linkTypedWithEnvCertified env? src P i sched compression
+      fuelErase fuelEraseMin deadFieldErase paramsEntry = .ok l) :
+    l.firInput = P ∧
+    l.firWork = l.firBase ∧
+    FuelErase.minFuel55Bound ≤ effectiveFuelEraseMin true fuelEraseMin ∧
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan (effectiveFuelEraseMin true fuelEraseMin) l.deadIsDead l.polyOrigOf ∧
+    FirPassCompose.DeadJpStep l.firSplit l.firBase := by
+  unfold linkTypedWithEnvCertified at h
+  obtain ⟨hIn, hChain, hDeadJp, hWork, _⟩ := linkTypedWithEnv_firChain h
+  exact ⟨hIn, hWork rfl, minFuel55Bound_le_effectiveFuelEraseMin fuelEraseMin, hChain, hDeadJp⟩
+
+/-! ## Square 1 Certified Front Alignment, Canonical Shape Checks & Grounded Front (`S1-04`, `S1-05`, `S1-06`, `S1-08`, `S1-12`) -/
+
+/-- Normalized front-end inputs for certified builds (`S1-04`): the schedule after stripping
+`uncertifiedTypeErasureIntrinsics` (plus any extra `--drop-intrinsics` prefixes), the exact
+dropped binding names and effective drop prefixes, the ANF `noInlineAddrs`, the effective
+`FrontOptions` (merging `inlineAddresses`), and the kernel admission `limits`. Shared verbatim
+by `Main.run` under `--certified-build` and `Translate.frontDriverCertified` so
+`ixcc-aiur --certified-build`, `ixvm-translate`, `ixvm-translate-check`, and
+`ixvm-translate-check-all` are definitionally aligned. -/
+structure CertifiedFrontInputs where
+  sched : Schedule.CircuitSchedule
+  droppedIntrinsics : List String
+  effectiveDropIntrinsics : List String
+  noInlineAddrs : List Ixon.Address
+  frontOpts : FrontOptions
+  limits : Ix.Kernel.Admission.Limits
+
+/-- Single shared computation of certified front-end inputs (`S1-04`):
+1. Resolves the raw schedule from `sched?` (`none` → `{}` with `loaded := false`,
+   `some s` → `s` with `loaded := true`).
+2. Strips `uncertifiedTypeErasureIntrinsics` (plus any `extraDropIntrinsics`) via `dropIntrinsics`.
+3. Computes `noInlineAddrs := (intrinsicAddresses sched ++ (if useFrontNoInline then noInlineAddresses sched else [])).eraseDups`
+   with `useFrontNoInline := frontNoInline?.getD loaded`.
+4. Merges `inlineAddresses sched` with `frontOpts.inlineAddrs`.
+5. Computes `limits := admissionLimitsFor effFrontOpts.maxIxeBytes`. -/
+def certifiedFrontInputs
+    (sched? : Option Schedule.CircuitSchedule := none)
+    (frontOpts : FrontOptions := {})
+    (extraDropIntrinsics : List String := [])
+    (frontNoInline? : Option Bool := none) : CertifiedFrontInputs :=
+  let (baseSched0, loaded) : Schedule.CircuitSchedule × Bool := match sched? with
+    | some s => (s, true)
+    | none => ({}, false)
+  let effectiveDropIntrinsics : List String :=
+    if extraDropIntrinsics.isEmpty then uncertifiedTypeErasureIntrinsics
+    else (extraDropIntrinsics ++ uncertifiedTypeErasureIntrinsics).eraseDups
+  let (sched, droppedIntrinsics) := dropIntrinsics effectiveDropIntrinsics baseSched0
+  let useFrontNoInline := frontNoInline?.getD loaded
+  let noInlineAddrs :=
+    (intrinsicAddresses sched ++
+      (if useFrontNoInline then noInlineAddresses sched else [])).eraseDups
+  let inlineAddrs :=
+    if frontOpts.inlineAddrs.isEmpty then inlineAddresses sched
+    else (inlineAddresses sched ++ frontOpts.inlineAddrs).eraseDups
+  let effFrontOpts : FrontOptions := { frontOpts with inlineAddrs }
+  let limits := admissionLimitsFor effFrontOpts.maxIxeBytes
+  { sched, droppedIntrinsics, effectiveDropIntrinsics, noInlineAddrs,
+    frontOpts := effFrontOpts, limits }
+
+private theorem noInlineAddresses_dropIntrinsics_empty (ps : List String) :
+    noInlineAddresses (dropIntrinsics ps {}).1 = [] := by
+  unfold dropIntrinsics
+  split <;> rfl
+
+/-- Passing `frontNoInline? := some true` (as `--preset ixvm --certified-build` does) is
+definitionally equal to passing `frontNoInline? := none` (as `Translate.frontDriverCertified`
+does) for every `sched?` (`S1-04`). -/
+theorem certifiedFrontInputs_frontNoInline_some_true
+    (sched? : Option Schedule.CircuitSchedule) (frontOpts : FrontOptions)
+    (extraDropIntrinsics : List String := []) :
+    certifiedFrontInputs sched? frontOpts extraDropIntrinsics (some true) =
+      certifiedFrontInputs sched? frontOpts extraDropIntrinsics none := by
+  cases sched? with
+  | some _ => rfl
+  | none =>
+    unfold certifiedFrontInputs
+    dsimp only [Option.getD]
+    rw [noInlineAddresses_dropIntrinsics_empty]
+    simp only [↓reduceIte, Bool.false_eq_true]
+
+/-- Canonical first-order shape decision at root `r` and `arity` `Nat` arguments on an explicit
+shape certificate `cert` (`S1-05` + `S1-08`): accepts iff `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum` holds (eliminating unboxed single-field structure spoofing). -/
+def shapeCheckCanonCert (src : Src.Program) (cert : SrcShape.Cert) (r arity : Nat) : Bool :=
+  Progress.checkShapeCanonNat src cert r arity ||
+  match src.roots[r]? with
+  | some (_, c) =>
+    match src.decl? c with
+    | some d =>
+      match (Src.Term.pis d.type).2 with
+      | .const D [] => Progress.checkShapeCanonEnum src cert r arity D
+      | _ => false
+    | none => false
+  | none => false
+
+/-- Canonical source-progress shape decision for root 0 at `arity` `Nat` arguments (`S1-05` + `S1-08`),
+using `SrcShape.Produce.produce` just like `shapeCheck`, checking `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum`. Where `true`, the source is never stuck on `arity` `Nat` arguments
+AND every terminating evaluation returns a canonical `Src.Value.lit` (`Nat`) or fieldless constructor
+of the declared result enum (never an unboxed single-field wrapper). -/
+def shapeCheckCanon (f : Recheck.FrontFir) (arity : Nat) : Bool :=
+  match f.src.roots[0]? with
+  | some (_, c) => shapeCheckCanonCert f.src (SrcShape.Produce.produce f.src c) 0 arity
+  | none => false
+
+/-- Single-pass evaluator returning `(shapeCheck f arity, shapeCheckCanon f arity)` while running
+`SrcShape.Produce.produce` only once. -/
+def shapeCheckBoth (f : Recheck.FrontFir) (arity : Nat) : Bool × Bool :=
+  match f.src.roots[0]? with
+  | some (_, c) =>
+    let cert := SrcShape.Produce.produce f.src c
+    (Progress.checkShape f.src cert 0 arity, shapeCheckCanonCert f.src cert 0 arity)
+  | none => (false, false)
+
+/-- Soundness of `shapeCheckCanonCert`: unpacks either `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanonCert_spec {src : Src.Program} {cert : SrcShape.Cert} {r arity : Nat}
+    (h : shapeCheckCanonCert src cert r arity = true) :
+    Progress.checkShapeCanonNat src cert r arity = true ∨
+    ∃ D, Progress.checkShapeCanonEnum src cert r arity D = true := by
+  unfold shapeCheckCanonCert at h
+  rcases (Bool.or_eq_true _ _).mp h with hnat | henum
+  · exact Or.inl hnat
+  · cases hr : src.roots[r]? with
+    | none => rw [hr] at henum; cases henum
+    | some ac =>
+      rcases ac with ⟨_, c⟩
+      rw [hr] at henum
+      dsimp only at henum
+      cases hd : src.decl? c with
+      | none => rw [hd] at henum; cases henum
+      | some d =>
+        rw [hd] at henum
+        dsimp only at henum
+        cases hp : (Src.Term.pis d.type).2 with
+        | const D us =>
+          cases us with
+          | nil =>
+            rw [hp] at henum
+            exact Or.inr ⟨D, henum⟩
+          | cons _ _ => rw [hp] at henum; cases henum
+        | _ => rw [hp] at henum; cases henum
+
+/-- `shapeCheckCanonCert` implies `Progress.checkShape` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanonCert_implies_checkShape {src : Src.Program} {cert : SrcShape.Cert}
+    {r arity : Nat} (h : shapeCheckCanonCert src cert r arity = true) :
+    Progress.checkShape src cert r arity = true := by
+  rcases shapeCheckCanonCert_spec h with hnat | ⟨_, henum⟩
+  · exact Progress.checkShape_of_checkShapeCanonNat hnat
+  · exact Progress.checkShape_of_checkShapeCanonEnum henum
+
+/-- Soundness of `shapeCheckCanon`: root 0 exists and passes either `Progress.checkShapeCanonNat`
+or `Progress.checkShapeCanonEnum` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_spec {f : Recheck.FrontFir} {arity : Nat}
+    (h : shapeCheckCanon f arity = true) :
+    ∃ addr c,
+      f.src.roots[0]? = some (addr, c) ∧
+      (Progress.checkShapeCanonNat f.src (SrcShape.Produce.produce f.src c) 0 arity = true ∨
+        ∃ D, Progress.checkShapeCanonEnum f.src (SrcShape.Produce.produce f.src c) 0 arity D = true) := by
+  unfold shapeCheckCanon at h
+  cases hr : f.src.roots[0]? with
+  | none => rw [hr] at h; cases h
+  | some ac =>
+    rcases ac with ⟨addr, c⟩
+    rw [hr] at h
+    exact ⟨addr, c, rfl, shapeCheckCanonCert_spec h⟩
+
+/-- `shapeCheckCanon` implies `shapeCheck` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_implies_shapeCheck {f : Recheck.FrontFir} {arity : Nat}
+    (h : shapeCheckCanon f arity = true) :
+    shapeCheck f arity = true := by
+  unfold shapeCheckCanon at h
+  unfold shapeCheck
+  cases hr : f.src.roots[0]? with
+  | none => rw [hr] at h; cases h
+  | some _ =>
+    rw [hr] at h
+    exact shapeCheckCanonCert_implies_checkShape h
+
+/-- `shapeCheckCanon` implies source progress `Compose.NeverStuck` on any `arity` `Nat`
+arguments (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_neverStuck {f : Recheck.FrontFir} {ns : List Nat}
+    (h : shapeCheckCanon f ns.length = true) :
+    Compose.NeverStuck ⟨f.src, f.checked⟩ (0, ns) := by
+  obtain ⟨_, _, _, hspec⟩ := shapeCheckCanon_spec h
+  rcases hspec with hnat | ⟨_, henum⟩
+  · exact Progress.neverStuck_of_checkShapeCanonNat hnat
+  · exact Progress.neverStuck_of_checkShapeCanonEnum henum
+
+/-- `shapeCheckBoth` computes `(shapeCheck f arity, shapeCheckCanon f arity)` in one pass. -/
+theorem shapeCheckBoth_eq (f : Recheck.FrontFir) (arity : Nat) :
+    shapeCheckBoth f arity = (shapeCheck f arity, shapeCheckCanon f arity) := by
+  unfold shapeCheckBoth shapeCheck shapeCheckCanon
+  cases f.src.roots[0]? <;> rfl
+
+/-- Whether a `Src.Resolve` unfolding-table entry is permitted on a grounded certified build
+(`S1-06` + `S1-12`): forbids `.csimp`, `.array`, `.limb`, and any `.word` entry outside the
+5 certified `UInt8` word primitives (matching `filterGroundedProposals`). -/
+def groundedResolveOk : Src.Resolve → Bool
+  | .csimp .. | .array .. | .limb .. => false
+  | .word .w8 .ofNat _ | .word .w8 .toNat _
+  | .word .w8 .land _ | .word .w8 .lor _ | .word .w8 .xor _ => true
+  | .word .. => false
+  | _ => true
+
+/-- Grounded post-check on a `Front` output (`S1-06` + `S1-12`):
+1. Rebuilds the pre-annotation table via `Src.Table.ofCert` and validates it with
+   `Src.Table.validateGrounded` (forbidding all `opaqueByValue` entries).
+2. Verifies `Src.Table.validateNoOpaque fr.levels.src` directly on the post-`Lazify` program.
+3. Forbids `.csimp`, `.array`, `.limb`, uncertified `.word`, and Tier-2 `.guess` entries on
+   `fr.levels.src.table`. -/
+def validateFrontGrounded (fr : Front) : Except String Front := do
+  let table ← (Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table).mapError fun m =>
+    s!"grounded: table: {m}"
+  let _ ← (Src.Table.validateGrounded fr.cfg.table { fr.input.program with table }).mapError fun m =>
+    s!"grounded: table: {m}"
+  let _ ← (Src.Table.validateNoOpaque fr.levels.src).mapError fun m =>
+    s!"grounded: table: {m}"
+  if !(fr.levels.src.table.resolve.toList.all fun (_, r) => groundedResolveOk r) then
+    .error "grounded: table contains forbidden .csimp, .array, .limb, or uncertified .word resolve entry"
+  else if !fr.levels.src.table.guess.toList.isEmpty then
+    .error "grounded: table contains forbidden Tier-2 .guess entry"
+  else
+    .ok fr
+
+/-- Grounded twin of `Driver.frontCertified` (`S1-06` + `S1-12`): filters proposals via
+`filterGroundedProposals` (dropping `.csimp`, `.guess`, `.array`, `.limb`, and non-certified
+`.word` proposals) and enforces `validateFrontGrounded` (`Src.Table.validateGrounded`, forbidding
+all `opaqueByValue`, `.csimp`, `.array`, `.limb`, and `.guess` entries). -/
+def frontGrounded (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
+    (noInlineAddrs : List Ixon.Address := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let sidecar ← parseHintsForEnv env equations
+  let chosen ← frontCertifiedSelectRoots env sidecar roots
+  if chosen.isEmpty then
+    .error "ingress: roots: the sidecar names no root"
+  else do
+    let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+      s!"ingress: kernel: {r.report}"
+    let _ ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+      s!"ingress: mode-check: {r.report}"
+    let pins := Src.KernelFront.pinsOfTable acc.table
+    let proposals := appendInlineProposals sidecar.proposals opts.inlineAddrs
+    let seedHints : Src.Hints := { roots := chosen, proposals }
+    let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+      s!"ingress: decode: {m}"
+    let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
+      s!"ingress: ingress: {m}"
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+      s!"ingress: faithful: {m}"
+    let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+    let groundedHints : Src.Hints :=
+      { roots := chosen, proposals := filterGroundedProposals pins proposals }
+    let input : Recheck.Input :=
+      { env, hints := groundedHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+    let fr ← frontOfInput input noInlineAddrs opts
+    validateFrontGrounded fr
+
+/-- Grounded twin of `Driver.frontAutoCertified` (`S1-06` + `S1-12`): filters auto-discovered
+proposals via `filterGroundedProposals` and enforces `validateFrontGrounded`
+(`Src.Table.validateGrounded`, forbidding all `opaqueByValue`, `.csimp`, `.array`, `.limb`, and
+`.guess` entries). -/
+def frontAutoGrounded (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    s!"ingress: kernel: {r.report}"
+  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let baseProposals := Src.AutoHints.discover env pins
+  let proposals :=
+    if opts.inlineAddrs.isEmpty then baseProposals
+    else appendInlineProposals baseProposals opts.inlineAddrs
+  let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    s!"ingress: ingress: {m}"
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    s!"ingress: faithful: {m}"
+  let groundedHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterGroundedProposals pins proposals }
+  let input : Recheck.Input :=
+    { env, hints := groundedHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  let fr ← frontOfInput input noInlineAddrs opts
+  validateFrontGrounded fr
+
+/-- Specification of `validateFrontGrounded` (`S1-06` + `S1-12`): preserves `fr`, establishes
+`Src.Table.validateGrounded` on the pre-annotation table, rules out `isOpaqueByValue` for every
+constant (and `c < fr.levels.src.size`), and forbids `.csimp`, `.array`, `.limb`, uncertified
+`.word`, and `.guess` entries on `fr.levels.src.table`. -/
+theorem validateFrontGrounded_spec {fr fr' : Front}
+    (h : validateFrontGrounded fr = .ok fr') :
+    fr' = fr ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold validateFrontGrounded at h
+  obtain ⟨table, htabErr, h⟩ := except_bind_eq_ok h
+  obtain ⟨u1, hvgErr, h⟩ := except_bind_eq_ok h
+  cases u1
+  obtain ⟨u2, hnoOpErr, h⟩ := except_bind_eq_ok h
+  cases u2
+  have htab := except_mapError_eq_ok htabErr
+  have hvg := except_mapError_eq_ok hvgErr
+  have hnoOp := except_mapError_eq_ok hnoOpErr
+  have hnoOpAll : ∀ c, fr.levels.src.table.isOpaqueByValue c = false :=
+    Src.Table.validateNoOpaque_spec hnoOp
+  cases hresB : (fr.levels.src.table.resolve.toList.all fun (_, r) => groundedResolveOk r) with
+  | false =>
+    simp only [hresB, Bool.not_false, ↓reduceIte] at h
+    cases h
+  | true =>
+    simp only [hresB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases hguessB : fr.levels.src.table.guess.toList.isEmpty with
+    | false =>
+      simp only [hguessB, Bool.not_false, ↓reduceIte] at h
+      cases h
+    | true =>
+      simp only [hguessB, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+      refine ⟨h.symm, ⟨table, htab, hvg⟩, fun c _ => hnoOpAll c, hnoOpAll, ?_, ?_⟩
+      · intro c r hr
+        exact List.all_eq_true.mp hresB (c, r) (Src.Table.natMap_mem_toList_of_get? hr)
+      · intro c
+        cases hg : fr.levels.src.table.guessOf c with
+        | none => rfl
+        | some g =>
+          have hmem := Src.Table.natMap_mem_toList_of_get? hg
+          rw [List.isEmpty_iff.mp hguessB] at hmem
+          cases hmem
+
+/-- Full specification of `Driver.frontGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
+reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
+(`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
+and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold frontGrounded at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  split at h
+  · cases h
+  · obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+    obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+    cases u
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+    obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
+    obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+    obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
+    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+    · rw [hinp]; exact except_mapError_eq_ok hdec
+    · rw [hinp]; exact except_mapError_eq_ok hacc
+    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; exact except_mapError_eq_ok hrd
+    · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontGrounded` formally satisfies `Recheck.runFir`. -/
+theorem frontGrounded_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontGrounded_spec h).2.2.2.2.2.2.1
+
+/-- Full specification of `Driver.frontAutoGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
+reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
+(`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
+and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold frontAutoGrounded at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
+  obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+  · rw [hinp]; exact except_mapError_eq_ok hdec
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontAutoGrounded` formally satisfies `Recheck.runFir`. -/
+theorem frontAutoGrounded_runFir {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoGrounded_spec h).2.2.2.2.2.2.1
+
+/-- **Pure Certified Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)`,
+active vectorization is disabled (`vectorize.isActive = false`) and the prepared physical system,
+depth configuration `dcfg`, structural measures, callable lookup `id`, and grouping `plan` formally
+satisfy `physical.checkDepthPlan ... = true`, `Physical.Prepared.DepthCertified modArt.circuit
+physical dcfg`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, callable and chip/group name
+distinctness, `allMemWidthsBelowModulus modulus`, and `Tiling.Bridge.checkChipEnables`. -/
+theorem exportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {finalGroups : List (String × List String)}
+    {replays : Option (List (Except String (Aiur.Trace.Replay F)))}
+    {vectorize : VectorizeOptions}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray}
+    (h : exportCertifiedTracePlan l modArt finalGroups replays vectorize = .ok (exp, trace)) :
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold exportCertifiedTracePlan at h
+  cases hv : vectorize.isActive with
+  | true =>
+    simp only [hv, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+  | false =>
+    simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨execution0, hexec, h1⟩ := except_bind_eq_ok h
+    obtain ⟨physical, hphys, hexp⟩ := except_bind_eq_ok h1
+    obtain ⟨dcfg, measures, bytecode, plan, hexpEq, _, _, _, hdp, hdc, hdg, hmem, hmemLt, hen⟩ :=
+      Aiur.Trace.exportPreparedPlanWithEncoding_safety hexp
+    obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+    exact ⟨rfl, execution0, physical, dcfg, measures, bytecode,
+      (Aiur.Trace.buildCallableLookup bytecode).2.2, plan,
+      rfl, hexec, hphys, hexpEq, hdp, hcert, hbits, hact, hdc, hdg, hmem, hmemLt, hen⟩
+
+/-- **End-to-End Pure Certified Compile + Trace-Plan Export Discharge (`S8-06`):** whenever
+`Driver.compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize = .ok
+(modArt, exp, trace, chosenMaxDegree)`, `modArt` carries kernel-checked `ArtifactValid`,
+`vectorize.isActive = false`, and `Driver.exportCertifiedTracePlan_depthCertified` discharges
+`checkDepthPlan`, `DepthCertified`, `dcfg.bits ≤ 24`, `plan.WellFormedActivation`, distinct names,
+memory-width bounds, and boolean lookup enables. -/
+theorem compileAndExportCertifiedTracePlan_depthCertified
+    {l : TypedLinked} {sched : Schedule.CircuitSchedule} {logBlowup : Nat}
+    {finalGroups : List (String × List String)} {vectorize : VectorizeOptions}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
+    {exp : Aiur.Execution.Export F} {trace : ByteArray} {chosenMaxDegree : Nat}
+    (h : compileAndExportCertifiedTracePlan l sched logBlowup finalGroups vectorize =
+      .ok (modArt, exp, trace, chosenMaxDegree)) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    vectorize.isActive = false ∧
+    ∃ (execution0 : Aiur.Execution.Export F)
+      (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+      (dcfg : Aiur.Optimized.Depth.Config)
+      (measures : Aiur.Optimized.Depth.Structural.Plan)
+      (bytecode : Aiur.Execution.Bytecode F)
+      (id : String → Except String Nat)
+      (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+      id = (Aiur.Trace.buildCallableLookup bytecode).2.2 ∧
+      l.prepared.exportExecutionFromInlined modArt.circuit.inlined.program
+        modArt.circuit.inlined.valid.1 = .ok execution0 ∧
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical ∧
+      exp = { execution0 with bytecode } ∧
+      physical.checkDepthPlan modArt.circuit.inlined.program dcfg measures plan = true ∧
+      Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg ∧
+      dcfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      Aiur.Trace.allDistinctNames (Aiur.Trace.buildCallableLookup bytecode).1 = true ∧
+      Aiur.Trace.allDistinctNames ((Aiur.Optimized.Depth.system dcfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      Aiur.Trace.allMemWidthsBelowModulus modulus
+        (Aiur.Optimized.Depth.system dcfg physical.system).chips = true ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Aiur.Optimized.Depth.system dcfg physical.system).chips,
+        Aiur.Tiling.Bridge.checkChipEnables c = true) := by
+  unfold compileAndExportCertifiedTracePlan at h
+  obtain ⟨⟨modArt', replays, deg'⟩, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨⟨exp', trace'⟩, hexp, h2⟩ := except_bind_eq_ok h1
+  dsimp only [pure, Except.pure] at h2
+  cases h2
+  exact ⟨modArt.circuit.valid, exportCertifiedTracePlan_depthCertified hexp⟩
+
+end DriverDischarge
 
 end IxCC.AiurBackend.Driver

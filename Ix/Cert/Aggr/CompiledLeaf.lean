@@ -47,8 +47,7 @@ aggregator (`MultiStark::ix_aggr`):
      `compiledLeafStaticTensorCapOk`) with a proved static-to-dynamic discharge theorem
      (`shardTensorChallengeCapOk_of_staticTensorCap`) and zero-residual batch refinement
      (`verifyBatch_refines_verifyBatchTensor_of_staticTensorCap`,
-     `verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`,
-     `compiledLeaf_tree_children_refine_verifyBatchTensor`), upgrading every child proof's
+     `verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`), upgrading a proof's
      `verifyBatchBytes = true` directly to `CertiFri.Stark.verifyBatchTensor = true` whenever
      the pinned VK passes the static tensor-cap check;
    - Full `CompiledLeaf128CapCheck` (64-byte profile) and `CompiledLeafClassical128CapCheck`
@@ -159,6 +158,15 @@ public claim `#[compiledLeafClaimWords cfg.verifyIdx claimDigest]`. -/
 def CompiledLeafConfig.matchesChildClaim (cfg : CompiledLeafConfig) (claimDigest : Address)
     (claimsBytes : ByteArray) : Prop :=
   decodeClaims claimsBytes = .ok #[compiledLeafClaimWords cfg.verifyIdx claimDigest]
+
+/-- Bridge from `Ix.Cert.MultiStark.decodeClaims` (`CompiledLeafConfig.matchesChildClaim`) to
+CertiFRI's `CertiFri.P3.Wire.decodeClaims` via `Ix.Cert.MultiStark.decodeClaims_ok_implies_wire`. -/
+theorem CompiledLeafConfig.matchesChildClaim_implies_wire (cfg : CompiledLeafConfig)
+    (claimDigest : Address) (claimsBytes : ByteArray)
+    (h : cfg.matchesChildClaim claimDigest claimsBytes) :
+    CertiFri.P3.Wire.decodeClaims claimsBytes =
+      some #[compiledLeafClaimWords cfg.verifyIdx claimDigest] :=
+  Ix.Cert.MultiStark.decodeClaims_ok_implies_wire claimsBytes _ h
 
 /-- A `VerifiedChildProof` is a compiled-leaf proof matching `cfg` on `claimDigest`. -/
 def CompiledLeafConfig.leafProofMatches (cfg : CompiledLeafConfig) (vp : VerifiedChildProof)
@@ -315,27 +323,6 @@ def CompiledLeafAccepted (cfg : CompiledLeafConfig) (claimDigest : Address) : Pr
     cfg.matchesChildClaim claimDigest claimsBytes ∧
     verifyBatchBytes vkBytes claimsBytes proofBytes = true
 
-/-- Any pinned kind-0 leaf child proof in a collision-free `AcceptedAggrTree` yields
-`CompiledLeafAccepted cfg claimDigest`. -/
-theorem compiledLeafAccepted_of_tree_leaf
-    {cfg : CompiledLeafConfig}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim stmt)
-    (hPin : CompiledLeafVkPinned cfg t)
-    (hNoCol : ¬ t.HasTreeCollision)
-    {vp : VerifiedChildProof} {claimDigest : Address}
-    (hMem : vp ∈ leafChildProofs t)
-    (hClaim : cfg.matchesChildClaim claimDigest vp.claimsBytes) :
-    CompiledLeafAccepted cfg claimDigest := by
-  obtain ⟨_, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  rcases hChildOk with hCol | hAll
-  · exact False.elim (hNoCol hCol)
-  · obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hMem)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hMem, hClaim, hv⟩
-
 /-- **Run-scoped BLAKE3 collision (`RunHashedCollision`):**
 A concrete `Address.blake3Pure` collision witnessed specifically by a byte string `a ∈ hashedBlobs`
 that the compiled leaf run(s) actually hashed against either another hashed byte string or a
@@ -477,6 +464,31 @@ def SeedStoredAt (t : Ix.Kernel.RoleTable) (hashedBlobs : List ByteArray)
       (∀ ind, m = .indc ind → ∀ j < ind.ctors.size,
         ∃ ci, env.find? (IxVM.Consistency.keyOf t (IxVM.Consistency.ctorAddr s i j)) = some ci)
 
+/-- `SeedStoredAt` is monotone under blob-list widening. -/
+theorem SeedStoredAt.mono_blobs {t : Ix.Kernel.RoleTable} {blobs₁ blobs₂ : List ByteArray}
+    {env : Ix.Kernel.Env .anon} {s : Address}
+    (hsub : ∀ x ∈ blobs₁, x ∈ blobs₂)
+    (h : SeedStoredAt t blobs₁ env s) :
+    SeedStoredAt t blobs₂ env s := by
+  rcases h with h1 | ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, hall⟩
+  · exact Or.inl h1
+  · exact Or.inr ⟨raw, c, ms, hsub raw hmem, hhash, hde, hinfo, hpos, hall⟩
+
+/-- `SeedStoredAt` is monotone under any lookup-preserving environment extension
+(in particular both `Ix.Kernel.EnvExt` and `Ix.Kernel.EnvExtThmBlind`). -/
+theorem SeedStoredAt.mono_env {t : Ix.Kernel.RoleTable} {hashedBlobs : List ByteArray}
+    {env env' : Ix.Kernel.Env .anon} {s : Address}
+    (hmono : ∀ key ci, env.find? key = some ci → ∃ ci', env'.find? key = some ci')
+    (h : SeedStoredAt t hashedBlobs env s) :
+    SeedStoredAt t hashedBlobs env' s := by
+  rcases h with ⟨ci, hf⟩ | ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, hall⟩
+  · exact Or.inl (hmono _ _ hf)
+  · refine Or.inr ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, fun i m hm => ?_⟩
+    obtain ⟨⟨ci, hf⟩, hctors⟩ := hall i m hm
+    exact ⟨hmono _ _ hf, fun ind hind j hj =>
+      let ⟨ciC, hfC⟩ := hctors ind hind j hj
+      hmono _ _ hfC⟩
+
 /-- **Compiled-Leaf Set-Theoretic Model Conclusion (`CompiledLeafKernelModel`):**
 States that the hashed blobs contain valid role-table bytes `tblBytes` at `b` admitting as a
 well-formed, fully-bound `Ix.Kernel.RoleTable` `t`, and there exists a kernel environment
@@ -564,6 +576,131 @@ structure CompiledPartitionCoherence
           (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
         CompiledLeafKernelModel.{u} b (bindBlobs ++ entryBlobs.flatten)
           (CompiledShardEntry.allSeeds entries)
+
+/-- **Constructive Step-by-Step Partition Gluing Witness (`CompiledPartitionStepGlue`, `A5`):**
+Decomposes `CompiledPartitionCoherence` into an inductive binding step plus per-shard gluing steps
+over a universe-free kernel invariant `Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop`:
+1. `inv_model`: any environment satisfying `Inv t env` admits `Ix.Kernel.Model W env` in EVERY
+   `SetTheory W` (universe `u`);
+2. `bindingStep`: turns an accepted `binding` verdict into either a `RunOrViewCollision` or an
+   admitted, fully-bound `RoleTable` `t` (from `tblBytes ∈ bindBlobs`) and base environment `env₀`
+   satisfying `Inv t env₀`;
+3. `shardStep`: at topological index `k < entries.length`, given the ACTUAL accumulated environment
+   `env_k` satisfying `Inv t env_k` and covering every earlier shard `j < k`'s seeds (and therefore
+   every assumption `x ∈ entries[k].asms` via DAG closure), glues shard `k` into either a
+   `RunOrViewCollision` or a lookup-preserving extension `env_next` satisfying `Inv t env_next`
+   and storing every seed `s ∈ entries[k].seeds` via `SeedStoredAt`! -/
+structure CompiledPartitionStepGlue
+    (Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop)
+    (b : Address) (assumed : Bool) (V : IxVM.Refinement.View)
+    (entries : List CompiledShardEntry)
+    (Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop) : Prop where
+  inv_model : ∀ t env, Inv t env →
+    ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env)
+  bindingStep :
+    ∀ (bindingBytes : ByteArray) (bindingSpec : Address) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray)),
+      Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) →
+      Verdict (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) bindBlobs →
+      RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+        ∃ (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable) (env₀ : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+          t.check = .ok () ∧
+          IxVM.Consistency.AllBound t ∧
+          Inv t env₀
+  shardStep :
+    ∀ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray))
+      (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable),
+      tblBytes ∈ bindBlobs →
+      Address.blake3Pure tblBytes = b →
+      Ix.Kernel.RoleTable.ofBytes tblBytes = some t →
+      t.check = .ok () →
+      IxVM.Consistency.AllBound t →
+      List.Forall₂
+        (fun e blobs =>
+          Ix.Claim.de e.claimBytes = .ok e.claim ∧
+          InScopeConditionalTyping assumed e.claim ∧
+          (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          ShardClaimSeeds e.claim V e.seeds ∧
+          ShardClaimAssumptions e.claim V e.asms ∧
+          Verdict e.claimDigest e.claimBytes e.claim blobs)
+        entries entryBlobs →
+      ∀ (k : Nat) (hk : k < entries.length) (env_k : Ix.Kernel.Env .anon),
+        Inv t env_k →
+        (∀ (j : Nat) (hj : j < entries.length), j < k →
+          ∀ s ∈ entries[j].seeds,
+            SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k s) →
+        (∀ x ∈ entries[k].asms,
+          SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k x) →
+        RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+            (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+          ∃ (env_next : Ix.Kernel.Env .anon),
+            Inv t env_next ∧
+            (∀ key ci, env_k.find? key = some ci → ∃ ci', env_next.find? key = some ci') ∧
+            (∀ s ∈ entries[k].seeds,
+              SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_next s)
+
+/-- **Constructive Builder (`CompiledPartitionCoherence.ofStepGlue`, `A5`):**
+Inductively constructs `CompiledPartitionCoherence.{u}` from `CompiledPartitionStepGlue`
+across all `k ≤ entries.length` shards, automatically discharging each shard's assumptions
+from strictly earlier shards via `dag_closed`. -/
+theorem CompiledPartitionCoherence.ofStepGlue
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List CompiledShardEntry}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hStep : CompiledPartitionStepGlue.{u} Verdict b assumed V entries Inv) :
+    CompiledPartitionCoherence.{u} Verdict b assumed V entries where
+  glue := by
+    intro bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV hEntries hDag
+    rcases hStep.bindingStep bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV with
+      hCol | ⟨tblBytes, t, env₀, htblMem, htblHash, hof, hchk, hall, hInv0⟩
+    · exact Or.inl hCol
+    · have hPrefix : ∀ k, k ≤ entries.length →
+          RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+              (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+            ∃ env : Ix.Kernel.Env .anon,
+              Inv t env ∧
+              (∀ (j : Nat) (hj : j < entries.length), j < k →
+                ∀ s ∈ entries[j].seeds,
+                  SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env s) := by
+        intro k
+        induction k with
+        | zero =>
+          intro _
+          exact Or.inr ⟨env₀, hInv0, fun _ _ hj => by omega⟩
+        | succ k ih =>
+          intro hle
+          have hk : k < entries.length := Nat.lt_of_succ_le hle
+          rcases ih (Nat.le_of_lt hk) with hCol | ⟨env_k, hInvK, hPrevK⟩
+          · exact Or.inl hCol
+          · have hAsmsK : ∀ x ∈ entries[k].asms,
+                SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k x := by
+              intro x hx
+              obtain ⟨j, hj, hlt, hmem⟩ := hDag k hk x hx
+              exact hPrevK j hj hlt x hmem
+            rcases hStep.shardStep bindingBytes bindBlobs entryBlobs tblBytes t
+                htblMem htblHash hof hchk hall hEntries k hk env_k hInvK hPrevK hAsmsK with
+              hCol | ⟨env_next, hInvNext, hMono, hSeedsK⟩
+            · exact Or.inl hCol
+            · refine Or.inr ⟨env_next, hInvNext, fun j hj hlt s hs => ?_⟩
+              by_cases hjk : j = k
+              · subst hjk
+                exact hSeedsK s hs
+              · exact (hPrevK j hj (by omega) s hs).mono_env hMono
+      rcases hPrefix entries.length (Nat.le_refl _) with hCol | ⟨envFin, hInvFin, hAllCov⟩
+      · exact Or.inl hCol
+      · refine Or.inr ⟨tblBytes, t, envFin, List.mem_append_left entryBlobs.flatten htblMem,
+          htblHash, hof, hchk, hall, ?_, hStep.inv_model t envFin hInvFin⟩
+        intro s hs
+        dsimp only [CompiledShardEntry.allSeeds] at hs
+        obtain ⟨e, he, hse⟩ := List.mem_flatMap.mp hs
+        obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp he
+        exact hAllCov j hj hj s hse
 
 private theorem exists_forall₂_of_forall_mem {α β : Type} {P : α → β → Prop} :
     ∀ (l : List α), (∀ a ∈ l, ∃ b, P a b) → ∃ bs : List β, List.Forall₂ P l bs
@@ -811,9 +948,9 @@ def compiledLeafShardedAggrSemantics
 /-- **Compiled-Leaf Stage-Isolated Aggregated Root Soundness (`compiledLeaf_aggregated_root_sound`):**
 Instantiates `Ix.Cert.Aggr.aggregated_root_sound` for an `AcceptedAggrTree` whose kind-0 leaves
 are pinned to `cfg : CompiledLeafConfig` (`CompiledLeafVkPinned cfg t`), establishing pinned
-aggregator programs, observed `MultiStark::ix_aggr` execution, tree ROM error union bound,
-19-shape root validity, child-proof `verifyBatchBytes` verification, AND `CompiledLeafAccepted`
-for every pinned leaf claim when collision-free. -/
+aggregator programs, observed `MultiStark::ix_aggr` execution, and 19-shape root validity.
+(The leaf pinning `CompiledLeafVkPinned cfg t` no longer contributes a conclusion: the per-leaf
+`CompiledLeafAccepted` was derived only from the existential child acceptance removed under S6.) -/
 theorem compiledLeaf_aggregated_root_sound
     {cfg : CompiledLeafConfig}
     (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
@@ -870,10 +1007,7 @@ theorem compiledLeaf_aggregated_root_sound
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (hPin : CompiledLeafVkPinned cfg t)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (_hPin : CompiledLeafVkPinned cfg t) :
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
     (∃ value heap calls,
@@ -881,24 +1015,10 @@ theorem compiledLeaf_aggregated_root_sound
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hRec, hAgg, hObs, hErr, hHolds, hChild⟩ :=
-    aggregated_root_sound prepared compiled physical certified bits plan activated selected
+    AggrNodeHolds sem rootStmt := by
+  exact aggregated_root_sound prepared compiled physical certified bits plan activated selected
       ivlsOf hdisj hrom_lt hmemseg allowedDig outClaimDig signed rooted outside rows hrows_len
-      inspected hctx hinsp hdem_lt provWeight hbal arguments decoded t nodeProbs hLenProbs hNodeBound
-  refine ⟨hRec, hAgg, hObs, hErr, hHolds, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+      inspected hctx hinsp hdem_lt provWeight hbal arguments decoded t
 
 /-- **Compiled-Leaf Lowered-AIR Aggregated Root Soundness
 (`compiledLeaf_aggregated_root_sound_of_lowered`):**
@@ -960,10 +1080,7 @@ theorem compiledLeaf_aggregated_root_sound_of_lowered
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (hPin : CompiledLeafVkPinned cfg t)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (_hPin : CompiledLeafVkPinned cfg t) :
     let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
@@ -974,25 +1091,11 @@ theorem compiledLeaf_aggregated_root_sound_of_lowered
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, hChild⟩ :=
-    aggregated_root_sound_of_lowered prepared compiled physical plan certOK selected
+    AggrNodeHolds sem rootStmt := by
+  exact aggregated_root_sound_of_lowered prepared compiled physical plan certOK selected
       allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
       fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj traces hsat
-      hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t nodeProbs hLenProbs hNodeBound
-  refine ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+      hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t
 
 /-- **Compiled-Leaf CertiFRI STARK → Aggregated Root Soundness
 (`compiledLeaf_aggregated_root_sound_of_certifri`):**
@@ -1078,10 +1181,7 @@ theorem compiledLeaf_aggregated_root_sound_of_certifri
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (hPin : CompiledLeafVkPinned cfg t)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (_hPin : CompiledLeafVkPinned cfg t) :
     let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
@@ -1092,34 +1192,19 @@ theorem compiledLeaf_aggregated_root_sound_of_certifri
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, hChild⟩ :=
-    aggregated_root_sound_of_certifri M ofBase embed hι h2ne prepared compiled physical plan certOK
+    AggrNodeHolds sem rootStmt := by
+  exact aggregated_root_sound_of_certifri M ofBase embed hι h2ne prepared compiled physical plan certOK
       selected allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
       fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj sys θ com pre hdr traces
       hsys hpreHdr hclaims hmsgs hext hnoFail hbal hfixed henables hrowsBound hbudget hromCnt
-      hromWidths hmemWidth hshaped hctxEmpty t nodeProbs hLenProbs hNodeBound
-  refine ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+      hromWidths hmemWidth hshaped hctxEmpty t
 
 /-- **Compiled-Leaf Sharded Aggregated Root → Set-Theoretic `Ix.Kernel.Model` & No-`False` Theorem
 (`compiledLeaf_aggregated_root_sharded_model`):**
 Composes:
 1. An accepted 19-shape unconditional, unlinked, binding-discharged `CheckEnv` aggregation tree `t`
    (`A = ∅`, `Ax = ∅`, `EvalA = ∅`, `Linked = ∅`, `mode.isBindingDischarged = true`), which
-   establishes `sem.Checked`, `sem.Dep`-closure, `t.dynamicLinkDischarges = 0`, and child proof
-   `verifyBatchBytes` verification; and
+   establishes `sem.Checked`, `sem.Dep`-closure, and `t.dynamicLinkDischarges = 0`; and
 2. A run-scoped compiled-leaf soundness theorem `CompiledLeafSound cfg RunOk Verdict`, a closed
    conditional-shard DAG partition `CompiledClosedPartition cfg b assumed V entries` (tying each
    shard's `seeds` and `asms` to `e.claim` via `ShardClaimSeeds` / `ShardClaimAssumptions`), and
@@ -1128,8 +1213,6 @@ Composes:
 concluding for EVERY set theory `W : Type u` with `[Ix.Kernel.SetTheory W]`:
 - Every root subject `x ∈ S` satisfies `sem.Checked` and `S` is `sem.Dep`-closed;
 - **Zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`);
-- Either a child verification hashed a tree collision, or every child proof in `t.childProofs`
-  passes `verifyBatchBytes = true`; AND
 - There exist accepted leaf-run hashed blob lists `bindBlobs` and `entryBlobs` (satisfying `RunOk`
   in BOTH branches) such that EITHER a run/view-scoped collision `RunOrViewCollision V` occurred
   specifically on `bindBlobs ++ entryBlobs.flatten`, OR those hashed blobs contain valid role-table
@@ -1155,9 +1238,6 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
     (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
     (∀ x y, S x → sem.Dep x y → S y) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
         (entryBlobs : List (List ByteArray)),
       (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
@@ -1178,10 +1258,9 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
     cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hDis ⊢
   have hBindCond : mode.bindingCond sem.BindingValid := by
     cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.bindingCond] at hDis ⊢
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   refine ⟨hChk hBindCond, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
-    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, hChildOk, ?_⟩
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, ?_⟩
   obtain ⟨bindingBytes, bindBlobs, entryBlobs, hBindDe, hBindRun, hEntryRuns, hRes⟩ :=
     compiledPartition_yields_kernelModel hLeaf hPart hCoh
   refine ⟨bindingBytes, bindBlobs, entryBlobs, hBindDe, hBindRun, hEntryRuns, ?_⟩
@@ -1191,6 +1270,50 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
       compiledLeafKernelModel_consistent W hMod
     exact Or.inr ⟨tblBytes, tRole, env, hmem, hhash, hof, hchk, hall,
       fun s hs => hcov s ((hS s).mp hs), hmodel, hcons⟩
+
+/-- **Compiled-Leaf Sharded Aggregated Root → Set-Theoretic `Ix.Kernel.Model` via Constructive
+Step Gluing (`compiledLeaf_aggregated_root_sharded_model_of_stepGlue`, `A5`):**
+Eliminates a monolithic black-box `CompiledPartitionCoherence` premise by constructing it
+inductively via `CompiledPartitionCoherence.ofStepGlue hStep` from a step-by-step
+`CompiledPartitionStepGlue` witness over `Inv`. -/
+theorem compiledLeaf_aggregated_root_sharded_model_of_stepGlue (W : Type u) [Ix.Kernel.SetTheory W]
+    {cfg : CompiledLeafConfig}
+    {RunOk : Address → List ByteArray → Prop}
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} (hDis : mode.isBindingDischarged = true)
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List CompiledShardEntry} {S : Address → Prop}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hLeaf : CompiledLeafSound cfg RunOk Verdict)
+    (hPart : CompiledClosedPartition cfg b assumed V entries)
+    (hStep : CompiledPartitionStepGlue.{u} Verdict b assumed V entries Inv)
+    (hS : ∀ x, S x ↔ x ∈ CompiledShardEntry.allSeeds entries)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+    (∀ x y, S x → sem.Dep x y → S y) ∧
+    t.dynamicLinkDischarges = 0 ∧
+    (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+        (entryBlobs : List (List ByteArray)),
+      (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+      RunOk (Address.blake3Pure bindingBytes) bindBlobs ∧
+      List.Forall₂ (fun e blobs => RunOk e.claimDigest blobs) entries entryBlobs ∧
+      (RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+        ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+          tRole.check = .ok () ∧
+          IxVM.Consistency.AllBound tRole ∧
+          (∀ s, S s → SeedStoredAt tRole (bindBlobs ++ entryBlobs.flatten) env s) ∧
+          Nonempty (Ix.Kernel.Model W env) ∧
+          Ix.Kernel.Consistent env)) :=
+  compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart
+    (CompiledPartitionCoherence.ofStepGlue hStep) hS t
 
 /-- **Compiled-Leaf Unlinked `CheckEnv` Root Soundness (`compiledLeaf_aggregated_root_checkEnv_sound`):**
 Specializes `aggregated_root_checkEnv_sound` with compiled-leaf VK pinning. -/
@@ -1207,22 +1330,10 @@ theorem compiledLeaf_aggregated_root_checkEnv_sound
     (hDis : mode.isBindingDischarged = true)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False)))
-    (hPin : CompiledLeafVkPinned cfg t) :
+    (_hPin : CompiledLeafVkPinned cfg t) :
     (∀ x, S x → Valid mode.bindingOf Ax x) ∧
-    t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hVal, hZero, hChild⟩ := aggregated_root_checkEnv_sound hWf hStep hDis t
-  refine ⟨hVal, hZero, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+    t.dynamicLinkDischarges = 0 := by
+  exact aggregated_root_checkEnv_sound hWf hStep hDis t
 
 /-- **Compiled-Leaf Mode 3a Linked `CheckEnv` Root Soundness
 (`compiledLeaf_aggregated_root_linked_checkEnv_sound`):**
@@ -1239,21 +1350,9 @@ theorem compiledLeaf_aggregated_root_linked_checkEnv_sound
     {b : Address} {S Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked))
-    (hPin : CompiledLeafVkPinned cfg t) :
-    (∀ x, S x → Valid b Ax Linked x) ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hVal, hChild⟩ := aggregated_root_linked_checkEnv_sound hWf hStep t
-  refine ⟨hVal, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+    (_hPin : CompiledLeafVkPinned cfg t) :
+    (∀ x, S x → Valid b Ax Linked x) := by
+  exact aggregated_root_linked_checkEnv_sound hWf hStep t
 
 /-- **Compiled-Leaf `Catalog` Root Soundness (`compiledLeaf_aggregated_root_catalog_sound`, Shape 16):**
 Specializes `aggregated_root_catalog_sound` with compiled-leaf VK pinning. -/
@@ -1268,21 +1367,9 @@ theorem compiledLeaf_aggregated_root_catalog_sound
       (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
     {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
     (t : AcceptedAggrTree sem batchClaim (.catalogStmt members))
-    (hPin : CompiledLeafVkPinned cfg t) :
-    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hCat, hChild⟩ := aggregated_root_catalog_sound hWf hStep t
-  refine ⟨hCat, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+    (_hPin : CompiledLeafVkPinned cfg t) :
+    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) := by
+  exact aggregated_root_catalog_sound hWf hStep t
 
 /-- **Compiled-Leaf Tier 1 `DynamicLink` Root Soundness
 (`compiledLeaf_aggregated_root_dynamicLink_sound`, Shape 17):**
@@ -1300,21 +1387,9 @@ theorem compiledLeaf_aggregated_root_dynamicLink_sound
     (hEnc : encode x y = s.expectedMultiStarkClaim)
     (hBridge : EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R)
     (t : AcceptedAggrTree sem batchClaim (.dynamicLinkStmt s))
-    (hPin : CompiledLeafVkPinned cfg t) :
-    R x y ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hR, hChild⟩ := aggregated_root_dynamicLink_sound hDLTrace hEnc hBridge t
-  refine ⟨hR, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+    (_hPin : CompiledLeafVkPinned cfg t) :
+    R x y := by
+  exact aggregated_root_dynamicLink_sound hDLTrace hEnc hBridge t
 
 /-- **Compiled-Leaf Monolithic Incremental-Sponge ROM Soundness (`c = 3 / 2`):**
 Composes `MonolithicRom.monolithic_sponge_aggrTree_rom_sound` (zero `-log₂ M` penalty across all
@@ -1326,7 +1401,7 @@ theorem compiledLeaf_monolithic_sponge_aggrTree_rom_sound
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (hPin : CompiledLeafVkPinned cfg t)
+    (_hPin : CompiledLeafVkPinned cfg t)
     {Inst Msg Msg₂ : Type} {Chal : ℕ → Type} {D' T : Type}
     [DecidableEq (SpongeQuery (Inst × Msg) D' (HashQuery T D'))]
     [Fintype D'] [Nonempty D'] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
@@ -1359,22 +1434,9 @@ theorem compiledLeaf_monolithic_sponge_aggrTree_rom_sound
         (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D' : ℝ)) ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) := by
-  obtain ⟨hRom, hHolds, hChild⟩ :=
-    monolithic_sponge_aggrTree_rom_sound t hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
+    AggrNodeHolds sem rootStmt := by
+  exact monolithic_sponge_aggrTree_rom_sound t hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
       hver NodeForges hExtract
-  refine ⟨hRom, hHolds, ?_⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
 
 /-! ## 5. Compiled-Leaf 128-Bit Profile & Static VK Tensor-Cap Discharge -/
 
@@ -1814,55 +1876,25 @@ theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
     ∃ batch expected found,
       decodeClaims claimsBytes = .ok expected ∧
       BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
-  obtain ⟨sys', batch, expected, found, hvk', hcl, hb, hvb, heq, href⟩ :=
-    verifyBatchBytes_refines_verifyBatchTensor hv
+  rw [verifyBatchBytes_of_fromBytes_ok hvk] at hv
+  obtain ⟨sys', batch, expected, found, hvk', hcl, hb, hvb, heq, _hshards, href⟩ :=
+    verifyBatchBytesUnpinned_refines_verifyBatchTensor hv
   rw [hvk] at hvk'
   cases hvk'
   exact ⟨batch, expected, found, hcl, hb, hvb, heq,
     href fun p hp => shardTensorChallengeCapOk_of_staticTensorCap hstat
       (Nat.le_of_eq (verifyBatch_active_size hvb p hp))⟩
 
-/-- **Tree-Wide Child Proof Upgrade to `CertiFri.Stark.verifyBatchTensor`:**
-Whenever every child proof's VK in an `AcceptedAggrTree` decodes to a `StarkSystem` satisfying
-`compiledLeafStaticTensorCapOk`, collision-free acceptance upgrades EVERY child proof in
-`t.childProofs` directly to `CertiFri.Stark.verifyBatchTensor = true` with zero per-shard cap
-residual! -/
-theorem compiledLeaf_tree_children_refine_verifyBatchTensor
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim stmt)
-    (hCapAll : ∀ vp ∈ t.childProofs,
-      ∃ sys, StarkSystem.fromBytes vp.vkBytes = .ok sys ∧ compiledLeafStaticTensorCapOk sys = true) :
-    t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ sys batch expected found,
-        StarkSystem.fromBytes vp.vkBytes = .ok sys ∧
-        decodeClaims vp.claimsBytes = .ok expected ∧
-        verifyBatch sys batch (32 - sys.params.logBlowup) = some found ∧
-        (found == expected) = true ∧
-        CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
-          (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
-          sys.toCertiFri batch.toCertiFri = true := by
-  obtain ⟨_, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  rcases hChildOk with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr fun vp hvp => ?_
-    obtain ⟨proofBytes, hv⟩ := hAll vp hvp
-    obtain ⟨sys, hvk, hstat⟩ := hCapAll vp hvp
-    obtain ⟨batch, expected, found, hcl, _, hvb, heq, htensor⟩ :=
-      verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap hvk hstat hv
-    exact ⟨sys, batch, expected, found, hvk, hcl, hvb, heq, htensor⟩
-
-/-- **Compiled-Leaf 128-Bit Classical Production Cap Check (`CompiledLeafClassical128CapCheck`):**
-Matches the production 128-bit classical profile (`Fp^3`, protocol `v6`, 32-byte `BLAKE3-256`,
-128-bit UD or finite-`m` Johnson query floor) together with `checkSystem`, static tensor-cap
-discharge (`compiledLeafStaticTensorCapOk`), and `u16` wire headroom (`compiledLeafWireU16Ok`). -/
+/-- **Compiled-Leaf Classical Production Cap Check (`CompiledLeafClassical128CapCheck`):**
+Matches the shipped classical profile (`Fp^3`, protocol `v6`, 32-byte `BLAKE3-256` with `127.71b`
+ideal-sponge classical ceiling / `124b` single-proof byte-ROM, 128-bit UD or finite-`m` Johnson
+query floor) together with `checkSystem`, static tensor-cap discharge
+(`compiledLeafStaticTensorCapOk`), and `u16` wire headroom (`compiledLeafWireU16Ok`). -/
 def CompiledLeafClassical128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
     (sys : StarkSystem) (requireUd : Bool) : Prop :=
   Aiur.extensionDegreeV6 ≤ extensionDegree ∧
@@ -1897,7 +1929,7 @@ theorem compiledLeaf128CapCheck_implies_classical {ext ver dig : Nat} {sys : Sta
     {reqUd : Bool} (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
     CompiledLeafClassical128CapCheck ext ver dig sys reqUd := by
   rcases h with ⟨⟨hext, hver, hdig, hv5, h128⟩, hsys, hcap, hu16⟩
-  exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ digestBytesBlake2b512) hdig,
+  exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ Ix.Cert.MultiStark.Security128.digestBytesBlake2b512) hdig,
     hv5, h128, hsys, hcap, hu16⟩
 
 /-- **Combined Soundness of `CompiledLeaf128CapCheck` (`compiledLeaf128CapCheck_sound`):**
@@ -2170,6 +2202,48 @@ theorem negControl_seedStoredAt_empty_false (t : Ix.Kernel.RoleTable)
     obtain ⟨⟨ci, hfind⟩, _⟩ := hmem 0 (ms[0]'hpos) h0
     simp [Ix.Kernel.Env.empty, Ix.Kernel.Env.find?] at hfind
 
+/-- **Positive Control (`A5`):** `CompiledPartitionCoherence.ofStepGlue` constructively inhabits
+`CompiledPartitionCoherence.{u}` on a non-empty 1-shard partition whenever the binding verdict
+delivers an admitted `AllBound` `RoleTable` and the shard verdict delivers a model-admitting
+kernel environment storing its seed `s` at `IxVM.Consistency.keyOf t s`. -/
+theorem posControl_compiledPartitionCoherence_ofStepGlue
+    (b s : Address) (assumed : Bool) (V : IxVM.Refinement.View)
+    (e₀ : CompiledShardEntry) (hSeeds : e₀.seeds = [s])
+    (env₁ : Ix.Kernel.Env .anon)
+    (hMod₁ : ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env₁))
+    (Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop)
+    (hBindV : ∀ bs sp blobs,
+      Verdict (Address.blake3Pure bs) bs (.binding sp b) blobs →
+      ∃ tblBytes t,
+        tblBytes ∈ blobs ∧
+        Address.blake3Pure tblBytes = b ∧
+        Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+        t.check = .ok () ∧
+        IxVM.Consistency.AllBound t ∧
+        ∃ ci, env₁.find? (IxVM.Consistency.keyOf t s) = some ci) :
+    CompiledPartitionCoherence.{u} Verdict b assumed V [e₀] := by
+  let Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop :=
+    fun t env =>
+      env = env₁ ∧
+      ∃ ci, env₁.find? (IxVM.Consistency.keyOf t s) = some ci
+  refine CompiledPartitionCoherence.ofStepGlue (Inv := Inv) ?_
+  refine
+    { inv_model := fun _ _ hInv W _ => by
+        obtain ⟨hEq, _⟩ := hInv
+        rw [hEq]
+        exact hMod₁ W
+      bindingStep := fun bindingBytes bindingSpec bindBlobs _ _ hV => by
+        obtain ⟨tblBytes, t, hmem, hhash, hof, hchk, hall, hci⟩ := hBindV bindingBytes bindingSpec bindBlobs hV
+        exact Or.inr ⟨tblBytes, t, env₁, hmem, hhash, hof, hchk, hall, rfl, hci⟩
+      shardStep := fun _ _ _ _ _ _ _ _ _ _ _ k hk _ hInvK _ _ => by
+        have hk0 : k = 0 := by simp only [List.length_singleton] at hk; omega
+        subst hk0
+        obtain ⟨hEq, hci⟩ := hInvK
+        refine Or.inr ⟨env₁, ⟨rfl, hci⟩, fun _ ci hf => ⟨ci, hEq ▸ hf⟩, fun s' hs' => ?_⟩
+        simp only [List.getElem_cons_zero, hSeeds, List.mem_singleton] at hs'
+        subst hs'
+        exact Or.inl hci }
+
 /-! ## 7. Executable Sanity `#guard`s -/
 
 #guard (compiledLeafClaimWords 7 (Address.blake3Pure ByteArray.empty)).size == 10
@@ -2185,10 +2259,6 @@ theorem negControl_seedStoredAt_empty_false (t : Ix.Kernel.RoleTable)
 end Ix.Cert.Aggr.CompiledLeaf
 
 /-! ## 8. Mechanical `#guard_msgs` Axiom Fences -/
-
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeafAccepted_of_tree_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeafAccepted_of_tree_leaf
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -2209,6 +2279,10 @@ end Ix.Cert.Aggr.CompiledLeaf
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -2241,10 +2315,6 @@ end Ix.Cert.Aggr.CompiledLeaf
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
-
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_tree_children_refine_verifyBatchTensor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_tree_children_refine_verifyBatchTensor
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -2285,6 +2355,10 @@ end Ix.Cert.Aggr.CompiledLeaf
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_runOrViewCollision_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_runOrViewCollision_nil
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_seedStoredAt_empty_false' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

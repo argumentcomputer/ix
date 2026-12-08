@@ -1,0 +1,130 @@
+# Quickstart (Ix 0.5.0)
+
+This walkthrough takes a Lean 4 module (or `.ix` frontend source) through content-addressed compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
+
+Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` reports `4.34.1|0.5.0` and `ixck --version` reports `ixck [4.34.1|0.5.0]`).
+
+## 1. Compile a Lean Environment to Ixon
+
+Compile a Lean module (or file) with the certified Lean-to-Ixon compiler:
+
+```sh
+ix compile MyModule --out mymod.ixe
+```
+
+`mymod.ixe` is a canonical, content-addressed environment with role bindings and certificates attached.
+
+To parse and elaborate a `.ix` frontend source file directly (backed by all 4 `[CERTIFIED]` `IxCCAiur.Frontend.*` circuits) and emit or fail-closed verify an `ElabClaim`:
+
+```sh
+ix elab mymod.ix --out mymod.ixe --claim-out mymod.claim
+ix elab mymod.ix --verify-claim mymod.claim
+```
+
+## 2. Check Directly with the Standalone Certified Kernel (`ixck`)
+
+Run `ixck check` to verify the complete environment with the certified kernel (zero prover, zero CUDA):
+
+```sh
+ixck check mymod.ixe
+```
+
+To emit and later replay a canonical host admission receipt (`IXHC` v1):
+
+```sh
+ixck check mymod.ixe --host-out mymod.ixhc
+ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.ixhc
+```
+
+*(Note: `ix check-lean` and `ix verify-host` remain available for one release as deprecated aliases printing a notice to stderr; prefer `ixck check` and `ixck verify-host`.)*
+
+## 3. Prove a Single Constant on CPU
+
+Look up a constant's content address, persist a `Check` claim, prove it, and verify it:
+
+```sh
+ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
+CLAIM=$(ix claim check "$ADDR")
+PROOF=$(ix prove "$CLAIM" --ixe mymod.ixe)
+ix verify "$PROOF"
+```
+
+## 4. Prove and Aggregate a Whole Environment
+
+For larger modules or libraries (e.g. `Init`, `Std`, or Mathlib), partition the environment into shards and run the sharded prover + aggregation tree in one command:
+
+```sh
+# 1. Partition constants for the machine's RAM and GPU budget
+ix shard mymod.ixe --out mymod.ixes
+
+# 2. Prove all shards and fold into one CheckEnv aggregate root
+export AIUR_LANES_CACHE_DIR=$PWD/cache
+ix prove --ixe mymod.ixe --ixes mymod.ixes --aggregate \
+  --out-ixes mymod-proven.ixes > prove.out 2> prove.err
+
+ROOT_PROOF=$(tail -n 1 prove.out)
+```
+
+On a CPU-only machine, pass `--jobs N` to run CPU lanes. On a GPU host, set `AIUR_GPU_TRACE=generated` (or `compiled+generated` with `IX_FORMAL_COMPILED_TRACE=1`) and see [hardware.md](hardware.md).
+
+## 5. Verify the Aggregate Root
+
+```sh
+ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$ROOT_PROOF"
+```
+
+What `ix verify` enforces by default:
+- **Pinned keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
+- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
+- **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
+
+## 6. Compress to a Transparent Endpoint 1 STARK
+
+Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, 1–8 hops, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
+
+```sh
+# Transparent non-ZK (Protocol v6; 124-bit byte-ROM outer / 123-bit E2E, ideal-sponge QROM)
+SHRUNK=$(ix compress --stark "$ROOT_PROOF")
+ix verify "$SHRUNK"
+
+# Zero-knowledge / hiding by design (Protocol v6-zk; 123.7b/123b byte-ROM, 1-shard ideal-sponge QROM;
+# Lean-model ROM HVZK proved in CertiFRI, no hiding proof on the Rust prover)
+SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
+ix verify "$SHRUNK_ZK"
+```
+
+For `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 proofs verified against a pinned outer verifying key (for example, an 8-hop ~495 KiB shrunk proof of `Init+Std` or full `Mathlib`, which pure-Lean verifies in ~59–69 ms), pass `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+
+```sh
+ix verify "$SHRUNK" \
+  --outer-vk outer.vk --outer-vk-digest <64-hex-blake3> \
+  --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
+```
+
+Pass `--compact` with `--stark` or `--stark-zk` to select the smaller `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+
+## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
+
+Once an aggregate `CheckEnv` proof commits to a curated table of up to **256 constants** (a sorted canonical Merkle tree of depth ≤ 8), any individual constant in the table can be proved included in **257 bytes** (`1`-byte leaf index + `8 × 32`-byte siblings, fitting inside Fermat's 262-byte margin budget) and verified in microseconds:
+
+```sh
+# 1. Export a curated table of up to 256 constants bound to a CheckEnv root
+ix margin export --ixe mymod.ixe --consts-file famous256.txt \
+  --proof "$ROOT_PROOF" --out margin256.json
+
+# 2. Generate a compact 257-byte inclusion proof for one constant
+ix margin prove --table margin256.json MyModule.myTheorem --out theorem.ixmp
+
+# 3. Verify the 257-byte proof against the committed root (or --proof)
+ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
+  --const MyModule.myTheorem theorem.ixmp
+```
+
+If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).
+
+To build a `Reveal` claim committing to specific fields of a committed constant (`$COMM_ADDR`), write a JSON file encoding `Ix.RevealConstantInfo` (tagged by `"variant"` in `{defn, recr, axio, quot, cPrj, rPrj, iPrj, dPrj, muts}`) and pass `--info` (optionally with `--binders "$BINDERS_ADDR"`):
+
+```sh
+printf '{"variant":"defn","typ":"%s"}\n' "$TYPE_ADDR" > reveal.json
+ix claim reveal "$COMM_ADDR" --info reveal.json
+```

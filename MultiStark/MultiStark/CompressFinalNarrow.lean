@@ -1,6 +1,6 @@
 import MultiStark.BN.KzgPackedTerminal
 import MultiStark.CompressFinal
-import Blake3.Rust
+import Blake3.Pure
 
 /-! Terminal Aiur relations over the narrow last BN stage of a packed-SHPLONK
 chain (`IXAUKG01` policy), with two 128-bit public statement limbs.
@@ -169,7 +169,7 @@ def source (configuration : Final.Configuration) (headers : List Header) (key : 
     throw "invalid narrow claim headers"
   unless (headers.map (·.values)).sum == 21 do
     throw "narrow claim headers must cover the step_v1 call"
-  let keyDigest := BN.PackedTerminal.digestWords (Blake3.Rust.hash key).val
+  let keyDigest := BN.PackedTerminal.digestWords (Blake3.Pure.hash key).val
   let row : Generic.Expr Nat := .tuple [
     .array (configuration.policyDigest.map .literal),
     .array (configuration.anchors.map .literal),

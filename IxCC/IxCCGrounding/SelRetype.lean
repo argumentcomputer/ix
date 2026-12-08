@@ -38,11 +38,7 @@ open IxCC.Src (Value Slot Term CId Program Levels)
 
 universe w'
 
-/-- `λ x₀ … x_{k-1}. x_j`, every λ's datum `never`: `some (k, j)` (`k` counts the λs peeled). -/
-def selIdx : Nat → KExpr → Option (Nat × Nat)
-  | k, .lam _ b m => if m.pw = PropWhen.never then selIdx (k + 1) b else none
-  | k, .bvar i => if i < k then some (k, k - 1 - i) else none
-  | _, _ => none
+-- `selIdx` lives in production `IxCC.Ground.ExtraCheck`.
 
 /-- **A selector domain**: the function's domain `a` against the theorem's `b`. -/
 def SelDom (env : KEnv) (a b : KExpr) : Prop :=
@@ -59,23 +55,7 @@ inductive SelTele (env : KEnv) : KExpr → KExpr → Prop
   | pi {d d' b b' : KExpr} {m : BinderMeta} :
       SelDom env d d' → SelTele env b b' → SelTele env (.forallE d b m) (.forallE d' b' m)
 
-def selDomB (tab : KTab) (a b : KExpr) : Bool :=
-  a == b ||
-  match a.getAppFn with
-  | .const D vs =>
-    match tab.get? D with
-    | some (.defnInfo cv val _) =>
-      vs.length == cv.levelParams.length &&
-      match selIdx 0 val with
-      | some (k, j) => a.getAppArgs.length == k && a.getAppArgs[j]? == some b
-      | none => false
-    | _ => false
-  | _ => false
-
-def selTeleB (tab : KTab) : KExpr → KExpr → Bool
-  | .forallE d b m, .forallE d' b' m' =>
-    (d == d' && b == b' && m == m') || (m == m' && selDomB tab d d' && selTeleB tab b b')
-  | T, T' => T == T'
+-- `selDomB`, `selTeleB` live in production `IxCC.Ground.ExtraCheck`.
 
 theorem selDom_of_check {env : KEnv} {a b : KExpr} (h : selDomB (KTab.of env) a b = true) :
     SelDom env a b := by
@@ -219,10 +199,7 @@ end Agree
 
 /-! ## Retyping the reading -/
 
-/-- A definition's type replaced (other constants unchanged). -/
-def retypeCI : ConstantInfo .anon → KExpr → ConstantInfo .anon
-  | .defnInfo cv v h, T' => .defnInfo { cv with type := T' } v h
-  | ci, _ => ci
+-- `retypeCI` lives in production `IxCC.Ground.ExtraCheck`.
 
 /-- One constant of the reading against its retyping. -/
 def SelRetype1 (env : KEnv) (ci ci' : ConstantInfo .anon) : Prop :=
@@ -238,25 +215,7 @@ inductive SelRetypeL (env : KEnv) : List (ConstantInfo .anon) → List (Constant
 /-- **`env'` is the reading with some definitions' types replaced by selector-free forms.** -/
 def SelRetype (env env' : KEnv) : Prop := SelRetypeL env env.consts env'.consts
 
-/-- **The reading the check reads**: each `eqn` function of `Sl` whose stored type agrees with
-`∀ Ds, R` (the theorem's domains, its own data and result) up to selector domains, retyped so; a
-constant of a target's name is retyped only if the agreement holds of its own type (the repair: a
-reading may hold two constants of one name, and `find?` reads the first). -/
-def selEnv (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId) : KEnv :=
-  let tab := KTab.of env
-  let targets : List (KKey × KExpr) := Sl.filterMap fun c =>
-    match p.table.resolveOf c with
-    | some (.eqn thm _) =>
-      match eqnData? env (κ c) (κ thm), tab.get? (κ c) with
-      | some d, some ci =>
-        let T' := piTele (d.Ds.zipWith (fun b m => (b.1, m)) d.ms) d.R
-        if selTeleB tab ci.toConstantVal.type T' then some (κ c, T') else none
-      | _, _ => none
-    | _ => none
-  { consts := env.consts.map fun ci =>
-      match targets.find? (·.1 == ci.name) with
-      | some (_, T') => if selTeleB tab ci.toConstantVal.type T' then retypeCI ci T' else ci
-      | none => ci }
+-- `selEnv` lives in production `IxCC.Ground.ExtraCheck`.
 
 theorem selRetypeL_map {env : KEnv} {f : ConstantInfo .anon → ConstantInfo .anon} :
     ∀ (cs : List (ConstantInfo .anon)), (∀ ci ∈ cs, SelRetype1 env ci (f ci)) →

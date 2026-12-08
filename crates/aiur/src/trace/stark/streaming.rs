@@ -138,6 +138,8 @@ pub struct CircuitPopulation {
   pub padded_cells: u64,
 }
 
+pub use super::batch::PhaseTimings;
+
 /// A proof from [`Backend::prove_incremental_timed`] and its timing.
 pub struct IncrementalRun {
   pub proof: BatchProof,
@@ -145,6 +147,10 @@ pub struct IncrementalRun {
   pub trace_seconds: f64,
   /// Proving wall time, less the time it waited for witnesses.
   pub proving_seconds: f64,
+  /// Inline batch self-verification time (zero for `prove_prepared_unverified`).
+  pub verify_seconds: f64,
+  /// Per-phase streamed proving timings.
+  pub phases: PhaseTimings,
   pub population: PopulationReport,
 }
 
@@ -217,6 +223,7 @@ pub struct HostPrepared<B: WitnessField> {
   entry: String,
   args: Vec<B::Element>,
   parts: HostParts,
+  cached_plan: Option<Box<(planning::Options, planning::BatchPlan)>>,
 }
 
 impl<B: WitnessField> HostPrepared<B> {
@@ -234,6 +241,28 @@ impl<B: WitnessField> HostPrepared<B> {
 
   pub fn args(&self) -> &[B::Element] {
     &self.args
+  }
+
+  /// Attaches a [`planning::BatchPlan`] computed for `options` so proving can
+  /// reuse it when the prover's options match.
+  pub fn set_cached_plan(
+    &mut self,
+    options: planning::Options,
+    plan: planning::BatchPlan,
+  ) {
+    self.cached_plan = Some(Box::new((options, plan)));
+  }
+
+  /// Returns the cached [`planning::BatchPlan`] when it was computed for
+  /// `options`.
+  pub fn cached_plan(
+    &self,
+    options: &planning::Options,
+  ) -> Option<&planning::BatchPlan> {
+    self
+      .cached_plan
+      .as_deref()
+      .and_then(|(opts, plan)| (opts == options).then_some(plan))
   }
 
   /// Host bytes held beside the record.
@@ -273,6 +302,113 @@ fn padded(rows: usize) -> Result<usize, String> {
       .checked_next_power_of_two()
       .ok_or_else(|| "trace height overflow".into())
   }
+}
+
+/// Greedily selects shards to retain across the challenge barrier (always
+/// including shard zero, which round one commits last) and returns
+/// `(retained_mask, round2_order)` ordered by ascending `extra_peak` to
+/// minimize peak residency `max_i (extra_peak[r_i] + sum_{j >= i} s1[r_j])`.
+#[cfg(test)]
+pub(super) fn select_retained_shards(
+  s1_vram: &[u128],
+  extra_peak: &[u128],
+  vram_limit: u128,
+) -> (Vec<bool>, Vec<usize>) {
+  let shards = s1_vram.len();
+  if shards == 0 {
+    return (Vec::new(), Vec::new());
+  }
+  let mut selected = vec![0usize];
+  let fits = |candidate: &[usize]| -> bool {
+    let mut order = candidate.to_vec();
+    order.sort_by_key(|&s| (extra_peak[s], s));
+    let mut held: u128 = order.iter().map(|&s| s1_vram[s]).sum();
+    for s in order {
+      if held.saturating_add(extra_peak[s]) > vram_limit {
+        return false;
+      }
+      held = held.saturating_sub(s1_vram[s]);
+    }
+    true
+  };
+  let mut candidates: Vec<usize> = (1..shards).collect();
+  candidates.sort_by_key(|&s| (s1_vram[s], extra_peak[s], s));
+  for s in candidates {
+    let mut trial = selected.clone();
+    trial.push(s);
+    if fits(&trial) {
+      selected = trial;
+    }
+  }
+  selected.sort_by_key(|&s| (extra_peak[s], s));
+  let mut mask = vec![false; shards];
+  for &s in &selected {
+    mask[s] = true;
+  }
+  (mask, selected)
+}
+
+/// Greedily selects shards to retain across the challenge barrier while
+/// checking both Round-1 commit peaks (shards `shards-1..=0` while higher
+/// retained shards stay resident) and Round-2 co-resident peaks, without
+/// falsely rejecting small tail shards when the final solo shard runs alone.
+pub(super) fn select_retained_shards_with_r1(
+  s1_vram: &[u128],
+  s1_commit: &[u128],
+  extra_peak: &[u128],
+  vram_limit: u128,
+) -> (Vec<bool>, Vec<usize>) {
+  let shards = s1_vram.len();
+  if shards == 0 {
+    return (Vec::new(), Vec::new());
+  }
+  let mut selected = vec![0usize];
+  let fits = |candidate: &[usize]| -> bool {
+    let mut is_ret = vec![false; shards];
+    for &s in candidate {
+      is_ret[s] = true;
+    }
+    // Round 1 commits `shards-1..=0`: when committing shard `k`, all retained
+    // shards `r > k` sit in VRAM simultaneously.
+    let mut r1_held = 0u128;
+    for k in (0..shards).rev() {
+      if r1_held > 0 && r1_held.saturating_add(s1_commit[k]) > vram_limit {
+        return false;
+      }
+      if is_ret[k] {
+        r1_held = r1_held.saturating_add(s1_vram[k]);
+      }
+    }
+    // Round 2 proves retained shards in ascending `extra_peak` order: check
+    // peak whenever at least one other retained shard remains co-resident.
+    let mut order = candidate.to_vec();
+    order.sort_by_key(|&s| (extra_peak[s], s));
+    let mut held: u128 = order.iter().map(|&s| s1_vram[s]).sum();
+    for (pos, s) in order.iter().copied().enumerate() {
+      if pos + 1 < order.len()
+        && held.saturating_add(extra_peak[s]) > vram_limit
+      {
+        return false;
+      }
+      held = held.saturating_sub(s1_vram[s]);
+    }
+    true
+  };
+  let mut candidates: Vec<usize> = (1..shards).collect();
+  candidates.sort_by_key(|&s| (s1_vram[s], extra_peak[s], s));
+  for s in candidates {
+    let mut trial = selected.clone();
+    trial.push(s);
+    if fits(&trial) {
+      selected = trial;
+    }
+  }
+  selected.sort_by_key(|&s| (extra_peak[s], s));
+  let mut mask = vec![false; shards];
+  for &s in &selected {
+    mask[s] = true;
+  }
+  (mask, selected)
 }
 
 impl<B: WitnessField> Backend<'_, '_, B> {
@@ -517,6 +653,10 @@ struct ShardBin {
   max_height: usize,
   /// Number of dynamic circuits active in this shard.
   active_circuits: usize,
+  /// Summed opened committed columns (`main + stage2 + 3 * quotient_degree`)
+  /// across dynamic circuits active in this shard, used to price downstream
+  /// aggregation cost accurately when evaluating split candidates.
+  opened_cols: u128,
   /// Bitmask of distinct `log2(height)` values active in this shard
   /// (including fixed tables).
   height_mask: u64,
@@ -621,6 +761,7 @@ fn pack_pieces(
           load: 0,
           max_height: ctx.fixed_max_height,
           active_circuits: 0,
+          opened_cols: 0,
           height_mask: ctx.fixed_height_mask,
           height_cols: *ctx.fixed_cols,
         });
@@ -632,6 +773,7 @@ fn pack_pieces(
     bin.load += cost;
     bin.max_height = bin.max_height.max(h);
     bin.active_circuits += 1;
+    bin.opened_cols += (w[0] + w[1] + w[2]) as u128;
     bin.height_mask |= log_bit;
     bin.height_cols[log][0] += w[0];
     bin.height_cols[log][1] += w[1];
@@ -640,14 +782,36 @@ fn pack_pieces(
   Ok(bins)
 }
 
-/// Trade-off weight between whole trace shards and extra per-circuit openings
-/// when comparing dyadic-split thresholds in `packed_layout`. Saving one trace
-/// shard (`~2.8-3.0s` on GPU) is worth up to `OPENINGS_PER_SHARD - 1` extra
-/// `(shard, circuit)` openings in `ix_aggr` (`~0.10s` per opening); a finer
-/// split threshold that saves zero shards can never win.
-const OPENINGS_PER_SHARD: usize = 20;
+/// Trade-off weights for `layout_score`, calibrated from the in-circuit
+/// aggregator's per-opening cost model (`Q3-aiur-layout.md`):
+/// - One opened base column costs `~0.10–0.15 ms` in level-1 aggregation
+///   (`~0.22 ms` after the `1.85×` tree multiplier).
+/// - Fixed per-active-circuit opening overhead (`select_rows`, `open_batch`,
+///   `ood_loop`) equals `~4–10` opened columns (`CIRCUIT_OPENING_COL_EQUIV = 8`).
+/// - One whole trace shard costs `~4.1 s` total (`~18,600` column-equivalents;
+///   rounded conservatively to `16,000` so splitting a `3,093`-column circuit
+///   like `Blake3::compress` is priced at `~3,101` column-equivalents per extra
+///   piece instead of `1` flat opening, while narrow circuits can split freely
+///   whenever doing so saves a trace shard).
+const SHARD_COL_EQUIV: u128 = 16_000;
+const CIRCUIT_OPENING_COL_EQUIV: u128 = 8;
 
-fn layout_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
+/// Circuits at least this many committed columns wide (e.g. `Blake3::compress`
+/// at `3,093` columns) are also evaluated under width-protected dyadic split
+/// policies so trailing pieces are not split into extra openings unless the
+/// shard-count reduction genuinely outweighs re-opening all columns in
+/// aggregation.
+const WIDE_CIRCUIT_COLS: u128 = 512;
+const WIDE_DYADIC_MIN_SAVED_ROWS: u128 = 131_072;
+
+#[derive(Clone, Copy)]
+enum WideSplitPolicy {
+  Standard,
+  Protected,
+  UnsplitTail,
+}
+
+fn layout_score(bins: &[ShardBin]) -> (u128, usize, usize, usize, u128, u128) {
   let exceeds_trees: usize = bins
     .iter()
     .map(|b| {
@@ -661,19 +825,30 @@ fn layout_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
         .count()
     })
     .sum();
-  let distinct_heights: usize =
-    bins.iter().map(|b| b.height_mask.count_ones() as usize).sum();
-  let active_openings: usize = bins.iter().map(|b| b.active_circuits).sum();
+  // In-circuit `Pcs::select_rows` walks all active circuits `M` once per
+  // distinct height `D` in the shard, so height-heterogeneity cost scales
+  // with `M * D`.
+  let weighted_height_walks: usize = bins
+    .iter()
+    .map(|b| {
+      b.active_circuits.saturating_mul(b.height_mask.count_ones() as usize)
+    })
+    .sum();
+  let active_openings: u128 =
+    bins.iter().map(|b| b.active_circuits as u128).sum();
+  let opened_cols: u128 = bins.iter().map(|b| b.opened_cols).sum();
   let sum_max_heights: u128 = bins.iter().map(|b| b.max_height as u128).sum();
   let max_load: u128 = bins.iter().map(|b| b.load).max().unwrap_or(0);
   let shards = bins.len();
-  let effective_cost =
-    shards.saturating_mul(OPENINGS_PER_SHARD).saturating_add(active_openings);
+  let effective_cost = (shards as u128)
+    .saturating_mul(SHARD_COL_EQUIV)
+    .saturating_add(opened_cols)
+    .saturating_add(active_openings.saturating_mul(CIRCUIT_OPENING_COL_EQUIV));
   (
     effective_cost,
     exceeds_trees,
     shards,
-    distinct_heights,
+    weighted_height_walks,
     sum_max_heights,
     max_load,
   )
@@ -795,77 +970,108 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     };
     let mut chosen: Option<Vec<ShardBin>> = None;
     let mut first_err: Option<String> = None;
-    let mut last_pieces: Option<Vec<(u128, usize, CircuitSlice)>> = None;
-    for min_saved_cells in thresholds {
-      let mut pieces = Vec::new();
-      for (ci, &n) in rows.iter().enumerate() {
-        if self.fixed_circuit(ci) || n == 0 {
-          continue;
-        }
-        let width = self.committed_width(ci);
-        let piece_rows = piece_caps[ci];
-        let full_chunks = n / piece_rows;
-        let mut first = 0;
-        for _ in 0..full_chunks {
-          let slice =
-            CircuitSlice { first, rows: piece_rows, height: piece_rows };
-          pieces.push((piece_rows as u128 * width, ci, slice));
-          first += piece_rows;
-        }
-        let rem = n - first;
-        if rem > 0 {
-          let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
-          for part in
-            dyadic_split_with_min_cells(rem, width, max_parts, min_saved_cells)?
-          {
-            let height = padded(part)?;
-            let slice = CircuitSlice { first, rows: part, height };
-            pieces.push((height as u128 * width, ci, slice));
-            first += part;
+    let mut seen_pieces: Vec<Vec<(u128, usize, CircuitSlice)>> = Vec::new();
+    let has_wide = rows.iter().enumerate().any(|(ci, &n)| {
+      !self.fixed_circuit(ci)
+        && n > 0
+        && self.committed_width(ci) >= WIDE_CIRCUIT_COLS
+    });
+    let wide_policies: &[WideSplitPolicy] = if has_wide {
+      &[
+        WideSplitPolicy::Standard,
+        WideSplitPolicy::Protected,
+        WideSplitPolicy::UnsplitTail,
+      ]
+    } else {
+      &[WideSplitPolicy::Standard]
+    };
+    for &wide_policy in wide_policies {
+      for &min_saved_cells in &thresholds {
+        let mut pieces = Vec::new();
+        for (ci, &n) in rows.iter().enumerate() {
+          if self.fixed_circuit(ci) || n == 0 {
+            continue;
+          }
+          let width = self.committed_width(ci);
+          let piece_rows = piece_caps[ci];
+          let full_chunks = n / piece_rows;
+          let mut first = 0;
+          for _ in 0..full_chunks {
+            let slice =
+              CircuitSlice { first, rows: piece_rows, height: piece_rows };
+            pieces.push((piece_rows as u128 * width, ci, slice));
+            first += piece_rows;
+          }
+          let rem = n - first;
+          if rem > 0 {
+            let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
+            let is_wide = width >= WIDE_CIRCUIT_COLS;
+            let (circuit_max_parts, circuit_min_saved) = match wide_policy {
+              WideSplitPolicy::Protected if is_wide => (
+                max_parts,
+                min_saved_cells
+                  .max(width.saturating_mul(WIDE_DYADIC_MIN_SAVED_ROWS)),
+              ),
+              WideSplitPolicy::UnsplitTail if is_wide => (1, min_saved_cells),
+              WideSplitPolicy::Standard
+              | WideSplitPolicy::Protected
+              | WideSplitPolicy::UnsplitTail => (max_parts, min_saved_cells),
+            };
+            for part in dyadic_split_with_min_cells(
+              rem,
+              width,
+              circuit_max_parts,
+              circuit_min_saved,
+            )? {
+              let height = padded(part)?;
+              let slice = CircuitSlice { first, rows: part, height };
+              pieces.push((height as u128 * width, ci, slice));
+              first += part;
+            }
           }
         }
-      }
-      if last_pieces.as_deref() == Some(pieces.as_slice()) {
-        continue;
-      }
-      last_pieces = Some(pieces.clone());
+        if seen_pieces.iter().any(|prev| prev == &pieces) {
+          continue;
+        }
+        seen_pieces.push(pieces.clone());
 
-      let mut by_cost = pieces.clone();
-      by_cost.sort_by_key(|&(cost, ci, slice)| {
-        (
-          std::cmp::Reverse(cost),
-          std::cmp::Reverse(slice.height),
-          ci,
-          slice.first,
-        )
-      });
-      let mut by_height = pieces;
-      by_height.sort_by_key(|&(cost, ci, slice)| {
-        (
-          std::cmp::Reverse(slice.height),
-          std::cmp::Reverse(cost),
-          ci,
-          slice.first,
-        )
-      });
-      let candidates = [
-        pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
-        pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
-        pack_pieces(&by_cost, &ctx, PackMode::Compact),
-      ];
-      for candidate in candidates {
-        match candidate {
-          Ok(bins) => {
-            if chosen
-              .as_ref()
-              .is_none_or(|best| layout_score(&bins) < layout_score(best))
-            {
-              chosen = Some(bins);
-            }
-          },
-          Err(err) => {
-            first_err.get_or_insert(err);
-          },
+        let mut by_cost = pieces.clone();
+        by_cost.sort_by_key(|&(cost, ci, slice)| {
+          (
+            std::cmp::Reverse(cost),
+            std::cmp::Reverse(slice.height),
+            ci,
+            slice.first,
+          )
+        });
+        let mut by_height = pieces;
+        by_height.sort_by_key(|&(cost, ci, slice)| {
+          (
+            std::cmp::Reverse(slice.height),
+            std::cmp::Reverse(cost),
+            ci,
+            slice.first,
+          )
+        });
+        let candidates = [
+          pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
+          pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
+          pack_pieces(&by_cost, &ctx, PackMode::Compact),
+        ];
+        for candidate in candidates {
+          match candidate {
+            Ok(bins) => {
+              if chosen
+                .as_ref()
+                .is_none_or(|best| layout_score(&bins) < layout_score(best))
+              {
+                chosen = Some(bins);
+              }
+            },
+            Err(err) => {
+              first_err.get_or_insert(err);
+            },
+          }
         }
       }
     }
@@ -908,6 +1114,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     }
     let mut coverage = vec![Vec::new(); rows.len()];
     let mut lookup_budget = 1u128;
+    let mut shapes = Vec::with_capacity(layout.shards.len());
     for shard in &layout.shards {
       if shard.circuits.len() != rows.len() {
         return Err("wrong layout circuit count".into());
@@ -941,10 +1148,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           * self.system.circuits[ci].num_lookups.max(1) as u128;
       }
       self.check_shape(&active, &degrees)?;
+      shapes.push((active, degrees));
     }
     if lookup_budget >= u128::from(Val::ORDER_U64) {
       return Err("batch height/lookup budget exceeds field".into());
     }
+    self.unpinned_shards(layout.shards.len())?;
+    self.shapes_within_budget(
+      shapes.iter().map(|(a, d)| (a.as_slice(), d.as_slice())),
+    )?;
     for (ci, ranges) in coverage.iter_mut().enumerate() {
       if self.fixed_circuit(ci) {
         continue;
@@ -1297,6 +1509,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       entry: entry.to_owned(),
       args: args.to_vec(),
       parts,
+      cached_plan: None,
     })
   }
 
@@ -1319,6 +1532,31 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       retention,
       feed,
       preparation,
+      true,
+    )
+  }
+
+  /// [`Self::prove_prepared`] without the trailing inline
+  /// [`Self::verify_batch`] check, allowing callers to offload verification
+  /// onto a background CPU worker off the GPU proving lane thread.
+  pub fn prove_prepared_unverified(
+    &self,
+    prepared: &HostPrepared<B>,
+    output: &[B::Element],
+    layout: &BatchLayout,
+    retention: Retention,
+    feed: Option<&ShardFeed>,
+  ) -> Result<IncrementalRun, String> {
+    let preparation = Instant::now();
+    self.prove_from_parts(
+      &prepared.record,
+      &prepared.parts,
+      (&prepared.entry, &prepared.args, output),
+      layout,
+      retention,
+      feed,
+      preparation,
+      false,
     )
   }
 
@@ -1328,7 +1566,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
     self
-      .timed_witness_inner(prepared, shard, 0, None)
+      .timed_witness_inner(prepared, shard, 0, None, None)
       .map(|(witness, _)| witness)
   }
 
@@ -1342,6 +1580,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       &std::sync::Mutex<RangeCounts>,
       &std::sync::Mutex<Option<Vec<Vec<u64>>>>,
     )>,
+    cached_host: Option<Vec<Option<RowMajorMatrix<Val>>>>,
   ) -> Result<(PreparedWitness<Val>, ShardTime), String> {
     let start = Instant::now();
     if !std::sync::Arc::ptr_eq(
@@ -1370,18 +1609,31 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let collect_ranges = round == 0 && deferred.is_some();
 
     let populate_one =
-      |ci: usize, slice: CircuitSlice, counts: &[Vec<u64>], collect: bool| {
+      |ci: usize,
+       slice: CircuitSlice,
+       counts: &[Vec<u64>],
+       collect: bool,
+       cached_mat: Option<RowMajorMatrix<Val>>| {
         let mut time = CircuitTime::default();
-        let (trace, ranges) = self.populate_slice(
-          prepared,
-          shard,
-          rows.as_ref(),
-          counts,
-          ci,
-          slice,
-          collect,
-          &mut time,
-        )?;
+        let (trace, ranges) = if let Some(mat) = cached_mat
+          && !collect
+          && slice.height != 0
+          && mat.height() == slice.height
+          && mat.width == self.system.circuits[ci].main_width
+        {
+          (TraceSource::Host(mat), RangeCounts::default())
+        } else {
+          self.populate_slice(
+            prepared,
+            shard,
+            rows.as_ref(),
+            counts,
+            ci,
+            slice,
+            collect,
+            &mut time,
+          )?
+        };
         let (trace, lookup) = if self.gpu_lookup_only {
           let circuit = &self.system.circuits[ci];
           let widths: Vec<_> =
@@ -1430,13 +1682,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let non_fixed_done = non_fixed
         .par_iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .map(|(ci, slice)| {
+          populate_one(ci, slice, &prepared.counts, true, None)
+        })
         .collect::<Result<Vec<_>, _>>()?;
       #[cfg(not(feature = "parallel"))]
       let non_fixed_done = non_fixed
         .iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .map(|(ci, slice)| {
+          populate_one(ci, slice, &prepared.counts, true, None)
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
       let mut combined = {
@@ -1460,13 +1716,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let fixed_done = fixed
         .par_iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false, None))
         .collect::<Result<Vec<_>, _>>()?;
       #[cfg(not(feature = "parallel"))]
       let fixed_done = fixed
         .iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false, None))
         .collect::<Result<Vec<_>, _>>()?;
       for (ci, trace, lookup, time, _) in fixed_done {
         slots[ci] = Some((trace, lookup, time));
@@ -1491,21 +1747,30 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         None
       };
       let counts = cached_counts.as_deref().unwrap_or(&prepared.counts);
-      #[cfg(feature = "parallel")]
-      let populated = shard
-        .circuits
-        .par_iter()
-        .copied()
-        .enumerate()
-        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
-        .collect::<Result<Vec<_>, _>>()?;
-      #[cfg(not(feature = "parallel"))]
-      let populated = shard
+      let cached_slots: Vec<Option<RowMajorMatrix<Val>>> = cached_host
+        .filter(|v| v.len() == shard.circuits.len())
+        .unwrap_or_else(|| (0..shard.circuits.len()).map(|_| None).collect());
+      let work: Vec<(usize, CircuitSlice, Option<RowMajorMatrix<Val>>)> = shard
         .circuits
         .iter()
         .copied()
+        .zip(cached_slots)
         .enumerate()
-        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
+        .map(|(ci, (slice, mat))| (ci, slice, mat))
+        .collect();
+      #[cfg(feature = "parallel")]
+      let populated = work
+        .into_par_iter()
+        .map(|(ci, slice, mat)| {
+          populate_one(ci, slice, counts, collect_ranges, mat)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      #[cfg(not(feature = "parallel"))]
+      let populated = work
+        .into_iter()
+        .map(|(ci, slice, mat)| {
+          populate_one(ci, slice, counts, collect_ranges, mat)
+        })
         .collect::<Result<Vec<_>, _>>()?;
       let mut shard_ranges = RangeCounts::default();
       let mut traces = Vec::with_capacity(populated.len());
@@ -1611,6 +1876,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
       #[cfg(feature = "parallel")]
+      let detailed_timing =
+        std::env::var_os("AIUR_POPULATION_REPORT").is_some();
+      #[cfg(feature = "parallel")]
       let mut fill_ns = 0u64;
       let mut scratch = Scratch::default();
       if lanes == 1 {
@@ -1686,21 +1954,64 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           };
           #[cfg(feature = "parallel")]
           if span_rows >= 256 {
-            let busy = AtomicU64::new(0);
-            if count_member_gaps {
+            if detailed_timing {
+              if count_member_gaps {
+                let (span_ranges, span_ns) = span_cells
+                  .par_chunks_mut(width * 64)
+                  .enumerate()
+                  .try_fold(
+                    || (Scratch::default(), 0u64),
+                    |(mut scratch, mut ns), (batch, cells)| {
+                      let start = Instant::now();
+                      for (i, row) in cells.chunks_mut(width).enumerate() {
+                        fill_row(&mut scratch, batch * 64 + i, row)?;
+                      }
+                      ns = ns.saturating_add(
+                        u64::try_from(start.elapsed().as_nanos())
+                          .unwrap_or(u64::MAX),
+                      );
+                      Ok::<_, String>((scratch, ns))
+                    },
+                  )
+                  .map(|folded| folded.map(|(s, ns)| (s.ranges, ns)))
+                  .try_reduce(
+                    || (RangeCounts::default(), 0u64),
+                    |(a, a_ns), (b, b_ns)| {
+                      Ok((a.merge(b), a_ns.saturating_add(b_ns)))
+                    },
+                  )?;
+                ranges = ranges.merge(span_ranges);
+                fill_ns = fill_ns.saturating_add(span_ns);
+              } else {
+                let span_ns = span_cells
+                  .par_chunks_mut(width * 64)
+                  .enumerate()
+                  .try_fold(
+                    || (Scratch::default(), 0u64),
+                    |(mut scratch, mut ns), (batch, cells)| {
+                      let start = Instant::now();
+                      for (i, row) in cells.chunks_mut(width).enumerate() {
+                        fill_row(&mut scratch, batch * 64 + i, row)?;
+                      }
+                      ns = ns.saturating_add(
+                        u64::try_from(start.elapsed().as_nanos())
+                          .unwrap_or(u64::MAX),
+                      );
+                      Ok::<_, String>((scratch, ns))
+                    },
+                  )
+                  .map(|folded| folded.map(|(_, ns)| ns))
+                  .try_reduce(|| 0u64, |a, b| Ok(a.saturating_add(b)))?;
+                fill_ns = fill_ns.saturating_add(span_ns);
+              }
+            } else if count_member_gaps {
               let span_ranges = span_cells
                 .par_chunks_mut(width * 64)
                 .enumerate()
                 .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
-                  let start = Instant::now();
                   for (i, row) in cells.chunks_mut(width).enumerate() {
                     fill_row(&mut scratch, batch * 64 + i, row)?;
                   }
-                  busy.fetch_add(
-                    u64::try_from(start.elapsed().as_nanos())
-                      .unwrap_or(u64::MAX),
-                    Ordering::Relaxed,
-                  );
                   Ok::<_, String>(scratch)
                 })
                 .map(|folded| folded.map(|s| s.ranges))
@@ -1713,28 +2024,23 @@ impl<B: WitnessField> Backend<'_, '_, B> {
                 .try_for_each_init(
                   Scratch::default,
                   |scratch, (batch, cells)| {
-                    let start = Instant::now();
                     for (i, row) in cells.chunks_mut(width).enumerate() {
                       fill_row(scratch, batch * 64 + i, row)?;
                     }
-                    busy.fetch_add(
-                      u64::try_from(start.elapsed().as_nanos())
-                        .unwrap_or(u64::MAX),
-                      Ordering::Relaxed,
-                    );
                     Ok::<_, String>(())
                   },
                 )?;
             }
-            fill_ns = fill_ns.saturating_add(busy.into_inner());
           } else {
-            let start = Instant::now();
+            let start = detailed_timing.then(Instant::now);
             for (i, row) in span_cells.chunks_mut(width).enumerate() {
               fill_row(&mut scratch, i, row)?;
             }
-            fill_ns = fill_ns.saturating_add(
-              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-            );
+            if let Some(start) = start {
+              fill_ns = fill_ns.saturating_add(
+                u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+              );
+            }
           }
           #[cfg(not(feature = "parallel"))]
           for (i, row) in span_cells.chunks_mut(width).enumerate() {
@@ -1830,20 +2136,64 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             && members
               .iter()
               .any(|m| self.plan.gap_fills[m.function].is_some());
-          let busy = AtomicU64::new(0);
-          if any_member_gaps {
+          if detailed_timing {
+            if any_member_gaps {
+              let (span_ranges, span_ns) = real
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(
+                  || (Scratch::default(), 0u64),
+                  |(mut scratch, mut ns), (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_phys_row(&mut scratch, batch * 64 + i, row)?;
+                    }
+                    ns = ns.saturating_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                    );
+                    Ok::<_, String>((scratch, ns))
+                  },
+                )
+                .map(|folded| folded.map(|(s, ns)| (s.ranges, ns)))
+                .try_reduce(
+                  || (RangeCounts::default(), 0u64),
+                  |(a, a_ns), (b, b_ns)| {
+                    Ok((a.merge(b), a_ns.saturating_add(b_ns)))
+                  },
+                )?;
+              ranges = ranges.merge(span_ranges);
+              fill_ns = fill_ns.saturating_add(span_ns);
+            } else {
+              let span_ns = real
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(
+                  || (Scratch::default(), 0u64),
+                  |(mut scratch, mut ns), (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_phys_row(&mut scratch, batch * 64 + i, row)?;
+                    }
+                    ns = ns.saturating_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                    );
+                    Ok::<_, String>((scratch, ns))
+                  },
+                )
+                .map(|folded| folded.map(|(_, ns)| ns))
+                .try_reduce(|| 0u64, |a, b| Ok(a.saturating_add(b)))?;
+              fill_ns = fill_ns.saturating_add(span_ns);
+            }
+          } else if any_member_gaps {
             let span_ranges = real
               .par_chunks_mut(width * 64)
               .enumerate()
               .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
-                let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
                   fill_phys_row(&mut scratch, batch * 64 + i, row)?;
                 }
-                busy.fetch_add(
-                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                  Ordering::Relaxed,
-                );
                 Ok::<_, String>(scratch)
               })
               .map(|folded| folded.map(|s| s.ranges))
@@ -1853,27 +2203,23 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             real.par_chunks_mut(width * 64).enumerate().try_for_each_init(
               Scratch::default,
               |scratch, (batch, cells)| {
-                let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
                   fill_phys_row(scratch, batch * 64 + i, row)?;
                 }
-                busy.fetch_add(
-                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                  Ordering::Relaxed,
-                );
                 Ok::<_, String>(())
               },
             )?;
           }
-          fill_ns = fill_ns.saturating_add(busy.into_inner());
         } else {
-          let start = Instant::now();
+          let start = detailed_timing.then(Instant::now);
           for (i, row) in real.chunks_mut(width).enumerate() {
             fill_phys_row(&mut scratch, i, row)?;
           }
-          fill_ns = fill_ns.saturating_add(
-            u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-          );
+          if let Some(start) = start {
+            fill_ns = fill_ns.saturating_add(
+              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            );
+          }
         }
         #[cfg(not(feature = "parallel"))]
         for (i, row) in real.chunks_mut(width).enumerate() {
@@ -1884,7 +2230,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         ranges = ranges.merge(scratch.ranges);
       }
       #[cfg(feature = "parallel")]
-      {
+      if detailed_timing {
         time.fill = Duration::from_nanos(fill_ns);
         return Ok((
           TraceSource::Host(RowMajorMatrix::new(values, width)),
@@ -1971,7 +2317,154 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       retention,
       feed,
       preparation,
+      true,
     )
+  }
+
+  /// Plans bounded multi-shard stage-1 retention and per-shard dynamic VRAM
+  /// profiles for `layout` so small/tail shards (or whole small multi-shard
+  /// proofs) stay resident across the challenge barrier without exceeding VRAM
+  /// headroom. Returns `(retained_mask, round2_order, shard_vram)`.
+  ///
+  /// Setting `AIUR_STAGE1_RETAIN_VRAM_BYTES=0` disables extra full-Stage1
+  /// retention (only shard zero is retained as full `Stage1`).
+  pub(super) fn plan_stage1_retention(
+    &self,
+    record: &Execution<B>,
+    layout: &BatchLayout,
+    retention: Retention,
+  ) -> Result<(Vec<bool>, Vec<usize>, Vec<batch::ShardVramProfile>), String> {
+    let shards = layout.shards.len();
+    let base = self.resolve_retained_flags(shards, retention, None)?;
+    let terms = self.layout_terms(layout);
+    let generated: Vec<bool> = (0..self.system.circuits.len())
+      .map(|ci| self.generated_circuit(record, ci))
+      .collect();
+    #[cfg(feature = "cuda")]
+    let shard_record_bytes = match self.device_plans_for(record) {
+      Some(p) if record.host_population.sharded() => {
+        let prefetch = record.host_population.sharded_mode()
+          != crate::execute::ShardedMode::SingleImage;
+        Some(p.shard_record_bytes_for(self, record, layout, prefetch)?)
+      },
+      Some(p) => Some(vec![p.record_bytes(self, record)?; shards]),
+      None => None,
+    };
+    #[cfg(not(feature = "cuda"))]
+    let shard_record_bytes: Option<Vec<u64>> = {
+      let _ = record;
+      None
+    };
+    let sharded_record = record.host_population.sharded();
+    let blowup = 1u128 << self.parameters.log_blowup;
+    let shard_vram: Vec<batch::ShardVramProfile> = terms
+      .shards
+      .iter()
+      .enumerate()
+      .map(|(s, shard)| {
+        let rec = shard_record_bytes
+          .as_ref()
+          .and_then(|v| v.get(s).copied())
+          .unwrap_or(0);
+        // Non-sharded `DeviceRecord` allocations are already resident before
+        // Round 1 queries `idle_free`, and sharded records are released before
+        // quotient/FRI proving (`gpu::release_enabled()`).
+        let dynamic_rec = if sharded_record { u128::from(rec) } else { 0 };
+        let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
+        let lookup_main_cells: u128 = shard
+          .main
+          .iter()
+          .filter(|&&(ci, _)| self.system.circuits[ci].num_lookups > 0)
+          .map(|&(_, c)| c)
+          .sum();
+        let host_1x_bytes: u128 = shard
+          .main
+          .iter()
+          .filter(|&&(ci, _)| !generated[ci])
+          .map(|&(_, c)| c * 8)
+          .sum();
+        let full_1x_bytes = main_cells * 8;
+        let tallest_lde = shard.tallest as u128 * blowup;
+        let s1_resident_bytes =
+          main_cells * 8 * blowup + lookup_main_cells * 8 + tallest_lde * 64;
+        let s1_commit_bytes = main_cells * 8 * (blowup + 1)
+          + tallest_lde * 96
+          + dynamic_rec
+          + (2u128 << 30);
+        let stage2_peak = shard.population * 8 * blowup
+          + lookup_main_cells * 8
+          + tallest_lde * 160;
+        let quotient_fri_peak =
+          shard.committed * 8 * blowup + tallest_lde * 440 + (2u128 << 30);
+        let prove_total = stage2_peak.max(quotient_fri_peak);
+        let prove_extra_bytes = prove_total.saturating_sub(s1_resident_bytes);
+        batch::ShardVramProfile {
+          s1_resident_bytes,
+          s1_commit_bytes,
+          prove_extra_bytes,
+          host_1x_bytes,
+          full_1x_bytes,
+        }
+      })
+      .collect();
+    if shards <= 1 || !self.requires_regeneration(shards) {
+      let order: Vec<usize> = (0..shards).collect();
+      return Ok((base, order, shard_vram));
+    }
+    let env_budget = match std::env::var("AIUR_STAGE1_RETAIN_VRAM_BYTES") {
+      Ok(value) => {
+        let bytes = value.parse::<u64>().map_err(|error| {
+          format!("AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer: {error}")
+        })?;
+        Some(bytes)
+      },
+      Err(std::env::VarError::NotPresent) => None,
+      Err(error) => {
+        return Err(format!("AIUR_STAGE1_RETAIN_VRAM_BYTES: {error}"));
+      },
+    };
+    let fixed_vram: u128 = self
+      .system
+      .circuits
+      .iter()
+      .map(|c| {
+        c.preprocessed_height as u128
+          * (8 * (1 + blowup) * c.preprocessed_width as u128 + 64 * blowup)
+      })
+      .sum();
+    let vram_limit = match env_budget {
+      Some(0) => return Ok((base, vec![0], shard_vram)),
+      Some(bytes) => u128::from(bytes),
+      None => {
+        #[cfg(feature = "cuda")]
+        {
+          let budget = gpu::memory_budget(self.device)?;
+          // Keep full 4× Stage-1 co-residency strictly conservative (74% of
+          // device budget minus fixed tables) so extra retained full shards
+          // never inflate peak VRAM on 2.0B proofs, preserving headroom for
+          // evictable 1× device trace retention.
+          (u128::from(budget) * 74 / 100).saturating_sub(fixed_vram)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+          let _ = fixed_vram;
+          return Ok((base, vec![0], shard_vram));
+        }
+      },
+    };
+    let s1_vram: Vec<u128> =
+      shard_vram.iter().map(|v| v.s1_resident_bytes).collect();
+    let s1_commit: Vec<u128> =
+      shard_vram.iter().map(|v| v.s1_commit_bytes).collect();
+    let extra_peak: Vec<u128> =
+      shard_vram.iter().map(|v| v.prove_extra_bytes).collect();
+    let (mask, order) = select_retained_shards_with_r1(
+      &s1_vram,
+      &s1_commit,
+      &extra_peak,
+      vram_limit,
+    );
+    Ok((mask, order, shard_vram))
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -1984,6 +2477,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     retention: Retention,
     feed: Option<&ShardFeed>,
     preparation: Instant,
+    verify: bool,
   ) -> Result<IncrementalRun, String> {
     self.validate_layout(&host.rows, layout)?;
     if layout.memory_intervals != self.record_shape(record)?.memory_intervals {
@@ -2006,15 +2500,32 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let times = std::sync::Mutex::new(Vec::new());
     let host_ranges = std::sync::Mutex::new(RangeCounts::default());
     let final_counts = std::sync::Mutex::new(None);
+    let (retained_mask, round2_order, shard_vram) =
+      self.plan_stage1_retention(record, layout, retention)?;
+    let host_cache_bytes = batch::configured_host_trace_cache_bytes()?;
+    let host_cache =
+      batch::HostTraceCache::new(layout.shards.len(), host_cache_bytes);
     // A pipelined supply of one shard overlaps the proving of the previous
     // one, and its witness prefetches its device image: reserve that image
     // before the previous witness is handed over.
     #[cfg(feature = "cuda")]
-    let order = self.supply_order(layout.shards.len(), retention);
+    let order = Self::supply_order_with_retained(
+      layout.shards.len(),
+      &retained_mask,
+      self.system.config.stage_1_pinning(),
+    );
     #[cfg(feature = "cuda")]
     let pipelined = Self::pipelines(&order, feed);
     let proving = Instant::now();
-    let streamed = self.prove_streamed_scheduled(
+    let schedule = batch::StreamSchedule {
+      retained: Some(&retained_mask),
+      round2_order: Some(&round2_order),
+      verify,
+      allow_1x_retention: true,
+      shard_vram: Some(&shard_vram),
+      host_cache: (host_cache_bytes > 0).then_some(&host_cache),
+    };
+    let streamed = self.prove_streamed_scheduled_with(
       entry,
       args,
       output,
@@ -2023,16 +2534,22 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         memory_intervals: layout.memory_intervals.clone(),
         retention,
       },
+      schedule,
       feed,
       |round, shard| {
         let deferred = prepared
           .deferred_host_ranges
           .then_some((&host_ranges, &final_counts));
+        let prove_round =
+          if self.system.config.stage_1_pinning() { 2 } else { 1 };
+        let cached_host =
+          (round == prove_round).then(|| host_cache.take(shard)).flatten();
         let (witness, time) = self.timed_witness_inner(
           &prepared,
           &layout.shards[shard],
           round,
           deferred,
+          cached_host,
         )?;
         #[cfg(feature = "cuda")]
         if pipelined
@@ -2059,6 +2576,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       proof: streamed.proof,
       trace_seconds: preparation_seconds + population.population_seconds,
       proving_seconds: wall.saturating_sub(streamed.stall).as_secs_f64(),
+      verify_seconds: streamed.phases.verify_seconds,
+      phases: streamed.phases,
       population,
     })
   }
@@ -2210,7 +2729,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       {
         height_limit = Some(batch.max_rows / 2);
       } else {
-        limit /= 2;
+        limit = (limit * 3 / 4).min(limit.saturating_sub(1)).max(1);
       }
       previous = Some(batch);
     }

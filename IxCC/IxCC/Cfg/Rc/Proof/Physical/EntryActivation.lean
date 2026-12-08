@@ -54,7 +54,7 @@ theorem checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
   checked_owned_bodyN checked sourceLookup
 
 /-- Actual checked entry constructs the complete source/native activation over the typing
-context, including `@borrowed`, `@unique`, and `priv` isolation invariants. All register-name
+context, including `@[borrowed]`, `@[unique]`, and `priv` isolation invariants. All register-name
 bounds, the body, its scope and the entry layout come from admission; the arguments' denotation,
 counts, reachability, uniqueness, and words are the caller's concrete state. -/
 theorem entry_activationN {config : Rt.Config} {F : Fir.Program}

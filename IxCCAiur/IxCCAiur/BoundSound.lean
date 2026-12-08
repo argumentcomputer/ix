@@ -18,9 +18,12 @@ Implements the specification-level chip link rule (`BoundSound`) for binding sel
    - `BoundSound P cert world g chip`: bundles `firSpec`, `chip_spec`, `body_spec`
      (`firSpec vs v → ∃ k, Fir.run P k g vs = .ok v`), and `redirect` (calls to
      `Prog::f<g>` evaluate via `chip`).
-   - `body_spec_of_front_fir_nat` and `body_spec_of_front_fir_obs`: discharge `body_spec`
-     directly from `IxCC.Recheck.front_fir_structured_forward` and any translator totality
-     theorem.
+   - `body_spec_of_front_fir_nat`, `body_spec_of_front_fir_obs`, `body_spec_of_front_fir_obs_of_vr`,
+     `body_spec_of_front_fir_rel`, `body_spec_of_front_fir_rel_of_vr`,
+     `body_spec_of_front_fir_clocked`, and `body_spec_of_front_fir_clocked_of_vr`:
+     discharge `body_spec` directly from `IxCC.Recheck.front_fir_structured_forward_vr` /
+     `front_fir_structured_forward_vr_eq` (`IxCC.Fir.Proof.vr_obsV_injective`) and any
+     translator totality theorem.
 2. **`BoundLoweredWorld` and world masking (`maskBoundWorld`)**:
    - `maskBoundWorld world boundFids` masks bound `Prog::f<g>` / `Prog::f<g>_slow` entries
      to `.error`, discharging `TypedLoweredWorld P cert sched lp (maskBoundWorld ...)`
@@ -244,8 +247,10 @@ theorem body_spec_of_front_fir_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
   exact ⟨kFir, hwEq ▸ hFirOk⟩
 
 /-- General observation-based `body_spec` generator: whenever `Fir.obsV` is injective on
-`v`'s observation (i.e. `Fir.obsV w = f.srcObs vSrc → w = v`), `front_fir_structured_forward`
-discharges `BoundSound.body_spec` for arbitrary structured return values (such as 8-word digests). -/
+`VR`-valid Fir values matching `v`'s observation
+(i.e. `(∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) → f.srcObs vSrc = IxCC.Fir.obsV w → w = v`),
+`front_fir_structured_forward_vr_of_arity` discharges `BoundSound.body_spec` for arbitrary
+structured return values (such as 8-word digests or `Bool` constructors). -/
 theorem body_spec_of_front_fir_obs {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
     {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
     (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -259,13 +264,91 @@ theorem body_spec_of_front_fir_obs {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
         f.CoveredFO cfg c idx vs.length ∧
         (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
         IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
-        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = v)) :
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = v)) :
     ∀ vs v, firSpec vs v → ∃ k, IxCC.Fir.run f.fir k g vs = .ok v := by
   intro vs v hspec
   obtain ⟨srcArgs, kSrc, vSrc, hargs, hcov, har, hSrcRun, hinj⟩ := htrans vs v hspec
-  obtain ⟨kFir, w, hFirOk, hObs⟩ :=
-    IxCC.Recheck.front_fir_structured_forward hf hsrc hexp hargs hcov har hSrcRun
-  exact ⟨kFir, (hinj w hObs) ▸ hFirOk⟩
+  obtain ⟨kFir, vAnf, w, hFirOk, hvr, hObs, -⟩ :=
+    IxCC.Recheck.front_fir_structured_forward_vr_of_arity hf hsrc hexp hargs hcov har hSrcRun
+  exact ⟨kFir, (hinj w ⟨vAnf, hvr⟩ hObs) ▸ hFirOk⟩
+
+/-- Direct `VR`-injective `body_spec` generator with automatic arity discharge from
+`ExactDeclaredFO` (no external `har` hypothesis needed): derives `w = v` automatically from
+`∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v`, `f.srcObs vSrc = some o`, and
+`IxCC.Fir.obsV v = some o` via `IxCC.Recheck.front_fir_structured_forward_vr_eq`
+(`IxCC.Fir.Proof.vr_obsV_injective`). -/
+theorem body_spec_of_front_fir_obs_of_vr {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ vs v, firSpec vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV v = some o) :
+    ∀ vs v, firSpec vs v → ∃ k, IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro vs v hspec
+  obtain ⟨srcArgs, kSrc, vSrc, o, hargs, hexact, hSrcRun, hvrV, hoSrc, hoV⟩ := htrans vs v hspec
+  exact IxCC.Recheck.front_fir_structured_forward_vr_eq hf hsrc hexp hargs hexact hSrcRun
+    hvrV hoSrc hoV
+
+/-- Generic `VR`-restricted injectivity discharger (`S2-2`): for any `VR`-valid Fir value `v`
+with observable `IxCC.Fir.obsV v = some o` (including structured multi-field constructors such
+as 8-word `DigestWords`), the `VR`-restricted injectivity premise of `body_spec_of_front_fir_obs`,
+`body_spec_of_front_fir_rel`, and `body_spec_of_front_fir_clocked` holds immediately via
+`IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_vr_obs_inj {A : IxCC.Anf.Program} {v : IxCC.Fir.Val} {o : IxCC.Sem.Obs}
+    (hvrV : ∃ vAnf0, IxCC.Fir.Proof.VR A vAnf0 v)
+    (hobsV : IxCC.Fir.obsV v = some o) :
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some o = IxCC.Fir.obsV w → w = v := by
+  intro w ⟨vAnf, hvrW⟩ hobs
+  obtain ⟨vAnf0, hvr0⟩ := hvrV
+  exact IxCC.Fir.Proof.vr_obsV_injective hvrW hvr0 hobs.symm hobsV
+
+/-- Compile-time non-vacuity check (`S2-2`): for any real `VR`-valid nullary constructor value
+`v = Fir.Val.ctor ci []` (e.g., `Bool.true` with `CtorInfo.ofKey A.ctors (.src c) = some ci`
+and `ci.arity = 0`), the `VR`-restricted injectivity premise
+`∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) → some (.ctor c []) = IxCC.Fir.obsV w → w = v`
+is provably inhabited via `IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_ctor_nullary_obs_inj_nonvacuous
+    {A : IxCC.Anf.Program} {c : IxCC.Src.CId} {ci : CtorInfo}
+    (hci : CtorInfo.ofKey A.ctors (.src c) = some ci)
+    (harity : ci.arity = 0) :
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some (IxCC.Sem.Obs.ctor c []) = IxCC.Fir.obsV w →
+      w = IxCC.Fir.Val.ctor ci [] := by
+  have hvrV : ∃ vAnf0, IxCC.Fir.Proof.VR A vAnf0 (.ctor ci []) :=
+    ⟨.con (.src c) [], IxCC.Fir.Proof.VR.con hci .nil (by simp [harity])⟩
+  have hobsV : IxCC.Fir.obsV (.ctor ci []) = some (.ctor c []) := by
+    simp [IxCC.Fir.obsV, IxCC.Fir.Proof.ofKey_key hci, IxCC.Fir.obsList]
+  exact body_spec_vr_obs_inj hvrV hobsV
+
+/-- Concrete closed non-vacuity witness (`S2-2`): instantiates
+`body_spec_ctor_nullary_obs_inj_nonvacuous` for a concrete `Bool.true` constructor table row
+(`key = .src 1`, `tag = 1`, `arity = 0`), discharging `CtorInfo.ofKey` and `ci.arity = 0`
+definitionally (`rfl`). -/
+example :
+    let A : IxCC.Anf.Program := {
+      globals := .leaf
+      size := 0
+      roots := []
+      ctors := [{ key := .src 1, tag := 1, arity := 0 }]
+      known := {}
+    }
+    let ci : CtorInfo := { key := .src 1, tag := 1, nobj := 0, nscalar := 0, fieldKinds := [] }
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some (IxCC.Sem.Obs.ctor 1 []) = IxCC.Fir.obsV w →
+      w = IxCC.Fir.Val.ctor ci [] :=
+  body_spec_ctor_nullary_obs_inj_nonvacuous rfl rfl
 
 omit [Field F] [DecidableEq F] in
 /-- Observation injectivity for `Nat` literals (`Fir.obsV w = some (.nat n) → w = .lit (.nat n)`). -/
@@ -371,7 +454,7 @@ theorem body_spec_of_front_fir_prim_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Sr
 /-- Concrete `body_spec` discharger for structured-return non-stub bindings (`ixvm.bytes.*`,
 `ixvm.codec.*`, `ixvm.map.*`, `ixvm.prim.*`, and `Blake3.Pure` once `H1` unifies on `PureVerify`),
 parameterized by the Lean specification function `fLean : α → β` and constructor/value encoder
-`encOut : β → IxCC.Fir.Val`. -/
+`encOut : β → IxCC.Fir.Val`, with `VR`-restricted observation injectivity. -/
 theorem body_spec_of_front_fir_rel {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
     {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
     (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -386,10 +469,40 @@ theorem body_spec_of_front_fir_rel {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
         f.CoveredFO cfg c idx vs.length ∧
         (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
         IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
-        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = encOut (fLean a))) :
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = encOut (fLean a))) :
     ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (encOut (fLean a)) := by
   intro vs a henc
   exact body_spec_of_front_fir_obs hf hsrc hexp
+    (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = encOut (fLean a'))
+    (fun vs' v' ⟨a', ha', hv'⟩ => by
+      subst hv'
+      exact htrans vs' a' ha')
+    vs (encOut (fLean a)) ⟨a, henc, rfl⟩
+
+/-- Direct `VR`-injective relational `body_spec` discharger for structured-return bindings with
+automatic arity discharge from `ExactDeclaredFO` (no external `har` hypothesis needed): derives
+`w = encOut (fLean a)` automatically via `IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_of_front_fir_rel_of_vr {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {α β : Type} {encIn : List IxCC.Fir.Val → α → Prop} {encOut : β → IxCC.Fir.Val}
+    {fLean : α → β}
+    (htrans : ∀ vs a, encIn vs a →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 (encOut (fLean a))) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV (encOut (fLean a)) = some o) :
+    ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (encOut (fLean a)) := by
+  intro vs a henc
+  exact body_spec_of_front_fir_obs_of_vr hf hsrc hexp
     (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = encOut (fLean a'))
     (fun vs' v' ⟨a', ha', hv'⟩ => by
       subst hv'
@@ -416,8 +529,43 @@ def BoundSoundCallRel (P : Program) (cert : ShapeCert) (world : World F)
       EvalFnN world d' (qualified (funName g)) ws h r h' →
       ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h')
 
-/-- Lift any depth-independent `ChipSpec` into `BoundSoundCallRel` given a call-depth-relative
-`body_spec` and depth-bounded redirect. -/
+/-- Depth-indexed TVR-level behavioral contract connecting a verified Aiur chip `chip` to a
+depth-indexed relational `Fir` specification `firSpec d' vs v` (allowing recursive chips to
+expose input-size / step bounds derived from `EvalFnN` depth `d'`). -/
+structure ChipSpecN (P : Program) (cert : ShapeCert) (world : World F) (g : FunId)
+    (chip : String) (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
+  chip_specN : ∀ (fd : Fun), P.fun? g = some fd →
+    ∀ (d' : Nat) (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
+      (r : SourceValue F) (h' : Heap F),
+      TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn g).params vs →
+      EvalFnN world d' chip ws h r h' →
+      ∃ v, firSpec d' vs v ∧ TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r
+
+theorem ChipSpec.toChipSpecN {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : ChipSpec P cert world g chip firSpec) :
+    ChipSpecN P cert world g chip (fun _ vs v => firSpec vs v) where
+  chip_specN := fun fd hfun _ vs ws h r h' htvrs hvsOk evN =>
+    hchip.chip_spec fd hfun vs ws h r h' htvrs hvsOk evN.toEvalFn
+
+/-- Lift a genuine depth-indexed `ChipSpecN` into `BoundSoundCallRel`, threading the depth-derived
+input/recursion bound inside `firSpec d' vs v` into `hbody`. -/
+theorem BoundSoundCallRel.ofChipSpecN {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {budget : Nat → Nat}
+    {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : ChipSpecN P cert world g chip firSpec)
+    (hbody : ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.evalCall P k g vs = .ok v)
+    (hred : ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BoundSoundCallRel P cert world g chip budget :=
+  ⟨firSpec, hchip.chip_specN, hbody, hred⟩
+
+/-- Lift a depth-independent `ChipSpec` (for O(1) non-recursive chips) into `BoundSoundCallRel`
+given a `body_spec` and depth-bounded redirect. For recursive chips whose `Fir` clock depends on
+input size, use `BoundSoundCallRel.ofChipSpecN` instead so `firSpec d' vs v` carries the
+`EvalFnN`-derived input bound into `hbody`. -/
 theorem BoundSoundCallRel.ofChipSpec {P : Program} {cert : ShapeCert} {world : World F}
     {g : FunId} {chip : String} {budget : Nat → Nat}
     {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
@@ -427,10 +575,7 @@ theorem BoundSoundCallRel.ofChipSpec {P : Program} {cert : ShapeCert} {world : W
       EvalFnN world d' (qualified (funName g)) ws h r h' →
       ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
     BoundSoundCallRel P cert world g chip budget :=
-  ⟨fun _ => firSpec,
-   fun fd hfun _ vs ws h r h' htvrs hvsOk evN =>
-     hchip.chip_spec fd hfun vs ws h r h' htvrs hvsOk evN.toEvalFn,
-   hbody, hred⟩
+  BoundSoundCallRel.ofChipSpecN hchip.toChipSpecN hbody hred
 
 /-- Depth-preserving redirect whenever `qualified (funName g)` prepares identically to `chip`. -/
 theorem BoundSoundCallRel.redirect_of_prepare_eq {world : World F} {g : FunId} {chip : String}
@@ -500,14 +645,25 @@ section BoundWorld
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- Whether a qualified Aiur symbol belongs to a compiled Fir user function (`Prog::f*`)
-or lifted join point (`Prog::j*`). No standard-library or arithmetic/coercion helper
-starts with `"Prog::f"` or `"Prog::j"`. -/
+/-- Whether a qualified Aiur symbol belongs to a generated entrypoint wrapper
+(`Prog::main*`, `Prog::params_main*`, or `IxVM::verify_claim`) that dispatches
+directly to compiled Fir user functions. -/
+def isEntryQName (nm : String) : Bool :=
+  match nm.toList with
+  | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'm' :: 'a' :: 'i' :: 'n' :: _ => true
+  | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'p' :: 'a' :: 'r' :: 'a' :: 'm' :: 's' :: '_' :: 'm' :: 'a' :: 'i' :: 'n' :: _ => true
+  | 'I' :: 'x' :: 'V' :: 'M' :: ':' :: ':' :: 'v' :: 'e' :: 'r' :: 'i' :: 'f' :: 'y' :: '_' :: 'c' :: 'l' :: 'a' :: 'i' :: 'm' :: [] => true
+  | _ => false
+
+/-- Whether a qualified Aiur symbol belongs to a compiled Fir user function (`Prog::f*`),
+lifted join point (`Prog::j*`), or generated entrypoint wrapper (`Prog::main*`,
+`Prog::params_main*`, `IxVM::verify_claim`). No standard-library or arithmetic/coercion
+helper has one of these names. -/
 def isUserFunQName (nm : String) : Bool :=
   match nm.toList with
   | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'f' :: _ => true
   | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'j' :: _ => true
-  | _ => false
+  | _ => isEntryQName nm
 
 /-- Whether an Aiur symbol (either plain `Prog::f*`/`Prog::j*` or a `$`-mangled
 generic instance of one) refers to a compiled Fir user function or join point. -/
@@ -568,6 +724,11 @@ theorem isUserFunQName_jpFunName (fid uid : Nat) :
   simp [isUserFunQName, qualified, moduleName, jpFunName, String.toList_append, String.toList_ofList]
 
 omit [Field F] [DecidableEq F] in
+theorem isUserFunQName_entryName (i : Nat) :
+    isUserFunQName (qualified (entryName i)) = true := by
+  simp [isUserFunQName, isEntryQName, qualified, moduleName, entryName, String.toList_append, String.toList_ofList]
+
+omit [Field F] [DecidableEq F] in
 theorem isUserFunSymbol_of_noDollar {nm : String} (h : nm.toList.head? ≠ some '$') :
     isUserFunSymbol nm = isUserFunQName nm := by
   unfold isUserFunSymbol
@@ -596,6 +757,12 @@ theorem isUserFunSymbol_jpFunName (fid uid : Nat) :
     isUserFunSymbol (qualified (jpFunName fid uid)) = true := by
   rw [isUserFunSymbol_of_noDollar (by simp [qualified, moduleName, String.toList_append])]
   exact isUserFunQName_jpFunName fid uid
+
+omit [Field F] [DecidableEq F] in
+theorem isUserFunSymbol_entryName (i : Nat) :
+    isUserFunSymbol (qualified (entryName i)) = true := by
+  rw [isUserFunSymbol_of_noDollar (by simp [qualified, moduleName, String.toList_append])]
+  exact isUserFunQName_entryName i
 
 omit [Field F] [DecidableEq F] in
 theorem isBoundFunQName_false_of_not_user (boundFids : List FunId) {nm : String}
@@ -1132,12 +1299,13 @@ private theorem exprCallsBool_of_noUserCalls {e : Lower.Expr} (h : noUserCallsEx
 omit [Field F] [DecidableEq F] in
 theorem noUserCallName_of_first_char {nm : String} {c : Char} {rest : List Char}
     (hl : nm.toList = c :: rest)
-    (h1 : c ≠ 'f') (h2 : c ≠ 'j') (h3 : c ≠ 'P') (h4 : c ≠ '$') :
+    (h1 : c ≠ 'f') (h2 : c ≠ 'j') (h3 : c ≠ 'P') (h4 : c ≠ '$')
+    (h5 : c ≠ 'm' := by decide) (h6 : c ≠ 'p' := by decide) (h7 : c ≠ 'I' := by decide) :
     noUserCallName nm = true := by
   unfold noUserCallName qualifyName
   split
-  · simp [isUserFunQName, hl, h3, h4]
-  · simp [isUserFunQName, qualified, moduleName, String.toList_append, hl, h1, h2]
+  · simp [isUserFunQName, isEntryQName, hl, h3, h4, h7]
+  · simp [isUserFunQName, isEntryQName, qualified, moduleName, String.toList_append, hl, h1, h2, h5, h6]
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCallName_dataToObjFnName (d : Nat) :
@@ -5873,6 +6041,226 @@ theorem blake3_hash_words_boundSound_of_check {P : Program} {cert : ShapeCert}
 
 end Blake3Instantiation
 
+/-! ## Section 5.5: Clock-Bounded Redirect & `FrontFir` Dischargers (`S7-3`) -/
+
+section ClockedRedirectHelpers
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Reflexive depth-preserving redirect when `chip = qualified (funName g)` directly
+(e.g. adapted `KernelPrim`, `Blake3`, or `BytesPrim` precompile stubs emitted inline at
+`Prog::f<g>`). -/
+theorem evalFnN_redirect_refl {world : World F} {g : FunId} :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      EvalFnN world d' (qualified (funName g)) ws h r h' :=
+  fun _ _ _ _ _ ev => ev
+
+/-- Reflexive `≤`-depth redirect when `chip = qualified (funName g)` directly. -/
+theorem evalFnN_redirect_refl_le {world : World F} {g : FunId} :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' (qualified (funName g)) ws h r h' :=
+  fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩
+
+/-- Depth-decreasing redirect for a 1-argument canonical forwarding stub
+`Prog::f<g>(p0) = chip(p0)`. -/
+theorem evalFnN_redirect_of_direct_call1 {world : World F} {g : FunId}
+    {chip p0 : String}
+    (hwf : WorldHasFn world (qualified (funName g)) [p0]
+      (.call chip (some []) [.var p0])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr (.call chip (some []) [.var p0] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | _⟩
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hnil =>
+        cases hnil
+        cases ev0 with
+        | var hlk =>
+          simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true, Option.some.injEq,
+            Prod.mk.injEq, true_and] at hlk
+          subst hlk
+          have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+            simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+          rw [hsym] at hfn
+          exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Depth-decreasing redirect for a 2-argument canonical forwarding stub
+`Prog::f<g>(p0, p1) = chip(p0, p1)`. -/
+theorem evalFnN_redirect_of_direct_call2 {world : World F} {g : FunId}
+    {chip p0 p1 : String} (hne : p0 ≠ p1)
+    (hwf : WorldHasFn world (qualified (funName g)) [p0, p1]
+      (.call chip (some []) [.var p0, .var p1])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr (.call chip (some []) [.var p0, .var p1] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | ⟨w1, _ | _⟩⟩
+  · simp at hlen
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hrest1 =>
+        cases hrest1 with
+        | cons ev1 hnil =>
+          cases hnil
+          cases ev0 with
+          | var hlk0 =>
+            cases ev1 with
+            | var hlk1 =>
+              simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true, Option.some.injEq,
+                Prod.mk.injEq, true_and] at hlk0
+              subst hlk0
+              have hneB : (p0 == p1) = false := beq_false_of_ne hne
+              simp only [List.zip, List.zipWith, List.find?, hneB, beq_self_eq_true,
+                Option.some.injEq, Prod.mk.injEq, true_and] at hlk1
+              subst hlk1
+              have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+                simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+              rw [hsym] at hfn
+              exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Depth-decreasing redirect for a 3-argument canonical forwarding stub
+`Prog::f<g>(p0, p1, p2) = chip(p0, p1, p2)`. -/
+theorem evalFnN_redirect_of_direct_call3 {world : World F} {g : FunId}
+    {chip p0 p1 p2 : String} (h01 : p0 ≠ p1) (h02 : p0 ≠ p2) (h12 : p1 ≠ p2)
+    (hwf : WorldHasFn world (qualified (funName g)) [p0, p1, p2]
+      (.call chip (some []) [.var p0, .var p1, .var p2])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr
+      (.call chip (some []) [.var p0, .var p1, .var p2] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | ⟨w1, _ | ⟨w2, _ | _⟩⟩⟩
+  · simp at hlen
+  · simp at hlen
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hrest1 =>
+        cases hrest1 with
+        | cons ev1 hrest2 =>
+          cases hrest2 with
+          | cons ev2 hnil =>
+            cases hnil
+            cases ev0 with
+            | var hlk0 =>
+              cases ev1 with
+              | var hlk1 =>
+                cases ev2 with
+                | var hlk2 =>
+                  simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk0
+                  subst hlk0
+                  have h01b : (p0 == p1) = false := beq_false_of_ne h01
+                  simp only [List.zip, List.zipWith, List.find?, h01b, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk1
+                  subst hlk1
+                  have h02b : (p0 == p2) = false := beq_false_of_ne h02
+                  have h12b : (p1 == p2) = false := beq_false_of_ne h12
+                  simp only [List.zip, List.zipWith, List.find?, h02b, h12b, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk2
+                  subst hlk2
+                  have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+                    simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+                  rw [hsym] at hfn
+                  exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Discharge a depth-relative `hBody` obligation from a concrete clock witness `clockFn`
+whose `Fir.run` evaluates to `v` within `budget d'`. -/
+theorem body_spec_of_clock_fn {P : Program} {g : FunId}
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (clockFn : Nat → List IxCC.Fir.Val → Nat)
+    (hRun : ∀ d' vs v, firSpec d' vs v → IxCC.Fir.run P (clockFn d' vs) g vs = .ok v)
+    (hLe : ∀ d' vs v, firSpec d' vs v → clockFn d' vs ≤ budget d') :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run P k g vs = .ok v :=
+  fun d' vs v hs => ⟨clockFn d' vs, hLe d' vs v hs, hRun d' vs v hs⟩
+
+/-- Upgrade an unbounded `FrontFir` forward simulation witness (`body_spec_of_front_fir_obs`,
+whose `IxCC.Recheck.front_fir_structured_forward_vr_of_arity` retains `VR` without exposing a
+Fir clock bound) to a depth-relative `hBody` witness once an explicit per-call clock bound
+`hClock` is given (discharging `Fir.run` agreement from `FrontFir` + monotonicity
+`IxCC.Fir.run_mono`). -/
+theorem body_spec_of_front_fir_clocked
+    {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : IxCC.Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ d' vs v, firSpec d' vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        f.CoveredFO cfg c idx vs.length ∧
+        (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = v))
+    (hClock : ∀ d' vs v, firSpec d' vs v →
+      ∃ k w, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok w) :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro d' vs v hs
+  obtain ⟨kUnb, hRunUnb⟩ := body_spec_of_front_fir_obs hf hsrc hexp
+    (firSpec := firSpec d') (fun vs' v' hs' => htrans d' vs' v' hs') vs v hs
+  obtain ⟨kB, wB, hkB, hRunB⟩ := hClock d' vs v hs
+  have hwEq : wB = v := by
+    have hmono := IxCC.Fir.run_mono f.fir g vs
+    have h1 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok wB :=
+      (hmono (Nat.le_max_left kB kUnb) (by dsimp only; rw [hRunB]; intro h; cases h)).trans hRunB
+    have h2 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok v :=
+      (hmono (Nat.le_max_right kB kUnb) (by dsimp only; rw [hRunUnb]; intro h; cases h)).trans hRunUnb
+    rw [h1] at h2
+    cases h2
+    rfl
+  subst hwEq
+  exact ⟨kB, hkB, hRunB⟩
+
+/-- Direct `VR`-injective clocked `body_spec` discharger with automatic arity discharge from
+`ExactDeclaredFO` (no external `har` hypothesis needed): combines
+`IxCC.Recheck.front_fir_structured_forward_vr_eq_clocked` (`IxCC.Fir.Proof.vr_obsV_injective`)
+with a per-call clock witness `hClock`. -/
+theorem body_spec_of_front_fir_clocked_of_vr
+    {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : IxCC.Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ d' vs v, firSpec d' vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV v = some o)
+    (hClock : ∀ d' vs v, firSpec d' vs v →
+      ∃ k w, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok w) :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro d' vs v hs
+  obtain ⟨srcArgs, kSrc, vSrc, o, hargs, hexact, hSrcRun, hvrV, hoSrc, hoV⟩ := htrans d' vs v hs
+  exact IxCC.Recheck.front_fir_structured_forward_vr_eq_clocked hf hsrc hexp hargs hexact
+    hSrcRun hvrV hoSrc hoV (hClock d' vs v hs)
+
+end ClockedRedirectHelpers
+
 /-! ## Section 6: Standard Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.BoundLink.typed_backward_sound_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -5903,8 +6291,36 @@ end Blake3Instantiation
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_of_front_fir_rel
 
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_obs
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_obs_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_obs_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_rel_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_rel_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_clocked
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_clocked_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_clocked_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_ctor_nullary_obs_inj_nonvacuous' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_ctor_nullary_obs_inj_nonvacuous
+
 /-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms BoundSoundCallRel.evalFnN_sound
+
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.ofChipSpecN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms BoundSoundCallRel.ofChipSpecN
 
 end IxCC.AiurBackend.BoundLink

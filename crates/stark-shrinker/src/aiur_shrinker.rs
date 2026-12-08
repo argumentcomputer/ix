@@ -42,7 +42,7 @@
 //! - **Shape disclosure**: unless `AiurShrinkerOptions::fixed_outer_shape` is
 //!   set (it is off by default), the outer proof's active-circuit set and
 //!   per-circuit heights depend on the witness and are visible in the proof,
-//!   including under `--stark-128-zk`. The verifier does not require a fixed
+//!   including under `--stark-zk`. The verifier does not require a fixed
 //!   shape.
 
 use crate::{
@@ -55,6 +55,11 @@ use crate::{
   },
   params::OuterFriParams,
   public_args,
+  tiling2_backend::{
+    DEFAULT_TILING2_LOOKUP_GROUP_SIZE, Tiling2ClaimShape, Tiling2FixedMatrices,
+    Tiling2Layout, Tiling2OuterBackend, Tiling2OuterConfig,
+    Tiling2PinnedVkVerifier,
+  },
 };
 use aiur::{
   artifact::Package,
@@ -70,7 +75,7 @@ use aiur::{
   },
 };
 use multi_stark::{
-  p3_adapter::zk::ZK_RANDOMIZER_WIDTH,
+  p3_adapter::zk::{ZK_LEAF_SALT_BYTES, ZK_RANDOMIZER_WIDTH},
   p3_field::{PrimeCharacteristicRing, PrimeField64},
   types::Val,
 };
@@ -78,7 +83,11 @@ use stark_key::security::min_zk_log_degree_for_arity;
 use stark_verifier::compress_wrap::{
   self, Capacities, Layout, Statement, WideExporter, Wrapper,
 };
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+  path::{Path, PathBuf},
+  sync::Arc,
+  time::Instant,
+};
 
 pub use stark_verifier::compress_wrap::{
   Exporter as WideExportTool, Layout as Hop1Layout,
@@ -95,10 +104,12 @@ pub const AIUR_CODEC_COMPACT_V1: u8 = 1;
 /// Domain-separation context for independent v3 Aiur shrinker VK pinning.
 const AIUR_SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/aiur-wide/v3/vk";
 
-/// Maximum supported recursion hops for the v3 Aiur STARK shrinker.
-pub const MAX_AIUR_HOPS: u8 = 2;
+/// Maximum supported recursion hops for the v3 Aiur STARK shrinker (up to
+/// 8-hop `<500 KiB` chains, including 4-hop synthetic/compact chains and
+/// up to 8-hop real-root `11.9 MiB` `IXAGGR2` chains ending in `LeanTiling2V1`).
+pub const MAX_AIUR_HOPS: u8 = 8;
 
-/// Default outer FRI parameters for `ix compress --stark-128` / `--stark-128-zk`
+/// Default outer FRI parameters for `ix compress --stark` / `--stark-zk`
 /// (`lb=4, q=58, qpow=28, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conj).
 pub const AIUR_DEFAULT_PARAMS: OuterFriParams =
   OuterFriParams::COMPACT_400KB_BALANCED;
@@ -155,15 +166,44 @@ pub fn aiur_profile_name(params: OuterFriParams) -> Option<&'static str> {
   AIUR_PROFILE_NAMES.iter().find(|(_, p)| *p == params).map(|&(name, _)| name)
 }
 
-/// Hop count of the one shrinker configuration whose verifying keys are
-/// pinned: the outer circuit verifies the inner proof directly.
+/// Hop count of the 1-hop pinned shrinker configuration: the outer circuit
+/// verifies the inner proof directly.
 pub const PINNED_HOPS: u8 = 1;
 
-/// Lowering of the one shrinker configuration whose verifying keys are
-/// pinned. `compiled-trace-v1` is a function of the outer package and this
-/// crate alone; `lean-wide-v1` would also depend on a separately built Lean
-/// exporter and its on-disk cache.
+/// Lowering of the 1-hop pinned shrinker configuration. `compiled-trace-v1` is
+/// a function of the outer package and this crate alone; `lean-wide-v1` would
+/// also depend on a separately built Lean exporter and its on-disk cache.
 pub const PINNED_LOWERING: AiurLowering = AiurLowering::CompiledTraceV1;
+
+/// Default hop count of the `LeanTiling2V1` pinned shrinker configuration
+/// (any `1..=MAX_AIUR_HOPS` hop count is pinnable for `lean-tiling2-v1`).
+pub const PINNED_TILING2_HOPS: u8 = 4;
+
+/// Lowering of the `LeanTiling2V1` pinned shrinker configurations.
+pub const PINNED_TILING2_LOWERING: AiurLowering = AiurLowering::LeanTiling2V1;
+
+/// All `(hops, lowering)` configurations that `tools/formal-aiur.keys` may pin
+/// (`1 compiled-trace-v1` and `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
+pub const PINNED_CONFIGS: [(u8, AiurLowering); 1 + MAX_AIUR_HOPS as usize] = [
+  (PINNED_HOPS, PINNED_LOWERING),
+  (1, PINNED_TILING2_LOWERING),
+  (2, PINNED_TILING2_LOWERING),
+  (3, PINNED_TILING2_LOWERING),
+  (4, PINNED_TILING2_LOWERING),
+  (5, PINNED_TILING2_LOWERING),
+  (6, PINNED_TILING2_LOWERING),
+  (7, PINNED_TILING2_LOWERING),
+  (8, PINNED_TILING2_LOWERING),
+];
+
+/// Whether `(hops, lowering)` is a configuration admitted for key pinning in
+/// `tools/formal-aiur.keys` (`1 compiled-trace-v1` or `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
+pub const fn is_pinned_configuration(hops: u8, lowering: AiurLowering) -> bool {
+  (hops == PINNED_HOPS && matches!(lowering, AiurLowering::CompiledTraceV1))
+    || (hops >= 1
+      && hops <= MAX_AIUR_HOPS
+      && matches!(lowering, AiurLowering::LeanTiling2V1))
+}
 
 /// Command that regenerates (and, without `--update`, checks) the pins in
 /// `tools/formal-aiur.keys`.
@@ -203,12 +243,45 @@ impl AiurKeyPolicy {
 }
 
 /// One committed shrinker verifying-key pin: the v3 `shrinker_vk_digest` of
-/// the pinned configuration under `(mode, params)`.
+/// a pinned `(mode, params, hops, lowering)` configuration (`1 compiled-trace-v1`
+/// or `1..=MAX_AIUR_HOPS lean-tiling2-v1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiurPin {
   pub mode: ShrinkMode,
   pub params: OuterFriParams,
+  pub hops: u8,
+  pub lowering: AiurLowering,
   pub digest: [u8; 32],
+}
+
+impl AiurPin {
+  /// Construct a 1-hop `compiled-trace-v1` shrinker pin.
+  pub const fn compiled_1hop(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    digest: [u8; 32],
+  ) -> Self {
+    Self { mode, params, hops: PINNED_HOPS, lowering: PINNED_LOWERING, digest }
+  }
+
+  /// Construct a `1..=MAX_AIUR_HOPS`-hop `lean-tiling2-v1` shrinker pin.
+  pub const fn tiling2(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    digest: [u8; 32],
+  ) -> Self {
+    Self { mode, params, hops, lowering: PINNED_TILING2_LOWERING, digest }
+  }
+
+  /// Construct a 4-hop `lean-tiling2-v1` shrinker pin.
+  pub const fn tiling2_4hop(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    digest: [u8; 32],
+  ) -> Self {
+    Self::tiling2(mode, params, PINNED_TILING2_HOPS, digest)
+  }
 }
 
 /// The shrinker pins of `tools/formal-aiur.keys` (its `shrinker` lines).
@@ -220,20 +293,18 @@ pub struct AiurPins {
 /// Leading word of a shrinker pin line.
 const PIN_LINE_KIND: &str = "shrinker";
 
-fn mode_name(mode: ShrinkMode) -> &'static str {
-  match mode {
-    ShrinkMode::Stark128 => "stark-128",
-    ShrinkMode::Stark128Zk => "stark-128-zk",
-  }
-}
-
-/// `--stark-128 balanced, 1-hop compiled-trace-v1`.
-fn configuration_label(mode: ShrinkMode, params: OuterFriParams) -> String {
+/// `--stark balanced, 1-hop compiled-trace-v1` (or `4-hop lean-tiling2-v1`).
+fn configuration_label_for(
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hops: u8,
+  lowering: AiurLowering,
+) -> String {
   format!(
-    "{} {}, {PINNED_HOPS}-hop {}",
+    "{} {}, {hops}-hop {}",
     mode.cli_flag(),
     aiur_profile_name(params).unwrap_or("(unadmitted profile)"),
-    PINNED_LOWERING.as_str()
+    lowering.as_str()
   )
 }
 
@@ -266,26 +337,51 @@ impl AiurPins {
         pin.params
       ));
     }
-    if self.get(pin.mode, pin.params).is_some() {
+    if !is_pinned_configuration(pin.hops, pin.lowering) {
+      return Err(format!(
+        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
+        configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering),
+        PINNED_LOWERING.as_str(),
+        PINNED_TILING2_LOWERING.as_str(),
+      ));
+    }
+    if self.get_for(pin.mode, pin.params, pin.hops, pin.lowering).is_some() {
       return Err(format!(
         "shrinker configuration {} is pinned twice",
-        configuration_label(pin.mode, pin.params)
+        configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering)
       ));
     }
     self.pins.push(pin);
     Ok(())
   }
 
-  /// The pinned digest of the pinned configuration under `(mode, params)`.
+  /// The pinned digest of the 1-hop `compiled-trace-v1` configuration under
+  /// `(mode, params)`.
   pub fn get(
     &self,
     mode: ShrinkMode,
     params: OuterFriParams,
   ) -> Option<&[u8; 32]> {
+    self.get_for(mode, params, PINNED_HOPS, PINNED_LOWERING)
+  }
+
+  /// The pinned digest of `(mode, params, hops, lowering)`.
+  pub fn get_for(
+    &self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+  ) -> Option<&[u8; 32]> {
     self
       .pins
       .iter()
-      .find(|p| p.mode == mode && p.params == params)
+      .find(|p| {
+        p.mode == mode
+          && p.params == params
+          && p.hops == hops
+          && p.lowering == lowering
+      })
       .map(|p| &p.digest)
   }
 
@@ -295,7 +391,8 @@ impl AiurPins {
 
   /// The `shrinker` lines of a pin file; every other line is skipped.
   /// A line is `shrinker <mode> <profile> <hops> <lowering> <digest>`, and
-  /// must state the pinned hop count and lowering.
+  /// must state an admitted pinnable configuration (`1 compiled-trace-v1` or
+  /// `4 lean-tiling2-v1`).
   pub fn parse(text: &str) -> Result<Self, String> {
     let mut out = Self::default();
     for raw in text.lines() {
@@ -305,12 +402,12 @@ impl AiurPins {
         continue;
       }
       let words: Vec<&str> = words.collect();
-      let [mode, profile, hops, lowering, digest] = words[..] else {
+      let [mode, profile, hops_str, lowering_str, digest] = words[..] else {
         return Err(format!("malformed shrinker pin line `{line}`"));
       };
       let mode = match mode {
-        "stark-128" => ShrinkMode::Stark128,
-        "stark-128-zk" => ShrinkMode::Stark128Zk,
+        "stark" | "stark-128" => ShrinkMode::Stark128,
+        "stark-zk" | "stark-128-zk" => ShrinkMode::Stark128Zk,
         other => {
           return Err(format!("unknown shrinker mode `{other}` in `{line}`"));
         },
@@ -322,34 +419,54 @@ impl AiurPins {
           "unknown shrinker profile `{profile}` in `{line}`"
         ));
       };
-      if hops != PINNED_HOPS.to_string() || lowering != PINNED_LOWERING.as_str()
-      {
+      let Ok(hops) = hops_str.parse::<u8>() else {
         return Err(format!(
-          "`{line}` pins a {hops}-hop {lowering} shrinker; only {PINNED_HOPS}-hop {} keys are pinned",
-          PINNED_LOWERING.as_str()
+          "malformed shrinker hop count `{hops_str}` in `{line}`"
+        ));
+      };
+      let lowering = match lowering_str {
+        "compiled-trace-v1" => AiurLowering::CompiledTraceV1,
+        "lean-tiling2-v1" => AiurLowering::LeanTiling2V1,
+        "lean-wide-v1" => AiurLowering::LeanWideV1,
+        other => {
+          return Err(format!(
+            "unknown shrinker lowering `{other}` in `{line}`"
+          ));
+        },
+      };
+      if !is_pinned_configuration(hops, lowering) {
+        return Err(format!(
+          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
+          lowering.as_str(),
+          PINNED_LOWERING.as_str(),
+          PINNED_TILING2_LOWERING.as_str()
         ));
       }
       let Some(digest) = parse_hex32(digest) else {
         return Err(format!("malformed shrinker key digest in `{line}`"));
       };
-      out.insert(AiurPin { mode, params, digest })?;
+      out.insert(AiurPin { mode, params, hops, lowering, digest })?;
     }
     Ok(out)
   }
 
-  /// The `shrinker` lines stating these pins, in [`AIUR_PROFILES`] order.
+  /// The `shrinker` lines stating these pins, in [`PINNED_CONFIGS`] then
+  /// [`AIUR_PROFILES`] order.
   pub fn render(&self) -> String {
     let mut out = String::new();
-    for (mode, params) in AIUR_PROFILES {
-      if let (Some(digest), Some(profile)) =
-        (self.get(mode, params), aiur_profile_name(params))
-      {
-        out.push_str(&format!(
-          "{PIN_LINE_KIND} {} {profile} {PINNED_HOPS} {} {}\n",
-          mode_name(mode),
-          PINNED_LOWERING.as_str(),
-          hex_digest(digest)
-        ));
+    for (hops, lowering) in PINNED_CONFIGS {
+      for (mode, params) in AIUR_PROFILES {
+        if let (Some(digest), Some(profile)) = (
+          self.get_for(mode, params, hops, lowering),
+          aiur_profile_name(params),
+        ) {
+          out.push_str(&format!(
+            "{PIN_LINE_KIND} {} {profile} {hops} {} {}\n",
+            mode.cli_flag().trim_start_matches("--"),
+            lowering.as_str(),
+            hex_digest(digest)
+          ));
+        }
       }
     }
     out
@@ -359,7 +476,8 @@ impl AiurPins {
 /// Which shrinker verifying keys a prover or verifier accepts.
 #[derive(Clone, Copy, Debug)]
 pub enum AiurKeys<'a> {
-  /// Only the pinned configuration, and only keys equal to its pins.
+  /// Only a pinned configuration (`1 compiled-trace-v1` or `1..=MAX_AIUR_HOPS lean-tiling2-v1`),
+  /// and only keys equal to its pins.
   Pinned(&'a AiurPins),
   /// Development mode (`--dev-keys`): any configuration, keys unchecked;
   /// proofs are marked [`AiurKeyPolicy::Development`].
@@ -375,7 +493,7 @@ impl AiurKeys<'_> {
     }
   }
 
-  /// Require `(hops, lowering)` to be the pinned configuration when keys are
+  /// Require `(hops, lowering)` to be a pinned configuration when keys are
   /// pinned.
   pub fn require_configuration(
     self,
@@ -383,51 +501,80 @@ impl AiurKeys<'_> {
     lowering: AiurLowering,
   ) -> Result<(), String> {
     if matches!(self, Self::Pinned(_))
-      && (hops != PINNED_HOPS || lowering != PINNED_LOWERING)
+      && !is_pinned_configuration(hops, lowering)
     {
       return Err(format!(
-        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
         lowering.as_str(),
-        PINNED_LOWERING.as_str()
+        PINNED_LOWERING.as_str(),
+        PINNED_TILING2_LOWERING.as_str()
       ));
     }
     Ok(())
   }
 
-  /// The pinned digest for `(mode, params)`; `None` in development mode.
-  /// Fails when keys are pinned and the configuration has no pin.
+  /// The pinned digest for the 1-hop `compiled-trace-v1` `(mode, params)`
+  /// configuration; `None` in development mode.
   pub fn pinned_digest(
     self,
     mode: ShrinkMode,
     params: OuterFriParams,
   ) -> Result<Option<[u8; 32]>, String> {
+    self.pinned_digest_for(mode, params, PINNED_HOPS, PINNED_LOWERING)
+  }
+
+  /// The pinned digest for `(mode, params, hops, lowering)`; `None` in
+  /// development mode. Fails when keys are pinned and the configuration has no
+  /// pin.
+  pub fn pinned_digest_for(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+  ) -> Result<Option<[u8; 32]>, String> {
     match self {
       Self::Development => Ok(None),
-      Self::Pinned(pins) => pins.get(mode, params).copied().map(Some).ok_or_else(
-        || {
+      Self::Pinned(pins) => pins
+        .get_for(mode, params, hops, lowering)
+        .copied()
+        .map(Some)
+        .ok_or_else(|| {
           format!(
-            "tools/formal-aiur.keys pins no shrinker verifying key for {}. Generate the pins with `{PIN_UPDATE_COMMAND}`, or pass --dev-keys to use unpinned development keys",
-            configuration_label(mode, params)
+            "tools/formal-aiur.keys pins no shrinker verifying key for {}: the file has no `shrinker` line for this configuration. To pin the keys, run `{PIN_UPDATE_COMMAND}` (it rebuilds the formal programs; see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md), review the diff of tools/formal-aiur.keys and commit it. To verify without pins, pass --dev-keys (unpinned development keys)",
+            configuration_label_for(mode, params, hops, lowering)
           )
-        },
-      ),
+        }),
     }
   }
 
-  /// Require `derived`, the key derived from the local artifacts for
-  /// `(mode, params)`, to be the pinned one when keys are pinned.
+  /// Require `derived`, the key derived from the local artifacts for the 1-hop
+  /// `compiled-trace-v1` `(mode, params)` configuration, to equal its pin.
   pub fn check_derived(
     self,
     mode: ShrinkMode,
     params: OuterFriParams,
     derived: &[u8; 32],
   ) -> Result<(), String> {
-    if let Some(pin) = self.pinned_digest(mode, params)?
+    self.check_derived_for(mode, params, PINNED_HOPS, PINNED_LOWERING, derived)
+  }
+
+  /// Require `derived`, the key derived from the local artifacts for
+  /// `(mode, params, hops, lowering)`, to equal its pin when keys are pinned.
+  pub fn check_derived_for(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+    derived: &[u8; 32],
+  ) -> Result<(), String> {
+    if let Some(pin) = self.pinned_digest_for(mode, params, hops, lowering)?
       && &pin != derived
     {
       return Err(format!(
         "the shrinker verifying key for {} is not the pinned one: tools/formal-aiur.keys pins {}, the local artifacts derive {}. If the circuits changed on purpose, regenerate the pins with `{PIN_UPDATE_COMMAND}`; pass --dev-keys to use unpinned development keys",
-        configuration_label(mode, params),
+        configuration_label_for(mode, params, hops, lowering),
         hex_digest(&pin),
         hex_digest(derived)
       ));
@@ -436,8 +583,9 @@ impl AiurKeys<'_> {
   }
 
   /// Admit an envelope header before any outer system is built: with pinned
-  /// keys, the envelope must not be a development proof, must use the
-  /// pinned configuration, and must carry the pinned key.
+  /// keys, the envelope must not be a development proof, must use a pinned
+  /// configuration (`1 compiled-trace-v1` or `4 lean-tiling2-v1`), and must
+  /// carry the pinned key.
   pub fn admit_header(self, header: &AiurShrinkHeader) -> Result<(), String> {
     if matches!(self, Self::Development) {
       return Ok(());
@@ -449,13 +597,22 @@ impl AiurKeys<'_> {
       );
     }
     self.require_configuration(header.hops, header.lowering)?;
-    if let Some(pin) = self.pinned_digest(header.mode, header.params)?
-      && pin != header.shrinker_vk_digest
+    if let Some(pin) = self.pinned_digest_for(
+      header.mode,
+      header.params,
+      header.hops,
+      header.lowering,
+    )? && pin != header.shrinker_vk_digest
     {
       return Err(format!(
         "the envelope's shrinker verifying key {} is not the one tools/formal-aiur.keys pins for {} ({})",
         hex_digest(&header.shrinker_vk_digest),
-        configuration_label(header.mode, header.params),
+        configuration_label_for(
+          header.mode,
+          header.params,
+          header.hops,
+          header.lowering
+        ),
         hex_digest(&pin)
       ));
     }
@@ -478,6 +635,12 @@ pub const AIUR_WIDE_HEADER_LEN: usize = 9 // magic "IXSTARK6\0"
   + 1 // key_policy (0=pinned, 1=development)
   + 8; // proof_len
 
+/// Entrypoint for `StarkShrinkNarrow.FixedHopKey.compilePackage`.
+pub const FIXED_HOP_ROOT_ENTRYPOINT: &str = "FixedHop::verify_root";
+
+/// Entrypoint for `StarkShrinkNarrow.FixedHopKey.compilePinnedPackage`.
+pub const FIXED_HOP_PINNED_ENTRYPOINT: &str = "FixedHop::verify_pinned";
+
 /// Which Lean Aiur recursive verifier entrypoint the outer circuit invokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AiurEntrypoint {
@@ -486,6 +649,12 @@ pub enum AiurEntrypoint {
   CompressWrapVerifyRoot,
   /// `MultiStark::verify_multi_stark_proof(inner_vk_words, claim_digest_words)`.
   VerifyMultiStarkProof,
+  /// `FixedHop::verify_root(0^8, statement_digest)` (predecessor VK embedded
+  /// in fixed tables, statement-digest public signature).
+  FixedHopVerifyRoot,
+  /// `FixedHop::verify_pinned(inner_vk_words, claim_digest_words)` (predecessor
+  /// VK embedded in fixed tables, 16-word public signature).
+  FixedHopVerifyPinned,
 }
 
 impl AiurEntrypoint {
@@ -493,18 +662,30 @@ impl AiurEntrypoint {
     match self {
       Self::CompressWrapVerifyRoot => COMPRESS_WRAP_ENTRYPOINT,
       Self::VerifyMultiStarkProof => ENTRYPOINT,
+      Self::FixedHopVerifyRoot => FIXED_HOP_ROOT_ENTRYPOINT,
+      Self::FixedHopVerifyPinned => FIXED_HOP_PINNED_ENTRYPOINT,
     }
+  }
+
+  /// Whether this entrypoint uses the `CompressWrap` statement-digest public
+  /// signature `(0^8, statement_digest)` (required for intermediate hops).
+  pub const fn is_statement_root(self) -> bool {
+    matches!(self, Self::CompressWrapVerifyRoot | Self::FixedHopVerifyRoot)
   }
 
   /// Detect the preferred entrypoint exposed by `program`.
   pub fn detect(program: &Program) -> Result<Self, String> {
-    if program.entry(COMPRESS_WRAP_ENTRYPOINT).is_ok() {
+    if program.entry(FIXED_HOP_ROOT_ENTRYPOINT).is_ok() {
+      Ok(Self::FixedHopVerifyRoot)
+    } else if program.entry(FIXED_HOP_PINNED_ENTRYPOINT).is_ok() {
+      Ok(Self::FixedHopVerifyPinned)
+    } else if program.entry(COMPRESS_WRAP_ENTRYPOINT).is_ok() {
       Ok(Self::CompressWrapVerifyRoot)
     } else if program.entry(ENTRYPOINT).is_ok() {
       Ok(Self::VerifyMultiStarkProof)
     } else {
       Err(format!(
-        "Aiur package exposes neither `{COMPRESS_WRAP_ENTRYPOINT}` nor `{ENTRYPOINT}`"
+        "Aiur package exposes none of `{FIXED_HOP_ROOT_ENTRYPOINT}`, `{FIXED_HOP_PINNED_ENTRYPOINT}`, `{COMPRESS_WRAP_ENTRYPOINT}`, or `{ENTRYPOINT}`"
       ))
     }
   }
@@ -516,40 +697,203 @@ impl AiurEntrypoint {
     claim_digest: &[u8; 32],
   ) -> Vec<Val> {
     match self {
-      Self::CompressWrapVerifyRoot => {
+      Self::CompressWrapVerifyRoot | Self::FixedHopVerifyRoot => {
         let stmt = Statement {
           key_digest: *inner_vk_digest,
           claims_digest: *claim_digest,
         };
         stmt.arguments().into_iter().map(Val::from_u64).collect()
       },
-      Self::VerifyMultiStarkProof => public_args(inner_vk_digest, claim_digest),
+      Self::VerifyMultiStarkProof | Self::FixedHopVerifyPinned => {
+        public_args(inner_vk_digest, claim_digest)
+      },
     }
   }
 }
 
-/// Independently pinned identity of the Hop-1 `CompressWrap` normalizer in
-/// 2-hop mode. Bound into `shrinker_vk_digest` so the verifier can reconstruct
-/// `hop1_claim -> hop2_stmt -> outer_claim` in microseconds without loading
-/// Hop 1's prover key.
+/// Independently pinned identity of an intermediate `CompressWrap` hop in
+/// multi-hop (`2..=4` hops) pipelines. Bound into `shrinker_vk_digest` so the
+/// verifier can reconstruct `root -> hop1 -> ... -> hop_{k-1} -> outer_claim`
+/// in microseconds without loading intermediate prover keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hop1Pin {
-  /// `BLAKE3(hop1_verifying_key_bytes)`.
+  /// `BLAKE3(hop_verifying_key_bytes)`.
   pub vk_digest: [u8; 32],
-  /// `CALL` channel tag (word 0 of Hop 1's 18-word claim).
+  /// `CALL` channel tag (word 0 of the hop's 18-word claim).
   pub entry_call_channel: u64,
-  /// Callable index of `CompressWrap::verify_root` in Hop 1 (word 1 of claim).
+  /// Callable index of `CompressWrap::verify_root` in this hop (word 1 of claim).
   pub entry_fn_index: u64,
 }
 
+/// Generalized pinned identity of an intermediate hop (`Hop 1..3`) in
+/// `2..=4`-hop `LeanTiling2V1` pipelines. Supports both wide 18-word
+/// `CompressWrap` / `FixedHop` hops (`tiling2_claim_shape = None`) and
+/// intermediate `LeanTiling2V1` hops (`tiling2_claim_shape = Some(shape)`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HopPin {
+  /// `BLAKE3(hop_verifying_key_bytes)`.
+  pub vk_digest: [u8; 32],
+  /// Primary claim word 0 (`CALL` channel tag for wide hops, or primary
+  /// `bus_code` for intermediate `LeanTiling2V1` hops).
+  pub entry_call_channel: u64,
+  /// Primary claim word 1 (entry callable index for wide hops, or `root_key` /
+  /// `0` for intermediate `LeanTiling2V1` hops).
+  pub entry_fn_index: u64,
+  /// Optional narrow claim shape when this intermediate hop is a
+  /// `LeanTiling2V1` prover (`None` for wide 18-word `CompressWrap` hops).
+  pub tiling2_claim_shape: Option<Tiling2ClaimShape>,
+}
+
+impl From<Hop1Pin> for HopPin {
+  fn from(p: Hop1Pin) -> Self {
+    Self {
+      vk_digest: p.vk_digest,
+      entry_call_channel: p.entry_call_channel,
+      entry_fn_index: p.entry_fn_index,
+      tiling2_claim_shape: None,
+    }
+  }
+}
+
+impl HopPin {
+  /// Construct a wide 18-word `CompressWrap` / `FixedHop` intermediate hop pin.
+  pub const fn wide(
+    vk_digest: [u8; 32],
+    entry_call_channel: u64,
+    entry_fn_index: u64,
+  ) -> Self {
+    Self {
+      vk_digest,
+      entry_call_channel,
+      entry_fn_index,
+      tiling2_claim_shape: None,
+    }
+  }
+
+  /// Construct an intermediate `LeanTiling2V1` hop pin from its VK digest and
+  /// deterministic [`Tiling2ClaimShape`].
+  pub fn tiling2(vk_digest: [u8; 32], claim_shape: Tiling2ClaimShape) -> Self {
+    let (w0, w1) = claim_shape.entry_header_words();
+    Self {
+      vk_digest,
+      entry_call_channel: w0,
+      entry_fn_index: w1,
+      tiling2_claim_shape: Some(claim_shape),
+    }
+  }
+
+  /// Extract the canonical wide [`HopPin`] from a constructed [`Wrapper`].
+  pub fn from_wrapper(wrapper: &Wrapper) -> Result<Self, String> {
+    Ok(Self::from(Hop1Pin::from_wrapper(wrapper)?))
+  }
+
+  /// Convert to a legacy [`Hop1Pin`] when this pin has no `tiling2_claim_shape`.
+  pub fn as_hop1_pin(&self) -> Option<Hop1Pin> {
+    self.tiling2_claim_shape.is_none().then_some(Hop1Pin {
+      vk_digest: self.vk_digest,
+      entry_call_channel: self.entry_call_channel,
+      entry_fn_index: self.entry_fn_index,
+    })
+  }
+
+  /// Fail-closed validation of this hop pin: checks canonical Goldilocks header
+  /// words (`< Val::ORDER_U64`), and when `tiling2_claim_shape` is present,
+  /// verifies `shape.validate()` and `(entry_call_channel, entry_fn_index) ==
+  /// shape.entry_header_words()`.
+  pub fn validate(&self) -> Result<(), String> {
+    if self.entry_call_channel >= Val::ORDER_U64
+      || self.entry_fn_index >= Val::ORDER_U64
+    {
+      return Err(format!(
+        "hop pin header words ({}, {}) reach Goldilocks modulus",
+        self.entry_call_channel, self.entry_fn_index
+      ));
+    }
+    if let Some(shape) = &self.tiling2_claim_shape {
+      shape.validate()?;
+      let (w0, w1) = shape.entry_header_words();
+      if self.entry_call_channel != w0 || self.entry_fn_index != w1 {
+        return Err(format!(
+          "hop pin header words ({}, {}) disagree with tiling2_claim_shape ({w0}, {w1})",
+          self.entry_call_channel, self.entry_fn_index
+        ));
+      }
+    }
+    Ok(())
+  }
+
+  /// Deterministically reconstruct this hop's public claim rows for `prev_stmt`.
+  pub fn claims_for(
+    &self,
+    prev_stmt: &Statement,
+  ) -> Result<Vec<Vec<Val>>, String> {
+    self.validate()?;
+    let args: Vec<Val> =
+      prev_stmt.arguments().into_iter().map(Val::from_u64).collect();
+    match &self.tiling2_claim_shape {
+      None => {
+        let mut claim = Vec::with_capacity(18);
+        claim.push(Val::from_u64(self.entry_call_channel));
+        claim.push(Val::from_u64(self.entry_fn_index));
+        claim.extend(args);
+        Ok(vec![claim])
+      },
+      Some(shape) => shape.encode_claims(&args),
+    }
+  }
+
+  /// Fallible, panic-free computation of the next hop's statement binding
+  /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop (exact
+  /// mirror of Lean `OuterCompact.chainHopStatementsChecked`).
+  pub fn next_statement_checked(
+    &self,
+    prev_vk_digest: [u8; 32],
+    prev_claims_digest: [u8; 32],
+  ) -> Result<Statement, String> {
+    let prev_stmt = Statement {
+      key_digest: prev_vk_digest,
+      claims_digest: prev_claims_digest,
+    };
+    let hop_claims = self.claims_for(&prev_stmt)?;
+    let hop_claims_bytes = stark_verifier::claims_bytes(&hop_claims);
+    let hop_claims_digest = *blake3::hash(&hop_claims_bytes).as_bytes();
+    Ok(Statement {
+      key_digest: self.vk_digest,
+      claims_digest: hop_claims_digest,
+    })
+  }
+
+  /// Deterministically compute the next hop's statement binding
+  /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop.
+  /// Prefer [`Self::next_statement_checked`] on untrusted inputs.
+  pub fn next_statement(
+    &self,
+    prev_vk_digest: [u8; 32],
+    prev_claims_digest: [u8; 32],
+  ) -> Statement {
+    self
+      .next_statement_checked(prev_vk_digest, prev_claims_digest)
+      .expect("validated HopPin claim shape encodes 16-word statement")
+  }
+
+  /// Legacy alias for [`Self::next_statement`].
+  pub fn hop2_statement(
+    &self,
+    root_vk_digest: [u8; 32],
+    root_claims_digest: [u8; 32],
+  ) -> Statement {
+    self.next_statement(root_vk_digest, root_claims_digest)
+  }
+}
+
 impl Hop1Pin {
-  /// Extract the canonical [`Hop1Pin`] from a constructed [`Wrapper`].
+  /// Extract the canonical [`HopPin`] from a constructed [`Wrapper`].
   pub fn from_wrapper(wrapper: &Wrapper) -> Result<Self, String> {
     let dummy = Statement { key_digest: [0; 32], claims_digest: [0; 32] };
     let claim = wrapper.claim_for(&dummy)?;
     if claim.len() != 18 {
       return Err(format!(
-        "Hop-1 CompressWrap must expose an 18-word claim (got {})",
+        "intermediate CompressWrap hop must expose an 18-word claim (got {})",
         claim.len()
       ));
     }
@@ -560,13 +904,30 @@ impl Hop1Pin {
     })
   }
 
-  /// Deterministically reconstruct Hop 1's 18-word public claim for `root_stmt`.
-  pub fn claim_for(&self, root_stmt: &Statement) -> Vec<Val> {
+  /// Deterministically reconstruct this hop's 18-word public claim for `prev_stmt`.
+  pub fn claim_for(&self, prev_stmt: &Statement) -> Vec<Val> {
     let mut claim = Vec::with_capacity(18);
     claim.push(Val::from_u64(self.entry_call_channel));
     claim.push(Val::from_u64(self.entry_fn_index));
-    claim.extend(root_stmt.arguments().into_iter().map(Val::from_u64));
+    claim.extend(prev_stmt.arguments().into_iter().map(Val::from_u64));
     claim
+  }
+
+  /// Deterministically compute the next hop's statement binding
+  /// `(prev_vk_digest, prev_claims_digest)` through this pinned hop.
+  pub fn next_statement(
+    &self,
+    prev_vk_digest: [u8; 32],
+    prev_claims_digest: [u8; 32],
+  ) -> Statement {
+    let prev_stmt = Statement {
+      key_digest: prev_vk_digest,
+      claims_digest: prev_claims_digest,
+    };
+    let hop_claim = self.claim_for(&prev_stmt);
+    let hop_claims_bytes = stark_verifier::claims_bytes(&[hop_claim]);
+    let hop_claims_digest = *blake3::hash(&hop_claims_bytes).as_bytes();
+    Statement { key_digest: self.vk_digest, claims_digest: hop_claims_digest }
   }
 
   /// Deterministically compute the Hop-2 statement binding `(root_vk_digest,
@@ -576,18 +937,42 @@ impl Hop1Pin {
     root_vk_digest: [u8; 32],
     root_claims_digest: [u8; 32],
   ) -> Statement {
-    let root_stmt = Statement {
-      key_digest: root_vk_digest,
-      claims_digest: root_claims_digest,
-    };
-    let hop1_claim = self.claim_for(&root_stmt);
-    let hop1_claims_bytes = stark_verifier::claims_bytes(&[hop1_claim]);
-    let hop1_claims_digest = *blake3::hash(&hop1_claims_bytes).as_bytes();
-    Statement { key_digest: self.vk_digest, claims_digest: hop1_claims_digest }
+    self.next_statement(root_vk_digest, root_claims_digest)
   }
 }
 
-/// Tuning options for [`AiurStarkShrinker`] and [`AiurStarkShrinkerVerifier`].
+/// Fallible, panic-free multi-hop statement chaining (`1..=4` hops, exact
+/// mirror of Lean `OuterCompact.chainHopStatementsChecked`).
+pub fn chain_hop_statements_checked(
+  pins: &[HopPin],
+  root_vk_digest: [u8; 32],
+  root_claims_digest: [u8; 32],
+) -> Result<Statement, String> {
+  let mut stmt =
+    Statement { key_digest: root_vk_digest, claims_digest: root_claims_digest };
+  for (i, pin) in pins.iter().enumerate() {
+    stmt = pin
+      .next_statement_checked(stmt.key_digest, stmt.claims_digest)
+      .map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+  }
+  Ok(stmt)
+}
+
+/// Deterministically chain `pins` (length `hops - 1`, supporting `1..=4` hops)
+/// starting from `(root_vk_digest, root_claims_digest)` to obtain the exact
+/// inner statement verified by the final outer hop.
+/// Prefer [`chain_hop_statements_checked`] on untrusted inputs.
+pub fn chain_hop_statements(
+  pins: &[HopPin],
+  root_vk_digest: [u8; 32],
+  root_claims_digest: [u8; 32],
+) -> Statement {
+  chain_hop_statements_checked(pins, root_vk_digest, root_claims_digest)
+    .expect("validated HopPin list chains statement")
+}
+
+/// Tuning options for [`AiurStarkShrinker`], [`AiurStarkShrinkerVerifier`],
+/// [`AiurTiling2Shrinker`], and [`AiurTiling2Verifier`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiurShrinkerOptions {
   /// Align active trace and fixed-table heights to
@@ -602,11 +987,24 @@ pub struct AiurShrinkerOptions {
   /// arity padding (while still obeying `min_outer_log_height`), preventing
   /// ultra-wide circuits like `Blake3::compress` from doubling LDE RAM.
   pub max_align_cells: Option<usize>,
-  /// Prove every circuit active at its exact aligned export capacity so the
-  /// outer proof's `active` set and `log_degrees` do not depend on the
-  /// witness. Off by default; it is a prover-side choice that the verifier
-  /// neither pins nor checks.
+  /// Prove every circuit active at its exact aligned export capacity under
+  /// transparent `--stark` so the outer proof's `active` set and `log_degrees`
+  /// do not depend on the witness. Off by default for `--stark`; under
+  /// `--stark-zk`, [`Self::fixed_outer_shape_zk`] defaults to `true`.
   pub fixed_outer_shape: bool,
+  /// Prove every circuit active at its exact fixed export capacity under
+  /// `--stark-zk` (default `true`, closing the witness-dependent active-circuit
+  /// bitmap / height privacy leak on the prover side). `LeanTiling2V1` is
+  /// unconditionally fixed-shape in both modes.
+  pub fixed_outer_shape_zk: bool,
+  /// LogUp lookup grouping factor for `LeanTiling2V1` circuits (default `3`).
+  pub lookup_group_size: usize,
+  /// Optional NVMe spill directory for `LeanTiling2V1` committed LDE matrices
+  /// (`set_spill_dir` / `with_disk_spill`).
+  pub spill_dir: Option<PathBuf>,
+  /// Optional `ProverKeyCache` directory for persisting `LeanTiling2V1`
+  /// compiled circuits and preprocessed Merkle trees across runs.
+  pub prover_cache_dir: Option<PathBuf>,
   /// Hop-1 `CompressWrap` STARK parameters for 2-hop mode (default:
   /// `Parameters::DEFAULT = (lb=2, q=128, qpow=20, mla=1, lfp=0)`).
   pub hop1_params: Parameters,
@@ -618,6 +1016,61 @@ pub struct AiurShrinkerOptions {
   pub enforce_security_floor: bool,
 }
 
+/// Default disk-spill directory under `~/.ix/cache/stark-spill` (falling back
+/// to `$TMPDIR/ix-stark-spill` if `HOME` is unset).
+fn default_auto_spill_dir() -> PathBuf {
+  match std::env::var_os("HOME") {
+    Some(home) if !home.is_empty() => {
+      PathBuf::from(home).join(".ix").join("cache").join("stark-spill")
+    },
+    _ => std::env::temp_dir().join("ix-stark-spill"),
+  }
+}
+
+/// Resolve the effective disk-spill directory for STARK proving:
+/// 1. Explicit `explicit` (`--spill-dir` / `AiurShrinkerOptions::spill_dir`)
+///    always wins when `Some`.
+/// 2. Otherwise honor `IX_SHRINK_SPILL_DIR` (`"0"`/`"off"`/`"none"` disables
+///    automatic spilling; a path enables spilling to that directory).
+/// 3. Otherwise, when `auto_default` is `true` (production `log_blowup >= 4`
+///    proving where 16× blowup wide LDEs can exceed 235 GiB host RAM), default
+///    to `~/.ix/cache/stark-spill` so `ix compress --stark` never OOMs under
+///    default flags.
+///
+/// Creates the selected directory if needed. Proofs produced with disk
+/// spilling are byte-identical to in-memory proofs and temp files are unlinked
+/// immediately upon creation on Unix.
+pub fn resolve_effective_spill_dir(
+  explicit: Option<&Path>,
+  auto_default: bool,
+) -> Result<Option<PathBuf>, String> {
+  if let Some(dir) = explicit {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create spill directory {}: {err}", dir.display())
+    })?;
+    return Ok(Some(dir.to_path_buf()));
+  }
+  if let Some(env_choice) = compress_wrap::spill_dir_from_env()? {
+    return Ok(env_choice);
+  }
+  if auto_default {
+    let dir = default_auto_spill_dir();
+    std::fs::create_dir_all(&dir).map_err(|err| {
+      format!("create default spill directory {}: {err}", dir.display())
+    })?;
+    return Ok(Some(dir));
+  }
+  Ok(None)
+}
+
+impl AiurShrinkerOptions {
+  /// Effective `fixed_outer_shape` setting for `mode` (`true` by default under
+  /// `--stark-zk`, closing the active-circuit bitmap privacy leak).
+  pub const fn effective_fixed_outer_shape(&self, mode: ShrinkMode) -> bool {
+    self.fixed_outer_shape || (mode.is_zk() && self.fixed_outer_shape_zk)
+  }
+}
+
 impl Default for AiurShrinkerOptions {
   fn default() -> Self {
     Self {
@@ -625,6 +1078,10 @@ impl Default for AiurShrinkerOptions {
       align_max_log: None,
       max_align_cells: Some(1usize << 28),
       fixed_outer_shape: false,
+      fixed_outer_shape_zk: true,
+      lookup_group_size: DEFAULT_TILING2_LOOKUP_GROUP_SIZE,
+      spill_dir: None,
+      prover_cache_dir: None,
       hop1_params: Parameters::DEFAULT,
       wide_capacities_log: None,
       enforce_security_floor: true,
@@ -676,12 +1133,51 @@ pub struct AiurVkPreimage<'a> {
   pub preprocessed_roots: Option<&'a [[u8; 32]]>,
 }
 
+/// Domain separation tag appended to `compute_aiur_shrinker_vk_digest_with_hops`
+/// for `LeanTiling2V1` envelopes to bind the outermost entrypoint name and full
+/// outermost [`Tiling2ClaimShape`] into `shrinker_vk_digest`.
+pub const OUTER_TILING2_BINDING_TAG: &[u8] =
+  b"ix.shrinker.outer_tiling2_binding.v1";
+
+fn hash_tiling2_claim_shape(
+  hasher: &mut blake3::Hasher,
+  label: &str,
+  shape: &Tiling2ClaimShape,
+) -> Result<(), String> {
+  let sw = u64::try_from(shape.shard_width)
+    .map_err(|err| format!("{label} shard_width exceeds u64: {err}"))?;
+  let rows = u64::try_from(shape.request_template.len()).map_err(|err| {
+    format!("{label} request_template len exceeds u64: {err}")
+  })?;
+  hasher.update(&sw.to_le_bytes());
+  hasher.update(&rows.to_le_bytes());
+  for row in &shape.request_template {
+    let rlen = u64::try_from(row.len()).map_err(|err| {
+      format!("{label} request_template row len exceeds u64: {err}")
+    })?;
+    hasher.update(&rlen.to_le_bytes());
+    for &w in row {
+      hasher.update(&w.to_le_bytes());
+    }
+  }
+  Ok(())
+}
+
 /// Independently derive the canonical v3 Aiur shrinker verifying-key pin
-/// committing to mode, `OuterFriParams`, the `compact-v1` codec tag, hops,
-/// lowering, key policy, ZK parameters, entrypoint identity, optional `Hop1Pin`, outer
-/// `system.vk_digest`, and preprocessed Merkle cap roots.
-pub fn compute_aiur_shrinker_vk_digest(
+/// committing to mode, `OuterFriParams`, the `compact-v1` codec tag, hops
+/// (`1..=MAX_AIUR_HOPS`), lowering, key policy, ZK parameters, entrypoint
+/// identity, ordered intermediate [`HopPin`] chain (length `hops - 1`), outer
+/// `system.vk_digest`, preprocessed Merkle cap roots, and — for
+/// `LeanTiling2V1` — the outermost entrypoint name and full outermost
+/// [`Tiling2ClaimShape`].
+///
+/// Bit-identical to [`compute_aiur_shrinker_vk_digest`] for wide 1-hop
+/// (`hop_pins = &[]`) and 2-hop (`hop_pins = &[hop1_pin]`) envelopes, while
+/// extending injectively to `1..=MAX_AIUR_HOPS` `LeanTiling2V1` chains.
+pub fn compute_aiur_shrinker_vk_digest_with_hops(
   preimage: &AiurVkPreimage<'_>,
+  hop_pins: &[HopPin],
+  outer_tiling2: Option<(AiurEntrypoint, &Tiling2ClaimShape)>,
 ) -> Result<[u8; 32], String> {
   let AiurVkPreimage {
     mode,
@@ -702,11 +1198,55 @@ pub fn compute_aiur_shrinker_vk_digest(
       "invalid v3 Aiur hop count {hops} (expected 1..={MAX_AIUR_HOPS})"
     ));
   }
-  if (hops == 2) != hop1_pin.is_some() {
+  let expected_pins = usize::from(hops - 1);
+  if hop_pins.len() != expected_pins {
     return Err(format!(
-      "hop1_pin presence ({}) must match hops == 2 (got hops={hops})",
-      hop1_pin.is_some()
+      "hop_pins length ({}) must equal hops - 1 ({expected_pins}) for hops={hops}",
+      hop_pins.len()
     ));
+  }
+  for (i, pin) in hop_pins.iter().enumerate() {
+    pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+  }
+  match (lowering, outer_tiling2) {
+    (AiurLowering::LeanTiling2V1, None) => {
+      return Err(
+        "LeanTiling2V1 shrinker VK digest requires outermost entrypoint and Tiling2ClaimShape"
+          .into(),
+      );
+    },
+    (AiurLowering::LeanTiling2V1, Some((entrypoint, shape))) => {
+      if hops >= 2 && !entrypoint.is_statement_root() {
+        return Err(format!(
+          "{hops}-hop LeanTiling2V1 shrinker VK requires statement-root entrypoint (got `{}`)",
+          entrypoint.name()
+        ));
+      }
+      shape
+        .validate()
+        .map_err(|e| format!("outer tiling2_claim_shape invalid: {e}"))?;
+      let (w0, w1) = shape.entry_header_words();
+      if entry_call_channel != w0 || entry_function_index != w1 {
+        return Err(format!(
+          "preimage outer header words ({entry_call_channel}, {entry_function_index}) disagree with outer tiling2_claim_shape ({w0}, {w1})"
+        ));
+      }
+    },
+    (_, Some(_)) => {
+      return Err(format!(
+        "outer_tiling2 binding is only valid for LeanTiling2V1 lowering (got {})",
+        lowering.as_str()
+      ));
+    },
+    (_, None) => {},
+  }
+  if let Some(p1) = hop1_pin
+    && (hop_pins.is_empty()
+      || hop_pins[0].vk_digest != p1.vk_digest
+      || hop_pins[0].entry_call_channel != p1.entry_call_channel
+      || hop_pins[0].entry_fn_index != p1.entry_fn_index)
+  {
+    return Err("preimage.hop1_pin disagrees with hop_pins[0]".into());
   }
   let cp = params.commitment();
   let fp = params.fri();
@@ -738,16 +1278,13 @@ pub fn compute_aiur_shrinker_vk_digest(
   }
   hasher.update(&entry_call_channel.to_le_bytes());
   hasher.update(&entry_function_index.to_le_bytes());
-  match hop1_pin {
-    None => {
-      hasher.update(&[0u8]);
-    },
-    Some(pin) => {
-      hasher.update(&[1u8]);
-      hasher.update(&pin.vk_digest);
-      hasher.update(&pin.entry_call_channel.to_le_bytes());
-      hasher.update(&pin.entry_fn_index.to_le_bytes());
-    },
+  let pin_count = u8::try_from(hop_pins.len())
+    .map_err(|err| format!("hop_pins count exceeds u8: {err}"))?;
+  hasher.update(&[pin_count]);
+  for pin in hop_pins {
+    hasher.update(&pin.vk_digest);
+    hasher.update(&pin.entry_call_channel.to_le_bytes());
+    hasher.update(&pin.entry_fn_index.to_le_bytes());
   }
   hasher.update(system_vk_digest);
   match preprocessed_roots {
@@ -765,7 +1302,63 @@ pub fn compute_aiur_shrinker_vk_digest(
       }
     },
   }
+  if hop_pins.iter().any(|p| p.tiling2_claim_shape.is_some()) {
+    hasher.update(b"ix.shrinker.hop_tiling2_shapes.v1");
+    for pin in hop_pins {
+      match &pin.tiling2_claim_shape {
+        None => {
+          hasher.update(&[0u8]);
+        },
+        Some(shape) => {
+          hasher.update(&[1u8]);
+          hash_tiling2_claim_shape(&mut hasher, "tiling2 hop", shape)?;
+        },
+      }
+    }
+  }
+  if let Some((entrypoint, shape)) = outer_tiling2 {
+    hasher.update(OUTER_TILING2_BINDING_TAG);
+    let ep_bytes = entrypoint.name().as_bytes();
+    let ep_len = u32::try_from(ep_bytes.len()).map_err(|err| {
+      format!("outer tiling2 entrypoint name len exceeds u32: {err}")
+    })?;
+    hasher.update(&ep_len.to_le_bytes());
+    hasher.update(ep_bytes);
+    hash_tiling2_claim_shape(&mut hasher, "outer tiling2", shape)?;
+  }
   Ok(*hasher.finalize().as_bytes())
+}
+
+/// Independently derive the canonical v3 Aiur shrinker verifying-key pin
+/// for 1-hop or 2-hop wide preimages. For `LeanTiling2V1` or 3..=8-hop
+/// pipelines, use [`compute_aiur_shrinker_vk_digest_with_hops`].
+pub fn compute_aiur_shrinker_vk_digest(
+  preimage: &AiurVkPreimage<'_>,
+) -> Result<[u8; 32], String> {
+  if preimage.hops == 0 || preimage.hops > 2 {
+    return Err(format!(
+      "compute_aiur_shrinker_vk_digest supports 1..=2 hops (got {}); use compute_aiur_shrinker_vk_digest_with_hops for 3..={MAX_AIUR_HOPS} hops",
+      preimage.hops
+    ));
+  }
+  if (preimage.hops == 2) != preimage.hop1_pin.is_some() {
+    return Err(format!(
+      "hop1_pin presence ({}) must match hops == 2 (got hops={})",
+      preimage.hop1_pin.is_some(),
+      preimage.hops
+    ));
+  }
+  match preimage.hop1_pin {
+    None => compute_aiur_shrinker_vk_digest_with_hops(preimage, &[], None),
+    Some(&pin) => {
+      let hp = HopPin::from(pin);
+      compute_aiur_shrinker_vk_digest_with_hops(
+        preimage,
+        std::slice::from_ref(&hp),
+        None,
+      )
+    },
+  }
 }
 
 fn read_u16_le(bytes: &[u8], pos: &mut usize) -> Result<u16, String> {
@@ -848,12 +1441,6 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
   }
   let lowering = AiurLowering::from_tag(bytes[pos])?;
   pos += 1;
-  if lowering == AiurLowering::LeanTiling2V1 {
-    return Err(
-      "IXSTARK6 v3 lowering lean-tiling2-v1 is reserved for future Goldilocks TilingExport2 benchmarking and is not enabled yet"
-        .into(),
-    );
-  }
   let log_blowup = usize::from(read_u16_le(bytes, &mut pos)?);
   let cap_height = usize::from(read_u16_le(bytes, &mut pos)?);
   let log_final_poly_len = usize::from(read_u16_le(bytes, &mut pos)?);
@@ -888,7 +1475,7 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
     ShrinkMode::Stark128 => {
       if zk_randomizer_width != 0 || min_log_degree != 0 {
         return Err(format!(
-          "transparent --stark-128 v3 envelope must have zk_randomizer_width=0 and min_log_degree=0 (got {zk_randomizer_width}, {min_log_degree})"
+          "transparent --stark v3 envelope must have zk_randomizer_width=0 and min_log_degree=0 (got {zk_randomizer_width}, {min_log_degree})"
         ));
       }
     },
@@ -1019,6 +1606,10 @@ pub struct AiurShrinkVerifyReport {
   pub hops: u8,
   pub lowering: AiurLowering,
   pub key_policy: AiurKeyPolicy,
+  /// Whether the outer verifying key was actually compared against a committed
+  /// `tools/formal-aiur.keys` pin during verification (`false` under
+  /// `--dev-keys` or direct unpinned verifier calls, closing `D2b-9`).
+  pub pin_verified: bool,
   pub shrinker_vk_digest: [u8; 32],
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
@@ -1032,6 +1623,13 @@ pub struct AiurShrinkVerifyReport {
   pub min_log_degree: usize,
   pub active_circuits: usize,
   pub total_circuits: usize,
+  /// Derived Hop-1 pin for 2-hop wide (`compiled-trace-v1` / `lean-wide-v1`)
+  /// envelopes (`None` for 1-hop and `lean-tiling2-v1` envelopes).
+  pub hop1_pin: Option<Hop1Pin>,
+  /// Derived outer entry function index (word 1 of the wide 18-word claim,
+  /// `None` for `lean-tiling2-v1` envelopes or synthetic reports without an
+  /// evaluated wide outer claim).
+  pub entry_fn_index: Option<u64>,
 }
 
 impl AiurShrinkVerifyReport {
@@ -1041,6 +1639,7 @@ impl AiurShrinkVerifyReport {
     verify_ms: f64,
     active_circuits: usize,
     total_circuits: usize,
+    pin_verified: bool,
   ) -> Self {
     Self {
       mode: header.mode,
@@ -1048,6 +1647,7 @@ impl AiurShrinkVerifyReport {
       hops: header.hops,
       lowering: header.lowering,
       key_policy: header.key_policy,
+      pin_verified,
       shrinker_vk_digest: header.shrinker_vk_digest,
       inner_vk_digest: header.inner_vk_digest,
       claim_digest: header.claim_digest,
@@ -1061,6 +1661,8 @@ impl AiurShrinkVerifyReport {
       min_log_degree: usize::from(header.min_log_degree),
       active_circuits,
       total_circuits,
+      hop1_pin: None,
+      entry_fn_index: None,
     }
   }
 
@@ -1076,16 +1678,32 @@ impl AiurShrinkVerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; the outer active-circuit set and heights are not fixed by the verifier and may reveal witness-dependent sizes; no hiding property is proved for the shipped Rust prover)",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, {ZK_LEAF_SALT_BYTES}-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; the outer active-circuit set and heights are not fixed by the verifier and may reveal witness-dependent sizes; no hiding property is proved for the shipped Rust prover)",
         self.zk_randomizer_width, self.min_log_degree
       ),
     };
     let (kib_whole, kib_tenth) = breakdown::kib_tenths(self.envelope_bytes);
-    let key_label = match self.key_policy {
-      AiurKeyPolicy::Pinned => "Pinned VK : ",
-      AiurKeyPolicy::Development => {
+    let key_label = match (self.key_policy, self.pin_verified) {
+      (AiurKeyPolicy::Pinned, true) => "Pinned VK : ",
+      (AiurKeyPolicy::Pinned, false) => {
+        "Unchecked : UNVERIFIED pin (--dev-keys / no pin checked) "
+      },
+      (AiurKeyPolicy::Development, _) => {
         "Dev VK    : UNPINNED development key (--dev-keys) "
       },
+    };
+    let hop1_line = match self.hop1_pin {
+      Some(pin) => format!(
+        "\n  Hop-1 Pin : {} chan={} fn={}",
+        hex_digest(&pin.vk_digest),
+        pin.entry_call_channel,
+        pin.entry_fn_index
+      ),
+      None => String::new(),
+    };
+    let entry_line = match self.entry_fn_index {
+      Some(fn_idx) => format!("\n  Outer Ent : chan=1 fn={fn_idx}"),
+      None => String::new(),
     };
     format!(
       "Endpoint 1 Native Fp^3 Aiur STARK Shrinker ({flag} / {proto}, {hops}-hop, {lowering}, compact-v1)\n\
@@ -1095,7 +1713,7 @@ impl AiurShrinkVerifyReport {
        \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: ~128-bit classical, ~85-bit quantum collision resistance\n\
        \x20 Privacy   : {zk_line}\n\
        \x20 {key_label}{svk}\n\
-       \x20 Inner VK  : {ivk}\n\
+       \x20 Inner VK  : {ivk}{hop1_line}{entry_line}\n\
        \x20 Claim     : {claim}\n\
        \x20 Proof     : {env} bytes ({kib_whole}.{kib_tenth} KiB; {raw} B payload) | Verified in {ms:.2} ms",
       flag = self.mode.cli_flag(),
@@ -1294,9 +1912,9 @@ impl OuterCircuit {
     let (pkg_bytes, artifact_digest, program, plan) =
       load_program_and_plan(package)?;
     let entrypoint = AiurEntrypoint::detect(&program)?;
-    if hops == 2 && entrypoint != AiurEntrypoint::CompressWrapVerifyRoot {
+    if hops >= 2 && !entrypoint.is_statement_root() {
       return Err(format!(
-        "2-hop Aiur {} requires `{COMPRESS_WRAP_ENTRYPOINT}` entrypoint (got `{}`)",
+        "{hops}-hop Aiur {} requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
         role.label(),
         entrypoint.name()
       ));
@@ -1305,6 +1923,14 @@ impl OuterCircuit {
       OuterRole::Prover { device } => (device, true),
       OuterRole::Verifier => (None, false),
     };
+    let spill_dir = if keep_prover_key {
+      resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        options.enforce_security_floor && params.log_blowup >= 4,
+      )?
+    } else {
+      None
+    };
     let config = WideOuterConfig {
       commitment: params.commitment(),
       fri: params.fri(),
@@ -1312,8 +1938,9 @@ impl OuterCircuit {
       align_heights_to_fri_arity: options.align_heights_to_fri_arity,
       align_max_log: options.align_max_log,
       max_align_cells: options.max_align_cells,
-      fixed_outer_shape: options.fixed_outer_shape,
+      fixed_outer_shape: options.effective_fixed_outer_shape(mode),
       device,
+      spill_dir,
       keep_prover_key,
       enforce_security_floor: options.enforce_security_floor,
     };
@@ -1386,7 +2013,20 @@ pub struct InnerProof<'a> {
 /// non-canonical/trailing proof bytes up front. Returns the statement
 /// `(BLAKE3(key), BLAKE3(claims))`.
 fn validate_inner_v6_proof(inner: InnerProof<'_>) -> Result<Statement, String> {
-  let vk = VerifyingKey::from_bytes(inner.key)
+  validate_inner_v6_proof_with_shape(
+    inner,
+    stark_key::security::ShapeLimits::BINARY,
+  )
+}
+
+/// [`validate_inner_v6_proof`] admitting an explicit FRI shape limit (e.g.
+/// [`crate::params::OUTER_SHAPE_LIMITS`] for a multi-arity Hop 3 proof entering
+/// Hop 4 of a 4-hop `LeanTiling2V1` pipeline).
+fn validate_inner_v6_proof_with_shape(
+  inner: InnerProof<'_>,
+  shape: stark_key::security::ShapeLimits,
+) -> Result<Statement, String> {
+  let vk = VerifyingKey::from_bytes_with_shape(inner.key, shape)
     .map_err(|e| format!("invalid inner v6 verifying key: {e}"))?;
   let claims = compress_wrap::decode_claims(inner.claims)?;
   if claims.is_empty() {
@@ -1433,24 +2073,115 @@ fn encode_outer_proof(
   }
 }
 
-/// Decode a canonical `compact-v1` outer proof, returning it with its number
-/// of active circuits.
+/// Enforce `Admissible.fixedActiveOk`: every circuit carrying a preprocessed
+/// fixed trace must be active in a wide outer proof (matching
+/// `tiling2_backend.rs::check_all_preprocessed_active` and Lean
+/// `OuterCompact.outerAcceptsStrict`).
+fn check_all_preprocessed_active<C: multi_stark::config::ProofConfig>(
+  sys: &multi_stark::system::System<C>,
+  active: &[bool],
+) -> Result<(), String> {
+  if active.len() != sys.circuits.len() {
+    return Err(format!(
+      "outer active mask length {} != circuit count {}",
+      active.len(),
+      sys.circuits.len()
+    ));
+  }
+  for (ci, (circuit, &is_active)) in
+    sys.circuits.iter().zip(active.iter()).enumerate()
+  {
+    if (circuit.preprocessed_height > 0
+      || sys.preprocessed_indices.get(ci).is_some_and(Option::is_some))
+      && !is_active
+    {
+      return Err(format!(
+        "outer proof leaves preprocessed circuit {ci} inactive (Admissible.fixedActiveOk violated)"
+      ));
+    }
+  }
+  Ok(())
+}
+
+/// Enforce both `check_all_preprocessed_active` (`Admissible.fixedActiveOk`)
+/// and `stark_key::security::check_shard_htensor_cap` for a decoded wide outer
+/// proof (parity with `Tiling2PinnedVkVerifier::verify_compact_proof`).
+fn check_outer_proof_invariants<C: multi_stark::config::ProofConfig>(
+  sys: &multi_stark::system::System<C>,
+  active: &[bool],
+  log_degrees: &[u8],
+  params: OuterFriParams,
+) -> Result<(), String> {
+  check_all_preprocessed_active(sys, active)?;
+  let cap = stark_key::security::proved_htensor_cap_for_profile(
+    params.log_blowup,
+    params.num_queries,
+    params.max_log_arity,
+  );
+  stark_key::security::check_shard_htensor_cap(
+    sys,
+    active,
+    log_degrees,
+    params.log_blowup,
+    cap,
+  )?;
+  Ok(())
+}
+
+/// Decode a canonical `compact-v1` outer proof and enforce
+/// `check_all_preprocessed_active` + `check_shard_htensor_cap`, returning it
+/// with its number of active circuits (standard full-cap parity).
 fn decode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   mode: ShrinkMode,
+  params: OuterFriParams,
   bytes: &[u8],
+) -> Result<(WideOuterProof, usize), String> {
+  decode_outer_proof_with(backend, mode, params, bytes, false)
+}
+
+/// Opt-in 64.0-bit post-quantum QROM decoder for a canonical `compact-v1`
+/// outer proof: enforces the exact per-preset active trace log-degree cap
+/// (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`, failing
+/// closed on non-preset FRI parameters), canonical re-encoding, and
+/// `check_outer_proof_invariants`.
+pub fn decode_outer_proof_qrom64(
+  backend: &WideOuterBackend<'_, '_, NativeField<Val>>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  bytes: &[u8],
+) -> Result<(WideOuterProof, usize), String> {
+  decode_outer_proof_with(backend, mode, params, bytes, true)
+}
+
+fn decode_outer_proof_with(
+  backend: &WideOuterBackend<'_, '_, NativeField<Val>>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  bytes: &[u8],
+  require_qrom64: bool,
 ) -> Result<(WideOuterProof, usize), String> {
   match mode {
     ShrinkMode::Stark128 => {
       let system = backend
         .system_v6()
         .ok_or("cross-mode replay: transparent proof on ZK verifier")?;
-      let proof = compact_codec::decode_v6(system, bytes)?;
+      let proof = if require_qrom64 {
+        compact_codec::decode_v6_qrom64(system, bytes)?
+      } else {
+        compact_codec::decode_v6(system, bytes)?
+      };
       if compact_codec::encode_v6(system, &proof)? != bytes {
         return Err(
           "noncanonical compact-v1 encoding in v6 outer proof".into(),
         );
       }
+      check_outer_proof_invariants(
+        system,
+        &proof.active,
+        &proof.log_degrees,
+        params,
+      )?;
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Transparent(proof), active))
     },
@@ -1458,12 +2189,22 @@ fn decode_outer_proof(
       let system = backend
         .system_zk()
         .ok_or("cross-mode replay: ZK proof on transparent verifier")?;
-      let proof = compact_codec::decode_v6_zk(system, bytes)?;
+      let proof = if require_qrom64 {
+        compact_codec::decode_v6_zk_qrom64(system, bytes)?
+      } else {
+        compact_codec::decode_v6_zk(system, bytes)?
+      };
       if compact_codec::encode_v6_zk(system, &proof)? != bytes {
         return Err(
           "noncanonical compact-v1 encoding in v6-zk outer proof".into(),
         );
       }
+      check_outer_proof_invariants(
+        system,
+        &proof.active,
+        &proof.log_degrees,
+        params,
+      )?;
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Zk(proof), active))
     },
@@ -1666,6 +2407,7 @@ impl AiurStarkShrinker {
     let (decoded_proof, active_circuits) = decode_outer_proof(
       backend,
       self.mode,
+      self.params,
       &envelope_bytes[AIUR_WIDE_HEADER_LEN..],
     )?;
     let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
@@ -1678,13 +2420,15 @@ impl AiurStarkShrinker {
       .zip(dims)
       .map(|(s, (h, w))| (s.name, h, w))
       .collect();
-    let report = AiurShrinkVerifyReport::build(
+    let mut report = AiurShrinkVerifyReport::build(
       &header,
       envelope_bytes.len(),
       verify_ms,
       active_circuits,
       backend.num_circuits(),
+      self.outer.key_policy == AiurKeyPolicy::Pinned,
     );
+    report.hop1_pin = self.hop1_pin;
     Ok(AiurShrinkOutput {
       envelope_bytes,
       report,
@@ -1767,9 +2511,33 @@ impl AiurStarkShrinkerVerifier {
     expected_inner_vk_digest: &[u8; 32],
     expected_claim_digest: &[u8; 32],
   ) -> Result<AiurShrinkVerifyReport, String> {
+    self
+      .verify_with_inputs(
+        envelope_bytes,
+        expected_inner_vk_digest,
+        expected_claim_digest,
+      )
+      .map(|(report, _)| report)
+  }
+
+  /// [`Self::verify`], also returning what an independent verifier of the
+  /// outer proof reads: the outer key in CertiFRI's byte layout, the expected
+  /// claim, the compact proof bytes and the profile.
+  pub fn verify_with_inputs(
+    &self,
+    envelope_bytes: &[u8],
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
+  ) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
     let t0 = Instant::now();
     let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
     let h = &envelope.header;
+    let expected_rw = u16::try_from(self.outer.backend.zk_randomizer_width())
+      .map_err(|e| {
+      format!("verifier zk_randomizer_width exceeds u16: {e}")
+    })?;
+    let expected_mld = u16::try_from(self.outer.backend.min_log_degree())
+      .map_err(|e| format!("verifier min_log_degree exceeds u16: {e}"))?;
     check_header_against(
       h,
       &ExpectedHeader {
@@ -1778,6 +2546,8 @@ impl AiurStarkShrinkerVerifier {
         hops: self.hops,
         lowering: self.outer.lowering,
         key_policy: self.outer.key_policy,
+        zk_randomizer_width: expected_rw,
+        min_log_degree: expected_mld,
         shrinker_vk_digest: &self.outer.vk_digest,
         inner_vk_digest: expected_inner_vk_digest,
         claim_digest: expected_claim_digest,
@@ -1795,17 +2565,101 @@ impl AiurStarkShrinkerVerifier {
     let backend = &self.outer.backend;
     let args = entrypoint.args(&verified.key_digest, &verified.claims_digest);
     let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
-    let (proof, active_circuits) =
-      decode_outer_proof(backend, self.mode, &envelope.proof_bytes)?;
+    let (proof, active_circuits) = decode_outer_proof(
+      backend,
+      self.mode,
+      self.params,
+      &envelope.proof_bytes,
+    )?;
     backend.verify_claim(&expected_claim, &proof)?;
     let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    Ok(AiurShrinkVerifyReport::build(
+    let mut report = AiurShrinkVerifyReport::build(
       h,
       envelope_bytes.len(),
       verify_ms,
       active_circuits,
       backend.num_circuits(),
-    ))
+      false,
+    );
+    report.hop1_pin = self.hop1_pin;
+    report.entry_fn_index = Some(expected_claim[1].as_canonical_u64());
+    let inputs = OuterProofInputs {
+      zk: self.mode.is_zk(),
+      profile: aiur_profile_name(self.params).unwrap_or("").to_owned(),
+      key_bytes: backend.verifying_key_bytes()?,
+      claims_bytes: stark_verifier::claims_bytes(&[expected_claim]),
+      proof_bytes: envelope.proof_bytes.clone(),
+      fixed_bytes: fixed_trace_bytes(
+        backend.num_circuits(),
+        backend.fixed_traces(),
+      )?,
+    };
+    Ok((report, inputs))
+  }
+}
+
+/// What an independent verifier of a v3 outer proof reads, after the Rust
+/// verifier accepted it: whether it is hiding, the outer FRI profile's name
+/// ([`AIUR_PROFILE_NAMES`]), the outer verifying key in CertiFRI's byte layout
+/// (derived from the pinned package), the expected claim
+/// (`stark_verifier::claims_bytes`) and the compact proof bytes of the envelope.
+pub struct OuterProofInputs {
+  pub zk: bool,
+  pub profile: String,
+  pub key_bytes: Vec<u8>,
+  pub claims_bytes: Vec<u8>,
+  pub proof_bytes: Vec<u8>,
+  /// The outer system's fixed traces ([`fixed_trace_bytes`]).
+  pub fixed_bytes: Vec<u8>,
+}
+
+/// The fixed traces of a system of `circuits` circuits, one per circuit: the
+/// circuit count, then per circuit its row count and width (both `0` for a
+/// circuit without a fixed trace) and its rows of canonical values, all
+/// little-endian (`u32` counts, `u64` values).
+pub fn fixed_trace_bytes(
+  circuits: usize,
+  fixed: &[(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)],
+) -> Result<Vec<u8>, String> {
+  let count = |n: usize| {
+    u32::try_from(n).map_err(|e| format!("fixed trace size {n}: {e}"))
+  };
+  let mut out = count(circuits)?.to_le_bytes().to_vec();
+  for ci in 0..circuits {
+    match fixed.iter().find(|(i, _)| *i == ci) {
+      None => out.extend_from_slice(&[0; 8]),
+      Some((_, t)) => {
+        let rows = t.values.len().checked_div(t.width).unwrap_or(0);
+        out.extend_from_slice(&count(rows)?.to_le_bytes());
+        out.extend_from_slice(&count(t.width)?.to_le_bytes());
+        for v in &t.values {
+          out.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
+        }
+      },
+    }
+  }
+  Ok(out)
+}
+
+impl OuterProofInputs {
+  /// The inputs as one byte string: the hiding flag (one byte), then the
+  /// profile name, the key, the claims, the proof and the fixed traces, each
+  /// after its length as a little-endian `u32`.
+  pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+    let mut out = vec![u8::from(self.zk)];
+    for part in [
+      self.profile.as_bytes(),
+      &self.key_bytes,
+      &self.claims_bytes,
+      &self.proof_bytes,
+      &self.fixed_bytes,
+    ] {
+      let len = u32::try_from(part.len())
+        .map_err(|e| format!("outer proof input too long: {e}"))?;
+      out.extend_from_slice(&len.to_le_bytes());
+      out.extend_from_slice(part);
+    }
+    Ok(out)
   }
 }
 
@@ -1818,6 +2672,8 @@ struct ExpectedHeader<'a> {
   hops: u8,
   lowering: AiurLowering,
   key_policy: AiurKeyPolicy,
+  zk_randomizer_width: u16,
+  min_log_degree: u16,
   shrinker_vk_digest: &'a [u8; 32],
   inner_vk_digest: &'a [u8; 32],
   claim_digest: &'a [u8; 32],
@@ -1857,6 +2713,18 @@ fn check_header_against(
     return Err(format!(
       "key policy mismatch: verifier expects {:?} keys, envelope claims {:?}",
       expected.key_policy, h.key_policy
+    ));
+  }
+  if h.zk_randomizer_width != expected.zk_randomizer_width {
+    return Err(format!(
+      "zk_randomizer_width mismatch: verifier expects {}, envelope claims {}",
+      expected.zk_randomizer_width, h.zk_randomizer_width
+    ));
+  }
+  if h.min_log_degree != expected.min_log_degree {
+    return Err(format!(
+      "min_log_degree mismatch: verifier expects {}, envelope claims {}",
+      expected.min_log_degree, h.min_log_degree
     ));
   }
   if &h.shrinker_vk_digest != expected.shrinker_vk_digest {
@@ -1947,7 +2815,7 @@ pub fn read_package(
     let actual = *blake3::hash(&bytes).as_bytes();
     if &actual != expected {
       return Err(format!(
-        "package digest mismatch for {}: pinned {} != loaded {}",
+        "package digest mismatch for {}: pinned {} != loaded {}. If the program changed on purpose, regenerate tools/formal-aiur.keys with `{PIN_UPDATE_COMMAND}` (see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md)",
         path.display(),
         hex_digest(expected),
         hex_digest(&actual)
@@ -2020,13 +2888,19 @@ pub fn shrink_aiur_2hop_with_packages(
 
   // Stage 1: Hop-1 CompressWrap normalization.
   let t_hop1 = Instant::now();
+  let hop1_spill = resolve_effective_spill_dir(
+    config.options.spill_dir.as_deref(),
+    config.options.enforce_security_floor
+      && config.options.hop1_params.log_blowup >= 4,
+  )?;
   let wrapper = build_hop1_wrapper(
     Package::decode(hop1_package)?,
     config.options.hop1_params,
     hop1_layout,
     config.device,
     config.exporter,
-  )?;
+  )?
+  .with_spill_dir(hop1_spill)?;
   let hop1_pin = Hop1Pin::from_wrapper(&wrapper)?;
   let root_input = compress_wrap::Input::from_bytes(
     root.key,
@@ -2102,6 +2976,29 @@ pub fn verify_aiur_with_package(
   exporter: Option<&dyn WideExporter>,
   keys: AiurKeys<'_>,
 ) -> Result<AiurShrinkVerifyReport, String> {
+  verify_aiur_with_package_inputs(
+    packages,
+    envelope_bytes,
+    expected_mode,
+    expected,
+    options,
+    exporter,
+    keys,
+  )
+  .map(|(report, _)| report)
+}
+
+/// [`verify_aiur_with_package`], also returning the inputs of an independent
+/// verifier of the outer proof ([`AiurStarkShrinkerVerifier::verify_with_inputs`]).
+pub fn verify_aiur_with_package_inputs(
+  packages: AiurPackages<'_>,
+  envelope_bytes: &[u8],
+  expected_mode: Option<ShrinkMode>,
+  expected: &Statement,
+  options: &AiurShrinkerOptions,
+  exporter: Option<&dyn WideExporter>,
+  keys: AiurKeys<'_>,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
   let header = peek_aiur_header(envelope_bytes)?;
   if let Some(mode) = expected_mode
     && header.mode != mode
@@ -2120,7 +3017,10 @@ pub fn verify_aiur_with_package(
     )?),
     AiurLowering::CompiledTraceV1 => None,
     AiurLowering::LeanTiling2V1 => {
-      return Err("lean-tiling2-v1 lowering is not enabled yet".into());
+      return Err(
+        "IXSTARK6 v3 envelope uses lean-tiling2-v1 lowering; verify via verify_aiur_tiling2_pinned / AiurTiling2Verifier with compact pinned outer VK or tiling2 layout artifacts"
+          .into(),
+      );
     },
   };
 
@@ -2145,7 +3045,13 @@ pub fn verify_aiur_with_package(
     header.key_policy,
   )?;
   keys.check_derived(mode, params, verifier.vk_digest())?;
-  verifier.verify(envelope_bytes, &expected.key_digest, &expected.claims_digest)
+  let (mut report, inputs) = verifier.verify_with_inputs(
+    envelope_bytes,
+    &expected.key_digest,
+    &expected.claims_digest,
+  )?;
+  report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
+  Ok((report, inputs))
 }
 
 /// The pins of the pinned configuration for every admitted profile, derived
@@ -2166,9 +3072,1006 @@ pub fn derive_aiur_pins(
       None,
       AiurKeyPolicy::Pinned,
     )?;
-    pins.push(AiurPin { mode, params, digest: *verifier.vk_digest() });
+    pins.push(AiurPin::compiled_1hop(mode, params, *verifier.vk_digest()));
   }
   AiurPins::new(pins)
+}
+
+/// The outer system of one admitted profile, for consumers that check its key
+/// outside Ix: the verifying key in CertiFRI's byte layout
+/// ([`aiur::trace::stark::wide::WideOuterBackend::verifying_key_bytes`]), its
+/// fixed traces by circuit index, and its shape.
+pub struct OuterKeyExport {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub shrinker_vk_digest: [u8; 32],
+  pub key_bytes: Vec<u8>,
+  pub circuits: usize,
+  pub fixed: Vec<(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)>,
+  pub shape: String,
+}
+
+/// The outer systems of every admitted profile ([`AIUR_PROFILES`]) in the
+/// pinned configuration (one hop, compiled-trace lowering) over the outer
+/// package. Builds each system on the CPU without proving; the fixed traces
+/// are kept, as a prover keeps them.
+pub fn export_outer_keys(
+  outer_package: &[u8],
+  options: &AiurShrinkerOptions,
+) -> Result<Vec<OuterKeyExport>, String> {
+  AIUR_PROFILES
+    .iter()
+    .map(|&(mode, params)| {
+      let outer = OuterCircuit::build(
+        Package::decode(outer_package)?,
+        OuterTarget {
+          mode,
+          params,
+          hop1_pin: None,
+          key_policy: AiurKeyPolicy::Pinned,
+        },
+        options,
+        OuterRole::Prover { device: None },
+        None,
+      )?;
+      Ok(OuterKeyExport {
+        mode,
+        params,
+        shrinker_vk_digest: outer.vk_digest,
+        key_bytes: outer.backend.verifying_key_bytes()?,
+        circuits: outer.backend.num_circuits(),
+        fixed: outer.backend.fixed_traces().to_vec(),
+        shape: outer.backend.shape_report()?,
+      })
+    })
+    .collect()
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// `AiurLowering::LeanTiling2V1` 1..=4-Hop Prover & Compact Pinned-VK Verifier
+// ════════════════════════════════════════════════════════════════════════════
+
+/// Encoded `LeanTiling2V1` outer artifacts produced by `tiling_export2
+/// --goldilocks`: the traced `.ixa` package, `ix-tiling-v2-layout-1` JSON,
+/// `IXTLFX01` fixed matrix binary, and optional `IXTLFX01` compact tables
+/// binary (`Some` for Option B mixed compact, `None` for Option C
+/// `--single-circuit`).
+#[derive(Clone, Copy, Debug)]
+pub struct Tiling2ArtifactSet<'a> {
+  pub outer_package: &'a [u8],
+  pub layout_json: &'a [u8],
+  pub fixed_bin: &'a [u8],
+  pub tables_bin: Option<&'a [u8]>,
+}
+
+/// Compact pinned outer verifying-key bundle for zero-LDE `LeanTiling2V1`
+/// verification (Decision #7): verifies `IXSTARK6\0` v3 envelopes in
+/// milliseconds without loading `LAYOUT.json`, `FIXED.bin`, or rebuilding
+/// `2^23`-row fixed-trace LDEs.
+#[derive(Clone, Copy, Debug)]
+pub struct Tiling2PinnedVkArtifact<'a> {
+  /// Compact `stark_key::try_to_bytes` (`--stark`) or
+  /// `stark_key::try_to_bytes_zk` (`--stark-zk`) verifying-key bytes.
+  pub vk_bytes: &'a [u8],
+  /// Deterministic O(1) narrow claim shape matching the exported layout.
+  pub claim_shape: &'a Tiling2ClaimShape,
+  /// Entrypoint used to format the 16 public arguments from `(vk, claims)`.
+  pub entrypoint: AiurEntrypoint,
+}
+
+/// Specification of one intermediate `CompressWrap` hop (`Hop 1`, `Hop 2`, or
+/// `Hop 3`) in a multi-hop (`2..=4` hops) `LeanTiling2V1` shrinker pipeline.
+pub struct IntermediateHopSpec<'a> {
+  /// Encoded `.ixa` package for this intermediate hop (`CompressWrap::verify_root`).
+  pub package: &'a [u8],
+  /// Binary STARK parameters for this hop (used when `outer_fri` is `None`,
+  /// e.g. `Parameters::DEFAULT` on Hop 1/2).
+  pub params: Parameters,
+  /// Optional multi-arity outer FRI preset (e.g. `AIUR_DEFAULT_PARAMS`
+  /// `lb=4, q=58, qpow=28, mla=3, lfp=8` on Hop 3). When `Some`, builds the
+  /// hop wrapper with `Wrapper::new_with_fri` under `OUTER_SHAPE_LIMITS`.
+  pub outer_fri: Option<OuterFriParams>,
+  /// Optional explicit `CompressWrap` layout; planned dynamically if `None`.
+  pub layout: Option<&'a Layout>,
+  /// Optional Lean `WideExport` tool for this hop (binary hops only).
+  pub exporter: Option<&'a dyn WideExporter>,
+}
+
+fn verify_tiling2_artifact_pin(
+  layout: &Tiling2Layout,
+  outer_package_bytes: &[u8],
+) -> Result<(), String> {
+  if let Some(expected_hex) = layout.artifact_blake3() {
+    let actual_hex = blake3::hash(outer_package_bytes).to_hex();
+    if actual_hex.as_str() != expected_hex {
+      return Err(format!(
+        "tiling2 LAYOUT.json artifact_blake3 pin ({expected_hex}) disagrees with loaded .ixa package ({actual_hex})"
+      ));
+    }
+  }
+  Ok(())
+}
+
+/// Final-hop `AiurLowering::LeanTiling2V1` STARK shrinker supporting both
+/// Option B (4-circuit mixed compact with wide `Blake3::g_function`) and
+/// Option C (1-circuit `SingleCircuit`), across `1..=4`-hop recursion chains,
+/// with Rayon-parallel witness packing, `lookup_group_size = 3`, CPU+CUDA
+/// execution, optional NVMe disk spilling, and `ProverKeyCache`.
+pub struct AiurTiling2Shrinker {
+  program: Arc<Program>,
+  plan: Arc<TracePlan<'static, Field>>,
+  entrypoint: AiurEntrypoint,
+  backend: Tiling2OuterBackend,
+  claim_shape: Tiling2ClaimShape,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hops: u8,
+  hop_pins: Vec<HopPin>,
+  key_policy: AiurKeyPolicy,
+  vk_digest: [u8; 32],
+}
+
+impl AiurTiling2Shrinker {
+  /// Build a `LeanTiling2V1` outer shrinker for `hops = hop_pins.len() + 1`
+  /// (`1..=MAX_AIUR_HOPS`).
+  pub fn new(
+    artifacts: Tiling2ArtifactSet<'_>,
+    (mode, params): (ShrinkMode, OuterFriParams),
+    options: &AiurShrinkerOptions,
+    hop_pins: Vec<HopPin>,
+    device: Option<i32>,
+    keys: AiurKeys<'_>,
+  ) -> Result<Self, String> {
+    let hops = u8::try_from(hop_pins.len() + 1)
+      .ok()
+      .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+      .ok_or_else(|| {
+        format!(
+          "invalid tiling2 hop count {} (expected 1..={MAX_AIUR_HOPS})",
+          hop_pins.len() + 1
+        )
+      })?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
+    keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
+    keys.pinned_digest_for(mode, params, hops, AiurLowering::LeanTiling2V1)?;
+
+    let layout = Tiling2Layout::parse(artifacts.layout_json)?;
+    verify_tiling2_artifact_pin(&layout, artifacts.outer_package)?;
+    let fixed = Tiling2FixedMatrices::load(
+      &layout,
+      artifacts.fixed_bin,
+      artifacts.tables_bin,
+    )?;
+
+    let package = Package::decode(artifacts.outer_package)?;
+    let (_, _, program, plan) = load_program_and_plan(package)?;
+    let entrypoint = AiurEntrypoint::detect(&program)?;
+    if hops >= 2 && !entrypoint.is_statement_root() {
+      return Err(format!(
+        "{hops}-hop tiling2 shrinker requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+        entrypoint.name()
+      ));
+    }
+
+    let spill_dir = resolve_effective_spill_dir(
+      options.spill_dir.as_deref(),
+      options.enforce_security_floor && params.log_blowup >= 4,
+    )?;
+    let backend_cfg = Tiling2OuterConfig {
+      mode,
+      params,
+      lookup_group_size: options.lookup_group_size,
+      device,
+      spill_dir,
+      prover_cache_dir: options.prover_cache_dir.clone(),
+      keep_prover_key: true,
+      enforce_security_floor: options.enforce_security_floor,
+      stage_1_pinning: false,
+    };
+    let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+    let claim_shape = backend.layout().claim_shape()?;
+    let (entry_call_channel, entry_function_index) =
+      claim_shape.entry_header_words();
+    let prep_roots = backend.preprocessed_roots();
+    let key_policy = keys.policy();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+    let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+      &AiurVkPreimage {
+        mode,
+        params,
+        hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy,
+        zk_randomizer_width: backend.zk_randomizer_width(),
+        min_log_degree: backend.min_log_degree(),
+        entry_call_channel,
+        entry_function_index,
+        hop1_pin: hop1_pin.as_ref(),
+        system_vk_digest: &backend.vk_digest(),
+        preprocessed_roots: prep_roots.as_deref(),
+      },
+      &hop_pins,
+      Some((entrypoint, &claim_shape)),
+    )?;
+    keys.check_derived_for(
+      mode,
+      params,
+      hops,
+      AiurLowering::LeanTiling2V1,
+      &vk_digest,
+    )?;
+
+    Ok(Self {
+      program,
+      plan,
+      entrypoint,
+      backend,
+      claim_shape,
+      mode,
+      params,
+      hops,
+      hop_pins,
+      key_policy,
+      vk_digest,
+    })
+  }
+
+  pub const fn vk_digest(&self) -> &[u8; 32] {
+    &self.vk_digest
+  }
+
+  pub const fn mode(&self) -> ShrinkMode {
+    self.mode
+  }
+
+  pub const fn params(&self) -> OuterFriParams {
+    self.params
+  }
+
+  pub const fn hops(&self) -> u8 {
+    self.hops
+  }
+
+  pub const fn entrypoint(&self) -> AiurEntrypoint {
+    self.entrypoint
+  }
+
+  pub fn hop_pins(&self) -> &[HopPin] {
+    &self.hop_pins
+  }
+
+  pub fn claim_shape(&self) -> &Tiling2ClaimShape {
+    &self.claim_shape
+  }
+
+  /// Export the compact outer verifying key bytes (`stark_key::try_to_bytes`
+  /// for `--stark` or `stark_key::try_to_bytes_zk` for `--stark-zk`) suitable
+  /// for offline pinning and zero-LDE [`AiurTiling2Verifier::from_pinned_vk`].
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    self.backend.verifying_key_bytes()
+  }
+
+  /// Prove a 1-hop `LeanTiling2V1` outer proof directly wrapping `inner`.
+  pub fn shrink_1hop(
+    &mut self,
+    inner: InnerProof<'_>,
+    drop_key_after_prove: bool,
+  ) -> Result<AiurShrinkOutput, String> {
+    if self.hops != 1 {
+      return Err(format!(
+        "shrink_1hop called on a {}-hop AiurTiling2Shrinker; use shrink_final_hop",
+        self.hops
+      ));
+    }
+    let statement = validate_inner_v6_proof_with_shape(
+      inner,
+      crate::params::OUTER_SHAPE_LIMITS,
+    )?;
+    self.prove_outer(inner, &statement, &statement, 0.0, drop_key_after_prove)
+  }
+
+  /// Prove the final hop (`hops ∈ 2..=4`) of a `LeanTiling2V1` shrink from the
+  /// predecessor hop's proof `prev_hop`, verifying that `prev_hop`'s VK and
+  /// claims match the deterministic [`chain_hop_statements`] chain from `root`.
+  pub fn shrink_final_hop(
+    &mut self,
+    root: &Statement,
+    prev_hop: InnerProof<'_>,
+    prev_hops_ms: f64,
+    drop_key_after_prove: bool,
+  ) -> Result<AiurShrinkOutput, String> {
+    if self.hop_pins.is_empty() {
+      return Err(
+        "shrink_final_hop requires a multi-hop (2..=4) AiurTiling2Shrinker"
+          .into(),
+      );
+    }
+    let prev_statement = validate_inner_v6_proof_with_shape(
+      prev_hop,
+      crate::params::OUTER_SHAPE_LIMITS,
+    )?;
+    let expected = chain_hop_statements_checked(
+      &self.hop_pins,
+      root.key_digest,
+      root.claims_digest,
+    )?;
+    if prev_statement.key_digest != expected.key_digest {
+      return Err(
+        "predecessor hop verifying key digest does not match final HopPin"
+          .into(),
+      );
+    }
+    if prev_statement.claims_digest != expected.claims_digest {
+      return Err(
+        "predecessor hop claims digest does not match deterministic multi-hop root binding"
+          .into(),
+      );
+    }
+    self.prove_outer(
+      prev_hop,
+      &prev_statement,
+      root,
+      prev_hops_ms,
+      drop_key_after_prove,
+    )
+  }
+
+  fn prove_outer(
+    &mut self,
+    verified: InnerProof<'_>,
+    verified_statement: &Statement,
+    header_statement: &Statement,
+    prev_hops_ms: f64,
+    drop_key_after_prove: bool,
+  ) -> Result<AiurShrinkOutput, String> {
+    let t_outer = Instant::now();
+    let args = self
+      .entrypoint
+      .args(&verified_statement.key_digest, &verified_statement.claims_digest);
+    let advice = stark_verifier::advice(
+      self.program.field(),
+      verified.key,
+      verified.claims,
+      verified.proof,
+    )?;
+    let record = stark_verifier::prepare_advice(&self.program, &advice)?
+      .execute(self.entrypoint.name(), args.clone())
+      .map_err(|e| {
+        format!(
+          "outer tiling2 Aiur verifier execution (`{}`) failed: {e}",
+          self.entrypoint.name()
+        )
+      })?;
+    if !record.output.is_empty() {
+      return Err(
+        "outer tiling2 Aiur verifier returned a non-unit value".into(),
+      );
+    }
+    let public_args =
+      self.plan.public_args(&record, self.entrypoint.name(), &args)?;
+    let wide_claim = self.plan.public_claim(
+      self.entrypoint.name(),
+      &public_args,
+      &record.output,
+    )?;
+    let trace =
+      self.plan.generate(&record, self.entrypoint.name(), &args, false)?;
+    let (packed_traces, packed_claims) =
+      self.backend.pack_witness(&self.plan, &record, &trace, &wide_claim)?;
+    drop(trace);
+    drop(record);
+    let (narrow_claims, proof, dims) = self.backend.prove_packed(
+      packed_traces,
+      packed_claims,
+      drop_key_after_prove,
+    )?;
+    let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;
+
+    let (proof_bytes, breakdown) = self.backend.encode_proof(&proof)?;
+    let proof_len = u64::try_from(proof_bytes.len()).map_err(|err| {
+      format!("outer tiling2 proof length exceeds u64: {err}")
+    })?;
+    let zk_randomizer_width = u16::try_from(self.backend.zk_randomizer_width())
+      .map_err(|err| format!("zk_randomizer_width exceeds u16: {err}"))?;
+    let min_log_degree = u16::try_from(self.backend.min_log_degree())
+      .map_err(|err| format!("min_log_degree exceeds u16: {err}"))?;
+
+    let header = AiurShrinkHeader {
+      mode: self.mode,
+      params: self.params,
+      hops: self.hops,
+      lowering: AiurLowering::LeanTiling2V1,
+      zk_randomizer_width,
+      min_log_degree,
+      shrinker_vk_digest: self.vk_digest,
+      inner_vk_digest: header_statement.key_digest,
+      claim_digest: header_statement.claims_digest,
+      key_policy: self.key_policy,
+      proof_len,
+    };
+    let envelope_bytes =
+      AiurShrinkEnvelope { header, proof_bytes }.to_bytes()?;
+
+    // Fail-closed self-verification against the O(1) claim shape before
+    // returning the envelope.
+    let t_verify = Instant::now();
+    let expected_narrow_claims = self.claim_shape.encode_claims(&args)?;
+    if narrow_claims != expected_narrow_claims {
+      return Err(
+        "tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape"
+          .into(),
+      );
+    }
+    let (decoded_proof, active_circuits) =
+      self.backend.decode_proof(&envelope_bytes[AIUR_WIDE_HEADER_LEN..])?;
+    self.backend.verify_claims(&expected_narrow_claims, &decoded_proof)?;
+    let verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
+
+    let circuit_dims = self
+      .backend
+      .circuit_names()
+      .iter()
+      .cloned()
+      .zip(dims)
+      .map(|(name, (h, w))| (name, h, w))
+      .collect();
+    let report = AiurShrinkVerifyReport::build(
+      &header,
+      envelope_bytes.len(),
+      verify_ms,
+      active_circuits,
+      self.backend.num_circuits(),
+      self.key_policy == AiurKeyPolicy::Pinned,
+    );
+    Ok(AiurShrinkOutput {
+      envelope_bytes,
+      report,
+      breakdown,
+      circuit_dims,
+      hop1_ms: prev_hops_ms,
+      outer_prove_ms,
+      total_prove_ms: prev_hops_ms + outer_prove_ms,
+    })
+  }
+}
+
+/// End-to-end 1-hop `LeanTiling2V1` shrink from `Tiling2ArtifactSet`.
+pub fn shrink_aiur_tiling2(
+  outer: Tiling2ArtifactSet<'_>,
+  root: InnerProof<'_>,
+  config: &AiurProveConfig<'_>,
+) -> Result<AiurShrinkOutput, String> {
+  shrink_aiur_nhop_tiling2(&[], outer, root, config)
+}
+
+/// End-to-end `1..=4`-hop `LeanTiling2V1` shrink:
+/// 1. Executes each intermediate hop in `intermediate_hops` (0..=3 hops),
+///    deriving its [`HopPin`], proving the normalized `BatchProof`, and
+///    immediately dropping the hop's prover key and releasing CUDA VRAM.
+/// 2. Proves the final outer `LeanTiling2V1` hop (Option B 4-circuit mixed
+///    compact or Option C 1-circuit `SingleCircuit`, `v6` or `v6-zk`,
+///    `lookup_group_size = 3`, Rayon witness packing, optional disk spill &
+///    `ProverKeyCache`) and emits a self-verified `IXSTARK6\0` v3 envelope.
+pub fn shrink_aiur_nhop_tiling2(
+  intermediate_hops: &[IntermediateHopSpec<'_>],
+  outer: Tiling2ArtifactSet<'_>,
+  root: InnerProof<'_>,
+  config: &AiurProveConfig<'_>,
+) -> Result<AiurShrinkOutput, String> {
+  let hops = u8::try_from(intermediate_hops.len() + 1)
+    .ok()
+    .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+    .ok_or_else(|| {
+      format!(
+        "unsupported tiling2 hop count {} (expected 1..={MAX_AIUR_HOPS})",
+        intermediate_hops.len() + 1
+      )
+    })?;
+  config.keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
+  let root_statement = validate_inner_v6_proof(root)?;
+
+  let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
+  let mut prev_hops_ms = 0.0f64;
+  let mut cur_key = root.key.to_vec();
+  let mut cur_claims = root.claims.to_vec();
+  let mut cur_proof = root.proof.to_vec();
+  let mut cur_key_digest = root_statement.key_digest;
+  let mut cur_shape = stark_key::security::ShapeLimits::BINARY;
+
+  for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
+    let t_hop = Instant::now();
+    let hop_log_blowup =
+      spec.outer_fri.map_or(spec.params.log_blowup, |f| f.log_blowup);
+    let hop_spill = resolve_effective_spill_dir(
+      config.options.spill_dir.as_deref(),
+      config.options.enforce_security_floor && hop_log_blowup >= 4,
+    )?;
+    let wrapper = if let Some(outer_fri) = spec.outer_fri {
+      if spec.exporter.is_some() {
+        return Err(format!(
+          "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",
+          hop_idx + 1
+        ));
+      }
+      let w = Wrapper::new_with_fri(
+        Package::decode(spec.package)?,
+        outer_fri.commitment(),
+        outer_fri.fri(),
+        crate::params::OUTER_SHAPE_LIMITS,
+        config.device,
+      )?
+      .with_spill_dir(hop_spill)?;
+      if let Some(layout) = spec.layout {
+        w.validate_layout(layout)?;
+      }
+      w
+    } else {
+      build_hop1_wrapper(
+        Package::decode(spec.package)?,
+        spec.params,
+        spec.layout,
+        config.device,
+        spec.exporter,
+      )?
+      .with_spill_dir(hop_spill)?
+    };
+    let pin = HopPin::from_wrapper(&wrapper)?;
+    let input = compress_wrap::Input::from_bytes_with_shape(
+      &cur_key,
+      cur_key_digest,
+      &cur_claims,
+      &cur_proof,
+      cur_shape,
+    )
+    .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
+    let executed = wrapper
+      .execute(&input)
+      .map_err(|e| format!("hop {} execution failed: {e}", hop_idx + 1))?;
+    let chosen_layout = match spec.layout {
+      Some(l) => l.clone(),
+      None => wrapper.plan_layout(&executed, 0)?,
+    };
+    let proven = wrapper
+      .prove_normalized(executed, &chosen_layout)
+      .map_err(|e| format!("hop {} proving failed: {e}", hop_idx + 1))?;
+    prev_hops_ms += t_hop.elapsed().as_secs_f64() * 1000.0;
+
+    cur_key_digest = *blake3::hash(&proven.key).as_bytes();
+    cur_key = proven.key;
+    cur_claims = proven.claims;
+    cur_proof = proven.proof;
+    cur_shape = if spec.outer_fri.is_some() {
+      crate::params::OUTER_SHAPE_LIMITS
+    } else {
+      stark_key::security::ShapeLimits::BINARY
+    };
+    hop_pins.push(pin);
+
+    // Release intermediate hop prover key & GPU VRAM before next hop.
+    drop(wrapper);
+    #[cfg(feature = "cuda")]
+    multi_stark::cuda::release_device_memory();
+  }
+
+  let mut shrinker = AiurTiling2Shrinker::new(
+    outer,
+    (config.mode, config.params),
+    &config.options,
+    hop_pins,
+    config.device,
+    config.keys,
+  )?;
+  if intermediate_hops.is_empty() {
+    shrinker.shrink_1hop(
+      InnerProof { key: &cur_key, claims: &cur_claims, proof: &cur_proof },
+      true,
+    )
+  } else {
+    shrinker.shrink_final_hop(
+      &root_statement,
+      InnerProof { key: &cur_key, claims: &cur_claims, proof: &cur_proof },
+      prev_hops_ms,
+      true,
+    )
+  }
+}
+
+enum Tiling2VerifierCore {
+  PinnedVk(Box<Tiling2PinnedVkVerifier>),
+  FullBackend {
+    backend: Box<Tiling2OuterBackend>,
+    claim_shape: Tiling2ClaimShape,
+  },
+}
+
+/// Fail-closed CPU verifier for `AiurLowering::LeanTiling2V1` envelopes across
+/// `1..=4` hops.
+///
+/// Prefer [`Self::from_pinned_vk`] at verify time: it loads only the compact
+/// pinned outer VK (`try_to_bytes` / `try_to_bytes_zk`) without rebuilding
+/// `2^23`-row fixed-trace LDEs or Merkle trees, and emits `OuterProofInputs`
+/// with empty `fixed_bytes` so Lean `BatchVerifier.checkOuter` executes the
+/// pinned-VK structural key check (`OuterCompact.outerKeyChecksPinnedVk`,
+/// Decision #7).
+pub struct AiurTiling2Verifier {
+  core: Tiling2VerifierCore,
+  entrypoint: AiurEntrypoint,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hops: u8,
+  hop_pins: Vec<HopPin>,
+  key_policy: AiurKeyPolicy,
+  vk_digest: [u8; 32],
+}
+
+impl AiurTiling2Verifier {
+  /// Fast, zero-LDE verifier from compact pinned outer VK bytes and
+  /// [`Tiling2ClaimShape`].
+  pub fn from_pinned_vk(
+    pinned: Tiling2PinnedVkArtifact<'_>,
+    (mode, params): (ShrinkMode, OuterFriParams),
+    hop_pins: Vec<HopPin>,
+    key_policy: AiurKeyPolicy,
+    enforce_security_floor: bool,
+  ) -> Result<Self, String> {
+    let hops = u8::try_from(hop_pins.len() + 1)
+      .ok()
+      .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+      .ok_or_else(|| {
+        format!(
+          "invalid tiling2 verifier hop count {} (expected 1..={MAX_AIUR_HOPS})",
+          hop_pins.len() + 1
+        )
+      })?;
+    pinned
+      .claim_shape
+      .validate()
+      .map_err(|e| format!("pinned outer claim_shape invalid: {e}"))?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
+    if hops >= 2 && !pinned.entrypoint.is_statement_root() {
+      return Err(format!(
+        "{hops}-hop tiling2 verifier requires statement-root entrypoint (got `{}`)",
+        pinned.entrypoint.name()
+      ));
+    }
+    let verifier = Tiling2PinnedVkVerifier::from_vk_bytes(
+      mode,
+      params,
+      pinned.vk_bytes.to_vec(),
+      pinned.claim_shape.clone(),
+      enforce_security_floor,
+    )?;
+    let (entry_call_channel, entry_function_index) =
+      pinned.claim_shape.entry_header_words();
+    let prep_roots = verifier.preprocessed_roots();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+    let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+      &AiurVkPreimage {
+        mode,
+        params,
+        hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy,
+        zk_randomizer_width: verifier.zk_randomizer_width(),
+        min_log_degree: verifier.min_log_degree(),
+        entry_call_channel,
+        entry_function_index,
+        hop1_pin: hop1_pin.as_ref(),
+        system_vk_digest: &verifier.system_vk_digest(),
+        preprocessed_roots: prep_roots.as_deref(),
+      },
+      &hop_pins,
+      Some((pinned.entrypoint, pinned.claim_shape)),
+    )?;
+    Ok(Self {
+      core: Tiling2VerifierCore::PinnedVk(Box::new(verifier)),
+      entrypoint: pinned.entrypoint,
+      mode,
+      params,
+      hops,
+      hop_pins,
+      key_policy,
+      vk_digest,
+    })
+  }
+
+  /// Full-artifact verifier that parses `LAYOUT.json` and `FIXED.bin` (useful
+  /// for small CPU tests or offline fixed-root audits).
+  pub fn from_artifacts(
+    artifacts: Tiling2ArtifactSet<'_>,
+    (mode, params): (ShrinkMode, OuterFriParams),
+    options: &AiurShrinkerOptions,
+    hop_pins: Vec<HopPin>,
+    key_policy: AiurKeyPolicy,
+  ) -> Result<Self, String> {
+    let hops = u8::try_from(hop_pins.len() + 1)
+      .ok()
+      .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+      .ok_or_else(|| {
+        format!(
+          "invalid tiling2 verifier hop count {} (expected 1..={MAX_AIUR_HOPS})",
+          hop_pins.len() + 1
+        )
+      })?;
+    for (i, pin) in hop_pins.iter().enumerate() {
+      pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+    }
+    let layout = Tiling2Layout::parse(artifacts.layout_json)?;
+    verify_tiling2_artifact_pin(&layout, artifacts.outer_package)?;
+    let fixed = Tiling2FixedMatrices::load(
+      &layout,
+      artifacts.fixed_bin,
+      artifacts.tables_bin,
+    )?;
+    let package = Package::decode(artifacts.outer_package)?;
+    let (_, _, program, _) = load_program_and_plan(package)?;
+    let entrypoint = AiurEntrypoint::detect(&program)?;
+    if hops >= 2 && !entrypoint.is_statement_root() {
+      return Err(format!(
+        "{hops}-hop tiling2 verifier requires statement-root entrypoint (got `{}`)",
+        entrypoint.name()
+      ));
+    }
+    let backend = Tiling2OuterBackend::new(
+      layout,
+      fixed,
+      Tiling2OuterConfig {
+        mode,
+        params,
+        lookup_group_size: options.lookup_group_size,
+        device: None,
+        spill_dir: None,
+        prover_cache_dir: options.prover_cache_dir.clone(),
+        keep_prover_key: false,
+        enforce_security_floor: options.enforce_security_floor,
+        stage_1_pinning: false,
+      },
+    )?;
+    let claim_shape = backend.layout().claim_shape()?;
+    let (entry_call_channel, entry_function_index) =
+      claim_shape.entry_header_words();
+    let prep_roots = backend.preprocessed_roots();
+    let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+    let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+      &AiurVkPreimage {
+        mode,
+        params,
+        hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy,
+        zk_randomizer_width: backend.zk_randomizer_width(),
+        min_log_degree: backend.min_log_degree(),
+        entry_call_channel,
+        entry_function_index,
+        hop1_pin: hop1_pin.as_ref(),
+        system_vk_digest: &backend.vk_digest(),
+        preprocessed_roots: prep_roots.as_deref(),
+      },
+      &hop_pins,
+      Some((entrypoint, &claim_shape)),
+    )?;
+    Ok(Self {
+      core: Tiling2VerifierCore::FullBackend {
+        backend: Box::new(backend),
+        claim_shape,
+      },
+      entrypoint,
+      mode,
+      params,
+      hops,
+      hop_pins,
+      key_policy,
+      vk_digest,
+    })
+  }
+
+  pub const fn vk_digest(&self) -> &[u8; 32] {
+    &self.vk_digest
+  }
+
+  pub const fn mode(&self) -> ShrinkMode {
+    self.mode
+  }
+
+  pub const fn params(&self) -> OuterFriParams {
+    self.params
+  }
+
+  pub const fn hops(&self) -> u8 {
+    self.hops
+  }
+
+  pub fn verify(
+    &self,
+    envelope_bytes: &[u8],
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
+  ) -> Result<AiurShrinkVerifyReport, String> {
+    self
+      .verify_with_inputs(
+        envelope_bytes,
+        expected_inner_vk_digest,
+        expected_claim_digest,
+      )
+      .map(|(report, _)| report)
+  }
+
+  pub fn verify_with_inputs(
+    &self,
+    envelope_bytes: &[u8],
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
+  ) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
+    let t0 = Instant::now();
+    let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
+    let h = &envelope.header;
+    let (verifier_rw, verifier_mld) = match &self.core {
+      Tiling2VerifierCore::PinnedVk(v) => {
+        (v.zk_randomizer_width(), v.min_log_degree())
+      },
+      Tiling2VerifierCore::FullBackend { backend, .. } => {
+        (backend.zk_randomizer_width(), backend.min_log_degree())
+      },
+    };
+    let expected_rw = u16::try_from(verifier_rw)
+      .map_err(|e| format!("verifier zk_randomizer_width exceeds u16: {e}"))?;
+    let expected_mld = u16::try_from(verifier_mld)
+      .map_err(|e| format!("verifier min_log_degree exceeds u16: {e}"))?;
+    check_header_against(
+      h,
+      &ExpectedHeader {
+        mode: self.mode,
+        params: self.params,
+        hops: self.hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy: self.key_policy,
+        zk_randomizer_width: expected_rw,
+        min_log_degree: expected_mld,
+        shrinker_vk_digest: &self.vk_digest,
+        inner_vk_digest: expected_inner_vk_digest,
+        claim_digest: expected_claim_digest,
+      },
+    )?;
+    let verified = chain_hop_statements_checked(
+      &self.hop_pins,
+      h.inner_vk_digest,
+      h.claim_digest,
+    )?;
+    let args =
+      self.entrypoint.args(&verified.key_digest, &verified.claims_digest);
+
+    let (
+      narrow_claims,
+      active_circuits,
+      total_circuits,
+      key_bytes,
+      fixed_bytes,
+    ) = match &self.core {
+      Tiling2VerifierCore::PinnedVk(v) => {
+        let (claims, active) =
+          v.verify_compact_proof(&args, &envelope.proof_bytes)?;
+        (claims, active, v.num_circuits(), v.vk_bytes().to_vec(), Vec::new())
+      },
+      Tiling2VerifierCore::FullBackend { backend, claim_shape } => {
+        let claims = claim_shape.encode_claims(&args)?;
+        let (proof, active) = backend.decode_proof(&envelope.proof_bytes)?;
+        backend.verify_claims(&claims, &proof)?;
+        let kb = backend.verifying_key_bytes()?;
+        let fb =
+          fixed_trace_bytes(backend.num_circuits(), backend.fixed_traces())?;
+        (claims, active, backend.num_circuits(), kb, fb)
+      },
+    };
+    let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let report = AiurShrinkVerifyReport::build(
+      h,
+      envelope_bytes.len(),
+      verify_ms,
+      active_circuits,
+      total_circuits,
+      false,
+    );
+    let inputs = OuterProofInputs {
+      zk: self.mode.is_zk(),
+      profile: aiur_profile_name(self.params).unwrap_or("").to_owned(),
+      key_bytes,
+      claims_bytes: stark_verifier::claims_bytes(&narrow_claims),
+      proof_bytes: envelope.proof_bytes,
+      fixed_bytes,
+    };
+    Ok((report, inputs))
+  }
+}
+
+/// Verify a `LeanTiling2V1` envelope directly from compact pinned outer VK
+/// bytes (`Tiling2PinnedVkArtifact`, zero fixed-trace LDE rebuild), gated by
+/// [`AiurKeys`].
+///
+/// With [`AiurKeys::Pinned`], rejects `AiurKeyPolicy::Development` (`--dev-keys`)
+/// envelopes, requires a pinnable configuration (`1..=MAX_AIUR_HOPS lean-tiling2-v1`), checks
+/// both the envelope header and derived `shrinker_vk_digest` against
+/// `tools/formal-aiur.keys`, and sets `report.pin_verified = true`.
+/// With [`AiurKeys::Development`], skips pin lookup and sets
+/// `report.pin_verified = false`.
+pub fn verify_aiur_tiling2_pinned(
+  pinned: Tiling2PinnedVkArtifact<'_>,
+  hop_pins: &[HopPin],
+  envelope_bytes: &[u8],
+  expected_mode: Option<ShrinkMode>,
+  expected: &Statement,
+  enforce_security_floor: bool,
+  keys: AiurKeys<'_>,
+) -> Result<AiurShrinkVerifyReport, String> {
+  verify_aiur_tiling2_pinned_inputs(
+    pinned,
+    hop_pins,
+    envelope_bytes,
+    expected_mode,
+    expected,
+    enforce_security_floor,
+    keys,
+  )
+  .map(|(report, _)| report)
+}
+
+/// [`verify_aiur_tiling2_pinned`], also returning [`OuterProofInputs`] (with
+/// empty `fixed_bytes` for Lean Decision #7 pinned-VK structural checking).
+pub fn verify_aiur_tiling2_pinned_inputs(
+  pinned: Tiling2PinnedVkArtifact<'_>,
+  hop_pins: &[HopPin],
+  envelope_bytes: &[u8],
+  expected_mode: Option<ShrinkMode>,
+  expected: &Statement,
+  enforce_security_floor: bool,
+  keys: AiurKeys<'_>,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
+  let header = peek_aiur_header(envelope_bytes)?;
+  if let Some(mode) = expected_mode
+    && header.mode != mode
+  {
+    return Err(format!(
+      "cross-mode replay rejected: expected {}, envelope claims {}",
+      mode.cli_flag(),
+      header.mode.cli_flag()
+    ));
+  }
+  if header.lowering != AiurLowering::LeanTiling2V1 {
+    return Err(format!(
+      "verify_aiur_tiling2_pinned expects lean-tiling2-v1 envelope (got {})",
+      header.lowering.as_str()
+    ));
+  }
+  let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  keys.admit_header(&header)?;
+  let verifier_policy = match keys {
+    AiurKeys::Pinned(_) => AiurKeyPolicy::Pinned,
+    AiurKeys::Development => header.key_policy,
+  };
+  let verifier = AiurTiling2Verifier::from_pinned_vk(
+    pinned,
+    (mode, params),
+    hop_pins.to_vec(),
+    verifier_policy,
+    enforce_security_floor,
+  )?;
+  keys.check_derived_for(
+    mode,
+    params,
+    verifier.hops(),
+    AiurLowering::LeanTiling2V1,
+    verifier.vk_digest(),
+  )?;
+  let (mut report, inputs) = verifier.verify_with_inputs(
+    envelope_bytes,
+    &expected.key_digest,
+    &expected.claims_digest,
+  )?;
+  report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
+  Ok((report, inputs))
 }
 
 #[cfg(test)]
@@ -2299,6 +4202,8 @@ mod tests {
         hops: PINNED_HOPS,
         lowering: PINNED_LOWERING,
         key_policy: header.key_policy,
+        zk_randomizer_width: header.zk_randomizer_width,
+        min_log_degree: header.min_log_degree,
         shrinker_vk_digest: derived,
         inner_vk_digest: &[0x22; 32],
         claim_digest: &[0x33; 32],
@@ -2312,10 +4217,12 @@ mod tests {
     let pins = AiurPins::new(
       AIUR_PROFILES
         .iter()
-        .map(|&(mode, params)| AiurPin {
-          mode,
-          params,
-          digest: synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system),
+        .map(|&(mode, params)| {
+          AiurPin::compiled_1hop(
+            mode,
+            params,
+            synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system),
+          )
         })
         .collect(),
     )
@@ -2323,7 +4230,7 @@ mod tests {
     let lines = pins.render();
     assert_eq!(lines.lines().count(), AIUR_PROFILES.len());
     assert!(
-      lines.starts_with("shrinker stark-128 balanced 1 compiled-trace-v1 "),
+      lines.starts_with("shrinker stark balanced 1 compiled-trace-v1 "),
       "{lines}"
     );
     let file = format!(
@@ -2332,7 +4239,50 @@ mod tests {
       "1".repeat(64)
     );
     assert_eq!(AiurPins::parse(&file).unwrap(), pins);
+    let legacy = lines
+      .replace("shrinker stark-zk ", "shrinker stark-128-zk ")
+      .replace("shrinker stark ", "shrinker stark-128 ");
+    assert_eq!(AiurPins::parse(&legacy).unwrap(), pins);
+    assert!(AiurPins::parse(&format!("{lines}{legacy}")).is_err());
     assert!(AiurPins::parse("# no shrinker lines\n").unwrap().is_empty());
+
+    // 1..=MAX_AIUR_HOPS lean-tiling2-v1 lines parse cleanly alongside 1-hop compiled-trace-v1.
+    let mut mixed_text = lines.clone();
+    for hops in 1..=MAX_AIUR_HOPS {
+      let d_v6 = [0x80 + hops; 32];
+      let d_zk = [0x90 + hops; 32];
+      mixed_text.push_str(&format!(
+        "shrinker stark fast {hops} lean-tiling2-v1 {}\nshrinker stark-zk fast {hops} lean-tiling2-v1 {}\n",
+        hex_digest(&d_v6),
+        hex_digest(&d_zk),
+      ));
+    }
+    let mixed = AiurPins::parse(&mixed_text).unwrap();
+    for hops in 1..=MAX_AIUR_HOPS {
+      assert_eq!(
+        mixed.get_for(
+          ShrinkMode::Stark128,
+          AIUR_FAST_PARAMS,
+          hops,
+          PINNED_TILING2_LOWERING,
+        ),
+        Some(&[0x80 + hops; 32])
+      );
+      assert_eq!(
+        mixed.get_for(
+          ShrinkMode::Stark128Zk,
+          AIUR_FAST_PARAMS,
+          hops,
+          PINNED_TILING2_LOWERING,
+        ),
+        Some(&[0x90 + hops; 32])
+      );
+    }
+    assert_eq!(
+      mixed.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS),
+      pins.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS)
+    );
+    assert_eq!(AiurPins::parse(&mixed.render()).unwrap(), mixed);
 
     let digest = "ab".repeat(32);
     for bad in [
@@ -2342,6 +4292,11 @@ mod tests {
       format!("shrinker stark-128 turbo 1 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 2 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 1 lean-wide-v1 {digest}"),
+      format!("shrinker stark-128 balanced 0 lean-tiling2-v1 {digest}"),
+      format!(
+        "shrinker stark-128 balanced {} lean-tiling2-v1 {digest}",
+        MAX_AIUR_HOPS + 1
+      ),
       format!(
         "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
         "AB".repeat(32)
@@ -2352,6 +4307,9 @@ mod tests {
       ),
       format!(
         "shrinker stark-128 fast 1 compiled-trace-v1 {digest}\nshrinker stark-128 fast 1 compiled-trace-v1 {digest}"
+      ),
+      format!(
+        "shrinker stark fast 4 lean-tiling2-v1 {digest}\nshrinker stark fast 4 lean-tiling2-v1 {digest}"
       ),
     ] {
       assert!(AiurPins::parse(&bad).is_err(), "{bad}");
@@ -2364,7 +4322,7 @@ mod tests {
     let system = [0x55; 32];
     let key = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system);
     let pins =
-      AiurPins::new(vec![AiurPin { mode, params, digest: key }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, key)]).unwrap();
     let keys = AiurKeys::Pinned(&pins);
     let header = synthetic_header(mode, params, AiurKeyPolicy::Pinned, key);
 
@@ -2378,7 +4336,7 @@ mod tests {
     let other = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &[0x56; 32]);
     let err = admit(keys, &header, &other).unwrap_err();
     for needle in [
-      "--stark-128-zk balanced, 1-hop compiled-trace-v1",
+      "--stark-zk balanced, 1-hop compiled-trace-v1",
       &hex_digest(&key),
       &hex_digest(&other),
       PIN_UPDATE_COMMAND,
@@ -2390,7 +4348,7 @@ mod tests {
     // Wrong pin: the committed pin differs from the key the envelope carries
     // and the artifacts derive.
     let wrong =
-      AiurPins::new(vec![AiurPin { mode, params, digest: other }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, other)]).unwrap();
     let err = admit(AiurKeys::Pinned(&wrong), &header, &key).unwrap_err();
     assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
 
@@ -2400,15 +4358,21 @@ mod tests {
     assert!(err.contains("pins no shrinker verifying key"), "{err}");
     assert!(err.contains(PIN_UPDATE_COMMAND), "{err}");
 
-    // Configurations other than the pinned one are refused with pinned
+    // Configurations other than the pinned ones are refused with pinned
     // keys, before any system is built, and allowed in development mode.
     for (hops, lowering) in [
       (2, AiurLowering::LeanWideV1),
       (1, AiurLowering::LeanWideV1),
       (2, AiurLowering::CompiledTraceV1),
+      (0, AiurLowering::LeanTiling2V1),
+      (MAX_AIUR_HOPS + 1, AiurLowering::LeanTiling2V1),
     ] {
       assert!(keys.require_configuration(hops, lowering).is_err());
       AiurKeys::Development.require_configuration(hops, lowering).unwrap();
+    }
+    // 1..=MAX_AIUR_HOPS lean-tiling2-v1 are all admitted pinnable configurations.
+    for hops in 1..=MAX_AIUR_HOPS {
+      keys.require_configuration(hops, AiurLowering::LeanTiling2V1).unwrap();
     }
   }
 
@@ -2421,7 +4385,8 @@ mod tests {
     // The same circuits give a different key under each policy.
     assert_ne!(pinned, dev);
     let pins =
-      AiurPins::new(vec![AiurPin { mode, params, digest: pinned }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, pinned)])
+        .unwrap();
     let keys = AiurKeys::Pinned(&pins);
     let header =
       synthetic_header(mode, params, AiurKeyPolicy::Development, dev);
@@ -2523,15 +4488,26 @@ mod tests {
           assert!(peek_aiur_header(&bad).unwrap_err().contains("codec"));
         }
 
-        // Invalid hops (0 or 3) rejected
-        for bad_hops in [0u8, 3u8] {
+        // Invalid hops (0 or > MAX_AIUR_HOPS=8) rejected; 3..=8 accepted
+        for ok_hops in [3u8, 4u8, 6u8, MAX_AIUR_HOPS] {
+          let mut ok = good.clone();
+          ok[18] = ok_hops;
+          assert_eq!(peek_aiur_header(&ok).unwrap().hops, ok_hops);
+        }
+        for bad_hops in [0u8, MAX_AIUR_HOPS + 1] {
           let mut bad = good.clone();
           bad[18] = bad_hops;
           assert!(peek_aiur_header(&bad).unwrap_err().contains("hop"));
         }
 
-        // Unknown / unenabled lowering rejected
-        for bad_lowering in [0u8, 3u8, 9u8] {
+        // LeanTiling2V1 (tag 3) is enabled; unknown lowering tags rejected
+        let mut t2 = good.clone();
+        t2[19] = AiurLowering::LeanTiling2V1.tag();
+        assert_eq!(
+          peek_aiur_header(&t2).unwrap().lowering,
+          AiurLowering::LeanTiling2V1
+        );
+        for bad_lowering in [0u8, 4u8, 9u8] {
           let mut bad = good.clone();
           bad[19] = bad_lowering;
           assert!(peek_aiur_header(&bad).is_err());
@@ -2584,20 +4560,22 @@ mod tests {
     bad[36..38].copy_from_slice(&6u16.to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("min_log_degree"));
 
-    // v6-zk rejects log_blowup = 2 even with q=128 (offset 20..22)
+    // The inner binary preset passes the key floor, but its blowup is too
+    // small for the hiding protocol's additional mode check.
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128Zk,
       AIUR_DEFAULT_PARAMS,
       1,
       AiurLowering::LeanWideV1,
     );
-    bad[20..22].copy_from_slice(&2u16.to_le_bytes());
-    bad[28..30].copy_from_slice(&128u16.to_le_bytes());
-    let mld_q128 = min_zk_log_degree_for_arity(
-      128,
-      EXTENSION_DEGREE as usize,
-      AIUR_DEFAULT_PARAMS.max_log_arity,
-    );
+    let (header_params, _) = bad[20..34].as_chunks_mut::<2>();
+    for (slot, word) in
+      header_params.iter_mut().zip([2u16, 0, 0, 1, 128, 0, 20])
+    {
+      *slot = word.to_le_bytes();
+    }
+    let mld_q128 =
+      min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
     bad[36..38]
       .copy_from_slice(&u16::try_from(mld_q128).unwrap().to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("log_blowup >= 3"));
@@ -2611,7 +4589,11 @@ mod tests {
       ("ULTRA_COMPACT", AIUR_COMPACT_PARAMS),
       ("CUDA_COMPACT_128", OuterFriParams::CUDA_COMPACT_128),
     ] {
-      params.check().unwrap_or_else(|e| panic!("{name} failed floor: {e}"));
+      assert_eq!(
+        params.check().is_ok(),
+        params != OuterFriParams::CUDA_COMPACT_128,
+        "{name} production floor"
+      );
       assert!(params.johnson_millibits() >= 128_000, "{name} Johnson < 128b");
       assert!(
         params.provable_ud_millibits().unwrap() >= 80_000,
@@ -2730,13 +4712,15 @@ mod tests {
       hops: 1,
       lowering: AiurLowering::CompiledTraceV1,
       key_policy: AiurKeyPolicy::Pinned,
+      zk_randomizer_width: header.zk_randomizer_width,
+      min_log_degree: header.min_log_degree,
       shrinker_vk_digest: &[0x11; 32],
       inner_vk_digest: &[0x22; 32],
       claim_digest: &[0x33; 32],
     };
     check_header_against(&header, &expected).unwrap();
 
-    let cases: [(&str, ExpectedHeader<'_>); 8] = [
+    let cases: [(&str, ExpectedHeader<'_>); 10] = [
       (
         "key policy",
         ExpectedHeader { key_policy: AiurKeyPolicy::Development, ..expected },
@@ -2750,6 +4734,20 @@ mod tests {
       (
         "lowering",
         ExpectedHeader { lowering: AiurLowering::LeanWideV1, ..expected },
+      ),
+      (
+        "zk_randomizer_width",
+        ExpectedHeader {
+          zk_randomizer_width: header.zk_randomizer_width + 1,
+          ..expected
+        },
+      ),
+      (
+        "min_log_degree",
+        ExpectedHeader {
+          min_log_degree: header.min_log_degree + 1,
+          ..expected
+        },
       ),
       (
         "shrinker VK",
@@ -2776,7 +4774,8 @@ mod tests {
       AiurLowering::CompiledTraceV1,
     );
     let header = peek_aiur_header(&bytes).unwrap();
-    let zk = AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5).banner();
+    let zk =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, true).banner();
     assert!(zk.contains("BLINDED"), "{zk}");
     assert!(zk.contains("not fixed by the verifier"), "{zk}");
     assert!(zk.contains("no hiding property is proved"), "{zk}");
@@ -2785,15 +4784,45 @@ mod tests {
     assert!(zk.contains("1536 bytes (1.5 KiB;"), "{zk}");
     assert!(zk.contains("3/5 circuits active"), "{zk}");
     assert!(zk.contains("Pinned VK"), "{zk}");
+    let unverified_pin =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, false).banner();
+    assert!(unverified_pin.contains("UNVERIFIED pin"), "{unverified_pin}");
+    assert!(!unverified_pin.contains("Pinned VK"), "{unverified_pin}");
     let dev = AiurShrinkVerifyReport::build(
       &AiurShrinkHeader { key_policy: AiurKeyPolicy::Development, ..header },
       1536,
       1.0,
       3,
       5,
+      false,
     )
     .banner();
     assert!(dev.contains("UNPINNED development key"), "{dev}");
+    assert!(!zk.contains("Hop-1 Pin"), "{zk}");
+    let mut two_hop_rep = AiurShrinkVerifyReport::build(
+      &AiurShrinkHeader {
+        hops: 2,
+        key_policy: AiurKeyPolicy::Development,
+        ..header
+      },
+      1536,
+      1.0,
+      3,
+      5,
+      false,
+    );
+    two_hop_rep.hop1_pin = Some(Hop1Pin {
+      vk_digest: [0xAB; 32],
+      entry_call_channel: 1,
+      entry_fn_index: 9,
+    });
+    let two_hop_banner = two_hop_rep.banner();
+    assert!(
+      two_hop_banner.contains(
+        "  Hop-1 Pin : abababababababababababababababababababababababababababababababab chan=1 fn=9"
+      ),
+      "{two_hop_banner}"
+    );
     for overclaim in
       ["Post-quantum", "statistical+ROM", "100%", "ZERO-KNOWLEDGE"]
     {
@@ -2812,28 +4841,15 @@ mod tests {
   /// controls.
   #[test]
   fn synthetic_v6_and_v6_zk_mla3_lfp8_compact_and_alignment_roundtrip() {
-    // 128-bit parameters with a cheap CPU proof of work (`qpow=20, lb=4, q=66,
-    // mla=3, lfp=8`: 149.03b Johnson, 80.19b UD).
-    let fast_cpu_128 = OuterFriParams {
-      log_blowup: 4,
-      num_queries: 66,
-      commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 20,
-      cap_height: 0,
-      max_log_arity: 3,
-      log_final_poly_len: 8,
-    };
-    fast_cpu_128.check().expect("128-bit floor");
+    // Use the same proved parameters in the proof and its envelope.
+    let fast = AIUR_FAST_PARAMS;
+    fast.check().expect("fast Endpoint 1 preset");
 
     // Two circuits with deliberately mismatched raw heights (2^11 vs 2^14) so
     // FRI-arity alignment puts them on exact 8-ary multiples (14 - 11 = 3).
     let max_log = 14usize;
-    let c0_log = align_log_height(
-      9,
-      min_outer_log_height(fast_cpu_128.fri(), false),
-      max_log,
-      3,
-    );
+    let c0_log =
+      align_log_height(9, min_outer_log_height(fast.fri(), false), max_log, 3);
     assert_eq!(c0_log, 11);
     assert_eq!((max_log - c0_log) % 3, 0);
 
@@ -2883,8 +4899,8 @@ mod tests {
     // 1. Transparent v6 with mla=3, lfp=8, compact-v1
     let (sys_v6, pk_v6) = System::new_without_preprocessed(
       GoldilocksBlake3V6Config::with_device(
-        fast_cpu_128.commitment(),
-        fast_cpu_128.fri(),
+        fast.commitment(),
+        fast.fri(),
         FriBatching::Tensor,
         None,
       ),
@@ -2912,18 +4928,18 @@ mod tests {
     assert!(bd_v6.total_compact_bytes < bd_v6.total_bincode_bytes);
 
     // 2. Hiding v6-zk with mla=3, lfp=8, compact-v1
-    // Arity-aware v6-zk floor at q=66, mla=3 is 2^10 ((66 << 3) + 6 -> 1024),
+    // Arity-aware v6-zk floor at q=62, mla=3 is 2^9 ((62 << 3) + 6 -> 512),
     // which aligns up to 2^11 on the 8-ary grid anchored at 2^14.
-    let zk_min_log = min_outer_log_height(fast_cpu_128.fri(), true);
-    assert_eq!(zk_min_log, 10);
+    let zk_min_log = min_outer_log_height(fast.fri(), true);
+    assert_eq!(zk_min_log, 9);
     let zk_c0_log = align_log_height(8, zk_min_log, max_log, 3);
     assert_eq!(zk_c0_log, 11);
     assert_eq!((max_log - zk_c0_log) % 3, 0);
 
     let (sys_zk, pk_zk) = System::new_without_preprocessed(
       GoldilocksBlake3V6ZkConfig::with_options(
-        fast_cpu_128.commitment(),
-        fast_cpu_128.fri(),
+        fast.commitment(),
+        fast.fri(),
         FriBatching::Tensor,
         ZK_RANDOMIZER_WIDTH,
         None,
@@ -2941,6 +4957,22 @@ mod tests {
     sys_zk.verify(&claim, &decoded_zk).expect("v6-zk compact verify");
     let bd_zk = breakdown::analyze_v6_zk(&proof_zk, compact_zk.len()).unwrap();
     assert!(bd_zk.total_compact_bytes < bd_zk.total_bincode_bytes);
+    let fri = &proof_zk.opening_proof;
+    let input_salts: usize = fri
+      .input_openings
+      .iter()
+      .flat_map(|opening| &opening.opening_proof.salts)
+      .map(|group| size_of_val(group.as_slice()))
+      .sum();
+    let round_salts: usize = fri
+      .commit_phase_openings
+      .iter()
+      .flat_map(|step| &step.opening_proof.salts)
+      .map(|group| size_of_val(group.as_slice()))
+      .sum();
+    assert!(input_salts > 0 && round_salts > 0);
+    assert_eq!(bd_zk.input_leaf_salts_bytes, input_salts);
+    assert_eq!(bd_zk.fri_leaf_salts_bytes, round_salts);
 
     // 3. Cross-mode decode rejection & bit-flip rejection
     assert!(compact_codec::decode_v6_zk(&sys_zk, &compact_v6).is_err());
@@ -2958,7 +4990,9 @@ mod tests {
       bd_zk.summary_line()
     );
 
-    // 4. Full v3 envelope + AiurKeys + cross-mode re-header tamper matrix.
+    // 4. Full v3 envelope + AiurKeys + cross-mode re-header tamper matrix
+    //    (the base's `005fe62b49`, on the one-shard outer proof form the
+    //    shrinker writes).
     let inner_vk_digest = [0x22; 32];
     let claim_digest = [0x33; 32];
     let pinned_v6 = synthetic_key(
@@ -2975,21 +5009,17 @@ mod tests {
     );
     assert_ne!(pinned_v6, pinned_zk);
     let pins = AiurPins::new(vec![
-      AiurPin {
-        mode: ShrinkMode::Stark128,
-        params: AIUR_FAST_PARAMS,
-        digest: pinned_v6,
-      },
-      AiurPin {
-        mode: ShrinkMode::Stark128Zk,
-        params: AIUR_FAST_PARAMS,
-        digest: pinned_zk,
-      },
+      AiurPin::compiled_1hop(ShrinkMode::Stark128, AIUR_FAST_PARAMS, pinned_v6),
+      AiurPin::compiled_1hop(
+        ShrinkMode::Stark128Zk,
+        AIUR_FAST_PARAMS,
+        pinned_zk,
+      ),
     ])
     .unwrap();
     let keys = AiurKeys::Pinned(&pins);
 
-    // Build canonical v3 envelopes carrying the real compact-v1 payloads.
+    // Canonical v3 envelopes carrying the real compact-v1 payloads.
     let make_env = |mode: ShrinkMode,
                     key_policy: AiurKeyPolicy,
                     vk_digest: [u8; 32],
@@ -3034,8 +5064,8 @@ mod tests {
     admit(keys, &h_v6, &pinned_v6).unwrap();
     admit(keys, &h_zk, &pinned_zk).unwrap();
 
-    // Re-header raw compact-v1 v6 proof as v6-zk (with valid pinned v6-zk VK!)
-    // and vice versa: header passes, but compact_codec decode MUST fail!
+    // Re-header a raw compact-v1 v6 proof as v6-zk (with a valid pinned v6-zk
+    // key) and vice versa: the header passes, the compact decoder must fail.
     let forged_as_zk = make_env(
       ShrinkMode::Stark128Zk,
       AiurKeyPolicy::Pinned,
@@ -3049,7 +5079,7 @@ mod tests {
         &AiurShrinkEnvelope::from_bytes(&forged_as_zk).unwrap().proof_bytes
       )
       .is_err(),
-      "v6-zk decoder accepted re-headered raw v6 compact-v1 proof"
+      "v6-zk decoder accepted a re-headered raw v6 compact-v1 proof"
     );
 
     let forged_as_v6 = make_env(
@@ -3065,16 +5095,16 @@ mod tests {
         &AiurShrinkEnvelope::from_bytes(&forged_as_v6).unwrap().proof_bytes
       )
       .is_err(),
-      "v6 decoder accepted re-headered raw v6-zk compact-v1 proof"
+      "v6 decoder accepted a re-headered raw v6-zk compact-v1 proof"
     );
 
-    // proof_len mismatch in envelope builder and wire bytes rejected.
+    // A proof_len that disagrees with the payload is refused by the builder.
     let mut bad_len_env = AiurShrinkEnvelope::from_bytes(&env_v6).unwrap();
     bad_len_env.header.proof_len += 1;
     assert!(bad_len_env.to_bytes().is_err());
 
-    // verify_aiur_with_package fails closed on LeanWideV1 without exporter and
-    // on truncated/corrupted outer `.ixa` package bytes.
+    // verify_aiur_with_package fails closed on LeanWideV1 without an exporter
+    // and on truncated or corrupted outer `.ixa` package bytes.
     let stmt =
       Statement { key_digest: inner_vk_digest, claims_digest: claim_digest };
     let opts = AiurShrinkerOptions::default();
@@ -3120,15 +5150,40 @@ mod tests {
           (mode, params)
         );
       }
-      // Floor-passing but unadmitted profiles MUST be rejected fail-closed.
+      // The inner binary preset passes the key floor but is not an outer profile.
+      let inner = OuterFriParams {
+        log_blowup: 2,
+        num_queries: 128,
+        max_log_arity: 1,
+        log_final_poly_len: 0,
+        query_proof_of_work_bits: 20,
+        ..AIUR_FAST_PARAMS
+      };
+      inner.check().unwrap();
+      let mut header = synthetic_header(
+        mode,
+        AIUR_FAST_PARAMS,
+        AiurKeyPolicy::Pinned,
+        [0; 32],
+      );
+      header.params = inner;
+      assert!(admitted_aiur_profile(&header, &AIUR_PROFILES).is_err());
+
+      // These shapes pass the heuristic estimates but have no admitted preset.
       for params in [
         OuterFriParams::CUDA_COMPACT_128,
         OuterFriParams { num_queries: 59, ..AIUR_DEFAULT_PARAMS },
         OuterFriParams { query_proof_of_work_bits: 32, ..AIUR_FAST_PARAMS },
       ] {
-        params.check().unwrap();
-        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
-        let err = admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap_err();
+        stark_key::security::check_floor_with_shape(
+          &params.commitment(),
+          &params.fri(),
+          crate::params::OUTER_SHAPE_LIMITS,
+        )
+        .unwrap();
+        assert!(params.check().is_err());
+        header.params = params;
+        let err = admitted_aiur_profile(&header, &AIUR_PROFILES).unwrap_err();
         assert!(err.contains("not an admitted"), "{err}");
       }
     }
@@ -3149,8 +5204,10 @@ mod tests {
       )],
       ..Default::default()
     }];
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(
@@ -3322,5 +5379,1615 @@ mod tests {
         rep.banner()
       );
     }
+  }
+
+  /// Writes the outer systems of every admitted profile over the package
+  /// `IX_OUTER_PACKAGE` to the directory `IX_OUTER_KEYS_OUT`: per profile the
+  /// key bytes (`<mode>-<profile>.key.bin`), the shape and digests
+  /// (`.shape.txt`) and the fixed traces (`.fixed.txt`: per circuit a line
+  /// `circuit <index> rows <height> width <width>`, then one line of values per
+  /// row; `.fixed.bin`: [`fixed_trace_bytes`]). Ignored: it builds six outer systems of the recursive verifier.
+  #[test]
+  #[ignore = "set IX_OUTER_PACKAGE and IX_OUTER_KEYS_OUT"]
+  fn export_outer_keys_to_dir() {
+    use std::fmt::Write as _;
+    let package = std::env::var("IX_OUTER_PACKAGE").expect("IX_OUTER_PACKAGE");
+    let out = PathBuf::from(
+      std::env::var("IX_OUTER_KEYS_OUT").expect("IX_OUTER_KEYS_OUT"),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let bytes = std::fs::read(&package).unwrap();
+    let package_digest = blake3::hash(&bytes);
+    let exports =
+      export_outer_keys(&bytes, &AiurShrinkerOptions::default()).unwrap();
+    for e in exports {
+      let profile = aiur_profile_name(e.params).unwrap();
+      let mode = e.mode.cli_flag().trim_start_matches("--");
+      let stem = format!("{mode}-{profile}");
+      std::fs::write(out.join(format!("{stem}.key.bin")), &e.key_bytes)
+        .unwrap();
+      let mut shape = String::new();
+      writeln!(shape, "package {package} blake3 {package_digest}").unwrap();
+      writeln!(shape, "params {:?}", e.params).unwrap();
+      writeln!(
+        shape,
+        "shrinker_vk_digest {}",
+        hex_digest(&e.shrinker_vk_digest)
+      )
+      .unwrap();
+      writeln!(
+        shape,
+        "key bytes {} blake3 {}",
+        e.key_bytes.len(),
+        blake3::hash(&e.key_bytes)
+      )
+      .unwrap();
+      shape.push_str(&e.shape);
+      std::fs::write(out.join(format!("{stem}.shape.txt")), shape).unwrap();
+      let mut fixed = String::new();
+      for (ci, t) in &e.fixed {
+        let rows = t.values.len() / t.width;
+        writeln!(fixed, "circuit {ci} rows {rows} width {}", t.width).unwrap();
+        for row in t.values.chunks(t.width) {
+          let line: Vec<String> =
+            row.iter().map(|v| v.as_canonical_u64().to_string()).collect();
+          writeln!(fixed, "{}", line.join(" ")).unwrap();
+        }
+      }
+      std::fs::write(out.join(format!("{stem}.fixed.txt")), fixed).unwrap();
+      std::fs::write(
+        out.join(format!("{stem}.fixed.bin")),
+        fixed_trace_bytes(e.circuits, &e.fixed).unwrap(),
+      )
+      .unwrap();
+      println!(
+        "{stem}: {} key bytes, {} fixed traces",
+        e.key_bytes.len(),
+        e.fixed.len()
+      );
+    }
+  }
+
+  /// Writes a transparent and a hiding outer proof of a small two-circuit
+  /// system at the shipped fast profile ([`AIUR_FAST_PARAMS`]), in the inputs
+  /// an independent verifier reads ([`OuterProofInputs`]), to the directory
+  /// `IX_OUTER_PROOF_OUT` (`stark-128-fast.inputs.bin`,
+  /// `stark-128-zk-fast.inputs.bin`). Ignored: it grinds 24 bits twice.
+  #[test]
+  #[ignore = "set IX_OUTER_PROOF_OUT"]
+  fn export_small_outer_proofs() {
+    let out = PathBuf::from(
+      std::env::var("IX_OUTER_PROOF_OUT").expect("IX_OUTER_PROOF_OUT"),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let params = AIUR_FAST_PARAMS;
+    let max_log = 14usize;
+    let inputs = || {
+      let x = Expr::main(0);
+      let y = Expr::main(1);
+      let one = Expr::constant(Val::ONE);
+      let c0 = CircuitInputs {
+        main_width: 3,
+        constraints: vec![x.clone() * x.clone() - y.clone()],
+        lookups: vec![Lookup::pull(
+          Expr::main(2),
+          vec![one.clone(), Expr::constant(Val::ZERO), x.clone(), y.clone()],
+        )],
+        ..Default::default()
+      };
+      let c1 = CircuitInputs {
+        main_width: 2,
+        constraints: vec![Expr::main(0) - Expr::main(1)],
+        lookups: vec![Lookup::push(
+          Expr::constant(Val::ZERO),
+          vec![one, Expr::constant(Val::ZERO), Expr::main(0), Expr::main(1)],
+        )],
+        ..Default::default()
+      };
+      vec![c0, c1]
+    };
+    let traces = |c0_rows: usize, c1_rows: usize| {
+      let mut t0 = Val::zero_vec(c0_rows * 3);
+      t0[0] = Val::from_u64(5);
+      t0[1] = Val::from_u64(25);
+      t0[2] = Val::ONE;
+      let mut t1 = Val::zero_vec(c1_rows * 2);
+      t1[0] = Val::from_u64(7);
+      t1[1] = Val::from_u64(7);
+      vec![RowMajorMatrix::new(t0, 3), RowMajorMatrix::new(t1, 2)]
+    };
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+    let claims_bytes =
+      stark_verifier::claims_bytes(std::slice::from_ref(&claim));
+
+    let c0_log = align_log_height(
+      9,
+      min_outer_log_height(params.fri(), false),
+      max_log,
+      3,
+    );
+    let (sys, pk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      inputs(),
+    );
+    let stage1 = sys.prove_stage_1_streaming(traces(1 << c0_log, 1 << max_log));
+    let proof = sys.prove_committed(&pk, &[claim.as_slice()], stage1);
+    sys.verify(&claim, &proof).unwrap();
+    let v6 = OuterProofInputs {
+      zk: false,
+      profile: "fast".into(),
+      key_bytes: stark_key::try_to_bytes(
+        &sys,
+        params.commitment(),
+        params.fri(),
+      )
+      .unwrap(),
+      claims_bytes: claims_bytes.clone(),
+      proof_bytes: compact_codec::encode_v6(&sys, &proof).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys.circuits.len(), &[]).unwrap(),
+    };
+    std::fs::write(
+      out.join("stark-128-fast.inputs.bin"),
+      v6.to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let zk_log =
+      align_log_height(8, min_outer_log_height(params.fri(), true), max_log, 3);
+    let (sys_zk, pk_zk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      inputs(),
+    );
+    let stage1_zk =
+      sys_zk.prove_stage_1_streaming(traces(1 << zk_log, 1 << max_log));
+    let proof_zk =
+      sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
+    sys_zk.verify(&claim, &proof_zk).unwrap();
+    let zk = OuterProofInputs {
+      zk: true,
+      profile: "fast".into(),
+      key_bytes: stark_key::try_to_bytes_zk(
+        &sys_zk,
+        params.commitment(),
+        params.fri(),
+      )
+      .unwrap(),
+      claims_bytes,
+      proof_bytes: compact_codec::encode_v6_zk(&sys_zk, &proof_zk).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys_zk.circuits.len(), &[]).unwrap(),
+    };
+    std::fs::write(
+      out.join("stark-128-zk-fast.inputs.bin"),
+      zk.to_bytes().unwrap(),
+    )
+    .unwrap();
+  }
+
+  /// Phase 4.2 CPU round-trip + tamper test:
+  /// - 4-hop `HopPin` chaining (`chain_hop_statements`) & bit-identical
+  ///   1-hop / 2-hop VK digest preservation (`compute_aiur_shrinker_vk_digest`
+  ///   vs `compute_aiur_shrinker_vk_digest_with_hops`),
+  /// - `fixed_outer_shape = true` default under `--stark-zk`,
+  /// - Full `LeanTiling2V1` (`hops = 4`, 3-chunk `W = 8` narrow claim shape,
+  ///   `lookup_group_size = 3`, `AIUR_FAST_PARAMS` `lb=4, q=62, qpow=24, mla=3,
+  ///   lfp=8`) prove -> `compact-v1` encode -> zero-LDE `AiurTiling2Verifier`
+  ///   (`from_pinned_vk`, emitting empty `fixed_bytes`) for BOTH transparent
+  ///   `--stark` and hiding `--stark-zk`,
+  /// - Full tamper matrix (flipped proof byte, flipped claim digest, flipped
+  ///   inner VK digest, wrong hop count, wrong hop pin, cross-mode replay,
+  ///   trailing byte).
+  #[test]
+  fn lean_tiling2_v1_4hop_chain_pinned_vk_and_tamper_roundtrip() {
+    use multi_stark::types::ExtVal3;
+
+    // 1. Default `fixed_outer_shape` is true under `--stark-zk` (closing
+    //    active-circuit bitmap leakage) and false under transparent `--stark`.
+    let opts = AiurShrinkerOptions::default();
+    assert!(!opts.effective_fixed_outer_shape(ShrinkMode::Stark128));
+    assert!(opts.effective_fixed_outer_shape(ShrinkMode::Stark128Zk));
+    assert_eq!(opts.lookup_group_size, DEFAULT_TILING2_LOOKUP_GROUP_SIZE);
+    assert_eq!(MAX_AIUR_HOPS, 8);
+
+    // 2. 4-hop `HopPin` statement chaining + injective VK digests (both wide
+    //    and `LeanTiling2V1` intermediate hops).
+    let pin1 = HopPin::wide([0x11; 32], 1, 10);
+    let pin2 = HopPin::wide([0x22; 32], 1, 20);
+    let pin3 = HopPin::wide([0x33; 32], 1, 30);
+    let root_vk = [0xAA; 32];
+    let root_claims = [0xBB; 32];
+    let s0 = chain_hop_statements(&[], root_vk, root_claims);
+    assert_eq!(
+      s0,
+      Statement { key_digest: root_vk, claims_digest: root_claims }
+    );
+    let s1 =
+      chain_hop_statements(std::slice::from_ref(&pin1), root_vk, root_claims);
+    assert_eq!(s1, pin1.next_statement(root_vk, root_claims));
+    let s2 =
+      chain_hop_statements(&[pin1.clone(), pin2.clone()], root_vk, root_claims);
+    assert_eq!(s2, pin2.next_statement(s1.key_digest, s1.claims_digest));
+    let s3 = chain_hop_statements(
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      root_vk,
+      root_claims,
+    );
+    assert_eq!(s3, pin3.next_statement(s2.key_digest, s2.claims_digest));
+    assert_eq!(s3.key_digest, pin3.vk_digest);
+    // Swapping hop order changes the chained statement.
+    let s3_swapped = chain_hop_statements(
+      &[pin2.clone(), pin1.clone(), pin3.clone()],
+      root_vk,
+      root_claims,
+    );
+    assert_ne!(s3, s3_swapped);
+
+    // `HopPin::tiling2` intermediate hop uses multi-claim `Tiling2ClaimShape`
+    // serialization and produces an injective VK digest distinct from wide.
+    let mid_shape = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let pin2_t2 = HopPin::tiling2([0x22; 32], mid_shape.clone());
+    let s2_t2 = chain_hop_statements(
+      &[pin1.clone(), pin2_t2.clone()],
+      root_vk,
+      root_claims,
+    );
+    assert_ne!(s2_t2.claims_digest, s2.claims_digest);
+    assert_eq!(s2_t2.key_digest, [0x22; 32]);
+
+    // Bit-identical 1-hop & 2-hop VK digests between legacy and N-hop APIs.
+    let pre1 = AiurVkPreimage {
+      mode: ShrinkMode::Stark128,
+      params: AIUR_FAST_PARAMS,
+      hops: 1,
+      lowering: AiurLowering::CompiledTraceV1,
+      key_policy: AiurKeyPolicy::Pinned,
+      zk_randomizer_width: 0,
+      min_log_degree: 0,
+      entry_call_channel: 1,
+      entry_function_index: 7,
+      hop1_pin: None,
+      system_vk_digest: &[0x55; 32],
+      preprocessed_roots: Some(&[[0x66; 32]]),
+    };
+    assert_eq!(
+      compute_aiur_shrinker_vk_digest(&pre1).unwrap(),
+      compute_aiur_shrinker_vk_digest_with_hops(&pre1, &[], None).unwrap()
+    );
+    let pin1_h1 = pin1.as_hop1_pin().unwrap();
+    let pre2 = AiurVkPreimage { hops: 2, hop1_pin: Some(&pin1_h1), ..pre1 };
+    assert_eq!(
+      compute_aiur_shrinker_vk_digest(&pre2).unwrap(),
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre2,
+        std::slice::from_ref(&pin1),
+        None,
+      )
+      .unwrap()
+    );
+    let outer_shape_w8 = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let (outer_w0, outer_w1) = outer_shape_w8.entry_header_words();
+    let pre4 = AiurVkPreimage {
+      hops: 4,
+      lowering: AiurLowering::LeanTiling2V1,
+      entry_call_channel: outer_w0,
+      entry_function_index: outer_w1,
+      hop1_pin: Some(&pin1_h1),
+      ..pre1
+    };
+    let outer_bind =
+      Some((AiurEntrypoint::CompressWrapVerifyRoot, &outer_shape_w8));
+    // Omitting outermost binding for LeanTiling2V1 must fail closed.
+    assert!(
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre4,
+        &[pin1.clone(), pin2.clone(), pin3.clone()],
+        None,
+      )
+      .is_err()
+    );
+    // Supplying outermost binding for wide lowering must fail closed.
+    assert!(
+      compute_aiur_shrinker_vk_digest_with_hops(&pre1, &[], outer_bind)
+        .is_err()
+    );
+    let vk4 = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      outer_bind,
+    )
+    .unwrap();
+    let vk4_alt = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin3.clone(), pin2.clone()],
+      outer_bind,
+    )
+    .unwrap();
+    assert_ne!(vk4, vk4_alt);
+    let vk4_t2 = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2_t2, pin3.clone()],
+      outer_bind,
+    )
+    .unwrap();
+    assert_ne!(vk4, vk4_t2);
+    // Mismatched pin count rejected fail-closed.
+    assert!(
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre4,
+        &[pin1.clone(), pin2.clone()],
+        outer_bind,
+      )
+      .is_err()
+    );
+
+    // P0 negative controls: tampering with outermost `shard_width`,
+    // `request_template[1..]`, or 1-hop `entrypoint` MUST change `shrinker_vk_digest`!
+    let outer_shape_w12 = Tiling2ClaimShape {
+      shard_width: 12,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let vk4_diff_width = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      Some((AiurEntrypoint::CompressWrapVerifyRoot, &outer_shape_w12)),
+    )
+    .unwrap();
+    assert_ne!(
+      vk4, vk4_diff_width,
+      "changing outermost shard_width (with same entry header words) MUST change shrinker_vk_digest"
+    );
+    let outer_shape_w8_tampered_row1 = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![199, 1, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let vk4_diff_row1 = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      Some((
+        AiurEntrypoint::CompressWrapVerifyRoot,
+        &outer_shape_w8_tampered_row1,
+      )),
+    )
+    .unwrap();
+    assert_ne!(
+      vk4, vk4_diff_row1,
+      "tampering with outermost request_template[1..] MUST change shrinker_vk_digest"
+    );
+    let vk4_diff_ep = compute_aiur_shrinker_vk_digest_with_hops(
+      &pre4,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      Some((AiurEntrypoint::FixedHopVerifyRoot, &outer_shape_w8)),
+    )
+    .unwrap();
+    assert_ne!(
+      vk4, vk4_diff_ep,
+      "changing outermost entrypoint MUST change shrinker_vk_digest"
+    );
+    // 1-hop `entrypoint` binding: all 4 entrypoints produce pairwise-distinct digests!
+    let pre1_t2 = AiurVkPreimage {
+      hops: 1,
+      lowering: AiurLowering::LeanTiling2V1,
+      entry_call_channel: outer_w0,
+      entry_function_index: outer_w1,
+      hop1_pin: None,
+      ..pre1
+    };
+    let ep_digests: Vec<[u8; 32]> = [
+      AiurEntrypoint::CompressWrapVerifyRoot,
+      AiurEntrypoint::VerifyMultiStarkProof,
+      AiurEntrypoint::FixedHopVerifyRoot,
+      AiurEntrypoint::FixedHopVerifyPinned,
+    ]
+    .into_iter()
+    .map(|ep| {
+      compute_aiur_shrinker_vk_digest_with_hops(
+        &pre1_t2,
+        &[],
+        Some((ep, &outer_shape_w8)),
+      )
+      .unwrap()
+    })
+    .collect();
+    for i in 0..ep_digests.len() {
+      for j in (i + 1)..ep_digests.len() {
+        assert_ne!(
+          ep_digests[i], ep_digests[j],
+          "1-hop LeanTiling2V1 entrypoints {i} and {j} must yield distinct shrinker_vk_digest"
+        );
+      }
+    }
+
+    // `Tiling2ClaimShape` parity controls (`OuterCompact.lean:144-154`):
+    // reject mismatched `root_key` (tmpl[1] != request_template[0][1]) and > 4 chunks!
+    let mismatched_root_key_shape = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![101, 2, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    assert!(
+      mismatched_root_key_shape.validate().is_err(),
+      "chunked Tiling2ClaimShape with inconsistent root_key across chunks must fail closed"
+    );
+    let too_many_chunks_shape = Tiling2ClaimShape {
+      shard_width: 4,
+      request_template: (0..8u64).map(|i| vec![100 + i, 1, 0, 0]).collect(),
+    };
+    assert!(
+      too_many_chunks_shape.validate().is_err(),
+      "chunked Tiling2ClaimShape with > 4 rows must fail closed (outerBounds.claims = 4)"
+    );
+
+    // Malformed `tiling2_claim_shape` must fail closed with `Err` (no panic!)
+    // across `entry_header_words`, `validate`, `chain_hop_statements_checked`,
+    // `compute_aiur_shrinker_vk_digest_with_hops`, and `from_pinned_vk`.
+    let empty_shape =
+      Tiling2ClaimShape { shard_width: 8, request_template: Vec::new() };
+    assert_eq!(empty_shape.entry_header_words(), (0, 0));
+    assert!(empty_shape.validate().is_err());
+
+    let malformed_pins = [
+      // Empty request_template
+      HopPin::tiling2([0x22; 32], empty_shape),
+      // shard_width < 4 (chunked)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 3,
+          request_template: vec![vec![1, 2, 3]],
+        },
+      ),
+      // Wrong chunk count (2 rows of W=8 only holds 12 args < 16)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 8,
+          request_template: vec![vec![100, 1, 0, 0, 0, 0, 0, 0]; 2],
+        },
+      ),
+      // Unchunked row too short (16 < 1 + 16)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 20,
+          request_template: vec![vec![200; 16]],
+        },
+      ),
+      // Non-canonical Goldilocks word (>= Val::ORDER_U64)
+      HopPin::tiling2(
+        [0x22; 32],
+        Tiling2ClaimShape {
+          shard_width: 20,
+          request_template: vec![vec![Val::ORDER_U64; 20]],
+        },
+      ),
+      // Mismatched entry header words vs tiling2_claim_shape
+      HopPin {
+        vk_digest: [0x22; 32],
+        entry_call_channel: 999,
+        entry_fn_index: 1,
+        tiling2_claim_shape: Some(mid_shape.clone()),
+      },
+    ];
+    for (idx, bad_pin) in malformed_pins.iter().enumerate() {
+      assert!(
+        bad_pin.validate().is_err(),
+        "malformed_pins[{idx}] must fail validate"
+      );
+      assert!(
+        chain_hop_statements_checked(
+          &[pin1.clone(), bad_pin.clone(), pin3.clone()],
+          root_vk,
+          root_claims,
+        )
+        .is_err(),
+        "malformed_pins[{idx}] must fail chain_hop_statements_checked without panicking"
+      );
+      assert!(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &pre4,
+          &[pin1.clone(), bad_pin.clone(), pin3.clone()],
+          outer_bind,
+        )
+        .is_err(),
+        "malformed_pins[{idx}] must fail compute_aiur_shrinker_vk_digest_with_hops"
+      );
+    }
+
+    // Cross-language Rust <-> Lean `OuterTiling2Key.outerTiling2ShrinkerVkDigest`
+    // deterministic vector (chunked W=12 + unchunked W=20 + wide hop).
+    let w12_shape = Tiling2ClaimShape {
+      shard_width: 12,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let w20_shape = Tiling2ClaimShape {
+      shard_width: 20,
+      request_template: vec![vec![
+        200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]],
+    };
+    let parity_pre = AiurVkPreimage {
+      mode: ShrinkMode::Stark128,
+      params: AIUR_DEFAULT_PARAMS,
+      hops: 4,
+      lowering: AiurLowering::LeanTiling2V1,
+      key_policy: AiurKeyPolicy::Pinned,
+      zk_randomizer_width: 0,
+      min_log_degree: 0,
+      entry_call_channel: 100,
+      entry_function_index: 1,
+      hop1_pin: None,
+      system_vk_digest: &[0x55; 32],
+      preprocessed_roots: Some(&[[0x66; 32]]),
+    };
+    let parity_outer =
+      Some((AiurEntrypoint::CompressWrapVerifyRoot, &w12_shape));
+    let parity_wide = compute_aiur_shrinker_vk_digest_with_hops(
+      &parity_pre,
+      &[pin1.clone(), pin2.clone(), pin3.clone()],
+      parity_outer,
+    )
+    .unwrap();
+    let parity_t2 = compute_aiur_shrinker_vk_digest_with_hops(
+      &parity_pre,
+      &[
+        HopPin::tiling2([0x11; 32], w12_shape.clone()),
+        HopPin::tiling2([0x22; 32], w20_shape),
+        pin3.clone(),
+      ],
+      parity_outer,
+    )
+    .unwrap();
+    assert_ne!(parity_wide, parity_t2);
+    // Exact byte-for-byte mirror of Lean `OuterTiling2Key`:
+    // `outerTiling2ShrinkerVkDigest` & `outerZkTiling2ShrinkerVkDigest`
+    // with `some outerBinding`.
+    let hex_of = |d: [u8; 32]| -> String {
+      d.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    let parity_wide_hex = hex_of(parity_wide);
+    let parity_t2_hex = hex_of(parity_t2);
+    assert_eq!(
+      parity_wide_hex,
+      "0177e0a4aaf5b5783600d3a84aa01c1b38c0219a9afc97471261b7acf33ab41f"
+    );
+    assert_eq!(
+      parity_t2_hex,
+      "389f66db994aa1f83c75d2be39edadbf86c0934b430a37c4cd6460f80031ae27"
+    );
+    let parity_zk_pre = AiurVkPreimage {
+      mode: ShrinkMode::Stark128Zk,
+      zk_randomizer_width: 1,
+      min_log_degree: 9,
+      ..parity_pre
+    };
+    let parity_zk = compute_aiur_shrinker_vk_digest_with_hops(
+      &parity_zk_pre,
+      &[
+        HopPin::tiling2([0x11; 32], w12_shape.clone()),
+        HopPin::tiling2(
+          [0x22; 32],
+          Tiling2ClaimShape {
+            shard_width: 20,
+            request_template: vec![vec![
+              200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]],
+          },
+        ),
+        pin3.clone(),
+      ],
+      parity_outer,
+    )
+    .unwrap();
+    assert_eq!(
+      hex_of(parity_zk),
+      "4886b5a7e8a930eb2799abe166b677abc8ea523afec39e2d13249c37d1e4804d"
+    );
+    let w12_tampered_row1 = Tiling2ClaimShape {
+      shard_width: 12,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![199, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    assert_eq!(
+      hex_of(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &parity_pre,
+          &[pin1.clone(), pin2.clone(), pin3.clone()],
+          Some((AiurEntrypoint::CompressWrapVerifyRoot, &w12_tampered_row1)),
+        )
+        .unwrap()
+      ),
+      "2d93ea4a4e078b69170b44c16573b7910055d6d421156148c395e03653134e39"
+    );
+    assert_eq!(
+      hex_of(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &parity_pre,
+          &[pin1.clone(), pin2.clone(), pin3.clone()],
+          Some((AiurEntrypoint::CompressWrapVerifyRoot, &outer_shape_w8)),
+        )
+        .unwrap()
+      ),
+      "e16c56542014e639c602dfd56ca3457cfbc6a39be5378a6cdfce59c1a0f2ac33"
+    );
+    let parity_1hop_pre = AiurVkPreimage { hops: 1, ..parity_pre };
+    assert_eq!(
+      hex_of(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &parity_1hop_pre,
+          &[],
+          Some((AiurEntrypoint::CompressWrapVerifyRoot, &w12_shape)),
+        )
+        .unwrap()
+      ),
+      "d9e2d6c0928adf2318204bb2f433513b8a7ae25cbc30101cd0ebdf81ae358692"
+    );
+    assert_eq!(
+      hex_of(
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &parity_1hop_pre,
+          &[],
+          Some((AiurEntrypoint::VerifyMultiStarkProof, &w12_shape)),
+        )
+        .unwrap()
+      ),
+      "c20b241f69f7c4561426535d33bdbb48132fc471238a7d8037a88a7e3f6f0200"
+    );
+
+    // 3. End-to-end 4-hop `LeanTiling2V1` 3-chunk W=8 outer STARK round-trip
+    //    + zero-LDE `AiurTiling2Verifier::from_pinned_vk` + tamper tests for
+    //    BOTH `--stark` and `--stark-zk` (measuring exact envelope bytes!).
+    let fast = AIUR_FAST_PARAMS;
+    let hop_pins = vec![pin1, pin2, pin3];
+    let claim_shape = Tiling2ClaimShape {
+      shard_width: 8,
+      request_template: vec![
+        vec![100, 1, 0, 0, 0, 0, 0, 0],
+        vec![101, 1, 0, 0, 0, 0, 0, 0],
+        vec![102, 1, 0, 0, 0, 0, 0, 0],
+      ],
+    };
+    let verified_stmt = chain_hop_statements(&hop_pins, root_vk, root_claims);
+    let pub_args = AiurEntrypoint::CompressWrapVerifyRoot
+      .args(&verified_stmt.key_digest, &verified_stmt.claims_digest);
+    let narrow_claims = claim_shape.encode_claims(&pub_args).unwrap();
+    assert_eq!(narrow_claims.len(), 3);
+    assert!(narrow_claims.iter().all(|c| c.len() == 8));
+
+    // Build a small 1-circuit system with a fixed preprocessed column and
+    // 3 grouped lookups (`lookup_group_size = 3`) pulling the exact 3 narrow
+    // W=8 chunk claims at rows 0, 1, 2 (height 2^11 = 2048 so mla=3, lfp=8
+    // executes a clean 8-ary FRI step and satisfies v6-zk min_log_degree=9).
+    let rows = 1usize << 11;
+    let prep = RowMajorMatrix::new(
+      (0..rows).map(|r| if r < 3 { Val::ONE } else { Val::ZERO }).collect(),
+      1,
+    );
+    let make_circuit = || {
+      let mut lookups = Vec::with_capacity(3);
+      for chunk_i in 0..3usize {
+        let base = chunk_i * 8;
+        let args = (0..8)
+          .map(|j| Expr::main(u32::try_from(base + j).unwrap()))
+          .collect();
+        lookups.push(Lookup::pull(Expr::preprocessed(0), args));
+      }
+      // Simple degree-3 constraint on main[0] (passes when main[0] matches).
+      let c0 = Expr::main(0) - Expr::main(0);
+      vec![CircuitInputs {
+        main_width: 24,
+        preprocessed: Some(prep.clone()),
+        constraints: vec![c0],
+        ext_constraints: Vec::new(),
+        lookups,
+        lookup_group_size: DEFAULT_TILING2_LOOKUP_GROUP_SIZE,
+      }]
+    };
+    let build_trace = || {
+      let mut vals = Val::zero_vec(rows * 24);
+      // Row 0 emits chunk 0 on lookup 0, chunk 1 on lookup 1, chunk 2 on
+      // lookup 2; rows 1..2 emit zero-multiplicity? Wait: Expr::preprocessed(0)
+      // is 1 ONLY on row 0 so the 3 lookups pull the 3 chunks exactly once!
+      for (chunk_i, claim) in narrow_claims.iter().enumerate() {
+        vals[chunk_i * 8..chunk_i * 8 + 8].copy_from_slice(claim);
+      }
+      vec![RowMajorMatrix::new(vals, 24)]
+    };
+    let prep_row0 = RowMajorMatrix::new(
+      (0..rows).map(|r| if r == 0 { Val::ONE } else { Val::ZERO }).collect(),
+      1,
+    );
+    let make_circuit_row0 = || {
+      let mut c = make_circuit();
+      c[0].preprocessed = Some(prep_row0.clone());
+      c
+    };
+    let claim_refs: Vec<&[Val]> =
+      narrow_claims.iter().map(Vec::as_slice).collect();
+    let _unused_ext = ExtVal3::ONE;
+
+    let mut env_by_mode: Vec<(ShrinkMode, Vec<u8>, Vec<u8>)> = Vec::new();
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let (vk_bytes, proof_bytes, sys_vk_digest, prep_roots, rw, mld) =
+        match mode {
+          ShrinkMode::Stark128 => {
+            let (sys, pk) = System::new(
+              GoldilocksBlake3V6Config::with_device(
+                fast.commitment(),
+                fast.fri(),
+                FriBatching::Tensor,
+                None,
+              ),
+              make_circuit_row0(),
+            );
+            let s1 = sys.prove_stage_1_streaming(build_trace());
+            let proof = sys.prove_committed(&pk, &claim_refs, s1);
+            let wire = compact_codec::encode_v6(&sys, &proof).unwrap();
+            let vk_b =
+              stark_key::try_to_bytes(&sys, fast.commitment(), fast.fri())
+                .unwrap();
+            let roots =
+              sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
+            (vk_b, wire, sys.vk_digest, roots, 0usize, 0usize)
+          },
+          ShrinkMode::Stark128Zk => {
+            let (sys, pk) = System::new(
+              GoldilocksBlake3V6ZkConfig::with_options(
+                fast.commitment(),
+                fast.fri(),
+                FriBatching::Tensor,
+                ZK_RANDOMIZER_WIDTH,
+                None,
+              ),
+              make_circuit_row0(),
+            );
+            let s1 = sys.prove_stage_1_streaming(build_trace());
+            let proof = sys.prove_committed(&pk, &claim_refs, s1);
+            let wire = compact_codec::encode_v6_zk(&sys, &proof).unwrap();
+            let vk_b =
+              stark_key::try_to_bytes_zk(&sys, fast.commitment(), fast.fri())
+                .unwrap();
+            let roots =
+              sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
+            let mld = mode
+              .expected_min_log_degree(fast.num_queries, fast.max_log_arity);
+            (
+              vk_b,
+              wire,
+              sys.vk_digest,
+              roots,
+              sys.config.randomizer_width(),
+              mld,
+            )
+          },
+        };
+
+      let (c_chan, c_fn) = claim_shape.entry_header_words();
+      let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+      let svk = compute_aiur_shrinker_vk_digest_with_hops(
+        &AiurVkPreimage {
+          mode,
+          params: fast,
+          hops: 4,
+          lowering: AiurLowering::LeanTiling2V1,
+          key_policy: AiurKeyPolicy::Development,
+          zk_randomizer_width: rw,
+          min_log_degree: mld,
+          entry_call_channel: c_chan,
+          entry_function_index: c_fn,
+          hop1_pin: hop1_pin.as_ref(),
+          system_vk_digest: &sys_vk_digest,
+          preprocessed_roots: prep_roots.as_deref(),
+        },
+        &hop_pins,
+        Some((AiurEntrypoint::CompressWrapVerifyRoot, &claim_shape)),
+      )
+      .unwrap();
+      let header = AiurShrinkHeader {
+        mode,
+        params: fast,
+        hops: 4,
+        lowering: AiurLowering::LeanTiling2V1,
+        zk_randomizer_width: u16::try_from(rw).unwrap(),
+        min_log_degree: u16::try_from(mld).unwrap(),
+        shrinker_vk_digest: svk,
+        inner_vk_digest: root_vk,
+        claim_digest: root_claims,
+        key_policy: AiurKeyPolicy::Development,
+        proof_len: u64::try_from(proof_bytes.len()).unwrap(),
+      };
+      let env = AiurShrinkEnvelope { header, proof_bytes: proof_bytes.clone() }
+        .to_bytes()
+        .unwrap();
+
+      let svk_pinned = compute_aiur_shrinker_vk_digest_with_hops(
+        &AiurVkPreimage {
+          mode,
+          params: fast,
+          hops: 4,
+          lowering: AiurLowering::LeanTiling2V1,
+          key_policy: AiurKeyPolicy::Pinned,
+          zk_randomizer_width: rw,
+          min_log_degree: mld,
+          entry_call_channel: c_chan,
+          entry_function_index: c_fn,
+          hop1_pin: hop1_pin.as_ref(),
+          system_vk_digest: &sys_vk_digest,
+          preprocessed_roots: prep_roots.as_deref(),
+        },
+        &hop_pins,
+        Some((AiurEntrypoint::CompressWrapVerifyRoot, &claim_shape)),
+      )
+      .unwrap();
+      assert_ne!(svk, svk_pinned);
+      let pinned_header = AiurShrinkHeader {
+        mode,
+        params: fast,
+        hops: 4,
+        lowering: AiurLowering::LeanTiling2V1,
+        zk_randomizer_width: u16::try_from(rw).unwrap(),
+        min_log_degree: u16::try_from(mld).unwrap(),
+        shrinker_vk_digest: svk_pinned,
+        inner_vk_digest: root_vk,
+        claim_digest: root_claims,
+        key_policy: AiurKeyPolicy::Pinned,
+        proof_len: u64::try_from(proof_bytes.len()).unwrap(),
+      };
+      let env_pinned =
+        AiurShrinkEnvelope { header: pinned_header, proof_bytes }
+          .to_bytes()
+          .unwrap();
+      let matching_pins =
+        AiurPins::new(vec![AiurPin::tiling2_4hop(mode, fast, svk_pinned)])
+          .unwrap();
+      let mut wrong_digest = svk_pinned;
+      wrong_digest[0] ^= 0xff;
+      let wrong_pins =
+        AiurPins::new(vec![AiurPin::tiling2_4hop(mode, fast, wrong_digest)])
+          .unwrap();
+      let empty_pins = AiurPins::default();
+
+      let pinned = Tiling2PinnedVkArtifact {
+        vk_bytes: &vk_bytes,
+        claim_shape: &claim_shape,
+        entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+      };
+      let expected_stmt =
+        Statement { key_digest: root_vk, claims_digest: root_claims };
+
+      // Malformed intermediate hop claim_shape or outer claim_shape must be
+      // rejected with `Err` (no panic!) even under `AiurKeys::Development`.
+      let bad_hop_pins = vec![
+        hop_pins[0].clone(),
+        HopPin::tiling2(
+          [0x22; 32],
+          Tiling2ClaimShape {
+            shard_width: 3,
+            request_template: vec![vec![1, 2, 3]],
+          },
+        ),
+        hop_pins[2].clone(),
+      ];
+      assert!(
+        AiurTiling2Verifier::from_pinned_vk(
+          pinned,
+          (mode, fast),
+          bad_hop_pins,
+          AiurKeyPolicy::Development,
+          true,
+        )
+        .is_err()
+      );
+      let bad_outer_shape =
+        Tiling2ClaimShape { shard_width: 8, request_template: Vec::new() };
+      let bad_pinned = Tiling2PinnedVkArtifact {
+        vk_bytes: &vk_bytes,
+        claim_shape: &bad_outer_shape,
+        entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+      };
+      assert!(
+        AiurTiling2Verifier::from_pinned_vk(
+          bad_pinned,
+          (mode, fast),
+          hop_pins.clone(),
+          AiurKeyPolicy::Development,
+          true,
+        )
+        .is_err()
+      );
+
+      // Development envelope succeeds under AiurKeys::Development with pin_verified=false.
+      let (rep, inputs) = verify_aiur_tiling2_pinned_inputs(
+        pinned,
+        &hop_pins,
+        &env,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .expect("pinned-VK LeanTiling2V1 4-hop dev verification must succeed");
+      assert_eq!(rep.hops, 4);
+      assert_eq!(rep.lowering, AiurLowering::LeanTiling2V1);
+      assert_eq!(rep.mode, mode);
+      assert_eq!(rep.active_circuits, 1);
+      assert!(!rep.pin_verified, "dev mode must report pin_verified=false");
+      assert!(
+        inputs.fixed_bytes.is_empty(),
+        "pinned-VK verifier must emit empty fixed_bytes (Decision #7)"
+      );
+      assert_eq!(inputs.key_bytes, vk_bytes);
+
+      // P0 #4 negative controls: Development envelope MUST be rejected in pinned mode!
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&matching_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("unpinned development keys"), "{err}");
+
+      // Flipping key_policy byte (Development -> Pinned) fails closed under both modes.
+      let mut stripped_dev = env.clone();
+      stripped_dev[KEY_POLICY_OFFSET] = AiurKeyPolicy::Pinned.tag();
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &stripped_dev,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Pinned(&matching_pins),
+        )
+        .is_err()
+      );
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &stripped_dev,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Pinned 4-hop envelope succeeds under matching AiurKeys::Pinned with pin_verified=true!
+      let (pinned_rep, _) = verify_aiur_tiling2_pinned_inputs(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&matching_pins),
+      )
+      .expect("pinned 4-hop LeanTiling2V1 verification must succeed");
+      assert!(
+        pinned_rep.pin_verified,
+        "pinned mode must honestly report pin_verified=true"
+      );
+
+      // P0 negative controls on live `verify_aiur_tiling2_pinned`:
+      // tampering with outermost `request_template[1..]`, `shard_width`, or
+      // `entrypoint` MUST fail VK pin verification!
+      let tampered_row1_shape = Tiling2ClaimShape {
+        shard_width: 8,
+        request_template: vec![
+          vec![100, 1, 0, 0, 0, 0, 0, 0],
+          vec![199, 1, 0, 0, 0, 0, 0, 0],
+          vec![102, 1, 0, 0, 0, 0, 0, 0],
+        ],
+      };
+      let tampered_width_shape = Tiling2ClaimShape {
+        shard_width: 12,
+        request_template: vec![
+          vec![100, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          vec![101, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ],
+      };
+      for (label, bad_pinned_meta) in [
+        (
+          "outer request_template[1..]",
+          Tiling2PinnedVkArtifact {
+            vk_bytes: &vk_bytes,
+            claim_shape: &tampered_row1_shape,
+            entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+          },
+        ),
+        (
+          "outer shard_width",
+          Tiling2PinnedVkArtifact {
+            vk_bytes: &vk_bytes,
+            claim_shape: &tampered_width_shape,
+            entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+          },
+        ),
+        (
+          "outer entrypoint",
+          Tiling2PinnedVkArtifact {
+            vk_bytes: &vk_bytes,
+            claim_shape: &claim_shape,
+            entrypoint: AiurEntrypoint::FixedHopVerifyRoot,
+          },
+        ),
+      ] {
+        assert!(
+          verify_aiur_tiling2_pinned(
+            bad_pinned_meta,
+            &hop_pins,
+            &env_pinned,
+            Some(mode),
+            &expected_stmt,
+            true,
+            AiurKeys::Pinned(&matching_pins),
+          )
+          .is_err(),
+          "tampering with {label} must fail pinned verification"
+        );
+        assert!(
+          verify_aiur_tiling2_pinned(
+            bad_pinned_meta,
+            &hop_pins,
+            &env,
+            Some(mode),
+            &expected_stmt,
+            true,
+            AiurKeys::Development,
+          )
+          .is_err(),
+          "tampering with {label} must fail development verification via shrinker_vk_digest mismatch"
+        );
+      }
+
+      // Unpinned (empty pins) and wrong-pin VKs fail closed under AiurKeys::Pinned!
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&empty_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("pins no shrinker verifying key"), "{err}");
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&wrong_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
+
+      // For hiding v6-zk, decode_outer_vk_v6_zk must reject randomizer_width != ZK_RANDOMIZER_WIDTH.
+      if mode.is_zk() {
+        // v6-zk header: ver(2)+ext(2)+batch(2)+vk_digest(32)+cp(4)+fp(10) = offset 52 is randomizer_width u16.
+        let mut bad_rw_vk = vk_bytes.clone();
+        bad_rw_vk[52] ^= 0x01;
+        let err = crate::tiling2_backend::decode_outer_vk_v6_zk(&bad_rw_vk)
+          .err()
+          .expect("decode_outer_vk_v6_zk must reject bad randomizer_width");
+        assert!(err.contains("randomizer_width"), "{err}");
+      }
+
+      let (kib_whole, kib_tenth) = breakdown::kib_tenths(env.len());
+      eprintln!(
+        "[LeanTiling2V1 4-hop {}] envelope={} B ({kib_whole}.{kib_tenth} KiB), payload={} B, vk={} B, verify={:.2} ms",
+        mode.cli_flag(),
+        env.len(),
+        rep.proof_bytes,
+        vk_bytes.len(),
+        rep.verify_ms,
+      );
+
+      // Tamper 1: corrupted payload byte rejected
+      let mut bad_payload = env.clone();
+      let mid = AIUR_WIDE_HEADER_LEN + rep.proof_bytes / 2;
+      bad_payload[mid] ^= 0x01;
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &bad_payload,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err(),
+        "flipped payload byte must be rejected"
+      );
+
+      // Tamper 2: wrong expected claim digest rejected
+      let mut bad_claim = expected_stmt.clone();
+      bad_claim.claims_digest[0] ^= 0x01;
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &env,
+          Some(mode),
+          &bad_claim,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Tamper 3: wrong expected inner VK digest rejected
+      let mut bad_vk = expected_stmt.clone();
+      bad_vk.key_digest[31] ^= 0x80;
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &env,
+          Some(mode),
+          &bad_vk,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Tamper 4: wrong intermediate HopPin rejected
+      let mut bad_pins = hop_pins.clone();
+      bad_pins[1].vk_digest[0] ^= 0x01;
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &bad_pins,
+          &env,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Tamper 5: wrong hop count (3 pins vs 2 pins) rejected
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins[..2],
+          &env,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Tamper 6: trailing byte rejected
+      let mut trailing = env.clone();
+      trailing.push(0x00);
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &trailing,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      env_by_mode.push((mode, env, vk_bytes));
+    }
+
+    // Tamper 7: cross-mode replay rejected
+    let (_, ref env_v6, ref vk_v6) = env_by_mode[0];
+    let (_, ref env_zk, ref vk_zk) = env_by_mode[1];
+    let expected_stmt =
+      Statement { key_digest: root_vk, claims_digest: root_claims };
+    assert!(
+      verify_aiur_tiling2_pinned(
+        Tiling2PinnedVkArtifact {
+          vk_bytes: vk_zk,
+          claim_shape: &claim_shape,
+          entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+        },
+        &hop_pins,
+        env_v6,
+        Some(ShrinkMode::Stark128Zk),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .is_err()
+    );
+    assert!(
+      verify_aiur_tiling2_pinned(
+        Tiling2PinnedVkArtifact {
+          vk_bytes: vk_v6,
+          claim_shape: &claim_shape,
+          entrypoint: AiurEntrypoint::CompressWrapVerifyRoot,
+        },
+        &hop_pins,
+        env_zk,
+        Some(ShrinkMode::Stark128),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .is_err()
+    );
+  }
+
+  /// Phase 4.1a Unit Test Gate: executes the compiled `StarkShrinkNarrow`
+  /// (`StarkVerifierOuterHop` + `PcsMultiArity` + `Blake3Narrow`) `.ixa` in
+  /// Rust on a REAL synthetic 1-circuit stage-1-pinned Protocol `v6` proof
+  /// with **`lb=4, q=58, qpow=28, mla=3, lfp=8`** (height `2^14` -> two 8-ary
+  /// FRI folding rounds + 256-coeff Horner `final_poly`), asserting:
+  /// 1. Honest proof ACCEPT (100% transcript parity with `multi-stark`!),
+  /// 2. Corrupted FRI commit-phase Merkle sibling -> REJECT,
+  /// 3. Wrong `final_poly` coefficient -> REJECT,
+  /// 4. Wrong `log_arity` -> REJECT.
+  ///
+  /// Set `IX_STARK_SHRINK_NARROW_ARTIFACT=/path/to/stark_shrink_narrow_verifier.ixa`
+  /// to run this gate.
+  #[test]
+  #[ignore = "set IX_STARK_SHRINK_NARROW_ARTIFACT to run Phase 4.1a outer-hop parity gate"]
+  fn stark_verifier_outer_hop_multi_arity_parity_and_forgeries() {
+    use multi_stark::types::ExtVal3;
+
+    let pkg_path = PathBuf::from(
+      std::env::var("IX_STARK_SHRINK_NARROW_ARTIFACT")
+        .expect("set IX_STARK_SHRINK_NARROW_ARTIFACT"),
+    );
+    let pkg_bytes = read_package(&pkg_path, None).unwrap();
+    let package = Package::decode(&pkg_bytes).unwrap();
+    let checked = package.program.check_field::<Val>().unwrap();
+    let entrypoint = AiurEntrypoint::detect(&checked).unwrap();
+
+    // Build a real synthetic 1-circuit stage-1-pinned proof at the exact
+    // balanced outer preset: lb=4, q=58, qpow=28, mla=3, lfp=8, height=2^14.
+    let params = AIUR_DEFAULT_PARAMS;
+    assert_eq!(params.log_blowup, 4);
+    assert_eq!(params.num_queries, 58);
+    assert_eq!(params.query_proof_of_work_bits, 28);
+    assert_eq!(params.max_log_arity, 3);
+    assert_eq!(params.log_final_poly_len, 8);
+    let cp = params.commitment();
+    let fp = params.fri();
+
+    let rows = 1usize << 14;
+    let x = Expr::main(0);
+    let y = Expr::main(1);
+    let one = Expr::constant(Val::ONE);
+    let inputs = vec![CircuitInputs {
+      main_width: 3,
+      constraints: vec![x.clone() * x.clone() - y.clone()],
+      lookups: vec![Lookup::pull(
+        Expr::main(2),
+        vec![one, Expr::constant(Val::ZERO), x, y],
+      )],
+      ..Default::default()
+    }];
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
+    let claims =
+      vec![vec![Val::ONE, Val::ZERO, Val::from_u64(7), Val::from_u64(49)]];
+    let mut trace_vals = Val::zero_vec(rows * 3);
+    trace_vals[0] = Val::from_u64(7);
+    trace_vals[1] = Val::from_u64(49);
+    trace_vals[2] = Val::ONE;
+    let witness = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(trace_vals, 3)],
+      &system,
+    );
+    let t_prove = Instant::now();
+    let proof = system.prove_batch(
+      &pk,
+      vec![ShardInput { claims: claims.clone(), witness }],
+      vec![],
+    );
+    let prove_ms = t_prove.elapsed().as_secs_f64() * 1000.0;
+
+    // Sanity check: confirm multi-arity 8-ary FRI rounds & 256-coeff final_poly
+    // actually executed!
+    let fri = &proof.proofs[0].opening_proof;
+    assert_eq!(
+      fri.commit_phase_openings.len(),
+      2,
+      "2^14 trace with lb=4 -> 2^18 LDE -> two 8-ary rounds to 2^12 (lfp=8+lb=4)"
+    );
+    assert!(
+      fri.commit_phase_openings.iter().all(|s| s.log_arity == 3),
+      "expected 8-ary folding (log_arity=3) in every FRI round"
+    );
+    assert_eq!(fri.final_poly.len(), 256, "expected 256-coeff final_poly");
+
+    let vk_bytes = stark_key::to_bytes(&system, cp, fp);
+    let claims_bytes = stark_verifier::claims_bytes(&claims);
+    let honest_proof_bytes = proof.to_bytes().unwrap();
+
+    // Native multi-stark verifier accepts the honest proof (note: `stark_key::from_bytes`
+    // is restricted to the inner binary preset `lfp=0`, so multi-arity outer proofs
+    // verify natively against `system.verify_batch`).
+    system
+      .verify_batch(&proof)
+      .expect("multi-stark native verify_batch must accept honest proof");
+
+    let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
+    let claims_digest = *blake3::hash(&claims_bytes).as_bytes();
+    let args = entrypoint.args(&vk_digest, &claims_digest);
+
+    let run_aiur = |proof_wire: &[u8]| -> Result<(), String> {
+      let advice = stark_verifier::advice(
+        checked.field(),
+        &vk_bytes,
+        &claims_bytes,
+        proof_wire,
+      )?;
+      let rec = stark_verifier::prepare_advice(&checked, &advice)?
+        .execute(entrypoint.name(), args.clone())
+        .map_err(|e| format!("{e}"))?;
+      if !rec.output.is_empty() {
+        return Err("non-unit output".into());
+      }
+      Ok(())
+    };
+
+    // 1. Honest proof MUST ACCEPT in `StarkVerifierOuterHop`!
+    let t_exec = Instant::now();
+    run_aiur(&honest_proof_bytes)
+      .expect("StarkVerifierOuterHop must ACCEPT honest lb=4 q=58 qpow=28 mla=3 lfp=8 proof");
+    let exec_ms = t_exec.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+      "[Phase 4.1a Parity Gate] ACCEPT honest lb=4 q=58 qpow=28 mla=3 lfp=8 (2x 8-ary rounds, 256-coeff final_poly): prove={prove_ms:.1}ms, aiur_exec={exec_ms:.1}ms, proof={} B",
+      honest_proof_bytes.len()
+    );
+
+    // 2. Negative forgery 1: corrupted FRI commit-phase Merkle sibling -> REJECT.
+    let mut forged_sibling = proof.clone();
+    let sib_hashes =
+      &mut forged_sibling.proofs[0].opening_proof.commit_phase_openings[0]
+        .opening_proof
+        .sibling_hashes;
+    assert!(!sib_hashes.is_empty(), "expected non-empty FRI sibling hashes");
+    sib_hashes[0][0] ^= 0x01;
+    let forged_sibling_bytes = forged_sibling.to_bytes().unwrap();
+    let err_sib = run_aiur(&forged_sibling_bytes)
+      .expect_err("corrupted FRI sibling MUST be rejected");
+    eprintln!("[Phase 4.1a Forgery 1] Corrupted sibling REJECTED: {err_sib}");
+
+    // 3. Negative forgery 2: wrong `final_poly` coefficient -> REJECT.
+    let mut forged_fpoly = proof.clone();
+    forged_fpoly.proofs[0].opening_proof.final_poly[0] += ExtVal3::ONE;
+    let forged_fpoly_bytes = forged_fpoly.to_bytes().unwrap();
+    let err_fp = run_aiur(&forged_fpoly_bytes)
+      .expect_err("wrong final_poly coefficient MUST be rejected");
+    eprintln!("[Phase 4.1a Forgery 2] Wrong final_poly REJECTED: {err_fp}");
+
+    // 4. Negative forgery 3: wrong `log_arity` -> REJECT.
+    let mut forged_arity = proof;
+    let step0 =
+      &mut forged_arity.proofs[0].opening_proof.commit_phase_openings[0];
+    step0.log_arity = 2;
+    for sibs in &mut step0.sibling_values {
+      sibs.truncate(3);
+    }
+    let forged_arity_bytes = forged_arity.to_bytes().unwrap();
+    let err_arity = run_aiur(&forged_arity_bytes)
+      .expect_err("wrong log_arity MUST be rejected");
+    eprintln!("[Phase 4.1a Forgery 3] Wrong log_arity REJECTED: {err_arity}");
+  }
+
+  /// Smoke-test loading real `tiling_export2 --goldilocks` Option C & Option B
+  /// layouts exported from `StarkShrinkNarrow` when `IX_TILING2_ARTIFACT_DIR`
+  /// is set on the build box.
+  #[test]
+  #[ignore = "set IX_TILING2_ARTIFACT_DIR to verify real tiling_export2 Option B & C layout loading"]
+  fn lean_tiling2_v1_real_tiling_export2_smoke_if_artifacts_present() {
+    let dir = PathBuf::from(
+      std::env::var("IX_TILING2_ARTIFACT_DIR")
+        .expect("set IX_TILING2_ARTIFACT_DIR"),
+    );
+    let pkg_bytes =
+      std::fs::read(dir.join("stark_shrink_narrow_wrap.ixa")).unwrap();
+
+    // Option C (SingleCircuit)
+    let opt_c_layout =
+      std::fs::read(dir.join("tiling2_option_c_layout.json")).unwrap();
+    let opt_c_fixed =
+      std::fs::read(dir.join("tiling2_option_c_fixed.bin")).unwrap();
+    let lc = Tiling2Layout::parse(&opt_c_layout).unwrap();
+    assert!(lc.is_single_circuit());
+    verify_tiling2_artifact_pin(&lc, &pkg_bytes).unwrap();
+    let fc = Tiling2FixedMatrices::load(&lc, &opt_c_fixed, None).unwrap();
+    let mut cfg_c =
+      Tiling2OuterConfig::new(ShrinkMode::Stark128, AIUR_FAST_PARAMS);
+    cfg_c.keep_prover_key = false;
+    let backend_c = Tiling2OuterBackend::new(lc, fc, cfg_c).unwrap();
+    assert_eq!(backend_c.num_circuits(), 1);
+    let vk_c = backend_c.verifying_key_bytes().unwrap();
+    let shape_c = backend_c.layout().claim_shape().unwrap();
+    let pv_c = Tiling2PinnedVkVerifier::from_vk_bytes(
+      ShrinkMode::Stark128,
+      AIUR_FAST_PARAMS,
+      vk_c.clone(),
+      shape_c,
+      true,
+    )
+    .unwrap();
+    assert_eq!(pv_c.system_vk_digest(), backend_c.vk_digest());
+    assert_eq!(pv_c.preprocessed_roots(), backend_c.preprocessed_roots());
+    eprintln!(
+      "[Tiling2 Smoke Option C] 1 circuit, vk={} B, pinned-VK digest parity OK!",
+      vk_c.len()
+    );
+
+    // Option B (4-circuit MixedCompact with Blake3::g_function wide unit)
+    let opt_b_layout =
+      std::fs::read(dir.join("tiling2_option_b_layout.json")).unwrap();
+    let opt_b_fixed =
+      std::fs::read(dir.join("tiling2_option_b_fixed.bin")).unwrap();
+    let opt_b_tables =
+      std::fs::read(dir.join("tiling2_option_b_tables.bin")).unwrap();
+    let lb = Tiling2Layout::parse(&opt_b_layout).unwrap();
+    assert!(!lb.is_single_circuit());
+    verify_tiling2_artifact_pin(&lb, &pkg_bytes).unwrap();
+    let fb = Tiling2FixedMatrices::load(&lb, &opt_b_fixed, Some(&opt_b_tables))
+      .unwrap();
+    let mut cfg_b =
+      Tiling2OuterConfig::new(ShrinkMode::Stark128Zk, AIUR_FAST_PARAMS);
+    cfg_b.keep_prover_key = false;
+    let backend_b = Tiling2OuterBackend::new(lb, fb, cfg_b).unwrap();
+    assert!(backend_b.num_circuits() >= 3);
+    let vk_b = backend_b.verifying_key_bytes().unwrap();
+    let shape_b = backend_b.layout().claim_shape().unwrap();
+    let pv_b = Tiling2PinnedVkVerifier::from_vk_bytes(
+      ShrinkMode::Stark128Zk,
+      AIUR_FAST_PARAMS,
+      vk_b.clone(),
+      shape_b,
+      true,
+    )
+    .unwrap();
+    assert_eq!(pv_b.system_vk_digest(), backend_b.vk_digest());
+    assert_eq!(pv_b.preprocessed_roots(), backend_b.preprocessed_roots());
+    eprintln!(
+      "[Tiling2 Smoke Option B] {} circuits ({:?}), v6-zk vk={} B, pinned-VK digest parity OK!",
+      backend_b.num_circuits(),
+      backend_b.circuit_names(),
+      vk_b.len()
+    );
+  }
+
+  #[test]
+  fn resolve_effective_spill_dir_prefers_explicit_and_creates_directory() {
+    let tmp = std::env::temp_dir()
+      .join(format!("ix-spill-dir-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let resolved = resolve_effective_spill_dir(Some(&tmp), false).unwrap();
+    assert_eq!(resolved.as_deref(), Some(tmp.as_path()));
+    assert!(tmp.is_dir());
+    let _ = std::fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn aiur_shrink_verifier_checks_preprocessed_active_and_htensor_cap() {
+    let params = AIUR_FAST_PARAMS;
+    let cfg = GoldilocksBlake3V6Config::new(params.commitment(), params.fri());
+    let (sys, _pk) = System::new(
+      cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: None,
+          ..Default::default()
+        },
+      ],
+    );
+    // Active preprocessed circuit within htensor cap passes.
+    check_outer_proof_invariants(&sys, &[true, true], &[2, 2], params).unwrap();
+    // Inactive preprocessed circuit MUST be rejected (Admissible.fixedActiveOk).
+    let err = check_outer_proof_invariants(&sys, &[false, true], &[4], params)
+      .unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected error: {err}"
+    );
+    // Active mask length mismatch MUST be rejected.
+    let err =
+      check_outer_proof_invariants(&sys, &[true], &[2], params).unwrap_err();
+    assert!(err.contains("active mask length"), "unexpected error: {err}");
+    // Excessive trace log_degree violating htensor cap MUST be rejected.
+    let err =
+      check_outer_proof_invariants(&sys, &[true, true], &[2, 39], params)
+        .unwrap_err();
+    assert!(
+      err.contains("htensor") || err.contains("cap") || err.contains("volume"),
+      "expected htensor cap error, got: {err}"
+    );
+    // Same parity for v6-zk config.
+    let zk_cfg =
+      GoldilocksBlake3V6ZkConfig::new(params.commitment(), params.fri());
+    let (zk_sys, _zk_pk) = System::new(
+      zk_cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 512])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: None,
+          ..Default::default()
+        },
+      ],
+    );
+    check_outer_proof_invariants(&zk_sys, &[true, true], &[9, 9], params)
+      .unwrap();
+    let err =
+      check_outer_proof_invariants(&zk_sys, &[false, true], &[9], params)
+        .unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected zk error: {err}"
+    );
   }
 }

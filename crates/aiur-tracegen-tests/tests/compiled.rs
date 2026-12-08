@@ -15,11 +15,12 @@ use std::{path::Path, sync::Mutex};
 /// `AIUR_GPU_TRACE` is read when a backend is built.
 static ENVIRONMENT: Mutex<()> = Mutex::new(());
 
+// At the proved inner preset (query proof of work 20), which the key floor requires.
 const PARAMETERS: Parameters = Parameters {
   log_blowup: 2,
   num_queries: 136,
   commit_proof_of_work_bits: 0,
-  query_proof_of_work_bits: 0,
+  query_proof_of_work_bits: 20,
 };
 
 fn fixture(name: &str, depth: bool) -> (CheckedProgram, TraceArtifact) {

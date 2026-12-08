@@ -15,6 +15,7 @@ import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
 import IxCCGrounding.BigNatRoot
+import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
@@ -2382,8 +2383,35 @@ end ConclusionsW3
 /-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound
 
+/-! ## Theorem-free array entries never fire in the grounding (array-entry review + E1)
+
+`Array.mk` has no stored-equation reading (`arrayStmtOk_mk_false`): in `arrayB`, `Array.mk` is
+admitted only as the `Array` structure's constructor key (`ArrayMkOk`), whose meaning is the
+constructor's own reading. `Array.getInternal` has a stored-equation reading (IxMP lane R, E1), and
+every admitted array entry other than `Array.mk` must name a stored theorem (`arrayStmtOk_thm`) and
+can never be theorem-free (`arrayStmtOk_self`, `arrayEntryB_theoremFree`). -/
+
+example : ∀ {env ak lo kc kThm},
+    ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.mk :=
+  IxCC.Grounding.arrayStmtOk_mk_false
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_mk_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_mk_false
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_thm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_thm
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_self
+
+/-- info: 'IxCC.Grounding.arrayEntryB_theoremFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayEntryB_theoremFree
+
 /-! IxMP lane R, E2: the ternary carry components in the word clause (`IxCCGrounding.WordTernary`,
 `WordStmt3`, `wordStmt3B`). -/
+
+/-- info: 'IxCC.Grounding.spec_arity_three' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec_arity_three
 
 /-- info: 'IxCC.Grounding.form_den3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.form_den3

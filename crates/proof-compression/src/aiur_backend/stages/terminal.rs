@@ -13,7 +13,7 @@
 //! optional `backend` (must be `"native"` when present), optional `cuda`
 //! (boolean; defaults to `cfg!(feature = "cuda")` and supports Ix-CUDA on both
 //! BN254 and BLS12-381), optional `entry` (defaults to
-//! `CompressFinal::verify_v1`, a self-contained `outputs == 0` in-circuit
+//! `CompressFinalNarrow::verify_v1`, a self-contained `outputs == 0` in-circuit
 //! pairing entry; deferred-output accumulator entries with `scs.outputs != 0`
 //! are rejected fail-closed), optional `advice` (product
 //! `.ixa` bound via `ixcc::register_advice_program`), optional `field`
@@ -36,17 +36,18 @@ use crate::{
     pairing::{
       self,
       final_program::{
-        ACCUMULATOR_ENTRY, ENTRY, NARROW_ACCUMULATOR_ENTRY, statement_arguments,
+        ACCUMULATOR_ENTRY, NARROW_ACCUMULATOR_ENTRY, NARROW_ENTRY,
+        statement_arguments,
       },
     },
     plonk::{native, scs},
   },
+  kzg::setup::SetupConfig,
   kzg::{
     Scalar,
     curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve, KzgCurve},
     field::{Bls12381Scalar, CurveScalar},
   },
-  pipeline::SetupConfig,
 };
 use aiur::{
   Execution, FieldWord, artifact::WidePackage, bytecode::Type,
@@ -153,7 +154,7 @@ fn validate_terminal_entry(entry: &str) -> Result<(), Error> {
     return Err(format!(
       "terminal entry {entry:?} defers pairing checks to scs.outputs, which \
        native PLONK-SCS does not constrain in-circuit; use a self-contained \
-       outputs == 0 entry such as {ENTRY:?}"
+       outputs == 0 entry such as {NARROW_ENTRY:?}"
     ));
   }
   Ok(())
@@ -834,7 +835,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     Some(stage.product("advice")?)
   };
   let advice_bytes = advice_file.as_ref().map(|p| p.bytes.as_slice());
-  let entry = entry_override.unwrap_or(ENTRY);
+  let entry = entry_override.unwrap_or(NARROW_ENTRY);
   validate_terminal_entry(entry)?;
   let manifest_file = stage.product("prepared_manifest")?;
   validate_backend(spec, &manifest_file.bytes)?;
@@ -1371,9 +1372,9 @@ mod tests {
 
   #[test]
   fn native_output_checks_bn254_and_bls12_381() {
-    // Terminal entry validation: self-contained ENTRY accepted, deferred
+    // Terminal entry validation: self-contained NARROW_ENTRY accepted, deferred
     // accumulator entries refused fail-closed.
-    validate_terminal_entry(ENTRY).unwrap();
+    validate_terminal_entry(NARROW_ENTRY).unwrap();
     validate_terminal_entry("Prog::check_unit").unwrap();
     assert!(validate_terminal_entry(NARROW_ACCUMULATOR_ENTRY).is_err());
     assert!(validate_terminal_entry(ACCUMULATOR_ENTRY).is_err());

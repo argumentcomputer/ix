@@ -2,6 +2,11 @@ module
 public import Cli
 public import Ix.Iroh.Connect
 
+/-! # `ix connect`: Iroh Storage Client CLI (`put` / `get`)
+
+Client subcommands for putting and fetching content-addressed bytes against a remote Iroh
+storage server (`Ix.Iroh.Connect`). Set `RUST_LOG` to control Rust-side Iroh logging. -/
+
 public section
 
 open Iroh.Connect

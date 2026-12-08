@@ -2,6 +2,11 @@ module
 public import Cli
 public import Ix.Iroh.Serve
 
+/-! # `ix serve`: Iroh Storage Server CLI
+
+Starts an Iroh byte storage server (`Ix.Iroh.Serve`). Set `RUST_LOG` to control Rust-side
+Iroh logging. -/
+
 public section
 
 open Iroh.Serve

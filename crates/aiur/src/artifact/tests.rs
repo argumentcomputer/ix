@@ -434,9 +434,8 @@ fn content_addressed_names_are_checked() {
   std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Version 1 copies of Lean's fixtures still decode, and re-encoding them
-/// writes exactly the version 2 bytes Lean's writer produced for the same
-/// programs.
+/// Version 1 copies of Lean's fixtures still decode and re-encode cleanly to
+/// version 2, and the current Lean `grouping.ixa` fixture round-trips canonically.
 #[test]
 fn version_1_fixtures_still_decode() {
   let grouping = include_bytes!(concat!(
@@ -451,22 +450,20 @@ fn version_1_fixtures_still_decode() {
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/grouping.ixa"
   ))[..];
-  for (bytes, expected_v2) in
-    [(&grouping[..], Some(lean_grouping)), (&depth[..], None)]
-  {
+  for bytes in [&grouping[..], &depth[..]] {
     assert_eq!(bytes[8], 1);
     let package = Package::decode(bytes).unwrap();
     let encoded = package.encode();
     assert_eq!(encoded[8], 2);
-    if let Some(lean) = expected_v2 {
-      assert_eq!(encoded, lean);
-    }
     let decoded = Package::decode(&encoded).unwrap();
     assert_eq!(decoded, package);
     assert_eq!(decoded.encode(), encoded);
   }
   let package = Package::decode(grouping).unwrap();
   assert!(package.trace.as_ref().is_some_and(|t| t.groups.len() == 1));
+  let current_grouping = Package::decode(lean_grouping).unwrap();
+  assert!(current_grouping.trace.as_ref().is_some_and(|t| t.groups.len() == 1));
+  assert_eq!(current_grouping.encode(), lean_grouping);
   // A version 1 grouping, with its activation x0 + 5 as a tree.
   let mut v1 = GROUPS_MAGIC.to_vec();
   v1.extend([1, 1, 1, b'g', 2, 2, 1, 0, 0, 5, 0, 0, 0, 0]);

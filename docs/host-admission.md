@@ -1,18 +1,19 @@
 # Host artifact admission statements
 
-`ix check-lean complete.ixe` derives an `Ix.HostAdmission.Statement` for each
+`ixck check complete.ixe` (the standalone certified kernel checker; `ix check-lean`
+is a one-release deprecated alias) derives an `Ix.HostAdmission.Statement` for each
 successful bound whole-artifact admission and reports its content address.
 The statement commits to the actual admitted binding, current host
 specification, complete record set, optional main, and admission kind.
 Selected, capped and legacy unbound checks issue no host statement.
 
-Both `ix check-lean` and `ix verify-host` print the binding's address and
-compare each bound role with the default role table. A literal means its
-unfolding through the bound literal-support constants (a string literal through
-the bound `String.ofList`, which the kernel checks by type only), so a binding
-that puts a literal-support role elsewhere than the default table's record is
-refused unless `--allow-custom-literal-support` is given, which prints a
-warning. A binding that moves `True` or `True.intro` — whose bound records give
+Both `ixck check` and `ixck verify-host` (deprecated alias `ix verify-host`) print
+the binding's address and compare each bound role with the default role table. A
+literal means its unfolding through the bound literal-support constants (a string
+literal through the bound `String.ofList`, which the kernel checks by type only),
+so a binding that puts a literal-support role elsewhere than the default table's
+record is refused unless `--allow-custom-literal-support` is given, which prints
+a warning. A binding that moves `True` or `True.intro` — whose bound records give
 the tolerated `Lean.trustCompiler`'s statement — is always refused (exit 3),
 even with `--allow-custom-literal-support`. The flag runs the kernel's strict
 admission with `RolePins.trustAnchors`, which releases only the string-literal
@@ -24,8 +25,8 @@ the binding.
 To persist and replay a statement:
 
 ```sh
-ix check-lean complete.ixe --host-out result.ixhc
-ix verify-host <reported-address> complete.ixe --statement-file result.ixhc
+ixck check complete.ixe --host-out result.ixhc
+ixck verify-host <reported-address> complete.ixe --statement-file result.ixhc
 ```
 
 `--host-store` instead writes the checked statement to the ordinary content
@@ -69,8 +70,9 @@ Claim/Proof format 4, the `.ixe` envelope, or IxVM public inputs.
 Unknown tags, versions, object formats, truncations and trailing bytes refuse.
 The statement address is BLAKE3 of all canonical envelope bytes. Verification
 derives the current `Ix.SpecDigest.specDigest`; a stale proposed digest cannot
-change the checker's specification. Its frozen value (19436 bytes;
-specification version 4, encoding version 2) is guarded in
+change the checker's specification. Its frozen value (18,338 bytes, digest
+`7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2`;
+specification version 4, encoding version 4) is guarded in
 `Ix.SpecDigest.Audit`, imported by both certificate and host audits. IxVM holds
 the same digest beside its rendered role specifications
 (`KernelRoleSpec.lean`), which `ix codegen` rebuilds from the digest's bytes

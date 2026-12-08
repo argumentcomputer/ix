@@ -1167,6 +1167,8 @@ theorem section_reads {encoding : FieldEncoding} {modulus : Nat} {encode : F →
   dsimp only at h
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   obtain ⟨plan, _, h⟩ := except_bind_ok' h
+  unfold exportSelectedTrace at h
+  dsimp only at h
   split at h
   case isFalse =>
     obtain ⟨_, h, _⟩ := except_bind_ok' h

@@ -35,7 +35,7 @@ $\mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$, composing directly with
    - Shapes `6–9`: `aggrPairStructural` (structural `nodeHash(left, right)` Merkle pair fold),
    - Shape `10`: `aggrRangeLeaf` (direct verification of shards `[lo, hi)` via `CompressWrapPure.verifyShardWithFloor` with `ExtGl` residual summation),
    - Shape `11`: `aggrRangeJoin` (adjacent range residual addition in `ExtGl`),
-   - Shape `12`: `aggrRangeRoot` (full `[0, k)` closure with batch row bounds, MEMSEG closure pairs & widths, global LogUp balance vanishing, and 10-word `verify_claim` extraction),
+   - Shape `12`: `aggrRangeRoot` (full `[0, k)` closure with batch row bounds and the key's row budgets, MEMSEG closure pairs & widths, global LogUp balance vanishing, and 10-word `verify_claim` extraction),
    - Shapes `13–14`: `aggrDischargeBinding` (role-binding discharge `validator 4 → 3`),
    - Shape `15`: `aggrCrossBinding` (108-role binding walk extracting the exact 13 class roles into validator `5`),
    - Shape `16`: `aggrCatalogJoin` (sorted union of unconditional binding-discharged `CheckEnv` / `Catalog` children),
@@ -229,6 +229,7 @@ structure ParsePreambleOut where
   ok : Nat
   headers : ShardHeaderList
   messages : BatchMessageList
+  pinned : OpenedRound
   deriving BEq, DecidableEq, Repr
 
 structure VerifyRangeOut where
@@ -282,12 +283,12 @@ def digest32WordsEq (a b : Digest32Words) : Nat :=
      a.w4 == b.w4 && a.w5 == b.w5 && a.w6 == b.w6 && a.w7 == b.w7 then 1 else 0
 
 /-- Pack 4 LE bytes into a `< 2^32` natural number. -/
-@[circuit_inline]
+@[circuit_noinline]
 def packLe4 (b0 b1 b2 b3 : Nat) : Nat :=
   b0 + 256 * b1 + 65536 * b2 + 16777216 * b3
 
 /-- Pack a 32-byte address (`DigestBytes`) into 8 LE `u32` words (`Aggregation::aggr_pack_address`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def packAddress (a : DigestBytes) : Digest32Words :=
   { w0 := packLe4 a.d0.b0 a.d0.b1 a.d0.b2 a.d0.b3
     w1 := packLe4 a.d0.b4 a.d0.b5 a.d0.b6 a.d0.b7
@@ -314,12 +315,12 @@ def aggrLeafHash (addr : DigestBytes) : DigestBytes :=
   bytesToAddr (.cons 0 (digestBytesOnto addr .nil))
 
 /-- Pack 4 big-endian bytes into a `< 2^32` natural number (`Aggregation::aggr_pack_be4`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def packBe4 (a b c d : Nat) : Nat :=
   ((a * 256 + b) * 256 + c) * 256 + d
 
 /-- Compare two 32-bit big-endian chunks: returns `0` (`<`), `1` (`=`), or `2` (`>`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def cmpU32 (a b : Nat) : Nat :=
   if a == b then 1 else if a < b then 0 else 2
 
@@ -1173,7 +1174,7 @@ def aggrAssertAxiomsMerge (left right output : OptAddr)
           else 0
 
 /-- Exact 13 literal-class roles (`Aggregation::aggr_is_class_role`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def aggrIsClassRole (i : Nat) : Nat :=
   if i == 0 || i == 1 || i == 2 ||
      i == 29 || i == 30 || i == 31 ||
@@ -1328,7 +1329,29 @@ def aggrAssertLinkedMerge (prevLinked addedEntry outLinked : OptAddr)
 
 @[circuit_noinline]
 def aggrReadU24LE (s : ByteList) : ParseNat :=
-  readLeNatAux 3 s 1 0
+  match s with
+  | .cons b0 (.cons b1 (.cons b2 rest)) =>
+    if b0 < 256 && b1 < 256 && b2 < 256 then
+      { ok := 1, val := b0 + b1 * 256 + b2 * 65536, rest := rest }
+    else { ok := 0, val := 0, rest := .nil }
+  | _ => { ok := 0, val := 0, rest := .nil }
+
+theorem aggrReadU24LE_eq_readLeNatAux (s : ByteList) :
+    aggrReadU24LE s = readLeNatAux 3 s 1 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp only [aggrReadU24LE, readLeNatAux]; split <;> rfl
+    | cons b1 s2 =>
+      cases s2 with
+      | nil =>
+        simp only [aggrReadU24LE, readLeNatAux]
+        by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> simp [h0, h1]
+      | cons b2 rest =>
+        simp only [aggrReadU24LE, readLeNatAux]
+        by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> by_cases h2 : b2 < 256 <;>
+          simp [h0, h1, h2]
 
 /-- Read an Ixon `TagN0` unsigned integer (`Aggregation::aggr_read_tagn0`). -/
 @[circuit_noinline]
@@ -1365,14 +1388,73 @@ def aggrSkipTagN0N (s : ByteList) : Nat → SkipExprOut
     else aggrSkipTagN0N r.rest n
 termination_by structural n => n
 
+/-- Isolated flat scalar quotient-remainder pair for `< 2^56` Tier-2 `checked def` division
+checkers (kept disjoint from `NatPair` so `BigNat` promotion on 64-bit budget accumulators never
+infects small byte-splitting checks). -/
+structure DivModOut where
+  q : Nat
+  r : Nat
+  deriving BEq, DecidableEq, Repr
+
+/-- Tier-2 `checked def` division-free `(b / 16, b % 16)` decomposition for Ixon `TagN4` headers.
+Verifies `r < 16` and `16 * q + r = b` with kernel-checked uniqueness and completeness proofs. -/
+@[circuit_noinline]
+checked def aggrDivMod16 (b : Nat) : DivModOut :=
+  hint ({ q := b / 16, r := b % 16 } : DivModOut)
+  where check fun res =>
+    decide (res.r < 16) && (16 * res.q + res.r == b)
+  by
+    intro res hr
+    cases res with
+    | mk q r =>
+      unfold aggrDivMod16.check at hr
+      unfold aggrDivMod16
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hr
+      obtain ⟨hrlt, heq⟩ := hr
+      have hq : b / 16 = q := by
+        rw [← heq, Nat.mul_add_div (by decide : 0 < 16), Nat.div_eq_of_lt hrlt, Nat.add_zero]
+      have hrem : b % 16 = r := by
+        rw [← heq, Nat.mul_add_mod, Nat.mod_eq_of_lt hrlt]
+      rw [hq, hrem]
+  complete by
+    unfold aggrDivMod16.check aggrDivMod16
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    exact ⟨Nat.mod_lt b (by decide : 0 < 16), Nat.div_add_mod b 16⟩
+
+/-- Tier-2 `checked def` division-free `(b / 4, b % 4)` decomposition for Ixon constant flags.
+Verifies `r < 4` and `4 * q + r = b` with kernel-checked uniqueness and completeness proofs. -/
+@[circuit_noinline]
+checked def aggrDivMod4 (b : Nat) : DivModOut :=
+  hint ({ q := b / 4, r := b % 4 } : DivModOut)
+  where check fun res =>
+    decide (res.r < 4) && (4 * res.q + res.r == b)
+  by
+    intro res hr
+    cases res with
+    | mk q r =>
+      unfold aggrDivMod4.check at hr
+      unfold aggrDivMod4
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hr
+      obtain ⟨hrlt, heq⟩ := hr
+      have hq : b / 4 = q := by
+        rw [← heq, Nat.mul_add_div (by decide : 0 < 4), Nat.div_eq_of_lt hrlt, Nat.add_zero]
+      have hrem : b % 4 = r := by
+        rw [← heq, Nat.mul_add_mod, Nat.mod_eq_of_lt hrlt]
+      rw [hq, hrem]
+  complete by
+    unfold aggrDivMod4.check aggrDivMod4
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    exact ⟨Nat.mod_lt b (by decide : 0 < 4), Nat.div_add_mod b 4⟩
+
 /-- Read an Ixon `TagN4` `(flag, payload)` header (`Aggregation::aggr_read_tagn4`). -/
 @[circuit_noinline]
 def aggrReadTagN4 (s : ByteList) : ParseTagN4Out :=
   let bad : ParseTagN4Out := { ok := 0, flag := 0, val := 0, rest := .nil }
   let rb := readU8 s
   if rb.ok == 0 then bad else
-  let flag := rb.val / 16
-  let payload := rb.val % 16
+  let dm := aggrDivMod16 rb.val
+  let flag := dm.q
+  let payload := dm.r
   if payload < 8 then { ok := 1, flag := flag, val := payload, rest := rb.rest }
   else if payload < 12 then
     let rb1 := readU8 rb.rest
@@ -1462,8 +1544,10 @@ def aggrVerifyEqCheckRecord (constAddr binding leafLhs leafRhs leafTyp : DigestB
   if rCtag.ok == 0 || rCtag.val != 208 then 0 else
   let rFlags := readU8 rCtag.rest
   if rFlags.ok == 0 then 0 else
-  let safety := rFlags.val % 4
-  let kind := (rFlags.val / 4) % 4
+  let d0 := aggrDivMod4 rFlags.val
+  let d1 := aggrDivMod4 d0.q
+  let safety := d0.r
+  let kind := d1.r
   if safety != 1 || (kind != 0 && kind != 2) then 0 else
   let rLvls := aggrReadTagN0 rFlags.rest
   if rLvls.ok == 0 || rLvls.val != 0 then 0 else
@@ -1593,37 +1677,51 @@ def shardHeaderListDrop (n : Nat) (hs : ShardHeaderList) : ShardHeaderList :=
     | .cons _ rest => shardHeaderListDrop n' rest
 termination_by structural n
 
-/-- Parse a Shape `10`/`12` batch preamble `(headers, messages)` and check it hashes to `d`
-(`Aggregation::aggr_load_preamble`). -/
+/-- Parse a Shape `10`/`12` batch preamble `(headers, messages)`, followed under stage-1 pinning
+(`pinning = 1`) by the claimed values at `z₀`, and check it hashes to `d`
+(`Aggregation::aggr_load_preamble`, `stark_key::range::preamble_bytes`). -/
 @[circuit_noinline]
-def aggrCheckPreamble (d : DigestBytes) (preambleBytes : ByteList) : ParsePreambleOut :=
-  let bad : ParsePreambleOut := { ok := 0, headers := .nil, messages := .nil }
+def aggrCheckPreamble (d : DigestBytes) (pinning : Nat) (preambleBytes : ByteList) : ParsePreambleOut :=
+  let bad : ParsePreambleOut := { ok := 0, headers := .nil, messages := .nil, pinned := .nil }
   if digestBytesEq (bytesToAddr preambleBytes) d == 0 then bad else
   let rh := readShardHeaderVec preambleBytes
   if rh.ok == 0 then bad else
   let rm := readBatchMessageVec rh.rest
   if rm.ok == 0 then bad else
-  match rm.rest with
+  let rp := readPinnedValues pinning rm.rest
+  if rp.ok == 0 then bad else
+  match rp.rest with
   | .cons _ _ => bad
-  | .nil => { ok := 1, headers := rh.val, messages := rm.val }
+  | .nil => { ok := 1, headers := rh.val, messages := rm.val, pinned := rp.val }
+
+@[circuit_noinline]
+def openedRoundDrop (n : Nat) (r : OpenedRound) : OpenedRound :=
+  match n with
+  | 0 => r
+  | n' + 1 =>
+    match r with
+    | .nil => .nil
+    | .cons _ rest => openedRoundDrop n' rest
+termination_by structural n
 
 /-- Verify `n` consecutive shard proofs `[shard .. shard + n - 1]` and accumulate their `ExtGl`
-LogUp residuals (`Aggregation::aggr_verify_range`). -/
+LogUp residuals (`Aggregation::aggr_verify_range`); each shard takes its own row of the claimed
+values at `z₀` from `pinned` (empty without pinning). -/
 @[circuit_noinline]
 def aggrVerifyRangeWithFloor (enforceFloor : Nat) (sys : SysKey)
-    (headers : ShardHeaderList) (proofs : ShardProofList) (shard : Nat) :
-    Nat → ByteList → ExtGl → ExtGl → ExtGl → VerifyRangeOut
-  | 0, _, _, _, acc =>
+    (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat) :
+    Nat → ByteList → ExtGl → ExtGl → ExtGl → ExtGl → VerifyRangeOut
+  | 0, _, _, _, _, acc =>
     match proofs with
     | .nil => { ok := 1, residual := acc }
     | .cons _ _ => { ok := 0, residual := extZero }
-  | n + 1, input, lch, fch, acc =>
+  | n + 1, input, lch, fch, z0, acc =>
     match headers, proofs with
     | .cons h hrest, .cons p prest =>
-      let r := verifyShardWithFloor enforceFloor sys h shard p input lch fch
+      let r := verifyShardWithFloor enforceFloor sys h shard p input lch fch z0 (nextPins pinned)
       if r.ok == 0 then { ok := 0, residual := extZero }
-      else aggrVerifyRangeWithFloor enforceFloor sys hrest prest (shard + 1) n input lch fch
-        (extAdd acc r.lastAcc)
+      else aggrVerifyRangeWithFloor enforceFloor sys hrest prest (restPins pinned) (shard + 1) n
+        input lch fch z0 (extAdd acc r.lastAcc)
     | _, _ => { ok := 0, residual := extZero }
 termination_by structural n => n
 
@@ -1768,10 +1866,9 @@ def verifyShapeRangeLeaf (enforceFloor : Nat) (ap : AllowedParams)
   if checkPreimageDigest outClaimDigest w.outputBytes == 0 then 0 else
   let pRng := aggrParseRange w.outputBytes
   if pRng.ok == 0 then 0 else
-  let pPre := aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes
+  let pPre := aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes
   if pPre.ok == 0 then 0 else
-  let bfs := batchFiatShamir pSys.val.transcriptLimbs (optCommitCap pSys.val.prepCommit)
-    pPre.headers pPre.messages
+  let bfs := batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned
   if bfs.ok == 0 then 0 else
   if u64BytesLe pRng.lo pRng.hi == 0 then 0 else
   let lo := glValBytes pRng.lo
@@ -1785,7 +1882,8 @@ def verifyShapeRangeLeaf (enforceFloor : Nat) (ap : AllowedParams)
   | .cons _ _ => 0
   | .nil =>
     let vr := aggrVerifyRangeWithFloor enforceFloor pSys.val
-      (shardHeaderListDrop lo pPre.headers) rPrfs.val lo n bfs.input bfs.lch bfs.fch extZero
+      (shardHeaderListDrop lo pPre.headers) rPrfs.val (openedRoundDrop lo pPre.pinned) lo n
+      bfs.input bfs.lch bfs.fch bfs.z0 extZero
     if vr.ok == 0 then 0 else extEq vr.residual pRng.residual
 
 /-- Shape `11` (`Aggregation::aggr_range_join`): adds residuals of adjacent ranges `[lo, mid)` and `[mid, hi)`. -/
@@ -1810,7 +1908,8 @@ def verifyShapeRangeJoin (enforceFloor : Nat) (ap : AllowedParams)
   if glValBytes pO.hi != glValBytes pR.hi then 0 else
   extEq (extAdd pL.residual pR.residual) pO.residual
 
-/-- Shape `12` (`Aggregation::aggr_range_root`): closes `[0, k)` with full batch bounds, MEMSEG closure,
+/-- Shape `12` (`Aggregation::aggr_range_root`): closes `[0, k)` with full batch bounds, the key's
+row budgets over every header of the batch, MEMSEG closure,
 LogUp vanishing, and 10-word `verify_claim` extraction. -/
 @[circuit_noinline]
 def verifyShapeRangeRoot (enforceFloor : Nat) (ap : AllowedParams)
@@ -1823,19 +1922,19 @@ def verifyShapeRangeRoot (enforceFloor : Nat) (ap : AllowedParams)
   if digest32WordsEq (packDigest (blake3HashBytes w.rangeVkBytes)) ap.ixvmVkDigest == 0 then 0 else
   let pSys := readSystem w.rangeVkBytes
   if pSys.ok == 0 then 0 else
-  let pPre := aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes
+  let pPre := aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes
   if pPre.ok == 0 then 0 else
   let k := shardHeaderListLen pPre.headers
   if k == 0 || k > 65536 then 0 else
   if lookupsCountOk pSys.val.circuits == 0 then 0 else
   if batchRowsOk (circuitRowWeights pSys.val.circuits) pPre.headers 0 == 0 then 0 else
+  if rowBudgetOk pSys.val pPre.headers == 0 then 0 else
   if glValBytes pRng.lo != 0 || glValBytes pRng.hi != k then 0 else
   if assertClosurePairs pPre.messages u64Zero u64Zero 0 == 0 then 0 else
   let romWidths := systemRomWidths pSys.val.circuits
   let cw := assertClosureWidthsLoop pPre.messages romWidths 0
   if cw.fst == 0 || cw.snd > k * natListLen romWidths then 0 else
-  let bfs := batchFiatShamir pSys.val.transcriptLimbs (optCommitCap pSys.val.prepCommit)
-    pPre.headers pPre.messages
+  let bfs := batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned
   if bfs.ok == 0 then 0 else
   let total := messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch
   if total.ok == 0 || extIsZero total.lastAcc == 0 then 0 else
@@ -2280,13 +2379,16 @@ private def testAllowedDigest : Digest32Words := packDigest (blake3HashBytes tes
 -- 5. Shape 17 security envelope acceptance & deceptive high-blowup rejection
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-    numQueries := 78, commitPowBits := 16, queryPowBits := 16 } == 1
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 1
+#guard aggrAssertSecurityEnvelope
+  { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-    numQueries := 55, commitPowBits := 0, queryPowBits := 0 } == 0  -- 220 conj, 50.2 UD rejected!
+    numQueries := 55, commitPowBits := 0, queryPowBits := 0, pinning := 1 } == 0  -- 220 conj, 50.2 UD rejected!
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 2
-    numQueries := 78, commitPowBits := 16, queryPowBits := 16 } == 0  -- maxLogArity ≠ 1 rejected!
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 0  -- maxLogArity ≠ 1 rejected!
 
 -- 6. Shape 18 Mode 2 (`10 → 14`, `11 → 15`) & Mode 3a (`10/12 → 12`, `11/13 → 13`) validator isolation
 private def mkEvalDischargeClaimBytes (tag val : Nat) (extra : ByteList) : ByteList :=
@@ -2320,5 +2422,51 @@ private def mkRangeStmtBytes (lo hi r0 : U64Bytes) : ByteList :=
 
 #guard (aggrParseRange (mkRangeStmtBytes (u64BytesOfU32 0) (u64BytesOfU32 4) (u64BytesOfU32 7))).ok == 1
 #guard (aggrParseRange (mkRangeStmtBytes (u64BytesOfNat glPrime) (u64BytesOfU32 4) u64Zero)).ok == 0
+
+-- 8. Tier-2 `checked def` division-free byte splitters (`aggrDivMod16`, `aggrDivMod4`)
+#guard aggrDivMod16.check 0xA7 (aggrDivMod16 0xA7) == true
+#guard aggrDivMod16.check 0xA7 { q := 10, r := 7 } == true
+#guard aggrDivMod16.check 0xA7 { q := 9, r := 23 } == false
+#guard aggrDivMod4.check 0x09 (aggrDivMod4 0x09) == true
+#guard aggrDivMod4.check 0x09 { q := 2, r := 1 } == true
+#guard aggrDivMod4.check 0x09 { q := 1, r := 5 } == false
+
+/-! ## Sidecar Fast-Path / Cold-Path Chip Outlining Schedule
+
+Pure sidecar `Ix.Circuit` metadata (`@[circuit_split_fastpath]`): zero `ConstantInfo` or Ixon
+address mutation, zero effect on pure Lean semantics. Outlines wide multi-way dispatchers (the
+19-shape step switch, 12-way Ixon `TagN4` skipper, multi-byte length decoders, Shape 18 modes,
+and sorted-list merge/difference steps) into dedicated cold join-point chips. -/
+
+attribute [circuit_split_fastpath]
+  AggregatePure.verifyAggregateStepWithFloor
+  AggregatePure.aggrSkipExprsFuel
+  AggregatePure.aggrReadTagN4
+  AggregatePure.aggrReadTagN0
+  AggregatePure.verifyShapeDischargeEval
+  AggregatePure.aggrAssertUnionFuel
+  AggregatePure.aggrAssertDisjointUnionFuel
+  AggregatePure.aggrAssertDifferenceFuel
+  AggregatePure.aggrAssertStructuralDifferenceFuel
+
+section CheckedDefAxiomFences
+
+/-- info: 'AggregatePure.aggrDivMod16.check_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod16.check_unique
+
+/-- info: 'AggregatePure.aggrDivMod16.check_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod16.check_complete
+
+/-- info: 'AggregatePure.aggrDivMod4.check_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod4.check_unique
+
+/-- info: 'AggregatePure.aggrDivMod4.check_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod4.check_complete
+
+end CheckedDefAxiomFences
 
 end AggregatePure

@@ -3,14 +3,21 @@
 //! Claims and ready joins execute through one bounded queue. Prepared
 //! records go to the next available GPU, draining prepared claims ahead of
 //! joins while claims remain so large host records release promptly without
-//! idling the GPU when tail claims are still executing.
-//! An execution starts only when the record pool admits it: as the fixed
-//! three-per-GPU policy did up to that count, and beyond it by its predicted
-//! record (`admission`), keeping one record share free for executions that
-//! outgrow their predictions. Record reservations follow their storage
-//! through both proving rounds. Under memory pressure executions wait for
-//! capacity; mutual blocking cancels the youngest waiter so the selected
-//! execution can finish.
+//! idling the GPU when tail claims are still executing. When a GPU lane
+//! switches between `Ixvm` claims and `Aggr` joins/roots, it releases retained
+//! device memory (`Backend::release_device_memory`) before switching arenas.
+//!
+//! By default (`exec_jobs == 0`), concurrent executors per GPU are capped at
+//! [`ixon::shard::EXECUTIONS_PER_GPU`] (`3`). An execution starts only when
+//! both the record pool admits it (as the fixed three-per-GPU policy did up to
+//! that count, and beyond it by its predicted record in `admission`, keeping
+//! one record share free for executions that outgrow their predictions) and
+//! the live OS `VmRSS` admission guard (`rss_admits`) confirms `VmRSS +
+//! prediction <= host_limit` (always admitting the first active executor to
+//! prevent deadlock, and skipping synthetic sub-1 GiB test budgets). Record
+//! reservations follow their storage through both proving rounds. Under memory
+//! pressure executions wait for capacity; mutual blocking cancels the youngest
+//! waiter so the selected execution can finish.
 
 pub(crate) mod admission;
 mod checkpoint;
@@ -30,7 +37,11 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{
+  Arc, Condvar, Mutex,
+  atomic::{AtomicBool, Ordering},
+  mpsc,
+};
 use std::thread;
 use std::time::Instant;
 
@@ -41,7 +52,9 @@ use rayon::prelude::*;
 use record_pool::{PoolStats, ProverBudget, RecordPool, RecordReservation};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::backend::{Backend, BackendSlot, PrepareFailure, ProvenClaim, Run};
+use crate::backend::{
+  Backend, BackendSlot, PrepareFailure, ProvenAggregate, ProvenClaim, Run,
+};
 use crate::discharge::{BindingProof, BindingSource, discharge, load_binding};
 use crate::plan::{
   FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
@@ -49,8 +62,8 @@ use crate::plan::{
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
-  decode_wrapper, index_claim, load_cached, persist_wrapper, read_store,
-  write_store,
+  decode_wrapper, index_claim, load_cached, persist_cached, persist_wrapper,
+  read_store, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -60,8 +73,10 @@ pub struct Config {
   /// [`record_pool::host::default_budget`].
   pub max_ram_bytes: usize,
   /// A cap on executions per GPU, combined into one process-wide pool of
-  /// executor threads; 0 is the available cores divided among the lanes.
-  /// Memory admission, not this count, decides how many run at once.
+  /// executor threads; `0` defaults to `(cores / lanes).max(1)` capped at
+  /// [`ixon::shard::EXECUTIONS_PER_GPU`] (`3`) per GPU. Predicted memory
+  /// admission and the live OS `VmRSS` guard further bound how many run at
+  /// once.
   pub exec_jobs: usize,
   pub fold: FoldPolicy,
   /// Reuse and publish verified aggregate proofs in the aggregate cache.
@@ -292,11 +307,51 @@ impl BackgroundTrimmer {
   }
 }
 
-struct PostProveClaim<B: Backend> {
-  worker: usize,
-  shard: usize,
-  proven: ProvenClaim<B::Proof>,
-  secs: f64,
+enum PostProveJob<B: Backend> {
+  Claim {
+    worker: usize,
+    shard: usize,
+    proven: Box<ProvenClaim<B::Proof>>,
+    secs: f64,
+  },
+  Join {
+    worker: usize,
+    slot: usize,
+    proven: ProvenAggregate<B::Proof>,
+    secs: f64,
+  },
+}
+
+#[derive(Default)]
+struct PostProveStatsInner {
+  claims: usize,
+  joins: usize,
+  verify_secs: f64,
+  persist_secs: f64,
+}
+
+#[derive(Default)]
+struct PostProveStats(Mutex<PostProveStatsInner>);
+
+impl PostProveStats {
+  fn record_claim(&self, verify_s: f64, persist_s: f64) {
+    let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    inner.claims += 1;
+    inner.verify_secs += verify_s;
+    inner.persist_secs += persist_s;
+  }
+
+  fn record_join(&self, verify_s: f64, persist_s: f64) {
+    let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    inner.joins += 1;
+    inner.verify_secs += verify_s;
+    inner.persist_secs += persist_s;
+  }
+
+  fn snapshot(&self) -> (usize, usize, f64, f64) {
+    let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    (inner.claims, inner.joins, inner.verify_secs, inner.persist_secs)
+  }
 }
 
 struct ShutdownRun<'a, B: Backend> {
@@ -304,10 +359,12 @@ struct ShutdownRun<'a, B: Backend> {
   prep: &'a WorkQueue<Prep<B>>,
   items: &'a WorkQueue<Item<B>>,
   trimmer: &'a BackgroundTrimmer,
+  aborted: &'a AtomicBool,
 }
 
 impl<B: Backend> Drop for ShutdownRun<'_, B> {
   fn drop(&mut self) {
+    self.aborted.store(true, Ordering::Release);
     self.pool.shutdown();
     self.prep.close();
     self.items.close();
@@ -446,53 +503,140 @@ fn prepare_loop<B: Backend>(
   }
 }
 
-/// Encodes, persists, and indexes proven claims off the GPU proving lane
-/// thread so the lane immediately starts the next prepared proof with zero
-/// serialization, disk-I/O, or host-trim bubble.
+/// Verifies, encodes, persists, and indexes proven claims and joins off the
+/// GPU proving lane thread so the lane immediately starts the next prepared
+/// proof with zero CPU-verify, serialization, disk-I/O, or host-trim bubble.
+///
+/// Strict fail-closed invariant: every unverified proof MUST pass
+/// [`Backend::verify`] BEFORE it is written to store/cache/index or published
+/// to the scheduler for downstream joins.
 fn post_prove_loop<B: Backend>(
   backend: &B,
   run: Run<'_, B::Claim>,
+  prepared: &PreparedRun,
   leaf_slot: &[usize],
   index_dir: Option<&Path>,
-  jobs: &mpsc::Receiver<PostProveClaim<B>>,
+  jobs: &mpsc::Receiver<PostProveJob<B>>,
+  aborted: &AtomicBool,
+  stats: &PostProveStats,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
-  for PostProveClaim { worker, shard, proven, secs } in jobs {
-    let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
-      let ProvenClaim { claim, claim_bytes, proof } = proven;
-      let proof_bytes = backend
-        .encode_proof(&proof)
-        .map_err(|e| format!("proof serialization: {e}"))?;
-      let wrapper = IxonProof::new(claim, proof_bytes);
-      let mut wrapper_bytes = Vec::new();
-      wrapper.put(&mut wrapper_bytes);
-      write_store(run.store_dir, &claim_bytes)?;
-      let address = write_store(run.store_dir, &wrapper_bytes)?;
-      if let Some(index_dir) = index_dir {
-        index_claim(index_dir, &claim_bytes, &address)?;
-      }
-      let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
-      let claims_bytes = backend.claims_bytes(&inner);
-      Ok(Arc::new(BackendSlot::<B> {
-        kind: ChildKind::Ixvm,
-        statement: run.specs[leaf_slot[shard]].statement.clone(),
-        outer_claim: inner,
-        proof,
-        proof_address: Some(address),
-        claims_bytes,
-      }))
-    })();
-    let _ = events.send(Event::Proven {
-      worker,
-      work: Work::Claim(shard),
-      result,
-      secs,
-    });
+  for job in jobs {
+    if aborted.load(Ordering::Acquire) {
+      break;
+    }
+    match job {
+      PostProveJob::Claim { worker, shard, proven, secs } => {
+        let id = prepared.shards[shard].original_id;
+        let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
+          let ProvenClaim { claim, claim_bytes, proof } = *proven;
+          if claim_bytes != prepared.shards[shard].statement.claim_bytes {
+            return Err(format!(
+              "claim {id} proof claim bytes do not match expected statement"
+            ));
+          }
+          let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
+          let t_verify = Instant::now();
+          backend.verify(ChildKind::Ixvm, &inner, &proof).map_err(|error| {
+            format!("claim {id} proof failed verification: {error}")
+          })?;
+          let verify_s = t_verify.elapsed().as_secs_f64();
+          let t_persist = Instant::now();
+          let proof_bytes = backend
+            .encode_proof(&proof)
+            .map_err(|e| format!("proof serialization: {e}"))?;
+          let wrapper = IxonProof::new(claim, proof_bytes);
+          let mut wrapper_bytes = Vec::new();
+          wrapper.put(&mut wrapper_bytes);
+          write_store(run.store_dir, &claim_bytes)?;
+          let address = write_store(run.store_dir, &wrapper_bytes)?;
+          if let Some(index_dir) = index_dir {
+            index_claim(index_dir, &claim_bytes, &address)?;
+          }
+          let persist_s = t_persist.elapsed().as_secs_f64();
+          stats.record_claim(verify_s, persist_s);
+          if verify_s + persist_s >= 0.05 {
+            say(&format!(
+              "post-prove claim {id} ({} trace shards): batch_verify_s {verify_s:.3}s, persist_s {persist_s:.3}s",
+              backend.trace_shards(&proof),
+            ));
+          }
+          let claims_bytes = backend.claims_bytes(&inner);
+          Ok(Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Ixvm,
+            statement: run.specs[leaf_slot[shard]].statement.clone(),
+            outer_claim: inner,
+            proof,
+            proof_address: Some(address),
+            claims_bytes,
+          }))
+        })();
+        let _ = events.send(Event::Proven {
+          worker,
+          work: Work::Claim(shard),
+          result,
+          secs,
+        });
+      },
+      PostProveJob::Join { worker, slot, proven, secs } => {
+        let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
+          let spec =
+            run.specs.get(slot).ok_or("missing aggregate slot spec")?;
+          let (proof, proof_address) = match proven {
+            ProvenAggregate::Cached { proof, address } => {
+              (proof, Some(address))
+            },
+            ProvenAggregate::Unverified(proof) => {
+              let t_verify = Instant::now();
+              backend
+                .verify(ChildKind::Aggr, &spec.outer_claim, &proof)
+                .map_err(|error| {
+                  format!("join {slot} proof failed verification: {error}")
+                })?;
+              let verify_s = t_verify.elapsed().as_secs_f64();
+              let t_persist = Instant::now();
+              let address = persist_cached(
+                run.store_dir,
+                run.cache_dir,
+                run.write_outputs,
+                slot,
+                spec,
+                || backend.encode_proof(&proof),
+              )?;
+              let persist_s = t_persist.elapsed().as_secs_f64();
+              stats.record_join(verify_s, persist_s);
+              if verify_s + persist_s >= 0.05 {
+                say(&format!(
+                  "post-prove join {slot} ({} trace shards): batch_verify_s {verify_s:.3}s, persist_s {persist_s:.3}s",
+                  backend.trace_shards(&proof),
+                ));
+              }
+              (proof, address)
+            },
+          };
+          Ok(Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Aggr,
+            statement: spec.statement.clone(),
+            outer_claim: spec.outer_claim.clone(),
+            proof,
+            proof_address,
+            claims_bytes: backend.claims_bytes(&spec.outer_claim),
+          }))
+        })();
+        let _ = events.send(Event::Proven {
+          worker,
+          work: Work::Join(slot),
+          result,
+          secs,
+        });
+      },
+    }
   }
 }
 
 /// Each job's proving rounds stay on this device; completed proofs
-/// release records and make dependent joins ready.
+/// release records and hand off verification/persistence so dependent joins
+/// only unlock after native verification passes.
 fn prove_loop<B: Backend>(
   backend: &B,
   lane: &B::Lane,
@@ -502,22 +646,32 @@ fn prove_loop<B: Backend>(
   binding: Option<&BindingProof<B>>,
   items: &WorkQueue<Item<B>>,
   pool: &RecordPool,
-  post_prove: &mpsc::Sender<PostProveClaim<B>>,
+  post_prove: &mpsc::Sender<PostProveJob<B>>,
   trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
+  let mut last_kind: Option<ChildKind> = None;
   while let Some(item) = items.pop() {
+    let kind = match item {
+      Item::Claim { .. } => ChildKind::Ixvm,
+      Item::Join { .. } | Item::Root { .. } => ChildKind::Aggr,
+    };
+    if last_kind.is_some_and(|prev| prev != kind) {
+      backend.release_device_memory(lane);
+    }
+    last_kind = Some(kind);
     let _ = events.send(Event::Proving { worker, work: item.work() });
     match item {
       Item::Claim { shard, record } => {
         let t_prove = Instant::now();
-        let result = backend.prove_claim(lane, record);
+        let result = backend.prove_claim_unverified(lane, record);
         let secs = t_prove.elapsed().as_secs_f64();
         trimmer.request();
         match result {
           Ok(proven) => {
-            let _ =
-              post_prove.send(PostProveClaim { worker, shard, proven, secs });
+            let proven = Box::new(proven);
+            let job = PostProveJob::Claim { worker, shard, proven, secs };
+            let _ = post_prove.send(job);
           },
           Err(error) => {
             let _ = events.send(Event::Proven {
@@ -531,15 +685,24 @@ fn prove_loop<B: Backend>(
       },
       Item::Join { slot, staged } => {
         let t_prove = Instant::now();
-        let result = backend.prove_aggregate(lane, run, slot, *staged);
+        let result =
+          backend.prove_aggregate_unverified(lane, run, slot, *staged);
         let secs = t_prove.elapsed().as_secs_f64();
-        let _ = events.send(Event::Proven {
-          worker,
-          work: Work::Join(slot),
-          result,
-          secs,
-        });
         trimmer.request();
+        match result {
+          Ok(proven) => {
+            let job = PostProveJob::Join { worker, slot, proven, secs };
+            let _ = post_prove.send(job);
+          },
+          Err(error) => {
+            let _ = events.send(Event::Proven {
+              worker,
+              work: Work::Join(slot),
+              result: Err(error),
+              secs,
+            });
+          },
+        }
       },
       Item::Root { slot, staged } => {
         let result = (|| -> Result<String, String> {
@@ -1203,6 +1366,44 @@ fn startup_exec_jobs_from_env(
   }
 }
 
+/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
+///
+/// Caps concurrent executors per GPU to [`ixon::shard::EXECUTIONS_PER_GPU`]
+/// (matching the fixed record-share sizing) rather than spawning one executor
+/// per logical CPU core, preventing 24+-core / 235 GiB hosts from launching
+/// 5+ simultaneous claim/join executions whose combined transient/allocator
+/// overhead exceeds host RAM. Explicit `--exec-jobs N` overrides this cap.
+fn default_exec_jobs_per_lane(cores: usize, lanes: usize) -> usize {
+  let per_lane = (cores / lanes.max(1)).max(1);
+  per_lane.min(ixon::shard::EXECUTIONS_PER_GPU)
+}
+
+/// Minimum host budget (1 GiB) above which the live OS `VmRSS` admission guard
+/// activates (synthetic byte-sized mock budgets in unit tests skip it).
+const LIVE_RSS_GUARD_MIN_BUDGET: usize = 1usize << 30;
+
+/// Live OS `VmRSS` safety guard checked before admitting additional concurrent
+/// executions beyond the first active executor.
+///
+/// Always admits when `busy_executors == 0` so the pipeline can never deadlock,
+/// and skips synthetic sub-GiB test budgets. When real OS RSS plus the next
+/// execution's predicted record would exceed `host_limit`, defers admission
+/// until an active proof/execution drains and releases host memory.
+fn rss_admits(
+  current_rss: Option<usize>,
+  prediction_bytes: usize,
+  host_limit: usize,
+  busy_executors: usize,
+) -> bool {
+  if busy_executors == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
+    return true;
+  }
+  match current_rss {
+    Some(rss) => rss.saturating_add(prediction_bytes) <= host_limit,
+    None => true,
+  }
+}
+
 /// One pass over a manifest: the plan, the host budget it runs under, and
 /// a resident prover pair per device.
 struct Pass<B: Backend> {
@@ -1227,6 +1428,8 @@ struct Pass<B: Backend> {
   /// Optional cap on concurrent executions until the first prepared item
   /// enters the prover queue, reducing Claim-0 CPU/DRAM contention at startup.
   startup_exec_cap: Option<usize>,
+  /// Process-wide host RAM budget (`--max-ram`, or `MemTotal` less reserve).
+  host_limit: usize,
   /// The record share `s` `ix shard` sizes claims for.
   share: usize,
   /// Calibrated overshoot buffer kept free by predicted admission.
@@ -1333,7 +1536,7 @@ fn plan_pass<B: Backend>(
   }
   let exec_jobs = if cfg.exec_jobs == 0 {
     let cores = thread::available_parallelism().map_or(1, usize::from);
-    (cores / cfg.lanes).max(1)
+    default_exec_jobs_per_lane(cores, cfg.lanes)
   } else {
     cfg.exec_jobs
   };
@@ -1444,6 +1647,7 @@ fn plan_pass<B: Backend>(
     fresh: cfg.fresh,
     executions,
     startup_exec_cap,
+    host_limit: host.limit,
     share,
     buffer,
     guaranteed,
@@ -2089,8 +2293,9 @@ fn run_manifest<B: Backend>(
     memory_trace::MemoryTrace::start(&pass.pool, pass.accounted, started);
 
   let (events_tx, events_rx) = mpsc::channel::<BackendEvent<B>>();
-  let (post_prove_tx, post_prove_rx) = mpsc::channel::<PostProveClaim<B>>();
   let trimmer = BackgroundTrimmer::new();
+  let post_prove_stats = PostProveStats::default();
+  let aborted = AtomicBool::new(false);
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
   let item_queue =
     WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
@@ -2100,24 +2305,11 @@ fn run_manifest<B: Backend>(
       prep: &prep_queue,
       items: &item_queue,
       trimmer: &trimmer,
+      aborted: &aborted,
     };
     {
       let trimmer = &trimmer;
       scope.spawn(move || trimmer.run());
-    }
-    {
-      let events = events_tx.clone();
-      let pass = &pass;
-      scope.spawn(move || {
-        post_prove_loop(
-          backend,
-          run,
-          &pass.leaf_slot,
-          pass.index_dir.as_deref(),
-          &post_prove_rx,
-          &events,
-        )
-      });
     }
     for executor in 0..pass.executions {
       let events = events_tx.clone();
@@ -2140,8 +2332,25 @@ fn run_manifest<B: Backend>(
       });
     }
     for (worker, lane) in pass.lanes.iter().enumerate() {
+      let (post_prove_tx, post_prove_rx) = mpsc::channel::<PostProveJob<B>>();
+      {
+        let events = events_tx.clone();
+        let (pass, aborted, stats) = (&pass, &aborted, &post_prove_stats);
+        scope.spawn(move || {
+          post_prove_loop(
+            backend,
+            run,
+            &pass.prepared,
+            &pass.leaf_slot,
+            pass.index_dir.as_deref(),
+            &post_prove_rx,
+            aborted,
+            stats,
+            &events,
+          )
+        });
+      }
       let events = events_tx.clone();
-      let post_prove = post_prove_tx.clone();
       let (pass, items, trimmer) = (&pass, &item_queue, &trimmer);
       scope.spawn(move || {
         prove_loop(
@@ -2153,13 +2362,12 @@ fn run_manifest<B: Backend>(
           binding,
           items,
           &pass.pool,
-          &post_prove,
+          &post_prove_tx,
           trimmer,
           &events,
         )
       });
     }
-    drop(post_prove_tx);
     drop(events_tx);
 
     let mut scheduler =
@@ -2176,10 +2384,33 @@ fn run_manifest<B: Backend>(
           break;
         };
         let mut prediction = scheduler.predict(work);
+        let live_rss = memory_trace::current_rss_bytes();
+        let busy = scheduler.busy_executors();
+        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, busy) {
+          // If a heavy backfilled join would push OS RSS past `host_limit`,
+          // fall back to checking whether the next queued claim fits.
+          let fallback = matches!(work, Work::Join(_))
+            .then(|| scheduler.claim_queue.front().copied())
+            .flatten()
+            .map(Work::Claim)
+            .filter(|&claim_work| {
+              rss_admits(
+                live_rss,
+                scheduler.predict(claim_work).bytes,
+                pass.host_limit,
+                busy,
+              )
+            });
+          let Some(claim_work) = fallback else {
+            break;
+          };
+          work = claim_work;
+          prediction = scheduler.predict(work);
+        }
         let guaranteed_limit =
           pass.guaranteed.saturating_add(cfg.lanes.saturating_mul(2));
-        let guaranteed = scheduler.busy_executors() < pass.guaranteed
-          && scheduler.in_flight < guaranteed_limit;
+        let guaranteed =
+          busy < pass.guaranteed && scheduler.in_flight < guaranteed_limit;
         let reservation = match pass
           .pool
           .admit(prediction.bytes, guaranteed)
@@ -2273,6 +2504,13 @@ fn run_manifest<B: Backend>(
       Err(failures.join("; "))
     }
   });
+  let (verified_claims, verified_joins, verify_secs, persist_secs) =
+    post_prove_stats.snapshot();
+  if verified_claims + verified_joins > 0 {
+    say(&format!(
+      "background post-prove: {verified_claims} claims, {verified_joins} joins verified ({verify_secs:.2}s total batch_verify_s, {persist_secs:.2}s total persist_s)"
+    ));
+  }
   let (trims, trim_secs) = trimmer.stats();
   if trims > 0 {
     say(&format!(
@@ -2293,9 +2531,33 @@ fn run_manifest<B: Backend>(
 mod tests {
   use super::{
     Basis, PlanOp, Prediction, ScheduleState, Work, WorkQueue,
-    order_claim_queue, parse_reshape_top_tree_levels, parse_startup_exec_jobs,
-    prepared_queue_capacity, select_next_work, slot_levels,
+    default_exec_jobs_per_lane, order_claim_queue,
+    parse_reshape_top_tree_levels, parse_startup_exec_jobs,
+    prepared_queue_capacity, rss_admits, select_next_work, slot_levels,
   };
+
+  #[test]
+  fn default_exec_jobs_caps_at_executions_per_gpu() {
+    assert_eq!(default_exec_jobs_per_lane(24, 1), 3);
+    assert_eq!(default_exec_jobs_per_lane(64, 2), 3);
+    assert_eq!(default_exec_jobs_per_lane(4, 2), 2);
+    assert_eq!(default_exec_jobs_per_lane(1, 4), 1);
+  }
+
+  #[test]
+  fn live_rss_guard_bounds_concurrency_without_deadlock() {
+    let gib = 1usize << 30;
+    let limit = 188 * gib;
+    // First executor is always admitted even if RSS already exceeds host_limit.
+    assert!(rss_admits(Some(200 * gib), 40 * gib, limit, 0));
+    // Subsequent executors are admitted only while RSS + prediction <= limit.
+    assert!(rss_admits(Some(120 * gib), 40 * gib, limit, 1));
+    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 2));
+    // Synthetic sub-GiB test budgets bypass the live RSS guard.
+    assert!(rss_admits(Some(200 * gib), 512, 1024, 2));
+    // Hosts without /proc/self/status RSS data allow admission.
+    assert!(rss_admits(None, 40 * gib, limit, 2));
+  }
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {

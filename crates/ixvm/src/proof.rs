@@ -34,15 +34,22 @@ const CIRCUIT_VERDICT: &str = "IX_AIUR_CIRCUIT_VERDICT";
 struct Flags {
   advice: Option<String>,
   pin: Option<String>,
+  pin_digest: Option<String>,
+  allow_uncertified_pin: bool,
   tamper_hint: Option<String>,
   args: Option<Vec<u64>>,
   controls: bool,
 }
 
-fn parse_args() -> Result<(Vec<String>, Flags), Box<dyn Error>> {
+fn parse_args_from<I>(
+  raw_iter: I,
+) -> Result<(Vec<String>, Flags), Box<dyn Error>>
+where
+  I: IntoIterator<Item = String>,
+{
   let mut pos = Vec::new();
   let mut flags = Flags::default();
-  let mut raw = std::env::args();
+  let mut raw = raw_iter.into_iter();
   if let Some(exe) = raw.next() {
     pos.push(exe);
   }
@@ -53,6 +60,24 @@ fn parse_args() -> Result<(Vec<String>, Flags), Box<dyn Error>> {
       },
       "--pin" => {
         flags.pin = Some(raw.next().ok_or("--pin requires a path")?);
+      },
+      "--pin-digest" => {
+        let digest = raw
+          .next()
+          .ok_or("--pin-digest requires a 64-hex BLAKE3 digest")?
+          .to_ascii_lowercase();
+        if !is_hex_digest(&digest) {
+          return Err(
+            format!(
+              "invalid --pin-digest {digest:?}: expected 64 hex characters"
+            )
+            .into(),
+          );
+        }
+        flags.pin_digest = Some(digest);
+      },
+      "--allow-uncertified-pin" | "--allow-uncertified-ixvm" => {
+        flags.allow_uncertified_pin = true;
       },
       "--tamper-hint" => {
         flags.tamper_hint =
@@ -75,7 +100,14 @@ fn parse_args() -> Result<(Vec<String>, Flags), Box<dyn Error>> {
   if flags.tamper_hint.is_some() && flags.advice.is_none() {
     return Err("--tamper-hint requires --advice ADVICE.ixa".into());
   }
+  if flags.pin_digest.is_some() && flags.pin.is_none() {
+    return Err("--pin-digest requires --pin PIN.json".into());
+  }
   Ok((pos, flags))
+}
+
+fn parse_args() -> Result<(Vec<String>, Flags), Box<dyn Error>> {
+  parse_args_from(std::env::args())
 }
 
 pub(crate) fn summarize_statistics(
@@ -596,9 +628,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("extracted {label:?} (accept={}) -> {out}", found.accept);
     return Ok(());
   }
-  let (cli, verify_pin_mode) = parse_verify_cli(&cli)?;
+  let (cli, verify_pin_mode, compiled_pin_target) = parse_verify_cli(&cli)?;
   if cli.len() < 4 {
-    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi|- [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json] [--args w0,...,w7] [--advice ADVICE.ixa] [--pin PIN.json] [--tamper-hint CHANNEL] [--controls] [--keys PATH | --artifact-digest HEX | --allow-unpinned]".into());
+    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi|- [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json] [--args w0,...,w7] [--advice ADVICE.ixa] [--pin PIN.json [--pin-digest HEX]] [--allow-uncertified-pin|--allow-uncertified-ixvm] [--tamper-hint CHANNEL] [--controls] [--ixvm-compiled] [--keys PATH | --artifact-digest HEX | --allow-unpinned]".into());
   }
   let mode = cli[1].as_str();
   if !["execute", "plan", "prove", "verify", "test", "key", "tiles"]
@@ -606,18 +638,58 @@ fn main() -> Result<(), Box<dyn Error>> {
   {
     return Err("unknown mode".into());
   }
+  if flags.allow_uncertified_pin
+    && flags.pin.is_none()
+    && !(mode == "verify" && compiled_pin_target)
+  {
+    return Err("--allow-uncertified-pin requires --pin PIN.json".into());
+  }
+  check_compiled_verify_pin_policy(
+    mode,
+    compiled_pin_target,
+    flags.pin.as_deref(),
+    flags.pin_digest.as_deref(),
+    flags.allow_uncertified_pin,
+  )?;
   ixvm::register_compiled_trace();
   let (raw_artifact, artifact) = aiur::artifact::read(cli[2].as_ref())?;
+  let pin_policy = if flags.allow_uncertified_pin {
+    ixvm::pin::PinPolicy::AllowUncertified
+  } else {
+    ixvm::pin::PinPolicy::CertifiedIxvm
+  };
   let pin_report = match &flags.pin {
     Some(pin_path) => {
-      let expected_entry =
-        if mode == "test" { None } else { Some("IxVM::verify_claim") };
-      Some(ixvm::pin::check_pin(
-        pin_path.as_ref(),
+      let pin_bytes = std::fs::read(pin_path)
+        .map_err(|e| format!("cannot read pin {pin_path}: {e}"))?;
+      let report = check_authenticated_pin_bytes(
+        pin_path,
+        &pin_bytes,
+        flags.pin_digest.as_deref(),
         &raw_artifact,
         artifact,
-        expected_entry,
-      )?)
+        None,
+        pin_policy,
+      )?;
+      if flags.allow_uncertified_pin {
+        eprintln!(
+          "warning: allowing uncertified pin {pin_path} (--allow-uncertified-pin)"
+        );
+      }
+      if mode != "test"
+        && let Some(got) = report.entry.as_deref()
+        && !ixvm::is_ixvm_entry(got)
+      {
+        return Err(
+          format!(
+            "pin {pin_path} refused: entry: expected {:?} or {:?}, pin {got:?}",
+            ixvm::IXVM_ENTRY,
+            ixvm::PARAMS_ENTRY,
+          )
+          .into(),
+        );
+      }
+      Some(report)
     },
     None => None,
   };
@@ -632,19 +704,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     },
     None => (None, None),
   };
+  let pin_program = if compiled_pin_target { "ixvm-c" } else { "ixvm" };
   let verify_pin = if mode == "verify" {
-    if pin_report.is_some() && verify_pin_mode == VerifyPinMode::DefaultKeys {
-      None
-    } else {
-      let pin = resolve_verify_pin(&verify_pin_mode)?;
-      check_artifact_digest(&artifact.to_string(), pin.as_ref())?;
-      if pin.is_none() && pin_report.is_none() {
-        eprintln!(
-          "warning: verifying proof against unpinned artifact {artifact} (--allow-unpinned)"
-        );
-      }
-      pin
+    let pin = resolve_verify_pin(&verify_pin_mode, pin_program)?;
+    check_artifact_digest(&artifact.to_string(), pin.as_ref(), pin_program)?;
+    if pin.is_none() {
+      eprintln!(
+        "warning: verifying proof against unpinned artifact {artifact} (--allow-unpinned)"
+      );
     }
+    pin
   } else {
     None
   };
@@ -669,6 +738,15 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let artifact_resident = aiur::trace::stark::planning::resident_memory();
   if mode == "key" {
+    let entry = ixvm::resolve_entry(&program)?;
+    if let Some(got) = pin_report.as_ref().and_then(|pin| pin.entry.as_deref())
+      && got != entry
+    {
+      return Err(
+        format!("pin entry {got:?} does not match artifact entry {entry:?}")
+          .into(),
+      );
+    }
     let plan = TracePlan::new(
       &program,
       package.trace.ok_or("artifact has no circuits")?,
@@ -676,11 +754,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let backend =
       Backend::for_batch_verification(&plan, Parameters::default())?;
     let key = backend.verifying_key_bytes()?;
-    let claim = backend.claim(
-      "IxVM::verify_claim",
-      &program.field().decode(&[0; 8])?,
-      &[],
-    )?;
+    let claim = backend.claim(entry, &program.field().decode(&[0; 8])?, &[])?;
     let dir = std::path::Path::new(&cli[3]);
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("key.bin"), &key)?;
@@ -739,6 +813,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let run_case =
       |case: &aiur::artifact::Case| -> Result<CaseOutcome, String> {
+        let entry =
+          ixvm::resolve_invocation_entry(&program, &case.invocation.entry)?;
         let args = program.field().decode(&case.invocation.args)?;
         let start = Instant::now();
         let result = ixvm::prepare_streams_with(
@@ -747,7 +823,7 @@ fn main() -> Result<(), Box<dyn Error>> {
           &test_advice_cfg,
         )?
         .hints
-        .execute(&case.invocation.entry, args);
+        .execute(entry, args);
         let seconds = start.elapsed().as_secs_f64();
         let stats = match (&backend, &result) {
           (Some(backend), Ok(record)) => Some(
@@ -864,7 +940,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let input = if cli[3] == "-" {
     let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w7")?;
     Invocation {
-      entry: "IxVM::verify_claim".to_owned(),
+      entry: ixvm::resolve_entry(&program)?.to_owned(),
       args,
       streams: Streams::default(),
     }
@@ -877,8 +953,25 @@ fn main() -> Result<(), Box<dyn Error>> {
   };
   let args = program.field().decode(&input.args)?;
   // A production claim has precisely eight public digest words and no result.
-  if input.entry != "IxVM::verify_claim" || args.len() != 8 {
-    return Err("expected IxVM::verify_claim and eight digest words".into());
+  if !ixvm::is_ixvm_entry(&input.entry) || args.len() != 8 {
+    return Err(
+      format!(
+        "expected {} (or {}) and eight digest words",
+        ixvm::IXVM_ENTRY,
+        ixvm::PARAMS_ENTRY,
+      )
+      .into(),
+    );
+  }
+  let entry =
+    ixvm::resolve_invocation_entry(&program, &input.entry)?.to_owned();
+  if let Some(got) = pin_report.as_ref().and_then(|pin| pin.entry.as_deref())
+    && got != entry
+  {
+    return Err(
+      format!("pin entry {got:?} does not match artifact entry {entry:?}")
+        .into(),
+    );
   }
   if mode == "execute" {
     let advice_cfg = ixvm::AdviceConfig {
@@ -890,7 +983,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prepared =
       ixvm::prepare_streams_with(&program, &input.streams, &advice_cfg)?;
     let guess_channels = prepared.guess_channels;
-    let result = prepared.hints.execute(&input.entry, args)?;
+    let result = prepared.hints.execute(&entry, args)?;
     if !result.output.is_empty() {
       return Err("claim verifier returned a value".into());
     }
@@ -941,12 +1034,45 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?,
   };
   if mode == "verify" {
+    let vk = VerifyingKey::from_bytes(&backend.verifying_key_bytes()?)?;
+    let vk_digest_hex = blake3::hash(&vk.to_bytes()).to_hex().to_string();
     if let Some(expected_key) =
       verify_pin.as_ref().and_then(|pin| pin.key_digest.as_deref())
     {
-      let key = backend.verifying_key_bytes()?;
-      let derived = blake3::hash(&key).to_hex().to_string();
-      check_key_digest(&derived, expected_key)?;
+      check_key_digest(&vk_digest_hex, expected_key)?;
+    }
+    if let Some(expected_key) =
+      pin_report.as_ref().and_then(|pin| pin.vk_blake3.as_deref())
+    {
+      check_key_digest(&vk_digest_hex, expected_key)?;
+    }
+    if let Some(expected_entry) =
+      verify_pin.as_ref().and_then(|pin| pin.entry_index)
+    {
+      let claim = backend.claim(&entry, &args, &[])?;
+      let actual_entry = claim[1].as_canonical_u64();
+      if actual_entry != expected_entry {
+        return Err(
+          format!(
+            "derived entry index {actual_entry} does not match pinned {pin_program} entry_index {expected_entry}"
+          )
+          .into(),
+        );
+      }
+    }
+    if let Some(expected_entry) =
+      pin_report.as_ref().and_then(|pin| pin.entry_index)
+    {
+      let claim = backend.claim(&entry, &args, &[])?;
+      let actual_entry = claim[1].as_canonical_u64();
+      if actual_entry != expected_entry {
+        return Err(
+          format!(
+            "derived entry index {actual_entry} does not match pinned entry_index {expected_entry}"
+          )
+          .into(),
+        );
+      }
     }
     let bytes = std::fs::read(path)?;
     let bytes = bytes.strip_prefix(MAGIC).ok_or("not a formal Aiur proof")?;
@@ -954,9 +1080,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if proof.to_bytes()? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
-    backend.verify_batch(&input.entry, &args, &[], &proof)?;
+    let trace_rows = check_proof_row_cap(
+      &vk,
+      &proof,
+      pin_report.as_ref().and_then(|pin| pin.row_cap),
+    )?;
+    backend.verify_batch(&entry, &args, &[], &proof)?;
     println!(
-      "verified formal Aiur proof ({} trace shards, artifact {artifact})",
+      "verified formal Aiur proof ({} trace shards, {trace_rows} trace rows, artifact {artifact})",
       proof.proofs.len()
     );
     return Ok(());
@@ -1008,7 +1139,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     None
   };
   let start = Instant::now();
-  let record = hints.execute(&input.entry, args.clone())?;
+  let record = hints.execute(&entry, args.clone())?;
   let execute = start.elapsed().as_secs_f64();
   if !record.output.is_empty() {
     return Err("claim verifier returned a value".into());
@@ -1067,7 +1198,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   std::fs::write(format!("{path}.layout.json"), serde_json::to_vec(layout)?)?;
   let result = backend.prove_incremental_timed(
     &record,
-    &input.entry,
+    &entry,
     &args,
     &[],
     layout,
@@ -1082,9 +1213,14 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut bytes = MAGIC.to_vec();
   bytes.extend(&raw);
   let key = backend.verifying_key_bytes()?;
-  let claim = backend.claim(&input.entry, &args, &[])?;
+  let claim = backend.claim(&entry, &args, &[])?;
   let vk = VerifyingKey::from_bytes(&key)?;
   let verify_start = Instant::now();
+  check_proof_row_cap(
+    &vk,
+    &proof,
+    pin_report.as_ref().and_then(|pin| pin.row_cap),
+  )?;
   vk.verify(std::slice::from_ref(&claim), &proof)?;
   let verify_seconds = verify_start.elapsed().as_secs_f64();
   std::fs::write(path, bytes)?;
@@ -1114,7 +1250,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       &vk,
       &proof,
       &options,
-      &input.entry,
+      &entry,
       &args,
       &streams,
       advice_program.as_ref(),
@@ -1143,21 +1279,128 @@ enum VerifyPinMode {
 struct IxvmPin {
   artifact_digest: String,
   key_digest: Option<String>,
+  entry_index: Option<u64>,
   source: String,
+}
+
+#[allow(dead_code)]
+fn batch_proof_trace_rows(
+  vk: &VerifyingKey,
+  proof: &BatchProof,
+) -> Result<u128, String> {
+  ixvm::pin::batch_proof_trace_rows(vk, proof)
+}
+
+fn check_proof_row_cap(
+  vk: &VerifyingKey,
+  proof: &BatchProof,
+  row_cap: Option<u64>,
+) -> Result<u128, String> {
+  ixvm::pin::check_proof_row_cap(vk, proof, row_cap)
 }
 
 fn is_hex_digest(s: &str) -> bool {
   s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn authenticate_pin_bytes(
+  pin_label: &str,
+  pin_bytes: &[u8],
+  expected_digest: Option<&str>,
+) -> Result<bool, String> {
+  if let Some(want) = expected_digest {
+    let actual = blake3::hash(pin_bytes).to_hex().to_string();
+    if actual != want {
+      return Err(format!(
+        "pin {pin_label} hashes to {actual}, does not match --pin-digest {want}"
+      ));
+    }
+    return Ok(true);
+  }
+  Ok(false)
+}
+
+fn check_compiled_verify_pin_policy(
+  mode: &str,
+  compiled_pin_target: bool,
+  pin_path: Option<&str>,
+  pin_digest: Option<&str>,
+  allow_uncertified: bool,
+) -> Result<(), String> {
+  if mode != "verify" || !compiled_pin_target {
+    return Ok(());
+  }
+  match (pin_path, pin_digest) {
+    (Some(_), Some(_)) => Ok(()),
+    (None, _) => {
+      if allow_uncertified {
+        eprintln!(
+          "warning: verifying --ixvm-compiled without --pin / --pin-digest \
+           (--allow-uncertified-ixvm / --allow-uncertified-pin); S8-04 \
+           provenance and row_cap are NOT checked"
+        );
+        Ok(())
+      } else {
+        Err(
+          "ixvm-proof verify --ixvm-compiled refused (S8-04): requires \
+           --pin <FILE.pin.json> AND --pin-digest <64-hex> to enforce \
+           authenticated S8-04 provenance and row_cap (pass \
+           --allow-uncertified-ixvm or --allow-uncertified-pin to \
+           explicitly opt in as uncertified)"
+            .to_owned(),
+        )
+      }
+    },
+    (Some(path), None) => {
+      if allow_uncertified {
+        eprintln!(
+          "warning: verifying --ixvm-compiled with unauthenticated pin {path} \
+           (missing --pin-digest; --allow-uncertified-ixvm / \
+           --allow-uncertified-pin); S8-04 metadata is NOT authenticated"
+        );
+        Ok(())
+      } else {
+        Err(format!(
+          "ixvm-proof verify --ixvm-compiled refused (S8-04): pin file {path} \
+           is unauthenticated (unsigned .pin.json metadata is not a trust \
+           anchor; pass --pin-digest <64-hex> to authenticate its BLAKE3 \
+           digest, or --allow-uncertified-ixvm / --allow-uncertified-pin to \
+           explicitly opt in as uncertified)"
+        ))
+      }
+    },
+  }
+}
+
+fn check_authenticated_pin_bytes(
+  pin_label: &str,
+  pin_bytes: &[u8],
+  expected_digest: Option<&str>,
+  raw_artifact: &[u8],
+  artifact: aiur::artifact::Digest,
+  expected_entry: Option<&str>,
+  policy: ixvm::pin::PinPolicy,
+) -> Result<ixvm::pin::PinReport, String> {
+  authenticate_pin_bytes(pin_label, pin_bytes, expected_digest)?;
+  ixvm::pin::check_pin_bytes_with_policy(
+    pin_label,
+    pin_bytes,
+    raw_artifact,
+    artifact,
+    expected_entry,
+    policy,
+  )
+}
+
 fn parse_verify_cli(
   raw: &[String],
-) -> Result<(Vec<String>, VerifyPinMode), String> {
+) -> Result<(Vec<String>, VerifyPinMode, bool), String> {
   if raw.get(1).map(String::as_str) != Some("verify") {
-    return Ok((raw.to_vec(), VerifyPinMode::DefaultKeys));
+    return Ok((raw.to_vec(), VerifyPinMode::DefaultKeys, false));
   }
   let mut positional = Vec::with_capacity(raw.len());
   let mut pin: Option<VerifyPinMode> = None;
+  let mut compiled_pin = false;
   let mut set_pin = |next: VerifyPinMode| -> Result<(), String> {
     if pin.is_some() {
       return Err(
@@ -1171,6 +1414,10 @@ fn parse_verify_cli(
   let mut i = 0;
   while i < raw.len() {
     match raw[i].as_str() {
+      "--ixvm-compiled" => {
+        compiled_pin = true;
+        i += 1;
+      },
       "--allow-unpinned" => {
         set_pin(VerifyPinMode::AllowUnpinned)?;
         i += 1;
@@ -1202,41 +1449,89 @@ fn parse_verify_cli(
       },
     }
   }
-  Ok((positional, pin.unwrap_or(VerifyPinMode::DefaultKeys)))
+  Ok((positional, pin.unwrap_or(VerifyPinMode::DefaultKeys), compiled_pin))
 }
 
-fn parse_ixvm_pin(contents: &str, source: &str) -> Result<IxvmPin, String> {
+fn parse_program_pin(
+  contents: &str,
+  source: &str,
+  program: &str,
+) -> Result<IxvmPin, String> {
   let mut found: Option<IxvmPin> = None;
+  let mut seen_parameters = false;
   for (lineno, raw_line) in contents.lines().enumerate() {
     let line = raw_line.split('#').next().unwrap_or("").trim();
     if line.is_empty() {
       continue;
     }
     let fields: Vec<_> = line.split_whitespace().collect();
-    if fields.first().copied() != Some("ixvm") {
+    if fields.first().copied() == Some("parameters") {
+      if fields != ["parameters", "log_blowup", "2", "num_queries", "128"] {
+        return Err(format!(
+          "{source}:{}: unsupported parameters line `{line}` (expected `parameters log_blowup 2 num_queries 128`)",
+          lineno + 1
+        ));
+      }
+      seen_parameters = true;
       continue;
     }
-    if fields.len() < 3 {
-      return Err(format!("{source}:{}: malformed ixvm pin line", lineno + 1));
+    if fields.first().copied() != Some(program) {
+      continue;
+    }
+    if fields.len() < 3 || fields.len() > 4 {
+      return Err(format!(
+        "{source}:{}: malformed {program} pin line (expected 3 or 4 fields, got {})",
+        lineno + 1,
+        fields.len()
+      ));
+    }
+    if program == "ixvm-c" && fields.len() != 4 {
+      return Err(format!(
+        "{source}:{}: malformed {program} pin line: missing required entry index",
+        lineno + 1
+      ));
     }
     let artifact_digest = fields[1].to_ascii_lowercase();
     let key_digest = fields[2].to_ascii_lowercase();
     if !is_hex_digest(&artifact_digest) || !is_hex_digest(&key_digest) {
       return Err(format!(
-        "{source}:{}: malformed ixvm hex digest",
+        "{source}:{}: malformed {program} hex digest",
         lineno + 1
       ));
     }
+    let entry_index = match fields.get(3) {
+      None => None,
+      Some(raw_idx) => Some(raw_idx.parse::<u64>().map_err(|err| {
+        format!(
+          "{source}:{}: malformed {program} entry index: {err}",
+          lineno + 1
+        )
+      })?),
+    };
     if found.is_some() {
-      return Err(format!("{source}:{}: duplicate ixvm pin line", lineno + 1));
+      return Err(format!(
+        "{source}:{}: duplicate {program} pin line",
+        lineno + 1
+      ));
     }
     found = Some(IxvmPin {
       artifact_digest,
       key_digest: Some(key_digest),
+      entry_index,
       source: source.to_owned(),
     });
   }
-  found.ok_or_else(|| format!("{source}: missing ixvm pin entry"))
+  if !seen_parameters {
+    return Err(format!(
+      "{source}: missing required `parameters log_blowup 2 num_queries 128` line"
+    ));
+  }
+  found.ok_or_else(|| format!("{source}: missing {program} pin entry"))
+}
+
+#[cfg(test)]
+fn parse_ixvm_pin(contents: &str, source: &str) -> Result<IxvmPin, String> {
+  parse_program_pin(contents, source, "ixvm")
 }
 
 fn locate_default_keys_file() -> Option<std::path::PathBuf> {
@@ -1260,18 +1555,22 @@ fn locate_default_keys_file() -> Option<std::path::PathBuf> {
   None
 }
 
-fn resolve_verify_pin(mode: &VerifyPinMode) -> Result<Option<IxvmPin>, String> {
+fn resolve_verify_pin(
+  mode: &VerifyPinMode,
+  program: &str,
+) -> Result<Option<IxvmPin>, String> {
   match mode {
     VerifyPinMode::AllowUnpinned => Ok(None),
     VerifyPinMode::ArtifactDigest(digest) => Ok(Some(IxvmPin {
       artifact_digest: digest.clone(),
       key_digest: None,
+      entry_index: None,
       source: "--artifact-digest".to_owned(),
     })),
     VerifyPinMode::KeysFile(path) => {
       let text = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-      Ok(Some(parse_ixvm_pin(&text, &path.display().to_string())?))
+      Ok(Some(parse_program_pin(&text, &path.display().to_string(), program)?))
     },
     VerifyPinMode::DefaultKeys => {
       let path = locate_default_keys_file().ok_or_else(|| {
@@ -1281,7 +1580,7 @@ fn resolve_verify_pin(mode: &VerifyPinMode) -> Result<Option<IxvmPin>, String> {
       })?;
       let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-      Ok(Some(parse_ixvm_pin(&text, &path.display().to_string())?))
+      Ok(Some(parse_program_pin(&text, &path.display().to_string(), program)?))
     },
   }
 }
@@ -1289,13 +1588,14 @@ fn resolve_verify_pin(mode: &VerifyPinMode) -> Result<Option<IxvmPin>, String> {
 fn check_artifact_digest(
   actual: &str,
   pin: Option<&IxvmPin>,
+  program: &str,
 ) -> Result<(), String> {
   let Some(pin) = pin else {
     return Ok(());
   };
   if actual != pin.artifact_digest {
     return Err(format!(
-      "artifact digest {actual} does not match pinned ixvm digest {} from {} \
+      "artifact digest {actual} does not match pinned {program} digest {} from {} \
        (pass --allow-unpinned to verify against an unpinned artifact)",
       pin.artifact_digest, pin.source
     ));
@@ -1318,17 +1618,17 @@ mod tests {
 
   #[test]
   fn parse_default_formal_aiur_keys_and_validate_digest() {
-    let pin = resolve_verify_pin(&VerifyPinMode::DefaultKeys)
+    let pin = resolve_verify_pin(&VerifyPinMode::DefaultKeys, "ixvm")
       .unwrap()
       .expect("default keys file yields an ixvm pin");
     assert!(is_hex_digest(&pin.artifact_digest));
     let key = pin.key_digest.as_deref().expect("ixvm pin includes key digest");
     assert!(is_hex_digest(key));
-    check_artifact_digest(&pin.artifact_digest, Some(&pin)).unwrap();
+    check_artifact_digest(&pin.artifact_digest, Some(&pin), "ixvm").unwrap();
     check_key_digest(key, key).unwrap();
 
     let wrong = "0".repeat(64);
-    let err = check_artifact_digest(&wrong, Some(&pin)).unwrap_err();
+    let err = check_artifact_digest(&wrong, Some(&pin), "ixvm").unwrap_err();
     assert!(err.contains("does not match pinned ixvm digest"), "{err}");
     let err = check_key_digest(&wrong, key).unwrap_err();
     assert!(err.contains("does not match pinned ixvm key digest"), "{err}");
@@ -1338,7 +1638,7 @@ mod tests {
   fn parse_verify_cli_supports_pin_flags_and_rejects_conflicts() {
     let args =
       |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let (pos, mode) = parse_verify_cli(&args(&[
+    let (pos, mode, compiled) = parse_verify_cli(&args(&[
       "ixvm-proof",
       "verify",
       "a.ixa",
@@ -1348,21 +1648,24 @@ mod tests {
     .unwrap();
     assert_eq!(pos.len(), 5);
     assert_eq!(mode, VerifyPinMode::DefaultKeys);
+    assert!(!compiled);
 
-    let (pos, mode) = parse_verify_cli(&args(&[
+    let (pos, mode, compiled) = parse_verify_cli(&args(&[
       "ixvm-proof",
       "verify",
       "a.ixa",
       "in.ixi",
       "p.bin",
+      "--ixvm-compiled",
       "--allow-unpinned",
     ]))
     .unwrap();
     assert_eq!(pos.len(), 5);
     assert_eq!(mode, VerifyPinMode::AllowUnpinned);
+    assert!(compiled);
 
     let hex = "a".repeat(64);
-    let (pos, mode) = parse_verify_cli(&args(&[
+    let (pos, mode, compiled) = parse_verify_cli(&args(&[
       "ixvm-proof",
       "verify",
       "a.ixa",
@@ -1374,6 +1677,7 @@ mod tests {
     .unwrap();
     assert_eq!(pos.len(), 5);
     assert_eq!(mode, VerifyPinMode::ArtifactDigest(hex.clone()));
+    assert!(!compiled);
 
     assert!(
       parse_verify_cli(&args(&[
@@ -1403,19 +1707,392 @@ mod tests {
   }
 
   #[test]
-  fn parse_ixvm_pin_rejects_missing_or_malformed_entries() {
+  fn parse_ixvm_pin_rejects_missing_or_malformed_entries_and_supports_ixvm_c() {
     assert!(
       parse_ixvm_pin("# comment only\nparameters log_blowup 2\n", "test")
         .is_err()
     );
     assert!(parse_ixvm_pin("ixvm short digest\n", "test").is_err());
     let dup = format!(
-      "ixvm {} {} 0\nixvm {} {} 0\n",
+      "parameters log_blowup 2 num_queries 128\nixvm {} {} 0\nixvm {} {} 0\n",
       "1".repeat(64),
       "2".repeat(64),
       "3".repeat(64),
       "4".repeat(64)
     );
     assert!(parse_ixvm_pin(&dup, "test").is_err());
+
+    // Missing `parameters` line fails closed (parity with FormalKeys.lean).
+    let no_params = format!("ixvm {} {} 0\n", "1".repeat(64), "2".repeat(64));
+    let err = parse_ixvm_pin(&no_params, "no-params").unwrap_err();
+    assert!(err.contains("missing required `parameters"), "{err}");
+
+    // Wrong `parameters` line fails closed.
+    let bad_params = format!(
+      "parameters log_blowup 3 num_queries 128\nixvm {} {} 0\n",
+      "1".repeat(64),
+      "2".repeat(64)
+    );
+    let err = parse_ixvm_pin(&bad_params, "bad-params").unwrap_err();
+    assert!(err.contains("unsupported parameters line"), "{err}");
+
+    // Wave 16 Finding 8C: 3-field `ixvm-c` line (missing entry_index) MUST be rejected.
+    let ixvm_c_3field = format!(
+      "parameters log_blowup 2 num_queries 128\nixvm-c {} {}\n",
+      "a".repeat(64),
+      "b".repeat(64)
+    );
+    let err =
+      parse_program_pin(&ixvm_c_3field, "3field", "ixvm-c").unwrap_err();
+    assert!(err.contains("missing required entry index"), "{err}");
+
+    // Extra trailing fields on `ixvm` or `ixvm-c` line MUST be rejected.
+    let extra_fields = format!(
+      "parameters log_blowup 2 num_queries 128\nixvm-c {} {} 0 trailing\n",
+      "a".repeat(64),
+      "b".repeat(64)
+    );
+    let err = parse_program_pin(&extra_fields, "extra", "ixvm-c").unwrap_err();
+    assert!(err.contains("expected 3 or 4 fields"), "{err}");
+
+    let combined = format!(
+      "parameters log_blowup 2 num_queries 128\nixvm {} {} 0\nixvm-c {} {} 7\n",
+      "1".repeat(64),
+      "2".repeat(64),
+      "a".repeat(64),
+      "b".repeat(64),
+    );
+    let hand = parse_ixvm_pin(&combined, "combined").unwrap();
+    assert_eq!(hand.artifact_digest, "1".repeat(64));
+    assert_eq!(hand.key_digest.as_deref(), Some("2".repeat(64).as_str()));
+    assert_eq!(hand.entry_index, Some(0));
+
+    let comp = parse_program_pin(&combined, "combined", "ixvm-c").unwrap();
+    assert_eq!(comp.artifact_digest, "a".repeat(64));
+    assert_eq!(comp.key_digest.as_deref(), Some("b".repeat(64).as_str()));
+    assert_eq!(comp.entry_index, Some(7));
+  }
+
+  #[test]
+  fn compiled_verify_requires_authenticated_pin_and_rejects_tampered_pin_digest()
+   {
+    let args =
+      |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let hex_pin = "c".repeat(64);
+
+    // CLI flag parsing for `--pin-digest` and `--allow-uncertified-ixvm`.
+    let (_, flags) = parse_args_from(args(&[
+      "ixvm-proof",
+      "verify",
+      "a.ixa",
+      "in.ixi",
+      "p.bin",
+      "--ixvm-compiled",
+      "--pin",
+      "a.pin.json",
+      "--pin-digest",
+      &hex_pin,
+    ]))
+    .unwrap();
+    assert_eq!(flags.pin.as_deref(), Some("a.pin.json"));
+    assert_eq!(flags.pin_digest.as_deref(), Some(hex_pin.as_str()));
+    assert!(!flags.allow_uncertified_pin);
+
+    // `--pin-digest` without `--pin` rejected.
+    assert!(
+      parse_args_from(args(&[
+        "ixvm-proof",
+        "verify",
+        "a.ixa",
+        "in.ixi",
+        "p.bin",
+        "--pin-digest",
+        &hex_pin,
+      ]))
+      .is_err()
+    );
+    // Malformed `--pin-digest` rejected.
+    assert!(
+      parse_args_from(args(&[
+        "ixvm-proof",
+        "verify",
+        "a.ixa",
+        "in.ixi",
+        "p.bin",
+        "--pin",
+        "a.pin.json",
+        "--pin-digest",
+        "not-64-hex",
+      ]))
+      .is_err()
+    );
+    // `--allow-uncertified-ixvm` alias accepted.
+    let (_, optin_flags) = parse_args_from(args(&[
+      "ixvm-proof",
+      "verify",
+      "a.ixa",
+      "in.ixi",
+      "p.bin",
+      "--ixvm-compiled",
+      "--allow-uncertified-ixvm",
+    ]))
+    .unwrap();
+    assert!(optin_flags.allow_uncertified_pin);
+
+    // Wave 16 Finding 8A: omitting `--pin` under `verify --ixvm-compiled` fails closed.
+    let err_no_pin =
+      check_compiled_verify_pin_policy("verify", true, None, None, false)
+        .unwrap_err();
+    assert!(
+      err_no_pin.contains("requires --pin")
+        && err_no_pin.contains("--pin-digest"),
+      "{err_no_pin}"
+    );
+    // Wave 16 Finding 8B: supplying `--pin` WITHOUT `--pin-digest` fails closed.
+    let err_no_digest = check_compiled_verify_pin_policy(
+      "verify",
+      true,
+      Some("a.pin.json"),
+      None,
+      false,
+    )
+    .unwrap_err();
+    assert!(
+      err_no_digest.contains("unauthenticated")
+        && err_no_digest.contains("--pin-digest"),
+      "{err_no_digest}"
+    );
+    // Explicit `--allow-uncertified-ixvm` / `--allow-uncertified-pin` opts in.
+    check_compiled_verify_pin_policy("verify", true, None, None, true).unwrap();
+    check_compiled_verify_pin_policy(
+      "verify",
+      true,
+      Some("a.pin.json"),
+      None,
+      true,
+    )
+    .unwrap();
+    // Positive: BOTH `--pin` AND `--pin-digest` passes policy gate.
+    check_compiled_verify_pin_policy(
+      "verify",
+      true,
+      Some("a.pin.json"),
+      Some(&hex_pin),
+      false,
+    )
+    .unwrap();
+    // Non-compiled `verify` (handwritten `ixvm`) does not require `--pin`.
+    check_compiled_verify_pin_policy("verify", false, None, None, false)
+      .unwrap();
+
+    // Wave 16 Finding 8B: forged/tampered `.pin.json` with mismatched `--pin-digest`
+    // fails closed even when internal JSON digests match the artifact and even under
+    // `AllowUncertified`.
+    let honest_pin_bytes = br#"{"row_cap":1073741824}"#;
+    let honest_digest = blake3::hash(honest_pin_bytes).to_hex().to_string();
+    let forged_pin_bytes = br#"{"row_cap":549755813888}"#;
+    assert!(
+      authenticate_pin_bytes(
+        "honest.pin.json",
+        honest_pin_bytes,
+        Some(&honest_digest)
+      )
+      .unwrap()
+    );
+    let err_tamper = authenticate_pin_bytes(
+      "forged.pin.json",
+      forged_pin_bytes,
+      Some(&honest_digest),
+    )
+    .unwrap_err();
+    assert!(err_tamper.contains("does not match --pin-digest"), "{err_tamper}");
+    let err_checked = check_authenticated_pin_bytes(
+      "forged.pin.json",
+      forged_pin_bytes,
+      Some(&honest_digest),
+      b"dummy",
+      aiur::artifact::Digest::of(b"dummy"),
+      None,
+      ixvm::pin::PinPolicy::AllowUncertified,
+    )
+    .unwrap_err();
+    assert!(
+      err_checked.contains("does not match --pin-digest"),
+      "{err_checked}"
+    );
+  }
+
+  #[test]
+  fn check_proof_row_cap_weights_vectorized_circuits_against_vk() {
+    use aiur::{
+      bytecode::{Entry, Function, Instruction, Type, VERSION},
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+        PopulationStep, Send, TraceArtifact, VectorizedChip,
+      },
+      value::IoType,
+    };
+    use multi_stark::p3_field::PrimeCharacteristicRing;
+
+    let mut code = Vec::new();
+    let mut reg = 1usize;
+    for _ in 0..4 {
+      code.push(Instruction::Call {
+        function: 1,
+        args: vec![0],
+        dest: vec![reg],
+      });
+      reg += 1;
+    }
+    code.push(Instruction::Ret { value: vec![0] });
+    let program = Program {
+      version: VERSION,
+      modulus: 0xffff_ffff_0000_0001,
+      functions: vec![
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: reg,
+          code,
+        },
+        Function {
+          name: "worker".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let steps = (0..4)
+      .map(|i| PopulationStep {
+        guard: Polynomial::Const(1),
+        action: Action::Call {
+          name: "worker".into(),
+          args: vec![Polynomial::Var(0)],
+          dest: vec![1 + i],
+        },
+      })
+      .collect();
+    let trace = TraceArtifact {
+      version: 4,
+      modulus: 0xffff_ffff_0000_0001,
+      limbs: vec![],
+      chips: vec![
+        Chip {
+          name: "main".into(),
+          width: 6,
+          activation: 5,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(0)],
+          constraints: vec![],
+          sends: (0..4)
+            .map(|i| Send {
+              channel: "worker".into(),
+              args: vec![Polynomial::Var(0)],
+              result: vec![1 + i],
+              enable: Polynomial::Var(5),
+            })
+            .collect(),
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+        Chip {
+          name: "worker".into(),
+          width: 3,
+          activation: 2,
+          inputs: vec![0],
+          output: vec![Polynomial::Var(1)],
+          constraints: vec![],
+          sends: vec![],
+          memory: vec![],
+          depth: ChipDepth::default(),
+        },
+      ],
+      functions: vec![
+        FunctionPlan {
+          name: "main".into(),
+          chip: "main".into(),
+          witnesses: 5,
+          inputs: vec![0],
+          output: vec![0],
+          steps,
+          writes: (0..5)
+            .map(|col| ColumnWrite {
+              column: col,
+              source: col,
+              guard: Polynomial::Const(1),
+            })
+            .collect(),
+        },
+        FunctionPlan {
+          name: "worker".into(),
+          chip: "worker".into(),
+          witnesses: 1,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![],
+          writes: vec![
+            ColumnWrite { column: 0, source: 0, guard: Polynomial::Const(1) },
+            ColumnWrite { column: 1, source: 0, guard: Polynomial::Const(1) },
+          ],
+        },
+      ],
+      groups: vec![],
+      vectorized: vec![VectorizedChip { chip: "worker".into(), lanes: 4 }],
+    };
+
+    let checked = program.check_field::<Val>().unwrap();
+    let plan = TracePlan::new(&checked, trace).unwrap();
+    let params = Parameters::default();
+    let backend = Backend::for_batch_on_device(&plan, params, None).unwrap();
+    let vk = VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap())
+      .unwrap();
+
+    // Expect weight 1 for `main` and weight 4 for vectorized `worker`.
+    let weights = ixvm::pin::circuit_row_weights(&vk.system().circuits);
+    assert_eq!(weights, vec![1, 4]);
+
+    let record = checked.execute("main", vec![Val::ONE]).unwrap();
+    let plan_summary =
+      backend.plan_batch(&record, &Options::default()).unwrap();
+    let layout = plan_summary.layout.as_ref().unwrap();
+    let batch = backend
+      .prove_incremental(
+        &record,
+        "main",
+        &[Val::ONE],
+        &record.output,
+        layout,
+        plan_summary.retention(),
+      )
+      .unwrap();
+
+    // Unweighted rows = 2^0 (`main`) + 2^0 (`worker`) = 2, while C6-weighted rows
+    // = 1*1 + 1*4 = 5. A cap of 4 exceeds unweighted rows (2 <= 4) yet MUST fail
+    // closed under C6 weighting (5 > 4)!
+    let weighted = batch_proof_trace_rows(&vk, &batch).unwrap();
+    assert_eq!(weighted, 5);
+    assert_eq!(check_proof_row_cap(&vk, &batch, Some(5)).unwrap(), 5);
+    assert_eq!(check_proof_row_cap(&vk, &batch, None).unwrap(), 5);
+    let err = check_proof_row_cap(&vk, &batch, Some(4)).unwrap_err();
+    assert!(err.contains("S8-04 row_cap refused"), "{err}");
+
+    // Even with `row_cap = None`, Goldilocks max 2^39 weighted ceiling is enforced.
+    let mut forged = batch;
+    // Set `worker` log_degree = 38 => unweighted 2^1 + 2^38 < 2^39, weighted 2 + 4*2^38 > 2^39!
+    forged.preamble.headers[0].log_degrees[1] = 38;
+    let err_default = check_proof_row_cap(&vk, &forged, None).unwrap_err();
+    assert!(err_default.contains("S8-04 row_cap refused"), "{err_default}");
   }
 }

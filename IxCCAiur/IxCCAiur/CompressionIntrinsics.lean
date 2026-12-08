@@ -84,6 +84,7 @@ inductive GoldilocksOp where
   | extSub
   | extMul
   | extInv
+  | toU64Bytes
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse `@[circuit_intrinsic "goldilocks.*"]` into a `GoldilocksOp`. -/
@@ -99,6 +100,7 @@ def GoldilocksOp.ofIntrinsicName? : String → Option GoldilocksOp
   | "goldilocks.ext_sub" => some .extSub
   | "goldilocks.ext_mul" => some .extMul
   | "goldilocks.ext_inv" => some .extInv
+  | "goldilocks.to_u64_bytes" => some .toU64Bytes
   | _ => none
 
 /-- Canonical `@[circuit_intrinsic "..."]` name of a `GoldilocksOp`. -/
@@ -114,6 +116,7 @@ def GoldilocksOp.intrinsicName : GoldilocksOp → String
   | .extSub => "goldilocks.ext_sub"
   | .extMul => "goldilocks.ext_mul"
   | .extInv => "goldilocks.ext_inv"
+  | .toU64Bytes => "goldilocks.to_u64_bytes"
 
 /-- Target qualified function name in `Goldilocks` (shared by both
 `Aiur.Library.Field.Goldilocks` and `Aiur.Library.Field.Goldilocks.Emulated`). -/
@@ -129,11 +132,12 @@ def GoldilocksOp.qualifiedCall : GoldilocksOp → String
   | .extSub => "Goldilocks::eg_sub"
   | .extMul => "Goldilocks::eg_mul"
   | .extInv => "Goldilocks::eg_inverse"
+  | .toU64Bytes => "Goldilocks::gl_to_bytes"
 
 /-- Operand arity of a `GoldilocksOp` (counting each `ExtGoldilocks = [Field; 3]` as 1). -/
 def GoldilocksOp.arity : GoldilocksOp → Nat
   | .add | .sub | .mul | .eq | .extAdd | .extSub | .extMul => 2
-  | .neg | .inv | .isZero | .extInv => 1
+  | .neg | .inv | .isZero | .extInv | .toU64Bytes => 1
 
 /-- True iff `op` operates on cubic extension elements `ExtGoldilocks = [Field; 3]`. -/
 def GoldilocksOp.isExt : GoldilocksOp → Bool
@@ -143,6 +147,8 @@ def GoldilocksOp.isExt : GoldilocksOp → Bool
 /-- BLAKE3 block and stream operations backed by `Aiur.Library.Blake3` + `Blake3Spec`. -/
 inductive Blake3Op where
   | compressInit
+  | compress
+  | mmcsCompress
   | hash
   | hashWords
   | packDigest
@@ -151,6 +157,8 @@ inductive Blake3Op where
 /-- Parse `@[circuit_intrinsic "blake3.*"]` into a `Blake3Op`. -/
 def Blake3Op.ofIntrinsicName? : String → Option Blake3Op
   | "blake3.compress_init" => some .compressInit
+  | "blake3.compress" | "blake3.compress_cv" => some .compress
+  | "blake3.mmcs_compress" => some .mmcsCompress
   | "blake3.hash" => some .hash
   | "blake3.hash_words" => some .hashWords
   | "blake3.pack_digest" => some .packDigest
@@ -159,6 +167,8 @@ def Blake3Op.ofIntrinsicName? : String → Option Blake3Op
 /-- Canonical `@[circuit_intrinsic "..."]` name of a `Blake3Op`. -/
 def Blake3Op.intrinsicName : Blake3Op → String
   | .compressInit => "blake3.compress_init"
+  | .compress => "blake3.compress"
+  | .mmcsCompress => "blake3.mmcs_compress"
   | .hash => "blake3.hash"
   | .hashWords => "blake3.hash_words"
   | .packDigest => "blake3.pack_digest"
@@ -166,6 +176,8 @@ def Blake3Op.intrinsicName : Blake3Op → String
 /-- Target qualified function name in `Aiur.Library.Blake3`. -/
 def Blake3Op.qualifiedCall : Blake3Op → String
   | .compressInit => "Blake3::compress_init"
+  | .compress => "Blake3::compress"
+  | .mmcsCompress => "Blake3::compress_init"
   | .hash => "Blake3::hash"
   | .hashWords => "Blake3::hash"
   | .packDigest => "Blake3::pack_digest"
@@ -173,6 +185,8 @@ def Blake3Op.qualifiedCall : Blake3Op → String
 /-- Operand arity of a `Blake3Op`. -/
 def Blake3Op.arity : Blake3Op → Nat
   | .compressInit => 5
+  | .compress => 6
+  | .mmcsCompress => 2
   | .hash | .hashWords | .packDigest => 1
 
 /-- Checked witness-stream channel operations backed by `IxCCAiur.WitnessIO`. -/
@@ -448,6 +462,175 @@ def findDigestWordsSpec (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
     | none => none
   | _ => none
 
+/-- Matched monomorphic 1-constructor 3-field cubic extension struct enum
+(e.g. `StarkWire.ExtGl`), tracking whether each coefficient is `.field` (`false`)
+or boxed `Obj` (`true`). -/
+structure ExtGlStructSpec where
+  enumName : String
+  mkCtor : String
+  isObj0 : Bool := false
+  isObj1 : Bool := false
+  isObj2 : Bool := false
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Inspect `enums` for a monomorphic 1-constructor 3-field cubic extension struct whose
+three fields are each `Field` (`false`) or boxed `Obj` (`true`). -/
+def findExtGlStructSpec (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
+    Option ExtGlStructSpec :=
+  match ty with
+  | .named nm [] =>
+    match enums.find? (·.name == nm) with
+    | some ed =>
+      if ed.typeParams.isEmpty then
+        match ed.constructors with
+        | [cMk] =>
+          match cMk.fields with
+          | [t0, t1, t2] =>
+            if (t0 == .field || t0 == Lower.objTy) &&
+               (t1 == .field || t1 == Lower.objTy) &&
+               (t2 == .field || t2 == Lower.objTy) then
+              some { enumName := nm, mkCtor := cMk.name
+                     isObj0 := t0 == Lower.objTy
+                     isObj1 := t1 == Lower.objTy
+                     isObj2 := t2 == Lower.objTy }
+            else none
+          | _ => none
+        | _ => none
+      else none
+    | none => none
+  | _ => none
+
+/-- Matched monomorphic 1-constructor `n`-word `UInt32::U32` struct enum
+(e.g. `StarkWire.Digest32` for `n = 8`, `StarkWire.Block16` for `n = 16`). -/
+structure U32StructSpec where
+  enumName : String
+  mkCtor : String
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Inspect `enums` for a monomorphic 1-constructor `n`-word `UInt32::U32` struct. -/
+def findU32StructSpec (enums : List Aiur.Generic.EnumDecl) (n : Nat) (ty : Lower.Ty) :
+    Option U32StructSpec :=
+  match ty with
+  | .named nm [] =>
+    match enums.find? (·.name == nm) with
+    | some ed =>
+      if ed.typeParams.isEmpty then
+        match ed.constructors with
+        | [cMk] =>
+          if cMk.fields == List.replicate n TypedRep.u32Ty then
+            some { enumName := nm, mkCtor := cMk.name }
+          else none
+        | _ => none
+      else none
+    | none => none
+  | _ => none
+
+/-- Matched monomorphic 1-constructor `n`-field scalar struct enum
+(e.g. `StarkWire.Digest32` for `n = 8`, `StarkWire.Block16` for `n = 16` when
+`UInt32` lowers to `.field` or boxed `Obj`), tracking per-field `Obj` boxing. -/
+structure FieldWordsStructSpec where
+  enumName : String
+  mkCtor : String
+  isObjs : List Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Inspect `enums` for a monomorphic 1-constructor `n`-field scalar struct whose `n` fields
+are each unboxed `Field` (`false`) or boxed `Obj` (`true`). -/
+def findFieldWordsStructSpec (enums : List Aiur.Generic.EnumDecl) (n : Nat) (ty : Lower.Ty) :
+    Option FieldWordsStructSpec :=
+  match ty with
+  | .named nm [] =>
+    match enums.find? (·.name == nm) with
+    | some ed =>
+      if ed.typeParams.isEmpty then
+        match ed.constructors with
+        | [cMk] =>
+          if cMk.fields.length == n && cMk.fields.all (fun t => t == .field || t == Lower.objTy) then
+            some { enumName := nm, mkCtor := cMk.name, isObjs := cMk.fields.map (· == Lower.objTy) }
+          else none
+        | _ => none
+      else none
+    | none => none
+  | _ => none
+
+/-- Matched monomorphic 1-constructor 4-field byte-digest struct enum (e.g. `StarkWire.DigestBytes`)
+whose four fields are identical 1-constructor 8-byte structs (`U64Bytes`, unboxed `Field` or boxed
+`Obj`). -/
+structure DigestBytesStructSpec where
+  enumName : String
+  mkCtor : String
+  u64Desc : WitnessIO.DigestWordsDesc
+  u64IsObjs : List Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Inspect `enums` for a monomorphic 1-constructor 4-field `DigestBytes` struct enum whose four
+fields share one 1-constructor 8-byte `U64Bytes` struct enum. -/
+def findDigestBytesStructSpec (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
+    Option DigestBytesStructSpec :=
+  match ty with
+  | .named nm [] =>
+    match enums.find? (·.name == nm) with
+    | some ed =>
+      if ed.typeParams.isEmpty then
+        match ed.constructors with
+        | [cMk] =>
+          match cMk.fields with
+          | [t0, t1, t2, t3] =>
+            if t0 == t1 && t0 == t2 && t0 == t3 then
+              match findDigestWordsSpec enums t0 with
+              | some (u64Desc, u64IsObjs) =>
+                some { enumName := nm, mkCtor := cMk.name, u64Desc := u64Desc, u64IsObjs := u64IsObjs }
+              | none => none
+            else none
+          | _ => none
+        | _ => none
+      else none
+    | none => none
+  | _ => none
+
+private def limbsByteTy : Lower.Ty := .named "Lists::List" [TypedRep.u64Ty]
+
+/-- Inspect `enums` for a monomorphic 2-constructor `ByteList` enum whose byte head was
+promoted to multi-limb `Lists::List<UInt64::U64>` by `BigNatLower`. -/
+def findLimbsByteListDesc (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
+    Option WitnessIO.DataByteListDesc :=
+  match ty with
+  | .named nm [] =>
+    match enums.find? (·.name == nm) with
+    | some ed =>
+      if ed.typeParams.isEmpty && ed.constructors.length == 2 then
+        match ed.constructors.find? (·.fields.isEmpty),
+              ed.constructors.find? (fun c => c.fields == [limbsByteTy, .ptr (.named nm [])]) with
+        | some cNil, some cCons =>
+          some { enumName := nm, nilCtor := cNil.name, consCtor := cCons.name }
+        | _, _ => none
+      else none
+    | none => none
+  | _ => none
+
+def limbsByteListToStreamName (d : WitnessIO.DataByteListDesc) : String :=
+  "_ixvm_limbs_" ++ d.enumName ++ "_to_stream"
+
+def limbsByteListToStreamBody (d : WitnessIO.DataByteListDesc) : Expr :=
+  let pNil : Pat := .construct (.named d.enumName []) d.nilCtor []
+  let pCons (b r : String) : Pat := .construct (.named d.enumName []) d.consCtor [.bind b, .bind r]
+  Lower.matchE (vE "xs")
+    [(pNil, callE "IxVMIO::stream_nil" []),
+     (pCons "b0" "r1",
+      callE "IxVMIO::stream_cons"
+        [callE "KernelPrim::klimbs_to_field" [vE "b0"],
+         callE (limbsByteListToStreamName d) [.load (vE "r1")]])]
+
+def limbsByteListToStreamFn (d : WitnessIO.DataByteListDesc) : Fn :=
+  { name := limbsByteListToStreamName d
+    params := [("xs", .named d.enumName [])]
+    result := WitnessIO.byteStreamTy
+    isInline := false
+    body := limbsByteListToStreamBody d }
+
+theorem isPlainExpr_limbsByteListToStreamBody (d : WitnessIO.DataByteListDesc) :
+    isPlainExpr (limbsByteListToStreamBody d) = true := rfl
+
 private def dataByteListToStreamNameOf (s : DataByteListSpec) : String :=
   if s.tailIsObj then WitnessIO.tailObjByteListToStreamName s.desc s.headIsObj
   else if s.headIsObj then WitnessIO.objByteListToStreamName s.desc
@@ -491,20 +674,26 @@ private def byteListToStreamCall? (enums : List Aiur.Generic.EnumDecl)
   match findDataByteListSpec enums bsTy with
   | some dIn => some (callE (dataByteListToStreamNameOf dIn) [vE bs])
   | none =>
-    if bsTy == Lower.objTy then
-      objByteList?.map fun dObj => callE (WitnessIO.objSpineToStreamName dObj) [vE bs]
-    else none
+    match findLimbsByteListDesc enums bsTy with
+    | some dLimbs => some (callE (limbsByteListToStreamName dLimbs) [vE bs])
+    | none =>
+      if bsTy == Lower.objTy then
+        objByteList?.map fun dObj => callE (WitnessIO.objSpineToStreamName dObj) [vE bs]
+      else none
 
 private def byteListToStreamAdapters (enums : List Aiur.Generic.EnumDecl)
     (objByteList? : Option WitnessIO.DataByteListDesc) (bsTy : Lower.Ty) : List Fn :=
   match findDataByteListSpec enums bsTy with
   | some dIn => dataByteListToStreamFnsOf dIn
   | none =>
-    if bsTy == Lower.objTy then
-      match objByteList? with
-      | some dObj => [WitnessIO.objSpineToStreamFn dObj]
-      | none => []
-    else []
+    match findLimbsByteListDesc enums bsTy with
+    | some dLimbs => [limbsByteListToStreamFn dLimbs]
+    | none =>
+      if bsTy == Lower.objTy then
+        match objByteList? with
+        | some dObj => [WitnessIO.objSpineToStreamFn dObj]
+        | none => []
+      else []
 
 private def byteListToAddr32Call? (enums : List Aiur.Generic.EnumDecl)
     (objByteList? : Option WitnessIO.DataByteListDesc) (key : String) (keyTy : Lower.Ty) :
@@ -695,6 +884,9 @@ structure CompressionConfig where
   enableWitnessIO : Bool := true
   /-- Inline direct call sites whose argument count matches `compressionOpExpr`. -/
   inlineOps : Bool := true
+  /-- Ambient prime modulus used to guard parametric-modulus `field.*` (`dropFirstParam = true`)
+  lowering in `lowerCompressionProgram` / `*ForModulus` entry points. -/
+  ambientModulus : Nat := FieldLower.goldilocksModulus
   /-- Optional roots for dead-helper pruning via `InlineFuse.pruneUnreachable`. -/
   pruneRoots : Option (List String) := none
   deriving BEq, Repr, Inhabited
@@ -708,6 +900,8 @@ def compressionOpEnabled (cfg : CompressionConfig) : CompressionOp → Bool
 
 private def extArrayTy : Lower.Ty := .array .field 3
 private def extTupleTy : Lower.Ty := .tuple [.field, .field, .field]
+/-- Exact return type `[UInt32::U32; 8]` of `Aiur.Library.Blake3`'s `Blake3::hash`. -/
+private def blake3DigestTy : Lower.Ty := .array (.named "UInt32::U32" []) 8
 
 /-- Inline Formal Aiur expression for a `CompressionOp` given operand expressions.
 Delegates `.field` to `FieldLower.fieldOpExpr`, and lowers direct `.goldilocks`,
@@ -715,7 +909,8 @@ Delegates `.field` to `FieldLower.fieldOpExpr`, and lowers direct `.goldilocks`,
 def compressionOpExpr : CompressionOp → List Expr → Option Expr
   | .field fop, xs => fieldOpExpr fop xs
   | .goldilocks gop, xs =>
-    if xs.length == gop.arity then
+    if gop == .toU64Bytes then none
+    else if xs.length == gop.arity then
       some (callE gop.qualifiedCall xs)
     else
       match gop, xs with
@@ -728,15 +923,191 @@ def compressionOpExpr : CompressionOp → List Expr → Option Expr
       | _, _ => none
   | .blake3 bop, xs =>
     match bop with
-    | .hashWords => none
+    | .compress | .mmcsCompress | .hashWords => none
     | _ => if xs.length == bop.arity then some (callE bop.qualifiedCall xs) else none
   | .witness wop, xs =>
     if wop.isIxvm then none
     else if xs.length == wop.arity then some (callE wop.qualifiedCall xs) else none
 
+/-- Pattern destructuring a nominal 3-field cubic extension struct into `(v0, v1, v2)`. -/
+def extGlStructPat (s : ExtGlStructSpec) (v0 v1 v2 : String) : Pat :=
+  .construct (.named s.enumName []) s.mkCtor
+    [ if s.isObj0 then Lower.pN (.bind v0) else .bind v0
+    , if s.isObj1 then Lower.pN (.bind v1) else .bind v1
+    , if s.isObj2 then Lower.pN (.bind v2) else .bind v2 ]
+
+/-- Wrap a `[Field; 3]` expression into a nominal 3-field cubic extension struct. -/
+def wrapExtGlStructResult (s : ExtGlStructSpec) (raw : Expr) : Expr :=
+  letE "_cg_ext" raw <|
+    .construct s.enumName (some []) s.mkCtor
+      [ if s.isObj0 then Lower.natE (.index (vE "_cg_ext") 0) else .index (vE "_cg_ext") 0
+      , if s.isObj1 then Lower.natE (.index (vE "_cg_ext") 1) else .index (vE "_cg_ext") 1
+      , if s.isObj2 then Lower.natE (.index (vE "_cg_ext") 2) else .index (vE "_cg_ext") 2 ]
+
+/-- Wrap an 8-byte `[UInt8::U8; 8]` expression (from `Goldilocks::gl_to_bytes` or `UInt64::U64`)
+into a nominal 1-constructor 8-field `U64Bytes` struct enum (`{ b0..b7 : Nat }`),
+unwrapping each `UInt8::U8` via `UInt8::to_field` and boxing into `Obj::N` when flagged. -/
+def wrapU64BytesResult (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool) (raw : Expr) : Expr :=
+  letE "_cg_u64b" raw <|
+    .construct d.enumName (some []) d.mkCtor
+      ((List.range 8).map fun i =>
+        let b := callE "UInt8::to_field" [.index (vE "_cg_u64b") i]
+        if isObjs.getD i false then Lower.natE b else b)
+
+/-- Pattern destructuring an `n`-word `UInt32::U32` struct into `prefix_0 .. prefix_{n-1}`. -/
+def u32StructPat (s : U32StructSpec) (pfx : String) (n : Nat) : Pat :=
+  .construct (.named s.enumName []) s.mkCtor
+    ((List.range n).map fun i => .bind (pfx ++ String.ofList (Lower.natDigits i)))
+
+/-- Wrap an 8-word `[UInt32::U32; 8]` expression into a nominal `Digest32` struct. -/
+def wrapDigest32Result (s : U32StructSpec) (raw : Expr) : Expr :=
+  letE "_b3_out" raw <|
+    .construct s.enumName (some []) s.mkCtor
+      ((List.range 8).map fun i => .index (vE "_b3_out") i)
+
+/-- Lowered body of a 6-argument `blake3.compress` (`(cv, m, ctrLo, ctrHi, blockLen, flags) → Digest32`):
+unpacks `(cv, m, ctrLo, ctrHi, blockLen, flags)`, assembles the 8-byte `U64` counter from
+`UInt32::to_bytes(ctrLo) ‖ UInt32::to_bytes(ctrHi)`, converts `blockLen` and `flags` via
+`Blake3::pack_word`, and calls the 5-argument `Blake3::compress(cv, m, counter, blockLen, flags)`. -/
+def blake3CompressStructBody (sCv sM sOut : U32StructSpec)
+    (cv m ctrLo ctrHi blockLen flags : String) : Expr :=
+  let cvArr : Expr :=
+    .array ((List.range 8).map fun i => vE ("_b3_c" ++ String.ofList (Lower.natDigits i)))
+  let mArr : Expr :=
+    .array ((List.range 16).map fun i => vE ("_b3_m" ++ String.ofList (Lower.natDigits i)))
+  let ctrArr : Expr :=
+    .array (([0, 1, 2, 3].map fun i => .index (vE "_b3_lob") i) ++
+            ([0, 1, 2, 3].map fun i => .index (vE "_b3_hib") i))
+  let rawCall : Expr :=
+    callE "Blake3::compress"
+      [cvArr, mArr, ctrArr,
+       callE "Blake3::pack_word" [vE "_b3_len"],
+       callE "Blake3::pack_word" [vE "_b3_fl"]]
+  let pat : Pat := .tuple
+    [ u32StructPat sCv "_b3_c" 8
+    , u32StructPat sM "_b3_m" 16
+    , .bind "_b3_lo", .bind "_b3_hi", .bind "_b3_len", .bind "_b3_fl" ]
+  let rhs : Expr := .tuple [vE cv, vE m, vE ctrLo, vE ctrHi, vE blockLen, vE flags]
+  .letValue pat rhs <|
+    letE "_b3_lob" (callE "UInt32::to_bytes" [vE "_b3_lo"]) <|
+    letE "_b3_hib" (callE "UInt32::to_bytes" [vE "_b3_hi"]) <|
+      wrapDigest32Result sOut rawCall
+
+/-- Pattern destructuring an `n`-field scalar struct into `prefix_0 .. prefix_{n-1}`,
+unwrapping `Obj::N` on fields marked `isObjs.getD i false = true`. -/
+def fieldWordsStructPat (s : FieldWordsStructSpec) (pfx : String) (n : Nat) : Pat :=
+  .construct (.named s.enumName []) s.mkCtor
+    ((List.range n).map fun i =>
+      let nm := pfx ++ String.ofList (Lower.natDigits i)
+      if s.isObjs.getD i false then Lower.pN (.bind nm) else .bind nm)
+
+/-- Wrap an 8-word `[UInt32::U32; 8]` expression into a nominal `.field`/`Obj`-word
+`Digest32` struct via `Blake3::pack_digest`. -/
+def wrapFieldDigest32Result (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool) (raw : Expr) : Expr :=
+  letE "_b3_ws" (callE "Blake3::pack_digest" [raw])
+    (WitnessIO.fields8ToDigestWordsMixedExpr d isObjs "_b3_ws")
+
+/-- Lowered body of a 6-argument `blake3.compress` when `UInt32` values lower to `.field`
+(or boxed `Obj`): unpacks the 8 `cv` fields, 16 `m` fields, and `(ctrLo, ctrHi)` via
+`UInt32::from_field` / `UInt32::to_bytes`, invokes 5-argument
+`Blake3::compress(cv, m, counter, blockLen, flags)`, and repacks the 8 output words via
+`Blake3::pack_digest` into `dOut`. -/
+def blake3CompressFieldStructBody (sCv sM : FieldWordsStructSpec)
+    (dOut : WitnessIO.DigestWordsDesc) (outIsObjs : List Bool)
+    (cv m ctrLo ctrHi blockLen flags : String)
+    (loIsObj hiIsObj lenIsObj flIsObj : Bool) : Expr :=
+  let cvArr : Expr := .array ((List.range 8).map fun i =>
+    callE "UInt32::from_field" [vE ("_b3_c" ++ String.ofList (Lower.natDigits i))])
+  let mArr : Expr := .array ((List.range 16).map fun i =>
+    callE "UInt32::from_field" [vE ("_b3_m" ++ String.ofList (Lower.natDigits i))])
+  let ctrArr : Expr :=
+    .array (([0, 1, 2, 3].map fun i => .index (vE "_b3_lob") i) ++
+            ([0, 1, 2, 3].map fun i => .index (vE "_b3_hib") i))
+  let rawCall : Expr :=
+    callE "Blake3::compress" [cvArr, mArr, ctrArr, vE "_b3_len", vE "_b3_fl"]
+  let scPat (isObj : Bool) (nm : String) : Pat :=
+    if isObj then Lower.pN (.bind nm) else .bind nm
+  let pat : Pat := .tuple
+    [ fieldWordsStructPat sCv "_b3_c" 8
+    , fieldWordsStructPat sM "_b3_m" 16
+    , scPat loIsObj "_b3_lo", scPat hiIsObj "_b3_hi",
+      scPat lenIsObj "_b3_len", scPat flIsObj "_b3_fl" ]
+  let rhs : Expr := .tuple [vE cv, vE m, vE ctrLo, vE ctrHi, vE blockLen, vE flags]
+  .letValue pat rhs <|
+    letE "_b3_lob" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_lo"]]) <|
+    letE "_b3_hib" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_hi"]]) <|
+      wrapFieldDigest32Result dOut outIsObjs rawCall
+
+/-- Exact 32 little-endian bytes of the Protocol `v6` BLAKE3 `derive_key_context` chaining value
+for `"multi-stark/v6/merkle/compress"` (`0xCC4D7633`, `0xF8492FEC`, `0x5704B1FD`, `0x2D69A6B5`,
+`0xA871EBB5`, `0x6439610D`, `0x89E86BE6`, `0x02E22A34`). -/
+def v6MerkleCompressCvBytes : List Nat :=
+  [ 51, 118,  77, 204
+  , 236,  47,  73, 248
+  , 253, 177,   4,  87
+  , 181, 166, 105,  45
+  , 181, 235, 113, 168
+  ,  13,  97,  57, 100
+  , 230, 107, 232, 137
+  ,  52,  42, 226,   2 ]
+
+/-- Pattern destructuring a 4×8-byte `DigestBytes` struct into 32 scalar byte variables
+`pfx ++ "0"` .. `pfx ++ "31"`, unwrapping `Obj::N` on fields marked `u64IsObjs.getD j false`. -/
+def digestBytesStructPat (s : DigestBytesStructSpec) (pfx : String) : Pat :=
+  .construct (.named s.enumName []) s.mkCtor
+    ((List.range 4).map fun w =>
+      .construct (.named s.u64Desc.enumName []) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          let nm := pfx ++ String.ofList (Lower.natDigits (8 * w + j))
+          if s.u64IsObjs.getD j false then Lower.pN (.bind nm) else .bind nm))
+
+/-- Reinterpret a 32-byte `[UInt8::U8; 32]` variable as 8 `UInt32::U32` expressions via
+`UInt32::from_bytes`. -/
+def u32WordsFromAddrVar (arrVar : String) : List Expr :=
+  (List.range 8).map fun w =>
+    callE "UInt32::from_bytes"
+      [.array ((List.range 4).map fun j => .index (vE arrVar) (4 * w + j))]
+
+/-- Construct a 4×8-byte `DigestBytes` struct directly from a `[Field; 32]` variable `fsVar`,
+wrapping `Obj::N` on fields marked `u64IsObjs.getD j false`. -/
+def wrapDigestBytesResult (s : DigestBytesStructSpec) (fsVar : String) : Expr :=
+  .construct s.enumName (some []) s.mkCtor
+    ((List.range 4).map fun w =>
+      .construct s.u64Desc.enumName (some []) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          let e := .index (vE fsVar) (8 * w + j)
+          if s.u64IsObjs.getD j false then Lower.natE e else e))
+
+/-- Lowered body of 2-argument `blake3.mmcs_compress` (`(a b : DigestBytes) → DigestBytes`):
+validates all 64 input bytes via `Blake3::address_from_fields`, invokes
+`Blake3::compress_init(v6MerkleCompressCv, a ‖ b, 0, 64, 75)` directly on bytes (zero `UInt32`
+pack/unpack arithmetic), and wraps `Blake3::address_to_fields (Blake3::digest_bytes ...)` back into
+`sOut`. -/
+def blake3MmcsCompressBody (sA sB sOut : DigestBytesStructSpec) (a b : String) : Expr :=
+  let aArr : Expr :=
+    .array ((List.range 32).map fun i => vE ("_b3_a" ++ String.ofList (Lower.natDigits i)))
+  let bArr : Expr :=
+    .array ((List.range 32).map fun i => vE ("_b3_b" ++ String.ofList (Lower.natDigits i)))
+  let cvArr : Expr := .array (v6MerkleCompressCvBytes.map litE)
+  let cvWords : Expr := .array (u32WordsFromAddrVar "_b3_cv")
+  let mWords : Expr := .array (u32WordsFromAddrVar "_b3_ab" ++ u32WordsFromAddrVar "_b3_bb")
+  let ctrArr : Expr := .array (List.replicate 8 (vE "_b3_z"))
+  let rawCall : Expr :=
+    callE "Blake3::address_to_fields"
+      [callE "Blake3::digest_bytes"
+        [callE "Blake3::compress_init" [cvWords, mWords, ctrArr, litE 64, litE 75]]]
+  .letValue (.tuple [digestBytesStructPat sA "_b3_a", digestBytesStructPat sB "_b3_b"])
+    (.tuple [vE a, vE b]) <|
+    letE "_b3_cv" (callE "Blake3::address_from_fields" [cvArr]) <|
+    letE "_b3_ab" (callE "Blake3::address_from_fields" [aArr]) <|
+    letE "_b3_bb" (callE "Blake3::address_from_fields" [bArr]) <|
+    letE "_b3_z" (callE "UInt8::from_field" [litE 0]) <|
+    letE "_b3_fs" rawCall <|
+      wrapDigestBytesResult sOut "_b3_fs"
+
 /-- Function-body lowering for a `CompressionOp` given typed parameter declarations,
-return type, and optional `Prog` enum declarations (for exact `ByteList`/`DigestWords`
-adaptation on `ixvm.io.*` and `blake3.{hash,hash_words}`). -/
+return type, and optional `Prog` enum declarations (for exact `ByteList`/`DigestWords`/
+`ExtGl`/`Digest32`/`Block16` adaptation on `ixvm.io.*`, `goldilocks.ext_*`, and `blake3.*`). -/
 def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
@@ -747,7 +1118,18 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
       fieldOpBody fop (params.map Prod.fst)
     else none
   | .goldilocks gop =>
-    if !gop.isExt then
+    if gop == .toU64Bytes then
+      match params, findDigestWordsSpec enums resultTy with
+      | [(v, vTy)], some (dOut, isObjs) =>
+        if vTy == TypedRep.u64Ty then
+          some (wrapU64BytesResult dOut isObjs (vE v))
+        else
+          match unwrapScalarParam (v, vTy) with
+          | some (vE', wrap) =>
+            some (wrap (wrapU64BytesResult dOut isObjs (callE "Goldilocks::gl_to_bytes" [vE'])))
+          | none => none
+      | _, _ => none
+    else if !gop.isExt then
       if params.length == gop.arity && resultTy == .field && params.all (fun p => p.2 == .field) then
         some (callE gop.qualifiedCall (params.map fun p => vE p.1))
       else none
@@ -758,7 +1140,9 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
         else if resultTy == extTupleTy then
           some (letE "_cg_ext" raw
             (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
-        else none
+        else match findExtGlStructSpec enums resultTy with
+          | some sRes => some (wrapExtGlStructResult sRes raw)
+          | none => none
       match gop.arity, params with
       | 2, [(a, ta), (b, tb)] =>
         if ta == extArrayTy && tb == extArrayTy then
@@ -767,13 +1151,27 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
           callArr [
             .array [.project (vE a) 0, .project (vE a) 1, .project (vE a) 2],
             .array [.project (vE b) 0, .project (vE b) 1, .project (vE b) 2]]
-        else none
+        else match findExtGlStructSpec enums ta, findExtGlStructSpec enums tb with
+          | some sa, some sb =>
+            (callArr [
+              .array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+              .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]]).map fun body =>
+              .letValue
+                (.tuple [extGlStructPat sa "_cg_a0" "_cg_a1" "_cg_a2",
+                         extGlStructPat sb "_cg_b0" "_cg_b1" "_cg_b2"])
+                (.tuple [vE a, vE b])
+                body
+          | _, _ => none
       | 1, [(a, ta)] =>
         if ta == extArrayTy then
           callArr [vE a]
         else if ta == extTupleTy then
           callArr [.array [.project (vE a) 0, .project (vE a) 1, .project (vE a) 2]]
-        else none
+        else match findExtGlStructSpec enums ta with
+          | some sa =>
+            (callArr [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]]).map fun body =>
+              .letValue (extGlStructPat sa "_cg_a0" "_cg_a1" "_cg_a2") (vE a) body
+          | none => none
       | 2, [(a0, .field), (a1, .field), (a2, .field), (b0, .field), (b1, .field), (b2, .field)] =>
         callArr [.array [vE a0, vE a1, vE a2], .array [vE b0, vE b1, vE b2]]
       | 1, [(a0, .field), (a1, .field), (a2, .field)] =>
@@ -781,6 +1179,32 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
       | _, _ => none
   | .blake3 bop =>
     match bop, params with
+    | .compress, [(cv, cvTy), (m, mTy), (ctrLo, tLo), (ctrHi, tHi), (blockLen, tLen), (flags, tFl)] =>
+      if tLo == TypedRep.u32Ty && tHi == TypedRep.u32Ty &&
+         tLen == TypedRep.u32Ty && tFl == TypedRep.u32Ty then
+        match findU32StructSpec enums 8 cvTy, findU32StructSpec enums 16 mTy,
+              findU32StructSpec enums 8 resultTy with
+        | some sCv, some sM, some sOut =>
+          some (blake3CompressStructBody sCv sM sOut cv m ctrLo ctrHi blockLen flags)
+        | _, _, _ => none
+      else if (tLo == .field || tLo == Lower.objTy) &&
+              (tHi == .field || tHi == Lower.objTy) &&
+              (tLen == .field || tLen == Lower.objTy) &&
+              (tFl == .field || tFl == Lower.objTy) then
+        match findFieldWordsStructSpec enums 8 cvTy, findFieldWordsStructSpec enums 16 mTy,
+              findDigestWordsSpec enums resultTy with
+        | some sCv, some sM, some (dOut, outIsObjs) =>
+          some (blake3CompressFieldStructBody sCv sM dOut outIsObjs
+            cv m ctrLo ctrHi blockLen flags
+            (tLo == Lower.objTy) (tHi == Lower.objTy)
+            (tLen == Lower.objTy) (tFl == Lower.objTy))
+        | _, _, _ => none
+      else none
+    | .mmcsCompress, [(a, aTy), (b, bTy)] =>
+      match findDigestBytesStructSpec enums aTy, findDigestBytesStructSpec enums bTy,
+            findDigestBytesStructSpec enums resultTy with
+      | some sA, some sB, some sOut => some (blake3MmcsCompressBody sA sB sOut a b)
+      | _, _, _ => none
     | .hash, [(bs, bsTy)] =>
       let objBL := objByteList?.orElse fun _ =>
         ((findDataByteListSpec enums resultTy).orElse fun _ => findDataByteListSpec enums bsTy).map (·.desc)
@@ -793,13 +1217,23 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
               [callE "Blake3::digest_bytes" [callE "Blake3::hash" [bsStream]]])
             outExpr
       | _, _ =>
-        if bsTy == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
-          if byteListAsStream then
-            some (callE "IxVMIO::address_to_stream"
-              [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE bs]]])
-          else
-            some (callE "Blake3::hash" [vE bs])
-        else none
+        let bsStream? : Option Expr :=
+          if bsTy == WitnessIO.byteStreamTy then some (vE bs)
+          else byteListToStreamCall? enums objBL bs bsTy
+        match bsStream?, findU32StructSpec enums 8 resultTy with
+        | some bsStream, some sOut =>
+          some (wrapDigest32Result sOut (callE "Blake3::hash" [bsStream]))
+        | _, _ =>
+          match bsStream?, findDigestWordsSpec enums resultTy with
+          | some bsStream, some (dOut, isObjs) =>
+            some (wrapFieldDigest32Result dOut isObjs (callE "Blake3::hash" [bsStream]))
+          | _, _ =>
+            if byteListAsStream && bsTy == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
+              some (callE "IxVMIO::address_to_stream"
+                [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE bs]]])
+            else if bsTy == WitnessIO.byteStreamTy && resultTy == blake3DigestTy then
+              some (callE "Blake3::hash" [vE bs])
+            else none
     | .hashWords, [(bs, bsTy)] =>
       let bsStream? : Option Expr :=
         if bsTy == WitnessIO.byteStreamTy then some (vE bs)
@@ -814,7 +1248,7 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
         if bsTy == WitnessIO.byteStreamTy && resultTy == .array .field 8 then
           some (callE "Blake3::pack_digest" [callE "Blake3::hash" [vE bs]])
         else none
-    | .hash, _ | .hashWords, _ => none
+    | .compress, _ | .mmcsCompress, _ | .hash, _ | .hashWords, _ => none
     | _, _ =>
       if params.length == bop.arity then
         some (callE bop.qualifiedCall (params.map fun p => vE p.1))
@@ -913,9 +1347,12 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
 /-- Local call-site rewriter for bound compression intrinsics.
 Only inlines non-ext ops with `canInline = true` directly at call sites;
 ext wrappers and `ByteList`/`DigestWords`-adapted `ixvm.io.*`/`blake3.*` wrappers
-keep their body rewritten while call sites remain `.call nm`. -/
+keep their body rewritten while call sites remain `.call nm`.
+When `ambientModulus? = some p`, dropping a leading modulus parameter (`b.dropFirstParam = true`)
+is guarded by an explicit `m == p` equality check (failing closed on non-matching or dynamic moduli). -/
 def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
-    (nm : String) (targs : Option (List Lower.Ty)) (xs xs' : List Expr) : Expr :=
+    (nm : String) (targs : Option (List Lower.Ty)) (xs xs' : List Expr)
+    (ambientModulus? : Option Nat := none) : Expr :=
   if inlineOps && targs == some [] then
     match bindings.find? (·.fnName == nm) with
     | some b =>
@@ -923,15 +1360,20 @@ def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
       else
         match b.op with
         | .goldilocks gop =>
-          if gop.isExt then .call nm targs xs'
+          if gop.isExt || gop == .toU64Bytes then .call nm targs xs'
           else (compressionOpExpr b.op xs').getD (.call nm targs xs')
         | .field _ =>
           if !b.dropFirstParam then
             (compressionOpExpr b.op xs').getD (.call nm targs xs')
           else
             match xs, xs' with
-            | .literal _ :: _, _ :: rest' =>
-              (compressionOpExpr b.op rest').getD (.call nm targs xs')
+            | .literal m :: _, _ :: rest' =>
+              match ambientModulus? with
+              | some p =>
+                if m == p then (compressionOpExpr b.op rest').getD (.call nm targs xs')
+                else .call nm targs xs'
+              | none =>
+                (compressionOpExpr b.op rest').getD (.call nm targs xs')
             | _, _ => .call nm targs xs'
         | _ => (compressionOpExpr b.op xs').getD (.call nm targs xs')
     | none => .call nm targs xs'
@@ -940,74 +1382,89 @@ def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
 mutual
 
 /-- Strictly structural bottom-up compression-intrinsic expression rewriter. -/
-def lowerCompressionExpr (bindings : List CompressionBinding) (inlineOps : Bool) : Expr → Expr
+def lowerCompressionExpr (bindings : List CompressionBinding) (inlineOps : Bool) (e : Expr)
+    (ambientModulus? : Option Nat := none) : Expr :=
+  match e with
   | .call nm targs xs =>
-    let xs' := lowerCompressionExprList bindings inlineOps xs
-    lowerCompressionCall bindings inlineOps nm targs xs xs'
-  | .tuple xs => .tuple (lowerCompressionExprList bindings inlineOps xs)
-  | .array xs => .array (lowerCompressionExprList bindings inlineOps xs)
+    let xs' := lowerCompressionExprList bindings inlineOps xs ambientModulus?
+    lowerCompressionCall bindings inlineOps nm targs xs xs' ambientModulus?
+  | .tuple xs => .tuple (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .array xs => .array (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
   | .construct ty targs nm xs =>
-    .construct ty targs nm (lowerCompressionExprList bindings inlineOps xs)
+    .construct ty targs nm (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
   | .constructAs ty targs nm xs =>
-    .constructAs ty targs nm (lowerCompressionExprList bindings inlineOps xs)
-  | .record ty fs => .record ty (lowerCompressionExprList bindings inlineOps fs)
-  | .update ty fs => .update ty (lowerCompressionExprList bindings inlineOps fs)
-  | .builtin op xs => .builtin op (lowerCompressionExprList bindings inlineOps xs)
-  | .repeat x n => .repeat (lowerCompressionExpr bindings inlineOps x) n
-  | .index x i => .index (lowerCompressionExpr bindings inlineOps x) i
-  | .slice x a b => .slice (lowerCompressionExpr bindings inlineOps x) a b
-  | .member x f => .member (lowerCompressionExpr bindings inlineOps x) f
-  | .project x i => .project (lowerCompressionExpr bindings inlineOps x) i
-  | .store x => .store (lowerCompressionExpr bindings inlineOps x)
-  | .load x => .load (lowerCompressionExpr bindings inlineOps x)
-  | .hint ty x ch => .hint ty (lowerCompressionExpr bindings inlineOps x) ch
-  | .neg x => .neg (lowerCompressionExpr bindings inlineOps x)
+    .constructAs ty targs nm (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .record ty fs => .record ty (lowerCompressionExprList bindings inlineOps fs ambientModulus?)
+  | .update ty fs => .update ty (lowerCompressionExprList bindings inlineOps fs ambientModulus?)
+  | .builtin op xs => .builtin op (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .repeat x n => .repeat (lowerCompressionExpr bindings inlineOps x ambientModulus?) n
+  | .index x i => .index (lowerCompressionExpr bindings inlineOps x ambientModulus?) i
+  | .slice x a b => .slice (lowerCompressionExpr bindings inlineOps x ambientModulus?) a b
+  | .member x f => .member (lowerCompressionExpr bindings inlineOps x ambientModulus?) f
+  | .project x i => .project (lowerCompressionExpr bindings inlineOps x ambientModulus?) i
+  | .store x => .store (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+  | .load x => .load (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+  | .hint ty x ch => .hint ty (lowerCompressionExpr bindings inlineOps x ambientModulus?) ch
+  | .neg x => .neg (lowerCompressionExpr bindings inlineOps x ambientModulus?)
   | .binary op x y =>
-    .binary op (lowerCompressionExpr bindings inlineOps x)
-      (lowerCompressionExpr bindings inlineOps y)
+    .binary op (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+      (lowerCompressionExpr bindings inlineOps y ambientModulus?)
   | .letValue p x b =>
-    .letValue p (lowerCompressionExpr bindings inlineOps x)
-      (lowerCompressionExpr bindings inlineOps b)
+    .letValue p (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+      (lowerCompressionExpr bindings inlineOps b ambientModulus?)
   | .matchValue s arms =>
-    .matchValue (lowerCompressionExpr bindings inlineOps s)
-      (lowerCompressionArms bindings inlineOps arms)
+    .matchValue (lowerCompressionExpr bindings inlineOps s ambientModulus?)
+      (lowerCompressionArms bindings inlineOps arms ambientModulus?)
   | .literal n => .literal n
   | .var x => .var x
   | .global nm targs => .global nm targs
   | .control c e => .control c e
 
-def lowerCompressionExprList (bindings : List CompressionBinding) (inlineOps : Bool) :
-    List Expr → List Expr
+def lowerCompressionExprList (bindings : List CompressionBinding) (inlineOps : Bool)
+    (xs : List Expr) (ambientModulus? : Option Nat := none) : List Expr :=
+  match xs with
   | [] => []
   | x :: xs =>
-    lowerCompressionExpr bindings inlineOps x :: lowerCompressionExprList bindings inlineOps xs
+    lowerCompressionExpr bindings inlineOps x ambientModulus? ::
+      lowerCompressionExprList bindings inlineOps xs ambientModulus?
 
-def lowerCompressionArms (bindings : List CompressionBinding) (inlineOps : Bool) :
-    List (Pat × Expr) → List (Pat × Expr)
+def lowerCompressionArms (bindings : List CompressionBinding) (inlineOps : Bool)
+    (arms : List (Pat × Expr)) (ambientModulus? : Option Nat := none) : List (Pat × Expr) :=
+  match arms with
   | [] => []
   | (p, b) :: rest =>
-    (p, lowerCompressionExpr bindings inlineOps b) :: lowerCompressionArms bindings inlineOps rest
+    (p, lowerCompressionExpr bindings inlineOps b ambientModulus?) ::
+      lowerCompressionArms bindings inlineOps rest ambientModulus?
 
 end
 
 /-- Lower a single `Lower.Fn`: if `f` is bound to an enabled `CompressionOp` with a
 matching typed signature, replace its body with the library intrinsic call (marking
-`isInline := b.canInline`); otherwise rewrite its body via `lowerCompressionExpr`. -/
+`isInline := b.canInline`); otherwise rewrite its body via `lowerCompressionExpr`.
+When `ambientModulus? = some _`, refuses to drop a leading modulus parameter
+(`b.dropFirstParam = true`) in the function body so callers with non-matching moduli
+are never silently miscompiled. -/
 def lowerCompressionFn (bindings : List CompressionBinding) (inlineOps : Bool) (f : Fn)
     (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
-    (byteListAsStream : Bool := false) : Fn :=
+    (byteListAsStream : Bool := false)
+    (ambientModulus? : Option Nat := none) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
     if f.typeParams.isEmpty then
       let opParams := if b.dropFirstParam then f.params.drop 1 else f.params
-      match compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream with
+      match (match ambientModulus? with
+             | some _ =>
+               if b.dropFirstParam then none
+               else compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream
+             | none =>
+               compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream) with
       | some body' => { f with body := body', isInline := b.canInline }
-      | none => { f with body := lowerCompressionExpr bindings inlineOps f.body }
+      | none => { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
     else
-      { f with body := lowerCompressionExpr bindings inlineOps f.body }
+      { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
   | none =>
-    { f with body := lowerCompressionExpr bindings inlineOps f.body }
+    { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
 
 /-- Adapter helper functions demanded by a single lowered binding `(b, f)` against `enums`. -/
 def adaptersForFn (enums : List Aiur.Generic.EnumDecl) (b : CompressionBinding) (f : Fn)
@@ -1021,7 +1478,9 @@ def adaptersForFn (enums : List Aiur.Generic.EnumDecl) (b : CompressionBinding) 
       | [(_, bsTy)] =>
         let objBL := objByteList?.orElse fun _ =>
           ((findDataByteListSpec enums f.result).orElse fun _ => findDataByteListSpec enums bsTy).map (·.desc)
-        if (fields32ToByteListExpr? enums objBL f.result "_b3_fs").isSome then
+        if (fields32ToByteListExpr? enums objBL f.result "_b3_fs").isSome ||
+           (findU32StructSpec enums 8 f.result).isSome ||
+           (findDigestWordsSpec enums f.result).isSome then
           byteListToStreamAdapters enums objBL bsTy
         else []
       | _ => []
@@ -1113,6 +1572,36 @@ def lowerCompressionOpsCore (cfg : CompressionConfig) (fns : List Fn) : List Fn 
 /-- Full compression-intrinsic lowering pass (with optional `pruneUnreachable`). -/
 def lowerCompressionOps (cfg : CompressionConfig) (fns : List Fn) : List Fn :=
   let lowered := lowerCompressionOpsCore cfg fns
+  match cfg.pruneRoots with
+  | some roots => pruneUnreachable roots lowered
+  | none => lowered
+
+/-- Modulus-guarded `lowerCompressionOpsCoreWith`: enforces `m == ambientModulus` at
+`dropFirstParam = true` call sites and refuses to drop parameter 0 in function bodies. -/
+def lowerCompressionOpsCoreWithForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) (objBL : Option WitnessIO.DataByteListDesc) (byteListAsStream : Bool) : List Fn :=
+  let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+  if active.isEmpty then fns
+  else
+    let adapters := demandedAdapterFns cfg.enums active fns objBL
+    fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL byteListAsStream
+      (some ambientModulus)) ++ adapters
+
+/-- Modulus-guarded `lowerCompressionOpsCore`. -/
+def lowerCompressionOpsCoreForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) : List Fn :=
+  let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+  if active.isEmpty then fns
+  else
+    let objBL := inferObjByteListDesc? cfg.enums fns (active.map fun b => (b.fnName, b.op))
+    let adapters := demandedAdapterFns cfg.enums active fns objBL
+    fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL false
+      (some ambientModulus)) ++ adapters
+
+/-- Modulus-guarded `lowerCompressionOps`. -/
+def lowerCompressionOpsForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) : List Fn :=
+  let lowered := lowerCompressionOpsCoreForModulus ambientModulus cfg fns
   match cfg.pruneRoots with
   | some roots => pruneUnreachable roots lowered
   | none => lowered
@@ -1279,21 +1768,69 @@ def armsMatchByteList (d : WitnessIO.DataByteListDesc) (arms : List (Pat × Expr
 
 mutual
 
-/-- True iff `t` is a pointer-free, monomorphic, non-`ByteList`, non-`Bytes::Stream` type
-safe as a `.hint` result type during zero-copy `ByteList` elimination (covers `.field`,
-tuples/arrays, and flat unboxed `GuessLower` enum result types such as `QuotRem`/`Option`). -/
-def isHintSafeTy (d : WitnessIO.DataByteListDesc) : Lower.Ty → Bool
+private def isHintSafeTyStep (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (recEnum : Lower.Ty → Bool) : Lower.Ty → Bool
   | .field => true
-  | .tuple ts => isHintSafeTyList d ts
-  | .array t _ => isHintSafeTy d t
+  | .tuple ts => isHintSafeTyStepList enums d recEnum ts
+  | .array t _ => isHintSafeTyStep enums d recEnum t
   | .named nm [] =>
-    nm != d.enumName && nm != Lower.qualified d.enumName &&
-    !nm.toList.contains '$' && nm != "Bytes::Stream"
+    if nm == d.enumName || nm == Lower.qualified d.enumName ||
+       nm.toList.contains '$' || nm == "Bytes::Stream" then false
+    else
+      match enums.find? (·.name == nm) with
+      | none => true
+      | some ed =>
+        ed.constructors.all fun c => c.fields.all recEnum
   | .ptr _ | .param _ | .named _ (_ :: _) => false
 
-def isHintSafeTyList (d : WitnessIO.DataByteListDesc) : List Lower.Ty → Bool
+private def isHintSafeTyStepList (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (recEnum : Lower.Ty → Bool) : List Lower.Ty → Bool
   | [] => true
-  | t :: ts => isHintSafeTy d t && isHintSafeTyList d ts
+  | t :: ts => isHintSafeTyStep enums d recEnum t && isHintSafeTyStepList enums d recEnum ts
+
+end
+
+/-- Fuel-bounded transitive check that `t` is pointer-free, monomorphic, non-`ByteList`,
+non-`Bytes::Stream`, and does not transitively contain `d.enumName` (or pointers/`Bytes::Stream`)
+through any enum declaration in `enums` (failing closed when `fuel` runs out on cyclic enums). -/
+def isHintSafeTyFuel (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : Nat → Lower.Ty → Bool
+  | 0, _ => false
+  | fuel + 1, t => isHintSafeTyStep enums d (isHintSafeTyFuel enums d fuel) t
+
+/-- Transitive `.hint` type safety check against the program's enum table `enums`:
+rejects `d.enumName`, pointers, `Bytes::Stream`, cyclic enums, and any enum whose
+constructors directly or transitively contain `d.enumName`. -/
+def isHintSafeTyTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (t : Lower.Ty) : Bool :=
+  isHintSafeTyFuel enums d (enums.length + 1) t
+
+mutual
+
+/-- True iff `t` is a pointer-free, monomorphic, non-`ByteList`, non-`Bytes::Stream` type
+safe as a `.hint` result type during zero-copy `ByteList` elimination (covers `.field`,
+tuples/arrays, and flat unboxed `GuessLower` enum result types such as `QuotRem`/`Option`).
+When an enum declaration table `enums` is passed, transitively rejects enums containing
+`d.enumName` via `isHintSafeTyTransitive`. -/
+def isHintSafeTy (d : WitnessIO.DataByteListDesc) (t : Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl := []) : Bool :=
+  if enums.isEmpty then
+    match t with
+    | .field => true
+    | .tuple ts => isHintSafeTyList d ts
+    | .array t _ => isHintSafeTy d t
+    | .named nm [] =>
+      nm != d.enumName && nm != Lower.qualified d.enumName &&
+      !nm.toList.contains '$' && nm != "Bytes::Stream"
+    | .ptr _ | .param _ | .named _ (_ :: _) => false
+  else
+    isHintSafeTyTransitive enums d t
+
+def isHintSafeTyList (d : WitnessIO.DataByteListDesc) (ts : List Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl := []) : Bool :=
+  match ts with
+  | [] => true
+  | t :: ts => isHintSafeTy d t enums && isHintSafeTyList d ts enums
 
 end
 
@@ -1364,6 +1901,42 @@ def armsSafeForByteListElim (d : WitnessIO.DataByteListDesc) : List (Pat × Expr
   | (_, b) :: rest => exprSafeForByteListElim d b && armsSafeForByteListElim d rest
 
 end
+
+mutual
+
+/-- Verify that every `.hint t k _` inside `e` satisfies transitive enum safety
+`isHintSafeTyTransitive enums d t` (rejecting enums that directly or transitively wrap `d`). -/
+def exprHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : Expr → Bool
+  | .hint t k _ => isHintSafeTyTransitive enums d t && exprHintsSafeTransitive enums d k
+  | .literal _ | .var _ | .global _ _ => true
+  | .control _ e | .repeat e _ | .index e _ | .slice e _ _ | .member e _
+  | .project e _ | .store e | .load e | .neg e => exprHintsSafeTransitive enums d e
+  | .binary _ l r | .letValue _ l r =>
+    exprHintsSafeTransitive enums d l && exprHintsSafeTransitive enums d r
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
+    exprListHintsSafeTransitive enums d xs
+  | .matchValue s arms =>
+    exprHintsSafeTransitive enums d s && armsHintsSafeTransitive enums d arms
+
+def exprListHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : List Expr → Bool
+  | [] => true
+  | x :: xs => exprHintsSafeTransitive enums d x && exprListHintsSafeTransitive enums d xs
+
+def armsHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : List (Pat × Expr) → Bool
+  | [] => true
+  | (_, b) :: rest => exprHintsSafeTransitive enums d b && armsHintsSafeTransitive enums d rest
+
+end
+
+/-- Strengthened `exprSafeForByteListElim` that also transitively checks all `.hint` types
+against `enums` via `isHintSafeTyTransitive`. -/
+def exprSafeForByteListElimTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (e : Expr) : Bool :=
+  exprSafeForByteListElim d e && exprHintsSafeTransitive enums d e
 
 /-- Coarse abstract type used by `canElimByteList` to certify that `ByteList` (`d.enumName`)
 is never dereferenced by `.load` or compared by `.ptrEq`, and that every `D::Cons` tail has
@@ -1643,7 +2216,8 @@ def canElimByteList (d : WitnessIO.DataByteListDesc) (prog : Aiur.Generic.Progra
   prog.enums.all (fun ed =>
     !Lower.hasDoubleColon ed.name.toList && !ed.name.toList.contains '$' &&
     namesNodup (ed.constructors.map (·.name))) &&
-  namesNodup (prog.functions.map (·.name)) &&
+  (namesNodup (prog.functions.map (·.name)) &&
+    prog.functions.all (fun f => exprSafeForByteListElimTransitive prog.enums d f.body)) &&
   prog.functions.all fun f =>
     !Lower.hasDoubleColon f.name.toList &&
     f.typeParams.isEmpty &&
@@ -2148,8 +2722,9 @@ def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : Lo
   let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
   let active := cfg'.bindings.filter (fun b => compressionOpEnabled cfg' b.op)
   let activePairs := active.map fun b => (b.fnName, b.op)
+  let hasMainEntry := lp.program.functions.any (·.name.startsWith "main")
   let pureBL? :=
-    if active.isEmpty then none
+    if active.isEmpty || !hasMainEntry then none
     else match inferPureByteListDesc? cfg'.enums lp.program.functions activePairs with
       | some d => if canElimByteList d lp.program then some d else none
       | none => none
@@ -2163,7 +2738,7 @@ def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : Lo
       | _ => b
     let cfg1 : CompressionConfig :=
       { cfg' with bindings := active1, enums := prog1.enums }
-    let fns1 := lowerCompressionOpsCoreWith cfg1 prog1.functions objBL true
+    let fns1 := lowerCompressionOpsCoreWithForModulus cfg1.ambientModulus cfg1 prog1.functions objBL true
     let fns' := match cfg1.pruneRoots with
       | some roots => pruneUnreachable roots fns1
       | none => fns1
@@ -2172,7 +2747,7 @@ def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : Lo
       program := { prog1 with functions := fns' }
       tier := tier' }
   | none =>
-    let fns' := lowerCompressionOps cfg' lp.program.functions
+    let fns' := lowerCompressionOpsForModulus cfg'.ambientModulus cfg' lp.program.functions
     let tier' := FieldLower.computeTier fns'
     { lp with
       program := { lp.program with functions := fns' }
@@ -2192,7 +2767,8 @@ private def funAddress? (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) :
 against the lowered `Prog` functions `fns` and enum declarations `enums`. -/
 def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
-    (enums : List Aiur.Generic.EnumDecl := []) : List CompressionBinding :=
+    (enums : List Aiur.Generic.EnumDecl := [])
+    (allowParamMod : Bool := false) : List CompressionBinding :=
   let candidatePairs : List (String × CompressionOp) :=
     P.funList.filterMap fun (fid, fd) => do
       let fs := resolvedSched.forFun fid (funAddress? src fd)
@@ -2213,17 +2789,18 @@ def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
         if !allFieldParams fnDef then none
         else if fnDef.params.length == fop.arity then
           some { fnName := nm, op, dropFirstParam := false, canInline := true }
-        else if fnDef.params.length == fop.arity + 1 then
+        else if allowParamMod && fnDef.params.length == fop.arity + 1 then
           some { fnName := nm, op, dropFirstParam := true, canInline := true }
         else none
       | _ =>
         if (compressionOpBody op fnDef.params fnDef.result enums objBL).isSome then
           let canInl := match op with
+            | .goldilocks .toU64Bytes => false
             | .blake3 .hashWords => false
             | .blake3 .hash =>
               match fnDef.params with
               | [(_, bsTy)] =>
-                bsTy == WitnessIO.byteStreamTy && fnDef.result == WitnessIO.byteStreamTy
+                bsTy == WitnessIO.byteStreamTy && fnDef.result == blake3DigestTy
               | _ => false
             | .witness wop => !wop.isIxvm
             | _ => true
@@ -2290,19 +2867,23 @@ theorem compressionOp_plain {op : CompressionOp} {xs : List Expr} {e : Expr}
   | goldilocks gop =>
     simp only [compressionOpExpr] at h
     split at h
-    · injection h with h; subst h
-      simp [callE, isPlainExpr, hxs]
-    · cases gop <;>
-        rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
-        simp only [Option.some.injEq, reduceCtorEq] at h
-      all_goals subst h
-      all_goals simp only [isPlainList, Bool.and_true, Bool.and_eq_true] at hxs
-      all_goals simp [callE, isPlainExpr, isPlainList, hxs]
+    · cases h
+    · split at h
+      · injection h with h; subst h
+        simp [callE, isPlainExpr, hxs]
+      · cases gop <;>
+          rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
+          simp only [Option.some.injEq, reduceCtorEq] at h
+        all_goals subst h
+        all_goals simp only [isPlainList, Bool.and_true, Bool.and_eq_true] at hxs
+        all_goals simp [callE, isPlainExpr, isPlainList, hxs]
   | blake3 bop =>
     cases bop <;> simp only [compressionOpExpr] at h
     · split at h
       · injection h with h; subst h; simp [callE, isPlainExpr, hxs]
       · cases h
+    · cases h
+    · cases h
     · split at h
       · injection h with h; subst h; simp [callE, isPlainExpr, hxs]
       · cases h
@@ -2409,10 +2990,12 @@ private theorem byteListToStreamCall?_plain {enums : List Aiur.Generic.EnumDecl}
   split at h
   · injection h with h; subst h; rfl
   · split at h
-    · cases objBL with
-      | none => cases h
-      | some dObj => simp only [Option.map_some, Option.some.injEq] at h; subst h; rfl
-    · cases h
+    · injection h with h; subst h; rfl
+    · split at h
+      · cases objBL with
+        | none => cases h
+        | some dObj => simp only [Option.map_some, Option.some.injEq] at h; subst h; rfl
+      · cases h
 
 private theorem byteListToAddr32Call?_plain {enums : List Aiur.Generic.EnumDecl}
     {objBL : Option WitnessIO.DataByteListDesc} {key : String} {keyTy : Lower.Ty} {e : Expr}
@@ -2466,12 +3049,15 @@ private theorem byteListToStreamAdapters_plain (enums : List Aiur.Generic.EnumDe
   split at hg
   · exact dataByteListToStreamFnsOf_plain _ g hg
   · split at hg
-    · cases objBL with
-      | none => cases hg
-      | some dObj =>
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hg; subst hg
-        exact WitnessIO.isPlainExpr_objSpineToStreamBody dObj
-    · cases hg
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hg; subst hg
+      exact isPlainExpr_limbsByteListToStreamBody _
+    · split at hg
+      · cases objBL with
+        | none => cases hg
+        | some dObj =>
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hg; subst hg
+          exact WitnessIO.isPlainExpr_objSpineToStreamBody dObj
+      · cases hg
 
 private theorem byteListToAddr32Adapters_plain (enums : List Aiur.Generic.EnumDecl)
     (objBL : Option WitnessIO.DataByteListDesc) (keyTy : Lower.Ty) :
@@ -2637,13 +3223,131 @@ private theorem finishStreamResult_plain {enums : List Aiur.Generic.EnumDecl}
   · injection h with h; subst h; exact hraw
   · exact streamToByteListCall?_plain hraw h
 
-private theorem isPlainExpr_extCallWrap (qname : String) (resultTy : Lower.Ty)
+private theorem isPlainExpr_wrapExtGlStructResult (s : ExtGlStructSpec) {raw : Expr}
+    (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapExtGlStructResult s raw) = true := by
+  unfold wrapExtGlStructResult
+  rcases s with ⟨_, _, o0, o1, o2⟩
+  cases o0 <;> cases o1 <;> cases o2 <;>
+    simp [letE, Lower.natE, Lower.mk, vE, isPlainExpr, isPlainList, hraw]
+
+private theorem isPlainList_map_u64Byte (isObjs : List Bool) :
+    ∀ (is : List Nat),
+      isPlainList (is.map fun i =>
+        let b := callE "UInt8::to_field" [.index (vE "_cg_u64b") i]
+        if isObjs.getD i false then Lower.natE b else b) = true
+  | [] => rfl
+  | i :: rest => by
+    simp only [List.map_cons, isPlainList, Bool.and_eq_true]
+    refine ⟨?_, isPlainList_map_u64Byte isObjs rest⟩
+    cases isObjs.getD i false <;> rfl
+
+private theorem isPlainExpr_wrapU64BytesResult (d : WitnessIO.DigestWordsDesc)
+    (isObjs : List Bool) {raw : Expr} (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapU64BytesResult d isObjs raw) = true := by
+  simp only [wrapU64BytesResult, letE, isPlainExpr, hraw, Bool.true_and]
+  exact isPlainList_map_u64Byte isObjs (List.range 8)
+
+private theorem isPlainExpr_wrapDigest32Result (s : U32StructSpec) {raw : Expr}
+    (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapDigest32Result s raw) = true := by
+  simp [wrapDigest32Result, letE, vE, isPlainExpr, isPlainList, hraw, List.range_succ]
+
+private theorem isPlainExpr_blake3CompressStructBody (sCv sM sOut : U32StructSpec)
+    (cv m ctrLo ctrHi blockLen flags : String) :
+    isPlainExpr (blake3CompressStructBody sCv sM sOut cv m ctrLo ctrHi blockLen flags) = true := by
+  unfold blake3CompressStructBody
+  simp only [isPlainExpr, isPlainList, vE, letE, callE, Bool.and_true, Bool.true_and]
+  exact isPlainExpr_wrapDigest32Result sOut (by
+    simp [isPlainExpr, isPlainList, List.range_succ])
+
+private theorem isPlainExpr_wrapFieldDigest32Result (d : WitnessIO.DigestWordsDesc)
+    (isObjs : List Bool) {raw : Expr} (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapFieldDigest32Result d isObjs raw) = true := by
+  simp only [wrapFieldDigest32Result, letE, callE, isPlainExpr, isPlainList, hraw,
+    WitnessIO.isPlainExpr_fields8ToDigestWordsMixedExpr, Bool.and_true]
+
+private theorem isPlainExpr_blake3CompressFieldStructBody (sCv sM : FieldWordsStructSpec)
+    (dOut : WitnessIO.DigestWordsDesc) (outIsObjs : List Bool)
+    (cv m ctrLo ctrHi blockLen flags : String)
+    (loIsObj hiIsObj lenIsObj flIsObj : Bool) :
+    isPlainExpr (blake3CompressFieldStructBody sCv sM dOut outIsObjs
+      cv m ctrLo ctrHi blockLen flags loIsObj hiIsObj lenIsObj flIsObj) = true := by
+  unfold blake3CompressFieldStructBody
+  simp only [isPlainExpr, isPlainList, vE, letE, callE, Bool.and_true, Bool.true_and]
+  exact isPlainExpr_wrapFieldDigest32Result dOut outIsObjs (by
+    simp [isPlainExpr, isPlainList, List.range_succ])
+
+private theorem isPlainExpr_wrapDigestBytesResult (s : DigestBytesStructSpec) (fsVar : String) :
+    isPlainExpr (wrapDigestBytesResult s fsVar) = true := by
+  have hInner : ∀ w : Nat, ∀ js : List Nat,
+      isPlainList (js.map fun j =>
+        let e : Expr := .index (vE fsVar) (8 * w + j)
+        if s.u64IsObjs.getD j false then Lower.natE e else e) = true := by
+    intro w js
+    induction js with
+    | nil => rfl
+    | cons j rest ih =>
+      simp only [List.map_cons, isPlainList, ih, Bool.and_true]
+      split <;> rfl
+  have hOuter : ∀ ws : List Nat,
+      isPlainList (ws.map fun w =>
+        (Expr.construct s.u64Desc.enumName (some []) s.u64Desc.mkCtor
+          ((List.range 8).map fun j =>
+            let e : Expr := .index (vE fsVar) (8 * w + j)
+            if s.u64IsObjs.getD j false then Lower.natE e else e))) = true := by
+    intro ws
+    induction ws with
+    | nil => rfl
+    | cons w rest ih =>
+      simp only [List.map_cons, isPlainList, isPlainExpr, hInner w (List.range 8), ih, Bool.and_self]
+  simpa [wrapDigestBytesResult, isPlainExpr] using hOuter (List.range 4)
+
+private theorem isPlainExpr_blake3MmcsCompressBody (sA sB sOut : DigestBytesStructSpec)
+    (a b : String) :
+    isPlainExpr (blake3MmcsCompressBody sA sB sOut a b) = true := by
+  have hVars : ∀ (pfx : String) (is : List Nat),
+      isPlainList (is.map fun i => vE (pfx ++ String.ofList (Lower.natDigits i))) = true := by
+    intro pfx is
+    induction is with
+    | nil => rfl
+    | cons i rest ih =>
+      simp only [List.map_cons, isPlainList, ih, Bool.and_true]
+      rfl
+  have hLits : ∀ ns : List Nat, isPlainList (ns.map litE) = true := by
+    intro ns
+    induction ns with
+    | nil => rfl
+    | cons n rest ih =>
+      simp only [List.map_cons, isPlainList, ih, Bool.and_true]
+      rfl
+  have hWords : ∀ arrVar : String, isPlainList (u32WordsFromAddrVar arrVar) = true := by
+    intro arrVar
+    simp [u32WordsFromAddrVar, callE, vE, isPlainExpr, isPlainList, List.range_succ]
+  have hApp : ∀ xs ys : List Expr,
+      isPlainList xs = true → isPlainList ys = true → isPlainList (xs ++ ys) = true := by
+    intro xs ys hx hy
+    induction xs with
+    | nil => exact hy
+    | cons x rest ih =>
+      simp only [List.cons_append, isPlainList, Bool.and_eq_true] at hx ⊢
+      exact ⟨hx.1, ih hx.2⟩
+  have hv : ∀ x : String, isPlainExpr (vE x) = true := fun _ => rfl
+  have hl : ∀ n : Nat, isPlainExpr (litE n) = true := fun _ => rfl
+  unfold blake3MmcsCompressBody
+  simp only [letE, callE, isPlainExpr, isPlainList, Bool.and_true,
+    hVars, hLits, hWords, hApp, hv, hl, isPlainExpr_wrapDigestBytesResult, List.replicate]
+
+private theorem isPlainExpr_extCallWrap (enums : List Aiur.Generic.EnumDecl)
+    (qname : String) (resultTy : Lower.Ty)
     {args : List Expr} (hargs : isPlainList args = true) {e : Expr}
     (h : (if resultTy == extArrayTy then some (callE qname args)
           else if resultTy == extTupleTy then
             some (letE "_cg_ext" (callE qname args)
               (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
-          else none) = some e) :
+          else match findExtGlStructSpec enums resultTy with
+            | some sRes => some (wrapExtGlStructResult sRes (callE qname args))
+            | none => none) = some e) :
     isPlainExpr e = true := by
   split at h
   · injection h with h; subst h
@@ -2651,7 +3355,11 @@ private theorem isPlainExpr_extCallWrap (qname : String) (resultTy : Lower.Ty)
   · split at h
     · injection h with h; subst h
       simp [letE, callE, vE, isPlainExpr, isPlainList, hargs]
-    · cases h
+    · cases hf : findExtGlStructSpec enums resultTy with
+      | none => simp [hf] at h
+      | some sRes =>
+        simp only [hf, Option.some.injEq] at h; subst h
+        exact isPlainExpr_wrapExtGlStructResult sRes (by simp [callE, isPlainExpr, hargs])
 
 /-- Every function body produced by `compressionOpBody` is plain (`isPlainExpr = true`). -/
 theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × Lower.Ty)}
@@ -2668,26 +3376,116 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
   | goldilocks gop =>
     simp only [compressionOpBody] at h
     split at h
-    · split at h
-      · injection h with h; subst h
-        simp [callE, isPlainExpr, isPlainList_paramVars]
-      · cases h
+    · cases params with
+      | nil => cases h
+      | cons p rest =>
+        cases rest with
+        | cons _ _ => cases h
+        | nil =>
+          rcases p with ⟨v, vTy⟩
+          cases hf : findDigestWordsSpec enums resultTy with
+          | none => simp [hf] at h
+          | some dw =>
+            rcases dw with ⟨dOut, isObjs⟩
+            simp only [hf] at h
+            split at h
+            · injection h with h; subst h
+              exact isPlainExpr_wrapU64BytesResult dOut isObjs rfl
+            · cases hu : unwrapScalarParam (v, vTy) with
+              | none => simp [hu] at h
+              | some vw =>
+                rcases vw with ⟨vE', wrap⟩
+                simp only [hu, Option.some.injEq] at h; subst h
+                obtain ⟨hvE', hwrap⟩ := unwrapScalarParam_plain hu
+                exact hwrap _ (isPlainExpr_wrapU64BytesResult dOut isObjs
+                  (by simp [callE, isPlainExpr, isPlainList, hvE']))
     · split at h
       · split at h
-        · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-        · split at h
-          · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-          · cases h
+        · injection h with h; subst h
+          simp [callE, isPlainExpr, isPlainList_paramVars]
+        · cases h
       · split at h
-        · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
         · split at h
-          · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-          · cases h
-      · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-      · exact isPlainExpr_extCallWrap _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-      · cases h
+          · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+          · split at h
+            · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+            · split at h
+              · rename_i sa sb
+                cases hopt : (if resultTy == extArrayTy then
+                    some (callE gop.qualifiedCall
+                      [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+                       .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
+                  else if resultTy == extTupleTy then
+                    some (letE "_cg_ext" (callE gop.qualifiedCall
+                      [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+                       .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
+                      (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
+                  else match findExtGlStructSpec enums resultTy with
+                    | some sRes =>
+                      some (wrapExtGlStructResult sRes (callE gop.qualifiedCall
+                        [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+                         .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]]))
+                    | none => none) with
+                | none => rw [hopt] at h; cases h
+                | some inner =>
+                  simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
+                  have hInner := isPlainExpr_extCallWrap enums _ _
+                    (by simp [isPlainList, vE, isPlainExpr]) hopt
+                  simp [isPlainExpr, isPlainList, vE, hInner]
+              · cases h
+        · split at h
+          · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+          · split at h
+            · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+            · split at h
+              · rename_i sa
+                cases hopt : (if resultTy == extArrayTy then
+                    some (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
+                  else if resultTy == extTupleTy then
+                    some (letE "_cg_ext" (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
+                      (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
+                  else match findExtGlStructSpec enums resultTy with
+                    | some sRes =>
+                      some (wrapExtGlStructResult sRes
+                        (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]]))
+                    | none => none) with
+                | none => rw [hopt] at h; cases h
+                | some inner =>
+                  simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
+                  have hInner := isPlainExpr_extCallWrap enums _ _
+                    (by simp [isPlainList, vE, isPlainExpr]) hopt
+                  simp [isPlainExpr, vE, hInner]
+              · cases h
+        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+        · cases h
   | blake3 bop =>
     cases bop with
+    | compress =>
+      simp only [compressionOpBody] at h
+      rcases params with _ | ⟨⟨cv, cvTy⟩, _ | ⟨⟨m, mTy⟩, _ | ⟨⟨ctrLo, tLo⟩, _ | ⟨⟨ctrHi, tHi⟩, _ | ⟨⟨blockLen, tLen⟩, _ | ⟨⟨flags, tFl⟩, _ | _⟩⟩⟩⟩⟩⟩
+      all_goals try cases h
+      dsimp only at h
+      split at h
+      · split at h
+        · injection h with h; subst h
+          exact isPlainExpr_blake3CompressStructBody _ _ _ _ _ _ _ _ _
+        · cases h
+      · split at h
+        · split at h
+          · injection h with h; subst h
+            exact isPlainExpr_blake3CompressFieldStructBody _ _ _ _ _ _ _ _ _ _ _ _ _ _
+          · cases h
+        · cases h
+    | mmcsCompress =>
+      simp only [compressionOpBody] at h
+      rcases params with _ | ⟨⟨a, aTy⟩, _ | ⟨⟨b, bTy⟩, _ | _⟩⟩
+      all_goals try cases h
+      dsimp only at h
+      split at h
+      · injection h with h; subst h
+        exact isPlainExpr_blake3MmcsCompressBody _ _ _ _ _
+      · cases h
     | hash =>
       simp only [compressionOpBody] at h
       cases params with
@@ -2695,6 +3493,60 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
         cases rest1 with
         | nil =>
           dsimp only at h
+          have hDigestBranch : ∀ (bsStream? : Option Expr),
+              (∀ x, bsStream? = some x → isPlainExpr x = true) →
+              (let bsS? := if p1.2 == WitnessIO.byteStreamTy then some (vE p1.1) else bsStream?
+               match bsS?, findU32StructSpec enums 8 resultTy with
+               | some bsStream, some sOut =>
+                 some (wrapDigest32Result sOut (callE "Blake3::hash" [bsStream]))
+               | _, _ =>
+                 match bsS?, findDigestWordsSpec enums resultTy with
+                 | some bsStream, some (dOut, isObjs) =>
+                   some (wrapFieldDigest32Result dOut isObjs (callE "Blake3::hash" [bsStream]))
+                 | _, _ =>
+                   if byteListAsStream && p1.2 == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
+                     some (callE "IxVMIO::address_to_stream"
+                       [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE p1.1]]])
+                   else if p1.2 == WitnessIO.byteStreamTy && resultTy == blake3DigestTy then
+                     some (callE "Blake3::hash" [vE p1.1])
+                   else none) = some e → isPlainExpr e = true := by
+            intro bsStream? hbsPlain0 hdb
+            dsimp only at hdb
+            have hbsPlain : ∀ bsStream,
+                (if p1.2 == WitnessIO.byteStreamTy then some (vE p1.1) else bsStream?) = some bsStream →
+                isPlainExpr bsStream = true := by
+              intro bsStream hbs
+              split at hbs
+              · injection hbs with hbs; subst hbs; rfl
+              · exact hbsPlain0 _ hbs
+            cases hs2 : (if p1.2 == WitnessIO.byteStreamTy then some (vE p1.1) else bsStream?) with
+            | some bsStream =>
+              cases hd2 : findU32StructSpec enums 8 resultTy with
+              | some sOut =>
+                simp only [hs2, hd2, Option.some.injEq] at hdb; subst hdb
+                exact isPlainExpr_wrapDigest32Result sOut
+                  (by simp [callE, isPlainExpr, isPlainList, hbsPlain _ hs2])
+              | none =>
+                cases hd3 : findDigestWordsSpec enums resultTy with
+                | some dw =>
+                  rcases dw with ⟨dOut, isObjs⟩
+                  simp only [hs2, hd2, hd3, Option.some.injEq] at hdb; subst hdb
+                  exact isPlainExpr_wrapFieldDigest32Result dOut isObjs
+                    (by simp [callE, isPlainExpr, isPlainList, hbsPlain _ hs2])
+                | none =>
+                  simp only [hs2, hd2, hd3] at hdb
+                  split at hdb
+                  · injection hdb with hdb; subst hdb; rfl
+                  · split at hdb
+                    · injection hdb with hdb; subst hdb; rfl
+                    · cases hdb
+            | none =>
+              simp only [hs2] at hdb
+              split at hdb
+              · injection hdb with hdb; subst hdb; rfl
+              · split at hdb
+                · injection hdb with hdb; subst hdb; rfl
+                · cases hdb
           cases hs : byteListToStreamCall? enums
               (objByteList?.orElse fun _ =>
                 ((findDataByteListSpec enums resultTy).orElse fun _ =>
@@ -2710,14 +3562,11 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
                 byteListToStreamCall?_plain hs, fields32ToByteListExpr?_plain ho]
             | none =>
               simp only [hs, ho] at h
-              split at h
-              · split at h <;> (injection h with h; subst h; rfl)
-              · cases h
+              exact hDigestBranch (some bsStream) (fun _ hx => by
+                injection hx with hx; subst hx; exact byteListToStreamCall?_plain hs) h
           | none =>
             simp only [hs] at h
-            split at h
-            · split at h <;> (injection h with h; subst h; rfl)
-            · cases h
+            exact hDigestBranch none (fun _ hx => by cases hx) h
         | cons _ _ => cases h
       | nil => cases h
     | hashWords =>
@@ -2967,10 +3816,11 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
         simp [callE, isPlainExpr, isPlainList_paramVars]
       · cases h
 
-theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
+theorem isPlainExpr_lowerCompressionCall_mod (bindings : List CompressionBinding) (inlineOps : Bool)
     (nm : String) (targs : Option (List Lower.Ty)) (xs : List Expr) {xs' : List Expr}
+    (ambientModulus? : Option Nat)
     (hxs : isPlainList xs' = true) :
-    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs') = true := by
+    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs' ambientModulus?) = true := by
   unfold lowerCompressionCall
   split
   · split
@@ -2994,9 +3844,19 @@ theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (i
           · split
             · next _ _ hd' rest' =>
               simp only [isPlainList, Bool.and_eq_true] at hxs
-              cases he : compressionOpExpr (.field fop) rest' with
-              | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
-              | some e => exact compressionOp_plain he hxs.2
+              cases ambientModulus? with
+              | none =>
+                dsimp only
+                cases he : compressionOpExpr (.field fop) rest' with
+                | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
+                | some e => exact compressionOp_plain he hxs.2
+              | some p =>
+                dsimp only
+                split
+                · cases he : compressionOpExpr (.field fop) rest' with
+                  | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
+                  | some e => exact compressionOp_plain he hxs.2
+                · simp [isPlainExpr, isPlainList, hxs.1, hxs.2]
             · simp [isPlainExpr, hxs]
         | blake3 bop =>
           dsimp only
@@ -3011,59 +3871,83 @@ theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (i
     · simp [isPlainExpr, hxs]
   · simp [isPlainExpr, hxs]
 
+theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
+    (nm : String) (targs : Option (List Lower.Ty)) (xs : List Expr) {xs' : List Expr}
+    (hxs : isPlainList xs' = true) :
+    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs') = true :=
+  isPlainExpr_lowerCompressionCall_mod bindings inlineOps nm targs xs none hxs
+
 mutual
 
-/-- `lowerCompressionExpr` preserves `Lower.isPlainExpr = true` on every expression. -/
-theorem lowerCompressionExpr_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionExpr_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (e : Expr), isPlainExpr e = true →
-      isPlainExpr (lowerCompressionExpr bindings inlineOps e) = true
+      isPlainExpr (lowerCompressionExpr bindings inlineOps e ambientModulus?) = true
   | .call nm targs xs, h =>
-    isPlainExpr_lowerCompressionCall bindings inlineOps nm targs xs
-      (lowerCompressionExprList_plain bindings inlineOps xs h)
+    isPlainExpr_lowerCompressionCall_mod bindings inlineOps nm targs xs ambientModulus?
+      (lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h)
   | .tuple xs, h | .array xs, h | .construct _ _ _ xs, h | .constructAs _ _ _ xs, h
   | .record _ xs, h | .update _ xs, h | .builtin _ xs, h =>
-    lowerCompressionExprList_plain bindings inlineOps xs h
+    lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h
   | .repeat x _, h | .index x _, h | .slice x _ _, h | .member x _, h
   | .project x _, h | .store x, h | .load x, h | .hint _ x _, h | .neg x, h =>
-    lowerCompressionExpr_plain bindings inlineOps x h
+    lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h
   | .binary _ x y, h | .letValue _ x y, h => by
     simp only [isPlainExpr, Bool.and_eq_true] at h
     simp only [lowerCompressionExpr, isPlainExpr,
-      lowerCompressionExpr_plain bindings inlineOps x h.1,
-      lowerCompressionExpr_plain bindings inlineOps y h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h.1,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? y h.2,
       Bool.and_self]
   | .matchValue s arms, h => by
     simp only [isPlainExpr, Bool.and_eq_true] at h
     simp only [lowerCompressionExpr, isPlainExpr,
-      lowerCompressionExpr_plain bindings inlineOps s h.1,
-      lowerCompressionArms_plain bindings inlineOps arms h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? s h.1,
+      lowerCompressionArms_plain_mod bindings inlineOps ambientModulus? arms h.2,
       Bool.and_self]
   | .literal _, _ | .var _, _ => rfl
   | .global _ _, h | .control _ _, h => by simp [isPlainExpr] at h
 
-theorem lowerCompressionExprList_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionExprList_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (xs : List Expr), isPlainList xs = true →
-      isPlainList (lowerCompressionExprList bindings inlineOps xs) = true
+      isPlainList (lowerCompressionExprList bindings inlineOps xs ambientModulus?) = true
   | [], _ => rfl
   | x :: xs, h => by
     simp only [isPlainList, Bool.and_eq_true] at h
     simp only [lowerCompressionExprList, isPlainList,
-      lowerCompressionExpr_plain bindings inlineOps x h.1,
-      lowerCompressionExprList_plain bindings inlineOps xs h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h.1,
+      lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h.2,
       Bool.and_self]
 
-theorem lowerCompressionArms_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionArms_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (arms : List (Pat × Expr)), isPlainArms arms = true →
-      isPlainArms (lowerCompressionArms bindings inlineOps arms) = true
+      isPlainArms (lowerCompressionArms bindings inlineOps arms ambientModulus?) = true
   | [], _ => rfl
   | (_, b) :: rest, h => by
     simp only [isPlainArms, Bool.and_eq_true] at h
     simp only [lowerCompressionArms, isPlainArms,
-      lowerCompressionExpr_plain bindings inlineOps b h.1,
-      lowerCompressionArms_plain bindings inlineOps rest h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? b h.1,
+      lowerCompressionArms_plain_mod bindings inlineOps ambientModulus? rest h.2,
       Bool.and_self]
 
 end
+
+/-- `lowerCompressionExpr` preserves `Lower.isPlainExpr = true` on every expression. -/
+theorem lowerCompressionExpr_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (e : Expr), isPlainExpr e = true →
+      isPlainExpr (lowerCompressionExpr bindings inlineOps e) = true :=
+  lowerCompressionExpr_plain_mod bindings inlineOps none
+
+theorem lowerCompressionExprList_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (xs : List Expr), isPlainList xs = true →
+      isPlainList (lowerCompressionExprList bindings inlineOps xs) = true :=
+  lowerCompressionExprList_plain_mod bindings inlineOps none
+
+theorem lowerCompressionArms_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (arms : List (Pat × Expr)), isPlainArms arms = true →
+      isPlainArms (lowerCompressionArms bindings inlineOps arms) = true :=
+  lowerCompressionArms_plain_mod bindings inlineOps none
 
 private theorem mem_dedupFnsByName {seen : List String} :
     ∀ {xs : List Fn} {f : Fn}, f ∈ dedupFnsByName seen xs → f ∈ xs
@@ -3094,27 +3978,42 @@ private theorem adaptersForFn_plain (enums : List Aiur.Generic.EnumDecl)
        · exact byteListToAddr32Adapters_plain _ _ _ g h1
        · exact streamToByteListAdapters_plain _ _ _ g h2)
 
-/-- `lowerCompressionFn` preserves `Lower.isPlainExpr = true`. -/
+/-- `lowerCompressionFn` preserves `Lower.isPlainExpr = true` (including modulus-guarded mode). -/
 theorem lowerCompressionFn_plain (bindings : List CompressionBinding) (inlineOps : Bool) {f : Fn}
     (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
     (hf : isPlainExpr f.body = true)
-    (byteListAsStream : Bool := false) :
-    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList? byteListAsStream).body = true := by
+    (byteListAsStream : Bool := false)
+    (ambientModulus? : Option Nat := none) :
+    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList? byteListAsStream ambientModulus?).body = true := by
   unfold lowerCompressionFn
   cases bindings.find? (·.fnName == f.name) with
-  | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+  | none => exact lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? f.body hf
   | some b =>
     dsimp only
     cases htp : f.typeParams.isEmpty with
     | true =>
       simp only
-      cases hbody : compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
-          f.result enums objByteList? byteListAsStream with
-      | some body' => exact compressionOpBody_plain hbody
-      | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+      cases ambientModulus? with
+      | none =>
+        dsimp only
+        cases hbody : compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
+            f.result enums objByteList? byteListAsStream with
+        | some body' => exact compressionOpBody_plain hbody
+        | none => exact lowerCompressionExpr_plain_mod bindings inlineOps none f.body hf
+      | some p =>
+        simp only [↓reduceIte]
+        cases b.dropFirstParam with
+        | true =>
+          simp only [↓reduceIte]
+          exact lowerCompressionExpr_plain_mod bindings inlineOps (some p) f.body hf
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases hbody : compressionOpBody b.op f.params f.result enums objByteList? byteListAsStream with
+          | some body' => exact compressionOpBody_plain hbody
+          | none => exact lowerCompressionExpr_plain_mod bindings inlineOps (some p) f.body hf
     | false =>
-      exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+      exact lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? f.body hf
 
 /-- `lowerCompressionOpsCoreWith` preserves `Lower.isPlainExpr = true` on every function body. -/
 theorem lowerCompressionOpsCoreWith_plain (cfg : CompressionConfig) {fns : List Fn}
@@ -3171,20 +4070,56 @@ private theorem findDataByteListSpec_nil (ty : Lower.Ty) :
   | named _ args => cases args <;> rfl
   | _ => rfl
 
+theorem findDigestWordsSpec_nil (ty : Lower.Ty) :
+    findDigestWordsSpec [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+theorem findExtGlStructSpec_nil (ty : Lower.Ty) :
+    findExtGlStructSpec [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+theorem findU32StructSpec_nil (n : Nat) (ty : Lower.Ty) :
+    findU32StructSpec [] n ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+theorem findFieldWordsStructSpec_nil (n : Nat) (ty : Lower.Ty) :
+    findFieldWordsStructSpec [] n ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+theorem findDigestBytesStructSpec_nil (ty : Lower.Ty) :
+    findDigestBytesStructSpec [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+private theorem findLimbsByteListDesc_nil (ty : Lower.Ty) :
+    findLimbsByteListDesc [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
 private theorem none_orElse_none {α : Type} :
     (none : Option α).orElse (fun _ => none) = none := rfl
 
 private theorem byteListToStreamCall?_nil (bs : String) (bsTy : Lower.Ty) :
     byteListToStreamCall? [] none bs bsTy = none := by
   unfold byteListToStreamCall?
-  rw [findDataByteListSpec_nil]
+  rw [findDataByteListSpec_nil, findLimbsByteListDesc_nil]
   dsimp only
   split <;> rfl
 
 private theorem byteListToStreamAdapters_nil (ty : Lower.Ty) :
     byteListToStreamAdapters [] none ty = [] := by
   unfold byteListToStreamAdapters
-  rw [findDataByteListSpec_nil]
+  rw [findDataByteListSpec_nil, findLimbsByteListDesc_nil]
   dsimp only
   split <;> rfl
 
@@ -3231,7 +4166,7 @@ theorem inferObjByteListDesc?_nil (fns : List Fn) (bound : List (String × Compr
     | field _ | goldilocks _ => rfl
     | blake3 bop =>
       cases bop with
-      | compressInit | packDigest => rfl
+      | compressInit | compress | mmcsCompress | packDigest => rfl
       | hash =>
         simp only [findDataByteListSpec_nil, Option.map_none]
         cases fnDef.params with
@@ -3285,7 +4220,7 @@ theorem adaptersForFn_nil (b : CompressionBinding) (f : Fn) :
     | field _ | goldilocks _ => rfl
     | blake3 bop =>
       cases bop with
-      | compressInit | packDigest => rfl
+      | compressInit | compress | mmcsCompress | packDigest => rfl
       | hash =>
         dsimp only
         cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
@@ -3454,13 +4389,20 @@ private theorem byteListToStreamAdapters_prefix (enums : List Aiur.Generic.EnumD
   | some s => rw [hf] at ha; exact dataByteListToStreamFnsOf_prefix s ha
   | none =>
     rw [hf] at ha; dsimp only at ha
-    split at ha
-    · cases objBL with
-      | none => simp at ha
-      | some dObj =>
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
-        simp [WitnessIO.objSpineToStreamFn, WitnessIO.objSpineToStreamName]
-    · simp at ha
+    cases hl : findLimbsByteListDesc enums ty with
+    | some dLimbs =>
+      rw [hl] at ha
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [limbsByteListToStreamFn, limbsByteListToStreamName]
+    | none =>
+      rw [hl] at ha; dsimp only at ha
+      split at ha
+      · cases objBL with
+        | none => simp at ha
+        | some dObj =>
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+          simp [WitnessIO.objSpineToStreamFn, WitnessIO.objSpineToStreamName]
+      · simp at ha
 
 private theorem byteListToAddr32Adapters_prefix (enums : List Aiur.Generic.EnumDecl)
     (objBL : Option WitnessIO.DataByteListDesc) (ty : Lower.Ty) {a : Fn}
@@ -3509,7 +4451,7 @@ private theorem adaptersForFn_prefix (enums : List Aiur.Generic.EnumDecl)
     | blake3 bop =>
       simp only [hop] at ha
       cases bop with
-      | compressInit | packDigest => simp at ha
+      | compressInit | compress | mmcsCompress | packDigest => simp at ha
       | hash =>
         dsimp only at ha
         split at ha
@@ -3608,14 +4550,28 @@ theorem compressionOpBody_field_indep (fop : FieldOp) (params : List (String × 
     compressionOpBody (.field fop) params resultTy enums objBL bAsS =
       compressionOpBody (.field fop) params resultTy [] none false := rfl
 
-theorem compressionOpBody_goldilocks_indep (gop : GoldilocksOp) (params : List (String × Lower.Ty))
+theorem compressionOpBody_goldilocks_base_indep {gop : GoldilocksOp} (hbase : gop.isExt = false)
+    (hnotU64 : gop ≠ .toU64Bytes)
+    (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl)
     (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
     compressionOpBody (.goldilocks gop) params resultTy enums objBL bAsS =
-      compressionOpBody (.goldilocks gop) params resultTy [] none false := rfl
+      compressionOpBody (.goldilocks gop) params resultTy [] none false := by
+  have hne : (gop == .toU64Bytes) = false := by
+    cases gop with
+    | toU64Bytes => exact absurd rfl hnotU64
+    | _ => rfl
+  simp [compressionOpBody, hne, hbase]
+
+theorem compressionOpBody_goldilocks_toU64Bytes_nil (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) :
+    compressionOpBody (.goldilocks .toU64Bytes) params resultTy [] none false = none := by
+  have hbeq : (GoldilocksOp.toU64Bytes == .toU64Bytes) = true := rfl
+  rcases params with _ | ⟨⟨_, _⟩, _ | _⟩ <;> simp [compressionOpBody, hbeq, findDigestWordsSpec_nil]
 
 theorem compressionOpBody_blake3_nonHash_indep {bop : Blake3Op}
-    (hneH : bop ≠ .hash) (hneHW : bop ≠ .hashWords)
+    (hneH : bop ≠ .hash) (hneHW : bop ≠ .hashWords) (hneC : bop ≠ .compress)
+    (hneM : bop ≠ .mmcsCompress)
     (params : List (String × Lower.Ty)) (resultTy : Lower.Ty)
     (enums : List Aiur.Generic.EnumDecl) (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
     compressionOpBody (.blake3 bop) params resultTy enums objBL bAsS =
@@ -3623,7 +4579,27 @@ theorem compressionOpBody_blake3_nonHash_indep {bop : Blake3Op}
   cases bop with
   | hash => exact absurd rfl hneH
   | hashWords => exact absurd rfl hneHW
+  | compress => exact absurd rfl hneC
+  | mmcsCompress => exact absurd rfl hneM
   | compressInit | packDigest => rfl
+
+theorem compressionOpBody_blake3_compress_nil (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) :
+    compressionOpBody (.blake3 .compress) params resultTy [] none false = none := by
+  rcases params with _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | _⟩⟩⟩⟩⟩⟩
+  all_goals try rfl
+  simp only [compressionOpBody, findU32StructSpec_nil, findFieldWordsStructSpec_nil,
+    findDigestWordsSpec_nil]
+  split
+  · rfl
+  · split <;> rfl
+
+theorem compressionOpBody_blake3_mmcsCompress_nil (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) :
+    compressionOpBody (.blake3 .mmcsCompress) params resultTy [] none false = none := by
+  rcases params with _ | ⟨⟨_, _⟩, _ | ⟨⟨_, _⟩, _ | _⟩⟩
+  all_goals try rfl
+  simp only [compressionOpBody, findDigestBytesStructSpec_nil]
 
 theorem compressionOpBody_witness_nonIxvm_indep {wop : WitnessOp} (hnotIx : wop.isIxvm = false)
     (params : List (String × Lower.Ty)) (resultTy : Lower.Ty)
@@ -3644,7 +4620,7 @@ theorem lowerCompressionOpsCore_nil_enums {cfg : CompressionConfig} (h : cfg.enu
   simp only [h, inferObjByteListDesc?_nil, demandedAdapterFns_nil, List.append_nil]
 
 /-- When `enums = []` and `objByteList? = none`, `compressionOpBody (.blake3 .hash)` lowers
-only the direct `Bytes::Stream → Bytes::Stream` signature to `Blake3::hash`. -/
+only the exact `Bytes::Stream → [UInt32::U32; 8]` signature to `Blake3::hash`. -/
 theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) {body' : Expr}
     (h : compressionOpBody (.blake3 .hash) params resultTy = some body') :
@@ -3656,11 +4632,15 @@ theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
     | cons _ _ => simp [compressionOpBody] at h
     | nil =>
       rcases p with ⟨bs, bsTy⟩
-      simp only [compressionOpBody, findDataByteListSpec_nil, none_orElse_none,
-        Option.map_none, byteListToStreamCall?_nil, Bool.false_eq_true, ↓reduceIte] at h
-      split at h
-      · injection h with he; exact ⟨rfl, he.symm⟩
+      simp only [compressionOpBody, findDataByteListSpec_nil, findU32StructSpec_nil,
+        findDigestWordsSpec_nil, none_orElse_none, Option.map_none, byteListToStreamCall?_nil,
+        Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+      cases hst : (bsTy == WitnessIO.byteStreamTy) <;>
+        simp only [hst, Bool.false_eq_true, ↓reduceIte, Bool.true_and, Bool.false_and] at h
       · cases h
+      · split at h
+        · injection h with he; exact ⟨rfl, he.symm⟩
+        · cases h
 
 private theorem firstNilArm_plain {d : WitnessIO.DataByteListDesc} :
     ∀ {arms : List (Pat × Expr)} {e : Expr},
@@ -4640,6 +5620,207 @@ def smokeCheckZeroCopyByteList : String :=
 
 #guard smokeCheckZeroCopyByteList == "ok"
 
+/-! ### Soundness Regression & Negative-Control `#guard` Checks (`S5-06`, `S5-14`) -/
+
+-- 1. Guarded `dropFirstParam` rejects non-matching/dynamic moduli at call sites & bodies.
+#guard lowerCompressionCall
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"]
+    (some FieldLower.goldilocksModulus) ==
+  callE "addMod" [litE 97, vE "a", vE "b"]
+#guard lowerCompressionCall
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true "addMod" (some []) [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+    [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+    (some FieldLower.goldilocksModulus) ==
+  FieldLower.fieldAddE (vE "a") (vE "b")
+#guard (lowerCompressionFn
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true
+    { name := "addMod", params := [("m", .field), ("a", .field), ("b", .field)],
+      result := .field, body := vE "m" }
+    [] none false (some FieldLower.goldilocksModulus)).body == vE "m"
+
+-- 2. Bare `Blake3::hash` return-type check: rejects `Bytes::Stream → Bytes::Stream` when
+-- `byteListAsStream = false`, accepts `Bytes::Stream → [UInt32::U32; 8]`, and wraps with
+-- `IxVMIO::address_to_stream(Blake3::digest_bytes(Blake3::hash(_)))` when `byteListAsStream = true`.
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    WitnessIO.byteStreamTy [] none false == none
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    blake3DigestTy [] none false == some (callE "Blake3::hash" [vE "bs"])
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    WitnessIO.byteStreamTy [] none true ==
+  some (callE "IxVMIO::address_to_stream"
+    [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE "bs"]]])
+
+-- 3. Transitive `isHintSafeTy` / `isHintSafeTyTransitive`: rejects enums directly,
+-- transitively, or cyclically wrapping `DataByteListDesc`, while accepting flat enums.
+private def testHintEnums : List Aiur.Generic.EnumDecl :=
+  [ { name := "D5", constructors :=
+        [{ name := "Nil", fields := [] }, { name := "Cons", fields := [.field, .ptr (.named "D5" [])] }] }
+  , { name := "Wrap", constructors := [{ name := "mk", fields := [.named "D5" []] }] }
+  , { name := "Outer", constructors := [{ name := "mk", fields := [.tuple [.field, .named "Wrap" []]] }] }
+  , { name := "Loop", constructors := [{ name := "mk", fields := [.named "Loop" []] }] }
+  , { name := "FlatDW", constructors := [{ name := "mk", fields := List.replicate 8 .field }] } ]
+
+private def testHintDesc : WitnessIO.DataByteListDesc :=
+  { enumName := "D5", nilCtor := "Nil", consCtor := "Cons" }
+
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Wrap" []) == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Outer" []) == false
+#guard isHintSafeTy testHintDesc (.named "Outer" []) testHintEnums == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Loop" []) == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "FlatDW" []) == true
+#guard isHintSafeTy testHintDesc (.named "FlatDW" []) testHintEnums == true
+
+/-- Compile-time Goldilocks smoke check verifying `StarkWire`-style nominal struct lowering:
+`ExtGl` (`goldilocks.ext_{add,sub,mul,inv}`), `Digest32`/`Block16` (`blake3.compress` via
+`Blake3::iv` + `Blake3::compress`), and `ByteList → Digest32` (`blake3.hash` via `Blake3::hash`),
+elaborating cleanly through `Aiur.Modules.prepare` and passing `World.checkFunctions`,
+`Blake3Spec.checkBlake3World`, and `WitnessIO.checkIxvmIOFunctions`. -/
+def smokeCheckStarkWireIntrinsics : String :=
+  let extTy : Lower.Ty := .named "ExtGl" []
+  let u64bTy : Lower.Ty := .named "U64Bytes" []
+  let digbTy : Lower.Ty := .named "DigestBytes" []
+  let digTy : Lower.Ty := .named "Digest32" []
+  let blkTy : Lower.Ty := .named "Block16" []
+  let digFTy : Lower.Ty := .named "Digest32F" []
+  let blkFTy : Lower.Ty := .named "Block16F" []
+  let blTy : Lower.Ty := .named "ByteList" []
+  let u32Ty : Lower.Ty := TypedRep.u32Ty
+  let enums : List Aiur.Generic.EnumDecl :=
+    [ { name := "ExtGl"
+        constructors := [{ name := "mk", fields := [.field, .field, .field] }] }
+    , { name := "U64Bytes"
+        constructors := [{ name := "mk", fields := List.replicate 8 .field }] }
+    , { name := "DigestBytes"
+        constructors := [{ name := "mk", fields := List.replicate 4 u64bTy }] }
+    , { name := "Digest32"
+        constructors := [{ name := "mk", fields := List.replicate 8 u32Ty }] }
+    , { name := "Block16"
+        constructors := [{ name := "mk", fields := List.replicate 16 u32Ty }] }
+    , { name := "Digest32F"
+        constructors := [{ name := "mk", fields := List.replicate 8 .field }] }
+    , { name := "Block16F"
+        constructors := [{ name := "mk", fields := List.replicate 16 .field }] }
+    , { name := "ByteList"
+        constructors :=
+          [ { name := "Nil", fields := [] }
+          , { name := "Cons", fields := [.field, .ptr blTy] } ] } ]
+  let dummyExt : Expr := .construct "ExtGl" (some []) "mk" [litE 0, litE 0, litE 0]
+  let dummyU64b : Expr := .construct "U64Bytes" (some []) "mk" (List.replicate 8 (litE 0))
+  let dummyDigb : Expr := .construct "DigestBytes" (some []) "mk" (List.replicate 4 dummyU64b)
+  let dummyDig : Expr := .construct "Digest32" (some []) "mk"
+    (List.replicate 8 (callE "UInt32::from_field" [litE 0]))
+  let dummyBlk : Expr := .construct "Block16" (some []) "mk"
+    (List.replicate 16 (callE "UInt32::from_field" [litE 0]))
+  let dummyDigF : Expr := .construct "Digest32F" (some []) "mk" (List.replicate 8 (litE 0))
+  let dummyBlkF : Expr := .construct "Block16F" (some []) "mk" (List.replicate 16 (litE 0))
+  let fns : List Fn :=
+    [ { name := "ext_add", params := [("a", extTy), ("b", extTy)], result := extTy,
+        isInline := false, body := dummyExt }
+    , { name := "ext_sub", params := [("a", extTy), ("b", extTy)], result := extTy,
+        isInline := false, body := dummyExt }
+    , { name := "ext_mul", params := [("a", extTy), ("b", extTy)], result := extTy,
+        isInline := false, body := dummyExt }
+    , { name := "ext_inv", params := [("a", extTy)], result := extTy,
+        isInline := false, body := dummyExt }
+    , { name := "to_u64_bytes", params := [("v", .field)], result := u64bTy,
+        isInline := false, body := dummyU64b }
+    , { name := "b3_compress"
+        params := [("cv", digTy), ("m", blkTy), ("lo", u32Ty), ("hi", u32Ty),
+                   ("len", u32Ty), ("fl", u32Ty)]
+        result := digTy, isInline := false, body := dummyDig }
+    , { name := "b3_hash", params := [("bs", blTy)], result := digTy,
+        isInline := false, body := dummyDig }
+    , { name := "b3_compress_f"
+        params := [("cv", digFTy), ("m", blkFTy), ("lo", .field), ("hi", .field),
+                   ("len", .field), ("fl", .field)]
+        result := digFTy, isInline := false, body := dummyDigF }
+    , { name := "b3_mmcs"
+        params := [("a", digbTy), ("b", digbTy)]
+        result := digbTy, isInline := false, body := dummyDigb }
+    , { name := "b3_hash_f", params := [("bs", blTy)], result := digFTy,
+        isInline := false, body := dummyDigF }
+    , { name := "f0", params := [("x", .field)], result := .field, isInline := false
+        body :=
+          letE "bs" (.construct "ByteList" (some []) "Nil" []) <|
+          letE "e0" (.construct "ExtGl" (some []) "mk" [vE "x", litE 1, litE 2]) <|
+          letE "e1" (callE "ext_add" [vE "e0", vE "e0"]) <|
+          letE "e2" (callE "ext_sub" [vE "e1", vE "e0"]) <|
+          letE "e3" (callE "ext_mul" [vE "e2", vE "e1"]) <|
+          letE "e4" (callE "ext_inv" [vE "e3"]) <|
+          letE "ub" (callE "to_u64_bytes" [vE "x"]) <|
+          letE "d0" (callE "b3_hash" [vE "bs"]) <|
+          letE "u0" (callE "UInt32::from_field" [litE 0]) <|
+          letE "d1" (callE "b3_compress" [vE "d0", dummyBlk, vE "u0", vE "u0", vE "u0", vE "u0"]) <|
+          letE "df0" (callE "b3_hash_f" [vE "bs"]) <|
+          letE "df1" (callE "b3_compress_f" [vE "df0", dummyBlkF, litE 0, litE 0, litE 0, litE 0]) <|
+          letE "dm" (callE "b3_mmcs" [dummyDigb, dummyDigb]) <|
+          Lower.matchE (vE "e4")
+            [(.construct (.named "ExtGl" []) "mk" [.bind "c0", .wildcard, .wildcard],
+              Lower.matchE (vE "ub")
+                [(.construct (.named "U64Bytes" []) "mk"
+                    [.bind "b0", .wildcard, .wildcard, .wildcard,
+                     .wildcard, .wildcard, .wildcard, .wildcard],
+                  Lower.matchE (vE "d1")
+                    [(.construct (.named "Digest32" []) "mk"
+                        [.bind "w0", .wildcard, .wildcard, .wildcard,
+                         .wildcard, .wildcard, .wildcard, .wildcard],
+                      Lower.matchE (vE "df1")
+                        [(.construct (.named "Digest32F" []) "mk"
+                            [.bind "wf0", .wildcard, .wildcard, .wildcard,
+                             .wildcard, .wildcard, .wildcard, .wildcard],
+                          Lower.matchE (vE "dm")
+                            [(.construct (.named "DigestBytes" []) "mk"
+                                [.construct (.named "U64Bytes" []) "mk"
+                                    [.bind "mb0", .wildcard, .wildcard, .wildcard,
+                                     .wildcard, .wildcard, .wildcard, .wildcard],
+                                 .wildcard, .wildcard, .wildcard],
+                              Lower.addE (Lower.addE (Lower.addE (Lower.addE (vE "c0") (vE "b0")) (vE "wf0")) (vE "mb0"))
+                                (callE "Blake3::pack_word" [vE "w0"]))])])])])] } ]
+  let lp0 : LoweredProgram :=
+    { program := { functions := fns, enums := enums }
+      tier := .u64
+      exportReps := [.nat Lower.natLimit]
+      demand := {}
+      cert := default }
+  let cfg : CompressionConfig :=
+    { bindings :=
+        [ { fnName := "ext_add", op := .goldilocks .extAdd, canInline := true }
+        , { fnName := "ext_sub", op := .goldilocks .extSub, canInline := true }
+        , { fnName := "ext_mul", op := .goldilocks .extMul, canInline := true }
+        , { fnName := "ext_inv", op := .goldilocks .extInv, canInline := true }
+        , { fnName := "to_u64_bytes", op := .goldilocks .toU64Bytes, canInline := false }
+        , { fnName := "b3_compress", op := .blake3 .compress, canInline := true }
+        , { fnName := "b3_hash", op := .blake3 .hash, canInline := false }
+        , { fnName := "b3_compress_f", op := .blake3 .compress, canInline := true }
+        , { fnName := "b3_mmcs", op := .blake3 .mmcsCompress, canInline := true }
+        , { fnName := "b3_hash_f", op := .blake3 .hash, canInline := false } ]
+      enums := enums
+      enableGoldilocks := true
+      enableBlake3 := true
+      enableWitnessIO := false }
+  let lp1 := lowerCompressionProgram cfg lp0
+  -- Structured root (`f0`, no `main*`): `ByteList` enum must remain intact for entry attachment.
+  if !lp1.program.enums.any (·.name == "ByteList") then "fail: ByteList_eliminated_without_main"
+  else if !usesGoldilocksLibrary lp1.program.functions then "fail: goldilocks_not_lowered"
+  else if !usesBlake3Library lp1.program.functions then "fail: blake3_not_lowered"
+  else
+    let modProg := linkedProgramWith Aiur.Library.U32.Goldilocks.F
+      { linkBlake3 := true, witnessIO := false } lp1
+    match Aiur.Modules.prepare modProg ["Prog::f0"] with
+    | .error e => s!"prepare_error: {e}"
+    | .ok prep =>
+      let s := prep.environment.source
+      if !World.checkFunctions s lp1.program then
+        s!"fail: checkFunctions {reprStr (World.failing s lp1.program)}"
+      else if !Blake3Spec.checkBlake3World s then "fail: checkBlake3World"
+      else if !WitnessIO.checkIxvmIOFunctions s then "fail: checkIxvmIOFunctions"
+      else "ok"
+
+#guard smokeCheckStarkWireIntrinsics == "ok"
+
 end IxCC.AiurBackend.CompressionIntrinsics
 
 namespace IxCC.AiurBackend.CompiledCert
@@ -4683,8 +5864,31 @@ structure AliasedTypedCert {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
   entryNameEq : entry.resolved.name = spec.entry
   artifactKind : ArtifactKind
   artifactBytes : ByteArray
+  artifactBytesValid :
+    ArtifactBytesValid compiled physical dcfg measures plan artifactKind artifactBytes
   artifactDigest : Ixon.Address
   digestEq : artifactDigest = Ixon.Address.blake3Pure artifactBytes
+
+/-- `S8-05`: for any reusable `.program` `AliasedTypedCert`, `cert.artifactBytes` is literally
+the output of `Aiur.Artifact.package` on the certificate's own checked plan, and
+`cert.artifactDigest` is its exact pure-Lean BLAKE3 digest. -/
+theorem AliasedTypedCert.artifactBytes_eq_package {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat}
+    (cert : AliasedTypedCert (P := P) (shapeCert := shapeCert) (sched := sched) (lp := lp) prepared i)
+    (hkind : cert.artifactKind = .program) :
+    encodeCheckedPlan cert.compiled cert.physical cert.dcfg cert.measures cert.plan =
+      .ok cert.artifactBytes ∧
+    (∃ (ex : Aiur.Execution.Export G) (trace : ByteArray),
+      Aiur.Artifact.package ex Aiur.Library.U32.Goldilocks.modulus ZMod.val (some trace) =
+        .ok cert.artifactBytes) ∧
+    cert.artifactDigest = Ixon.Address.blake3Pure cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hpkg⟩ := encodeCheckedPlan_eq_package hv
+  exact ⟨hv, ⟨{ raw with bytecode }, trace, hpkg⟩, cert.digestEq⟩
 
 /-- `checkCompressionWorld` implies `checkAliasEntry` for the certificate's alias wrapper. -/
 theorem AliasedTypedCert.checkAliasEntry_eq_true

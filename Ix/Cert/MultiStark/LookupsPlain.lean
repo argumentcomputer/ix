@@ -514,7 +514,7 @@ theorem lookup_eval_congr_of_checkLookupsPlain {c : SysCircuit}
 /-! ## Executable `LookupsPlain` & `PlainOk` Validators for `CertiFri.Stark.Circuit`
 
 Mathlib-free executable checkers targeting `CertiFri.Stark.{Node, Graph, Circuit, System}`
-directly (closing `CertiFRI/TODO.md:106-111`):
+directly:
 - `certiFriNodeIsPlain`: `true` iff a `CertiFri.Stark.Node` reads neither a stage-2 column
   nor a public value (matching `CertiFri.Stark.Node.Plain`).
 - `certiFriPlainPrefixLen`: maximal prefix length `k ≤ nodes.size` of plain nodes.

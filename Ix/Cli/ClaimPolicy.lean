@@ -9,11 +9,15 @@ public import Ix.Cert.MultiStark.StarkKey
 /-! # The claims `ix verify` and `ix compress` accept by default
 
 A verified proof establishes its claim only as far as a theorem states it, and a
-claim can be conditional or state something other than typing. The proved
-theorem, `IxVM.Refinement.Endpoint.circuitComposed`, states `check` and
-`checkEnv` claims with no user axioms, no assumed leaves and no literal class,
-each only together with an accepted `binding` claim for the same role table
-(`statement` prints what it gives). These commands accept the typing claims
+claim can be conditional or state something other than typing. For the default
+certified compiled IxVM (`IxVM-C`), `IxCCAiur.IxVM.CompiledEndToEnd`,
+`Refine.H3.CompiledIxVMAggrE2E`, `Refine.H3.CompiledIxVMOuterE2E`,
+`Refine.H3.ConstructiveMultiHopE2E`, and `Refine.H3.CompiledIxVMDlcOuterE2E` cover
+direct, aggregated, and shrunk outer proofs; for the isolated independent-TCB
+Aiur-authored IxVM-A (`--ixvm-a`), `IxVM.Refinement.Endpoint.circuitComposed`
+states `check` and `checkEnv` claims with no user axioms, no assumed leaves, and no
+literal class, each together with an accepted `binding` claim for the same role table
+(`statement` prints what each route gives). These commands accept the typing claims
 `check` and `checkEnv`, and by default refuse one
 
 - that names another specification set than this build's. No flag accepts it:
@@ -39,6 +43,12 @@ A `catalog` claim is refused on every path but one, as a conjunction of member
 claims whose conditions it does not show: `ix verify --aggregate --ixc`
 recomputes the claim from the catalog's manifest and pieces and admits each
 member under the rules above (`Ix.Cli.CatalogAggregate.verifyCatalog`).
+
+Dynamic-linking claims (`--dynamic-claim`) are also refused by default: Tier-1
+`DynamicLinkStatement` (`0xE8 0x0D`) requires an explicit
+`--allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>` allowlist entry, and Mode-3a
+`LinkedClaim` (validators `12`/`13`) requires a separate
+`--allow-linked-circuit` entry pinning the full equality-bridge tuple.
 
 A claim under a role table other than the default one is accepted without
 `--allow-custom-binding` when the kernel's executable admission admits the table:
@@ -267,13 +277,16 @@ def kindRefusal (pol : Policy) : Ix.Claim → Option String
       with the IxCC certificate checker"
 
 /-- Why `pol` refuses `claim`, if it does. `bindingDischarged`: a binding proof
-for the claim's own role table was verified with it, which discharges an assumed
-binding; `assumptionsDischarged`: the proofs verified with it own every assumed
-leaf (a whole shard partition); `tableAdmitted`: the kernel admits the claim's
-role table (`Ix.Cli.TableAdmission.standing`), which a literal class never is. -/
+for the claim's own role table was verified with it, which discharges both an
+assumed binding and a custom role table (never a literal class);
+`assumptionsDischarged`: the proofs verified with it own every assumed leaf (a
+whole shard partition); `tableAdmitted`: whether the kernel's executable
+admission accepted the claim's role table (reported for diagnostics only; it
+does NOT relax `--allow-custom-binding`). -/
 def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false)
     (assumptionsDischarged : Bool := false) (tableAdmitted : Bool := false) :
     Except String (Option String) := do
+  let _ := tableAdmitted
   let spec ← Ix.SpecDigest.specDigest
   if let some named := specOf? claim then
     if named != spec then
@@ -285,12 +298,15 @@ def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false
         input's normal form is proved by no theorem); pass --allow-eval-claim to accept it"
   let some ctx := Ix.Claim.context? claim | return kindRefusal pol claim
   let default ← Ix.Kernel.Reader.defaultTableAddress
-  if !pol.customBinding && !(tableAdmitted && !ctx.literalClass) &&
+  if !pol.customBinding && !(bindingDischarged && !ctx.literalClass) &&
       (ctx.literalClass || ctx.binding != default) then
-    let what := if ctx.literalClass then s!"the literal class {ctx.binding}"
-      else s!"the role binding {ctx.binding}"
-    return some s!"the claim is relative to {what}, not the default role table {default}; \
-      pass --allow-custom-binding to accept it"
+    if ctx.literalClass then
+      return some s!"the claim is relative to the literal class {ctx.binding}, not the default \
+        role table {default}; pass --allow-custom-binding to accept it"
+    else
+      return some s!"the claim is relative to the role binding {ctx.binding}, not the default \
+        role table {default}; verify a binding proof for it (--binding-proof) or pass \
+        --allow-custom-binding to accept it"
   if !pol.axioms then
     if let some ax := ctx.axioms then
       return some s!"the claim depends on the user axioms {ax}; pass --allow-axioms to accept it"
@@ -307,14 +323,25 @@ def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false
 def specLine (spec named : Address) : String :=
   s!"specification set: {named}{if named == spec then ", this build's" else ", not this build's"}"
 
-/-- How a verified proof reaches its claim, for the report's `theorem` line: an
-IxVM proof of the claim itself (`IxVM::verify_claim`), an aggregation root
-(`MultiStark::ix_aggr`), or a compressed or shrunk proof of an aggregation root. -/
+/-- How a verified proof reaches its claim, for the report's `theorem` line: a handwritten
+IxVM proof (`IxVM::verify_claim`), a compiled IxVM proof (`--ixvm-compiled`, certified or
+explicitly opted-out uncertified), an aggregation root (`MultiStark::ix_aggr`, handwritten or
+compiled IxVM), or a compressed or shrunk proof of an aggregation root (handwritten or compiled
+IxVM). -/
 inductive Route where
   | direct
+  | compiledDirect (certified : Bool := true)
   | aggregate
-  | compressed
+  | compressed (devKeysOuter : Bool := false)
+  | compiledAggregated (uncertified : Bool := false) (fixedIxvmVk : Bool := false)
+  | compiledCompressed (uncertified : Bool := false) (zk : Bool := false)
+      (fixedIxvmVk : Bool := false) (devKeysOuter : Bool := false)
   deriving BEq, Repr, Inhabited
+
+/-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
+def Route.isDirect : Route → Bool
+  | .direct | .compiledDirect _ => true
+  | .aggregate | .compressed _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _ => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -328,8 +355,15 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
       s!"role table: any with the literal class {ctx.binding} (open; accepted under \
         --allow-custom-binding)"
     else if ctx.binding == default then s!"role table: {ctx.binding}, the default role table"
+    else if bindingDischarged then
+      if tableAdmitted then
+        s!"role table: {ctx.binding}, admitted by the kernel's executable admission and discharged \
+          by the verified binding proof for this table"
+      else
+        s!"role table: {ctx.binding}, discharged by the verified binding proof for this table"
     else if tableAdmitted then s!"role table: {ctx.binding}, admitted by the kernel's executable \
-      admission here (no theorem connects that admission to the table's validity under IxVM)"
+      admission here (no theorem connects that admission to the table's validity under IxVM; \
+      accepted under --allow-custom-binding)"
     else s!"role table: {ctx.binding}, not admitted here (open; accepted under \
       --allow-custom-binding)"
   let axioms := match ctx.axioms with
@@ -338,7 +372,7 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
         --allow-axioms)"
   let binding :=
     if !ctx.bindingAssumed then
-      if route != .direct then "role binding: not assumed by the root claim; validated by the \
+      if !route.isDirect then "role binding: not assumed by the root claim; validated by the \
         proofs under it (lazily, as far as each check uses the table, or by a binding proof the \
         aggregation verified)"
       else if bindingDischarged then "role binding: validated lazily by this proof (only the roles \
@@ -360,48 +394,182 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
   [specLine spec ctx.spec, table, axioms, binding, leaves]
 
 /-- What the theorem covering a typing claim gives, or that none covers it, for
-the report. `bindingDischarged`: a binding
-proof for the claim's own table was verified with it; `route`: how the proof
-reaches the claim. The proved statement is `IxVM.Refinement.Endpoint.circuitComposed`
-(`IxVM.Consistency.ComposedSpec`, `TableValid.lean`): of an accepted `binding`
-run and an accepted in-scope typing run under the same table, a BLAKE3 collision,
-or the table is valid and the claimed constants' environment has a model in every
-set theory. It is a statement about circuit runs, and about models, not typing by
-Lean's kernel; no theorem states an `eval` claim, a claim with user axioms,
-assumed leaves or a literal class, an aggregation root or a compressed proof. -/
+the report. `bindingDischarged`: a binding proof for the claim's own table was
+verified with it; `route`: how the proof reaches the claim (handwritten IxVM,
+certified or uncertified compiled IxVM, handwritten/compiled aggregation, or
+compressed/shrunk outer proof, including `--dev-keys` outer attribution).
+Handwritten direct runs cite `IxVM.Refinement.Endpoint.circuitComposed`;
+certified compiled IxVM runs cite `IxCCAiur.IxVM.CompiledEndToEnd` (direct),
+`Refine.H3.CompiledIxVMAggrE2E` (aggregated), and
+`Refine.H3.CompiledIxVMOuterE2E` + `OuterCompact.outerVerify{_zk,}_sound*`
+(shrunk outer proofs). All theorem statements concern models in set theory, not
+typing by Lean's kernel; no theorem covers `eval` claims, user axioms,
+undischarged assumed leaves or bindings, literal classes, uncertified compiled
+artifacts, or unpinned `--dev-keys` outer shrinker keys. -/
 def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (route : Route) :
     Option String :=
-  let typingScope (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
-    if route != .direct then
-      "theorem: none states an aggregation root: no theorem connects an accepted aggregation \
-        proof to its root claim" ++
-      (if route == .compressed then ", nor a compressed proof to the aggregation proof" else "") ++
-      ", and IxVM.Refinement.Endpoint.circuitComposed states single IxVM runs, each with an \
-        accepted binding run (Shape 18 Mode 2 equality-reflection roots use distinct validators \
-        14/15 and cannot produce a standard validator 3/4/5 root)"
-    else if ctx.axioms.isSome || asm.isSome || ctx.literalClass then
-      "theorem: none; IxVM.Refinement.Endpoint.circuitComposed states only check and check-env \
-        claims with no user axioms, no typing assumptions and no literal class, and no theorem \
-        states the composition of a shard partition"
+  let compiledTypingScope (certified : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
+    if !certified then
+      "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm); IxCCAiur.IxVM.CompiledEndToEnd covers only certified \
+        --params-entry builds (certified_build=true, certified_artifact=true, params_entry=true, \
+        fuel_erase_min>=2^55, static_hfuel_ok=true)"
+    else if ctx.axioms.isSome || ctx.literalClass then
+      "theorem: none; IxCCAiur.IxVM.CompiledEndToEnd / CompiledChain state unconditional model \
+        existence only for check and check-env claims with no user axioms and no literal class"
+    else if ctx.bindingAssumed && !bindingDischarged then
+      "theorem: none; claim assumes its role binding meets the specifications \
+        (bindingAssumed=true, accepted only under --allow-assumed-binding without \
+        --binding-proof); no compiled-IxVM soundness theorem covers an undischarged \
+        assumed-binding claim"
+    else if asm.isSome then
+      "theorem: conditional only; IxCCAiur.IxVM.CompiledChain covers sharded check and check-env \
+        claims only under ShardedLeafContract (at ~124b classical byte-ROM via CertiFRI), and no \
+        theorem states unconditional composition of a shard partition"
     else if bindingDischarged then
-      s!"theorem: IxVM.Refinement.Endpoint.circuitComposed, with the binding proof for role \
-        table {ctx.binding} verified in this run, states of IxVM circuit runs accepting the two \
-        claims: a BLAKE3 collision, or the table is valid and the claimed constants' environment, \
-        each constant as its record declares it, has a model in every set theory. It states no \
-        typing by Lean's kernel, and that this verifier's acceptance implies such circuit runs \
-        is not proved"
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + ModulesArtifact + CertiFRI ~123b classical \
+        byte-ROM), with the compiled-IxVM binding proof for role table {ctx.binding} verified in \
+        this run, states for the pinned Protocol v6 key (ixvmClaimLength=10): a BLAKE3 collision, \
+        or the role table is valid and the claimed constants' non-empty environment has a model \
+        in every set theory. It states no typing by Lean's kernel"
     else
-      s!"theorem: IxVM.Refinement.Endpoint.circuitComposed covers this claim only together with \
-        an accepted binding claim for role table {ctx.binding}, which this run did not verify \
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_single_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~124b classical byte-ROM) covers this \
+        single certified compiled IxVM run under the pinned Protocol v6 key (ixvmClaimLength=10), \
+        stating a BLAKE3 collision or a non-empty environment with a model in every set theory \
+        under Ix's kernel rules. Full two-run role-table validity \
+        (compiled_ixvm_certified_two_run_soundness, ~123b classical byte-ROM) additionally requires \
+        an accepted binding proof for role table {ctx.binding}, which this run did not verify \
         (ix verify --binding-proof)" ++
       (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
-      ". With one, it states of the two IxVM circuit runs: a BLAKE3 collision, or the table is \
-        valid and the claimed constants' environment has a model in every set theory; it states \
-        no typing by Lean's kernel"
+      "; it states no typing by Lean's kernel"
+  let compiledAggrScope (compressed uncertified zk fixedIxvmVk devKeysOuter : Bool)
+      (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
+    let aggrBridge :=
+      if fixedIxvmVk then
+        "Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk)"
+      else
+        "Ix.Cert.Aggr.HandwrittenAggrPcd"
+    let theoremName :=
+      if compressed then
+        if zk then
+          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+        else
+          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+      else
+        "Refine.H3.CompiledIxVMAggrE2E"
+    if compressed && devKeysOuter then
+      if uncertified then
+        s!"theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and UNCERTIFIED \
+          compiled IxVM artifact), which is outside the proved theorem envelope; {theoremName} \
+          covers only pinned shrinker keys in tools/formal-aiur.keys and certified \
+          --params-entry builds"
+      else
+        s!"theorem: none; WARNING: unpinned --dev-keys outer shrinker key (outer verifying key is \
+          not checked against tools/formal-aiur.keys and is outside the proved theorem envelope); \
+          {theoremName} covers only pinned shrinker keys"
+    else if uncertified then
+      s!"theorem: none; WARNING: verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm or unpinned --dev-keys), which is outside the proved theorem \
+        envelope; {theoremName} covers only certified --params-entry builds with authoritative \
+        pins (certified_build=true, certified_artifact=true, params_entry=true, \
+        fuel_erase_min>=2^55, static_hfuel_ok=true)"
+    else if ctx.axioms.isSome || ctx.literalClass then
+      s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
+        only for check and check-env claims with no user axioms and no literal class"
+    else if ctx.bindingAssumed then
+      s!"theorem: none; {theoremName} covers only claims whose role binding was validated or \
+        discharged (bindingAssumed=true is accepted only under --allow-assumed-binding)"
+    else if asm.isSome then
+      s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
+        only for closed check and check-env roots with no undischarged typing assumptions"
+    else if compressed then
+      if zk then
+        s!"theorem: {theoremName} (123-bit classical byte-ROM depth-d compiled-IxVM-in-aggregation PCD \
+          theorem over {aggrBridge} composed with CertiFRI's ~123.7-bit (123-bit simplified, \
+          outerVerify_zk_sound_bits_123 / pinned-VK outerVerify_zk_sound_pinnedVk_bits_123) hiding \
+          Protocol v6-zk compact outer STARK verifier soundness (matching BatchVerifier's live \
+          pinned-VK IXSTARK6 v3 path), under dependency acyclicity WellFounded Dep and the \
+          ChildKnowledgeAfter recursive-composition assumption) covers this compressed/shrunk hiding \
+          compiled-IxVM aggregation root; it states a BLAKE3 collision or a valid role table and a \
+          non-empty environment with a model in every set theory under Ix's kernel rules, and states \
+          no typing by Lean's kernel"
+      else
+        s!"theorem: {theoremName} \
+          (123-bit classical byte-ROM 3-stage depth-d compiled-IxVM-in-aggregation + compact outer \
+          STARK verifier soundness theorem over {aggrBridge}, under dependency acyclicity \
+          WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption) covers this \
+          compressed/shrunk certified compiled-IxVM aggregation root; it states a BLAKE3 collision or \
+          a valid role table and a non-empty environment with a model in every set theory under Ix's \
+          kernel rules, and states no typing by Lean's kernel"
+    else
+      s!"theorem: Refine.H3.CompiledIxVMAggrE2E (123-bit classical byte-ROM depth-d \
+        compiled-IxVM-in-aggregation PCD theorem over {aggrBridge}, Ix.Cert.Aggr.CompiledLeaf, and \
+        IxCCAiur.IxVM.CompiledEndToEnd, under dependency acyclicity WellFounded Dep and the \
+        ChildKnowledgeAfter recursive-composition assumption) covers this certified compiled-IxVM \
+        aggregation root under the pinned Protocol v6 keys; it states a BLAKE3 collision or a \
+        valid role table and a non-empty environment with a model in every set theory under Ix's \
+        kernel rules, and states no typing by Lean's kernel"
+  let typingScope (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
+    match route with
+    | .compiledDirect certified => compiledTypingScope certified ctx asm
+    | .compiledAggregated uncertified fixedIxvmVk =>
+        compiledAggrScope false uncertified false fixedIxvmVk false ctx asm
+    | .compiledCompressed uncertified zk fixedIxvmVk devKeysOuter =>
+        compiledAggrScope true uncertified zk fixedIxvmVk devKeysOuter ctx asm
+    | .compressed true =>
+      "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (outer verifying key is not \
+        checked against tools/formal-aiur.keys and is outside the proved theorem envelope)"
+    | .aggregate | .compressed false =>
+      "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
+        aggregated_root_checkEnv_sound) proves CheckEnv soundness over an accepted 19-shape \
+        aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
+        with Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth under the \
+        ChildKnowledgeAfter recursive-composition assumption (heuristic per-level error); \
+        IxVM.Refinement.Endpoint.circuitComposed covers each leaf IxVM run paired with a binding \
+        proof (Shape 18 Mode 2 equality-reflection roots use distinct validators 14/15 and cannot \
+        produce a standard validator 3/4/5 root)" ++
+      (if route == .compressed false then
+        "; a compressed/shrunk proof wraps the aggregation root through an outer STARK or legacy \
+          pairing layer whose end-to-end byte-level composition with the aggregation proof is \
+          stated separately"
+      else "")
+    | .direct =>
+      if ctx.axioms.isSome || asm.isSome || ctx.literalClass then
+        "theorem: none; IxVM.Refinement.Endpoint.circuitComposed states only check and check-env \
+          claims with no user axioms, no typing assumptions and no literal class, and no theorem \
+          states the composition of a shard partition"
+      else if bindingDischarged then
+        s!"theorem: IxVM.Refinement.Endpoint.circuitComposed, with the binding proof for role \
+          table {ctx.binding} verified in this run, states of IxVM circuit runs accepting the two \
+          claims: a BLAKE3 collision, or the table is valid and the claimed constants' environment, \
+          each constant as its record declares it, has a model in every set theory. It states no \
+          typing by Lean's kernel, and that this verifier's acceptance implies such circuit runs \
+          is not proved"
+      else
+        s!"theorem: IxVM.Refinement.Endpoint.circuitComposed covers this claim only together with \
+          an accepted binding claim for role table {ctx.binding}, which this run did not verify \
+          (ix verify --binding-proof)" ++
+        (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
+        ". With one, it states of the two IxVM circuit runs: a BLAKE3 collision, or the table is \
+          valid and the claimed constants' environment has a model in every set theory; it states \
+          no typing by Lean's kernel"
   match claim with
   | .eval .. => some "theorem: none; no theorem states an eval claim (that its output is its \
       input's normal form is proved by no theorem); accepted only under --allow-eval-claim"
   | .check ctx _ asm | .checkEnv ctx _ asm => some (typingScope ctx asm)
+  | .binding _ table =>
+    match route with
+    | .compiledDirect true =>
+      some s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~123b classical byte-ROM) pairs this \
+        compiled-IxVM binding proof for role table {table} with an accepted check or check-env \
+        proof under the same table"
+    | .compiledDirect false =>
+      some "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm)"
+    | _ => none
   | _ => none
 
 /-- What `claim` states, for the verifier's report: its kind, its subject, the
@@ -452,10 +620,10 @@ def statement (claim : Ix.Claim) (bindingDischarged : Bool := false)
 
 /-- Refuse `claim` (an error) unless the command line's policy admits it, and
 return what it states (`statement`), to print once its proof verifies. A claim
-under a role table other than the default one is admitted without
-`--allow-custom-binding` when the kernel admits the table
-(`Ix.Cli.TableAdmission.standing`) over `envs` or the environment
-`--binding-env` names; the environments are read only if the table needs them.
+under a role table other than the default one requires either a verified
+`binding` proof for that table (`bindingProof`) or `--allow-custom-binding`;
+kernel executable admission (`Ix.Cli.TableAdmission.standing`) is reported for
+diagnostics only and does not relax `--allow-custom-binding`.
 `bindingProof`: the role table of a `binding` claim whose proof was verified with
 this one; it discharges the claim's binding only when it is the claim's own table.
 `route`: how the proof reaches the claim. -/
@@ -514,21 +682,45 @@ def refusalEvalDischargedClaim (pol : Policy) (claim : Ix.DynamicLink.EvalDischa
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
   refusal pol stdClaim bindingDischarged assumptionsDischarged tableAdmitted
 
-/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK external verifying-key validator
-(`Ix.Cert.MultiStark.StarkKey.validateV6`). Enforces canonical `vk_digest`, topological DAG,
-derived `max_constraint_degree`, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
-preprocessed trailer, and full Protocol `v6` security floor, returning the 32-byte BLAKE3
-content `Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
+/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK Shape-17 external verifying-key validator
+(`Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6`). Enforces canonical `vk_digest`,
+topological DAG, derived `max_constraint_degree`, blowup budget, `quotientFits`,
+`lookup_prefix_len`, `Stage2` isolation, preprocessed trailer, full Protocol `v6` security floor
+and proved preset, AND rejects unsegmented ROM / witness-valued fixed-address keys
+(`!systemHasUnsegmentedRom`), returning the 32-byte BLAKE3 content
+`Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
 def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := do
-  let digest ← Ix.Cert.MultiStark.StarkKey.validateV6 bytes
+  let digest ← Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6 bytes
   if digest.size != 32 then
     throw s!"vk: unexpected digest length {digest.size} (expected 32)"
   pure ⟨digest⟩
 
-/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes purely in Lean
-(zero Rust FFI) before admitting a Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3). -/
-def validateExternalVkBytes (bytes : ByteArray) : IO Address :=
-  IO.ofExcept (validateExternalVkBytesPure bytes)
+/-- The Rust key decoder's validation of external verifying-key bytes (`stark_key::from_bytes`:
+structural DAG, derived degrees, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
+canonical `vk_digest`, preprocessed trailer, Protocol `v6` security floor), returning the
+32-byte BLAKE3 content digest of `bytes`. -/
+@[extern "rs_stark_key_validate_v6"]
+opaque validateExternalVkBytesRust (bytes : @& ByteArray) : IO ByteArray
+
+/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes before admitting a
+Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3): the pure-Lean validator
+(`validateExternalVkBytesPure`) and the Rust key decoder (`validateExternalVkBytesRust`) must
+both accept the bytes and agree on their digest, so that neither validator's checks are lost. -/
+def validateExternalVkBytes (bytes : ByteArray) : IO Address := do
+  let addr ← IO.ofExcept (validateExternalVkBytesPure bytes)
+  let digest ← validateExternalVkBytesRust bytes
+  unless digest == addr.hash do
+    throw (IO.userError s!"vk: the Lean and Rust key validators disagree on the digest \
+      ({addr} vs {Address.mk digest})")
+  pure addr
+
+/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes according to the active
+verification mode: when `pureOnly = true` (the `--aggr-vk` zero-FFI pure-Lean path), runs ONLY
+`validateExternalVkBytesPure` with zero Rust FFI; otherwise runs `validateExternalVkBytes`
+(Lean + Rust cross-check). -/
+def validateExternalVkBytesForMode (bytes : ByteArray) (pureOnly : Bool) : IO Address :=
+  if pureOnly then IO.ofExcept (validateExternalVkBytesPure bytes)
+  else validateExternalVkBytes bytes
 
 /-- Why `pol` refuses a validator `12`/`13` `LinkedClaim` (`linkedCircuits ≠ none`), if it does.
 Refused by default (`pol.allowedLinkedCircuits.isEmpty`) — even when `--allow-dynamic-circuit` is
@@ -596,21 +788,25 @@ Refused by default unless exact `(stmt.circuit.vkDigest, stmt.circuit.entryIdx, 
 is allowlisted via `--allow-dynamic-circuit`, when `validatedVkDigests = some vks` the VK digest
 was backed by host-validated bytes (`validateExternalVkBytes`), and when bridged:
 - `bridge.spec` equals this build's spec,
-- `bridge.binding` is the default role table, kernel-admitted (`tableAdmitted`), or accepted via
-  `--allow-custom-binding`, and
+- `bridge.binding` is the default role table, discharged by a verified binding proof
+  (`bindingDischarged`), or accepted via `--allow-custom-binding` (kernel `tableAdmitted`
+  alone does NOT relax `--allow-custom-binding`), and
 - codec-specific public I/O arities hold (`ixonAddrPair`: `8 + 8`, `ixonAddrSingle`: `8 + 0`). -/
 def refusalDynamicLinkStatement (pol : Policy) (stmt : Ix.DynamicLink.DynamicLinkStatement)
     (tableAdmitted : Bool := false)
-    (validatedVkDigests : Option (Array Address) := none) :
+    (validatedVkDigests : Option (Array Address) := none)
+    (bindingDischarged : Bool := false) :
     Except String (Option String) := do
+  let _ := tableAdmitted
   if let some b := stmt.bridge? then
     let spec ← Ix.SpecDigest.specDigest
     if b.spec != spec then
       return some s!"the dynamic-link bridge names specification set {b.spec}, not this build's {spec}"
     let default ← Ix.Kernel.Reader.defaultTableAddress
-    if !pol.customBinding && !tableAdmitted && b.binding != default then
+    if !pol.customBinding && !bindingDischarged && b.binding != default then
       return some s!"the dynamic-link bridge is relative to role binding {b.binding}, \
-        not the default role table {default}; pass --allow-custom-binding to accept it"
+        not the default role table {default}; verify a binding proof for it or pass \
+        --allow-custom-binding to accept it"
     match b.codec with
     | .ixonAddrPair =>
       if stmt.pubInputs.size != 8 || stmt.pubOutputs.size != 8 then
@@ -663,8 +859,116 @@ def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
         | .ok ec => pure (some (refusalEvalAssumedClaim ec))
         | .error _ =>
           match Ix.DynamicLink.deDynamicLink bytes with
-          | .ok dl => refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests
+          | .ok dl =>
+            refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests bindingDischarged
           | .error _ => throw claimErr
+
+/-- Render the human-readable statement (including honest `theorem:` attribution) for raw
+dynamic-claim bytes covering standard `Ix.Claim`, Shape-18 Mode 2 `EvalDischargedClaim`
+(validators `14`/`15`), Shape-18 Mode 3a `LinkedClaim` (validators `12`/`13`), and Tier-1
+Shape-17 `DynamicLinkStatement` (`0xE8 0x0D`). -/
+def statementDynamicBytes (bytes : ByteArray)
+    (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
+    (tableAdmitted : Bool := false) (route : Route := .aggregate) : Except String String := do
+  let spec ← Ix.SpecDigest.specDigest
+  let default ← Ix.Kernel.Reader.defaultTableAddress
+  let ixRules := "under Ix's kernel rules, which include equality reflection (a proved \
+    equation is a conversion), not Lean's kernel"
+  let routeUncertified := match route with
+    | .compiledDirect false => true
+    | .compiledAggregated true _ => true
+    | .compiledCompressed true _ _ _ => true
+    | .compiledCompressed _ _ _ true => true
+    | .compressed true => true
+    | _ => false
+  match Ix.Claim.de bytes with
+  | .ok c => statement c bindingDischarged assumptionsDischarged tableAdmitted route
+  | .error _ =>
+    match Ix.DynamicLink.deEvalDischargedClaim bytes with
+    | .ok dc =>
+      let (kindName, what, subject) := match dc.kind with
+        | .check const => ("check", s!"a constant type-checks {ixRules}", s!"the constant {const}")
+        | .checkEnv root =>
+          ("check-env", s!"every constant of an environment type-checks {ixRules}",
+            s!"the constants of the canonical tree with root {root}")
+      let conds :=
+        typingConditions spec default dc.ctx dc.assumptions bindingDischarged
+          assumptionsDischarged tableAdmitted route ++
+        [s!"eval discharge: Shape 18 Mode 2 equality reflection (validator {dc.validator}; \
+          accepted under --allow-eval-claim)"]
+      let thm :=
+        s!"theorem: none; Shape 18 Mode 2 equality-reflection roots (validator {dc.validator}) \
+          rewrite along proved @Eq equations and are covered by no soundness theorem (distinct \
+          from direct typing validators 3/4); accepted only under --allow-eval-claim"
+      let head := [s!"kind: {kindName} ({what})", s!"subject: {subject}", thm, "conditions:"]
+      return "\n".intercalate (head.map ("  " ++ ·) ++ conds.map ("    " ++ ·))
+    | .error _ =>
+      match Ix.DynamicLink.deLinkedClaim bytes with
+      | .ok lc =>
+        let (kindName, what, subject) := match lc.kind with
+          | .check const => ("check", s!"a constant type-checks {ixRules}", s!"the constant {const}")
+          | .checkEnv root =>
+            ("check-env", s!"every constant of an environment type-checks {ixRules}",
+              s!"the constants of the canonical tree with root {root}")
+        let conds :=
+          typingConditions spec default lc.ctx lc.assumptions bindingDischarged
+            assumptionsDischarged tableAdmitted route ++
+          [s!"linked circuits: {lc.linkedCircuits} (validator {lc.validator}; explicitly allowlisted)"]
+        let isCheckEnv := match lc.kind with
+          | .checkEnv _ => true
+          | .check _ => false
+        let thm :=
+          if routeUncertified then
+            "theorem: none; verification ran with an uncertified or unpinned compiled IxVM \
+              artifact or --dev-keys outer keys (not production-secure)"
+          else if lc.evalAssumptions.isSome then
+            s!"theorem: none; Shape 18 Mode 3a linked claim (validator {lc.validator}) retains \
+              undischarged eval assumptions"
+          else if !isCheckEnv then
+            s!"theorem: none; Mode-3a theorem attribution covers closed linked CheckEnv roots \
+              only, not single-constant linked check claims (validator {lc.validator})"
+          else if lc.ctx.axioms.isSome || lc.ctx.literalClass || lc.ctx.bindingAssumed ||
+              lc.assumptions.isSome then
+            "theorem: none; Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
+              (and Refine.H3.CompiledIxVMAggrE2E / Refine.H3.CompiledIxVMDlcOuterE2E) cover only \
+              closed Mode-3a linked check-env roots with no user axioms, no literal class, no open \
+              assumed binding, and no undischarged typing assumptions"
+          else
+            s!"theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
+              (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap \
+              / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap / \
+              Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-18 \
+              Mode-3a linked-circuit soundness (validator {lc.validator}, linkedCircuits \
+              {lc.linkedCircuits}) under WellFounded Dep, ChildKnowledgeAfter, and out-of-band \
+              TraceRelation/EvalSound premises for each allowlisted --allow-linked-circuit \
+              external VK validated via --dynamic-vk (distinct from unlinked validator 3/4/5 \
+              aggregated_root_checkEnv_sound)"
+        let head := [s!"kind: {kindName} ({what})", s!"subject: {subject}", thm, "conditions:"]
+        return "\n".intercalate (head.map ("  " ++ ·) ++ conds.map ("    " ++ ·))
+      | .error _ =>
+        match Ix.DynamicLink.deDynamicLink bytes with
+        | .ok dl =>
+          let bridgeDesc := match dl.bridge? with
+            | none => "none"
+            | some b => s!"spec={b.spec}, binding={b.binding}, target={b.targetConst}, codec={repr b.codec}, cert={b.certConst}"
+          let thm :=
+            if routeUncertified then
+              "theorem: none; verification ran with an uncertified or unpinned compiled IxVM \
+                artifact or --dev-keys outer keys (not production-secure)"
+            else
+              "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound \
+                (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
+                / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
+                Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
+                DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
+                WellFounded Dep, ChildKnowledgeAfter, and out-of-band TraceRelation + \
+                EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \
+                external VK validated via --dynamic-vk"
+          return s!"  kind: dynamic-link (external Multi-STARK circuit execution)\n  \
+            subject: {dl.circuit.vkDigest}:{dl.circuit.entryIdx} ({dl.pubInputs.size} inputs, {dl.pubOutputs.size} outputs)\n  \
+            {thm}\n  \
+            conditions:\n    bridge: {bridgeDesc}\n    allowlist: explicitly allowlisted"
+        | .error err => throw s!"unrecognized dynamic claim bytes: {err}"
 
 /-- CLI-facing admission over raw claim bytes covering standard `Ix.Claim`, Mode-2
 `EvalDischargedClaim` (validators `14`/`15`), Mode-3a `LinkedClaim` (validators `12`/`13`),
@@ -676,7 +980,8 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
     (linkedEntries : Option (Array Ix.DynamicLink.LinkedCircuitEntry) := none)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
     (envs : IO (List Ixon.Env) := pure [])
-    (validatedVkDigests : Option (Array Address) := none) : IO String := do
+    (validatedVkDigests : Option (Array Address) := none)
+    (route : Route := .aggregate) : IO String := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let ctx? : Option Ix.ClaimContext :=
     match Ix.Claim.de bytes with
@@ -711,32 +1016,7 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""
     throw (IO.userError s!"refused: {why}{detail}")
-  match Ix.Claim.de bytes with
-  | .ok c => IO.ofExcept (statement c bindingDischarged assumptionsDischarged tableAdmitted .aggregate)
-  | .error _ =>
-    match Ix.DynamicLink.deEvalDischargedClaim bytes with
-    | .ok dc =>
-      let stdClaim : Ix.Claim := match dc.kind with
-        | .check const => .check dc.ctx const dc.assumptions
-        | .checkEnv root => .checkEnv dc.ctx root dc.assumptions
-      let base ← IO.ofExcept (statement stdClaim bindingDischarged assumptionsDischarged tableAdmitted .aggregate)
-      pure s!"{base}\n    eval discharge: Shape 18 Mode 2 equality reflection (validator {dc.validator}; accepted under --allow-eval-claim)"
-    | .error _ =>
-      match Ix.DynamicLink.deLinkedClaim bytes with
-      | .ok lc =>
-        let stdClaim : Ix.Claim := match lc.kind with
-          | .check const => .check lc.ctx const lc.assumptions
-          | .checkEnv root => .checkEnv lc.ctx root lc.assumptions
-        let base ← IO.ofExcept (statement stdClaim bindingDischarged assumptionsDischarged tableAdmitted .aggregate)
-        pure s!"{base}\n    linked circuits: {lc.linkedCircuits} (validator {lc.validator}; explicitly allowlisted)"
-      | .error _ =>
-        match Ix.DynamicLink.deDynamicLink bytes with
-        | .ok dl =>
-          let bridgeDesc := match dl.bridge? with
-            | none => "none"
-            | some b => s!"spec={b.spec}, binding={b.binding}, target={b.targetConst}, codec={repr b.codec}, cert={b.certConst}"
-          pure s!"  kind: dynamic-link (external Multi-STARK circuit execution)\n  subject: {dl.circuit.vkDigest}:{dl.circuit.entryIdx} ({dl.pubInputs.size} inputs, {dl.pubOutputs.size} outputs)\n  conditions:\n    bridge: {bridgeDesc}\n    allowlist: explicitly allowlisted"
-        | .error err => throw (IO.userError s!"unrecognized dynamic claim bytes: {err}")
+  IO.ofExcept (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route)
 
 end Ix.Cli.ClaimPolicy
 

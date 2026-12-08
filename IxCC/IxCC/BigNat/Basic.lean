@@ -17,11 +17,11 @@ together with its canonical normal-form invariant `WF`, mathematical denotation
   `ofSmall`, `toSmall?`) are monomorphic, first-order, tail-recursive, and never
   construct or manipulate `Nat` values `≥ 2^63`. `toNat` and `toNatPrefix` are
   specification functions (proof/test only).
-- **Ownership contract (for Wave 3 `@unique` / `@borrowed` compilation):**
-  - `normalize (@unique xs : Array UInt64) : Array UInt64` — trims trailing zeros in place via `Array.pop`.
-  - `setLimb (@unique xs : Array UInt64) (i : Nat) (v : UInt64) : Array UInt64` — updates in place via `Array.set`.
-  - `padZeros (@unique xs : Array UInt64) (target : Nat) : Array UInt64` — extends in place via `Array.push`.
-  - `getLimb`, `isZero`, `slice`, `toSmall?` — `@borrowed xs`.
+- **Ownership contract (for Wave 3 `@[unique]` / `@[borrowed]` compilation):**
+  - `normalize (@[unique] xs : Array UInt64) : Array UInt64` — trims trailing zeros in place via `Array.pop`.
+  - `setLimb (@[unique] xs : Array UInt64) (i : Nat) (v : UInt64) : Array UInt64` — updates in place via `Array.set`.
+  - `padZeros (@[unique] xs : Array UInt64) (target : Nat) : Array UInt64` — extends in place via `Array.push`.
+  - `getLimb`, `isZero`, `slice`, `toSmall?` — `@[borrowed] xs`.
 
 ## References
 
@@ -39,14 +39,14 @@ def zero : Array UInt64 := #[]
 /-- Canonical representation of `1`. -/
 def one : Array UInt64 := #[1]
 
-/-- Test whether a canonical `BigNat` is zero (`@borrowed xs`). -/
+/-- Test whether a canonical `BigNat` is zero (`@[borrowed] xs`). -/
 @[inline] def isZero (xs : Array UInt64) : Bool := xs.size == 0
 
-/-- Total, bounds-safe limb read returning `0` past the end (`@borrowed xs`). -/
+/-- Total, bounds-safe limb read returning `0` past the end (`@[borrowed] xs`). -/
 @[inline] def getLimb (xs : Array UInt64) (i : Nat) : UInt64 :=
   if h : i < xs.size then xs[i] else 0
 
-/-- Total, bounds-safe in-place limb write (`@unique xs`). -/
+/-- Total, bounds-safe in-place limb write (`@[unique] xs`). -/
 @[inline] def setLimb (xs : Array UInt64) (i : Nat) (v : UInt64) : Array UInt64 :=
   if h : i < xs.size then xs.set i v else xs
 
@@ -65,7 +65,7 @@ Specification/proof only — never called by runtime routines. -/
 def toNat (xs : Array UInt64) : Nat :=
   toNatPrefix xs xs.size
 
-/-- Tail-recursive helper building `n` zero limbs (`@unique acc`). -/
+/-- Tail-recursive helper building `n` zero limbs (`@[unique] acc`). -/
 def mkZerosLoop (rem : Nat) (acc : Array UInt64) : Array UInt64 :=
   match rem with
   | 0 => acc
@@ -75,25 +75,25 @@ def mkZerosLoop (rem : Nat) (acc : Array UInt64) : Array UInt64 :=
 def mkZeros (n : Nat) : Array UInt64 :=
   mkZerosLoop n (Array.mkEmpty n)
 
-/-- Tail-recursive helper extending `xs` with zero limbs to at least `target` limbs (`@unique xs`). -/
+/-- Tail-recursive helper extending `xs` with zero limbs to at least `target` limbs (`@[unique] xs`). -/
 def padZerosLoop (rem : Nat) (xs : Array UInt64) : Array UInt64 :=
   match rem with
   | 0 => xs
   | k + 1 => padZerosLoop k (xs.push 0)
 
-/-- Extend `xs` with trailing zeros until `xs.size ≥ target` (`@unique xs`).
+/-- Extend `xs` with trailing zeros until `xs.size ≥ target` (`@[unique] xs`).
 Allocates a fresh zero array when `xs` is empty so empty constants are never mutated. -/
 def padZeros (xs : Array UInt64) (target : Nat) : Array UInt64 :=
   if xs.size == 0 then mkZeros target
   else if xs.size < target then padZerosLoop (target - xs.size) xs else xs
 
-/-- Tail-recursive helper copying `rem` limbs starting at `idx` (`@borrowed xs`, `@unique acc`). -/
+/-- Tail-recursive helper copying `rem` limbs starting at `idx` (`@[borrowed] xs`, `@[unique] acc`). -/
 def sliceLoop (xs : Array UInt64) (idx rem : Nat) (acc : Array UInt64) : Array UInt64 :=
   match rem with
   | 0 => acc
   | k + 1 => sliceLoop xs (idx + 1) k (acc.push (getLimb xs idx))
 
-/-- Copy limbs `[lo, min hi xs.size)` into a fresh array (`@borrowed xs`). -/
+/-- Copy limbs `[lo, min hi xs.size)` into a fresh array (`@[borrowed] xs`). -/
 def slice (xs : Array UInt64) (lo hi : Nat) : Array UInt64 :=
   let hi' := if hi ≤ xs.size then hi else xs.size
   if lo < hi' then
@@ -101,7 +101,7 @@ def slice (xs : Array UInt64) (lo hi : Nat) : Array UInt64 :=
     sliceLoop xs lo len (Array.mkEmpty len)
   else #[]
 
-/-- Trim trailing zero limbs in place via `Array.pop` (`@unique xs`). -/
+/-- Trim trailing zero limbs in place via `Array.pop` (`@[unique] xs`). -/
 def normalize (xs : Array UInt64) : Array UInt64 :=
   if h : 0 < xs.size then
     if xs[xs.size - 1] == 0 then
@@ -135,7 +135,7 @@ def ofNat (n : Nat) : Array UInt64 :=
   ofNatLoop n #[]
 
 /-- Demote a canonical `BigNat` to `some n` iff its value is `< 2^63`, else `none`.
-Uses `(v >>> 63) == 0` so no `Nat` literal `≥ 2^63` is constructed (`@borrowed xs`). -/
+Uses `(v >>> 63) == 0` so no `Nat` literal `≥ 2^63` is constructed (`@[borrowed] xs`). -/
 def toSmall? (xs : Array UInt64) : Option Nat :=
   if h : xs.size = 0 then
     some 0

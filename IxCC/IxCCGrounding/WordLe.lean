@@ -1,5 +1,6 @@
 import IxCCGrounding.Apply
 import IxCCGrounding.Lits
+import IxCC.Ground.WordCheck
 
 /-!
 # `Nat.le` at literal instances (`IxCCGrounding.WordLe`, step W)
@@ -21,8 +22,7 @@ open Ix.Kernel.SetModel
 
 universe w
 
-/-- `Nat.le a b` as a kernel term over the key `kLe`. -/
-def leApp (kLe : KKey) (a b : KExpr) : KExpr := .app (.app (.const kLe []) a) b
+-- `leApp` lives in production `IxCC.Ground.WordCheck`.
 
 /-- **`Nat.le` and its two constructors as the word case reads them** (decided by the check): `Nat.le`
 an inductive of type `Nat → Nat → Prop` with no level parameter; `refl` of type `∀ n, Nat.le n n`;

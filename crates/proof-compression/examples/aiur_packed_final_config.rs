@@ -29,7 +29,7 @@ use ix_proof_compression::{
     },
     pairing::final_program::Configuration,
   },
-  pipeline::SetupConfig,
+  kzg::setup::SetupConfig,
 };
 use std::{fs, path::Path};
 

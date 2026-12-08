@@ -53,6 +53,12 @@
 //! device planning does not reserve the record beside the proving peak.
 //! `AIUR_GPU_TRACE_RELEASE=0` pins the record instead; device planning then
 //! charges it.
+//!
+//! When `multi-stark` falls back to host row downloads via
+//! [`DeviceTrace::write_rows`], rows are populated and downloaded in bounded
+//! 64 MiB GPU scratch tiles (`WRITE_ROWS_TILE_BYTES`), halving the tile size
+//! and trimming cached CUDA pools on allocation failure so fallback never
+//! requires a single multi-GiB temporary device buffer.
 use super::{
   planning::HostCause,
   streaming::{BatchLayout, ShardLayout},
@@ -273,9 +279,9 @@ pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
   )?;
   let total = total as u64;
   let reserve = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES") {
-    Ok(value) => value.parse::<u64>().map_err(|_| {
+    Ok(value) => value.parse::<u64>().map_err(|e| {
       format!(
-        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}"
+        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}: {e}"
       )
     })?,
     Err(_) => 0,
@@ -291,6 +297,15 @@ fn device_free(device: i32) -> u64 {
   if status == 0 { free as u64 } else { 0 }
 }
 
+/// CUDA runtime status code for `cudaErrorMemoryAllocation`.
+const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
+
+/// Maximum GPU scratch tile size used when downloading host-requested rows in
+/// [`DeviceTrace::write_rows`]. Keeping each tile bounded (64 MiB) avoids
+/// multi-GiB temporary device allocations when multi-stark falls back to host
+/// `write_rows` under tight VRAM pressure.
+const WRITE_ROWS_TILE_BYTES: usize = 64 << 20;
+
 /// A device allocation, freed on drop.
 struct Buffer {
   device: i32,
@@ -303,10 +318,17 @@ impl Buffer {
   fn new(device: i32, bytes: usize) -> Result<Self, String> {
     let mut pointer = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid for writing.
-    check(
-      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) },
-      "GPU population allocation",
-    )?;
+    let mut status =
+      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    if status == CUDA_ERROR_MEMORY_ALLOCATION {
+      // Return idle default-pool pages retained by other streams/provers to
+      // the driver before retrying the allocation once.
+      multi_stark::cuda::release_device_memory();
+      pointer = std::ptr::null_mut();
+      // SAFETY: the out-pointer is valid for writing.
+      status = unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    }
+    check(status, "GPU population allocation")?;
     Ok(Self { device, pointer })
   }
   fn upload<T: Copy>(device: i32, data: &[T]) -> Result<Self, String> {
@@ -873,19 +895,24 @@ fn pooled_scratch(workspaces: &[u64]) -> u64 {
 
 /// A launch's scratch and failure report, reused across tiles.
 struct Workspace {
+  device: i32,
   scratch: Buffer,
   /// Words `scratch` holds.
   capacity: u64,
   error: Buffer,
   /// Page-locked host copy of `error`, written by each launch.
   status: NonNull<AiurPopulationError>,
+  /// Set before an async launch that writes `status` and cleared after the
+  /// launch synchronizes. When an error path drops the workspace early,
+  /// `Drop` synchronizes the stream before freeing `status`.
+  in_flight: bool,
 }
 // SAFETY: the buffers are owned by this value and used by one launch at a time.
 unsafe impl Send for Workspace {}
 impl Workspace {
   fn new(device: i32, capacity: u64) -> Result<Self, String> {
     let bytes = usize::try_from(capacity.saturating_mul(8))
-      .map_err(|_| "population scratch size overflow")?;
+      .map_err(|e| format!("population scratch size overflow: {e}"))?;
     let scratch = Buffer::new(device, bytes)?;
     let error = Buffer::new(device, size_of::<AiurPopulationError>())?;
     // Synchronize once so stream-ordered allocations are safe to reuse or drop
@@ -899,11 +926,16 @@ impl Workspace {
       size_of::<AiurPopulationError>(),
       "GPU population status allocation",
     )?;
-    Ok(Self { scratch, capacity, error, status })
+    Ok(Self { device, scratch, capacity, error, status, in_flight: false })
   }
 }
 impl Drop for Workspace {
   fn drop(&mut self) {
+    if self.in_flight {
+      // SAFETY: synchronizes the calling thread's per-thread stream before
+      // releasing page-locked `status` and device buffers.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
     // SAFETY: allocated by `aiur_gpu_host_alloc`, freed once.
     unsafe { aiur_gpu_host_free(self.status.as_ptr().cast()) };
   }
@@ -941,23 +973,33 @@ pub(super) struct DevicePlans {
 }
 
 fn map_kind(name: &str) -> Option<u32> {
-  crate::trace::DEVICE_MAPS.iter().position(|&m| m == name).map(|i| i as u32)
+  crate::trace::DEVICE_MAPS
+    .iter()
+    .position(|&m| m == name)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 fn hint_kind(channel: &str) -> Option<u32> {
   crate::trace::DEVICE_HINTS
     .iter()
     .position(|&h| h == channel)
-    .map(|i| i as u32)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 /// The device kind of a hint step: a word hint, or an arena read for a
 /// channel keyed by two fields with field outputs, which a record can bind
-/// to [`DeviceArenas`].
+/// to [`DeviceArenas`]. Host-only witness/metadata channels (`ixcc.guess.*`,
+/// `ixvm.params.*`, `stark.io.info`, `kzg.io.div`) are excluded.
 fn step_hint_kind(action: &Action) -> Option<u32> {
   let Action::Hint { channel, key_type, r#type, .. } = action else {
     return None;
   };
+  if channel.starts_with("ixcc.guess.")
+    || channel.starts_with("ixvm.params.")
+    || matches!(channel.as_str(), "stark.io.info" | "kzg.io.div")
+  {
+    return None;
+  }
   hint_kind(channel).or_else(|| {
     let fields = |ty: &Type, n: Option<usize>| match ty {
       Type::Tuple { items } => {
@@ -1287,6 +1329,20 @@ impl DevicePlans {
     pooled_scratch(&workspaces)
   }
 
+  /// The function circuits the device can populate for `record`: device
+  /// circuits whose arena-read sites all bind the record's device arenas.
+  pub(super) fn supported<B: WitnessField>(
+    &self,
+    record: &Execution<B>,
+  ) -> Vec<bool> {
+    let arenas = self.record_arenas(record);
+    (0..self.circuits.len())
+      .map(|ci| {
+        self.circuits[ci] && self.reads_arenas(record, arenas.as_ref(), ci)
+      })
+      .collect()
+  }
+
   /// The function circuits the device populates for `record`: the device
   /// circuits its planner admitted.
   pub(super) fn enabled<B: WitnessField>(
@@ -1304,14 +1360,20 @@ impl DevicePlans {
   }
 
   /// The advice arenas `record` binds to its arena-read sites: those of the
-  /// first site that has any.
+  /// first enabled device circuit site that has any.
   pub(super) fn record_arenas<B: WitnessField>(
     &self,
     record: &Execution<B>,
   ) -> Option<Arc<dyn DeviceArenas>> {
-    self.arena_sites.iter().flatten().find_map(|&(f, i)| {
-      record.hints.sites.get(f)?.get(i)?.as_ref()?.arenas.clone()
-    })
+    self
+      .arena_sites
+      .iter()
+      .zip(&self.circuits)
+      .filter(|&(_, &on)| on)
+      .flat_map(|(sites, _)| sites)
+      .find_map(|&(f, i)| {
+        record.hints.sites.get(f)?.get(i)?.as_ref()?.arenas.clone()
+      })
   }
 
   /// Whether every arena-read site of circuit `ci` reads `arenas` in
@@ -1408,8 +1470,9 @@ impl DevicePlans {
       + allocated(self.constants.len() as u128 * 8)
       + allocated(8)
       + allocated(self.callees.len() as u128 * size_of::<AiurCallee>() as u128);
+    let supported = self.supported(record);
     let mut sources: Vec<Source> = self.callees.clone();
-    for (ci, &on) in self.circuits.iter().enumerate() {
+    for (ci, &on) in supported.iter().enumerate() {
       if on {
         sources
           .extend(backend.members[ci].iter().map(|&f| Source::Function(f)));
@@ -1443,7 +1506,7 @@ impl DevicePlans {
     }
     let circuits = (0..self.circuits.len())
       .map(|ci| {
-        if !self.circuits[ci] {
+        if !supported[ci] {
           return CircuitModel {
             read: vec![],
             members: 0,
@@ -1492,7 +1555,8 @@ impl DevicePlans {
     prefetch: bool,
   ) -> Result<RecordModel, String> {
     let mut model = self.record_model(backend, record)?;
-    let image = Image::of(backend, self, record, &self.circuits)?;
+    let supported = self.supported(record);
+    let image = Image::of(backend, self, record, &supported)?;
     let sharding = Sharding::new(&image, self, backend, record);
     let tables = &record.queries.tables;
     let circuits = image.circuits.len();
@@ -1523,7 +1587,9 @@ impl DevicePlans {
             let Source::Function(f) = image.tables[m.table].source else {
               continue;
             };
-            let first = m.first as usize;
+            let Ok(first) = usize::try_from(m.first) else {
+              continue;
+            };
             let lo = slice_lo.max(first);
             let hi = slice_hi.min(first + tables[f].len());
             if lo >= hi {
@@ -1601,7 +1667,9 @@ impl DevicePlans {
                   let Source::Function(f) = image.tables[m.table].source else {
                     continue;
                   };
-                  let first = m.first as usize;
+                  let Ok(first) = usize::try_from(m.first) else {
+                    continue;
+                  };
                   let lo = slice_lo.max(first);
                   let hi = slice_hi.min(first + tables[f].len());
                   if lo < hi {
@@ -1637,6 +1705,7 @@ impl DevicePlans {
   ) -> Result<Option<(Vec<(u64, u64, f64)>, u64)>, String> {
     let model = self.record_model_for(backend, record, layout, true)?;
     let Some(shards) = &model.shards else { return Ok(None) };
+    let supported = self.supported(record);
     let image = &shards.image;
     let sharding = Sharding::new(image, self, backend, record);
     let sizes = layout
@@ -1645,8 +1714,8 @@ impl DevicePlans {
       .enumerate()
       .map(|(s, shard)| {
         let rows = image.shard_rows(&sharding, record, shard, |_| true)?;
-        let bound = u64::try_from(shards.shard_bytes(s, &self.circuits))
-          .unwrap_or(u64::MAX);
+        let bound =
+          u64::try_from(shards.shard_bytes(s, &supported)).unwrap_or(u64::MAX);
         Ok((bound, rows.bytes, rows.seconds))
       })
       .collect::<Result<_, String>>()?;
@@ -1868,7 +1937,11 @@ impl DevicePlans {
     let arena_sites = backend
       .members
       .iter()
-      .map(|members| {
+      .zip(&circuits)
+      .map(|(members, &on)| {
+        if !on {
+          return vec![];
+        }
         members
           .iter()
           .flat_map(|&f| {
@@ -1920,7 +1993,7 @@ impl DevicePlans {
       *reasons.entry(causes.join("+")).or_default() += 1;
     }
     let mut reasons: Vec<_> = reasons.into_iter().collect();
-    reasons.sort_by(|a, b| b.1.cmp(&a.1));
+    reasons.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     let reasons: Vec<String> = reasons
       .iter()
       .map(|(causes, count)| format!("{count} {causes}"))
@@ -2520,8 +2593,10 @@ impl Image {
         };
         Ok((
           table_of[&source],
-          u32::try_from(inputs).map_err(|_| "callee width overflow")?,
-          u32::try_from(outputs).map_err(|_| "callee width overflow")?,
+          u32::try_from(inputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
+          u32::try_from(outputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
         ))
       })
       .collect::<Result<_, String>>()?;
@@ -2542,7 +2617,7 @@ impl Image {
           table: table_of[&Source::Function(f)],
           code_offset: offsets[f],
           code_len: u32::try_from(program.code.len())
-            .map_err(|_| "device plan too long")?,
+            .map_err(|e| format!("device plan too long: {e}"))?,
           scratch: program.scratch,
           inputs: program.inputs,
           outputs: program.outputs,
@@ -2552,7 +2627,8 @@ impl Image {
         scratch = scratch.max(program.scratch);
       }
       let lanes = backend.circuit_lanes[ci];
-      let real = usize::try_from(first).map_err(|_| "row count overflow")?;
+      let real = usize::try_from(first)
+        .map_err(|e| format!("row count overflow: {e}"))?;
       let phys_rows = real.div_ceil(lanes);
       heights[ci] = if phys_rows == 0 {
         0
@@ -2563,7 +2639,7 @@ impl Image {
         members,
         real: first,
         width: u32::try_from(backend.system.circuits[ci].main_width)
-          .map_err(|_| "circuit width overflow")?,
+          .map_err(|e| format!("circuit width overflow: {e}"))?,
         scratch,
         lanes: u32::try_from(lanes)
           .map_err(|e| format!("circuit lanes overflow: {e}"))?,
@@ -2671,7 +2747,8 @@ impl Image {
         );
       }
     }
-    u64::try_from(bytes).map_err(|_| "device record size overflow".into())
+    u64::try_from(bytes)
+      .map_err(|e| format!("device record size overflow: {e}"))
   }
 
   /// Allocates the record on `device`, filling each query table's rows,
@@ -2795,6 +2872,8 @@ impl Image {
     let mut callees = Vec::with_capacity(self.callees.len());
     for (slot, &(table, inputs, outputs)) in self.callees.iter().enumerate() {
       let TableImage { stride, .. } = self.tables[table];
+      let stride = u32::try_from(stride)
+        .map_err(|e| format!("callee stride overflow: {e}"))?;
       let count = slices[table].len();
       if count == 0 || indexed.is_some_and(|idx| !idx[slot]) {
         callees.push(AiurCallee {
@@ -2807,13 +2886,13 @@ impl Image {
           mask: 0,
           inputs,
           outputs,
-          stride: stride as u32,
+          stride,
         });
         continue;
       }
       let size = Self::index_slots(count)?;
-      let mask =
-        u32::try_from(size - 1).map_err(|_| "callee index overflow")?;
+      let mask = u32::try_from(size - 1)
+        .map_err(|e| format!("callee index overflow: {e}"))?;
       let buffers =
         &tables[table].as_ref().expect("non-empty table uploaded").buffers;
       if indexes[slot].is_none() {
@@ -2826,7 +2905,7 @@ impl Image {
               buffers.rows.as_ptr(),
               count as u64,
               inputs,
-              stride as u32,
+              stride,
               index.as_ptr(),
               mask,
             )
@@ -2846,7 +2925,7 @@ impl Image {
         mask,
         inputs,
         outputs,
-        stride: stride as u32,
+        stride,
       });
     }
     let callee_buffer = batch.upload(&callees)?;
@@ -2870,6 +2949,8 @@ impl Image {
       let start = members_all.len();
       for (member, m) in circuit.members.iter().enumerate() {
         let TableImage { stride, .. } = self.tables[m.table];
+        let stride = u32::try_from(stride)
+          .map_err(|e| format!("member stride overflow: {e}"))?;
         let count = slices[m.table].len();
         let offset =
           offsets.and_then(|o| o.get(ci)?.get(member).copied()).unwrap_or(0);
@@ -2903,12 +2984,12 @@ impl Image {
           scratch: m.scratch,
           inputs: m.inputs,
           outputs: m.outputs,
-          stride: stride as u32,
+          stride,
           pad: 0,
         });
       }
       let member_count = u32::try_from(circuit.members.len())
-        .map_err(|_| "too many circuit members")?;
+        .map_err(|e| format!("too many circuit members: {e}"))?;
       member_spans.push(Some((start, member_count)));
     }
     let members_buffer = batch.upload(&members_all)?;
@@ -3191,7 +3272,7 @@ impl RefSharding {
     mut visit: impl FnMut(usize, usize),
   ) {
     let bits = self.row_bits[f];
-    let mask = ((1u64 << bits) - 1) as u32;
+    let mask = u32::try_from((1u64 << bits) - 1).expect("row_bits <= 32");
     let rows = blocks.start << crate::refs::BLOCK_SHIFT
       ..blocks.end << crate::refs::BLOCK_SHIFT;
     for &reference in refs.block_refs(blocks) {
@@ -3233,8 +3314,12 @@ impl Marks {
     let mut ids = vec![];
     for (w, word) in self.0.iter().enumerate() {
       let mut bits = word.load(Ordering::Relaxed);
+      if bits == 0 {
+        continue;
+      }
+      let base = u32::try_from(w * 64).expect("row index exceeds u32");
       while bits != 0 {
-        ids.push((w * 64) as u32 + bits.trailing_zeros());
+        ids.push(base + bits.trailing_zeros());
         bits &= bits - 1;
       }
     }
@@ -3292,7 +3377,8 @@ impl Image {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
-        let first = m.first as usize;
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
         let end = first + record.queries.tables[f].len();
         let lo = slice_lo.max(first);
         let hi = slice_hi.min(end);
@@ -3390,7 +3476,8 @@ impl Image {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
-        let first = m.first as usize;
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
         let end = first + tables[f].len();
         let lo = slice_lo.max(first);
         let hi = slice_hi.min(end);
@@ -3454,9 +3541,13 @@ impl Image {
           .members
           .iter()
           .map(|m| {
-            let lo = slice_lo.saturating_sub(m.first as usize) as u32;
-            let position = ids[m.table].partition_point(|&id| id < lo) as u32;
-            u64::from(lo - position.min(lo))
+            let lo = usize::try_from(m.first)
+              .map_or(0, |first| slice_lo.saturating_sub(first));
+            let position = match u32::try_from(lo) {
+              Ok(lo_u32) => ids[m.table].partition_point(|&id| id < lo_u32),
+              Err(_) => ids[m.table].len(),
+            };
+            lo.saturating_sub(position) as u64
           })
           .collect()
       })
@@ -3751,6 +3842,12 @@ pub(super) struct DeviceRecord {
   prefetch_enabled: bool,
   /// Held while a shard image is prefetched ([`Self::prefetch`]).
   prefetching: Mutex<()>,
+  /// Active `"aiur-prefetch"` worker handles joined on release, detach, and
+  /// drop.
+  prefetch_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+  /// Generation bumped on release, detach, and drop to cancel in-flight
+  /// prefetches before they upload or install `state.next`.
+  prefetch_epoch: AtomicU64,
   /// Per shard of the layout, for a per-shard record: the bound on its
   /// image's device bytes that planning charges.
   image_bounds: Vec<u64>,
@@ -3832,11 +3929,13 @@ pub(super) struct Attached<'a> {
 
 impl Drop for Attached<'_> {
   fn drop(&mut self) {
+    self.record.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
     *self
       .record
       .restore
       .write()
       .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    self.record.join_prefetch();
   }
 }
 
@@ -3906,6 +4005,8 @@ impl DeviceRecord {
       sharding: None,
       prefetch_enabled: false,
       prefetching: Mutex::new(()),
+      prefetch_threads: Mutex::new(vec![]),
+      prefetch_epoch: AtomicU64::new(0),
       image_bounds: vec![],
       reserved: Mutex::default(),
       advice,
@@ -3965,6 +4066,8 @@ impl DeviceRecord {
       sharding: Some(sharding),
       prefetch_enabled,
       prefetching: Mutex::new(()),
+      prefetch_threads: Mutex::new(vec![]),
+      prefetch_epoch: AtomicU64::new(0),
       image_bounds,
       reserved: Mutex::default(),
       advice: plans.arenas_for(record, &enabled),
@@ -4147,11 +4250,12 @@ impl DeviceRecord {
         usize::try_from(threads * width * 8)
           .map_err(|e| format!("range counting buffer: {e}"))?,
       )?;
-      let workspace = Workspace::new(
+      let mut workspace = Workspace::new(
         self.device,
         threads.saturating_mul(u64::from(circuit.scratch).max(1)),
       )?;
       let (arena_descriptors, arena_count) = ArenaBuffers::launch(arenas);
+      workspace.in_flight = true;
       // SAFETY: device pointers come from this record's resident buffers,
       // which the read guard keeps alive, and from buffers sized above for
       // `threads` threads.
@@ -4174,6 +4278,7 @@ impl DeviceRecord {
         },
         "GPU depth range counting",
       )?;
+      workspace.in_flight = false;
       // SAFETY: the launch completed, so the page-locked copy is current.
       population_status(ci, unsafe { workspace.status.read_volatile() })?;
     }
@@ -4386,17 +4491,64 @@ impl DeviceRecord {
     if self.sharding.is_none() || !self.prefetch_enabled {
       return;
     }
+    let finished: Vec<_> = {
+      let mut threads = self
+        .prefetch_threads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let mut done = Vec::new();
+      let mut i = 0;
+      while i < threads.len() {
+        if threads[i].is_finished() {
+          done.push(threads.swap_remove(i));
+        } else {
+          i += 1;
+        }
+      }
+      done
+    };
+    for handle in finished {
+      let _ = handle.join();
+    }
     let reservation = self
       .reserved
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .pop_front();
+    let epoch = self.prefetch_epoch.load(Ordering::Acquire);
     let (record, rows) = (Arc::clone(self), Arc::clone(rows));
     let spawned = std::thread::Builder::new()
       .name("aiur-prefetch".into())
-      .spawn(move || record.prefetch_now(&rows, reservation));
-    if let Err(error) = spawned {
-      eprintln!("[aiur/gpu] shard image not prefetched: {error}");
+      .spawn(move || record.prefetch_now(&rows, reservation, epoch));
+    match spawned {
+      Ok(handle) => {
+        self
+          .prefetch_threads
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .push(handle);
+      },
+      Err(error) => {
+        eprintln!("[aiur/gpu] shard image not prefetched: {error}");
+      },
+    }
+  }
+
+  /// Joins all tracked `"aiur-prefetch"` threads without holding `self.state`
+  /// or `self.prefetch_threads`.
+  fn join_prefetch(&self) {
+    let handles = {
+      let mut threads = self
+        .prefetch_threads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      std::mem::take(&mut *threads)
+    };
+    let current = std::thread::current().id();
+    for handle in handles {
+      if handle.thread().id() != current {
+        let _ = handle.join();
+      }
     }
   }
 
@@ -4460,8 +4612,12 @@ impl DeviceRecord {
     &self,
     rows: &Arc<ShardRows>,
     _reservation: Option<DeviceMemoryReservation>,
+    epoch: u64,
   ) {
     let Ok(_prefetching) = self.prefetching.lock() else { return };
+    if self.prefetch_epoch.load(Ordering::Acquire) != epoch {
+      return;
+    }
     {
       let Ok(state) = self.state.read() else { return };
       // Never overwrite an unconsumed prefetched image in `state.next`, and
@@ -4472,6 +4628,9 @@ impl DeviceRecord {
     }
     let Ok(restore) = self.restore.read() else { return };
     let Some(origin) = *restore else { return };
+    if self.prefetch_epoch.load(Ordering::Acquire) != epoch {
+      return;
+    }
     // SAFETY: the read guard keeps the attachment.
     let Ok(resident) =
       (unsafe { self.upload_shard(origin, rows, None, "prefetched") })
@@ -4481,7 +4640,9 @@ impl DeviceRecord {
     drop(restore);
     let discarded = match self.state.write() {
       Ok(mut state)
-        if state.next.is_none() && !self.holds(&state, Some(rows)) =>
+        if self.prefetch_epoch.load(Ordering::Acquire) == epoch
+          && state.next.is_none()
+          && !self.holds(&state, Some(rows)) =>
       {
         state.next = Some((rows.clone(), resident));
         None
@@ -4504,6 +4665,8 @@ impl DeviceRecord {
     if device != self.device {
       return;
     }
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
     let mut state =
       self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     let freed = if self.sharding.is_some() {
@@ -4531,8 +4694,10 @@ impl DeviceRecord {
           .clear();
         true
       }
+    } else if state.resident.is_none() {
+      state.arenas.take().is_some()
     } else {
-      let Some(resident) = &state.resident else { return };
+      let resident = state.resident.as_ref().expect("resident checked above");
       let attached = self
         .restore
         .read()
@@ -4651,8 +4816,9 @@ impl DeviceRecord {
     {
       // Compiled writers keep their slots in registers: the smallest
       // pooled workspace serves for its error and status words.
-      let workspace = self.workspace(0)?;
+      let mut workspace = self.workspace(0)?;
       let (arenas, arena_count) = ArenaBuffers::launch(state.arenas.as_ref());
+      workspace.in_flight = true;
       let launched = selection.populate(
         ci,
         self.device,
@@ -4668,15 +4834,17 @@ impl DeviceRecord {
         workspace.status.as_ptr().cast(),
       );
       // A failed launch may leave work queued on the workspace, so it is
-      // freed rather than reused.
+      // synchronized on drop and freed rather than reused.
       launched?;
+      workspace.in_flight = false;
       // SAFETY: the launch completed, so the page-locked copy is current.
       let status = unsafe { workspace.status.read_volatile() };
       self.workspaces.lock().map_err(poisoned)?.push(workspace);
       return population_status(ci, status);
     }
-    let workspace = self.workspace(u64::from(circuit.scratch))?;
+    let mut workspace = self.workspace(u64::from(circuit.scratch))?;
     let (arenas, arena_count) = ArenaBuffers::launch(state.arenas.as_ref());
+    workspace.in_flight = true;
     // SAFETY: device pointers come from this record's resident buffers,
     // which the read guard keeps alive; the caller owns `rows * width`
     // words at `output` on this device; the workspace is exclusively ours.
@@ -4700,8 +4868,9 @@ impl DeviceRecord {
       "GPU population",
     );
     // A failed launch may leave work queued on the workspace, so it is
-    // freed rather than reused.
+    // synchronized on drop and freed rather than reused.
     launched?;
+    workspace.in_flight = false;
     // SAFETY: the launch completed, so the page-locked copy is current.
     let status = unsafe { workspace.status.read_volatile() };
     self.workspaces.lock().map_err(poisoned)?.push(workspace);
@@ -4756,6 +4925,8 @@ impl DeviceRecord {
 
 impl Drop for DeviceRecord {
   fn drop(&mut self) {
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
     let mut freed = false;
     let state =
       self.state.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -5066,31 +5237,57 @@ impl TraceGenerator<Val> for DeviceTrace {
     let width = self.width();
     assert_eq!(output.len() % width, 0, "partial generated row");
     let rows = output.len() / width;
+    if rows == 0 {
+      return;
+    }
+    let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
+    let mut chunk_rows =
+      (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
     let mut run = || -> Result<(), String> {
-      let tile = Buffer::new(self.record.device, output.len().max(1) * 8)?;
-      self.record.populate(
-        self.circuit,
-        self.rows.as_ref(),
-        tile.as_ptr(),
-        self.base,
-        first % self.height,
-        rows,
-        self.height,
-        self.real_rows,
-      )?;
-      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
-      // holds `output.len()` canonical words.
-      check(
-        unsafe {
-          aiur_gpu_download(
-            self.record.device,
-            output.as_mut_ptr().cast(),
-            tile.as_ptr(),
-            output.len() * 8,
-          )
-        },
-        "GPU population download",
-      )
+      // Allocate a bounded GPU download tile (<= 64 MiB), shrinking the chunk
+      // size on OOM after releasing cached device pool pages so tight-VRAM
+      // fallback never panics on a single huge temporary tile.
+      let tile = loop {
+        match Buffer::new(self.record.device, chunk_rows * row_bytes) {
+          Ok(buf) => break buf,
+          Err(err) if chunk_rows > 1 => {
+            chunk_rows = (chunk_rows / 2).max(1);
+            multi_stark::cuda::release_device_memory();
+            let _ = err;
+          },
+          Err(err) => return Err(err),
+        }
+      };
+      let mut done = 0usize;
+      while done < rows {
+        let take = chunk_rows.min(rows - done);
+        self.record.populate(
+          self.circuit,
+          self.rows.as_ref(),
+          tile.as_ptr(),
+          self.base,
+          (first + done) % self.height,
+          take,
+          self.height,
+          self.real_rows,
+        )?;
+        let out_slice = &mut output[done * width..(done + take) * width];
+        // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
+        // holds `out_slice.len()` canonical words.
+        check(
+          unsafe {
+            aiur_gpu_download(
+              self.record.device,
+              out_slice.as_mut_ptr().cast(),
+              tile.as_ptr(),
+              out_slice.len() * 8,
+            )
+          },
+          "GPU population download",
+        )?;
+        done += take;
+      }
+      Ok(())
     };
     run().unwrap_or_else(|error| panic!("{error}"));
   }
@@ -5122,7 +5319,7 @@ impl TraceGenerator<Val> for DeviceTrace {
       .state
       .read()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    self.record.holds(&state, self.rows.as_ref())
+    state.resident.is_some() || state.next.is_some() || state.arenas.is_some()
   }
   fn device_workspace_bytes(&self) -> usize {
     let words = if self

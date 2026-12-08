@@ -1,5 +1,7 @@
 import Aiur.Optimized.Basic
 import Aiur.Circuit.RuleTranslation
+import Std.Data.HashMap.Lemmas
+import Std.Data.HashSet.Lemmas
 
 deriving instance DecidableEq for Aiur.Circuit.Send
 deriving instance DecidableEq for Aiur.Circuit.MemoryLookup
@@ -145,12 +147,215 @@ private theorem chip_rename_id (chip : Chip F) : chip.rename id = chip := by
   | mk name numVars inputs output constraints sends memory =>
     simp [Chip.rename]
 
-/-- A full byte table supplies hundreds of thousands of map claims. Short-circuit
-both map-claim equality and map/chip disjointness via the small `maps`/`tables`
-metadata before ever materializing `mapClaims`, and avoid O(N) `rename` scans
-when `representatives` is the identity map. -/
+private def buildChipMap (chips : List (Chip F)) : Std.HashMap String (Chip F) :=
+  chips.foldr (fun c acc => acc.insert c.name c) {}
+
+private theorem buildChipMap_getElem? (chips : List (Chip F)) (name : String) :
+    (buildChipMap chips)[name]? = chips.find? (·.name == name) := by
+  induction chips with
+  | nil => simp [buildChipMap]
+  | cons c rest ih =>
+      simp only [buildChipMap, List.foldr_cons, List.find?_cons, Std.HashMap.getElem?_insert]
+      by_cases h : c.name = name
+      · subst h; simp
+      · have hne : (c.name == name) = false := beq_false_of_ne h
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        exact ih
+
+private def buildRepMap (pairs : List (String × String)) : Std.HashMap String String :=
+  pairs.foldr (fun p acc => acc.insert p.1 p.2) {}
+
+private def renameFast (repMap : Std.HashMap String String) (name : String) : String :=
+  repMap[name]?.getD name
+
+private theorem renameFast_eq (pairs : List (String × String)) (name : String) :
+    renameFast (buildRepMap pairs) name = rename pairs name := by
+  unfold renameFast rename buildRepMap
+  induction pairs with
+  | nil => simp
+  | cons p rest ih =>
+      simp only [List.foldr_cons, List.find?_cons, Std.HashMap.getElem?_insert]
+      by_cases h : p.1 = name
+      · subst h; simp
+      · have hne : (p.1 == name) = false := beq_false_of_ne h
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        exact ih
+
+private def splitChunks {α : Type} (step : Nat) : List α → List (List α)
+  | [] => []
+  | x :: rest =>
+      let xs := x :: rest
+      let n := step + 1
+      xs.take n :: splitChunks step (xs.drop n)
+termination_by xs => xs.length
+decreasing_by
+  simp only [xs, List.length_drop, List.length_cons]
+  omega
+
+private theorem splitChunks_all {α : Type} (step : Nat) (p : α → Bool) :
+    ∀ (xs : List α), (splitChunks step xs).all (fun chunk => chunk.all p) = xs.all p
+  | [] => by simp [splitChunks]
+  | x :: rest => by
+      rw [splitChunks]
+      simp only [List.all_cons]
+      rw [splitChunks_all step p ((x :: rest).drop (step + 1))]
+      rw [← List.all_append, List.take_append_drop]
+      rfl
+termination_by xs => xs.length
+decreasing_by
+  simp only [List.length_drop, List.length_cons]
+  omega
+
+def parAllChunked {α : Type} (chunkSize : Nat) (p : α → Bool) (xs : List α) : Bool :=
+  let chunks := splitChunks (chunkSize - 1) xs
+  (chunks.map fun chunk => Task.spawn (prio := .default) fun _ => chunk.all p).all (·.get)
+
+theorem parAllChunked_eq_all {α : Type} (chunkSize : Nat) (p : α → Bool) (xs : List α) :
+    parAllChunked chunkSize p xs = xs.all p := by
+  unfold parAllChunked
+  have hmap : ∀ (cs : List (List α)),
+      (cs.map fun chunk => Task.spawn (prio := .default) fun _ => chunk.all p).all (·.get) =
+      cs.all (fun chunk => chunk.all p) := by
+    intro cs
+    induction cs with
+    | nil => rfl
+    | cons c rest ih =>
+        simp only [List.map_cons, List.all_cons, ih]
+        rfl
+  rw [hmap, splitChunks_all]
+
+private def allDistinctStrAux (xs : List String) (seen : Std.HashSet String) (ok : Bool) : Bool :=
+  (xs.foldl (fun (s, b) x =>
+    if !b || s.contains x then (s, false)
+    else (s.insert x, true)) (seen, ok)).2
+
+private theorem allDistinctStrAux_iff (xs : List String) (seen : Std.HashSet String) (ok : Bool) :
+    allDistinctStrAux xs seen ok = true ↔
+      ok = true ∧ (∀ x ∈ xs, seen.contains x = false) ∧ xs.Nodup := by
+  induction xs generalizing seen ok with
+  | nil => simp [allDistinctStrAux]
+  | cons y ys ih =>
+      unfold allDistinctStrAux at ih ⊢
+      simp only [List.foldl_cons]
+      by_cases hbad : (!ok || seen.contains y) = true
+      · rw [if_pos hbad, ih seen false]
+        simp only [Bool.false_eq_true, false_and, false_iff]
+        intro ⟨hok, hmem, _⟩
+        have hy := hmem y (List.mem_cons_self ..)
+        simp [hok, hy] at hbad
+      · rw [if_neg hbad, ih (seen.insert y) true]
+        have hok : ok = true := by cases ok <;> simp at hbad ⊢
+        have hy : seen.contains y = false := by
+          cases hc : seen.contains y <;> simp [hok, hc] at hbad ⊢
+        simp only [hok, true_and, List.nodup_cons]
+        constructor
+        · rintro ⟨hrest, hnd⟩
+          refine ⟨?_, ?_, hnd⟩
+          · intro x hx
+            rcases List.mem_cons.mp hx with rfl | hxys
+            · exact hy
+            · have h1 := hrest x hxys
+              rw [Std.HashSet.contains_insert, Bool.or_eq_false_iff] at h1
+              exact h1.2
+          · intro hymem
+            have h1 := hrest y hymem
+            rw [Std.HashSet.contains_insert] at h1
+            simp at h1
+        · rintro ⟨hall, hnotmem, hnd⟩
+          refine ⟨?_, hnd⟩
+          intro x hx
+          rw [Std.HashSet.contains_insert, Bool.or_eq_false_iff]
+          refine ⟨?_, hall x (List.mem_cons_of_mem y hx)⟩
+          simp only [beq_eq_false_iff_ne]
+          rintro rfl
+          exact hnotmem hx
+
+private def allDistinctStr (xs : List String) : Bool :=
+  allDistinctStrAux xs {} true
+
+private theorem allDistinctStr_iff (xs : List String) :
+    allDistinctStr xs = true ↔ xs.Nodup := by
+  unfold allDistinctStr
+  rw [allDistinctStrAux_iff]
+  simp
+
+private theorem checkChips_ok_iff (seen : List String) (chips : List (Chip F)) :
+    checkChips seen chips = .ok () ↔
+      (∀ c ∈ chips, c.name ∉ seen) ∧ (chips.map (·.name)).Nodup ∧
+      (∀ c ∈ chips, c.wellFormed = true) := by
+  induction chips generalizing seen with
+  | nil => simp [checkChips]
+  | cons chip chips ih =>
+      unfold checkChips
+      by_cases hseen : chip.name ∈ seen
+      · simp only [hseen, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind,
+          reduceCtorEq, false_iff]
+        intro ⟨hnot, _, _⟩
+        exact hnot chip (List.mem_cons_self ..) hseen
+      · simp only [hseen, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+        cases hwf : chip.wellFormed with
+        | false =>
+            simp only [Bool.not_false, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+              reduceCtorEq, false_iff]
+            intro ⟨_, _, hwfAll⟩
+            have h1 := hwfAll chip (List.mem_cons_self ..)
+            simp [hwf] at h1
+        | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            rw [ih (chip.name :: seen)]
+            simp only [List.map_cons, List.nodup_cons, List.mem_cons, List.mem_map]
+            constructor
+            · rintro ⟨hnot, hnd, hwfRest⟩
+              refine ⟨?_, ?_, ?_⟩
+              · intro c hc
+                rcases hc with rfl | hcm
+                · exact hseen
+                · exact fun hm => hnot c hcm (Or.inr hm)
+              · refine ⟨?_, hnd⟩
+                rintro ⟨c, hcm, hceq⟩
+                exact hnot c hcm (Or.inl hceq)
+              · intro c hc
+                rcases hc with rfl | hcm
+                · exact hwf
+                · exact hwfRest c hcm
+            · rintro ⟨hnot, ⟨hndHead, hndTail⟩, hwfAll⟩
+              refine ⟨?_, hndTail, fun c hc => hwfAll c (Or.inr hc)⟩
+              intro c hcm hcseen
+              rcases hcseen with hceq | hcold
+              · exact hndHead ⟨c, hcm, hceq⟩
+              · exact hnot c (Or.inr hcm) hcold
+
+def checkChipsOkFast (chips : List (Chip F)) : Bool :=
+  allDistinctStr (chips.map (·.name)) && parAllChunked 64 (·.wellFormed) chips
+
+theorem checkChipsOkFast_iff (chips : List (Chip F)) :
+    checkChipsOkFast chips = true ↔ checkChips [] chips = .ok () := by
+  unfold checkChipsOkFast
+  rw [checkChips_ok_iff, Bool.and_eq_true, allDistinctStr_iff, parAllChunked_eq_all, List.all_eq_true]
+  simp
+
+/-- A full byte table supplies hundreds of thousands of map claims. Pre-index
+`source.chips`, `target.chips`, and `representatives` into O(1) `Std.HashMap`s,
+short-circuit map-claim checks via metadata, and verify the per-chip renaming
+and `checkChips` well-formedness obligations in parallel across cores. -/
 instance (source target : Circuit.System F) (representatives : List (String × String)) (entries : List String) :
     Decidable (Certificate source target representatives entries) := by
+  let srcMap := buildChipMap source.chips
+  let tgtMap := buildChipMap target.chips
+  let repMap := buildRepMap representatives
+  let renFn := renameFast repMap
+  have hsrc : ∀ name, srcMap[name]? = source.findChip? name := buildChipMap_getElem? source.chips
+  have htgt : ∀ name, tgtMap[name]? = target.findChip? name := buildChipMap_getElem? target.chips
+  have hrenFn : renFn = rename representatives := funext (renameFast_eq representatives)
+  letI : Decidable (∀ pair ∈ representatives, (source.findChip? pair.1).isSome = true ∧
+      (source.findChip? pair.2).isSome = true) :=
+    decidable_of_iff
+      (representatives.all (fun pair => (srcMap[pair.1]?).isSome && (srcMap[pair.2]?).isSome) = true)
+      (by simp [List.all_eq_true, hsrc])
+  letI : Decidable (∀ chip ∈ target.chips, (source.findChip? chip.name).isSome = true) :=
+    decidable_of_iff
+      (target.chips.all (fun chip => (srcMap[chip.name]?).isSome) = true)
+      (by simp [List.all_eq_true, hsrc])
   letI : Decidable (target.mapClaims = source.mapClaims) :=
     if h : target.enums = source.enums ∧ target.maps = source.maps ∧
         target.tables.isEqv source.tables tableEq = true then
@@ -159,21 +364,36 @@ instance (source target : Circuit.System F) (representatives : List (String × S
       decidable_of_iff (target.mapClaims.isEqv source.mapClaims (fun a b => decide (a = b)) = true)
         (isEqv_decide_iff _ _)
   letI : Decidable (∀ claim ∈ source.mapClaims, source.findChip? claim.channel = none) :=
-    if hmaps : ∀ map ∈ source.maps, source.findChip? map.name = none then
+    if hmaps : source.maps.all (fun map => (srcMap[map.name]?).isNone) = true then
       isTrue fun claim hclaim => by
         obtain ⟨map, hmap, hch⟩ := mapClaims_channel_mem hclaim
         rw [hch]
-        exact hmaps map hmap
+        have hnone := List.all_eq_true.mp hmaps map hmap
+        rw [hsrc map.name] at hnone
+        exact Option.isNone_iff_eq_none.mp hnone
     else
       inferInstance
   letI : Decidable (∀ chip ∈ source.chips,
       target.findChip? (rename representatives chip.name) = some (chip.rename (rename representatives))) :=
-    if hid : ∀ pair ∈ representatives, pair.1 = pair.2 then
-      have hren : rename representatives = id := funext (rename_eq_id_of_all_eq hid)
-      decidable_of_iff (∀ chip ∈ source.chips, target.findChip? chip.name = some chip) (by
-        simp [hren, chip_rename_id])
+    if hid : representatives.all (fun pair => pair.1 == pair.2) = true then
+      have hrenId : rename representatives = id := funext (rename_eq_id_of_all_eq fun p hp =>
+        beq_iff_eq.mp (List.all_eq_true.mp hid p hp))
+      decidable_of_iff
+        (parAllChunked 64 (fun chip => decide (tgtMap[chip.name]? = some chip)) source.chips = true)
+        (by simp [parAllChunked_eq_all, List.all_eq_true, htgt, hrenId, chip_rename_id])
     else
-      inferInstance
+      decidable_of_iff
+        (parAllChunked 64
+          (fun chip => decide (tgtMap[renFn chip.name]? = some (chip.rename renFn)))
+          source.chips = true)
+        (by simp [parAllChunked_eq_all, List.all_eq_true, htgt, hrenFn])
+  letI : Decidable (checkChips [] source.chips = .ok ()) :=
+    decidable_of_iff (checkChipsOkFast source.chips = true) (checkChipsOkFast_iff source.chips)
+  letI : Decidable (checkChips [] target.chips = .ok ()) :=
+    decidable_of_iff (checkChipsOkFast target.chips = true) (checkChipsOkFast_iff target.chips)
+  letI : Decidable (∀ entry ∈ entries, rename representatives entry = entry) :=
+    decidable_of_iff (entries.all (fun entry => decide (renFn entry = entry)) = true)
+      (by simp [List.all_eq_true, hrenFn])
   unfold Certificate
   infer_instance
 

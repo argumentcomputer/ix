@@ -1,9 +1,11 @@
 //! A batch system whose circuits are the Lean exporter's (`wide_export`,
-//! `docs/aiur-template-lean-plan.md` §8, "`wide_export` options"), read
+//! `docs/archive/aiur-template-lean-plan.md` §8, "`wide_export` options"), read
 //! literally from its layout and fixed matrices: single chips
 //! (`IChip.lower`), trace groups (`Grouped.lowerGroup`), the compiler-layout
 //! map tables (`map_layout: "shared"`) and the `romCircuit` ROM tables, in
 //! that order. The key, prover and verifier come from these circuits only.
+//! Proving uses streaming Stage-1 commitment (`prove_stage_1_streaming`) with
+//! optional disk-backed LDE spilling (`with_disk_spill` / `set_spill_dir`).
 //!
 //! Witness generation stays in [`Backend`], which this module uses as a
 //! prover-side row generator: its stage-one traces are permuted into the
@@ -15,18 +17,14 @@
 //! [`WideBackend::cross_check`] compares the exported circuits with the
 //! [`Backend`]'s own lowering at pseudo-random points.
 use super::{
-  batch, build_system, check_system_shape,
-  tables::pair_lookups,
-  witness::{LookupPlan, trace_lookups},
-  *,
+  batch, build_system, check_system_shape, tables::pair_lookups,
+  witness::LookupPlan, *,
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
-  batch::ShardInput,
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
-  lookup::LookupValues,
   p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
@@ -372,7 +370,6 @@ pub struct WideBackend<'p, 'a, B: WitnessField = PrimeField> {
   key: ProverKey<GoldilocksBlake3V6Config>,
   names: Vec<String>,
   sources: Vec<Source>,
-  lookup_plans: Vec<LookupPlan>,
   request: Vec<Val>,
   bound: u64,
 }
@@ -490,19 +487,19 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     let device = Some(rust.device);
     #[cfg(not(feature = "cuda"))]
     let device = None;
-    let (system, key) = build_system(inputs, &names, rust.parameters, device)?;
-    let lookup_plans = system
-      .circuits
-      .iter()
-      .map(|circuit| LookupPlan::compile(&circuit.graph))
-      .collect::<Result<_, _>>()?;
+    let (system, key) = build_system(
+      inputs,
+      &names,
+      rust.parameters,
+      device,
+      rust.system.config.stage_1_pinning(),
+    )?;
     Ok(Self {
       rust,
       system,
       key,
       names,
       sources,
-      lookup_plans,
       request: export.request,
       bound: export.bound,
     })
@@ -510,6 +507,23 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
 
   pub const fn parameters(&self) -> Parameters {
     self.rust.parameters
+  }
+
+  /// Enable or disable disk-backed LDE spilling on this wide backend's
+  /// `multi-stark` PCS configuration.
+  pub fn set_spill_dir(&mut self, dir: Option<std::path::PathBuf>) {
+    let config = std::mem::replace(
+      &mut self.system.config,
+      self.rust.parameters.config(None, false),
+    );
+    self.system.config = match dir {
+      Some(dir) => config.with_disk_spill(dir),
+      None => config.without_disk_spill(),
+    };
+  }
+
+  pub fn spill_dir(&self) -> Option<&Path> {
+    self.system.config.spill_dir()
   }
 
   /// The row generator.
@@ -703,32 +717,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     Ok(RowMajorMatrix::new(values, width))
   }
 
-  fn witness(&self, traces: Vec<RowMajorMatrix<Val>>) -> SystemWitness<Val> {
-    let lookups = if self.rust.gpu_lookup_only {
-      traces
-        .iter()
-        .zip(&self.lookup_plans)
-        .map(|(trace, plan)| {
-          LookupValues::shape_only(trace.height(), plan.widths())
-        })
-        .collect()
-    } else {
-      let lookups = |(ci, trace): (usize, &RowMajorMatrix<Val>)| {
-        trace_lookups(
-          &self.lookup_plans[ci],
-          trace,
-          self.system.circuits[ci].preprocessed.as_ref(),
-        )
-      };
-      #[cfg(feature = "parallel")]
-      let lookups = traces.par_iter().enumerate().map(lookups).collect();
-      #[cfg(not(feature = "parallel"))]
-      let lookups = traces.iter().enumerate().map(lookups).collect();
-      lookups
-    };
-    SystemWitness { traces, lookups }
-  }
-
   /// Prove a single-shard execution padded to `log_heights` (every circuit
   /// active, fixed tables at their height), with no boundary messages.
   pub fn prove_normalized(
@@ -771,7 +759,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     }
     check_system_shape(
       &self.system,
-      self.parameters(),
       &vec![true; log_heights.len()],
       log_heights,
     )?;
@@ -804,12 +791,12 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       .map(convert)
       .collect::<Result<Vec<_>, String>>()?;
     drop(generated);
-    let witness = self.witness(traces);
-    let proof = self.system.prove_batch(
-      &self.key,
-      vec![ShardInput { claims: vec![claim.clone()], witness }],
-      vec![],
-    );
+    let claim_slices = [claim.as_slice()];
+    let stage1 = self.system.prove_stage_1_streaming(traces);
+    let proof = self
+      .system
+      .prove_one_shard(&self.key, &claim_slices, stage1)
+      .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok((claim, proof))
   }
@@ -1042,7 +1029,7 @@ pub const fn min_outer_log_height(fri: FriParameters, is_zk: bool) -> usize {
 /// Configuration for [`WideOuterBackend`]: generalized Protocol `v6` / `v6-zk`
 /// outer FRI proving over Lean-exported `WideExport` (`lean-wide-v1`) or
 /// standalone `.ixa` circuits.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct WideOuterConfig {
   pub commitment: CommitmentParameters,
   pub fri: FriParameters,
@@ -1064,6 +1051,10 @@ pub struct WideOuterConfig {
   /// 100% witness-independent.
   pub fixed_outer_shape: bool,
   pub device: Option<i32>,
+  /// Optional directory for disk-backed LDE matrix spilling (`with_disk_spill`)
+  /// during proving (`keep_prover_key == true`). Ignored for verifier-only
+  /// backends (`keep_prover_key == false`).
+  pub spill_dir: Option<std::path::PathBuf>,
   /// Retain the [`ProverKey`] for proving (`true`) or drop it immediately for
   /// lightweight CPU verification (`false`).
   pub keep_prover_key: bool,
@@ -1104,7 +1095,10 @@ impl WideOuterConfig {
         commit_proof_of_work_bits: self.fri.commit_proof_of_work_bits,
         query_proof_of_work_bits: self.fri.query_proof_of_work_bits,
       };
-      stark_key::security::check(&floor_cp, &floor_fp)?;
+      stark_key::security::check_floor(&floor_cp, &floor_fp)?;
+      // The real outer parameters must be one of the proved Endpoint 1
+      // presets (exactly; the substitute above only carries the numeric floor).
+      stark_key::security::check_proved_preset(&self.commitment, &self.fri)?;
     } else if !stark_key::security::LOG_BLOWUP_RANGE
       .contains(&self.commitment.log_blowup)
       || self.fri.num_queries == 0
@@ -1207,14 +1201,28 @@ fn check_degree_bounds(
   Ok(())
 }
 
+/// The largest log trace height of an outer system: `31 - log_blowup` for the
+/// transparent (unpinned `v6`) configuration, `31 - 1 - log_blowup` for the
+/// hiding one ([`zk::zk_max_log_degree`]).
+fn outer_max_log_degree(config: &WideOuterConfig) -> Result<usize, String> {
+  let log_blowup = config.commitment.log_blowup;
+  if config.is_zk {
+    zk::zk_max_log_degree(log_blowup)
+  } else {
+    Ok(multi_stark::types::v6_max_log_degree(log_blowup, false))
+  }
+}
+
 enum WideOuterSystem {
   Transparent {
     system: System<GoldilocksBlake3V6Config>,
     key: Option<ProverKey<GoldilocksBlake3V6Config>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
   },
   Zk {
     system: System<GoldilocksBlake3V6ZkConfig>,
     key: Option<ProverKey<GoldilocksBlake3V6ZkConfig>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
   },
 }
 
@@ -1222,7 +1230,7 @@ impl WideOuterSystem {
   fn build(
     inputs: Vec<CircuitInputs<Val>>,
     names: &[String],
-    config: WideOuterConfig,
+    config: &WideOuterConfig,
   ) -> Result<Self, String> {
     check_degree_bounds(
       &inputs,
@@ -1232,17 +1240,27 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
+    let spill_dir =
+      if config.keep_prover_key { config.spill_dir.clone() } else { None };
+    let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
+      .iter()
+      .enumerate()
+      .filter_map(|(ci, input)| input.preprocessed.clone().map(|t| (ci, t)))
+      .collect();
     if config.is_zk {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
           .degree;
-      let sc = GoldilocksBlake3V6ZkConfig::with_options(
+      let mut sc = GoldilocksBlake3V6ZkConfig::with_options(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         ZK_RANDOMIZER_WIDTH,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
@@ -1256,17 +1274,20 @@ impl WideOuterSystem {
       if key.is_none() {
         multi_stark::cuda::release_device_memory();
       }
-      Ok(Self::Zk { system, key })
+      Ok(Self::Zk { system, key, fixed })
     } else {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
           .degree;
-      let sc = GoldilocksBlake3V6Config::with_device(
+      let mut sc = GoldilocksBlake3V6Config::with_device(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -1277,7 +1298,7 @@ impl WideOuterSystem {
       if key.is_none() {
         multi_stark::cuda::release_device_memory();
       }
-      Ok(Self::Transparent { system, key })
+      Ok(Self::Transparent { system, key, fixed })
     }
   }
 
@@ -1292,6 +1313,32 @@ impl WideOuterSystem {
     match self {
       Self::Transparent { system, .. } => system.vk_digest,
       Self::Zk { system, .. } => system.vk_digest,
+    }
+  }
+
+  /// The verifying key in CertiFRI's byte layout: `stark_key::try_to_bytes`
+  /// for the transparent system, `stark_key::try_to_bytes_zk` for the hiding one.
+  fn key_bytes(&self, config: &WideOuterConfig) -> Result<Vec<u8>, String> {
+    match self {
+      Self::Transparent { system, .. } => {
+        stark_key::try_to_bytes(system, config.commitment, config.fri)
+      },
+      Self::Zk { system, .. } => {
+        stark_key::try_to_bytes_zk(system, config.commitment, config.fri)
+      },
+    }
+  }
+
+  fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    match self {
+      Self::Transparent { fixed, .. } | Self::Zk { fixed, .. } => fixed,
+    }
+  }
+
+  fn config_max_log_degree(&self) -> usize {
+    match self {
+      Self::Transparent { system, .. } => system.config.max_log_degree(),
+      Self::Zk { system, .. } => system.config.max_log_degree(),
     }
   }
 
@@ -1326,7 +1373,7 @@ impl WideOuterSystem {
     traces: Vec<RowMajorMatrix<Val>>,
   ) -> Result<WideOuterProof, String> {
     match self {
-      Self::Transparent { system, key } => {
+      Self::Transparent { system, key, .. } => {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1336,7 +1383,7 @@ impl WideOuterSystem {
           .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
         Ok(WideOuterProof::Transparent(proof))
       },
-      Self::Zk { system, key } => {
+      Self::Zk { system, key, .. } => {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1355,7 +1402,7 @@ impl WideOuterSystem {
     traces: Vec<RowMajorMatrix<Val>>,
   ) -> Result<WideOuterProof, String> {
     match self {
-      Self::Transparent { system, key } => {
+      Self::Transparent { system, key, .. } => {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1368,7 +1415,7 @@ impl WideOuterSystem {
           .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
         Ok(WideOuterProof::Transparent(proof))
       },
-      Self::Zk { system, key } => {
+      Self::Zk { system, key, .. } => {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1497,13 +1544,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
 
     let min_log = min_outer_log_height(config.fri, config.is_zk);
-    let extra_blowup = usize::from(config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&config)?;
     if min_log > max_valid_log {
       return Err(format!(
-        "minimum outer log height ({min_log}) exceeds Goldilocks capacity ({max_valid_log})"
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
       ));
     }
 
@@ -1560,7 +1604,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         if target_log > max_valid_log {
           return Err(format!(
-            "wide table {position} ({name}) target height 2^{target_log} exceeds Goldilocks capacity"
+            "wide table {position} ({name}) target height 2^{target_log} exceeds the height cap"
           ));
         }
         table_rows = 1usize << target_log;
@@ -1581,7 +1625,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         if target_log > max_valid_log {
           return Err(format!(
-            "wide map table {position} ({name}) target height 2^{target_log} exceeds Goldilocks capacity"
+            "wide map table {position} ({name}) target height 2^{target_log} exceeds the height cap"
           ));
         }
         let target_rows = 1usize << target_log;
@@ -1662,7 +1706,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       capacities.push(table_rows);
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     Ok(Self {
       rows: OuterRowGen::Exported {
         rust: Box::new(rust),
@@ -1693,13 +1737,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       );
     }
     let min_log = min_outer_log_height(config.fri, config.is_zk);
-    let extra_blowup = usize::from(config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&config)?;
     if min_log > max_valid_log {
       return Err(format!(
-        "minimum outer log height ({min_log}) exceeds Goldilocks capacity ({max_valid_log})"
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
       ));
     }
     let min_height = 1usize << min_log;
@@ -1747,7 +1788,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       }
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     let lookup_plans = system
       .circuits()
       .iter()
@@ -1785,8 +1826,8 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     })
   }
 
-  pub const fn config(&self) -> WideOuterConfig {
-    self.config
+  pub const fn config(&self) -> &WideOuterConfig {
+    &self.config
   }
 
   pub const fn is_zk(&self) -> bool {
@@ -1817,6 +1858,51 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
 
   pub fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
     self.system.preprocessed_roots()
+  }
+
+  /// The outer verifying key in CertiFRI's byte layout: the `v6` key of
+  /// `stark-key` (layout [`stark_key::KEY_LAYOUT_VERSION`]) for a transparent
+  /// system, the hiding key of [`stark_key::try_to_bytes_zk`] for a hiding one.
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    self.system.key_bytes(&self.config)
+  }
+
+  /// The fixed traces of the outer system, by circuit index.
+  pub fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    self.system.fixed_traces()
+  }
+
+  /// The outer system's shape, one line per circuit: main and fixed widths,
+  /// fixed height, constraint and lookup counts and the largest constraint
+  /// degree; then the height caps of the configuration and of the shape check.
+  pub fn shape_report(&self) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let circuits = self.system.circuits();
+    let mut out = String::new();
+    let fixed = circuits.iter().filter(|c| c.preprocessed_height != 0).count();
+    let lookups: usize = circuits.iter().map(|c| c.graph.lookups.len()).sum();
+    let _ = writeln!(
+      out,
+      "circuits {} (fixed {fixed}), lookups {lookups}, zk {}, config max_log_degree {}, shape-check cap {}, min_log_degree {}",
+      circuits.len(),
+      self.config.is_zk,
+      self.system.config_max_log_degree(),
+      outer_max_log_degree(&self.config)?,
+      self.min_log_degree(),
+    );
+    for (ci, (c, name)) in circuits.iter().zip(&self.names).enumerate() {
+      let _ = writeln!(
+        out,
+        "{ci} {name}: main {} fixed {}x{} zeros {} lookups {} max_degree {}",
+        c.main_width,
+        c.preprocessed_height,
+        c.preprocessed_width,
+        c.graph.zeros.len(),
+        c.graph.lookups.len(),
+        c.max_constraint_degree,
+      );
+    }
+    Ok(out)
   }
 
   pub fn zk_randomizer_width(&self) -> usize {
@@ -1922,6 +2008,36 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
   }
 
+  /// Logical entry weight per physical row of outer circuit `ci` (`S7-01`),
+  /// accounting for both `K`-lane horizontally vectorized function chips and
+  /// `C6` vectorized `<ROM:w>` circuits.
+  pub fn circuit_row_weight(&self, ci: usize) -> u64 {
+    let circuit = &self.system.circuits()[ci];
+    if circuit.preprocessed_height != 0 {
+      return 1;
+    }
+    match &self.rows {
+      OuterRowGen::Exported { rust, sources, .. } => {
+        let rust_w =
+          batch::circuit_row_weight(&rust.system.circuits[sources[ci].ci()]);
+        rust_w.max(batch::circuit_row_weight(circuit))
+      },
+      OuterRowGen::Standalone {
+        members, tables, rom, circuit_lanes, ..
+      } => {
+        let rom_start = members.len() + tables.len();
+        let meta_weight = if ci < members.len() {
+          circuit_lanes[ci] as u64
+        } else if ci >= rom_start {
+          rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
+        } else {
+          1u64
+        };
+        meta_weight.max(batch::circuit_row_weight(circuit))
+      },
+    }
+  }
+
   fn check_outer_shape(
     &self,
     active: &[bool],
@@ -1933,7 +2049,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
     let min_log_degree = self.min_log_degree();
     let extra_blowup = usize::from(self.config.is_zk);
-    let log_blowup = self.config.commitment.log_blowup;
+    let max_log_degree = outer_max_log_degree(&self.config)?;
     let lfp = self.config.fri.log_final_poly_len;
     let mut degrees = degrees.iter();
     let mut budget = 1u64;
@@ -1959,8 +2075,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
           log_usize + extra_blowup
         ));
       }
-      if log_usize + extra_blowup + log_blowup > 32 {
-        return Err("outer trace domain exceeds Goldilocks capacity".into());
+      if log_usize > max_log_degree {
+        return Err(format!(
+          "outer circuit {ci} log height {log_usize} exceeds the height cap {max_log_degree}"
+        ));
       }
       let height = 1u64 << log;
       if circuit.preprocessed_height != 0
@@ -1968,17 +2086,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       {
         return Err(format!("outer fixed table {ci} height mismatch"));
       }
-      let weight = match &self.rows {
-        OuterRowGen::Exported { .. } => 1u64,
-        OuterRowGen::Standalone { members, tables, rom, .. } => {
-          let rom_start = members.len() + tables.len();
-          if ci >= rom_start {
-            rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
-          } else {
-            1u64
-          }
-        },
-      };
+      let weight = self.circuit_row_weight(ci);
       rows = height
         .checked_mul(weight)
         .and_then(|w| rows.checked_add(w))
@@ -2003,10 +2111,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     record: Execution<B>,
   ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<(usize, usize)>), String> {
     let min_log = min_outer_log_height(self.config.fri, self.config.is_zk);
-    let extra_blowup = usize::from(self.config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + self.config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&self.config)?;
     let circuits = self.system.circuits();
 
     let mut traces = match &self.rows {

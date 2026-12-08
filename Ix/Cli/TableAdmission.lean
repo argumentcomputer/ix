@@ -32,17 +32,17 @@
   `Ix.Cli.TableAdmissionKernel`); a program that installs none admits no table
   other than the default one.
 
-  A table the kernel admits is recorded under
-  `~/.ix/cache/table-admission/<spec digest>/<table address>`, so the kernel
-  runs once per table and specification set. The entry is the local user's own
-  record, read as the shard-proof index is read: a record this user's earlier
-  run wrote, not evidence a proof carries.
+  A table the kernel admits may optionally be cached under
+  `~/.ix/cache/table-admission/<spec digest>/<table address>` so the kernel
+  runs once per table and specification set. Caching is OFF by default on the
+  verify path so no unauthenticated local file under `~/.ix/cache/` is read or
+  trusted unless the user explicitly opts in (`IX_TABLE_ADMISSION_CACHE=1`,
+  overridden off by `IX_NO_TABLE_ADMISSION_CACHE=1`).
 
-  The admission is not established, and `Ix.Cli.ClaimPolicy` refuses the claim
-  unless `--allow-custom-binding` accepts it, when the claim is relative to a
-  literal class rather than a table, names another specification set than this
-  build's, no supplied environment carries its table, this build has no
-  executable admission, or the kernel does not admit the table.
+  Kernel table admission is informational only and does NOT relax
+  `--allow-custom-binding` in `Ix.Cli.ClaimPolicy`: a claim under a custom role
+  table still requires either a verified `--binding-proof` or
+  `--allow-custom-binding`.
 -/
 module
 public import Cli
@@ -80,6 +80,26 @@ def checkerVersion : String := "table-admission/2"
 def envFlag : String := "binding-env"
 
 /-! ## The cache -/
+
+/-- Whether the table-admission cache is enabled in this process, when not from
+the environment (`tableAdmissionCacheDisabled`); set by tests. -/
+initialize cacheEnabledRef : IO.Ref (Option Bool) ← IO.mkRef none
+
+private def envEnabled (name : String) : IO Bool := do
+  match ← IO.getEnv name with
+  | some v => return v != "" && v != "0"
+  | none => return false
+
+/-- Whether the table-admission cache is off: always under
+`IX_NO_TABLE_ADMISSION_CACHE`; otherwise unless `cacheEnabledRef` or
+`IX_TABLE_ADMISSION_CACHE` enables it. Off by default, so no cache entry under
+`~/.ix/cache/table-admission` is read on the verify path unless the user
+explicitly opted in (`IX_TABLE_ADMISSION_CACHE=1`). -/
+def tableAdmissionCacheDisabled : IO Bool := do
+  if ← envEnabled "IX_NO_TABLE_ADMISSION_CACHE" then return true
+  match ← cacheEnabledRef.get with
+  | some enabled => return !enabled
+  | none => return !(← envEnabled "IX_TABLE_ADMISSION_CACHE")
 
 /-- The cache's root: `~/.ix/cache/table-admission`, or a hermetic root for
 tests. Nothing is created here. -/
@@ -149,8 +169,9 @@ def standing (ctx : Ix.ClaimContext) (envs : IO (List Ixon.Env)) (checker : Opti
   unless ctx.spec == spec do
     return .unestablished s!"the claim names the specification set {ctx.spec}, and this build \
       admits role tables under {spec}"
-  let root ← cacheRoot root?
-  if (← cached root spec ctx.binding) then return .admitted true
+  let cacheDisabled ← tableAdmissionCacheDisabled
+  let root ← if cacheDisabled then pure ("" : System.FilePath) else cacheRoot root?
+  if !cacheDisabled && (← cached root spec ctx.binding) then return .admitted true
   let some (env, rb) := (← envs).findSome? fun env =>
       env.roleBinding.bind fun rb => if rb.address == ctx.binding then some (env, rb) else none
     | return .unestablished s!"no supplied environment carries the role table; pass \
@@ -172,7 +193,8 @@ def standing (ctx : Ix.ClaimContext) (envs : IO (List Ixon.Env)) (checker : Opti
         return some (c.explain b env)) then
     return .unestablished s!"the kernel does not admit the role table over the supplied \
       records: {why}"
-  record root spec ctx.binding
+  unless cacheDisabled do
+    record root spec ctx.binding
   return .admitted false
 
 end Ix.Cli.TableAdmission

@@ -922,6 +922,11 @@ def u64LitExpr (n : Nat) : Expr :=
              litE ((m / 4294967296) % 256), litE ((m / 1099511627776) % 256),
              litE ((m / 281474976710656) % 256), litE ((m / 72057594037927936) % 256)]]
 
+/-- Whether `a` is a variable bound with 32-bit word representation `.w32`. -/
+def argIsW32Var (vm : TVarMap) : Arg → Bool
+  | .var x => match vm.lookup x with | some (_, .w32) => true | _ => false
+  | _ => false
+
 /-- Whether `a` is a variable bound with 64-bit word representation `.w64`. -/
 def argIsW64Var (vm : TVarMap) : Arg → Bool
   | .var x => match vm.lookup x with | some (_, .w64) => true | _ => false
@@ -1344,9 +1349,16 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       match a with
       | .lit (.nat n) => coerceE cx .w32 target (u32LitExpr n)
       | _ =>
-        let xa ← tArgE cx vm a (.nat natLimit)
-        tMark fun d => { d with needU32OfField := true }
-        coerceE cx .w32 target (callE "u32_of_field" [xa])
+        if argIsW64Var vm a then
+          let xa ← tArgE cx vm a .w64
+          coerceE cx .w64 .w32 xa >>= coerceE cx .w32 target
+        else if argIsW32Var vm a then
+          let xa ← tArgE cx vm a .w32
+          coerceE cx .w32 target xa
+        else
+          let xa ← tArgE cx vm a (.nat natLimit)
+          tMark fun d => { d with needU32OfField := true }
+          coerceE cx .w32 target (callE "u32_of_field" [xa])
     | .toNat, [a] =>
       let xa ← tArgE cx vm a .w32
       coerceE cx (.nat (2 ^ 32)) target (u32ToFieldE xa)
@@ -1459,11 +1471,16 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       match a with
       | .lit (.nat n) => coerceE cx .w64 target (u64LitExpr n)
       | _ =>
-        let xa ← tArgE cx vm a (.nat natLimit)
-        coerceE cx .w64 target (callE "UInt64::from_field" [xa])
+        if argIsW64Var vm a then
+          let xa ← tArgE cx vm a .w64
+          coerceE cx .w64 target xa
+        else
+          let xa ← tArgE cx vm a (.nat natLimit)
+          coerceE cx .w64 target (callE "UInt64::from_field" [xa])
     | .toNat, [a] =>
       let xa ← tArgE cx vm a .w64
-      coerceE cx (.nat natLimit) target (callE "UInt64::to_field" [xa])
+      if target == .w64 then pure xa
+      else coerceE cx (.nat natLimit) target (callE "UInt64::to_field" [xa])
     | .mulWideLo, [a, b] =>
       let xa ← tArgE cx vm a .w64
       let xb ← tArgE cx vm b .w64
@@ -2133,7 +2150,15 @@ def tCaseE (cx : TCx) (nx : String) (rx : Rep) (retR : Rep)
       let natArm : Pat × Expr := (pN (.bind q), matchE (vE q) [(.literal 0, zBody), (.wildcard, sBody)])
       return matchE (vE nx) (arms ++ [natArm, erasedArm, strArm] ++ dfltArm)
   | .irr => tTrapE cx retR "case on erased value"
-  | _ => tLift (throw s!"case on unsupported rep {reprStr rx}")
+  | .w32 =>
+    let zBody ← pick cx.P.known.natZero
+    let sBody ← pick cx.P.known.natSucc
+    return matchE (u32ToFieldE (vE nx)) [(.literal 0, zBody), (.wildcard, sBody)]
+  | .w64 =>
+    tMark fun d => { d with needU64Bitwise := true }
+    let zBody ← pick cx.P.known.natZero
+    let sBody ← pick cx.P.known.natSucc
+    return matchE (callE "UInt64::is_zero" [vE nx]) [(.literal 1, zBody), (.wildcard, sBody)]
 
 private def freeArgNames (vm : TVarMap) (bound : List Var) : Arg → List String
   | .var x =>
@@ -2481,13 +2506,15 @@ def demandedHelpers (d : Demand) (usePair : Bool) : List Fn :=
   (if d.needU64DivMod then [Lower.wAdd, Lower.wDivmod] else [])
 
 /-- Result of typed lowering: the `Prog` generic program, the selected `TableTier`,
-the result `Rep` of each export, and the recorded `Demand`. -/
+the result `Rep` of each export, the recorded `Demand`, the `ShapeCert`, and per-export
+`.bigNat` return metadata (`[]` for `TypedLower.lowerProgram`, populated by `BigNatLower`). -/
 structure LoweredProgram where
   program : Aiur.Generic.Program Nat
   tier : TableTier
   exportReps : List Rep
   demand : Demand
   cert : ShapeCert
+  exportIsBigNat : List Bool := []
 
 /-- Lower `(P, cert, sched)` to a typed/unboxed `LoweredProgram` with demand-driven
 helper and table selection. -/
@@ -2551,5 +2578,362 @@ def linkedProgram (F : Type) [NatCast F] (lp : LoweredProgram) : Aiur.Modules.Pr
     | .u32 => Aiur.Library.U32.source.append progMod
     | .u64 => (Aiur.Library.U32.source.append Aiur.Library.U64.declarations).append progMod
   combined.toField F
+
+/-! ## Export Metadata & Decidable Forward-Lowerability Checkers (`S4-02`, `S4-06`) -/
+
+/-- `TypedLower.lowerProgram` emits no `.bigNat` return exports (`exportIsBigNat = []`). -/
+theorem lowerProgram_exportIsBigNat {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} (h : lowerProgram P cert sched = .ok lp) :
+    lp.exportIsBigNat = [] := by
+  unfold lowerProgram at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [Except.ok.injEq] at h; rw [← h])
+
+mutual
+
+/-- Whether `c` contains no `Prim.arr` array primitives. -/
+def codeNoArrPrims : Code → Bool
+  | .bind _ (.prim (.arr _) _) _ => false
+  | .bind _ _ k => codeNoArrPrims k
+  | .jp _ _ _ b k => codeNoArrPrims b && codeNoArrPrims k
+  | .case _ alts d => altsNoArrPrims alts && optNoArrPrims d
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+
+def altsNoArrPrims : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => codeNoArrPrims b && altsNoArrPrims rest
+
+def optNoArrPrims : Option Code → Bool
+  | none => true
+  | some c => codeNoArrPrims c
+
+end
+
+/-- Decidable check that `P` contains no `Prim.arr` array primitives. -/
+def typedNoArrPrims (P : Program) : Bool :=
+  P.funList.all fun (_, fd) => codeNoArrPrims fd.body
+
+private def dataDummyTerminatesAux (P : Program) (cert : ShapeCert) (feat : Features)
+    (preferNoData : Bool) : Nat → Nat → Bool
+  | 0, _ => false
+  | fuel + 1, d =>
+    match cert.data? d with
+    | none => false
+    | some D =>
+      let pick :=
+        if preferNoData then
+          (D.ctors.find? fun (_, fl) =>
+            fl.all fun s => match repOf P cert feat s with | .data _ => false | _ => true)
+          |>.orElse fun _ =>
+            D.ctors.find? fun (_, fl) => fl.all fun s => repOf P cert feat s != .data d
+        else
+          D.ctors.find? fun (_, fl) => fl.all fun s => repOf P cert feat s != .data d
+      match pick with
+      | none => false
+      | some (k, fl) =>
+        (Lower.ctorEntry? P k).isSome &&
+        fl.all fun s =>
+          match repOf P cert feat s with
+          | .data d' => dataDummyTerminatesAux P cert feat preferNoData fuel d'
+          | .enum ind => validEnum P cert ind
+          | _ => true
+
+/-- Decidable check that every `validData` inductive in `(P, cert)` has a terminating
+non-self-recursive base constructor chain so `dummyOfRepAux` (and `BigNatLower.dummyOfBigRepAux`)
+never fails. -/
+def typedInhabitedDataOk (P : Program) (cert : ShapeCert) : Bool :=
+  let feat := scanFeatures P
+  let fuel := cert.datas.length + 1
+  (List.range cert.datas.length).all fun d =>
+    if validData P cert d then
+      dataDummyTerminatesAux P cert feat false fuel d &&
+      dataDummyTerminatesAux P cert feat true fuel d
+    else true
+
+private def wordRepOfTyped : IxCC.Src.Width → Rep
+  | .w8 => .w8
+  | .w16 => .w16
+  | .w32 => .w32
+  | .w64 => .w64
+
+/-- Whether coercing from `fromR` to `toR` in `TypedLower` is overflow- and trap-free
+(no narrowing `check_u8`/`check_u16`, no wrapping `UInt64::to_field`, no `Obj` unboxing). -/
+def safeCoerceTyped (fromR toR : Rep) : Bool :=
+  if fromR == toR then true
+  else match fromR, toR with
+    | .nat a, .nat b => decide (min a natLimit ≤ min b natLimit)
+    | .w8, .nat b => decide (256 ≤ min b natLimit)
+    | .w16, .nat b => decide (65536 ≤ min b natLimit)
+    | .w32, .nat b => decide (2 ^ 32 ≤ min b natLimit)
+    | .w8, .w16 | .w8, .w32 | .w8, .w64
+    | .w16, .w32 | .w16, .w64
+    | .w32, .w64 => true
+    | .nat a, .w8 => decide (min a natLimit ≤ 256)
+    | .nat a, .w16 => decide (min a natLimit ≤ 65536)
+    | .nat a, .w32 => decide (min a natLimit ≤ 2 ^ 32)
+    | .nat _, .w64 => true
+    | .irr, .obj | .nat _, .obj | .w8, .obj | .w16, .obj | .w32, .obj
+    | .enum _, .obj | .data _, .obj => true
+    | _, _ => false
+
+private def typedArgRep? (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) : Arg → Option Rep
+  | .var x => some (repOf P cert feat (fsh.var x))
+  | .lit (.nat n) => if n < natLimit then some (.nat (n + 1)) else none
+  | .lit (.str _) => some .obj
+  | .erased => some .irr
+
+private def safeTypedArgFor (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) (a : Arg) (target : Rep) : Bool :=
+  match a, target with
+  | .lit (.nat n), .w64 => decide (n < 2 ^ 64)
+  | _, _ =>
+    match typedArgRep? P cert feat fsh a with
+    | some ra => safeCoerceTyped ra target
+    | none => false
+
+private def isBoolTargetTyped : Rep → Bool
+  | .enum _ | .obj => true
+  | _ => false
+
+private def typedPrimOverflowFree (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) (op : Prim) (as : List Arg) (target : Rep) : Bool :=
+  match op with
+  | .natPred =>
+    match as with
+    | [a] =>
+      match typedArgRep? P cert feat fsh a with
+      | some ra => ra.isFieldNat && safeCoerceTyped (.nat ra.fieldBound) target
+      | none => false
+    | _ => false
+  | .natAdd =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat &&
+        ((ra.fieldBound + rb.fieldBound ≤ natLimit &&
+            safeCoerceTyped (.nat (ra.fieldBound + rb.fieldBound)) target) ||
+         ((isLitNat 0 a || isLitNat 0 b) &&
+            safeCoerceTyped (.nat (max ra.fieldBound rb.fieldBound)) target))
+      | _, _ => false
+    | _ => false
+  | .natMul =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat &&
+        ((ra.fieldBound * rb.fieldBound ≤ natLimit &&
+            safeCoerceTyped (.nat (ra.fieldBound * rb.fieldBound)) target) ||
+         ((isLitNat 0 a || isLitNat 0 b) && safeCoerceTyped (.nat 1) target) ||
+         (isLitNat 1 a && safeCoerceTyped (.nat rb.fieldBound) target) ||
+         (isLitNat 1 b && safeCoerceTyped (.nat ra.fieldBound) target))
+      | _, _ => false
+    | _ => false
+  | .natSub | .natDiv | .natShr =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat && safeCoerceTyped (.nat ra.fieldBound) target
+      | _, _ => false
+    | _ => false
+  | .natMod =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        let outB := match b with
+          | .lit (.nat m) => if m > 0 then min ra.fieldBound m else ra.fieldBound
+          | _ => ra.fieldBound
+        ra.isFieldNat && rb.isFieldNat && safeCoerceTyped (.nat outB) target
+      | _, _ => false
+    | _ => false
+  | .natGcd =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat &&
+        safeCoerceTyped (.nat (max ra.fieldBound rb.fieldBound)) target
+      | _, _ => false
+    | _ => false
+  | .natLand | .natLor | .natXor =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        let outB := if ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then 256 else natLimit
+        ra.isFieldNat && rb.isFieldNat && safeCoerceTyped (.nat outB) target
+      | _, _ => false
+    | _ => false
+  | .natPow =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat &&
+        ((isLitNat 0 b && safeCoerceTyped (.nat 2) target) ||
+         (isLitNat 1 b && safeCoerceTyped (.nat ra.fieldBound) target) ||
+         (isLitNat 0 a && safeCoerceTyped (.nat 2) target) ||
+         (isLitNat 1 a && safeCoerceTyped (.nat 2) target))
+      | _, _ => false
+    | _ => false
+  | .natShl =>
+    match as with
+    | [a, b] =>
+      match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+      | some ra, some rb =>
+        ra.isFieldNat && rb.isFieldNat &&
+        ((isLitNat 0 a && safeCoerceTyped (.nat 1) target) ||
+         (isLitNat 0 b && safeCoerceTyped (.nat ra.fieldBound) target) ||
+         match b with
+         | .lit (.nat k) =>
+           k < 56 && ra.fieldBound * (2 ^ k) ≤ natLimit &&
+           safeCoerceTyped (.nat (ra.fieldBound * (2 ^ k))) target
+         | _ => false)
+      | _, _ => false
+    | _ => false
+  | .natBeq | .natBle | .natBlt =>
+    match as with
+    | [a, b] =>
+      isBoolTargetTyped target &&
+      let hasW64 :=
+        (match a with | .var x => repOf P cert feat (fsh.var x) == .w64 | _ => false) ||
+        (match b with | .var x => repOf P cert feat (fsh.var x) == .w64 | _ => false)
+      if hasW64 then
+        safeTypedArgFor P cert feat fsh a .w64 && safeTypedArgFor P cert feat fsh b .w64
+      else
+        match typedArgRep? P cert feat fsh a, typedArgRep? P cert feat fsh b with
+        | some ra, some rb => ra.isFieldNat && rb.isFieldNat
+        | _, _ => false
+    | _ => false
+  | .word w wop =>
+    let wr := wordRepOfTyped w
+    match wop, as with
+    | .ofNat, [a] =>
+      let argOk := match a with
+        | .lit (.nat _) => true
+        | _ =>
+          match typedArgRep? P cert feat fsh a with
+          | some ra =>
+            match w with
+            | .w8 | .w16 => ra.isFieldNat
+            | .w32 | .w64 => ra.isFieldNat || ra == .w32 || ra == .w64
+          | none => false
+      argOk && safeCoerceTyped wr target
+    | .toNat, [a] =>
+      safeTypedArgFor P cert feat fsh a wr &&
+      (match w with
+       | .w64 => target == .w64
+       | _ => safeCoerceTyped wr target)
+    | .convert w', [a] =>
+      safeTypedArgFor P cert feat fsh a wr && safeCoerceTyped (wordRepOfTyped w') target
+    | _, _ =>
+      as.all (safeTypedArgFor P cert feat fsh · wr) &&
+      (if wop.isDecision then isBoolTargetTyped target else safeCoerceTyped wr target)
+  | .arr _ => false
+
+mutual
+
+private def typedCodeOverflowFree (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) (retR : Rep) (jps : List (JoinId × List Var)) : Code → Bool
+  | .bind y r k =>
+    let target := repOf P cert feat (fsh.var y)
+    let rhsOk : Bool := match r with
+      | .arg a => safeTypedArgFor P cert feat fsh a target
+      | .prim op as => typedPrimOverflowFree P cert feat fsh op as target
+      | .ctor c as =>
+        match target with
+        | .enum _ => as.isEmpty
+        | .data d =>
+          match cert.data? d with
+          | some D =>
+            match D.ctors.find? (·.1 == c.key) with
+            | some (_, fl) =>
+              as.length == fl.length &&
+              (as.zip fl).all fun (a, sh) => safeTypedArgFor P cert feat fsh a (repOf P cert feat sh)
+            | none => false
+          | none => false
+        | .obj => as.all (safeTypedArgFor P cert feat fsh · .obj)
+        | _ => false
+      | .proj z c i =>
+        match repOf P cert feat (fsh.var z) with
+        | .nat b => P.known.natSucc == some c && i == 0 && safeCoerceTyped (.nat (min b natLimit)) target
+        | .w8 => P.known.natSucc == some c && i == 0 && safeCoerceTyped (.nat 256) target
+        | .w16 => P.known.natSucc == some c && i == 0 && safeCoerceTyped (.nat 65536) target
+        | .data d =>
+          match cert.data? d with
+          | some D =>
+            match D.ctors.find? (·.1 == c) with
+            | some (_, fl) =>
+              match fl[i]? with
+              | some sh => safeCoerceTyped (repOf P cert feat sh) target
+              | none => false
+            | none => false
+          | none => false
+        | .obj => safeCoerceTyped .obj target
+        | _ => false
+      | .call g as =>
+        match P.fun? g with
+        | some gfd =>
+          let gsh := cert.fn g
+          as.length == gfd.params.length &&
+          ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+            safeTypedArgFor P cert feat fsh a (repOf P cert feat (gsh.var gp))) &&
+          safeCoerceTyped (repOf P cert feat gsh.ret) target
+        | none => false
+    rhsOk && typedCodeOverflowFree P cert feat fsh retR jps k
+  | .jp j ps _ b k =>
+    let jps' := (j, ps) :: jps
+    typedCodeOverflowFree P cert feat fsh retR jps' b &&
+    typedCodeOverflowFree P cert feat fsh retR jps' k
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps =>
+      as.length == ps.length &&
+      (ps.zip as).all fun (p, a) => safeTypedArgFor P cert feat fsh a (repOf P cert feat (fsh.var p))
+    | none => false
+  | .case _ alts d =>
+    typedAltsOverflowFree P cert feat fsh retR jps alts &&
+    typedOptOverflowFree P cert feat fsh retR jps d
+  | .ret a => safeTypedArgFor P cert feat fsh a retR
+  | .tcall g as =>
+    match P.fun? g with
+    | some gfd =>
+      let gsh := cert.fn g
+      as.length == gfd.params.length &&
+      ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+        safeTypedArgFor P cert feat fsh a (repOf P cert feat (gsh.var gp))) &&
+      safeCoerceTyped (repOf P cert feat gsh.ret) retR
+    | none => false
+  | .trap => true
+
+private def typedAltsOverflowFree (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) (retR : Rep) (jps : List (JoinId × List Var)) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    typedCodeOverflowFree P cert feat fsh retR jps b &&
+    typedAltsOverflowFree P cert feat fsh retR jps rest
+
+private def typedOptOverflowFree (P : Program) (cert : ShapeCert) (feat : Features)
+    (fsh : FunShapes) (retR : Rep) (jps : List (JoinId × List Var)) : Option Code → Bool
+  | none => true
+  | some c => typedCodeOverflowFree P cert feat fsh retR jps c
+
+end
+
+/-- Decidable check that every `.nat`/`.natLt` op and word conversion in `TypedLower`
+stays `< natLimit` (`< 2^56`) with no unbounded `Nat` arithmetic/literal overflow and
+no trapping `.w64.toNat` into raw `Field`. -/
+def typedOverflowFree (P : Program) (cert : ShapeCert) : Bool :=
+  let feat := scanFeatures P
+  P.funList.all fun (f, fd) =>
+    let fsh := cert.fn f
+    typedCodeOverflowFree P cert feat fsh (repOf P cert feat fsh.ret) [] fd.body
 
 end IxCC.AiurBackend.TypedLower

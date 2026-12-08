@@ -38,40 +38,104 @@ private partial def relocate (ref : Syntax) : Syntax → Syntax
   | .ident _ raw val pre => .ident (.fromRef ref) raw val pre
   | .missing => .missing
 
+/-- Prefix every message in a `MessageLog` with `tag`. -/
+private def tagMessageLog (tag : String) (log : MessageLog) : MessageLog :=
+  log.toList.foldl (init := {}) fun acc m =>
+    acc.add { m with data := m!"{tag}:\n{m.data}" }
+
+/-- Lazily prefix every diagnostic in a `SnapshotTree` (and its async children) with `tag`,
+without blocking on any child tasks. -/
+private partial def tagSnapshotTree (tag : String) (tree : Language.SnapshotTree) :
+    BaseIO Language.SnapshotTree := do
+  let log := tree.element.diagnostics.msgLog
+  let element ←
+    if log.toList.isEmpty then pure tree.element
+    else pure { tree.element with
+      diagnostics := ← Language.Snapshot.Diagnostics.ofMessageLog (tagMessageLog tag log) }
+  let children ← tree.children.mapM fun st => do
+    let task ← BaseIO.mapTask (sync := true) (tagSnapshotTree tag) st.task
+    pure { st with task }
+  return { element, children }
+
+/-- True when `cmd` is an unattributed `theorem` declaration, which can be deferred past
+subsequent unattributed `def`/`inductive` commands in the same scope so synchronous
+`inductive` additions do not serialize asynchronous theorem-proof tasks. -/
+private def isPlainTheorem (cmd : Syntax) : Bool :=
+  cmd.isOfKind ``Parser.Command.declaration &&
+    cmd[0][1].isNone &&
+    cmd[1].isOfKind ``Parser.Command.theorem
+
+/-- True when `cmd` is an unattributed declaration (`def`, `inductive`, `abbrev`, etc.)
+that does not modify scopes, options, or attributes and therefore does not require
+flushing deferred plain theorems first. -/
+private def isPlainDecl (cmd : Syntax) : Bool :=
+  cmd.isOfKind ``Parser.Command.declaration &&
+    cmd[0][1].isNone &&
+    !cmd[1].isOfKind ``Parser.Command.instance &&
+    !cmd[1].isOfKind ``Parser.Command.classInductive
+
+/-- Elaborate a single derived command, tagging both synchronous messages and any
+asynchronous snapshot task diagnostics with `what` and the command's first line. -/
+private def elabDerivedCmd (what : String) (ref : Syntax) (cmd : Syntax) : CommandElabM Unit := do
+  let saved := (← get).messages
+  let savedSnaps := (← get).snapshotTasks.size
+  modify fun s => { s with messages := {} }
+  try
+    elabCommand (relocate ref cmd)
+  finally
+    let tag := s!"{what}, at `{firstLine cmd}`"
+    let named := (← get).messages.toList.foldl (init := saved) fun log m =>
+      log.add { m with data := m!"{tag}:\n{m.data}" }
+    let mut snaps := (← get).snapshotTasks
+    for i in [savedSnaps:snaps.size] do
+      let snap := snaps[i]!
+      let task ← BaseIO.mapTask (sync := true) (tagSnapshotTree tag) snap.task
+      snaps := snaps.set! i { snap with task }
+    modify fun s => { s with messages := named, snapshotTasks := snaps }
+
 /-- **Elaborate derived text**: parse it as a sequence of commands and elaborate each one.
-Every message is reported at the calling command (`relocate`), with the declaration it is
-about. -/
+Every message (including those produced asynchronously by theorem-proof tasks under `Elab.async`)
+is reported at the calling command (`relocate`), with the declaration it is about.
+
+Plain unattributed `theorem` declarations within a scope are batched after contiguous
+unattributed `def`/`inductive` declarations so Lean's synchronous `addDecl` for `inductive`
+types does not force a synchronization barrier after every single async theorem proof. -/
 def elabText (what : String) (text : String) : CommandElabM Unit := do
   trace[Aiur.derive] "{what}:\n{text}"
   let ref ← getRef
   let ictx := Parser.mkInputContext text s!"<derived {what}>"
   let mut st : Parser.ModuleParserState := {}
-  -- no message is left to a task, so that each can be told which declaration it is about;
-  -- the text opens and closes its own scopes, which inherit this option, and ends in the
-  -- scope it started in
-  let async := Elab.async.get (← getOptions)
-  modifyScope fun scope => { scope with opts := Elab.async.set scope.opts false }
-  try repeat
-    let scope := (← get).scopes.head!
-    let pmctx : Parser.ParserModuleContext :=
-      { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace,
-        openDecls := scope.openDecls }
-    let (cmd, st', msgs) := Parser.parseCommand ictx pmctx st {}
-    st := st'
-    if msgs.hasErrors then
-      let errors ← msgs.toList.mapM (·.data.toString)
-      throwError "{what}: the derived text does not parse: {errors}"
-    if Parser.isTerminalCommand cmd then break
-    let saved := (← get).messages
-    modify fun s => { s with messages := {} }
-    try
-      elabCommand (relocate ref cmd)
-    finally
-      let named := (← get).messages.toList.foldl (init := saved) fun log m =>
-        log.add { m with data := m!"{what}, at `{firstLine cmd}`:\n{m.data}" }
-      modify fun s => { s with messages := named }
+  let mut pendingTheorems : Array Syntax := #[]
+  let flushPending (theorems : Array Syntax) : CommandElabM Unit := do
+    for thm in theorems do
+      elabDerivedCmd what ref thm
+  try
+    repeat
+      let scope := (← get).scopes.head!
+      let pmctx : Parser.ParserModuleContext :=
+        { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace,
+          openDecls := scope.openDecls }
+      let (cmd, st', msgs) := Parser.parseCommand ictx pmctx st {}
+      st := st'
+      if msgs.hasErrors then
+        let errors ← msgs.toList.mapM (·.data.toString)
+        throwError "{what}: the derived text does not parse: {errors}"
+      if Parser.isTerminalCommand cmd then
+        let thms := pendingTheorems
+        pendingTheorems := #[]
+        flushPending thms
+        break
+      if Elab.async.get scope.opts && isPlainTheorem cmd then
+        pendingTheorems := pendingTheorems.push cmd
+      else
+        if !pendingTheorems.isEmpty && !isPlainDecl cmd then
+          let thms := pendingTheorems
+          pendingTheorems := #[]
+          flushPending thms
+        elabDerivedCmd what ref cmd
   finally
-    modifyScope fun scope => { scope with opts := Elab.async.set scope.opts async }
+    if !pendingTheorems.isEmpty then
+      flushPending pendingTheorems
 
 variable {F : Type} [Field F] [DecidableEq F] [Target F]
 

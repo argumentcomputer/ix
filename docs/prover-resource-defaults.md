@@ -108,10 +108,16 @@ Procedure:
    are both carved out of `B`.
 2. **Lanes.** `L = G`, one per visible GPU (counted from the driver's
    device entries and `CUDA_VISIBLE_DEVICES`, without initializing CUDA);
-   on a CPU host, `L = 1` with all cores. Each lane gets the available
-   cores as executor threads (`--exec-jobs` caps them), but memory, not the
-   thread count, decides how many execute at once (§5.5): up to the `E` of
-   step 5 start as before, and more only while their predicted records fit.
+   on a CPU host, `L = 1` with all cores. By default (`--exec-jobs` omitted
+   or `0`), each GPU lane caps concurrent CPU executor threads to
+   `min(max(C / L, 1), EXECUTIONS_PER_GPU)` (`EXECUTIONS_PER_GPU = 3`,
+   `default_exec_jobs_per_lane` in `crates/aggregate-controller/src/lanes.rs`)
+   so many-core hosts do not spawn excessive simultaneous executions whose
+   combined allocator overhead exceeds host RAM; explicit `--exec-jobs N`
+   overrides this cap. Memory admission (§5.5, including the live OS `VmRSS`
+   guard) governs concurrency within the cap: up to the `E` of step 5 start
+   as before when live RSS permits, and more only while their predicted
+   records fit.
    Starting executions without regard to their records does not help: a
    started execution holds a growing record, so on Mathlib (records of
    35–60 GiB) 32 concurrent executions stalled each other in the 194 GiB
@@ -256,9 +262,9 @@ run does not end on a heavy leaf with the other lanes idle.
 
 | Memory | Bound | Mechanism | If wrong |
 |---|---|---|---|
-| Execution records | enforced | Each execution is admitted against its predicted record (§5.5), reserves its record's bytes from `P` as the record grows, and waits for capacity when the pool is full; when every execution waits and nothing drains, the youngest is cancelled and retried. | A record that outgrows its prediction grows into the overshoot buffer, waits, or is bisected (§5.4); it cannot exceed `P`. |
+| Execution records | enforced (+ live `VmRSS` guard) | Each execution is admitted against its predicted record (§5.5) and a live OS `VmRSS` safety guard (`rss_admits`, checking `VmRSS + predicted_record ≤ host_limit` on budgets `≥ 1 GiB` whenever `busy_executors > 0`), reserves its record's bytes from `P` as the record grows, and waits for capacity when the pool is full; when every execution waits and nothing drains, the youngest is cancelled and retried. | A record that outgrows its prediction grows into the overshoot buffer, waits, or is bisected (§5.4); live RSS deferral prevents concurrent executions from exceeding `host_limit`, while `busy_executors == 0` always admits so the pipeline cannot deadlock. |
 | Prover workspace (host) | estimated | The planner's peak model (`planning.rs`: "an estimate, not an allocator limit"), checked by `W(c)` in §4. | Not bisectable at run time. |
-| Device peak | estimated | The planner's device model against the per-device budget (§4.1). | Not bisectable at run time. |
+| Device peak | estimated (+ arena/tile hardening) | The planner's device model against the per-device budget (§4.1). CUDA lanes serialize prover setup (`gpu_use`), skip background warming of a second prover on GPU, call `multi_stark::cuda::release_device_memory()` on `Ixvm` ↔ `Aggr` switches (`last_prover`), and cap `DeviceTrace::write_rows` fallback tiles to 64 MiB (`WRITE_ROWS_TILE_BYTES`). | Not bisectable at run time. |
 | Everything else | estimated | `R` is measured at start; the 20% reservation covers allocator pages, transient buffers and the operating system. | — |
 
 For the estimated rows the bound is only as good as the model, so the
@@ -517,7 +523,7 @@ it.
 | Flag or variable | Status |
 |---|---|
 | `ix prove --max-ram`, `ix shard --max-ram` | Override for `0.8 · H`, the whole-process host budget across all lanes, in GiB; the same meaning in both commands. A harness that caps the prover's cgroup passes its cap here. |
-| `ix prove --exec-jobs` | Optional cap on executor threads per lane (default 0: the cores divided among the lanes). Admission by predicted record decides how many execute (§5.5); there is nothing to tune. |
+| `ix prove --exec-jobs` | Optional cap on executor threads per lane (default `0`: `min(max(cores / lanes, 1), EXECUTIONS_PER_GPU)` with `EXECUTIONS_PER_GPU = 3`; explicit `N` overrides). Admission by predicted record plus the live `VmRSS` guard decides how many execute concurrently (§5.5). |
 | `ix prove --lanes`, `--jobs` | Override for the lane count (default: one per visible GPU). `--jobs` proves on CPU lanes even when GPUs are present; more lanes than GPUs share devices under per-device admission. |
 | `ix prove --ixes` | Optional: prove a fixed partition instead of the derived one. |
 | `ix shard` | Needs no flags: it derives the partition `ix prove` would, so its output can be inspected or pinned. `--shards N` fixes the count. |

@@ -7,9 +7,9 @@ from probe `N02MoveWhileBorrowed`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def lenL (@borrowed v : List Nat) : Nat := v.length
+def lenL (@[borrowed] v : List Nat) : Nat := v.length
 
-def moveDuringLoan (@unique owner : List Nat) : @unique List Nat :=
-  let @borrow v : List Nat := owner
+def moveDuringLoan (@[unique] owner : List Nat) : @[unique] List Nat :=
+  let @[borrow] v : List Nat := owner
   let _n := lenL v
   owner

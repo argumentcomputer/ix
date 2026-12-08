@@ -242,7 +242,9 @@ pub(super) fn select<B: WitnessField>(
           callees.push(source);
           callees.len() - 1
         });
-      slots.push(u32::try_from(slot).map_err(|_| "too many callees")?);
+      slots.push(
+        u32::try_from(slot).map_err(|e| format!("too many callees: {e}"))?,
+      );
     }
     bound.push(Some(Bound { launch: compiled.launch, callees: slots }));
   }
@@ -306,6 +308,8 @@ impl Selection {
     status: *mut c_void,
   ) -> Result<(), String> {
     let bound = self.circuits[ci].as_ref().ok_or("not a compiled circuit")?;
+    let callee_count = u32::try_from(bound.callees.len())
+      .map_err(|e| format!("too many callees: {e}"))?;
     // SAFETY: the descriptor, advice arenas and device pointers belong to a
     // live device record; the caller owns `rows * width` words at `output`,
     // the device error word and the page-locked status.
@@ -317,7 +321,7 @@ impl Selection {
           arenas,
           arena_count,
           bound.callees.as_ptr(),
-          bound.callees.len() as u32,
+          callee_count,
           output,
           base as u64,
           first as u64,

@@ -73,7 +73,12 @@ pub const SYMBOL_PREFIX: &str = "aiur_tracegen";
 /// The largest unit emitted. nvcc's optimizer is superlinear in the length
 /// of a straight-line function, so a larger unit would dominate a bundle's
 /// build; its circuit is left to the interpreter.
-pub const MAX_UNIT_BYTES: usize = 1 << 20;
+pub const MAX_UNIT_BYTES: usize = 16 << 20;
+
+/// Maximum lookup slots (`callees + roms`) passed by value in `Slots` to stay
+/// comfortably within sm_80's 4 KiB kernel parameter bank alongside the fixed
+/// launch arguments. Larger circuits fall back to the GPU interpreter.
+pub const MAX_SLOTS: usize = 900;
 
 /// Emits the selected circuits. `tag` distinguishes the launcher symbols of
 /// bundles linked into one binary.
@@ -346,6 +351,12 @@ impl Unit<'_> {
       }
       unit.function(m, function, member, width)?;
     }
+    let slot_count = unit.callees.len() + unit.roms.len();
+    if slot_count > MAX_SLOTS {
+      return Err(format!(
+        "{slot_count} lookup slots exceed the {MAX_SLOTS} parameter bound"
+      ));
+    }
     let mut s = String::new();
     let _ = writeln!(
       s,
@@ -353,7 +364,7 @@ impl Unit<'_> {
       circuit.name
     );
     s.push_str(PRELUDE);
-    let slots = (unit.callees.len() + unit.roms.len()).max(1);
+    let slots = slot_count.max(1);
     let _ = writeln!(
       s,
       "struct Slots {{ uint32_t v[{slots}]; }};\nconstexpr uint32_t ROMS = {}u;\n",
@@ -370,8 +381,13 @@ impl Unit<'_> {
        uint64_t* row = output + r * {width}u;\n\
        const uint64_t index = base + (first + r) % height;\n\
        if (index >= circuit.real) continue;\n\
-       uint32_t member = 0;\n\
-       while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index) ++member;\n\
+       uint32_t lo = 0, hi = circuit.member_count;\n\
+       while (lo + 1 < hi) {{\n\
+       const uint32_t mid = lo + (hi - lo) / 2;\n\
+       if (circuit.members[mid].first <= index) lo = mid;\n\
+       else hi = mid;\n\
+       }}\n\
+       const uint32_t member = lo;\n\
        const AiurFunction& f = circuit.members[member];\n\
        switch (member) {{"
     );
@@ -559,7 +575,7 @@ impl Unit<'_> {
        AiurArenas arenas, const Slots& slots, uint64_t query, uint64_t row_index,\n\
        uint64_t* __restrict__ row, AiurPopulationError* error) {{\n\
        const uint64_t* __restrict__ recorded = f.rows + query * f.stride;",
-      f.name.replace('\n', " ")
+      sanitize_comment(&f.name)
     );
     for i in 0..f.inputs + f.outputs {
       let _ = writeln!(b, "const uint64_t s{i} = recorded[{i}];");
@@ -829,5 +845,25 @@ impl Unit<'_> {
     let _ = writeln!(b, "row[{}] = f.multiplicities[query];\n}}\n", width - 1);
     self.s.push_str(&b);
     Ok(())
+  }
+}
+
+fn sanitize_comment(text: &str) -> String {
+  let mut sanitized = text.replace(['\r', '\n'], " ");
+  while sanitized.ends_with('\\') {
+    sanitized.pop();
+  }
+  sanitized
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sanitize_comment_strips_line_breaks_and_trailing_backslashes() {
+    assert_eq!(sanitize_comment("foo\r\nbar\\"), "foo  bar");
+    assert_eq!(sanitize_comment("a\rb\nc\\\\\\"), "a b c");
+    assert_eq!(sanitize_comment("plain::fn_name"), "plain::fn_name");
   }
 }

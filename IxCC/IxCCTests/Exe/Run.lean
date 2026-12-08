@@ -142,7 +142,7 @@ def writerPart (a : Assert) (work : FilePath) : IO (Array String) := do
   let rs := "fixtures/rc/real-source"
   let treeExe := work / "cli_tree"
   let code ← IxCC.Cli.main ["compile", s!"{rs}/anonymous.ixe", "--equations", s!"{rs}/consumer.equations.json",
-    "--rc", "on", "--exe", treeExe.toString]
+    "--rc", "on", "--uncertified", "--exe", treeExe.toString]
   expectEq a code 1 "ixcc compile --exe of a constructor-tree root"
   expect a (!(← treeExe.pathExists)) "the refused executable was written"
   let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",

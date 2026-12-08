@@ -1,6 +1,6 @@
 [package]
 name = "aiur"
-version = "0.1.0"
+version = "0.5.0"
 edition = "2024"
 authors = ["Argument Engineering <engineering@argument.xyz>"]
 license = "MIT OR Apache-2.0"

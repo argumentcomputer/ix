@@ -267,8 +267,8 @@ def readOptIndicesGo (bytes : ByteArray) (pos cnt : Nat) (hasCommit : Bool) :
 and requiring exact EOF. -/
 def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (protoVer, p1) ← readU16LE bytes 0
-  unless protoVer == 6 do
-    .error s!"fixed ixvm vk: only Protocol v6 is accepted, got {protoVer}"
+  unless protoVer == 7 do
+    .error s!"fixed ixvm vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted, got {protoVer}"
   let (extDeg, p2) ← readU16LE bytes p1
   unless extDeg == 3 do
     .error s!"fixed ixvm vk: only Fp^3 cubic extension (degree 3) is accepted, got {extDeg}"
@@ -283,7 +283,10 @@ def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (pp4, q5) ← readU16LE bytes q4
   let (pp5, q6) ← readU16LE bytes q5
   let (pp6, q7) ← readU16LE bytes q6
-  let (n, q8) ← readU16LE bytes q7
+  let (pp7, q7b) ← readU16LE bytes q7
+  unless pp7 == 1 do
+    .error s!"fixed ixvm vk: stage-1 pinning is required, got {pp7}"
+  let (n, q8) ← readU16LE bytes q7b
   let (circuits, q9) ← readCircuitsGo bytes q8 n (Array.mkEmpty n)
   let (preprocessedCommit, q10) ← readOptCommit bytes q9
   let (preprocessedIndices, q11) ← readOptIndicesGo bytes q10 0 preprocessedCommit.isSome n
@@ -385,7 +388,8 @@ def buildTlimbs (pk : ParsedIxvmKey) : Array (Array Nat) :=
     , u64Bytes pk.params.maxLogArity
     , u64Bytes pk.params.numQueries
     , u64Bytes pk.params.commitPowBits
-    , u64Bytes pk.params.queryPowBits ]
+    , u64Bytes pk.params.queryPowBits
+    , u64Bytes 1 ]
   let shapeHead : List (Array Nat) :=
     [ u64Bytes 3, u64Bytes 2 ] ++
       (digest32Limbs pk.vkDigestBytes).toList ++
@@ -495,9 +499,7 @@ def aggregateSourceFixedTemplate : Modules.Program Nat :=
     Source.fixedIxvmKey
 
 -- Elaboration-time type checks of the template and node-constructor table.
-#aiur_check MultiStark.libraries.append
-  ([Source.proofDeserialize, Source.systemDeserialize, Source.sysNodeTemplates].foldl
-    Modules.Program.append {})
+#aiur_check MultiStark.libraries.append (MultiStark.recursionSource.append Source.sysNodeTemplates)
 #aiur_check MultiStark.libraries.append aggregateSourceFixedTemplate
 
 /-- Instantiate one `SystemDeserialize::SysNode` constructor expression from the elaborated
@@ -599,7 +601,8 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     ("PARAMS_6", tbl.params.queryPowBits),
     ("CIRCUITS", tbl.circuits.size),
     ("TLIMBS", tbl.tlimbs.size),
-    ("HAS_COMMIT", tbl.hasCommit)]
+    ("HAS_COMMIT", tbl.hasCommit),
+    ("MSG_LEN", pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3)]
   pure (patchFixedIxvmModule tables consts aggregateSourceFixedTemplate)
 
 /-- Pure-Lean variant computing the BLAKE3 digest via `Blake3.Pure.hash` (for formal proofs). -/
@@ -659,6 +662,10 @@ def fixedIxvmFunctionGroups : List (String × List String) :=
       "FixedIxvmKey::node_const_opt_fixed",
       "FixedIxvmKey::lookup_memseg_width_fixed",
       "FixedIxvmKey::circuit_memseg_width_fixed",
+      "FixedIxvmKey::node_is_main_cur_fixed",
+      "FixedIxvmKey::node_is_neg_main_cur_fixed",
+      "FixedIxvmKey::lookup_is_call_pull_fixed",
+      "FixedIxvmKey::circuit_call_pulls_fixed",
       "FixedIxvmKey::select_active_fixed"]),
     ("fixed_ixvm_ctrl", [
       "FixedIxvmKey::circuit_row_weights_fixed",

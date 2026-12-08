@@ -32,11 +32,11 @@ use crate::{
       v2::{Backend, Config, lean, program_compress_stages},
     },
   },
+  kzg::setup::{SetupClass, SetupConfig},
   kzg::{
     Curve, CurveScalar, KzgCurve,
     packed_shplonk::{self, PackedShplonkConfig},
   },
-  pipeline::{SetupClass, SetupConfig},
 };
 use aiur::{
   Execution, artifact::WidePackage, budget::RecordPool, hints::HintChannels,
@@ -525,7 +525,7 @@ fn run_for<F: AiurField>(
         && !cache_hit
         && let Some(commitment) = &system.preprocessed_commit
       {
-        crate::pipeline::storage::write_atomic(file, &commitment.to_bytes()?)
+        crate::storage::write_atomic(file, &commitment.to_bytes()?)
           .map_err(|e| e.to_string())?;
       }
       let key = packed_wire::key_bytes_for::<F::Curve>(system)?;

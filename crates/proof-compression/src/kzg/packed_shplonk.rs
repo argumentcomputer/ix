@@ -1,8 +1,7 @@
 //! Multi-stark [`Pcs`] committing equal-height packs of interleaved columns
 //! and opening every pack of every round with one SHPLONK batch
 //! ([`super::shplonk`]). Used by the Aiur L3 compression stages (`CompressGL`
-//! and `CompressNarrowFixed`); not used by the hand-written `0.6` bundled
-//! recursive key.
+//! and `CompressNarrowFixed`).
 //!
 //! Commitment: per round, the matrix shapes and one G1 point per pack
 //! ([`layout::plan`]). Opening proof: the evaluations the packs need beyond

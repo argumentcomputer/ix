@@ -1,28 +1,22 @@
-/-
-  `ix merge`: materialize the anonymous union of `.ixe` pieces as ONE
-  ordinary v1 `.ixe` env — the derived single-file view of a catalog
-  (subset). Never the source of truth: the `.ixc` manifest is; this
-  exists for consumers that want one file (`import_ixe` inputs,
-  single-artifact checking, distribution).
-
-  Anonymous union is trivial and conflict-free: §2 is content-
-  addressed, so the k-way merge over the pieces' already-sorted §2
-  lists dedups by construction, with every unique constant's bytes
-  blake3-verified against its address before re-emission (fail closed
-  on a corrupt input). Blobs union; §3 hints min-merge
-  (order-independent); `assumptions` = union ∖ carried; `main` kept
-  only if unique across inputs. Output §4/§5/§6 are empty — the
-  merged env is strictly anonymous.
-
-  Inputs come either as explicit piece paths or from a `.ixc`
-  directory (`--ixc`, optionally `--only`-filtered by label; a `.ixc`
-  is self-contained, so pieces resolve inside it as
-  `<cat.ixc>/<label>.ixe`).
--/
 module
 public import Cli
 public import Ix.Common
 public import Ix.Cli.CatalogCmd
+
+/-! # `ix merge`: Materialize the Anonymous Union of `.ixe` Pieces
+
+Materializes the anonymous union of `.ixe` pieces as one ordinary v1 `.ixe` env — the derived
+single-file view of a catalog (subset), for consumers that want one file (`import_ixe` inputs,
+single-artifact checking, distribution); the `.ixc` manifest remains the source of truth.
+
+Anonymous union is conflict-free: §2 is content-addressed, so the k-way merge over the pieces'
+already-sorted §2 lists deduplicates by construction, with every unique constant's bytes
+BLAKE3-verified against its address before re-emission (fail closed on corrupt input). Blobs
+union; §3 hints min-merge (order-independent); `assumptions` = union ∖ carried; `main` is kept
+only if unique across inputs. Output §4/§5/§6 are empty — the merged env is strictly anonymous.
+
+Inputs come either as explicit piece paths or from a `.ixc` directory (`--ixc`, optionally
+`--only`-filtered by label, resolving `<cat.ixc>/<label>.ixe`). -/
 
 public section
 

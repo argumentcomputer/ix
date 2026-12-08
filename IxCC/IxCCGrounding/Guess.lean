@@ -1516,4 +1516,556 @@ theorem evalG_guess_eq {M : Model V env} {p : Program} {κ : CId → KKey} {lpsO
 
 end SrcGSoundness
 
+/-! ## Forward Completeness Grounding (`S1-11`) -/
+
+section ForwardCompleteness
+
+open IxCC.Src (Value Slot Levels)
+open IxCC.Src.Table (domainEqv)
+
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
+
+/-- **Zero-TCB model grounding of `checkComp` (`S1-11`)**:
+given `M : Model V env`, `EqBasis env`, `GuessBoolBasis env`, a checked completeness theorem
+`checkComp p f c comp n k fBinders eqC boolC boolTrueC = .ok ()`, and stored declarations for
+`f`, `c`, `comp` in `env`, for every model argument tuple `As` of length `k` fitting `f`'s
+parameter telescope `fBinders` (`ciF.toConstantVal.type`), the kernel denotation of `c As (f As)`
+equals `Bool.true` in `M`:
+`app (As.foldl app (M.cval (κ c) φ)) (As.foldl app (M.cval (κ f) φ)) = M.cval (κ boolTrueC) φ`. -/
+theorem checkComp_ground (M : Model V env) {p : Program} {κ : CId → KKey} {lps : List Nat}
+    {f c comp : CId} {n k : Nat} {tf fBody : Term} {fBinders : List (IxCC.Src.Binder × Term)}
+    {eqC boolC boolTrueC : CId} {ciF ciC : ConstantInfo .anon}
+    (hEq : EqBasis env) (hBool : GuessBoolBasis env)
+    (hcomp : checkComp p f c comp n k fBinders eqC boolC boolTrueC = .ok ())
+    (hlt : n < UInt64.size)
+    (heqPin : κ eqC = eqName) (hboolPin : κ boolC = boolKey) (hbtPin : κ boolTrueC = boolTrueName)
+    (hpeelF : peelPis k tf = some (fBinders, fBody))
+    (hfF : env.find? (κ f) = some ciF)
+    (hlF : ciF.toConstantVal.levelParams = lps)
+    (hlenLps : lps.length = n)
+    (hcorrF : TermCorr κ lps tf ciF.toConstantVal.type)
+    (hfC : env.find? (κ c) = some ciC)
+    (hlC : ciC.toConstantVal.levelParams = lps)
+    (hcompStored : ∀ tComp vComp, p.decl? comp = some (.defn .thm .safe n tComp vComp) →
+      ∃ (cvComp : ConstantVal .anon) (pf : KExpr),
+        env.find? (κ comp) = some (.thmInfo cvComp pf) ∧
+        cvComp.levelParams = lps ∧ TermCorr κ lps tComp cvComp.type)
+    (hdom : DomDenEq M p κ lps)
+    (φ : LevelParam → Nat) (ρ0 : BVarIdx → V)
+    {As : List V} {σ : BVarIdx → V} {R : KExpr}
+    (hfit : Fits M.cval env φ ρ0 ciF.toConstantVal.type As σ R)
+    (hlen : As.length = k) :
+    app (As.foldl app (M.cval (κ c) φ)) (As.foldl app (M.cval (κ f) φ)) =
+      M.cval (κ boolTrueC) φ := by
+  obtain ⟨tComp, vComp, compBinders, compBody, hdeclComp, _, _, _, hpeelComp, hdomAll, hbodyEqv⟩ :=
+    checkComp_ok_props hcomp
+  obtain ⟨cvComp, pfComp, hfComp, hlComp, hcorrComp⟩ := hcompStored tComp vComp hdeclComp
+  obtain ⟨kfDs, kfB, hlenKf, htfEq, _, hdomsF⟩ :=
+    termCorr_peelPis k tf ciF.toConstantVal.type fBinders fBody hcorrF hpeelF
+  obtain ⟨kcompDs, ke, hlenKcomp, htCompEq, hcorrBody, hdomsComp⟩ :=
+    termCorr_peelPis k tComp cvComp.type compBinders compBody hcorrComp hpeelComp
+  have hlenFB : fBinders.length = k := peelPis_length k tf fBinders fBody hpeelF
+  have hlenCB : compBinders.length = k := peelPis_length k tComp compBinders compBody hpeelComp
+  have hkeEq : ke = eqApp (.succ .zero) (.const boolKey [])
+      (.app
+        (Expr.mkAppN (.const (κ c) (lps.map Level.param)) (bvarsFrom 0 k))
+        (Expr.mkAppN (.const (κ f) (lps.map Level.param)) (bvarsFrom 0 k)))
+      (.const boolTrueName []) :=
+    termCorr_mkEq1 heqPin hboolPin
+      (fun _ hca => by
+        cases hca with
+        | app hcApp hfApp =>
+          rw [termCorr_mkAppVars hlenLps hlt hcApp, termCorr_mkAppVars hlenLps hlt hfApp])
+      (fun _ hc => by rw [termCorr_const_nil hc, hbtPin])
+      (termCorr_eqv_congr hcorrBody hbodyEqv)
+  have hCompShape : GuessCompShape env κ f c comp kcompDs := by
+    refine ⟨hEq, hBool, ciF, ciC, cvComp, pfComp, hfF, hfC, hfComp,
+      by rw [hlC, hlF], by rw [hlComp, hlF], ?_⟩
+    rw [htCompEq, hkeEq]
+    simp only [guessCompType, hlComp, hlenKcomp]
+  rw [htfEq] at hfit
+  have hfitComp : Fits M.cval env φ ρ0 (piTele kcompDs (.sort .zero)) As
+      (pushAll As ρ0) (.sort .zero) := by
+    refine fits_piTele_retarget_den kfDs kcompDs kfB (.sort .zero) hfit (by omega) (by omega)
+      fun i bF bComp hbF hbComp ρ' X hX => ?_
+    have hi : i < k := by
+      have := (List.getElem?_eq_some_iff.1 hbF).1; omega
+    have hbf : fBinders[i]? = some fBinders[i] := List.getElem?_eq_getElem (by omega)
+    have hbc : compBinders[i]? = some compBinders[i] := List.getElem?_eq_getElem (by omega)
+    have hzip : (fBinders[i], compBinders[i]) ∈ fBinders.zip compBinders :=
+      List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hbf, hbc⟩)
+    have hdeqv : domainEqv p fBinders[i].2 compBinders[i].2 = true :=
+      List.all_eq_true.mp hdomAll _ hzip
+    exact hdom _ _ _ _ φ ρ' X hdeqv (hdomsF i _ _ hbf hbF) (hdomsComp i _ _ hbc hbComp) hX
+  have hres := guess_complete M hCompShape φ ρ0 hfitComp (by omega)
+  simpa [List.foldl_append, hbtPin] using hres
+
+/-- Minimal `Bool.false` basis for operational forward completeness (`S1-11`):
+`Bool.false : Bool`, level-monomorphic. -/
+structure GuessBoolFalseBasis (env : KEnv) : Prop where
+  bFalse : ∃ cv : ConstantVal .anon,
+    env.find? boolFalseName = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] ∧
+    cv.type = .const boolKey []
+
+/-- Any model element `Z` related by `RelV` to the pinned `Bool.false` constructor equals
+`M.cval boolFalseName φ` (uses only `GuessBoolFalseBasis` and `Model.cval_params`). -/
+theorem relV_boolFalse_eq (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    {boolFalseC : CId} (hBoolF : GuessBoolFalseBasis env) (hbfPin : κ boolFalseC = boolFalseName)
+    {Z : V} (h : RelV M p κ lpsOf S Ok (.con boolFalseC [] [] []) Z)
+    (φ : LevelParam → Nat) :
+    Z = M.cval boolFalseName φ := by
+  cases h with
+  | con _ _ _ _ _ hPs hFs _ _ =>
+    cases hPs
+    cases hFs
+    obtain ⟨cvBF, hfBF, hlBF, _⟩ := hBoolF.bFalse
+    simp only [List.append_nil, List.foldl_nil, hbfPin]
+    exact M.cval_params boolFalseName (.ctorInfo cvBF 0 0) hfBF _ φ fun q hq => by
+      simp [ConstantInfo.toConstantVal, hlBF] at hq
+
+/-- In any kernel model `M` with `EqBasis`, `GuessBoolBasis`, `GuessBoolFalseBasis`, and a stored
+proof `kNe : @Eq.{1} Bool Bool.true Bool.false → False`, `Bool.true ≠ Bool.false` in `M`
+(via `M.eq_equality` and `M.false_empty`). -/
+theorem boolTrue_ne_false_of_thm (M : Model V env) (hEq : EqBasis env)
+    (hBool : GuessBoolBasis env) (hBoolF : GuessBoolFalseBasis env)
+    {kNe : KKey} {ciNe : ConstantInfo .anon} {mb : BinderMeta}
+    (hfNe : env.find? kNe = some ciNe)
+    (htNe : ciNe.toConstantVal.type =
+      .forallE
+        (eqApp (.succ .zero) (.const boolKey []) (.const boolTrueName []) (.const boolFalseName []))
+        (.const falseName []) mb)
+    (φ : LevelParam → Nat) :
+    M.cval boolTrueName φ ≠ M.cval boolFalseName φ := by
+  intro heq
+  obtain ⟨ciEq, hfEq, hlEq, _⟩ := hEq
+  obtain ⟨cvB, _, hfB, hlB, htB⟩ := hBool.bool
+  obtain ⟨cvT, hfT, hlT, htT⟩ := hBool.bTrue
+  obtain ⟨cvFa, hfFa, hlFa, htFa⟩ := hBoolF.bFalse
+  have hB1 : M.cval boolKey φ ∈ˢ (univ 1 : V) := by
+    obtain ⟨TB, hTB, hmB⟩ := mem_key M hfB φ (fun _ => empty)
+    simp only [ConstantInfo.toConstantVal, htB] at hTB
+    simpa [Level.eval] using den_sort.mp hTB ▸ hmB
+  have hTm : M.cval boolTrueName φ ∈ˢ M.cval boolKey φ := by
+    obtain ⟨TT, hTT, hmT⟩ := mem_key M hfT φ (fun _ => empty)
+    simp only [ConstantInfo.toConstantVal, htT] at hTT
+    rwa [(den_const0 hfB hlB).mp hTT] at hmT
+  have hFm : M.cval boolFalseName φ ∈ˢ M.cval boolKey φ := by
+    obtain ⟨TF, hTF, hmF⟩ := mem_key M hfFa φ (fun _ => empty)
+    simp only [ConstantInfo.toConstantVal, htFa] at hTF
+    rwa [(den_const0 hfB hlB).mp hTF] at hmF
+  have hEqD : Denotes M.cval env φ (fun _ => empty) (.const eqName [.succ .zero])
+      (M.cval eqName (Level.substFn φ [0] [.succ .zero])) := by
+    have h1 := Denotes.const (cval := M.cval) (env := env) (φ := φ) (ρ := fun _ => empty)
+      (us := [.succ .zero]) hfEq (by rw [hlEq]; rfl)
+    rwa [hlEq] at h1
+  have hDomD : Denotes M.cval env φ (fun _ => empty)
+      (eqApp (.succ .zero) (.const boolKey []) (.const boolTrueName []) (.const boolFalseName []))
+      (eqv (M.cval boolTrueName φ) (M.cval boolFalseName φ)) := by
+    have h1 := M.eq_equality (.succ .zero) φ (fun _ => empty) _ _ _ _ hEqD hB1 hTm hFm
+    unfold eqApp Expr.mkAppN
+    rw [← h1]
+    exact .app (.app (.app hEqD ((den_const0 hfB hlB).mpr rfl))
+      ((den_const0 hfT hlT).mpr rfl)) ((den_const0 hfFa hlFa).mpr rfl)
+  have hpt : (pt : V) ∈ˢ eqv (M.cval boolTrueName φ) (M.cval boolFalseName φ) := by
+    rw [heq]; exact pt_mem_eqv_self _
+  obtain ⟨TN, hTN, hmN⟩ := mem_key M hfNe φ (fun _ => empty)
+  rw [htNe] at hTN
+  obtain ⟨BF, hBF, hmemF⟩ := app_mem_den_pi hTN hDomD hmN hpt
+  have hEmpty : BF = empty := M.false_empty φ _ BF hBF
+  rw [hEmpty] at hmemF
+  exact not_mem_empty _ hmemF
+
+/-- If `vRes` is a canonical `Bool` value (`p.asBool? vRes = some b`) whose `RelV` denotation
+equals `M.cval boolTrueName φ`, and `Bool.true ≠ Bool.false` in `M`, then `b = true` and
+`vRes = .con boolTrueC [] [] []`. -/
+theorem asBool_eq_true_of_relV (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    {boolTrueC : CId} {vRes : Value} {b : Bool} {φ : LevelParam → Nat}
+    (hBoolF : GuessBoolFalseBasis env)
+    (hbt : p.known.boolTrue = some boolTrueC)
+    (hbfPin : ∀ boolFalseC, p.known.boolFalse = some boolFalseC → κ boolFalseC = boolFalseName)
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ)
+    (hAsBool : p.asBool? vRes = some b)
+    (hRel : RelV M p κ lpsOf S Ok vRes (M.cval boolTrueName φ)) :
+    b = true ∧ vRes = .con boolTrueC [] [] [] := by
+  cases vRes with
+  | con c ls ps fs =>
+    cases ls with
+    | cons _ _ => simp [Program.asBool?] at hAsBool
+    | nil =>
+      cases ps with
+      | cons _ _ => simp [Program.asBool?] at hAsBool
+      | nil =>
+        cases fs with
+        | cons _ _ => simp [Program.asBool?] at hAsBool
+        | nil =>
+          unfold Program.asBool? at hAsBool
+          by_cases ht : (some c == p.known.boolTrue) = true
+          · simp only [ht, ↓reduceIte, Option.some.injEq] at hAsBool
+            have hc : c = boolTrueC := by
+              have h1 := beq_iff_eq.mp ht
+              rw [hbt] at h1
+              exact Option.some.inj h1
+            exact ⟨hAsBool.symm, by subst hc; rfl⟩
+          · simp only [ht] at hAsBool
+            by_cases hf : (some c == p.known.boolFalse) = true
+            · have hbf : p.known.boolFalse = some c := (beq_iff_eq.mp hf).symm
+              have hEq := relV_boolFalse_eq M hBoolF (hbfPin c hbf) hRel φ
+              exact False.elim (hBoolNe hEq)
+            · simp [hf] at hAsBool
+  | lit _ | str _ | clo _ _ _ _ _ | pap _ _ _ | irr _ _ _ =>
+    simp [Program.asBool?] at hAsBool
+
+/-- Under `CallFits M κ f φ ρ0 As TR`, the applied denotation `As.foldl app (M.cval (κ f) φ)`
+lies in `TR`. -/
+theorem callFits_result_mem (M : Model V env) {κ : CId → KKey} {f : CId}
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {As : List V} {TR : V}
+    (hfit : CallFits M κ f φ ρ0 As TR) :
+    As.foldl app (M.cval (κ f) φ) ∈ˢ TR := by
+  obtain ⟨ciF, σ, R, hfF, hfitsF, hdenR⟩ := hfit
+  obtain ⟨TF, hTF, hFm⟩ := mem_key M hfF φ ρ0
+  obtain ⟨TR', hTR', hAppMem⟩ := fits_app_mem hfitsF hTF hFm
+  rwa [Denotes_functional hTR' hdenR] at hAppMem
+
+omit [Ix.Kernel.SetTheory V] in
+theorem runAt_eq_ok_iff {p : Program} {k : Nat} {ls : Levels} {f : CId}
+    {xs : List Value} {v : Value} :
+    IxCC.Src.runAt p k ls f xs = .ok v ↔
+      ∃ fv, IxCC.Src.evalConst p k ls f = .ok fv ∧
+        IxCC.Src.applyAll p k fv (xs.map .val) = .ok v := by
+  unfold IxCC.Src.runAt
+  cases IxCC.Src.evalConst p k ls f with
+  | ok fv => simp
+  | timeout | resource _ | trap | stuck => simp
+
+/-- **Combined model completeness & checker-call transport for `validateGuessComplete` (`S1-11`)**:
+for any `validateGuessComplete`-validated entry `g` and `As` fitting `f`'s stored type (`CallFits`):
+1. `c As (f As) = Bool.true` in `M` (via `checkComp_ground`);
+2. The checker call `(As ++ [f As])` fits `g.checker`'s stored type with result domain `Bool`. -/
+theorem validateGuessComplete_ground (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lps : List Nat} {f : CId} {g : GuessEntry}
+    (hvc : validateGuessComplete p f g = .ok ())
+    (hcorr : GuessEnvCorr p env κ lps f g.checker g.thm g.comp?)
+    (hdom : DomDenEq M p κ lps)
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {As : List V} {TR : V}
+    (hlen : As.length = g.arity)
+    (hfit : CallFits M κ f φ ρ0 As TR) :
+    ∃ boolTrueC,
+      p.known.boolTrue = some boolTrueC ∧
+      κ boolTrueC = boolTrueName ∧
+      app (As.foldl app (M.cval (κ g.checker) φ)) (As.foldl app (M.cval (κ f) φ)) =
+        M.cval (κ boolTrueC) φ ∧
+      CallFits M κ g.checker φ ρ0 (As ++ [As.foldl app (M.cval (κ f) φ)]) (M.cval boolKey φ) := by
+  obtain ⟨comp, n, tf, vf, fBinders, fBody, eqC, boolC, boolTrueC,
+    hcompEq, hcheck, hlt, hsf, hpeelF, heqC, hboolC, hbtC, hComp⟩ :=
+    validateGuessComplete_spec hvc
+  have hcorr' : GuessEnvCorr p env κ lps f g.checker g.thm (some comp) := by
+    rwa [hcompEq] at hcorr
+  obtain ⟨-, -, -, n', _, _, tc, vc, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, hsf', hsc, _⟩ := checkGuess_ok_props hcheck
+  have hnEq : n' = n := by
+    rw [hsf] at hsf'
+    injection hsf' with h1
+    injection h1 with h2 _
+    exact h2.symm
+  subst hnEq
+  obtain ⟨ciF, hfF, hlF, hlenLps, hcorrF⟩ := hcorr'.fStored n' tf vf hsf
+  obtain ⟨ciC, hfC, hlC, _⟩ := hcorr'.cStored n' tc vc hsc
+  obtain ⟨ciF', σ, R, hfF', hfitsF, hdenR⟩ := hfit
+  rw [hfF] at hfF'; cases hfF'
+  have hCompGround := checkComp_ground M hcorr'.eqBasis hcorr'.boolBasis hComp hlt
+    (hcorr'.eqPin eqC heqC) (hcorr'.boolPin boolC hboolC) (hcorr'.boolTruePin boolTrueC hbtC)
+    hpeelF hfF hlF hlenLps hcorrF hfC hlC (hcorr'.compStored comp rfl n') hdom φ ρ0 hfitsF hlen
+  have hFmem : As.foldl app (M.cval (κ f) φ) ∈ˢ TR :=
+    callFits_result_mem M ⟨ciF, σ, R, hfF, hfitsF, hdenR⟩
+  have hfitC : CallFits M κ g.checker φ ρ0 (As ++ [As.foldl app (M.cval (κ f) φ)])
+      (M.cval boolKey φ) :=
+    (checkGuess_transfer_call M hcheck hcorr' hdom hlen ⟨ciF, σ, R, hfF, hfitsF, hdenR⟩ hFmem).2
+  exact ⟨boolTrueC, hbtC, hcorr'.boolTruePin boolTrueC hbtC, hCompGround, hfitC⟩
+
+/-- **Obstruction closure (`S1-11`)**: no `validateGuessComplete`-accepted checker can evaluate
+to `Bool.false` on `(As, f As)` in any model with `Bool.true ≠ Bool.false`, mathematically ruling
+out the vacuously-sound `checker _ _ := false` counterexample. -/
+theorem validateGuessComplete_rules_out_false (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lps : List Nat} {f : CId} {g : GuessEntry}
+    (hvc : validateGuessComplete p f g = .ok ())
+    (hcorr : GuessEnvCorr p env κ lps f g.checker g.thm g.comp?)
+    (hdom : DomDenEq M p κ lps)
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {As : List V} {TR : V}
+    (hlen : As.length = g.arity)
+    (hfit : CallFits M κ f φ ρ0 As TR)
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ) :
+    app (As.foldl app (M.cval (κ g.checker) φ)) (As.foldl app (M.cval (κ f) φ)) ≠
+      M.cval boolFalseName φ := by
+  obtain ⟨boolTrueC, _, hbtPin, hCompEq, _⟩ :=
+    validateGuessComplete_ground M hvc hcorr hdom hlen hfit
+  rw [hCompEq, hbtPin]
+  exact hBoolNe
+
+/-- **Operational forward completeness of `RunG` from a `RelV` witness (`S1-11`)**:
+given a `validateGuessComplete`-validated guess entry `(f, c, thm, some comp)`, a true witness
+`v_true` related to `f As`, and a terminating canonical-`Bool` evaluation of the checker on
+`(xs, v_true)`, the checker **must accept** `v_true` (`applyAll` / `runAt = .ok (.con boolTrue [] [] [])`),
+and therefore `RunG` admits `v_true` via `RunG.guess`. -/
+theorem runG_guess_complete_of_relV (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    (hAll : ∀ k, AllP M p κ lpsOf S Ok k)
+    {ls : Levels} {f : CId} {g : GuessEntry} {xs : List Value} {v_true vRes : Value}
+    {b : Bool} {kc : Nat}
+    (hg : p.table.guessOf f = some g)
+    (hvc : validateGuessComplete p f g = .ok ())
+    (hcorr : GuessEnvCorr p env κ (lpsOf f) f g.checker g.thm g.comp?)
+    (hlpsC : lpsOf g.checker = lpsOf f)
+    (hdom : DomDenEq M p κ (lpsOf f))
+    (hBoolF : GuessBoolFalseBasis env)
+    (hbfPin : ∀ boolFalseC, p.known.boolFalse = some boolFalseC → κ boolFalseC = boolFalseName)
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {Xs : List V} {TR : V}
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ)
+    (hlv : LvAt φ (lpsOf f) ls)
+    (hxs : RelVs M p κ lpsOf S Ok xs Xs)
+    (hlen : xs.length = g.arity)
+    (hfit : CallFits M κ f φ ρ0 Xs TR)
+    (hChkOk : S g.checker ∧ Ok g.checker ls ∧
+      AppChain (M.cval (κ g.checker) φ) (Xs ++ [Xs.foldl app (M.cval (κ f) φ)]))
+    (hv_true : RelV M p κ lpsOf S Ok v_true (Xs.foldl app (M.cval (κ f) φ)))
+    (hChkTerm : IxCC.Src.runAt p kc ls g.checker (xs ++ [v_true]) = .ok vRes)
+    (hAsBool : p.asBool? vRes = some b) :
+    ∃ boolTrueC cv,
+      p.known.boolTrue = some boolTrueC ∧
+      b = true ∧
+      vRes = .con boolTrueC [] [] [] ∧
+      IxCC.Src.evalConst p kc ls g.checker = .ok cv ∧
+      IxCC.Src.applyAll p kc cv ((xs ++ [v_true]).map .val) = .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.runAt p kc ls g.checker (xs ++ [v_true]) = .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.RunG p ls f xs v_true := by
+  have hlenXs : Xs.length = g.arity := by
+    rw [valDenList_length (valDenList_of_relVs hxs), hlen]
+  obtain ⟨boolTrueC, hbt, hbtPin, hCompEq, _⟩ :=
+    validateGuessComplete_ground M hvc hcorr hdom hlenXs hfit
+  obtain ⟨cv, hevC, happC⟩ := runAt_eq_ok_iff.mp hChkTerm
+  have hcv : RelV M p κ lpsOf S Ok cv (M.cval (κ g.checker) φ) :=
+    (hAll kc).evalConst ls g.checker cv φ hevC hChkOk.1 hChkOk.2.1 (by rwa [hlpsC])
+  have hArgsRel : RelSlots M p κ lpsOf S Ok ((xs ++ [v_true]).map .val)
+      (Xs ++ [Xs.foldl app (M.cval (κ f) φ)]) :=
+    relSlots_of_relVs (relVs_of_valDenList (valDenList_snoc (valDenList_of_relVs hxs) hv_true))
+  have hRelRes : RelV M p κ lpsOf S Ok vRes
+      ((Xs ++ [Xs.foldl app (M.cval (κ f) φ)]).foldl app (M.cval (κ g.checker) φ)) :=
+    (hAll kc).applyAll cv ((xs ++ [v_true]).map .val) vRes (M.cval (κ g.checker) φ)
+      (Xs ++ [Xs.foldl app (M.cval (κ f) φ)]) happC hcv hArgsRel hChkOk.2.2
+  have hRelTrue : RelV M p κ lpsOf S Ok vRes (M.cval boolTrueName φ) := by
+    simpa [List.foldl_append, hCompEq, hbtPin] using hRelRes
+  obtain ⟨hbTrue, hvResEq⟩ :=
+    asBool_eq_true_of_relV M hBoolF hbt hbfPin hBoolNe hAsBool hRelTrue
+  have happC' : IxCC.Src.applyAll p kc cv ((xs ++ [v_true]).map .val) =
+      .ok (.con boolTrueC [] [] []) := hvResEq ▸ happC
+  have hChkTrue : IxCC.Src.runAt p kc ls g.checker (xs ++ [v_true]) =
+      .ok (.con boolTrueC [] [] []) := hvResEq ▸ hChkTerm
+  exact ⟨boolTrueC, cv, hbt, hbTrue, hvResEq, hevC, happC', hChkTrue,
+    .guess hg hlen hbt (.src hChkTrue)⟩
+
+/-- **End-to-end operational forward completeness of `RunG` over `Table.ofCert` (`S1-11`)**:
+mirrors `runG_sound_of_cert`. Given a certificate-rebuilt table `Table.ofCert cfg p0 cert = .ok t`,
+a complete guess entry `t.guessOf f = some g` with `g.comp?.isSome = true`, a terminating
+evaluation of the subject `f` yielding `v_true`, and a terminating canonical-`Bool` evaluation of
+the checker on `(xs, v_true)`, proves that the checker **accepts** `v_true`
+(`applyAll` / `runAt = .ok (.con boolTrueC [] [] [])`) and **`RunG` admits `v_true`** via
+`RunG.guess` — closing the `checker _ _ := false` obstruction end-to-end. -/
+theorem runG_guess_complete_of_cert {M : Model V env} {cfg : IxCC.Src.Table.Config} {p0 : Program}
+    {cert : IxCC.Src.Table.TableCert} {t : IxCC.Src.Table}
+    (hCert : IxCC.Src.Table.ofCert cfg p0 cert = .ok t)
+    {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    (hAll : ∀ k, AllP M { p0 with table := t } κ lpsOf S Ok k)
+    {ls : Levels} {f : CId} {g : GuessEntry} {xs : List Value} {v_true vRes : Value}
+    {b : Bool} {kf kc : Nat}
+    (hg : t.guessOf f = some g)
+    (hComp : g.comp?.isSome = true)
+    (hEnvCorr : GuessEnvCorr { p0 with table := t } env κ (lpsOf f) f g.checker g.thm g.comp? ∧
+      lpsOf g.checker = lpsOf f)
+    (hDom : DomDenEq M { p0 with table := t } κ (lpsOf f))
+    (hBoolF : GuessBoolFalseBasis env)
+    (hbfPin : ∀ boolFalseC, p0.known.boolFalse = some boolFalseC → κ boolFalseC = boolFalseName)
+    (hSrcOk : ∀ (c : CId) (ls' : Levels) (φ' : LevelParam → Nat) (ρ0' : BVarIdx → V)
+        (Xs' : List V) (TR' : V),
+      LvAt φ' (lpsOf c) ls' → CallFits M κ c φ' ρ0' Xs' TR' →
+      S c ∧ Ok c ls' ∧ AppChain (M.cval (κ c) φ') Xs')
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {Xs : List V} {TR : V}
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ)
+    (hlv : LvAt φ (lpsOf f) ls)
+    (hxs : RelVs M { p0 with table := t } κ lpsOf S Ok xs Xs)
+    (hlen : xs.length = g.arity)
+    (hfit : CallFits M κ f φ ρ0 Xs TR)
+    (hSubj : IxCC.Src.runAt { p0 with table := t } kf ls f xs = .ok v_true)
+    (hChkTerm : IxCC.Src.runAt { p0 with table := t } kc ls g.checker (xs ++ [v_true]) = .ok vRes)
+    (hAsBool : ({ p0 with table := t } : Program).asBool? vRes = some b) :
+    ∃ boolTrueC cv,
+      p0.known.boolTrue = some boolTrueC ∧
+      b = true ∧
+      vRes = .con boolTrueC [] [] [] ∧
+      IxCC.Src.evalConst { p0 with table := t } kc ls g.checker = .ok cv ∧
+      IxCC.Src.applyAll { p0 with table := t } kc cv ((xs ++ [v_true]).map .val) =
+        .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.runAt { p0 with table := t } kc ls g.checker (xs ++ [v_true]) =
+        .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.RunG { p0 with table := t } ls f xs v_true := by
+  have hVal0 := (IxCC.Src.Table.ofCert_hardened hCert).2.2 f g hg
+  have hVal : validateGuess { p0 with table := t } f g = .ok () := by
+    rw [validateGuess_with_table]; exact hVal0
+  have hvc : validateGuessComplete { p0 with table := t } f g = .ok () :=
+    validateGuessComplete_of_validateGuess hVal hComp
+  have hlenXs : Xs.length = g.arity := by
+    rw [valDenList_length (valDenList_of_relVs hxs), hlen]
+  obtain ⟨_, _, _, _, hfitC⟩ :=
+    validateGuessComplete_ground M hvc hEnvCorr.1 hDom hlenXs hfit
+  obtain ⟨fv, hevF, happF⟩ := runAt_eq_ok_iff.mp hSubj
+  obtain ⟨hSf, hOkf, hChainF⟩ := hSrcOk f ls φ ρ0 Xs TR hlv hfit
+  have hfv : RelV M { p0 with table := t } κ lpsOf S Ok fv (M.cval (κ f) φ) :=
+    (hAll kf).evalConst ls f fv φ hevF hSf hOkf hlv
+  have hv_true : RelV M { p0 with table := t } κ lpsOf S Ok v_true
+      (Xs.foldl app (M.cval (κ f) φ)) :=
+    (hAll kf).applyAll fv (xs.map .val) v_true (M.cval (κ f) φ) Xs happF hfv
+      (relSlots_of_relVs hxs) hChainF
+  have hChkOk := hSrcOk g.checker ls φ ρ0 (Xs ++ [Xs.foldl app (M.cval (κ f) φ)])
+    (M.cval boolKey φ) (by rwa [hEnvCorr.2]) hfitC
+  exact runG_guess_complete_of_relV M hAll hg hvc hEnvCorr.1 hEnvCorr.2 hDom hBoolF hbfPin
+    hBoolNe hlv hxs hlen hfit hChkOk hv_true hChkTerm hAsBool
+
+/-- **Term-level `EvalG.guess` forward completeness from a `RelV` witness (`S1-11`)**:
+at any saturated strict relevant call `Term.mkApps (.const f us) args` whose entry passes
+`validateGuessComplete`, a true witness `v_true` related to `f As` is accepted by `g.checker`
+(`applyAll` / `runAt = .ok (.con boolTrueC [] [] [])`) and admitted by BOTH `RunG` and `EvalG`
+via `EvalG.guess`. -/
+theorem evalG_guess_complete_of_relV (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    (hAll : ∀ k, AllP M p κ lpsOf S Ok k)
+    {ls : Levels} {ρ : IxCC.Src.Env} {f : CId} {us : List IxCC.Ixon.Univ}
+    {args : List Term.Arg} {xs : List Value} {v_true vRes : Value}
+    {g : GuessEntry} {b : Bool} {kc : Nat}
+    (hg : p.table.guessOf f = some g)
+    (hvc : validateGuessComplete p f g = .ok ())
+    (hcorr : GuessEnvCorr p env κ (lpsOf f) f g.checker g.thm g.comp?)
+    (hlpsC : lpsOf g.checker = lpsOf f)
+    (hdom : DomDenEq M p κ (lpsOf f))
+    (hBoolF : GuessBoolFalseBasis env)
+    (hbfPin : ∀ boolFalseC, p.known.boolFalse = some boolFalseC → κ boolFalseC = boolFalseName)
+    (hlen : args.length = g.arity)
+    (hstrict : ∀ a ∈ args, a.2.1 = .strict ∧ a.2.2.irrAt ls = false)
+    (hargs : IxCC.Src.EvalGArgs p ls ρ args xs)
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {Xs : List V} {TR : V}
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ)
+    (hlv : LvAt φ (lpsOf f) (us.map (IxCC.Src.evalUniv ls)))
+    (hxs : RelVs M p κ lpsOf S Ok xs Xs)
+    (hfit : CallFits M κ f φ ρ0 Xs TR)
+    (hChkOk : S g.checker ∧ Ok g.checker (us.map (IxCC.Src.evalUniv ls)) ∧
+      AppChain (M.cval (κ g.checker) φ) (Xs ++ [Xs.foldl app (M.cval (κ f) φ)]))
+    (hv_true : RelV M p κ lpsOf S Ok v_true (Xs.foldl app (M.cval (κ f) φ)))
+    (hChkTerm : IxCC.Src.runAt p kc (us.map (IxCC.Src.evalUniv ls)) g.checker (xs ++ [v_true]) =
+      .ok vRes)
+    (hAsBool : p.asBool? vRes = some b) :
+    ∃ boolTrueC cv,
+      p.known.boolTrue = some boolTrueC ∧
+      b = true ∧
+      vRes = .con boolTrueC [] [] [] ∧
+      IxCC.Src.evalConst p kc (us.map (IxCC.Src.evalUniv ls)) g.checker = .ok cv ∧
+      IxCC.Src.applyAll p kc cv ((xs ++ [v_true]).map .val) = .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.runAt p kc (us.map (IxCC.Src.evalUniv ls)) g.checker (xs ++ [v_true]) =
+        .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.RunG p (us.map (IxCC.Src.evalUniv ls)) f xs v_true ∧
+      IxCC.Src.EvalG p ls ρ (Term.mkApps (.const f us) args) v_true := by
+  have hxsLen : xs.length = g.arity := by rw [IxCC.Src.evalGArgs_length hargs, hlen]
+  obtain ⟨boolTrueC, cv, hbt, hbTrue, hvResEq, hevC, happC, hChkTrue, hRunG⟩ :=
+    runG_guess_complete_of_relV M hAll hg hvc hcorr hlpsC hdom hBoolF hbfPin
+      hBoolNe hlv hxs hxsLen hfit hChkOk hv_true hChkTerm hAsBool
+  exact ⟨boolTrueC, cv, hbt, hbTrue, hvResEq, hevC, happC, hChkTrue, hRunG,
+    .guess hg hlen hstrict hargs hbt (.src hChkTrue)⟩
+
+/-- **Term-level `EvalG.guess` forward completeness from subject termination (`S1-11`)**:
+given a `validateGuessComplete`-validated entry `g`, a terminating evaluation of the subject `f`
+yielding `v_true`, and a terminating canonical-`Bool` evaluation of `g.checker` on `(xs, v_true)`,
+proves that `g.checker` accepts `v_true` (`applyAll` / `runAt = .ok (.con boolTrueC [] [] [])`)
+and BOTH `RunG` and `EvalG` admit `v_true` at `Term.mkApps (.const f us) args`. -/
+theorem evalG_guess_complete (M : Model V env) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
+    (hAll : ∀ k, AllP M p κ lpsOf S Ok k)
+    {ls : Levels} {ρ : IxCC.Src.Env} {f : CId} {us : List IxCC.Ixon.Univ}
+    {args : List Term.Arg} {xs : List Value} {v_true vRes : Value}
+    {g : GuessEntry} {b : Bool} {kf kc : Nat}
+    (hg : p.table.guessOf f = some g)
+    (hvc : validateGuessComplete p f g = .ok ())
+    (hcorr : GuessEnvCorr p env κ (lpsOf f) f g.checker g.thm g.comp?)
+    (hlpsC : lpsOf g.checker = lpsOf f)
+    (hdom : DomDenEq M p κ (lpsOf f))
+    (hBoolF : GuessBoolFalseBasis env)
+    (hbfPin : ∀ boolFalseC, p.known.boolFalse = some boolFalseC → κ boolFalseC = boolFalseName)
+    (hSrcOk : ∀ (c : CId) (ls' : Levels) (φ' : LevelParam → Nat) (ρ0' : BVarIdx → V)
+        (Xs' : List V) (TR' : V),
+      LvAt φ' (lpsOf c) ls' → CallFits M κ c φ' ρ0' Xs' TR' →
+      S c ∧ Ok c ls' ∧ AppChain (M.cval (κ c) φ') Xs')
+    (hlen : args.length = g.arity)
+    (hstrict : ∀ a ∈ args, a.2.1 = .strict ∧ a.2.2.irrAt ls = false)
+    (hargs : IxCC.Src.EvalGArgs p ls ρ args xs)
+    {φ : LevelParam → Nat} {ρ0 : BVarIdx → V} {Xs : List V} {TR : V}
+    (hBoolNe : M.cval boolTrueName φ ≠ M.cval boolFalseName φ)
+    (hlv : LvAt φ (lpsOf f) (us.map (IxCC.Src.evalUniv ls)))
+    (hxs : RelVs M p κ lpsOf S Ok xs Xs)
+    (hfit : CallFits M κ f φ ρ0 Xs TR)
+    (hSubj : IxCC.Src.runAt p kf (us.map (IxCC.Src.evalUniv ls)) f xs = .ok v_true)
+    (hChkTerm : IxCC.Src.runAt p kc (us.map (IxCC.Src.evalUniv ls)) g.checker (xs ++ [v_true]) =
+      .ok vRes)
+    (hAsBool : p.asBool? vRes = some b) :
+    ∃ boolTrueC cv,
+      p.known.boolTrue = some boolTrueC ∧
+      b = true ∧
+      vRes = .con boolTrueC [] [] [] ∧
+      IxCC.Src.evalConst p kc (us.map (IxCC.Src.evalUniv ls)) g.checker = .ok cv ∧
+      IxCC.Src.applyAll p kc cv ((xs ++ [v_true]).map .val) = .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.runAt p kc (us.map (IxCC.Src.evalUniv ls)) g.checker (xs ++ [v_true]) =
+        .ok (.con boolTrueC [] [] []) ∧
+      IxCC.Src.RunG p (us.map (IxCC.Src.evalUniv ls)) f xs v_true ∧
+      IxCC.Src.EvalG p ls ρ (Term.mkApps (.const f us) args) v_true := by
+  have hxsLen : xs.length = g.arity := by rw [IxCC.Src.evalGArgs_length hargs, hlen]
+  have hlenXs : Xs.length = g.arity := by
+    rw [valDenList_length (valDenList_of_relVs hxs), hxsLen]
+  obtain ⟨_, _, _, _, hfitC⟩ :=
+    validateGuessComplete_ground M hvc hcorr hdom hlenXs hfit
+  obtain ⟨fv, hevF, happF⟩ := runAt_eq_ok_iff.mp hSubj
+  obtain ⟨hSf, hOkf, hChainF⟩ := hSrcOk f (us.map (IxCC.Src.evalUniv ls)) φ ρ0 Xs TR hlv hfit
+  have hfv : RelV M p κ lpsOf S Ok fv (M.cval (κ f) φ) :=
+    (hAll kf).evalConst (us.map (IxCC.Src.evalUniv ls)) f fv φ hevF hSf hOkf hlv
+  have hv_true : RelV M p κ lpsOf S Ok v_true (Xs.foldl app (M.cval (κ f) φ)) :=
+    (hAll kf).applyAll fv (xs.map .val) v_true (M.cval (κ f) φ) Xs happF hfv
+      (relSlots_of_relVs hxs) hChainF
+  have hChkOk := hSrcOk g.checker (us.map (IxCC.Src.evalUniv ls)) φ ρ0
+    (Xs ++ [Xs.foldl app (M.cval (κ f) φ)]) (M.cval boolKey φ) (by rwa [hlpsC]) hfitC
+  exact evalG_guess_complete_of_relV M hAll hg hvc hcorr hlpsC hdom hBoolF hbfPin
+    hlen hstrict hargs hBoolNe hlv hxs hfit hChkOk hv_true hChkTerm hAsBool
+
+end ForwardCompleteness
+
+/-! ## Axiom Footprint Pins (`S1-11` Forward Completeness) -/
+
+/-- info: 'IxCC.Grounding.Guess.checkComp_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms checkComp_ground
+
+/-- info: 'IxCC.Grounding.Guess.boolTrue_ne_false_of_thm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms boolTrue_ne_false_of_thm
+
+/-- info: 'IxCC.Grounding.Guess.validateGuessComplete_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms validateGuessComplete_ground
+
+/-- info: 'IxCC.Grounding.Guess.validateGuessComplete_rules_out_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms validateGuessComplete_rules_out_false
+
+/-- info: 'IxCC.Grounding.Guess.runG_guess_complete_of_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms runG_guess_complete_of_relV
+
+/-- info: 'IxCC.Grounding.Guess.runG_guess_complete_of_cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms runG_guess_complete_of_cert
+
+/-- info: 'IxCC.Grounding.Guess.evalG_guess_complete_of_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms evalG_guess_complete_of_relV
+
+/-- info: 'IxCC.Grounding.Guess.evalG_guess_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms evalG_guess_complete
+
 end IxCC.Grounding.Guess

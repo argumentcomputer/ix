@@ -1,5 +1,6 @@
 import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.Machine
+import IxCC.X86.Exe.Bytes
 import IxCC.CompileClaim
 
 /-!
@@ -110,5 +111,237 @@ def buildMachine (a : Artifact) (L : X86.Exe.Machine.Layout := {}) :
   match X86.Exe.Machine.writeChecked L root.symbol a.object with
   | .ok c => pure ⟨root, c⟩
   | .error e => throw (err "exe.write" e.render)
+
+/-! ## Standard-input roots (`--stdin`)
+
+A root `ByteArray → R` whose argument is the whole of standard input, run by the
+shell of `X86/Exe/Bytes.lean`. The parameter's type is recognised by its shape in
+the program (no name is read): an inductive with no levels, parameters or indices
+and one constructor of one field, of type `A U`, where `U` is the pinned `UInt8`
+(the type of the pinned 8-bit word constructor) and `A` an inductive of one
+parameter and one constructor of one field, of type `L α` with `L` an inductive
+of one parameter and two constructors, of no field and of two. That is the shape
+of `ByteArray`, `Array` and `List`; on the certified route the argument erases to
+its `List UInt8`, the shape the shell builds (`X86.Exe.Bytes.layList`). **This is
+a fragment filter, not yet a premise of a theorem**: the theorem relating the
+executable to the source over byte inputs is lane L6's step 5. -/
+
+/-- The inductive a constructor builds. -/
+private def ctorInd? (src : Src.Program) (k : Src.CId) : Option Src.CId :=
+  match src.decl? k with
+  | some (.ctor _ _ ind _ _ _ _) => some ind
+  | _ => none
+
+/-- `UInt8`: the type the pinned 8-bit word constructor builds. -/
+def uint8Type? (src : Src.Program) : Option Src.CId :=
+  (src.known.wordCtors.lookup .w8).bind (ctorInd? src)
+
+/-- The constructors of inductive `c` when it has `params` parameters, no
+indices and no levels beyond `lvls`. -/
+private def ctorsOf? (src : Src.Program) (c : Src.CId) (params : Nat) : Option (List Src.CId) :=
+  match src.decl? c with
+  | some (.induct _ _ ps 0 _ ctors) => if ps == params then some ctors else none
+  | _ => none
+
+/-- The field count of constructor `k` of `c`. -/
+private def fieldsOf? (src : Src.Program) (c k : Src.CId) : Option Nat :=
+  match src.decl? k with
+  | some (.ctor _ _ ind _ _ fields _) => if ind == c then some fields else none
+  | _ => none
+
+/-- The constant IDs of the `ByteArray → Array → List → UInt8` tower recognised
+structurally on a standard-input root's parameter type. -/
+structure ByteArrayIds where
+  baInd : Src.CId
+  baMk : Src.CId
+  arrInd : Src.CId
+  arrMk : Src.CId
+  listInd : Src.CId
+  listNil : Src.CId
+  listCons : Src.CId
+  u8Ind : Src.CId
+  deriving DecidableEq, Repr
+
+/-- `L` has the shape of `List`: one parameter, two constructors, of no field and of two. -/
+private def listIds? (src : Src.Program) (l : Src.CId) : Option (Src.CId × Src.CId) :=
+  match ctorsOf? src l 1 with
+  | some [nil, cons] =>
+    if fieldsOf? src l nil == some 0 && fieldsOf? src l cons == some 2 then
+      some (nil, cons)
+    else none
+  | _ => none
+
+/-- `A` has the shape of `Array`: one parameter, one constructor of one field
+`L α` with `L` list-shaped. -/
+private def arrayIds? (src : Src.Program) (a : Src.CId) : Option (Src.CId × Src.CId × Src.CId × Src.CId) :=
+  match ctorsOf? src a 1 with
+  | some [mk] =>
+    if fieldsOf? src a mk == some 1 then
+      match src.decl? mk with
+      | some d =>
+        match d.type with
+        | .pi _ _ (.pi _ (.app (.const l _) (.var 0) _ _) _) =>
+          (listIds? src l).map fun (nil, cons) => (mk, l, nil, cons)
+        | _ => none
+      | none => none
+    else none
+  | _ => none
+
+/-- Extract the structural `ByteArray` constant IDs from `dom` when `dom` has the
+shape of `ByteArray` (`ByteArray.mk (Array.mk (List UInt8))`). -/
+def byteArrayIds? (src : Src.Program) (dom : Src.Term) : Option ByteArrayIds :=
+  match dom, uint8Type? src with
+  | .const c [], some u8 =>
+    match ctorsOf? src c 0, src.decl? c with
+    | some [mk], some d =>
+      if d.lvls == 0 && fieldsOf? src c mk == some 1 then
+        match src.decl? mk with
+        | some dk =>
+          match dk.type with
+          | .pi _ (.app (.const a _) (.const u []) _ _) (.const c' []) =>
+            if u == u8 && c' == c then
+              (arrayIds? src a).map fun (arrMk, listInd, listNil, listCons) =>
+                { baInd := c, baMk := mk, arrInd := a, arrMk, listInd, listNil, listCons, u8Ind := u8 }
+            else none
+          | _ => none
+        | none => none
+      else none
+    | _, _ => none
+  | _, _ => none
+
+/-- `dom` has the shape of `ByteArray` (see the section note). -/
+def isByteArrayType (src : Src.Program) (dom : Src.Term) : Bool :=
+  (byteArrayIds? src dom).isSome
+
+/-- Extract the structural `ByteArray` constant IDs of a standard-input root:
+monomorphic, exactly one declared parameter of `ByteArray` shape, and one Cfg parameter. -/
+def rootByteArrayIds? (src : Src.Program) (root : Root) : Option ByteArrayIds :=
+  if root.params == 1 then
+    match src.decl? root.const with
+    | some d =>
+      if d.lvls == 0 then
+        match d.type.pis.1 with
+        | [(_, dom)] => byteArrayIds? src dom
+        | _ => none
+      else none
+    | none => none
+  else none
+
+/-- The root declaration is monomorphic with exactly one parameter, of the shape of
+`ByteArray`, and one parameter at Cfg. -/
+def rootParamByteArray (src : Src.Program) (root : Root) : Bool :=
+  (rootByteArrayIds? src root).isSome
+
+/-- Check that `a`'s erasure input and runtime constructor table give the `ByteArray`
+tower the exact runtime representation `X86.Exe.Bytes.layList` constructs:
+* `UInt8`, `ByteArray`, and `Array` unbox at field 0 (`wordUnboxAtB .w8`, `unboxesAt0B`);
+* `List` does not unbox, its `nil`/`cons` are unaliased, and `cons` keeps both fields;
+* `List.nil` is tag 0 (arity 0, fieldless, non-Nat) and `List.cons` is tag 1 (arity 2,
+  boxed, non-Nat) in `a.cfg.ctors`. -/
+def byteListLayoutOk (a : Artifact) (ids : ByteArrayIds) : Bool :=
+  let I := Lam.Erase.Input.ofProgram a.src a.checked
+  let T := Rt.Lower.tables a.cfg
+  I.wordUnboxAtB .w8 &&
+  I.unboxesAt0B ids.baMk 1 &&
+  I.unboxesAt0B ids.arrMk 1 &&
+  (I.unbox? ids.listInd []).isNone &&
+  I.alias ids.listNil == ids.listNil &&
+  I.alias ids.listCons == ids.listCons &&
+  I.kept ids.listCons [] 0 &&
+  I.kept ids.listCons [] 1 &&
+  (I.known.arrayMk != some ids.listNil) &&
+  (I.known.arrayMk != some ids.listCons) &&
+  match a.src.decl? ids.listNil, a.src.decl? ids.listCons with
+  | some (.ctor _ _ indN _ _ 0 _), some (.ctor _ _ indC _ _ 2 _) =>
+    indN == ids.listInd && indC == ids.listInd &&
+    match Fir.CtorInfo.ofKey a.cfg.ctors (.src ids.listNil),
+          Fir.CtorInfo.ofKey a.cfg.ctors (.src ids.listCons) with
+    | some nilInfo, some consInfo =>
+      nilInfo.tag == 0 && nilInfo.arity == 0 && nilInfo.fieldless &&
+      !Rt.Lower.isNatKey T (.src ids.listNil) &&
+      consInfo.tag == 1 && consInfo.arity == 2 && !consInfo.fieldless &&
+      !Rt.Lower.isNatKey T (.src ids.listCons)
+    | _, _ => false
+  | _, _ => false
+
+/-- The root a standard-input executable runs, and how its result is rendered:
+the first, a `ByteArray` root (`rootByteArrayIds?`) whose runtime layout matches
+`X86.Exe.Bytes.layList` (`byteListLayoutOk`) and whose result `--exe` renders
+(a `Nat` or a constructor without fields). -/
+def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
+  let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
+  let some ids := rootByteArrayIds? a.src root |
+    throw (err "exe.params" s!"root {root.name} does not take exactly one ByteArray; \
+      a standard-input executable passes standard input as one ByteArray")
+  unless byteListLayoutOk a ids do
+    throw (err "exe.params" s!"root {root.name}'s ByteArray representation does not match \
+      the standard-input list layout (unboxed ByteArray/Array/UInt8 over List.nil/List.cons)")
+  match root.ty with
+  | some (_, .nat) => pure (root, .nat)
+  | some (sig, .ind i) =>
+    if CompileClaim.isImmortalViewType sig (.ind i) then
+      pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
+    else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | none => throw (err "exe.result" s!"root {root.name} has no readback type")
+
+/-- Build and check the standard-input executable of `a`'s first root with
+`layout`. -/
+def buildBytes (a : Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) := do
+  let (root, result) ← fragmentBytes a
+  unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
+  let i : X86.Exe.Input := { object := a.object, root := root.symbol, arity := 1, result, layout }
+  match X86.Exe.Bytes.writeChecked i with
+  | .ok c => pure ⟨i, c⟩
+  | .error e => throw (err "exe.write" e.render)
+
+/-- Check that `a`'s erasure input gives the `ByteArray` tower the native-array runtime
+representation (`I.hasArray = true`, `Array` erased to `Lam.Val.con .arr`, `ByteArray` and
+`UInt8` unboxed at field 0, and `Array.mk`/`List.nil`/`List.cons` pinned to `ids`). -/
+def byteArrLayoutOk (a : Artifact) (ids : ByteArrayIds) : Bool :=
+  let I := Lam.Erase.Input.ofProgram a.src a.checked
+  I.hasArray &&
+  I.arrayPinsOkB &&
+  I.wordUnboxAtB .w8 &&
+  I.unboxesAt0B ids.baMk 1 &&
+  I.known.arrayMk == some ids.arrMk &&
+  I.known.listNil == some ids.listNil &&
+  I.known.listCons == some ids.listCons
+
+/-- Standard-input fragment check for native-array (`I.hasArray = true`) plain-RC executables. -/
+def fragmentBytesArr (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
+  let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
+  let some ids := rootByteArrayIds? a.src root |
+    throw (err "exe.params" s!"root {root.name} does not take exactly one ByteArray; \
+      a standard-input executable passes standard input as one ByteArray")
+  unless byteArrLayoutOk a ids do
+    throw (err "exe.params" s!"root {root.name}'s ByteArray representation does not match \
+      the native-array standard-input layout (hasArray + arrayPinsOk + unboxed ByteArray/UInt8)")
+  match root.ty with
+  | some (_, .nat) => pure (root, .nat)
+  | some (sig, .ind i) =>
+    if CompileClaim.isImmortalViewType sig (.ind i) then
+      pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
+    else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | none => throw (err "exe.result" s!"root {root.name} has no readback type")
+
+/-- Build and check a native-array (`I.hasArray = true`) standard-input executable. -/
+def buildBytesArr (a : Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) := do
+  let (root, result) ← fragmentBytesArr a
+  unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
+  let i : X86.Exe.Input := { object := a.object, root := root.symbol, arity := 1, result, layout }
+  match X86.Exe.Bytes.writeChecked i with
+  | .ok c => pure ⟨i, c⟩
+  | .error e => throw (err "exe.write" e.render)
+
+/-- Build and check the standard-input executable of `a`'s first root with `layout`,
+choosing `buildBytesArr` when `allowArr && a.fir.hasArrPrim` (native-array `ByteArray`
+layout on plain-RC) and `buildBytes` otherwise (cons-list `ByteArray` layout). -/
+def buildBytesFor (a : Artifact) (layout : X86.Exe.Layout := {}) (allowArr : Bool := true) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) :=
+  if allowArr && a.fir.hasArrPrim then buildBytesArr a layout else buildBytes a layout
 
 end IxCC.Exe

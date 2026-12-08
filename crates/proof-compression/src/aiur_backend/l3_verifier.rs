@@ -1,4 +1,13 @@
-//! Standalone verifier and envelope codec for Aiur L3 (`--aiur-stages`) PLONK proofs.
+//! Standalone verifier and envelope codec for legacy Aiur L3
+//! (`ix legacy` / `--aiur-stages`) pairing-based PLONK proofs.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 (`~100`b
+//! classical exTNFS / `0`b PQ) and BLS12-381 (`~113.4`b classical limited by
+//! Cheon's attack on Filecoin `challenge_19` `2^28 - 2` setup — **not**
+//! 128-bit — and `0`b PQ) L3 envelopes (`IXL3BN1\0` / `IXL3BL1\0`) are
+//! refused by `ix verify` unless `--allow-legacy` is passed
+//! (`docs/legacy-pairing.md`). Production proofs use transparent Endpoint 1
+//! STARK shrinking (`ix compress --stark` / `--stark-zk`).
 //!
 //! # Public-input derivation specification
 //!
@@ -30,13 +39,11 @@
 use super::{
   AiurCurve, compress_gl::WrapPolicy, pairing::final_program, plonk::native,
 };
-use crate::{
-  kzg::{
-    Curve, CurveScalar, KzgCurve,
-    curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
-    srs::filecoin::filecoin_anchors,
-  },
-  pipeline::{SetupClass, ignition_parameters},
+use crate::kzg::{
+  Curve, CurveScalar, KzgCurve,
+  curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+  setup::SetupClass,
+  srs::{filecoin::filecoin_anchors, ignition::ignition_parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde::{Deserialize, Serialize};
@@ -443,7 +450,7 @@ pub fn ceremony_anchors(
 ) -> Result<Vec<u8>, String> {
   match (setup, curve) {
     (SetupClass::Ignition, Curve::Bn254) => {
-      let params = ignition_parameters().map_err(|e| e.to_string())?;
+      let params = ignition_parameters();
       Ok(Bn254Curve::encode_plonk_anchors(
         &params.g1[0],
         &params.g2,
@@ -530,25 +537,36 @@ impl L3VerifierPins {
       &self.root_statement_prefix,
       "root_statement_prefix",
     )?;
-    if !allow_development {
+    // Release root binding: always enforced for ceremony setups (Ignition /
+    // Filecoin) even when `--dev-srs` is passed (D2b-2), and relaxed only for
+    // explicit `SetupClass::Development` bundles under `--dev-srs`.
+    if !allow_development || self.setup != SetupClass::Development {
       let expected_root_vk = parse_hex_32(
-        crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+        crate::statement::RELEASE_ROOT_VK_BLAKE3,
         "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
       if self.root_vk_blake3 != expected_root_vk {
         return Err(format!(
-          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
+          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {} (ceremony bundles must bind the release root key even with --dev-srs)",
           encode_hex(&self.root_vk_blake3),
-          crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+          crate::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
-      if self.root_statement_prefix
-        != crate::pipeline::statement::RELEASE_STATEMENT_PREFIX
-      {
-        return Err(
-          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
-            .into(),
-        );
+      match self.matched_release_backend() {
+        Some(backend) => {
+          tracing::info!(
+            backend,
+            curve = self.curve.as_str(),
+            setup = self.setup.label(),
+            "L3 root_statement_prefix matched release backend"
+          );
+        },
+        None => {
+          return Err(
+            "L3 root_statement_prefix differs from this release's compiled-in aggregation prefixes (ceremony bundles must bind a release statement prefix even with --dev-srs)"
+              .into(),
+          );
+        },
       }
     }
     validate_wrap_policy(&self.wrap_policy)?;
@@ -584,6 +602,24 @@ impl L3VerifierPins {
       },
     }
     Ok(())
+  }
+
+  /// Returns the release IxVM backend label matched by
+  /// `self.root_statement_prefix` (`Some("IxVM-C")` for
+  /// [`crate::statement::RELEASE_STATEMENT_PREFIX`], `Some("IxVM-A")` for
+  /// [`crate::statement::IXVM_A_STATEMENT_PREFIX`], or `None` for custom or
+  /// development prefixes).
+  pub fn matched_release_backend(&self) -> Option<&'static str> {
+    if self.root_statement_prefix == crate::statement::RELEASE_STATEMENT_PREFIX
+    {
+      Some("IxVM-C")
+    } else if self.root_statement_prefix
+      == crate::statement::IXVM_A_STATEMENT_PREFIX
+    {
+      Some("IxVM-A")
+    } else {
+      None
+    }
   }
 
   /// Recompute the 32-byte terminal statement `S` for `claim_bytes`.
@@ -904,7 +940,7 @@ mod tests {
     }
   }
 
-  /// Release-0.5 `STATEMENT_PREFIX` from `pipeline/verifying_keys.rs`.
+  /// The statement prefix of the release-0.5 aggregation backend.
   const RELEASE_05_PREFIX: [u64; 10] = [
     1, 0, 2736370005, 1983549104, 896032380, 1564468090, 1137178757,
     4223943773, 1723211272, 3024343524,
@@ -1116,7 +1152,7 @@ mod tests {
   fn pins_and_bundle_enforce_trust_policy_and_ceremony_anchors() {
     let dev_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-pins-policy");
     let dev_fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&dev_srs);
-    let ignition_params = ignition_parameters().unwrap();
+    let ignition_params = ignition_parameters();
     let ignition_anchors =
       ceremony_anchors(SetupClass::Ignition, Curve::Bn254).unwrap();
     assert_eq!(ignition_anchors.len(), Bn254Curve::PLONK_ANCHOR_BYTES);
@@ -1134,7 +1170,7 @@ mod tests {
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
     let release_root_vk = parse_hex_32(
-      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      crate::statement::RELEASE_ROOT_VK_BLAKE3,
       "compiled-in RELEASE_ROOT_VK_BLAKE3",
     )
     .unwrap();
@@ -1142,26 +1178,42 @@ mod tests {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
       root_vk_blake3: release_root_vk,
-      root_statement_prefix:
-        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
       anchors: ignition_anchors.clone(),
     };
     pins.validate(false).unwrap();
+    assert_eq!(pins.matched_release_backend(), Some("IxVM-C"));
 
-    // Production verification must reject bundles carrying a non-release root VK
-    // or non-release statement prefix (B2 trust-root pinning).
+    // Ceremony bundles also accept the Aiur-authored IxVM-A release prefix.
+    let mut ixvm_a_pins = pins.clone();
+    ixvm_a_pins.root_statement_prefix =
+      crate::statement::IXVM_A_STATEMENT_PREFIX;
+    ixvm_a_pins.validate(false).unwrap();
+    let expected_a = if crate::statement::IXVM_A_STATEMENT_PREFIX
+      == crate::statement::RELEASE_STATEMENT_PREFIX
+    {
+      Some("IxVM-C")
+    } else {
+      Some("IxVM-A")
+    };
+    assert_eq!(ixvm_a_pins.matched_release_backend(), expected_a);
+
+    // Ceremony bundles must reject a non-release root VK or non-release
+    // statement prefix even when `--dev-srs` (`allow_development = true`) is
+    // passed (D2b-2).
     let mut spoofed_root_vk = pins.clone();
     spoofed_root_vk.root_vk_blake3 = [0x11; 32];
     assert!(spoofed_root_vk.validate(false).is_err());
-    assert!(spoofed_root_vk.validate(true).is_ok());
+    assert!(spoofed_root_vk.validate(true).is_err());
 
     let mut spoofed_prefix = pins.clone();
     spoofed_prefix.root_statement_prefix[0] ^= 1;
+    assert_eq!(spoofed_prefix.matched_release_backend(), None);
     assert!(spoofed_prefix.validate(false).is_err());
-    assert!(spoofed_prefix.validate(true).is_ok());
+    assert!(spoofed_prefix.validate(true).is_err());
 
     // Bundle round-trip under exact BLAKE3 pin.
     let bundle_bytes = serde_json::to_vec(&pins.to_bundle(None)).unwrap();
@@ -1198,7 +1250,8 @@ mod tests {
       Sha256::digest(&garbage_vk.terminal_vk).into();
     assert!(garbage_vk.validate(true).is_err());
 
-    // Development setup refused by default, accepted only with explicit opt-in.
+    // Development setup refused by default, accepted only with explicit opt-in
+    // (including custom development root VK / statement prefix).
     let dev_pins = L3VerifierPins {
       setup: SetupClass::Development,
       terminal_vk_sha256: dev_fixture.vk_sha256,
@@ -1208,6 +1261,12 @@ mod tests {
     };
     assert!(dev_pins.validate(false).is_err());
     assert!(dev_pins.validate(true).is_ok());
+
+    let mut dev_custom_root = dev_pins;
+    dev_custom_root.root_vk_blake3 = [0x11; 32];
+    dev_custom_root.root_statement_prefix[0] ^= 1;
+    assert!(dev_custom_root.validate(false).is_err());
+    assert!(dev_custom_root.validate(true).is_ok());
 
     // Non-canonical Goldilocks prefix word rejected.
     let mut bad_prefix = pins.clone();
@@ -1374,11 +1433,9 @@ mod tests {
     setup_class: SetupClass,
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk = parse_hex_32(
-      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
     let wrap_policy = WrapPolicy {
@@ -1396,8 +1453,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1443,7 +1499,7 @@ mod tests {
     // wrapper STARK key K* under the SAME terminal PLONK verifying key.
     let rogue_wrap_stmt = derive_l3_statement_from_claim_bytes(
       &root_vk,
-      &RELEASE_05_PREFIX,
+      &pins.root_statement_prefix,
       &rogue_wrap_policy,
       fx::CLAIM_BYTES,
     )
@@ -1481,7 +1537,7 @@ mod tests {
     // root STARK key K_root* under the SAME terminal PLONK verifying key.
     let rogue_root_stmt = derive_l3_statement_from_claim_bytes(
       &rogue_root_vk,
-      &RELEASE_05_PREFIX,
+      &pins.root_statement_prefix,
       &wrap_policy,
       fx::CLAIM_BYTES,
     )
@@ -1583,11 +1639,9 @@ mod tests {
     use ark_ec::{CurveGroup, PrimeGroup};
 
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk = parse_hex_32(
-      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1598,8 +1652,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1703,8 +1756,9 @@ mod tests {
       C::NAME
     );
 
-    // 4. End-to-end production `verify_l3_proof` (`allow_development = false`)
-    //    must reject a ceremony bundle carrying non-release root VK or prefix.
+    // 4. Ceremony bundles must reject a non-release root VK or prefix both by
+    //    default (`allow_development = false`) and under `--dev-srs`
+    //    (`allow_development = true`, D2b-2).
     if setup_class != SetupClass::Development {
       let mut non_release_vk_pins = pins.clone();
       non_release_vk_pins.root_vk_blake3[0] ^= 1;
@@ -1712,11 +1766,29 @@ mod tests {
         verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_vk_pins)
           .is_err()
       );
+      assert!(
+        verify_l3_proof_with_options(
+          fx::CLAIM_BYTES,
+          &honest_env,
+          &non_release_vk_pins,
+          true
+        )
+        .is_err()
+      );
       let mut non_release_prefix_pins = pins;
       non_release_prefix_pins.root_statement_prefix[1] ^= 1;
       assert!(
         verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_prefix_pins)
           .is_err()
+      );
+      assert!(
+        verify_l3_proof_with_options(
+          fx::CLAIM_BYTES,
+          &honest_env,
+          &non_release_prefix_pins,
+          true
+        )
+        .is_err()
       );
     }
   }
@@ -1746,11 +1818,9 @@ mod tests {
     // envelope) and BLS12-381 torsion point `(0, 2)` rejected fail-closed.
     let bn_fx = fx::NativeL3Fixture::<Bn254Curve>::new(&bn_srs);
     let bls_fx = fx::NativeL3Fixture::<Bls12381Curve>::new(&bls_srs);
-    let root_vk = parse_hex_32(
-      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1761,8 +1831,7 @@ mod tests {
       curve: Curve::Bls12381,
       setup: SetupClass::Filecoin,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: bls_fx.vk_sha256,
       terminal_vk: bls_fx.vk_bytes.clone(),

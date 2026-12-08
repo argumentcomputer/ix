@@ -59,6 +59,16 @@ theorem runFir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
           subst h
           exact ⟨rfl, ⟨st, her⟩, ha, hl⟩
 
+/-- **The front half up to Fir refines (at `cfg.maxBackWork`)**: for every
+program `Recheck.runFir` accepts, the Fir program refines the checked source on
+every input covered at `cfg.maxBackWork` (`FrontFir.CoveredAt`). -/
+theorem front_fir_cap {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f) :
+    Sem.RefinesOn (f.CoveredAt cfg c) (⟨f.src, f.checked⟩ : CheckedProgram) f.fir := by
+  obtain ⟨-, ⟨st, her⟩, hanf, hfir⟩ := runFir_spec h
+  exact Sem.RefinesOn.refines_trans (Lam.Erase.Proof.erase_refines her)
+    ((anfOf_refines_cap hanf).trans_refines (Fir.Proof.lower_refines hfir))
+
 /-- **The front half up to Fir refines**: for every program `Recheck.runFir`
 accepts, the Fir program refines the checked source on every covered input. -/
 theorem front_fir {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}

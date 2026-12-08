@@ -146,6 +146,48 @@ inductive Runs (M : Model V env) (κ : CId → KKey) (Ok : CId → Levels → Pr
         DenotesIn M φ (Δ.reverse ++ Γ) (v'.liftLooseBVars Δ.length 0)) →
       Runs M κ Ok lps ls φ (some v' :: σ) Γ b e →
       Runs M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v b) e
+  /-- Denotation-only variants (Route M / `LetTyped`): identical to `app`, `lam`, `pi`, `letIrr`,
+  `letClo`, `letWit`, omitting the unused `TermCorrS` witness on skipped/irrelevant subterms. -/
+  | appDen {σ : Sig} {Γ : List KExpr} {f a : Term} {m : IxCC.Src.Mode} {r : IxCC.Src.Rel}
+      {f' a' : KExpr} :
+      Runs M κ Ok lps ls φ σ Γ f f' →
+      (r.irrAt ls = false → Runs M κ Ok lps ls φ σ Γ a a') →
+      (r.irrAt ls = true → DenotesIn M φ Γ a') →
+      SiteOk M φ Γ f' a' → Runs M κ Ok lps ls φ σ Γ (.app f a m r) (.app f' a')
+  | lamDen {σ : Sig} {Γ : List KExpr} {b : IxCC.Src.Binder} {d body : Term} {d' body' : KExpr}
+      {mb : BinderMeta} :
+      Runs M κ Ok lps ls φ (liftσ σ) (d' :: Γ) body body' →
+      DenotesIn M φ Γ (.lam d' body' mb) →
+      Runs M κ Ok lps ls φ σ Γ (.lam b d body) (.lam d' body' mb)
+  | piDen {σ : Sig} {Γ : List KExpr} {b : IxCC.Src.Binder}
+      {d c : Term} {d' c' : KExpr} {mb : BinderMeta} :
+      DenotesIn M φ Γ (.forallE d' c' mb) →
+      Runs M κ Ok lps ls φ σ Γ (.pi b d c) (.forallE d' c' mb)
+  | letIrrDen {σ : Sig} {Γ : List KExpr} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode} {r : IxCC.Src.Rel}
+      {ty v b : Term} {e v' : KExpr} :
+      r.irrAt ls = true → zcopy b e = some v' → DenotesIn M φ Γ v' →
+      Runs M κ Ok lps ls φ (some v' :: σ) Γ b e →
+      Runs M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v b) e
+  | letCloDen {σ : Sig} {Γ : List KExpr} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode} {r : IxCC.Src.Rel}
+      {ty v : Term} {bz : IxCC.Src.Binder} {d body : Term} {A b' v' : KExpr} {mb : BinderMeta} :
+      SubAt0 (v'.liftLooseBVars 1 0) b' →
+      (r.irrAt ls = false →
+        Runs M κ Ok lps ls φ (σ.map (·.map (Expr.liftLooseBVars 1 0))) (A :: Γ) v
+          (v'.liftLooseBVars 1 0)) →
+      Runs M κ Ok lps ls φ (some v' :: σ) Γ (.lam bz d body) (.lam A b' mb) →
+      Runs M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v (.lam bz d body)) (.lam A b' mb)
+  | letWitDen {σ : Sig} {Γ : List KExpr} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode} {r : IxCC.Src.Rel}
+      {ty v b : Term} {e v' : KExpr} {Δ : List KExpr} :
+      zcopy b e = some v' →
+      (∀ ρ, CtxSat M φ Γ ρ →
+        ∃ ρ', CtxSat M φ (Δ.reverse ++ Γ) ρ' ∧ ∀ i, ρ' (i + Δ.length) = ρ i) →
+      (r.irrAt ls = false →
+        Runs M κ Ok lps ls φ (σ.map (·.map (Expr.liftLooseBVars Δ.length 0))) (Δ.reverse ++ Γ) v
+          (v'.liftLooseBVars Δ.length 0)) →
+      (r.irrAt ls = true →
+        DenotesIn M φ (Δ.reverse ++ Γ) (v'.liftLooseBVars Δ.length 0)) →
+      Runs M κ Ok lps ls φ (some v' :: σ) Γ b e →
+      Runs M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v b) e
 
 /-- A special head's denotation (the spike's, with recursor heads since G3; no quotient head in
 the first fragment): the key's set at the assignment, its stored type the telescope a partial
@@ -226,6 +268,9 @@ inductive RelV (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId 
   | irr {t : Term} {ρ : IxCC.Src.Env} {ls : Levels} {φ : LevelParam → Nat} {lps : List Nat}
       {σ : Sig} {ρk : BVarIdx → V} {e : KExpr} {X : V} :
       LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → TermCorrS κ lps σ t e →
+      Denotes M.cval env φ ρk e X → RelV M p κ lpsOf S Ok (.irr (some t) ρ ls) X
+  | irrDen {t : Term} {ρ : IxCC.Src.Env} {ls : Levels} {φ : LevelParam → Nat}
+      {ρk : BVarIdx → V} {e : KExpr} {X : V} :
       Denotes M.cval env φ ρk e X → RelV M p κ lpsOf S Ok (.irr (some t) ρ ls) X
   | irrNone {ρ : IxCC.Src.Env} {ls : Levels} : RelV M p κ lpsOf S Ok (.irr none ρ ls) (pt : V)
 

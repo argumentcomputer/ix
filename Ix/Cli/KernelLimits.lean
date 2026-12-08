@@ -9,7 +9,8 @@ public import Ix.Runtime.Thread
 
 /-! # The kernel's limits at the root's command line
 
-What `ix check-lean`, `ix verify-host` and `ix compile` share of the settings
+What `ixck check`, `ixck verify-host` (and their deprecated `ix check-lean` /
+`ix verify-host` aliases), and `ix compile` share of the settings
 mechanism (`IxCK.Host.Limits`): the flags read from a parsed command line, the
 limit a host's error is a decline by, and the threads the kernel runs on, sized
 from the limits before any task starts (`prepareThreads`) and checked against

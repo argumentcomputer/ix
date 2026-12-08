@@ -3381,3 +3381,245 @@ private def testFriAwareRetuneSpecParity : Bool :=
 #print axioms retuneWithPolicy_batch_logup_equiv
 
 end Aiur.MultiStarkSpec
+
+namespace Aiur.MultiStarkSpec
+
+open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
+
+/-! ## 7. Policy- & ZK-Aware Full-System Lowering (`S7-08`) -/
+
+/-- Policy- and ZK-aware counterpart of `lowerFullSystem`: lowers functions,
+fixed tables, and ROM circuits in exact `crates/aiur/src/trace/stark.rs:360-404`
+order, compiling each circuit and running `retuneWithPolicy` with
+`blowup = 2^logBlowup` (supporting `v6-zk` and `LookupGroupPolicy.friAware`).
+Defaults (`isZk := false`, `numQueries := 128`, `policy := .fftDominance`) match
+legacy `lowerFullSystem`. -/
+def lowerFullSystemWithPolicy {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    List (CompiledCircuit F) :=
+  let blowup := 2 ^ logBlowup
+  let inputs :=
+    lowerPlanFunctionsOrdered callableId plan ++
+    lowerFixedTables (F := F) fixedMaps logBlowup ++
+    lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+  inputs.map fun inp =>
+    retuneWithPolicy (compileCircuit inp extDegree) blowup extDegree isZk numQueries policy
+
+/-- `retuneWithPolicy` leaves the compiled AIR constraint list completely unchanged
+for every `isZk`, `numQueries`, and `LookupGroupPolicy`. -/
+theorem retuneWithPolicy_constraints_eq {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints :=
+  (retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy).2.2.2
+
+/-- `retuneWithPolicy` preserves all structural AIR metadata (`name`, `mainWidth`,
+`preprocessed` — hence `preprocessed.width` and `preprocessed.height` —
+`constraints`, and `userMaxDegree`) and replaces `lookups` with a genuine
+`List.Perm` of `c.lookups`. Consequently `CircuitRowSatisfied` and
+`circuitRowLedger` are invariant across `isZk`, `numQueries`, and `policy`. -/
+theorem retuneWithPolicy_metadata_eq {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).name = c.name ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).mainWidth = c.mainWidth ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed = c.preprocessed ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed.width = c.preprocessed.width ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed.height = c.preprocessed.height ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree = c.userMaxDegree ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm c.lookups := by
+  have h := retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy
+  have hmeta :
+      (retuneWithPolicy c blowup extDegree isZk numQueries policy).name = c.name ∧
+      (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree = c.userMaxDegree := by
+    unfold retuneWithPolicy
+    dsimp only
+    cases makePolicyCost c.stage2Width
+        (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+        blowup extDegree isZk numQueries policy.friOpWeight <;> exact ⟨rfl, rfl⟩
+  exact ⟨hmeta.1, h.2.1, h.2.2.1, congrArg PreprocessedShape.width h.2.2.1,
+    congrArg PreprocessedShape.height h.2.2.1, h.2.2.2, hmeta.2, h.1⟩
+
+/-- Direct comparison between `retuneWithPolicy` and legacy `retune` on the same
+compiled circuit: identical `name`, `mainWidth`, `preprocessed`, `constraints`,
+and `userMaxDegree`, and permuted `lookups`. -/
+theorem retuneWithPolicy_vs_retune_metadata {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).name =
+      (retune c blowup extDegree).name ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).mainWidth =
+      (retune c blowup extDegree).mainWidth ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed =
+      (retune c blowup extDegree).preprocessed ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints =
+      (retune c blowup extDegree).constraints ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree =
+      (retune c blowup extDegree).userMaxDegree ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm
+      (retune c blowup extDegree).lookups := by
+  have hp := retuneWithPolicy_metadata_eq c blowup extDegree isZk numQueries policy
+  have hr := retune_lookups_perm c blowup extDegree
+  have hrmeta : (retune c blowup extDegree).name = c.name ∧
+      (retune c blowup extDegree).userMaxDegree = c.userMaxDegree := by
+    unfold retune
+    cases FftCost.make c.stage2Width c.quotientDegree blowup extDegree <;> exact ⟨rfl, rfl⟩
+  exact ⟨hp.1.trans hrmeta.1.symm, hp.2.1.trans hr.2.1.symm, hp.2.2.1.trans hr.2.2.1.symm,
+    hp.2.2.2.2.2.1.trans hr.2.2.2.symm, hp.2.2.2.2.2.2.1.trans hrmeta.2.symm,
+    hp.2.2.2.2.2.2.2.trans hr.1.symm⟩
+
+/-- Exact slice decomposition of `lowerFullSystemWithPolicy` into function,
+fixed-table, and ROM compiled circuits (matching `lowerFullSystem`). -/
+theorem lowerFullSystemWithPolicy_eq_append {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy =
+      (lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+      (lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+      (lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) := by
+  simp [lowerFullSystemWithPolicy, List.map_append]
+
+/-- `lowerFullSystemWithPolicy` has the exact same total circuit count as
+`lowerFullSystem`, decomposing cleanly into function, fixed-table, and ROM slices. -/
+theorem lowerFullSystemWithPolicy_length_eq {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    (lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy).length =
+    (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout).length := by
+  simp [lowerFullSystemWithPolicy, lowerFullSystem]
+
+/-- Explicit `take` / `drop` slice decomposition of `lowerFullSystemWithPolicy`
+into function, fixed-table, and ROM circuits. -/
+theorem lowerFullSystemWithPolicy_slices {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    let cs := lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy
+    let fns := lowerPlanFunctionsOrdered callableId plan
+    let tbls := lowerFixedTables (F := F) fixedMaps logBlowup
+    let roms := lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+    let f := fun inp : CircuitInput F =>
+      retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+        isZk numQueries policy
+    cs.take fns.length = fns.map f ∧
+    (cs.drop fns.length).take tbls.length = tbls.map f ∧
+    cs.drop (fns.length + tbls.length) = roms.map f := by
+  dsimp only
+  rw [lowerFullSystemWithPolicy_eq_append callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy, List.append_assoc]
+  refine ⟨?_, ?_, ?_⟩
+  · have hlen : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerPlanFunctionsOrdered callableId plan).length :=
+      List.length_map ..
+    rw [← hlen, List.take_left]
+  · have hlen1 : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerPlanFunctionsOrdered callableId plan).length :=
+      List.length_map ..
+    have hlen2 : ((lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerFixedTables (F := F) fixedMaps logBlowup).length :=
+      List.length_map ..
+    rw [← hlen1, List.drop_left, ← hlen2, List.take_left]
+  · rw [← List.append_assoc]
+    have hlen : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+        (lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length =
+      (lowerPlanFunctionsOrdered callableId plan).length +
+        (lowerFixedTables (F := F) fixedMaps logBlowup).length := by
+      simp
+    rw [← hlen, List.drop_left]
+
+/-- Pointwise metadata & lookup-permutation equivalence between
+`lowerFullSystemWithPolicy` and `lowerFullSystem`. -/
+theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    List.Forall₂
+      (fun c₁ c₂ =>
+        c₁.name = c₂.name ∧
+        c₁.mainWidth = c₂.mainWidth ∧
+        c₁.preprocessed = c₂.preprocessed ∧
+        c₁.constraints = c₂.constraints ∧
+        c₁.userMaxDegree = c₂.userMaxDegree ∧
+        c₁.lookups.Perm c₂.lookups)
+      (lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+        extDegree romLayout isZk numQueries policy)
+      (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented
+        extDegree romLayout) := by
+  unfold lowerFullSystemWithPolicy lowerFullSystem
+  dsimp only
+  rw [List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+  refine List.forall₂_same.mpr fun inp _ => ?_
+  exact retuneWithPolicy_vs_retune_metadata (compileCircuit inp extDegree) (2 ^ logBlowup)
+    extDegree isZk numQueries policy
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_constraints_eq
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_metadata_eq
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_vs_retune_metadata
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_eq_append
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_length_eq
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_slices
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
+
+end Aiur.MultiStarkSpec

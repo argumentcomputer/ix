@@ -395,16 +395,16 @@ theorem's axiom set, exactly. -/
 
 /-! ### The failure report, the loop's paths and the loop -/
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_write' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_write' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_write
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_exit' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_exit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_exit
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_prctl' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_prctl' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_prctl
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_seccomp' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_seccomp' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_seccomp
 
 /-- info: 'IxCC.X86.Exe.Process.TraceN.write' depends on axioms: [propext, Quot.sound] -/

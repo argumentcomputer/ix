@@ -150,15 +150,15 @@ def middleSame (a : Assert) (count : Nat) (extra : List (String × Lam.Program))
           let refEligible := (ProducerRef.specializeProduce {} inv P).decisions.filter
             (·.mask.length ≤ Anf.Specialize.maxCertMask)
           let got := Anf.Specialize.produce {} inv P
+          let gotKeys := recursiveDecisions P got
           let cap := min ({} : Anf.Specialize.Budgets).maxSpecs Anf.Specialize.maxCertDecisions
           if refEligible.length ≤ cap && got.decisions.length < cap then
-            expect a (recursiveDecisions P got == decisions { inv, decisions := refEligible })
+            expect a (gotKeys == decisions { inv, decisions := refEligible })
               s!"{label} after {step}: P4's oracle differs from the reference"
           else
             -- When eligible candidates exceed the certificate cap, `Specialize.produce` filters
             -- out no-op and duplicate-key decisions before capping to `cap`.
             let refKeys := decisions { inv, decisions := refEligible }
-            let gotKeys := recursiveDecisions P got
             expect a (gotKeys.length ≤ cap && gotKeys.all refKeys.contains)
               s!"{label} after {step}: P4's over-cap selection is not a valid capped subset of the reference"
         -- shrink: the reference's certificate wherever the re-run accepts it;

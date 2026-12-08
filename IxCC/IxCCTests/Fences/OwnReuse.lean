@@ -7,7 +7,7 @@ import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
 import IxCC.Cfg.Rc.Proof.Physical.ReuseResult
 import IxCC.Recheck.Rc.Proof.ObjectSound
 
-/-! Exact axiom fences for Track A4: dynamic `reset`/`reuse`, static `@unique` unconditional
+/-! Exact axiom fences for Track A4: dynamic `reset`/`reuse`, static `@[unique]` unconditional
 in-place `writeCell` reuse, certificate v3 admission (`decodeFull` / `admit_of_full`),
 inline RC/reuse simulation, concrete LIR reuse wrapper execution, physical `reset`/`reuse`/`dropSlot`
 simulation, and end-to-end `Recheck.RcReplay.sound`. -/

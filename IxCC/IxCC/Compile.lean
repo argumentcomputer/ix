@@ -3,6 +3,9 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
+import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.Produce
+import IxCC.Ground.Pipeline
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -92,9 +95,10 @@ structure Options where
   byte of the object. The policy compiled under is a function of the request and the
   program (`Checked.policy`). -/
   rc : Rc := .auto
-  /-- The executable's kind: `plain` (decimal arguments, the result printed) or
-  `machine` (a numeric state machine run by the generic shell). It selects the
-  shell written around the object. -/
+  /-- The executable's kind: `plain` (decimal arguments, the result printed),
+  `machine` (a numeric state machine run by the generic shell) or `bytes` (one
+  `ByteArray` argument, standard input; `X86/Exe/Bytes.lean`). It selects the shell
+  written around the object. -/
   kind : X86.Exe.Cert.ExeKind := .plain
   /-- The program stack and the heap region the file reserves, in bytes
   (`X86.Exe.Layout`). They are in the file's program headers and in the shell's
@@ -450,6 +454,8 @@ def executable (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout) (a : Rech
     match Exe.buildMachine a { stack := layout.stack, region := layout.region } with
     | .ok b => .ok { bytes := b.2.checked.bytes, arity := b.1.params, result := .nat }
     | .error e => .error e
+  | .bytes =>
+    .error (Exe.err "exe.kind" "a standard-input executable is built through Exe.buildBytes")
 
 /-- **Stage 2: the executable and the claim**, from what the checker accepted. -/
 def build (target : Ixon.Address) (opts : Options) (c : Checked) : Except Err Output := do
@@ -468,36 +474,164 @@ def build (target : Ixon.Address) (opts : Options) (c : Checked) : Except Err Ou
     exe := x.bytes
     cert := c.cert }
 
-/-- **The compiler.** `check`, then `build`.
+/-- **The base compiler.** `check`, then `build`.
 
-The two decisions of the certified route that are not implemented here are called
-between the stages, on `c : Checked`; each only refuses.
+This two-stage base entry point is preserved unchanged for backwards compatibility and
+programs outside the shape/grounding fragment (e.g. arbitrary loops). Its strengthened
+certified-route entry points below wire the two further decisions on top of `check` and
+`build` without breaking `compile_parts`:
 
-* **HOOK (a), the shape decision** (`IxCCCorrect.ShapeHook` of the source-progress
-  lane): a shape certificate produced for, and checked against, the checked source
-  the replay made (`c.replay.artifact.src` with its roots), so that acceptance
-  implies the source evaluator is never stuck on the target's inputs and the
-  "source goes wrong" case of the checker's soundness theorem is empty.
-* **HOOK (b), the grounding checks** (`IxCCGrounding`): that the checked source's
-  table and constants agree with the kernel's reading of the admitted environment
-  (`c.inp.kernel`). The target's logical tier is established in `check` already
+* **HOOK (a), the shape decision** (`compileShaped`, via production `IxCC.Shape.Src.Hook`
+  and `IxCC.Shape.Src.Produce`): checks a shape certificate on the checked source the
+  replay made (`c.replay.artifact.src` with its roots) at the executable's parameter
+  count, so that acceptance implies the source evaluator is never stuck on the target's
+  inputs and the "source goes wrong" case of the checker's soundness theorem is empty
+  (`IxCC.Compile.checkShapeZero_notWrong`, `IxCC.Compile.checkShapeRc_notWrong`,
+  `IxCC.Correct.compileShaped_sound`).
+* **HOOK (b), the grounding checks** (`groundHookTier1`, `compileGrounded`,
+  `compileCertifiedGrounded`, via production `IxCC.Ground.Pipeline`):
+  verifies that the checked source's table and constants agree with the kernel's reading
+  of the admitted environment (`c.inp.kernel`) via the exact Denotes-free `groundShapeCheck` /
+  `groundShapeCheckRc` decision that `IxCCCorrect` proves `Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`
+  for (`IxCC.Correct.compileCertifiedGrounded_sound`), while keeping production `IxCC`
+  100% free of `IxCCGrounding`, `IxCCCorrect`, and `IxCK.Kernel.Denotes`
+  (`IxCC.Tools.BuildGraph`). The target's logical tier is established in `check` already
   (`seedClosure`).
-
-Production may not import either library, so the function with both checks is
-assembled where they may be imported, as
-`fun envBytes target opts => check envBytes target opts >>= shape >>= ground >>= build target opts`
-with `shape, ground : Checked → Except Err Checked` returning their argument.
 
 **Unoptimized core.** `compile` covers the unoptimized `zero`/`plain` replay
 core (`Recheck.run` and `RcReplay.runUnified`), matching `IxCCCorrect.Compile`
 and `IxCCCorrect.CompileCertified`. Certified LIR optimization (`OptReplay`:
-`runOpt_sound` and `runOpt_rc_sound`) runs on the CLI default path (`IxCC.Cli`),
-while `ixcc compile --no-opt` delegates single-root sidecar-free builds directly
-to `compile`. -/
+`runOpt_sound` and `runOpt_rc_sound`) runs on the CLI path (`IxCC.Cli`), which
+delegates single-root sidecar-free `--no-opt` builds directly to `compile`. -/
 def compile (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) : Except Err Output := do
   let c ← check envBytes target opts
-  -- HOOK (a): the shape decision on `c.replay.artifact.src` (never stuck).
-  -- HOOK (b): the grounding checks on `c.inp.kernel` and `c.replay.artifact.src`.
   build target opts c
+
+/-! ## HOOK (a) (shape decision) and HOOK (b) (parametric grounding hook) -/
+
+/-- Default cap on instances proposed by the untrusted shape producer (`SrcShape.Produce`). -/
+def maxShapeInsts : Nat := 4000
+
+/-- Untrusted shape certificate proposed for all roots of a checked source program.
+Nothing is proved of the producer; soundness rests solely on `SrcShape.certOk` and
+`SrcShape.rootOk` / `SrcShape.natRootOk`. -/
+def shapeCertOf (src : Src.Program) : SrcShape.Cert :=
+  SrcShape.Produce.produceAll src (src.roots.map (·.2))
+
+/-- The root parameter count the standalone executable passes to root 0: the root's
+declared arity for a plain executable, or 2 (state and event) for a state machine. -/
+def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
+  match kind with
+  | .plain => arity
+  | .machine => 2
+  | .bytes => 1
+
+/-- Shape-refusal error in `Recheck.Err` (stage `.cert`, code `"shape.*"`). -/
+def shapeErr (code message : String) : Err :=
+  { stage := .cert, code, message }
+
+/-- **HOOK (a) on a zero-RC-format replay artifact** at `n` parameters: checks `sc`
+against `a.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rootOk` (`Nat`
+or enumeration root). Returns the verified `SrcShape.Cert` on acceptance so downstream
+grounding hooks reuse the exact checked certificate. -/
+def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertOf a.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOk a.src sc then
+    if SrcShape.rootOk a.front sc 0 n then .ok sc
+    else .error (shapeErr "shape.root"
+      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters")
+  else
+    .error (shapeErr "shape.cert" "the shape certificate does not check")
+
+/-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
+`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.natRootOk`. -/
+def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertOf a.front.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOk a.front.src sc then
+    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
+    else .error (shapeErr "shape.root"
+      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters")
+  else
+    .error (shapeErr "shape.cert" "the shape certificate does not check")
+
+/-- **HOOK (a): production shape decision** on what `Compile.check` accepted, at `n`
+parameters. Eliminates the "source goes wrong" escape (`checkShapeZero_notWrong`,
+`checkShapeRc_notWrong`). -/
+def checkShape : Replay → Nat → Except Err SrcShape.Cert
+  | .zero _ a, n => checkShapeZero a n
+  | .plain _ rc _, n => checkShapeRc rc n
+
+/-- **HOOK (b): parametric grounding hook** run after `check`, `build`, and HOOK (a)
+(`checkShape`). Instantiated in production by `groundHookTier1` (`compileCertifiedGrounded`). -/
+abbrev GroundHook := Checked → Output → SrcShape.Cert → Except Err Unit
+
+/-- **HOOK (b) on a `Compile.Replay`** for a plain executable or object: runs the exact
+production Denotes-free grounding + shape decision (`IxCC.Correct.groundShapeCheck` on
+zero-RC / immortal replay, `IxCC.Correct.groundShapeCheckRc` on plain-RC replay) against
+the shape certificate `sc` already checked by HOOK (a), returning the validated `Abi`.
+Refuses machine executables cleanly (`ground.kind`). -/
+def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
+    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  match kind, rep with
+  | .plain, .zero cert a =>
+    match IxCC.Correct.groundShapeCheck inp cert a sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .plain, .plain cert rc _ =>
+    match IxCC.Correct.groundShapeCheckRc inp cert rc sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .machine, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
+Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`
+(plain-RC) on the exact replay artifact and shape certificate `sc` verified by HOOK (a),
+requiring a plain executable (`.plain`). -/
+def groundHookTier1 : GroundHook := fun c out sc =>
+  (checkGroundReplay c.inp c.replay out.claim.options.kind out.claim.target sc).map fun _ => ()
+
+/-- **Shipped shaped compiler (HOOK (a) wired).** Runs `Compile.check`, `Compile.build`,
+and `checkShape` at `paramsOf opts.kind out.claim.arity`, failing closed with `shape.*`
+whenever the shape certificate does not verify. Every accepted output refines `compile`
+(`compileShaped_refines`) and has the "source goes wrong" escape empty
+(`IxCC.Correct.compileShaped_sound`). -/
+def compileShaped (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) :
+    Except Err Output := do
+  let c ← check envBytes target opts
+  let out ← build target opts c
+  let _ ← checkShape c.replay (paramsOf opts.kind out.claim.arity)
+  pure out
+
+/-- **Shipped shaped + grounded compiler (HOOK (a) + HOOK (b) wired).** Runs
+`Compile.check`, `Compile.build`, HOOK (a) (`checkShape`), and HOOK (b) (`ground c out sc`),
+failing closed whenever any stage refuses. Every accepted output refines both
+`compileShaped` and `compile`. -/
+def compileGrounded (ground : GroundHook) (envBytes : ByteArray) (target : Ixon.Address)
+    (opts : Options) : Except Err Output := do
+  let c ← check envBytes target opts
+  let out ← build target opts c
+  let sc ← checkShape c.replay (paramsOf opts.kind out.claim.arity)
+  let () ← ground c out sc
+  pure out
+
+/-- **Production grounded certified compiler (HOOK (a) + HOOK (b) wired)**:
+runs `Compile.check`, `Compile.build`, production HOOK (a) (`checkShape`), and
+production HOOK (b) (`groundHookTier1`). Shipped `ixcc compile` executes these exact
+stages by default (`--certified`). `IxCC.Correct.compileCertifiedGrounded_sound` proves
+`Binds ∧ CompiledSound ∧ LayoutIs ∧ Tier1 ∧ Tier2` for every accepted output. -/
+def compileCertifiedGrounded (envBytes : ByteArray) (target : Ixon.Address)
+    (opts : Options) : Except Err Output :=
+  compileGrounded groundHookTier1 envBytes target opts
 
 end IxCC.Compile

@@ -95,6 +95,10 @@ private theorem renameFun_params_length (self : FunId) (fd : Fun) :
   · exact allocParams_length fd.params .leaf 0
   · rfl
 
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length :=
+  ⟨renameFun f fd, by rw [run_fun?, hfd]; rfl, renameFun_params_length f fd⟩
+
 /-! ## Renaming environment relation -/
 
 /-- `RenEnv bound ren next ρ₁ ρ₂`: every variable in `bound` is mapped by `ren` to a fresh ID
@@ -672,7 +676,7 @@ private theorem run_joint (P : Program) :
         eval_same_body_step P (k + 1) hCall (fun k0 hk => by cases hk; exact ihSame)
           (c.size + jweight J) c ρ J (Nat.le_refl _)⟩
 
-private theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
+theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
     Sim Eq id (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) where
   forward k _ := ⟨k, (run_joint P k).1 f args⟩
   timeout k h := by

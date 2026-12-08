@@ -656,6 +656,18 @@ __device__ bool fill_row(const AiurFunction& f, const AiurCallee* callees, AiurA
     return true;
 }
 
+// Binary search for the last member whose `first` row offset is `<= index`
+// (members are sorted non-decreasing by `first`, with `members[0].first == 0`).
+__device__ inline uint32_t find_member(const AiurCircuit& circuit, uint64_t index) {
+    uint32_t lo = 0, hi = circuit.member_count;
+    while (lo + 1 < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        if (circuit.members[mid].first <= index) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
 // Row `r` of the output is physical circuit row `base + (first + r) % height`:
 // a shard of `height` physical rows starting at `base`, wrapped for lookup
 // halos. Each physical row packs `lanes` consecutive logical rows (`1` for
@@ -678,9 +690,7 @@ __global__ void populate_kernel(AiurCircuit circuit, AiurArenas arenas, uint64_t
         for (uint32_t lane = 0; lane < lanes; ++lane) {
             const uint64_t index = logical_base + uint64_t(lane);
             if (index >= circuit.real) break;
-            uint32_t member = 0;
-            while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index)
-                ++member;
+            const uint32_t member = find_member(circuit, index);
             const AiurFunction& f = circuit.members[member];
             if (!fill_row(f, circuit.callees, arenas, index - f.first - f.offset, index, scratch,
                           row + uint64_t(lane) * uint64_t(lane_width),
@@ -704,9 +714,7 @@ __global__ void count_kernel(AiurCircuit circuit, AiurArenas arenas, uint64_t be
     if (end > circuit.real) end = circuit.real;
     for (uint64_t index = begin + thread; index < end; index += threads) {
         for (uint32_t c = 0; c < circuit.width; ++c) row[c] = 0;
-        uint32_t member = 0;
-        while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index)
-            ++member;
+        const uint32_t member = find_member(circuit, index);
         const AiurFunction& f = circuit.members[member];
         fill_row(f, circuit.callees, arenas, index - f.first - f.offset, index, scratch, row,
                  row + circuit.width - 1, ranges, error);

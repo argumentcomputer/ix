@@ -2758,7 +2758,7 @@ theorem goldilocksOpExprRel_toBodyRel {gop : GoldilocksOp}
     {args : List (SourceValue F)} {r : SourceValue F}
     (h : GoldilocksOpExprRel F gop args r) : GoldilocksOpBodyRel F gop args r := by
   cases gop with
-  | add | sub | mul | neg | inv | isZero | eq => exact h
+  | add | sub | mul | neg | inv | isZero | eq | toU64Bytes => exact h
   | extAdd | extSub | extMul =>
     obtain ⟨a, b, harg, rfl⟩ := h
     rcases harg with rfl | rfl
@@ -2772,7 +2772,8 @@ theorem goldilocksOpExprRel_toBodyRel {gop : GoldilocksOp}
 
 /-- Unified `EvalFn` soundness for any `GoldilocksOp` call given `GoldilocksContracts`. -/
 theorem evalFn_goldilocksOp_sound {world : World F} (hgl : GoldilocksContracts world)
-    {gop : GoldilocksOp} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    {gop : GoldilocksOp} (hnotU64 : gop ≠ .toU64Bytes)
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hlen : args.length = gop.arity)
     (ev : EvalFn world gop.qualifiedCall args h r h') :
     GoldilocksOpExprRel F gop args r ∧ h' = h := by
@@ -2788,6 +2789,7 @@ theorem evalFn_goldilocksOp_sound {world : World F} (hgl : GoldilocksContracts w
   · obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_sub ev; exact ⟨⟨a, b, Or.inl rfl, rfl⟩, rfl⟩
   · obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_mul ev; exact ⟨⟨a, b, Or.inl rfl, rfl⟩, rfl⟩
   · obtain ⟨a, rfl, rfl, rfl⟩ := hgl.eg_inverse ev; exact ⟨⟨a, Or.inl rfl, rfl⟩, rfl⟩
+  · exact absurd rfl hnotU64
 
 private theorem evalArgs_length {world : World F} {types : Types} {locals : Environment F Nat} :
     ∀ {es : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)},
@@ -2807,72 +2809,76 @@ theorem evalExpr_compressionOp_goldilocks_inv {world : World F} (hgl : Goldilock
       GoldilocksOpExprRel F gop vs r := by
   simp only [compressionOpExpr] at hop
   split at hop
-  · next hlen =>
-    injection hop with he; subst he
-    simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
-      qualifyName_goldilocksOp, map_qualifyExprF] at ev
-    obtain ⟨vs, hm, eva, hcal⟩ := evalExpr_call_inv ev
-    have hvsLen : vs.length = gop.arity := by
-      have := evalArgs_length eva
-      simp only [List.length_map] at this
-      exact this.trans (beq_iff_eq.mp hlen)
-    obtain ⟨hrel, rfl⟩ := evalFn_goldilocksOp_sound hgl hvsLen hcal
-    exact ⟨vs, eva, hrel⟩
-  · cases gop <;>
-      rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
-      simp only [Option.some.injEq, reduceCtorEq] at hop
-    · -- extAdd 6 scalars
-      subst hop
-      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
-        qualifyName_goldilocksOp] at ev
-      obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
-      obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_add hcal
-      obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
-      injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
-      injection hca2 with h2 _; subst h0 h1' h2
-      obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
-      injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
-      injection hcb2 with k2 _; subst k0 k1 k2
-      exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
-        ⟨a, b, Or.inr rfl, rfl⟩⟩
-    · -- extSub 6 scalars
-      subst hop
-      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
-        qualifyName_goldilocksOp] at ev
-      obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
-      obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_sub hcal
-      obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
-      injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
-      injection hca2 with h2 _; subst h0 h1' h2
-      obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
-      injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
-      injection hcb2 with k2 _; subst k0 k1 k2
-      exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
-        ⟨a, b, Or.inr rfl, rfl⟩⟩
-    · -- extMul 6 scalars
-      subst hop
-      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
-        qualifyName_goldilocksOp] at ev
-      obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
-      obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_mul hcal
-      obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
-      injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
-      injection hca2 with h2 _; subst h0 h1' h2
-      obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
-      injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
-      injection hcb2 with k2 _; subst k0 k1 k2
-      exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
-        ⟨a, b, Or.inr rfl, rfl⟩⟩
-    · -- extInv 3 scalars
-      subst hop
-      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
-        qualifyName_goldilocksOp] at ev
-      obtain ⟨va, hm, eva, hcal⟩ := evalExpr_call1_inv ev
-      obtain ⟨a, rfl, rfl, rfl⟩ := hgl.eg_inverse hcal
-      obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
-      injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
-      injection hca2 with h2 _; subst h0 h1' h2
-      exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 .nil)), ⟨a, Or.inr rfl, rfl⟩⟩
+  · cases hop
+  · next hnotU64 =>
+    have hneU64 : gop ≠ .toU64Bytes := fun hEq => hnotU64 (by subst hEq; rfl)
+    split at hop
+    · next hlen =>
+      injection hop with he; subst he
+      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
+        qualifyName_goldilocksOp, map_qualifyExprF] at ev
+      obtain ⟨vs, hm, eva, hcal⟩ := evalExpr_call_inv ev
+      have hvsLen : vs.length = gop.arity := by
+        have := evalArgs_length eva
+        simp only [List.length_map] at this
+        exact this.trans (beq_iff_eq.mp hlen)
+      obtain ⟨hrel, rfl⟩ := evalFn_goldilocksOp_sound hgl hneU64 hvsLen hcal
+      exact ⟨vs, eva, hrel⟩
+    · cases gop <;>
+        rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
+        simp only [Option.some.injEq, reduceCtorEq] at hop
+      · -- extAdd 6 scalars
+        subst hop
+        simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+          qualifyName_goldilocksOp] at ev
+        obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
+        obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_add hcal
+        obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
+        injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
+        injection hca2 with h2 _; subst h0 h1' h2
+        obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
+        injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
+        injection hcb2 with k2 _; subst k0 k1 k2
+        exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
+          ⟨a, b, Or.inr rfl, rfl⟩⟩
+      · -- extSub 6 scalars
+        subst hop
+        simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+          qualifyName_goldilocksOp] at ev
+        obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
+        obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_sub hcal
+        obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
+        injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
+        injection hca2 with h2 _; subst h0 h1' h2
+        obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
+        injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
+        injection hcb2 with k2 _; subst k0 k1 k2
+        exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
+          ⟨a, b, Or.inr rfl, rfl⟩⟩
+      · -- extMul 6 scalars
+        subst hop
+        simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+          qualifyName_goldilocksOp] at ev
+        obtain ⟨va, vb, h1, hm, eva, evb, hcal⟩ := evalExpr_call2_inv ev
+        obtain ⟨a, b, rfl, rfl, rfl, rfl⟩ := hgl.eg_mul hcal
+        obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
+        injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
+        injection hca2 with h2 _; subst h0 h1' h2
+        obtain ⟨v0, v1, v2, _, _, eb0, eb1, eb2, htuB⟩ := evalExpr_array3_inv evb
+        injection htuB with hcb; injection hcb with k0 hcb1; injection hcb1 with k1 hcb2
+        injection hcb2 with k2 _; subst k0 k1 k2
+        exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 (.cons eb0 (.cons eb1 (.cons eb2 .nil))))),
+          ⟨a, b, Or.inr rfl, rfl⟩⟩
+      · -- extInv 3 scalars
+        subst hop
+        simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+          qualifyName_goldilocksOp] at ev
+        obtain ⟨va, hm, eva, hcal⟩ := evalExpr_call1_inv ev
+        obtain ⟨a, rfl, rfl, rfl⟩ := hgl.eg_inverse hcal
+        obtain ⟨u0, u1, u2, _, _, ea0, ea1, ea2, htuA⟩ := evalExpr_array3_inv eva
+        injection htuA with hca; injection hca with h0 hca1; injection hca1 with h1' hca2
+        injection hca2 with h2 _; subst h0 h1' h2
+        exact ⟨_, .cons ea0 (.cons ea1 (.cons ea2 .nil)), ⟨a, Or.inr rfl, rfl⟩⟩
 
 private theorem evalExpr_extResultWrap_inv {world : World F} {locals : Environment F Nat}
     {raw : Expr} {c1 c2 : Bool} {body : Expr} {h h' : Heap F} {r : SourceValue F}
@@ -3012,7 +3018,15 @@ theorem evalExpr_compressionOpBody_goldilocks_inv {world : World F} (hgl : Goldi
   have hlook : ∀ k v, (k, v) ∈ (params.map Prod.fst).zip args →
       ((params.map Prod.fst).zip args).find? (·.1 == k) = some (k, v) :=
     fun _ _ hm => find_zip_nodup_mem hnd hlenMap hm
-  simp only [compressionOpBody] at hbody
+  simp only [compressionOpBody, findExtGlStructSpec_nil, findDigestWordsSpec_nil] at hbody
+  have hneU64B : (gop == .toU64Bytes) = false := by
+    cases htu : (gop == .toU64Bytes) with
+    | false => rfl
+    | true =>
+      simp only [htu, ↓reduceIte] at hbody
+      rcases params with _ | ⟨⟨_, _⟩, _ | _⟩ <;> cases hbody
+  have hneU64 : gop ≠ .toU64Bytes := fun hEq => by subst hEq; cases hneU64B
+  simp only [hneU64B, Bool.false_eq_true, ↓reduceIte] at hbody
   split at hbody
   · -- Base (non-ext) Goldilocks op
     split at hbody
@@ -3026,7 +3040,7 @@ theorem evalExpr_compressionOpBody_goldilocks_inv {world : World F} (hgl : Goldi
         rw [List.map_map]; rfl
       rw [hmapEq] at eva
       obtain ⟨rfl, rfl⟩ := evalArgs_paramVars_inv hlook hlenMap eva
-      obtain ⟨hrel, rfl⟩ := evalFn_goldilocksOp_sound hgl (hlen.trans hcond.1.1) hcal
+      obtain ⟨hrel, rfl⟩ := evalFn_goldilocksOp_sound hgl hneU64 (hlen.trans hcond.1.1) hcal
       exact ⟨goldilocksOpExprRel_toBodyRel hrel, rfl⟩
     · cases hbody
   · -- Cubic extension Goldilocks op (`extAdd`, `extSub`, `extMul`, `extInv`)
@@ -3196,11 +3210,17 @@ theorem evalExpr_compressionOp_blake3_inv {world : World F}
       EvalArgs world [] locals (xs.map (qualifyExprF F)) h vs hm ∧
       vs.length = bop.arity ∧
       EvalFn world bop.qualifiedCall vs hm r h' := by
-  have hne : bop ≠ .hashWords := by
+  have hneHW : bop ≠ .hashWords := by
+    rintro rfl; simp [compressionOpExpr] at hop
+  have hneC : bop ≠ .compress := by
+    rintro rfl; simp [compressionOpExpr] at hop
+  have hneM : bop ≠ .mmcsCompress := by
     rintro rfl; simp [compressionOpExpr] at hop
   have hop' : (if xs.length == bop.arity then some (callE bop.qualifiedCall xs) else none) = some e := by
     cases bop with
-    | hashWords => exact absurd rfl hne
+    | hashWords => exact absurd rfl hneHW
+    | compress => exact absurd rfl hneC
+    | mmcsCompress => exact absurd rfl hneM
     | compressInit | hash | packDigest => exact hop
   split at hop'
   · next hlen =>
@@ -3484,7 +3504,7 @@ def CompressionBindingSpec (wOrig : World F) (b : CompressionBinding) : Prop :=
       EvalFn wOrig (qualified b.fnName) args h r h
   | .blake3 bop =>
     b.dropFirstParam = false ∧
-    bop ≠ .hashWords ∧
+    (bop ≠ .hashWords ∧ bop ≠ .compress ∧ bop ≠ .mmcsCompress) ∧
     ∀ (args : List (SourceValue F)) (h h' : Heap F) (r : SourceValue F),
       args.length = bop.arity →
       EvalFn wOrig bop.qualifiedCall args h r h' →
@@ -3635,7 +3655,7 @@ private theorem evalExpr_lowerCompressionCall_backward {wOrig : World F}
         | goldilocks gop =>
           simp only [CompressionBindingSpec, hopB] at hbSpec
           simp only [hopB] at ev
-          by_cases hext : gop.isExt = true
+          by_cases hext : (gop.isExt || gop == .toU64Bytes) = true
           · simp only [hext, ↓reduceIte] at ev; exact hfallback ev
           · simp only [hext, Bool.false_eq_true, ↓reduceIte] at ev
             cases he : compressionOpExpr (.goldilocks gop) xs' with
@@ -3954,12 +3974,16 @@ theorem evalExpr_lowerCompressionFn_backward {wOrig : World F}
           simp only [CompressionBindingSpec, hopB] at hbSpec
           simp only [hopB] at hbody
           have hdropF : b.dropFirstParam = false := hbSpec.2.1
-          have hneHW : bop ≠ .hashWords := hbSpec.2.2.1
+          have hneHW : bop ≠ .hashWords := hbSpec.2.2.1.1
+          have hneC : bop ≠ .compress := hbSpec.2.2.1.2.1
+          have hneM : bop ≠ .mmcsCompress := hbSpec.2.2.1.2.2
           simp only [hdropF, Bool.false_eq_true, ↓reduceIte] at hbody
           have ⟨hpar, he⟩ : f.params.length = bop.arity ∧
               body' = callE bop.qualifiedCall (f.params.map fun p => vE p.1) := by
             cases bop with
             | hashWords => exact absurd rfl hneHW
+            | compress => exact absurd rfl hneC
+            | mmcsCompress => exact absurd rfl hneM
             | hash => exact compressionOpBody_blake3_hash_nil f.params f.result hbody
             | compressInit | packDigest =>
               simp only [compressionOpBody] at hbody
@@ -4572,7 +4596,9 @@ def EnumBindingSim (wOpt wOrig : World F) (cfg : CompressionConfig) (fns : List 
     ∀ body', compressionOpBody b.op
         (if b.dropFirstParam then f.params.drop 1 else f.params)
         f.result cfg.enums objBL byteListAsStream = some body' →
-    (b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨
+    (b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨ b.op = .blake3 .compress ∨
+      b.op = .blake3 .mmcsCompress ∨
+      (∃ gop, b.op = .goldilocks gop ∧ (gop.isExt = true ∨ gop = .toU64Bytes)) ∨
       ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true) →
     ∀ (args : List (SourceValue F)) (h h' : Heap F) (r : SourceValue F) (d : Nat),
       args.length = f.params.length →
@@ -4627,7 +4653,9 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
         f.typeParams.isEmpty = true →
         (compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
           f.result cfg.enums objBL bAsS).isSome →
-        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+          b.op ≠ .blake3 .mmcsCompress ∧
+          (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
           ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
       exprCallsOk [] (notAdapterCall
         (if (activeCompressionBindings cfg).isEmpty then []
@@ -4731,6 +4759,8 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
             simp only [↓reduceIte]
             rw [hbody]
           by_cases hEnumOp : b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨
+              b.op = .blake3 .compress ∨ b.op = .blake3 .mmcsCompress ∨
+              (∃ gop, b.op = .goldilocks gop ∧ (gop.isExt = true ∨ gop = .toU64Bytes)) ∨
               ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true
           · rw [hBodyEq] at evBody
             exact hEnumSim g hg b hfind htp body' hbody hEnumOp args' h1 h2 r1 d hlen evBody
@@ -4738,10 +4768,17 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
               rw [hfind] at hb'; injection hb' with hbEq; subst hbEq
               refine ⟨fun h1 => hEnumOp (Or.inl h1),
                       fun h2 => hEnumOp (Or.inr (Or.inl h2)),
+                      fun h3 => hEnumOp (Or.inr (Or.inr (Or.inl h3))),
+                      fun h4 => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl h4)))),
+                      fun gop hg => ?_,
                       fun wop hw => ?_⟩
-              cases hix : wop.isIxvm with
-              | false => rfl
-              | true => exact absurd (Or.inr (Or.inr ⟨wop, hw, hix⟩)) hEnumOp)
+              · refine ⟨?_, fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inr htu⟩)))))⟩
+                cases hext : gop.isExt with
+                | false => rfl
+                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inl hext⟩))))) hEnumOp
+              · cases hix : wop.isIxvm with
+                | false => rfl
+                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hw, hix⟩))))) hEnumOp)
             have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
             have hbodyIndep : compressionOpBody b.op
                 (if b.dropFirstParam then g.params.drop 1 else g.params)
@@ -4749,17 +4786,28 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
               rw [← hbody]
               cases hop : b.op with
               | field fop => exact (compressionOpBody_field_indep fop _ _ _ _ _).symm
-              | goldilocks gop => exact (compressionOpBody_goldilocks_indep gop _ _ _ _ _).symm
+              | goldilocks gop =>
+                have hbase : gop.isExt = false := by
+                  cases hext : gop.isExt with
+                  | false => rfl
+                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inl hext⟩))))) hEnumOp
+                have hnotU64 : gop ≠ .toU64Bytes :=
+                  fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inr htu⟩)))))
+                exact (compressionOpBody_goldilocks_base_indep hbase hnotU64 _ _ _ _ _).symm
               | blake3 bop =>
                 have hneH : bop ≠ .hash := fun hEq => hEnumOp (Or.inl (hop.trans (congrArg _ hEq)))
                 have hneHW : bop ≠ .hashWords := fun hEq =>
                   hEnumOp (Or.inr (Or.inl (hop.trans (congrArg _ hEq))))
-                exact (compressionOpBody_blake3_nonHash_indep hneH hneHW _ _ _ _ _).symm
+                have hneC : bop ≠ .compress := fun hEq =>
+                  hEnumOp (Or.inr (Or.inr (Or.inl (hop.trans (congrArg _ hEq)))))
+                have hneM : bop ≠ .mmcsCompress := fun hEq =>
+                  hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl (hop.trans (congrArg _ hEq))))))
+                exact (compressionOpBody_blake3_nonHash_indep hneH hneHW hneC hneM _ _ _ _ _).symm
               | witness wop =>
                 have hnotIx : wop.isIxvm = false := by
                   cases hix : wop.isIxvm with
                   | false => rfl
-                  | true => exact absurd (Or.inr (Or.inr ⟨wop, hop, hix⟩)) hEnumOp
+                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hop, hix⟩))))) hEnumOp
                 exact (compressionOpBody_witness_nonIxvm_indep hnotIx _ _ _ _ _).symm
             have hBodyEq0 : (lowerCompressionFn active cfg.inlineOps g).body = body' := by
               unfold lowerCompressionFn
@@ -4813,7 +4861,9 @@ theorem lowerCompressionOps_backward_general {wPruned wMid wOrig : World F}
           f.result cfg.enums
           (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
           false).isSome →
-        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+          b.op ≠ .blake3 .mmcsCompress ∧
+          (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
           ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
       exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true)
     (hspec : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg))
@@ -5123,7 +5173,9 @@ structure CompressionLowerBridgeGen {F : Type} [Field F] [DecidableEq F]
         f.result cfg.enums
         (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
         false).isSome →
-      b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+      b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+        b.op ≠ .blake3 .mmcsCompress ∧
+        (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
         ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
     exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true
   intrinsicWorld : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg)
@@ -5202,39 +5254,39 @@ def CompressionLowerBridgeGen.ofNoEnums {F : Type} [Field F] [DecidableEq F]
   intrinsicWorld := intrinsicWorld
   enumBindSim := by
     intro f hf b hfind htp body' hbody hEnumOp args h1 h2 r1 d hlen evBody
-    have hbMem : b ∈ activeCompressionBindings cfg := List.mem_of_find?_eq_some hfind
-    have hbNm : b.fnName = f.name := by simpa [beq_iff_eq] using List.find?_some hfind
-    have hbSpec := intrinsicWorld.bindings_ok b hbMem
     have hObjNil : inferObjByteListDesc? cfg.enums fns
         ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)) = none := by
       rw [hNoEnums]; exact inferObjByteListDesc?_nil _ _
     rw [hObjNil, hNoEnums] at hbody
-    rcases hEnumOp with hH | hHW | ⟨wop, hW, hIx⟩
-    · simp only [CompressionBindingSpec, hH] at hbSpec
-      simp only [hH, hbSpec.2.1, Bool.false_eq_true, ↓reduceIte] at hbody
-      obtain ⟨hpar, rfl⟩ := compressionOpBody_blake3_hash_nil f.params f.result hbody
-      have hsub : EvalFn wMid "Blake3::hash" args h1 r1 h2 → EvalFn wOrig "Blake3::hash" args h1 r1 h2 := by
-        intro evH
-        exact lowerCompressionOpsCore_backward hNoEnums auxMO ndNames ndParams plain
-          midHas origHas origProv extMO intrinsicWorld evH
-      have hlenMap : (f.params.map Prod.fst).length = args.length := by simp [hlen]
-      have hlook : ∀ k v, (k, v) ∈ (f.params.map Prod.fst).zip args →
-          ((f.params.map Prod.fst).zip args).find? (·.1 == k) = some (k, v) :=
-        fun _ _ hm => find_zip_nodup_mem (ndParams f hf) hlenMap hm
-      have evE := evBody.toEvalExpr
-      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, map_qualifyExprF] at evE
-      obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv evE
-      have hmapEq : (f.params.map fun p => vE p.1) = (f.params.map Prod.fst).map vE := by
-        rw [List.map_map]; rfl
-      rw [hmapEq] at eva
-      obtain ⟨rfl, rfl⟩ := evalArgs_paramVars_inv hlook hlenMap eva
-      rw [← hbNm]
-      exact hbSpec.2.2.2 vals hm h2 r1 (hlen.trans hpar) (hsub hcal)
-    · simp only [CompressionBindingSpec, hHW] at hbSpec
-      exact absurd rfl hbSpec.2.2.1
-    · simp only [CompressionBindingSpec, hW] at hbSpec
-      rw [hIx] at hbSpec
-      cases hbSpec.2.2.1
+    have hActNE : (activeCompressionBindings cfg).isEmpty = false := by
+      have hm : b ∈ activeCompressionBindings cfg := List.mem_of_find?_eq_some hfind
+      cases hAct : activeCompressionBindings cfg with
+      | nil => rw [hAct] at hm; cases hm
+      | cons _ _ => rfl
+    let f' := lowerCompressionFn (activeCompressionBindings cfg) cfg.inlineOps f
+    have hf'Mem : f' ∈ lowerCompressionOpsCore cfg fns := by
+      rw [lowerCompressionOpsCore_nil_enums hNoEnums]
+      have hActNE' : (cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)).isEmpty = false :=
+        hActNE
+      simp only [hActNE', Bool.false_eq_true, ↓reduceIte]
+      exact List.mem_map.mpr ⟨f, hf, rfl⟩
+    have hf'Name : f'.name = f.name :=
+      (lowerCompressionFn_name_params_gen _ _ f [] none false).1
+    have hf'Params : f'.params = f.params :=
+      (lowerCompressionFn_name_params_gen _ _ f [] none false).2
+    have hf'Body : f'.body = body' := by
+      show (lowerCompressionFn (activeCompressionBindings cfg) cfg.inlineOps f).body = body'
+      unfold lowerCompressionFn
+      rw [hfind, htp]
+      simp only [↓reduceIte, hbody]
+    have hprep : wMid.prepare (qualified f.name) args =
+        .ok ([], (f.params.map Prod.fst).zip args, qualifyExprF F body') := by
+      have hp := midProv f' hf'Mem args (by simpa [hf'Params] using hlen)
+      rwa [hf'Name, hf'Params, hf'Body] at hp
+    have evMid : EvalFn wMid (qualified f.name) args h1 r1 h2 :=
+      .intro hprep evBody.toEvalExpr
+    exact lowerCompressionOpsCore_backward hNoEnums auxMO ndNames ndParams plain
+      midHas origHas origProv extMO intrinsicWorld evMid
 
 /-- Lift any `cfg.enums = []` `CompressionLowerBridge` into `CompressionLowerBridgeGen`. -/
 def CompressionLowerBridgeGen.ofBridge {F : Type} [Field F] [DecidableEq F]

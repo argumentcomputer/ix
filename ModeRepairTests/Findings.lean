@@ -21,7 +21,7 @@ def addr (k : Nat) : Address := ⟨⟨#[k.toUInt8, 0x5a]⟩⟩
 def mem (k : Nat) : Ref := .member (addr k) 0
 def ctr (k j : Nat) : Ref := .ctor (addr k) 0 j
 
-/-- A list, `Nat`, a box with an inherited field, a box with a `@shared` field,
+/-- A list, `Nat`, a box with an inherited field, a box with a `@[shared]` field,
 a key with an erased field. -/
 def L := mem 1
 def nilR := ctr 1 0
@@ -356,7 +356,7 @@ def finding4 : IO Unit := do
     let cs := match c with | .ok x => s!"ok {repr x}" | .error e => s!"error {e}"
     IO.println s!"[F4 oracle] oTypeClass, empty env, depth {d}, a {k}-ary former (Type → … → Type): {cs}"
 
-/-! ## Finding 5: an extern stores a confined argument in a `@shared` field -/
+/-! ## Finding 5: an extern stores a confined argument in a `@[shared]` field -/
 
 def mkS := mem 312
 def leak5 := mem 313
@@ -560,7 +560,7 @@ def mkK := mem 332
 def g15 := mem 333
 
 /-- `mkK {α β} (a : α) (b : β) : Nat → α := fun _ => a`;
-`g15 (@borrowed k : NP) : Nat → Nat := NP.casesOn k (@mkK Nat Nat)` (a non-λ alternative). -/
+`g15 (@[borrowed] k : NP) : Nat → Nat := NP.casesOn k (@mkK Nat Nat)` (a non-λ alternative). -/
 def p15 : Prog := prog [
   (NP, .ind #[npR]), (npR, .ctor NP 0 0 #[fld .leaf, fld .leaf]),
   (mkK, body [par .many .irr, par .many .irr, par .many .val .unknown, par .many .val .unknown]
@@ -616,7 +616,7 @@ def use16v := mem 340
 
 def sk16 : Skel := .arrow .many .data .shared (.arrow .many .data .shared .data)
 
-/-- `use16 (k : List Nat → Nat → Nat) (@unique y : List Nat) (b : E) : Nat :=
+/-- `use16 (k : List Nat → Nat → Nat) (@[unique] y : List Nat) (b : E) : Nat :=
   (match b with | e0 => k | e1 => k) y (consume y)`. -/
 def p16 : Prog := prog [
   (E2, .ind #[e0R, e1R]), (e0R, .ctor E2 0 0 #[]), (e1R, .ctor E2 1 0 #[]),
@@ -650,8 +650,8 @@ def u17b := mem 344
 def idS := mem 345
 def u17bc := mem 346
 
-/-- (a) `u17a (@borrowed n : Nat) : Nat := let (@unique m) := n; m`; control: a plain `let`.
-(b) `idU (w : WrapN) : @unique WrapN := w`, `u17b (@borrowed w : WrapN) : WrapN := idU w`, with
+/-- (a) `u17a (@[borrowed] n : Nat) : Nat := let (@[unique] m) := n; m`; control: a plain `let`.
+(b) `idU (w : WrapN) : @[unique] WrapN := w`, `u17b (@[borrowed] w : WrapN) : WrapN := idU w`, with
 `WrapN` a one-constructor wrapper of `Nat` (class leaf, `noLeaf := false`); control: `idS` returning
 `shared`. -/
 def p17 : Prog := prog [
@@ -663,12 +663,12 @@ def p17 : Prog := prog [
   (u17bc, body [par .borrowed .leaf .data false] (app (.const idS .val) [v 0 .leaf] .leaf) .shared .leaf)]
 
 def finding17 : IO Unit := do
-  report "C17a let (@unique m) := n" p17 noExtern stdFuels u17a oneNat [u17a]
+  report "C17a let (@[unique] m) := n" p17 noExtern stdFuels u17a oneNat [u17a]
   report "C17a control: a plain let" p17 noExtern stdFuels u17ac oneNat [u17ac]
   report "C17b a unique result of class leaf" p17 noExtern stdFuels u17b oneNat [u17b, idU]
   report "C17b control: a shared result" p17 noExtern stdFuels u17bc oneNat [u17bc, idS]
 
-/-! ## Candidate 18 (found by the tester): a `@shared` field built by a callee from a plain
+/-! ## Candidate 18 (found by the tester): a `@[shared]` field built by a callee from a plain
 parameter holds the caller's confined value (`anProj`, Check.lean:376, as in finding 5, but with a
 run body in place of the extern) -/
 
@@ -706,16 +706,16 @@ def c19f := mem 356
 def consOf (h : Term) : Term := app (.const consR .val) [.irr, h, app (.const nilR .val) [.irr] .imm]
 
 def p19 : Prog := prog [
-  -- mkL (n : Nat) : @unique List Nat := [n]
+  -- mkL (n : Nat) : @[unique] List Nat := [n]
   (mkL19, body [par .many .leaf] (consOf (v 0 .leaf)) .unique .val),
-  -- c19 (@borrowed n : Nat) : List Nat := mkL n
+  -- c19 (@[borrowed] n : Nat) : List Nat := mkL n
   (c19, body [par .borrowed .leaf] (app (.const mkL19 .val) [v 0 .leaf] .val) .shared .val),
   -- control: mkL's result shared
   (mkL19s, body [par .many .leaf] (consOf (v 0 .leaf)) .shared .val),
   (c19s, body [par .borrowed .leaf] (app (.const mkL19s .val) [v 0 .leaf] .val) .shared .val),
   -- control: n plain
   (c19p, body [par .many .leaf] (app (.const mkL19 .val) [v 0 .leaf] .val) .shared .val),
-  -- the tester's shape: (f : Nat → @unique List Nat) (@uniqueBorrowed n : Nat) : @borrowed List Nat := f n
+  -- the tester's shape: (f : Nat → @[unique] List Nat) (@uniqueBorrowed n : Nat) : @[borrowed] List Nat := f n
   (c19f, body [par .many .val (.arrow .many .data .unique .data), par .uniqueBorrowed .leaf]
     (app (v 1) [v 0 .leaf] .val) .borrowed .val)]
 
@@ -725,7 +725,7 @@ def in19f : Heap × List Val :=
   (b.heap, [f, n])
 
 def finding19 : IO Unit := do
-  report "C19 c19 (@borrowed n : Nat) : List Nat := mkL n, mkL (n : Nat) : @unique List Nat := [n]" p19 noExtern stdFuels c19 oneNat [c19, mkL19]
+  report "C19 c19 (@[borrowed] n : Nat) : List Nat := mkL n, mkL (n : Nat) : @[unique] List Nat := [n]" p19 noExtern stdFuels c19 oneNat [c19, mkL19]
   report "C19 control: mkL's result shared" p19 noExtern stdFuels c19s oneNat [c19s, mkL19s]
   report "C19 control: n plain" p19 noExtern stdFuels c19p oneNat [c19p, mkL19]
   report "C19 the tester's shape (f n, f an input partial application of mkL)" p19 noExtern stdFuels c19f in19f [c19f, mkL19]
@@ -740,14 +740,14 @@ def cc := mem 358
 def pcc : Prog := prog [
   -- k2 (a b : Nat) : Nat := a
   (k2, body [par .many .leaf, par .many .leaf] (v 1 .leaf) .shared .leaf),
-  -- cc (@once f : Nat → Nat → Nat) : Nat := f 1 2
+  -- cc (@[once] f : Nat → Nat → Nat) : Nat := f 1 2
   (cc, body [par .once .val (.arrow .many .data .shared (.arrow .many .data .shared .data))]
     (app (v 0) [.natLit 1, .natLit 2] .leaf) .shared .leaf)]
 
 def incc : Heap × List Val := let (b, f) := ({} : HB).alloc (.pap k2 #[]); (b.heap, [f])
 
 def completenessD : IO Unit := do
-  report "D-cost cc (@once f : Nat → Nat → Nat) : Nat := f 1 2" pcc noExtern stdFuels cc incc [cc, k2]
+  report "D-cost cc (@[once] f : Nat → Nat → Nat) : Nat := f 1 2" pcc noExtern stdFuels cc incc [cc, k2]
 
 def run (args : List String) : IO Unit := do
   let which := args.headD "all"

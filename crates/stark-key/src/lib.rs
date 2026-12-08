@@ -24,14 +24,16 @@
 //!
 //! ```text
 //! GLOBAL HEADER
-//!   u16 LE       protocol_version = 6  (fail-closed; rejects v5!)
+//!   u16 LE       key_layout_version = 7 (fail-closed; rejects the v6 layout
+//!                without the pinning flag, and v5)
 //!   u16 LE       extension_degree = 3  (Fp[X]/(X^3 - X - 1); rejects Fp^2!)
 //!   u16 LE       fri_batching = 1      (1 = Tensor; rejects Horner!)
 //!   32 bytes     vk_digest             (BLAKE3 derive_key("multi-stark/v6/vk"),
 //!                                       recomputed & checked on decode)
-//!   7 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
+//!   8 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
 //!                log_final_poly_len, max_log_arity, num_queries,
-//!                commit_proof_of_work_bits, query_proof_of_work_bits)
+//!                commit_proof_of_work_bits, query_proof_of_work_bits),
+//!                then the required stage-1 pinning flag (1).
 //!   u16          circuit count
 //! PER-CIRCUIT RECORDS (circuit count times; no outer length prefix)
 //!   u16 main_width, u16 preprocessed_width, u32 preprocessed_height,
@@ -63,11 +65,16 @@
 //! written canonically and validated on read (values `>= P` or `<= u16::MAX`
 //! encoded with `ConstBig` tag 1 are rejected).
 //!
-//! Every parameter that affects soundness is in the header, so it is covered
-//! by the key's digest, and multi-stark also seeds the transcript with it.
+//! Every parameter that affects soundness is in the header, and multi-stark
+//! seeds the transcript with it (the pinning flag as one more `u64`, `1`,
+//! after the seven parameters when it is set).
 //! [`from_bytes`] rejects a key whose parameters are below the Protocol v6
 //! 128-bit security floor ([`security::check`]).
+//!
+//! Every decoded key requires stage-1 pinning and carries its row budgets
+//! ([`admission::row_budget`]) so the batch verifier rejects an oversized batch.
 
+pub mod admission;
 pub mod range;
 pub mod security;
 
@@ -81,16 +88,22 @@ use multi_stark::{
   system::{Circuit, System, compute_vk_digest},
   types::{
     Commitment, CommitmentParameters, ExtVal3, FriParameters,
-    GoldilocksBlake3V6Config as AiurConfig, Val,
+    GoldilocksBlake3V6Config as AiurConfig, GoldilocksBlake3V6ZkConfig, Val,
   },
 };
 
-/// Wire protocol version required by production Ix (Protocol v6).
-pub const PROTOCOL_VERSION: u16 = 6;
+/// Version of the key layout, the first `u16` of a key: the Protocol v6 header
+/// with the stage-1 pinning flag as an eighth parameter. A key of the earlier
+/// layout (`6`, seven parameters) has its circuit count where this layout has
+/// the flag; the version check rejects it instead of reading it shifted. The
+/// version is bound neither into `vk_digest` nor into the challenger seed.
+pub const KEY_LAYOUT_VERSION: u16 = 7;
 /// Wire extension degree required by production Ix (Fp^3 = Fp[X]/(X^3 - X - 1)).
 pub const EXTENSION_DEGREE: u16 = 3;
 /// Wire FRI batching tag required by production Ix (`FriBatching::Tensor`).
 pub const FRI_BATCHING_TENSOR: u16 = 1;
+/// Wire stage-1 pinning flag required by production Ix (Release 0.5).
+pub const STAGE_1_PINNING_REQUIRED: u16 = 1;
 
 /// Sentinel for `None` in the preprocessed-index trailer.
 const NO_PREP_INDEX: u16 = u16::MAX;
@@ -552,9 +565,9 @@ pub fn try_to_bytes_named(
   let mut buf = Vec::new();
   push_u16(
     &mut buf,
-    usize::from(PROTOCOL_VERSION),
+    usize::from(KEY_LAYOUT_VERSION),
     "vk header",
-    "protocol_version",
+    "key_layout_version",
   )?;
   push_u16(
     &mut buf,
@@ -606,6 +619,12 @@ pub fn try_to_bytes_named(
     "vk header",
     "query_proof_of_work_bits",
   )?;
+  push_u16(
+    &mut buf,
+    usize::from(system.config.stage_1_pinning()),
+    "vk header",
+    "stage_1_pinning",
+  )?;
   push_u16(&mut buf, system.circuits.len(), "vk header", "circuit_count")?;
   for (ci, circuit) in system.circuits.iter().enumerate() {
     let label = circuit_label(ci, circuit_names);
@@ -645,6 +664,86 @@ pub fn try_to_bytes_named(
         buf.extend_from_slice(&v.to_le_bytes());
       },
     }
+  }
+  Ok(buf)
+}
+
+/// The protocol version a hiding key starts with: hiding keys keep the `v6`
+/// header word, which a decoder of [`KEY_LAYOUT_VERSION`] keys rejects.
+pub const ZK_KEY_PROTOCOL_VERSION: u16 = 6;
+
+/// Serialize the verifying key of a hiding (`v6-zk`) system in the layout of
+/// CertiFRI's hiding-key decoder (`CertiFriP3/WireZk.lean`, `zkKey`): the
+/// header `6, 3, 1`, the circuits' digest (in the `v6-zk` verifying-key
+/// domain, as the system carries it), the seven commitment and FRI
+/// parameters, the randomizer width and the least log trace height, then the
+/// circuits and the trailer of [`try_to_bytes`].
+pub fn try_to_bytes_zk(
+  system: &System<GoldilocksBlake3V6ZkConfig>,
+  commitment_parameters: CommitmentParameters,
+  fri_parameters: FriParameters,
+) -> Result<Vec<u8>, String> {
+  if system.config.fri_batching() != FriBatching::Tensor {
+    return Err("stark-key requires FriBatching::Tensor".into());
+  }
+  let mut buf = Vec::new();
+  let header = "zk vk header";
+  push_u16(
+    &mut buf,
+    usize::from(ZK_KEY_PROTOCOL_VERSION),
+    header,
+    "protocol_version",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(EXTENSION_DEGREE),
+    header,
+    "extension_degree",
+  )?;
+  push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR), header, "fri_batching")?;
+  buf.extend_from_slice(&system.vk_digest);
+  for (value, field) in [
+    (commitment_parameters.log_blowup, "log_blowup"),
+    (commitment_parameters.cap_height, "cap_height"),
+    (fri_parameters.log_final_poly_len, "log_final_poly_len"),
+    (fri_parameters.max_log_arity, "max_log_arity"),
+    (fri_parameters.num_queries, "num_queries"),
+    (fri_parameters.commit_proof_of_work_bits, "commit_proof_of_work_bits"),
+    (fri_parameters.query_proof_of_work_bits, "query_proof_of_work_bits"),
+    (system.config.randomizer_width(), "randomizer_width"),
+    (system.config.min_log_degree(), "min_log_degree"),
+  ] {
+    push_u16(&mut buf, value, header, field)?;
+  }
+  push_u16(&mut buf, system.circuits.len(), header, "circuit_count")?;
+  for (ci, circuit) in system.circuits.iter().enumerate() {
+    encode_circuit(&mut buf, circuit, &circuit_label(ci, None))?;
+  }
+  match &system.preprocessed_commit {
+    None => buf.push(0),
+    Some(c) => {
+      buf.push(1);
+      push_u16(
+        &mut buf,
+        c.roots().len(),
+        "zk vk trailer",
+        "preprocessed_cap_roots",
+      )?;
+      for digest in c.roots() {
+        buf.extend_from_slice(digest);
+      }
+    },
+  }
+  for (ci, idx) in system.preprocessed_indices.iter().enumerate() {
+    let v = match idx {
+      None => NO_PREP_INDEX,
+      Some(i) => {
+        u16::try_from(*i).ok().filter(|v| *v != NO_PREP_INDEX).ok_or_else(
+          || format!("circuit {ci}: preprocessed_index={i} does not fit"),
+        )?
+      },
+    };
+    buf.extend_from_slice(&v.to_le_bytes());
   }
   Ok(buf)
 }
@@ -783,6 +882,75 @@ fn recompute_degrees(nodes: &[Node<Val>]) -> Result<Vec<u32>, String> {
   Ok(degrees)
 }
 
+/// The quotient of a circuit fits in its chunks for every trace height
+/// `n = 2^k`, `k <= Val::TWO_ADICITY` (multi-stark `ConstraintGraph::quotient_fits`,
+/// CertiFRI `Graph.quotientFits`). The recorded `max_constraint_degree` counts
+/// the transition selector as degree zero; on the trace domain it is the
+/// polynomial `X - g^-1` of degree one, so this check uses the true degrees:
+/// columns and the first-row and last-row selectors of degree `n - 1`, the
+/// transition selector of degree one. Every zero, and for every lookup group
+/// the product of its messages with a difference of the lookup trace and, for
+/// each lookup, its multiplicity times the other messages, has degree below
+/// `(quotient_degree + 1) * n`.
+fn check_quotient_fits(
+  nodes: &[Node<Val>],
+  zeros: &[NodeId],
+  lookups: &[Lookup<NodeId>],
+  max_constraint_degree: usize,
+  lookup_group_size: usize,
+) -> Result<(), String> {
+  let quotient_degree =
+    (max_constraint_degree.max(2) - 1).next_power_of_two() as u128;
+  let size = lookup_group_size.max(1);
+  let groups = lookups.len().div_ceil(size).max(1);
+  for k in 0..=Val::TWO_ADICITY {
+    let n = 1u128 << k;
+    let mut degs: Vec<u128> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+      let d = match *node {
+        Node::Const(_) | Node::Public(_) => 0,
+        Node::Var(_) | Node::IsFirstRow | Node::IsLastRow => n - 1,
+        Node::IsTransition => 1,
+        Node::Add(a, b) | Node::Sub(a, b) => {
+          degs[a.0 as usize].max(degs[b.0 as usize])
+        },
+        Node::Mul(a, b) => {
+          degs[a.0 as usize].saturating_add(degs[b.0 as usize])
+        },
+        Node::Neg(a) => degs[a.0 as usize],
+      };
+      degs.push(d);
+    }
+    let cap = (quotient_degree + 1) * n;
+    let too_large = |what: &str| {
+      Err(format!(
+        "{what} does not fit {quotient_degree} quotient chunks at trace height 2^{k}"
+      ))
+    };
+    if zeros.iter().any(|z| degs[z.0 as usize] >= cap) {
+      return too_large("a constraint");
+    }
+    for g in 0..groups {
+      let start = (g * size).min(lookups.len());
+      let end = ((g + 1) * size).min(lookups.len());
+      let group = &lookups[start..end];
+      let arg_degs: Vec<u128> = group
+        .iter()
+        .map(|l| l.args.iter().map(|a| degs[a.0 as usize]).max().unwrap_or(0))
+        .collect();
+      let s = arg_degs.iter().fold(0u128, |acc, d| acc.saturating_add(*d));
+      if s.saturating_add(n - 1) >= cap {
+        return too_large("a lookup group");
+      }
+      for (l, m) in group.iter().zip(&arg_degs) {
+        if degs[l.multiplicity.0 as usize].saturating_add(s - m) >= cap {
+          return too_large("a lookup multiplicity");
+        }
+      }
+    }
+  }
+  Ok(())
+}
 fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   let main_width = seg.u16()? as usize;
   let preprocessed_width = seg.u16()? as usize;
@@ -920,6 +1088,13 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
       "max_constraint_degree {max_constraint_degree} does not match derived {expected_max_degree}"
     ));
   }
+  check_quotient_fits(
+    &nodes,
+    &zeros,
+    &lookups,
+    max_constraint_degree,
+    lookup_group_size,
+  )?;
   let graph = ConstraintGraph {
     nodes,
     degrees,
@@ -1021,7 +1196,8 @@ fn zeros_plus_logup(
 }
 
 /// A decoded key: the system and its config's construction parameters, which
-/// the `System` itself doesn't expose.
+/// the `System` itself doesn't expose. The pinning flag is the system's
+/// `config.stage_1_pinning()`.
 pub type Decoded = (System<AiurConfig>, CommitmentParameters, FriParameters);
 
 /// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, requiring that
@@ -1054,10 +1230,10 @@ fn decode(
   floor: Option<security::ShapeLimits>,
 ) -> Result<Decoded, String> {
   let mut r = Seg { buf: bytes, pos: 0 };
-  let protocol_version = r.u16()?;
-  if protocol_version != PROTOCOL_VERSION {
+  let layout_version = r.u16()?;
+  if layout_version != KEY_LAYOUT_VERSION {
     return Err(format!(
-      "unsupported protocol_version {protocol_version}: Protocol v{PROTOCOL_VERSION} (Fp^3) required"
+      "unsupported key_layout_version {layout_version}: layout {KEY_LAYOUT_VERSION} (Protocol v6, Fp^3, pinning flag) required"
     ));
   }
   let extension_degree = r.u16()?;
@@ -1085,6 +1261,10 @@ fn decode(
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
+  let pinning_flag = r.u16()?;
+  if pinning_flag != STAGE_1_PINNING_REQUIRED {
+    return Err(format!("bad stage-1 pinning flag {pinning_flag}: expected 1"));
+  }
   if let Some(shape) = floor {
     security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
   } else {
@@ -1115,9 +1295,20 @@ fn decode(
     }
   }
   let n_circuits = r.u16()? as usize;
+  let max_quotient_degree = 1u128 << commitment_parameters.log_blowup;
   let mut circuits = Vec::with_capacity(n_circuits);
   for _ in 0..n_circuits {
-    circuits.push(decode_circuit(&mut r)?);
+    let circuit = decode_circuit(&mut r)?;
+    let qd =
+      (circuit.max_constraint_degree().max(2) - 1).next_power_of_two() as u128;
+    if qd > max_quotient_degree {
+      return Err(format!(
+        "max_constraint_degree {} (quotient_degree {qd}) exceeds blowup budget 2^{}",
+        circuit.max_constraint_degree(),
+        commitment_parameters.log_blowup
+      ));
+    }
+    circuits.push(circuit);
   }
   let computed_vk_digest = compute_vk_digest::<Val, ExtVal3>(&circuits);
   if vk_digest != computed_vk_digest {
@@ -1216,12 +1407,16 @@ fn decode(
     },
   }
   r.done("vk")?;
+  let budget = admission::row_budget(&circuits);
   let system = System {
-    config: AiurConfig::new(commitment_parameters, fri_parameters),
+    config: AiurConfig::new(commitment_parameters, fri_parameters)
+      .with_stage_1_pinning(true)
+      .with_batch_row_budget(Some(budget)),
     circuits,
     preprocessed_commit,
     preprocessed_indices,
     vk_digest,
+    vk_digest_64: [0u8; 64],
   };
   Ok((system, commitment_parameters, fri_parameters))
 }
@@ -1252,10 +1447,18 @@ mod tests {
     cp: CommitmentParameters,
     fp: FriParameters,
   ) -> System<AiurConfig> {
+    System::new(
+      AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+      test_inputs(),
+    )
+    .0
+  }
+
+  fn test_inputs() -> Vec<CircuitInputs<Val>> {
     let x = Expr::main(0);
     let y = Expr::main(1);
     let one = Expr::constant(Val::ONE);
-    let inputs = vec![
+    vec![
       CircuitInputs {
         main_width: 2,
         constraints: vec![x.clone() * x.clone() - y.clone()],
@@ -1274,8 +1477,7 @@ mod tests {
         lookup_group_size: 2,
         ..Default::default()
       },
-    ];
-    System::new(AiurConfig::new(cp, fp), inputs).0
+    ]
   }
 
   fn encoded() -> Vec<u8> {
@@ -1339,9 +1541,52 @@ mod tests {
     }
   }
 
-  /// Offset of the 7 u16 LE commitment/FRI parameters (after 6-byte protocol
-  /// header + 32-byte vk_digest).
+  /// Offset of the 8 u16 LE commitment/FRI parameters and pinning flag (after
+  /// 6-byte protocol header + 32-byte vk_digest).
   const PARAM_HEADER_OFFSET: usize = 38;
+
+  /// Field index of the stage-1 pinning flag in the parameter header.
+  const PINNING_FIELD: usize = 7;
+
+  #[test]
+  fn pinning_flag_round_trips_and_is_checked() {
+    let (cp, fp) = floor_parameters();
+    let pinned = System::new(
+      AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+      test_inputs(),
+    )
+    .0;
+    let bytes = to_bytes(&pinned, cp, fp);
+    let (system, cp, fp) = from_bytes(&bytes).expect("decode pinned key");
+    assert!(system.config.stage_1_pinning());
+    assert_eq!(
+      system.config.batch_row_budget(),
+      Some(admission::row_budget(&system.circuits))
+    );
+    assert_eq!(to_bytes(&system, cp, fp), bytes);
+    let off = PARAM_HEADER_OFFSET + 2 * PINNING_FIELD;
+    assert_eq!(bytes[off..off + 2], [1, 0]);
+
+    for flag in [0u16, 2, 255, u16::MAX] {
+      let mut bad = bytes.clone();
+      bad[off..off + 2].copy_from_slice(&flag.to_le_bytes());
+      let err = from_bytes_below_floor(&bad)
+        .err()
+        .expect("accepted a pinning flag other than 1");
+      assert!(err.contains("pinning flag"), "{err}");
+    }
+
+    // The flag seeds the transcript: the unpinned key of the same circuits
+    // builds another challenger seed, and carries no row budgets.
+    let mut unpinned = bytes;
+    unpinned[off..off + 2].copy_from_slice(&0u16.to_le_bytes());
+    assert!(from_bytes(&unpinned).is_err());
+    let plain = System::new(AiurConfig::new(cp, fp), test_inputs()).0;
+    assert_eq!(unpinned, to_bytes(&plain, cp, fp));
+    assert!(!plain.config.stage_1_pinning());
+    assert_eq!(plain.config.batch_row_budget(), None);
+    assert_ne!(plain.config.challenger_seed(), system.config.challenger_seed());
+  }
 
   /// The parameter header fields are u16 LE starting at `PARAM_HEADER_OFFSET`.
   fn with_header(field: usize, value: u16) -> Vec<u8> {
@@ -1351,15 +1596,38 @@ mod tests {
     bytes
   }
 
+  /// A key of the v6 layout: version `6` and seven parameters, the pinning
+  /// flag absent.
+  fn legacy_v6_layout() -> Vec<u8> {
+    let mut bytes = encoded();
+    bytes[0..2].copy_from_slice(&6u16.to_le_bytes());
+    let flag = PARAM_HEADER_OFFSET + 2 * PINNING_FIELD;
+    bytes.drain(flag..flag + 2);
+    bytes
+  }
+
+  #[test]
+  fn rejects_the_v6_key_layout() {
+    let bytes = legacy_v6_layout();
+    let err = from_bytes(&bytes).err().expect("accepted a v6-layout key");
+    assert!(err.contains("key_layout_version"), "{err}");
+    assert!(from_bytes_below_floor(&bytes).is_err());
+    // Read as layout 7, its circuit count would be taken for the flag.
+    let mut relabeled = bytes;
+    relabeled[0..2].copy_from_slice(&KEY_LAYOUT_VERSION.to_le_bytes());
+    assert!(from_bytes(&relabeled).is_err());
+  }
+
   #[test]
   fn rejects_v5_fp2_horner_and_forged_vk_digest() {
-    // Reject protocol_version != 6 (including legacy v5 keys starting with log_blowup 1..4).
-    for v in [0u16, 1, 2, 3, 4, 5, 7] {
+    // Reject a key layout other than 7 (including the v6 layout, and legacy v5
+    // keys starting with log_blowup 1..4).
+    for v in [0u16, 1, 2, 3, 4, 5, 6, 8] {
       let mut bytes = encoded();
       bytes[0..2].copy_from_slice(&v.to_le_bytes());
       let err =
-        from_bytes(&bytes).err().expect("accepted wrong protocol_version");
-      assert!(err.contains("protocol_version"), "{err}");
+        from_bytes(&bytes).err().expect("accepted wrong key_layout_version");
+      assert!(err.contains("key_layout_version"), "{err}");
       assert!(from_bytes_below_floor(&bytes).is_err());
     }
     // Reject extension_degree != 3 (no Fp^2 downgrade!).
@@ -1450,7 +1718,7 @@ mod tests {
     let put_u32 = |b: &mut Vec<u8>, v: usize| {
       push_u32(b, v, "test", "field").unwrap();
     };
-    put_u16(&mut buf, usize::from(PROTOCOL_VERSION));
+    put_u16(&mut buf, usize::from(KEY_LAYOUT_VERSION));
     put_u16(&mut buf, usize::from(EXTENSION_DEGREE));
     put_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR));
     let digest_offset = buf.len();
@@ -1463,6 +1731,7 @@ mod tests {
       fp.num_queries,
       fp.commit_proof_of_work_bits,
       fp.query_proof_of_work_bits,
+      usize::from(STAGE_1_PINNING_REQUIRED),
       1usize, // n_circuits
     ] {
       put_u16(&mut buf, v);
@@ -1746,6 +2015,10 @@ mod tests {
       (2, u16::MAX, "log_final_poly_len"),
       (3, 0, "max_log_arity"),
       (3, 2, "max_log_arity"),
+      // Field 7, the stage-1 pinning flag: 0 and 1 decode (a key with 0 is
+      // proved in batches of one shard, `pinning_flag_round_trips_and_is_checked`),
+      // anything else is rejected.
+      (7, 2, "pinning flag"),
     ] {
       let bytes = with_header(field, value);
       let err = from_bytes(&bytes)
@@ -1765,7 +2038,7 @@ mod tests {
       let cp = CommitmentParameters { log_blowup: 2, cap_height };
       let (_, fp) = floor_parameters();
       let (mut system, _) = System::new(
-        AiurConfig::new(cp, fp),
+        AiurConfig::new(cp, fp).with_stage_1_pinning(true),
         [CircuitInputs {
           main_width: 1,
           preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 2])),
@@ -1813,5 +2086,50 @@ mod tests {
     assert!(err.contains("circuit[1] (Prog::huge_chip)"), "{err}");
     assert!(err.contains("nodes=70000 > 65535"), "{err}");
     assert!(err.contains("NodeId=69999 > 65535"), "{err}");
+  }
+
+  #[test]
+  fn rejects_quotient_degree_exceeding_log_blowup() {
+    // Circuit with max_constraint_degree = 6 => quotient_degree = 8.
+    // Under default floor log_blowup = 2 (max quotient_degree = 4), this passes
+    // check_quotient_fits and vk_digest yet violates quotient_degree <= 2^log_blowup!
+    let idx0 = 0u16.to_le_bytes();
+    let mul00 = [0u8, 0, 0, 0]; // deg 2
+    let mul11 = [1u8, 0, 1, 0]; // deg 4
+    let mul21 = [2u8, 0, 1, 0]; // deg 6
+    let bytes = raw_single_circuit_vk(
+      1,
+      6,
+      &[(12, &idx0), (8, &mul00), (8, &mul11), (8, &mul21)],
+      &[3],
+    );
+    let err = from_bytes(&bytes)
+      .err()
+      .expect("from_bytes accepted quotient_degree 8 > 2^2");
+    assert!(err.contains("exceeds blowup budget"), "{err}");
+    let err_bf = from_bytes_below_floor(&bytes)
+      .err()
+      .expect("from_bytes_below_floor accepted quotient_degree 8 > 2^2");
+    assert!(err_bf.contains("exceeds blowup budget"), "{err_bf}");
+
+    // Raising log_blowup to 3 (2^3 = 8 >= 8) passes from_bytes_below_floor.
+    let mut bytes_b3 = bytes.clone();
+    // Header layout: version(2) + ext(2) + batching(2) + digest(32) = 38.
+    // Field 0 = log_blowup (bytes 38..40).
+    bytes_b3[38..40].copy_from_slice(&3u16.to_le_bytes());
+    from_bytes_below_floor(&bytes_b3)
+      .expect("quotient_degree 8 <= 2^3 must pass from_bytes_below_floor");
+
+    // Positive boundary at floor log_blowup = 2: max_constraint_degree = 5 =>
+    // quotient_degree = 4 <= 2^2 passes both from_bytes and from_bytes_below_floor.
+    let mul20 = [2u8, 0, 0, 0]; // deg 5 (deg 4 * deg 1)
+    let bytes_d5 = raw_single_circuit_vk(
+      1,
+      5,
+      &[(12, &idx0), (8, &mul00), (8, &mul11), (8, &mul20)],
+      &[3],
+    );
+    from_bytes(&bytes_d5)
+      .expect("quotient_degree 4 <= 2^2 must pass from_bytes");
   }
 }

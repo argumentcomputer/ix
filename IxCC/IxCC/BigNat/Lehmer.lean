@@ -40,7 +40,7 @@ Correctness of `gcdLehmer` depends ONLY on:
 - All loops use structural recursion on `Nat` (except `gcdU64` and `gcdLehmerLoop`,
   which terminate on erased `b.toNat` and `toNat a + toNat b`).
 - No `Nat` literal `≥ 2^63`; no `do`/`for`/`let rec`; no `partial`/`unsafe`/`@[extern]`.
-- Operands `a`, `b` are `@borrowed`; linear-combination buffers are freshly allocated
+- Operands `a`, `b` are `@[borrowed]`; linear-combination buffers are freshly allocated
   and linearly owned.
 
 ## References
@@ -72,8 +72,8 @@ def gcdWord64 (a b : UInt64) : UInt64 :=
 
 /-! ### Single-Pass Fused Linear Combination Subtract (`linCombSub`) -/
 
-/-- Single-pass fused kernel computing `u * x - v * y` (`@borrowed x`, `@borrowed y`,
-`@unique acc`, structural recursion on `rem`).
+/-- Single-pass fused kernel computing `u * x - v * y` (`@[borrowed] x`, `@[borrowed] y`,
+`@[unique] acc`, structural recursion on `rem`).
 Returns `some (normalize res)` iff `u * toNat x ≥ v * toNat y`, else `none`. -/
 def linCombSubLoop (x y : Array UInt64) (u v : UInt64) (i : Nat)
     (mulCarry subCarry : UInt64) (acc : Array UInt64) : Nat → Option (Array UInt64)
@@ -90,7 +90,7 @@ def linCombSubLoop (x y : Array UInt64) (u v : UInt64) (i : Nat)
     let (diff, subCarry') := subMulCarry64 sLo (getLimb y i) v subCarry
     linCombSubLoop x y u v (i + 1) mulCarry' subCarry' (acc.push diff) rem
 
-/-- Single-pass linear combination `u * x - v * y` (`@borrowed x`, `@borrowed y`).
+/-- Single-pass linear combination `u * x - v * y` (`@[borrowed] x`, `@[borrowed] y`).
 Returns `some res` with `WF res` and `toNat res + v.toNat * toNat y = u.toNat * toNat x`
 when nonnegative, or `none` when `u * x < v * y`. -/
 def linCombSub (u : UInt64) (x : Array UInt64) (v : UInt64) (y : Array UInt64) :
@@ -271,7 +271,7 @@ def gcdLehmerLoop (a b : Array UInt64) : Nat → Array UInt64
       | some (hi, lo) => gcdLehmerLoop hi lo fuel
       | none => gcdLehmerLoop b (divModKnuth a b).2 fuel
 
-/-- Multi-precision Lehmer GCD (`@borrowed a`, `@borrowed b`). -/
+/-- Multi-precision Lehmer GCD (`@[borrowed] a`, `@[borrowed] b`). -/
 def gcdLehmer (a b : Array UInt64) : Array UInt64 :=
   let na := normalize a
   let nb := normalize b

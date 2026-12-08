@@ -19,6 +19,7 @@ import IxCCCorrect.CompileCertified
 import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
+import IxCCCorrect.GroundExt
 import IxCCCorrect.Compose
 import IxCCCorrect.ComposeExe
 import IxCCCorrect.GroundShape
@@ -38,6 +39,9 @@ import IxCCCorrect.TrapTiers
 import IxCCCorrect.GroundArray
 import IxCCCorrect.OptTiers
 import IxCCCorrect.GroundShapeT
+import IxCCCorrect.VerifySoundStdin
+import IxCCCorrect.VerifySoundStdinA
+import IxCCCorrect.Ep1Bridge
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC
@@ -83,21 +87,23 @@ propositions that elaborate, and what the existing theorems establish today.
   (`IxCC.Compile.compile`), with the proof that every output meets it
   (`compile_today`, `compile_route`), and `compileWith`, the compiler with the two
   further checks of the route between its stages.
-* `IxCCCorrect.CompileCertified`: the certified route's compiler, `compile`
-  followed by the untrusted shape producer and the hook's shape decision
-  (`compileCertified`, declining with a typed reason), and its theorem with no
-  "source goes wrong" escape (`CompiledSound`, `compileCertified_sound`).
+* `IxCCCorrect.CompileCertified`: the certified route's compiler, `compileShaped` (HOOK (a)
+  shape enforcement) and `compileCertifiedGrounded` (production `IxCC.Compile.compileCertifiedGrounded`,
+  wiring both HOOK (a) shape and HOOK (b) `IxCC.Ground.Pipeline` grounding into `ixcc compile` by
+  default), proving `CompiledSound` (`compileShaped_sound`) and full `LayoutIs ∧ Tier1 ∧ Tier2`
+  (`compileCertifiedGrounded_sound`) across both zero-RC/immortal and plain-RC executables.
 * `IxCCCorrect.GroundRoot`, `IxCCCorrect.GroundCheck`: the grounding root theorem at a
   canonical result in the existence form `SameDenotation` asks for (`Grounded.same`), and
-  `groundCheck`, the Denotes-free pipeline decision that establishes its hypotheses on what the
-  certificate checker checked (`groundCheck_sound`).
+  soundness of production `IxCC.Ground.Pipeline.groundCheck` (`groundCheck_sound`).
 * `IxCCCorrect.Compose`, `IxCCCorrect.ComposeExe`: the compiled object, and what the plain
   executable prints, agree with the kernel meaning of the claimed address
   (`recheck_agrees`, `plain_exe_tier1Stdout`), under `NeverWrong` and `ReturnsCanon`.
-* `IxCCCorrect.GroundShape`: the same with the shape check deciding both hypotheses
-  (`groundShapeCheck_sound`, `recheck_agrees_shaped`, `plain_exe_tier1Stdout_shaped`), and the
-  check a `compile` calls (`tier1Check`, `tier1Check_sound`: `Admits` and the first clause of
-  `Tier1` for the checked core).
+* `IxCCCorrect.GroundShape`: soundness of production `IxCC.Ground.Pipeline.groundShapeCheck`
+  and `tier1Check` (`groundShapeCheck_sound`, `recheck_agrees_shaped`,
+  `plain_exe_tier1Stdout_shaped`, `tier1Check_sound`), wired into default `ixcc compile`
+  (`IxCC.Compile.compileCertifiedGrounded`, `compileCertifiedGrounded_sound`) and default
+  `ixcc verify-exe` (`IxCC.Exe.Cert.verifyExeBytesGrounded`,
+  `correctGroundedShipped_of_verifyExeBytesGrounded`).
 * `IxCCCorrect.ComposeExit`: the second clause of `Tier1` (a trace that exits with status 0 wrote
   the whole rendering of an agreeing answer), and `tier1Check_sound_core`: `Admits` and both
   clauses for the checked core (`Tier1Core`), all but the shipped-file link of `Tier1`.
@@ -113,6 +119,14 @@ propositions that elaborate, and what the existing theorems establish today.
   separated by the enumeration recursor's ι-law (`agrees_unique_enum`).
 * `IxCCCorrect.SpineIota`: ι at a recursor with parameters from the law's own spine, in every
   model (`spineOk_lamTele`, `paramsBlindIota`): no canonicity for parameters.
+* `IxCCCorrect.Ep1Bridge`: the EP1 bridge, Route D (`docs/ep1-bridge.md`). A binary
+  `verifySound`, `verifySoundStdin`, or `verifySoundStdinA` accepted that prints `#1` and
+  exits 0, and a theorem `∀ x, f x = true → P` stored in a second environment, give `P` of
+  the input in every model of that environment (`endToEnd_of`, `endToEnd_nat_of`,
+  `endToEnd_bytes_of`, `endToEnd_bytes_of_verifySoundStdin`,
+  `endToEnd_bytes_of_verifySoundStdinA`, `endToEnd_bytes_of_decided`). The model restriction
+  (`Ep1Bridge.SubReading`, with `Ep1Bridge.RestrictLit`) and the deep modus ponens
+  (`Ep1Bridge.DeepMP`) are its parts.
 * `IxCCCorrect.Fence`: the library's axiom fence, an exact `#print axioms`
   assertion for every theorem above (each within `propext`, `Classical.choice`,
   `Quot.sound`).

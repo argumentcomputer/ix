@@ -1193,7 +1193,7 @@ private theorem run_joint (P : Program) :
     exact eval_insertGuards_step P (k + 1) hCall (fun k0 hk => by cases hk; exact ihCode)
       (c.size + jweight J₁) base nv JM c ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hmax hnv hag hJM hJ
 
-private theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
+theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
     Sim Eq id (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) where
   forward k _ := ⟨k, (run_joint P k).1 f args⟩
   timeout k h := by

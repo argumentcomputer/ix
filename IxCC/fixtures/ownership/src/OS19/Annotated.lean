@@ -11,7 +11,7 @@ inductive T where
   | leaf
   | node (l : T) (k : Nat) (r : T)
 
-def swapT (@unique t : T) : @unique T :=
+def swapT (@[unique] t : T) : @[unique] T :=
   match t with
   | .leaf => .leaf
   | .node l k r => .node r k l

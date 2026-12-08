@@ -14,34 +14,36 @@ modes.
 ## Surface syntax (`open scoped Ix.Modes`)
 
 Import `Ix.Compile.SourceContract.Elab` and opt in locally with
-`open scoped Ix.Modes`. All mode keywords are parsed with
-`atomic ("@" >> checkNoWsBefore ... >> nonReservedSymbol w)`, adding **zero**
+`open scoped Ix.Modes`. All mode blocks are parsed with
+`atomic ("@[" >> sepBy1 ... "," >> "]")` and `nonReservedSymbol`, adding **zero**
 entries to Lean's `TokenTable` so `@unique_fn`, `@uniqueId`, `@id`, `@&`,
 `(unique x : Nat)`, `let @Prod.mk _ _ a b := p`, and `let borrow v := owner + v`
 remain unaffected.
 
-* **Binder modes (7, composable, order-insensitive)** in `(...)`, `{...}`,
-  `⦃...⦄`, `[...]` (multi-name groups `(@unique x y : T)` and optional `: T` in
-  `fun` supported): unmarked (`many`), `@borrowed`, `@unique`,
-  `@unique @borrowed` / `@borrowed @unique`, `@once`,
-  `@once @borrowed` / `@borrowed @once`, `@erased`. Illegal pairs (`@erased`
-  with anything, `@once @unique`, duplicates) are rejected at elaboration.
+* **Binder modes (7, composable, order-insensitive)** immediately after `(`, `{`,
+  `⦃`/`{{`, or `[` (allowing spaces, tabs, and linebreaks; multi-name groups
+  `(@[unique] x y : T)` and optional `: T` in `fun` supported): unmarked (`many`),
+  `@[borrowed]`, `@[unique]`, `@[unique, borrowed]` / `@[borrowed, unique]`,
+  `@[once]`, `@[once, borrowed]` / `@[borrowed, once]`, `@[erased]` (adjacent
+  blocks like `@[unique] @[borrowed]` are also accepted). Illegal pairs
+  (`@[erased]` with anything, `@[once, unique]`, duplicates) and mid-group
+  placement (`(a @[unique] b : T)`) are rejected.
 * **Result modes (4)** after `:` in `def`/`abbrev`/`opaque`/`axiom`, after
-  `→`/`->`, or after `∀ ...,`: unmarked (`shared`), `@borrowed`, `@unique`,
-  `@unique @borrowed` / `@borrowed @unique`. Input modes stay bracketed
-  (`(@borrowed x : α) → @unique β`) so `A → @unique B → C` has no precedence
+  `→`/`->`, or after `∀ ...,`: unmarked (`shared`), `@[borrowed]`, `@[unique]`,
+  `@[unique, borrowed]` / `@[borrowed, unique]`. Input modes stay bracketed
+  (`(@[borrowed] x : α) → @[unique] β`) so `A → @[unique] B → C` has no precedence
   ambiguity.
 * **`let` & `do`-block `let` (8, unparenthesized, optional `: T`)**:
-  `let @borrowed x := e`, `let @unique x := e`, `let @unique @borrowed x := e`,
-  `let @once f := e`, `let @once @borrowed f := e`, `let @erased h := p`, and
-  `let @borrow v := owner` (`LetMode.borrow`).
-* **Structure & inductive fields**: `@shared field : T` (`FieldMode.shared` in
-  `Ixon.Constructor.fieldModes`), `@erased field : T` (constructor binder
+  `let @[borrowed] x := e`, `let @[unique] x := e`, `let @[unique, borrowed] x := e`,
+  `let @[once] f := e`, `let @[once, borrowed] f := e`, `let @[erased] h := p`, and
+  `let @[borrow] v := owner` (`LetMode.borrow`).
+* **Structure & inductive fields**: `@[shared] field : T` (`FieldMode.shared` in
+  `Ixon.Constructor.fieldModes`), `@[erased] field : T` (constructor binder
   `.erased`), unmarked (`FieldMode.inherited`). Note: when an inductive declares
-  an `@erased` field, pattern matching through `casesOn` (a case shape) is
+  an `@[erased]` field, pattern matching through `casesOn` (a case shape) is
   accepted, while Lean's unannotated auto-generated auxiliaries (`*.rec`,
   `recOn`, `_sizeOf_1`, `brecOn`, `noConfusion*`) call the raw recursor without
-  marking the corresponding minor-premise binder `@erased` (and `_sizeOf_1`
+  marking the corresponding minor-premise binder `@[erased]` (and `_sizeOf_1`
   genuinely reads non-`Prop` fields), so `Reading.recRules` strictly refuses
   closures that include them.
 * **Definition assertions (6)**: scoped Lean 4 attributes `@[no_rc]`,
@@ -54,15 +56,15 @@ import Ix.Compile.SourceContract.Elab
 open scoped Ix.Modes
 
 structure Packet (α : Type) where
-  @shared label : α
-  @erased valid : True
+  @[shared] label : α
+  @[erased] valid : True
   payload : Nat
 
 @[no_alloc, bounded_stack]
-def forward (@unique @borrowed x : Nat) : @unique @borrowed Nat := x
+def forward (@[unique, borrowed] x : Nat) : @[unique, borrowed] Nat := x
 
-def borrowInDo (@unique owner : Nat) : Id Nat := do
-  let @borrow v := owner
+def borrowInDo (@[unique] owner : Nat) : Id Nat := do
+  let @[borrow] v := owner
   return v + 1
 ```
 
@@ -106,7 +108,7 @@ wrappers of it such as `Fin n`; under finalized L1, a `leaf` is never confined
 to a borrow region, whereas `.val` heap cells are), or `val`.
 
 **`runR`** is call by value with fuel. A unique transfer gives every cell of a
-value's ownership closure (`inherited` fields, captures; not `@shared` fields,
+value's ownership closure (`inherited` fields, captures; not `@[shared]` fields,
 leaves or immediates) a fresh capability, so every other reference dies. A
 borrowed binder confines its value to the binder's region. A once binder wraps
 its value in a once view. Its four violations:

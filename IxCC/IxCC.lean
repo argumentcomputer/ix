@@ -606,6 +606,22 @@ import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
 import IxCC.Exe.Cert
 import IxCC.Exe.Cert.Proof
+import IxCC.Ground.Syntax
+import IxCC.Ground.Ok
+import IxCC.Ground.CaseCheck
+import IxCC.Ground.DirectCheck
+import IxCC.Ground.RecOrdFacts
+import IxCC.Ground.RecSelfFacts
+import IxCC.Ground.Facts
+import IxCC.Ground.Check
+import IxCC.Ground.RootCheck
+import IxCC.Ground.WordCheck
+import IxCC.Ground.ExtraCheck
+import IxCC.Ground.LetTyped
+import IxCC.Ground.ArrayCheck
+import IxCC.Ground.Claim
+import IxCC.Ground.Pipeline
+import IxCC.Exe.CertShaped
 import IxCC.Exe.Cert.NatCells
 import IxCC.X86.Exe.Plain.Proof.Spec
 import IxCC.X86.Exe.Plain.Proof.Blocks
@@ -613,6 +629,8 @@ import IxCC.X86.Exe.Plain.Proof.Report
 import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
 import IxCC.Exe.Plain.Exe
+import IxCC.X86.Exe.Bytes.Proof.Calls
+import IxCC.X86.Exe.Bytes.Proof.Main
 import IxCC.Lir.Opt.DivMagic
 import IxCC.Lir.Opt.Sym
 import IxCC.Lir.Opt.Check
@@ -644,6 +662,19 @@ import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape
 import IxCC.Fir.Proof.ArrayLower
+import IxCC.Recheck.Bytes
+import IxCC.Rt.Proof.LayList
+import IxCC.Recheck.Proof.ByteBack
+import IxCC.Anf.Proof.FirstOrderInput
+import IxCC.Recheck.Proof.ByteFront
+import IxCC.Exe.Bytes.Exe
+import IxCC.Recheck.Rc.BytesReplay
+import IxCC.Recheck.Rc.RawBytesReplay
+import IxCC.Rt.Rc.Proof.LayListRc
+import IxCC.Recheck.Rc.Proof.ByteSound
+import IxCC.Exe.Bytes.RcExe
+import IxCC.Shape.Src.ByteCheck
+import IxCC.Shape.Src.ByteCheckT
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

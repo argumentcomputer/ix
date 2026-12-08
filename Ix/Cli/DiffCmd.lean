@@ -1,33 +1,27 @@
-/-
-  `ix diff <old.ixe> <new.ixe>`: structured diff of two serialized Ixon
-  environments.
-
-  The diff itself is computed in Rust (`rs_diff_env_files` →
-  `ixon::diff`): both files are memory-mapped and lazily parsed
-  (constant windows stay zero-copy mmap slices; `ConstantMeta` is never
-  bulk-materialized) and compared on anonymous structure — names serve
-  as join/display keys, constants compare by content address with
-  per-field classification (type/value/lvls/…, `block.*` for projection
-  targets, `"encoding"` when only the representation moved). `--meta`
-  additionally compares named metadata (`ConstantMeta`/`original`) via
-  a streaming merge-join over both files' §5 named sections.
-
-  Every changed row carries a root-vs-rippled verdict: one edited
-  constant re-addresses its whole reverse-dependency cone, so most
-  changed rows are *rippled* (fully explained by dependency
-  re-addressing) and only the *roots* are intrinsic edits. The default
-  display lists roots and summarizes the rippled count; `--verbose`
-  lists rippled rows too, and in `--meta` mode rippled rows carrying
-  metadata edits stay visible.
-
-  Exit codes (GNU diff convention): 0 = no difference found in the
-  selected mode, 1 = differences found, 2 = error.
--/
 module
 public import Cli
 public import Ix.Address
 public import Ix.Common
 public import Ix.Ixon
+
+/-! # `ix diff <old.ixe> <new.ixe>`: Structured Diff of Serialized `.ixe` Environments
+
+Computes a structured diff in Rust (`rs_diff_env_files` → `ixon::diff`): both files are
+memory-mapped and lazily parsed (constant windows stay zero-copy mmap slices; `ConstantMeta`
+is never bulk-materialized) and compared on anonymous structure — names serve as join/display
+keys, constants compare by content address with per-field classification (`type`/`value`/
+`lvls`/…, `block.*` for projection targets, `"encoding"` when only the representation moved).
+`--meta` additionally compares named metadata (`ConstantMeta`/`original`) via a streaming
+merge-join over both files' §5 named sections.
+
+Every changed row carries a root-vs-rippled verdict: one edited constant re-addresses its
+whole reverse-dependency cone, so most changed rows are *rippled* and only *roots* are
+intrinsic edits. The default display lists roots and summarizes the rippled count;
+`--verbose` lists rippled rows too, and in `--meta` mode rippled rows carrying metadata edits
+stay visible.
+
+Exit codes (GNU diff convention): `0` = no difference found in the selected mode,
+`1` = differences found, `2` = error. -/
 
 public section
 

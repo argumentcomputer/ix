@@ -271,7 +271,7 @@ pub extern "C" fn rs_shard_env_static(
   // The process budget `ix prove` would run under: `--max-ram`, otherwise
   // `MemTotal` less the host reservation. Unused when the count is fixed.
   let budget = if ram_gib > 0 {
-    usize::try_from(ram_gib << 30).unwrap_or(usize::MAX)
+    usize::try_from(ram_gib.saturating_mul(1u64 << 30)).unwrap_or(usize::MAX)
   } else if requested_shards > 0 || env_target_shards.is_some() {
     0
   } else {

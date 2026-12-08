@@ -8,8 +8,8 @@ use super::{
   kzg::{Backend, Compiler, MAX_TOTAL_ROWS, VerifyingKey},
 };
 use crate::{
+  kzg::setup::SetupConfig,
   kzg::{CurveScalar, KzgConfig, curve::Bn254 as Bn254Curve},
-  pipeline::SetupConfig,
 };
 use aiur::{
   Execution,

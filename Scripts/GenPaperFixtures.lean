@@ -1,19 +1,6 @@
-/-
-  # Appendix A Paper Fixture Generator & Round-Trip Verifier (`Scripts/GenPaperFixtures.lean`)
-
-  Uses the real `Ix.CompileM`, `Ixon`, `Ix.Claim`, `Ix.Merkle`, `Ix.SpecDigest`,
-  `Ix.DynamicLink`, `Ixon.ElabClaim`, and `Ixon.CircuitMeta` serializers to emit
-  and round-trip-verify every worked-example artifact in Appendix A of the Ix
-  paper (`theorem propId (P : Prop) (h : P) : P := h`), together with the
-  `ElabClaim` (`0xE8 0x0B`), `CircuitMeta` (`0xE8 0x10`), and `DynamicLink`
-  (`0xE8 0x0D` / `0xE8 0x0F`) wire codecs.
-
-  Fails closed (exit code 1) if any serialization round-trip, byte length, digest,
-  or alpha-renaming invariance check disagrees.
--/
-
 import Ix.CompileM
 import Ix.CompileCertified
+import Ix.Frontend
 import Ix.Ixon
 import Ix.Ixon.ElabClaim
 import Ix.Ixon.CircuitMeta
@@ -23,6 +10,18 @@ import Ix.SpecDigest
 import Ix.DynamicLink.Spec
 import Ix.DynamicLink.Codec
 import Ix.Address.Pure
+
+/-! # Appendix A Paper Fixture Generator & Round-Trip Verifier (`Scripts/GenPaperFixtures.lean`)
+
+Uses the real `Ix.CompileM`, `Ixon`, `Ix.Claim`, `Ix.Merkle`, `Ix.SpecDigest`,
+`Ix.DynamicLink`, `Ixon.ElabClaim`, and `Ixon.CircuitMeta` serializers to emit
+and round-trip-verify every worked-example artifact in Appendix A of the Ix
+paper (`theorem propId (P : Prop) (h : P) : P := h`), together with the
+`ElabClaim` (`0xE8 0x0B`), `CircuitMeta` (`0xE8 0x10`), and `DynamicLink`
+(`0xE8 0x0D` / `0xE8 0x0F`) wire codecs.
+
+Fails closed (exit code 1) if any serialization round-trip, byte length, digest,
+or alpha-renaming invariance check disagrees. -/
 
 set_option autoImplicit false
 
@@ -187,11 +186,11 @@ def run : IO Unit := do
   ensure (bindingBytes.size == 68) s!"expected Binding claim size 68 B, got {bindingBytes.size}"
   ensure ((← IO.ofExcept (Ix.Claim.de bindingBytes)) == bindingClaim) "Binding claim round-trip failed"
 
-  -- 7. ElabClaim (`0xE8 0x0B`, 68 B) + BoundedStatementElab (`propId` & `AnthropicFLT`)
+  -- 7. Unified ElabClaim (`0xE8 0x0B | 04 03`, 70 B minimal) + BoundedStatementElab (`propId` & `AnthropicFLT`)
   let (_, propElabClaim) ← IO.ofExcept
     (Ixon.BoundedStatementElab.elabPropIdStatement Ixon.BoundedStatementElab.propIdSource (some decProd))
   let propElabBytes := Ixon.ElabClaim.ser propElabClaim
-  ensure (propElabBytes.size == 68) s!"expected ElabClaim size 68 B, got {propElabBytes.size}"
+  ensure (propElabBytes.size == 70) s!"expected ElabClaim size 70 B, got {propElabBytes.size}"
   ensure ((← IO.ofExcept (Ixon.ElabClaim.de propElabBytes)) == propElabClaim) "ElabClaim round-trip failed"
   ensure ((Ix.Claim.de propElabBytes).isOk == false) "Ix.Claim.de must reject ElabClaim"
   -- Verify alpha-renaming invariance of bounded elaborator
@@ -200,18 +199,23 @@ def run : IO Unit := do
       "theorem propId2 (Q : Prop) (q : Q) : Q := q" (some decProd))
   ensure (Ixon.serConstant cAlpha == constBytesProd) "bounded elaborator alpha-invariance failed"
 
-  let fltTargetPlaceholder := Address.blake3Pure "AnthropicFLT.FermatLastTheorem".toUTF8
+  let (_, _, fltIxonEnv, _) ← IO.ofExcept
+    (Ix.Frontend.compileSourceToIxon Ixon.BoundedStatementElab.fltStatementSource "AnthropicFLT.ix")
+  let fltConstAddr ← match fltIxonEnv.getAddr? (Ix.Frontend.Name.rehash (Ix.Frontend.Name.simple "FermatLastTheorem")) with
+    | some a => pure a
+    | none => throw (IO.userError "FermatLastTheorem missing from compiled FLT Ixon.Env")
   let fltElabClaim ← IO.ofExcept
     (Ixon.BoundedStatementElab.mkFltElabClaim
-      Ixon.BoundedStatementElab.fltStatementSource fltTargetPlaceholder)
+      Ixon.BoundedStatementElab.fltStatementSource fltConstAddr)
   let fltElabBytes := Ixon.ElabClaim.ser fltElabClaim
-  ensure (fltElabBytes.size == 68) s!"expected FLT ElabClaim size 68 B, got {fltElabBytes.size}"
+  ensure (fltElabBytes.size == 70) s!"expected FLT ElabClaim size 70 B, got {fltElabBytes.size}"
   ensure ((← IO.ofExcept (Ixon.ElabClaim.de fltElabBytes)) == fltElabClaim) "FLT ElabClaim round-trip failed"
+  ensure (fltElabClaim.outputAddr == fltConstAddr) "FLT ElabClaim outputAddr mismatch"
 
   -- 8. DynamicLinkStatement (`0xE8 0x0D`) & LinkedCircuitEntry (`0xE8 0x0F`) round-trip
   let sampleVk := Address.blake3Pure "ix-paper-eval-abi-vk".toUTF8
   let sampleCert := Address.blake3Pure "ix-paper-eval-abi-cert".toUTF8
-  let dlStmt := propElabClaim.toDynamicLinkStatement
+  let dlStmt := propElabClaim.toPairDynamicLinkStatement
     { vkDigest := sampleVk, entryIdx := 0 }
     (some { spec := specDig
             binding := sampleBinding
@@ -264,6 +268,7 @@ def run : IO Unit := do
   IO.println s!"ElabClaim (E8 0B 04 03): {propElabBytes.size} B (header: {toHexSpaced (propElabBytes.extract 0 4)})"
   IO.println s!"  propId source ({Ixon.BoundedStatementElab.propIdSource.toUTF8.size} B): {toHexLower propElabClaim.sourceAddr.hash}"
   IO.println s!"  FLT source ({Ixon.BoundedStatementElab.fltStatementSource.toUTF8.size} B): {toHexLower fltElabClaim.sourceAddr.hash}"
+  IO.println s!"  FLT FermatLastTheorem constAddr: {toHexLower fltConstAddr.hash}"
   IO.println s!"DynamicLink (E8 0D):  {dlBytes.size} B (18-word ixonAddrPair claim)"
   IO.println s!"LinkedEntry (E8 0F):  {linkedBytes.size} B"
   IO.println s!"CircuitMeta (E8 10):  {cmSectionBytes.size} B (header: {toHexSpaced (cmSectionBytes.extract 0 2)})"

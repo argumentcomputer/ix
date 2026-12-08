@@ -1,5 +1,5 @@
 //! Narrow template layout (`aiur-structural-gap.md` §7.2 S4b; soundness
-//! obligations in `docs/aiur-template-backend.md`).
+//! obligations in `docs/archive/aiur-template-backend.md`).
 //!
 //! - **Lowering.** Products are hash-consed on normalized operands, and a
 //!   product used once linearly is fused into that relation. A relation is a

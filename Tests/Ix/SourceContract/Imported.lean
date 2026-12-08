@@ -25,8 +25,8 @@ def importedRecursive : Nat → Nat
   | n + 1 => importedRecursive n + 1
 
 structure ImportedShared where
-  @shared label : Nat
-  @erased proof : True
+  @[shared] label : Nat
+  @[erased] proof : True
   body : Nat
 
 open Lean Ix.Compile in

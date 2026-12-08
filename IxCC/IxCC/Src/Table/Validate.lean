@@ -230,4 +230,72 @@ theorem validate_guess_ok {cfg : Config} {p : Program} (h : validate cfg p = .ok
     intro f g hg
     exact validateEach_ok_mem h f g (natMap_mem_toList_of_get? hg)
 
+/-! ## Grounded certified table validation (`S1-12`)
+
+On grounded certified builds, opaque constants are never unfolded in the
+certified kernel's logical theory (`Declaration.opaqueDecl` installs an
+`axiomInfo`), so no `opaqueByValue` entry (neither D12 `Lean.opaqueId` nor
+DR4 `dr4OpaqueByValuePins`) may be accepted. -/
+
+/-- Grounded opaque-by-value validator (`S1-12`): unconditionally rejects any
+`opaqueByValue` entry on grounded certified builds. -/
+def validateOpaque_grounded (c : CId) (_ : Unit) : Except String Unit :=
+  throw s!"opaque-by-value (constant {c}): forbidden on grounded certified builds"
+
+/-- Reject any table containing an `opaqueByValue` entry (`S1-12`). Structural
+on the `NatSet` entry list (D17). -/
+def validateNoOpaque (p : Program) : Except String Unit :=
+  validateEach validateOpaque_grounded p.table.opaqueByValue.toList
+
+/-- Grounded table validation (`S1-12`): runs `validate cfg p` and additionally
+forbids every `opaqueByValue` entry (`validateNoOpaque p`). -/
+def validateGrounded (cfg : Config) (p : Program) : Except String Unit := do
+  validate cfg p
+  validateNoOpaque p
+
+/-- Alias for `validateGrounded` (`S1-12`). -/
+abbrev validateTableGrounded (cfg : Config) (p : Program) : Except String Unit :=
+  validateGrounded cfg p
+
+/-- `validateNoOpaque` rules out `isOpaqueByValue c = true` for every constant `c`. -/
+theorem validateNoOpaque_spec {p : Program} (h : validateNoOpaque p = .ok ()) :
+    ∀ c, p.table.isOpaqueByValue c = false := by
+  intro c
+  unfold Table.isOpaqueByValue NatMap.contains
+  cases hget : p.table.opaqueByValue.get? c with
+  | none => rfl
+  | some u =>
+    cases u
+    have hmem : (c, ()) ∈ p.table.opaqueByValue.toList := natMap_mem_toList_of_get? hget
+    have hbad : validateOpaque_grounded c () = .ok () := validateEach_ok_mem h c () hmem
+    simp [validateOpaque_grounded, throw, MonadExcept.throw] at hbad
+
+/-- Grounded table validation implies standard `validate`. -/
+theorem validateGrounded_validate {cfg : Config} {p : Program}
+    (h : validateGrounded cfg p = .ok ()) : validate cfg p = .ok () := by
+  unfold validateGrounded at h
+  obtain ⟨u, hv, _⟩ := except_bind_ok h
+  cases u
+  exact hv
+
+/-- Grounded table validation forbids `isOpaqueByValue` for every `c` (unbounded). -/
+theorem validateGrounded_noOpaque_all {cfg : Config} {p : Program}
+    (h : validateGrounded cfg p = .ok ()) :
+    ∀ c, p.table.isOpaqueByValue c = false := by
+  unfold validateGrounded at h
+  obtain ⟨_, _, hno⟩ := except_bind_ok h
+  exact validateNoOpaque_spec hno
+
+/-- Grounded table validation forbids `isOpaqueByValue` for every constant `c < p.size`. -/
+theorem validateGrounded_noOpaque {cfg : Config} {p : Program}
+    (h : validateGrounded cfg p = .ok ()) :
+    ∀ c, c < p.size → p.table.isOpaqueByValue c = false :=
+  fun c _ => validateGrounded_noOpaque_all h c
+
+/-- Every `guess` entry in a grounded-validated table satisfies `Guess.validateGuess`. -/
+theorem validateGrounded_guess_ok {cfg : Config} {p : Program}
+    (h : validateGrounded cfg p = .ok ()) :
+    ∀ f g, p.table.guessOf f = some g → Guess.validateGuess p f g = .ok () :=
+  validate_guess_ok (validateGrounded_validate h)
+
 end IxCC.Src.Table

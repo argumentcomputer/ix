@@ -1874,7 +1874,7 @@ private theorem run_call_refines (P : Program) (k : Nat) (f : FunId) (args : Lis
   ((promote_joint P k).1 f args |>.trans ((wrap_joint (promoteJoinCaps P) k).1 f args)).mono
     fun _ _ ⟨_, h₁, h₂⟩ => h₁.trans h₂
 
-private theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
+theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
     Sim Eq id (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) where
   forward k _ := ⟨k, run_call_refines P k f args⟩
   timeout k h := by

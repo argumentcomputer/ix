@@ -1,7 +1,7 @@
 # Source contracts for the Ix frontend
 
-The Ix source frontend maps scoped `@`-prefixed mode annotations and scoped
-definition attributes directly onto the Ixon v5 mode vocabulary
+The Ix source frontend maps scoped `@[...]` mode attribute annotations and
+scoped definition attributes directly onto the Ixon v5 mode vocabulary
 (`IxCK/Ixon/Types/Modes.lean`):
 
 - `Ixon.BinderMode` (7 modes)
@@ -26,13 +26,15 @@ All parsers and attributes are declared `scoped` under `namespace Ix.Modes`.
 Importing `Ix.Compile.SourceContract.Elab` without `open scoped Ix.Modes` adds
 no global parsers and activates no attributes.
 
-Every `@`-keyword uses
-`atomic ("@" >> checkNoWsBefore "no space after @" >> nonReservedSymbol w)` and
-every attribute uses `nonReservedSymbol`, adding **zero** entries to Lean's
-`TokenTable`. Identifiers and standard Lean syntax such as `@unique_fn`,
-`@uniqueId`, `@id Nat x`, `(@unique x : @& Nat)`, `(unique x : Nat)`,
-`let @Prod.mk _ _ a b := p`, and `let borrow v := owner + v` continue to parse
-and elaborate identically while `open scoped Ix.Modes` is active.
+Every mode block uses `atomic ("@[" >> sepBy1 ... "," >> "]")` with
+`nonReservedSymbol` (reusing Lean's built-in `"@["`, `","`, and `"]"` tokens),
+adding **zero** entries to Lean's `TokenTable`. Arbitrary whitespace (spaces,
+tabs, and linebreaks) is allowed after `(`, `{`, `⦃`, `[`, `:`, `→`, `,`, `let`,
+and inside `@[ ... , ... ]`, while mid-group binder annotations like
+`(a @[unique] b : Nat)` are rejected. Identifiers and standard Lean syntax such
+as `@unique_fn`, `@uniqueId`, `@id Nat x`, `(@[unique] x : @& Nat)`,
+`(unique x : Nat)`, `let @Prod.mk _ _ a b := p`, and `let borrow v := owner + v`
+continue to parse and elaborate identically while `open scoped Ix.Modes` is active.
 
 ## Mode table (1-to-1 bijection with `Ixon.Types.Modes`)
 
@@ -41,41 +43,44 @@ and elaborate identically while `open scoped Ix.Modes` is active.
 | Surface syntax | `Ixon.BinderMode` | Wire code |
 | --- | --- | --- |
 | *(unmarked)* | `.many` | 0 |
-| `@borrowed` | `.borrowed` | 1 |
-| `@unique` | `.unique` | 2 |
-| `@unique @borrowed` / `@borrowed @unique` | `.uniqueBorrowed` | 3 |
-| `@once` | `.once` | 4 |
-| `@once @borrowed` / `@borrowed @once` | `.onceBorrowed` | 5 |
-| `@erased` | `.erased` | 6 |
+| `@[borrowed]` | `.borrowed` | 1 |
+| `@[unique]` | `.unique` | 2 |
+| `@[unique, borrowed]` / `@[borrowed, unique]` | `.uniqueBorrowed` | 3 |
+| `@[once]` | `.once` | 4 |
+| `@[once, borrowed]` / `@[borrowed, once]` | `.onceBorrowed` | 5 |
+| `@[erased]` | `.erased` | 6 |
 
-Supported in `(...)`, `{...}`, `⦃...⦄`, and `[...]` binders, including
-multi-name groups (`(@unique x y : T)`) and optional `: T` in `fun`
-(`fun (@unique x) => x + 1`). Illegal combinations (`@erased` with any other
-mode, `@once @unique`, duplicates) are rejected with explicit elaborator errors.
+Both comma-separated (`@[unique, borrowed]`) and adjacent (`@[unique] @[borrowed]`)
+blocks are accepted. Supported immediately after `(`, `{`, `⦃`/`{{`, and `[`
+(allowing spaces, tabs, and linebreaks), including multi-name groups
+(`(@[unique] x y : T)`) and optional `: T` in `fun`
+(`fun (@[unique] x) => x + 1`). Illegal combinations (`@[erased]` with any other
+mode, `@[once, unique]`, duplicates) and mid-group placement (`(a @[unique] b : T)`)
+are rejected.
 
 ### Result modes (4)
 
 | Surface syntax | `Ixon.ResultMode` | Wire code |
 | --- | --- | --- |
 | *(unmarked)* | `.shared` | 0 |
-| `@borrowed` | `.borrowed` | 1 |
-| `@unique` | `.unique` | 2 |
-| `@unique @borrowed` / `@borrowed @unique` | `.uniqueBorrowed` | 3 |
+| `@[borrowed]` | `.borrowed` | 1 |
+| `@[unique]` | `.unique` | 2 |
+| `@[unique, borrowed]` / `@[borrowed, unique]` | `.uniqueBorrowed` | 3 |
 
 Supported after `:` in `def`, `abbrev`, `opaque`, and `axiom`, after `→`/`->`,
-and after `∀ ...,`. Input modes stay bracketed (`(@borrowed x : α) → @unique β`)
-so `A → @unique B → C` parses unambiguously as `A → (@unique (B → C))`.
+and after `∀ ...,`. Input modes stay bracketed (`(@[borrowed] x : α) → @[unique] β`)
+so `A → @[unique] B → C` parses unambiguously as `A → (@[unique] (B → C))`.
 
 ### `let` and `do`-block `let` (8, unparenthesized, optional `: T`)
 
 - `let x := e` → `.value .many` (0)
-- `let @borrowed x := e` → `.value .borrowed` (1)
-- `let @unique x := e` → `.value .unique` (2)
-- `let @unique @borrowed x := e` → `.value .uniqueBorrowed` (3)
-- `let @once f := e` → `.value .once` (4)
-- `let @once @borrowed f := e` → `.value .onceBorrowed` (5)
-- `let @erased h := p` → `.value .erased` (6)
-- `let @borrow v := owner` → `.borrow` (7)
+- `let @[borrowed] x := e` → `.value .borrowed` (1)
+- `let @[unique] x := e` → `.value .unique` (2)
+- `let @[unique, borrowed] x := e` → `.value .uniqueBorrowed` (3)
+- `let @[once] f := e` → `.value .once` (4)
+- `let @[once, borrowed] f := e` → `.value .onceBorrowed` (5)
+- `let @[erased] h := p` → `.value .erased` (6)
+- `let @[borrow] v := owner` → `.borrow` (7)
 
 All 8 forms work in both expression `let` and `do`-block `let`, with or without
 `: T`.
@@ -84,20 +89,20 @@ All 8 forms work in both expression `let` and `do`-block `let`, with or without
 
 ```lean
 structure Box (α : Type) where
-  @shared item : α
-  @erased inv : True
+  @[shared] item : α
+  @[erased] inv : True
   count : Nat
 
 inductive Tree (α : Type) where
   | leaf
-  | node (@shared label : α) (@erased proof : True) (left right : Tree α)
+  | node (@[shared] label : α) (@[erased] proof : True) (left right : Tree α)
 ```
 
-- `@shared`: lowers to `FieldMode.shared` in `Ixon.Constructor.fieldModes`
-- `@erased`: lowers to `.erased` on the constructor's binder in `c.binders`
+- `@[shared]`: lowers to `FieldMode.shared` in `Ixon.Constructor.fieldModes`
+- `@[erased]`: lowers to `.erased` on the constructor's binder in `c.binders`
 - *(unmarked)*: `FieldMode.inherited`
 
-Combining `@shared` and `@erased` on the same field is rejected.
+Combining `@[shared]` and `@[erased]` on the same field is rejected.
 
 ### Definition assertions (6)
 
@@ -121,6 +126,6 @@ through `Registry` → `Transport` → `CompileM` into `Ixon.Definition.asserts`
 - `source-contract-tests` verifies `TokenTable` cleanliness, scoped activation,
   positive & negative syntax/elaboration, import persistence, resolution, and
   compilation with `ModeCheck`.
-- `IxTests resource-modes` verifies end-to-end compilation of binders, `let @borrow`,
+- `IxTests resource-modes` verifies end-to-end compilation of binders, `let @[borrow]`,
   constructor `fieldModes`, definition `asserts`, `BinderData.strip`/`apply`
   roundtrips, and `IxCK.Resource.check`.

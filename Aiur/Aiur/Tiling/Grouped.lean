@@ -1924,3 +1924,358 @@ theorem grouped_heap_sound_shared_bls12381_compiled {source : Generic.Source BLS
 end BLS12381
 
 end Aiur.Tiling.Grouped
+
+namespace Aiur.Tiling.Grouped
+
+open Aiur.Circuit
+open Aiur.Optimized
+open Bridge
+
+/-! ## Static facts under `Physical.Prepared.DepthCertified` (`S7-09`) -/
+
+section DepthCertifiedStatic
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+omit [Field F] [DecidableEq F] in
+private theorem fresh_of_structural {cfg : Depth.Config} {source : Circuit.System F}
+    (certified : Depth.Structural.certify cfg source = true) :
+    Compiled.Fresh cfg source := by
+  simp only [Depth.Structural.certify, Depth.fresh, Bool.and_eq_true, List.all_eq_true,
+    decide_eq_true_eq] at certified
+  obtain ⟨⟨⟨⟨⟨nodup, chips⟩, maps⟩, tables⟩, _⟩, _⟩ := certified
+  exact ⟨nodup, fun c hc => (chips c hc).1, fun c hc => (chips c hc).2,
+    fun m hm => ⟨(maps m hm).1.1.1, (maps m hm).1.1.2, (maps m hm).1.2⟩, tables⟩
+
+private theorem compileChip_wellFormed_structural (cfg : Depth.Config) (source : Circuit.System F)
+    (chip : Chip F) (ok : Depth.Structural.chipOK cfg source chip = true) :
+    (Depth.compileChip cfg.limbs (cfg.plan chip.name) chip).wellFormed = true := by
+  simp only [Depth.Structural.chipOK, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ok
+  obtain ⟨⟨formed, _⟩, slotsOk⟩ := ok
+  set plan := cfg.plan chip.name
+  set pairs := chip.sends.zip plan.slots
+  set bound := Depth.nextColumn cfg.limbs (plan.base chip) pairs
+  have base : plan.base chip ≤ bound := Compiled.nextColumn_ge _ _ _
+  have grow : chip.numVars ≤ bound := le_trans (by unfold Depth.ChipPlan.base; split <;> omega) base
+  simp only [Chip.wellFormed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at formed
+  obtain ⟨⟨⟨⟨inputs, output⟩, constraints⟩, sends⟩, memory⟩ := formed
+  have depthIn : ∀ p ∈ pairs, p.2 = .exact ∨ p.2 = .gap → chip.numVars < bound := by
+    rintro ⟨send, kind⟩ hp kindIs
+    have hslot := slotsOk (send, kind) hp
+    unfold Depth.Structural.slotOK at hslot
+    rcases Bool.or_eq_true _ _ |>.mp hslot with hplain | hexempt
+    · have recursive : plan.recursive = true := by
+        unfold Depth.slotOK at hplain
+        rcases kindIs with e | e <;> simp only at e <;> subst e <;> split at hplain <;>
+          first | exact (of_decide_eq_true hplain).1 | simp at hplain
+      have : plan.base chip = chip.numVars + 1 := by simp [Depth.ChipPlan.base, recursive]
+      omega
+    · simp only [Bool.and_eq_true] at hexempt
+      rcases kindIs with e | e <;> subst e <;> cases hexempt.1.1.1.1.1
+  have sendsIn := Compiled.sends_inBounds cfg.limbs chip.numVars bound (plan.base chip) pairs le_rfl
+    (fun p hp => Compiled.send_inBounds_mono grow (sends p.1 (List.of_mem_zip hp).1)) depthIn
+  simp only [Depth.compileChip, Chip.wellFormed, Bool.and_eq_true, List.all_eq_true,
+    List.mem_append]
+  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  · intro x hx
+    refine decide_eq_true ?_
+    try simp only [List.mem_flatMap] at hx
+    obtain ⟨a, ha, hxa⟩ := hx
+    split at ha
+    · rcases List.mem_append.mp ha with ha | ha
+      · exact lt_of_lt_of_le (inputs x (List.mem_flatMap.mpr ⟨a, ha, hxa⟩)) grow
+      · have : plan.base chip = chip.numVars + 1 := by simp [Depth.ChipPlan.base, *]
+        simp only [List.mem_singleton] at ha
+        subst ha
+        simp only [List.mem_singleton] at hxa
+        subst hxa
+        exact lt_of_lt_of_le (by omega : chip.numVars < plan.base chip) base
+    · exact lt_of_lt_of_le (inputs x (List.mem_flatMap.mpr ⟨a, ha, hxa⟩)) grow
+  · exact fun x hx => Scalar.Circuit.ArithExpr.inBounds_mono grow (output x hx)
+  · exact fun x hx => Scalar.Circuit.ArithExpr.inBounds_mono grow (constraints x hx)
+  · rintro s (hs | hs)
+    · exact sendsIn.1 s hs
+    · exact sendsIn.2 s hs
+  · intro m hm
+    have := memory m hm
+    simp only [MemoryLookup.inBounds, Bool.and_eq_true, List.all_eq_true] at this ⊢
+    exact ⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono grow this.1.1,
+      Scalar.Circuit.ArithExpr.inBounds_mono grow this.1.2⟩,
+      fun x hx => Scalar.Circuit.ArithExpr.inBounds_mono grow (this.2 x hx)⟩
+
+private theorem system_wellFormed_structural {cfg : Depth.Config} {source : Circuit.System F}
+    (certified : Depth.Structural.certify cfg source = true)
+    (names : (source.chips.map Chip.name).Nodup) : (Depth.system cfg source).WellFormed := by
+  simp only [Depth.Structural.certify, Bool.and_eq_true, List.all_eq_true] at certified
+  refine ⟨?_, ?_⟩
+  · simpa [Depth.system, List.map_map, Function.comp_def, Depth.compileChip] using names
+  · intro c hc
+    simp only [Depth.system, List.mem_map] at hc
+    obtain ⟨chip, member, rfl⟩ := hc
+    exact compileChip_wellFormed_structural cfg source chip (certified.1.2 chip member)
+
+private theorem slot_of_send_structural {artifact : Artifact F} (prepared : Physical.Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true)
+    {c : Chip F} (hc : c ∈ prepared.system.chips) {p : Send F × Depth.SlotKind}
+    (hp : p ∈ c.sends.zip (cfg.plan c.name).slots) :
+    Depth.Structural.slotOK cfg prepared.system c.name p.1 p.2 = true := by
+  simp only [Depth.Structural.certify, Bool.and_eq_true, List.all_eq_true] at certified
+  have := certified.1.2 c hc
+  simp only [Depth.Structural.chipOK, Bool.and_eq_true, List.all_eq_true] at this
+  exact this.2 p hp
+
+private theorem depth_calls_structural {artifact : Artifact F} (prepared : Physical.Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true) :
+    ∀ D ∈ (Depth.system cfg prepared.system).chips, ∀ s ∈ D.sends,
+      ∀ D' ∈ (Depth.system cfg prepared.system).chips, D'.name = s.channel →
+        (s.args.map Erasure.shape, Erasure.shape s.result) = Erasure.signature D' := by
+  have fr := fresh_of_structural certified
+  intro D hD s hs D' hD' name
+  obtain ⟨c, hc, rfl⟩ := Compiled.depth_chip hD
+  obtain ⟨c', hc', rfl⟩ := Compiled.depth_chip hD'
+  simp only [Depth.compileChip] at name
+  simp only [Depth.compileChip, List.mem_append] at hs
+  rcases hs with hs | hs
+  · obtain ⟨p, hp, col, rfl⟩ := Compiled.mem_mainSends hs
+    obtain ⟨args, result, channel⟩ :=
+      Compiled.extend_args p.1 (Depth.extra cfg.limbs (.var c.numVars) p.2 col)
+    rw [channel] at name
+    have sendIn := (List.of_mem_zip hp).1
+    have base := Compiled.prepared_call prepared hc sendIn hc' name
+    have found : prepared.system.findChip? p.1.channel = some c' := by
+      rw [← name]; exact Compiled.findChip_of_mem (Compiled.prepared_nodup prepared) hc'
+    have slot := slot_of_send_structural prepared certified hc hp
+    have same :
+        (Depth.extra cfg.limbs (.var c.numVars : ArithExpr F) p.2 col).isSome =
+          (cfg.plan c'.name).recursive := by
+      rw [Compiled.extra_isSome]
+      unfold Depth.Structural.slotOK at slot
+      rcases Bool.or_eq_true _ _ |>.mp slot with hplain | hexempt
+      · unfold Depth.slotOK at hplain
+        rw [found] at hplain
+        simp only [Depth.Config.recursive, name] at hplain ⊢
+        obtain ⟨sp, k⟩ := p
+        cases k <;> simp only at hplain ⊢ <;>
+          first
+          | exact ((of_decide_eq_true hplain).1).symm
+          | exact ((of_decide_eq_true hplain).2.1).symm
+      · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hexempt
+        have hk : p.2 = .plain := by
+          have h := hexempt.1.1.1.1.1
+          cases hp2 : p.2 <;> rw [hp2] at h <;> first | rfl | cases h
+        have hnr : cfg.recursive p.1.channel = false := hexempt.1.1.1.2
+        rw [hk]
+        simp only [Depth.Config.recursive, name] at hnr ⊢
+        exact hnr.symm
+    rw [Compiled.compileChip_signature, args, result, ← same]
+    simp only [Erasure.signature, Prod.mk.injEq] at base
+    rw [base.1, base.2]
+  · obtain ⟨w, hw, _, _, rfl⟩ := Compiled.mem_rangeSends hs
+    exact absurd (name ▸ Compiled.rangeName_mem hw) (fr.chips c' hc')
+
+private theorem depth_maps_structural {artifact : Artifact F} (prepared : Physical.Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true) :
+    ∀ D ∈ (Depth.system cfg prepared.system).chips, ∀ s ∈ D.sends,
+      ∀ mc ∈ (Depth.system cfg prepared.system).mapClaims, mc.channel = s.channel →
+        Erasure.messageShape mc = (s.args.map Erasure.shape, Erasure.shape s.result) := by
+  have fr := fresh_of_structural certified
+  intro D hD s hs mc hmc channel
+  obtain ⟨c, hc, rfl⟩ := Compiled.depth_chip hD
+  simp only [Depth.compileChip, List.mem_append] at hs
+  rcases Compiled.depth_claim fr hmc with ⟨outside, member⟩ | ⟨inside, shape⟩
+  · rcases hs with hs | hs
+    · obtain ⟨p, hp, col, rfl⟩ := Compiled.mem_mainSends hs
+      obtain ⟨args, result, sendChannel⟩ :=
+        Compiled.extend_args p.1 (Depth.extra cfg.limbs (.var c.numVars) p.2 col)
+      rw [sendChannel] at channel
+      rw [Compiled.prepared_mapClaims] at member
+      have absent := Compiled.prepared_claim_channel prepared member
+      rw [channel] at absent
+      have notChip : prepared.system.findChip? p.1.channel = none := by
+        cases found : prepared.system.findChip? p.1.channel with
+        | none => rfl
+        | some c' =>
+            have := Compiled.prepared_name prepared (List.mem_of_find?_eq_some found)
+            rw [System.findChip_name found, absent] at this
+            simp at this
+      have slot := slot_of_send_structural prepared certified hc hp
+      have plain : p.2 = .plain := by
+        unfold Depth.Structural.slotOK at slot
+        rcases Bool.or_eq_true _ _ |>.mp slot with hplain | hexempt
+        · unfold Depth.slotOK at hplain
+          rw [notChip] at hplain
+          simp only [decide_eq_true_eq] at hplain
+          exact hplain.1
+        · simp only [Bool.and_eq_true] at hexempt
+          have h := hexempt.1.1.1.1.1
+          cases hp2 : p.2 <;> rw [hp2] at h <;> first | rfl | cases h
+      have hnone : (Depth.extra cfg.limbs (.var c.numVars : ArithExpr F) p.2 col).isSome = false := by
+        rw [Compiled.extra_isSome, plain]; rfl
+      rw [args, result, hnone]
+      simp only [Bool.false_eq_true, ite_false, List.append_nil]
+      obtain ⟨a, ha, hsa⟩ := Compiled.prepared_static_call prepared hc (List.of_mem_zip hp).1 absent
+      obtain ⟨map, hmap, mapName, mapShape⟩ := prepared.mapShaped.1 mc member
+      rw [mapShape]
+      exact (prepared.mapShaped.2 a ha p.1 hsa map hmap (mapName.trans channel)).symm
+    · obtain ⟨w, hw, _, _, rfl⟩ := Compiled.mem_rangeSends hs
+      exact absurd (channel ▸ Compiled.rangeName_mem hw) outside
+  · rcases hs with hs | hs
+    · obtain ⟨p, hp, col, rfl⟩ := Compiled.mem_mainSends hs
+      obtain ⟨_, _, sendChannel⟩ :=
+        Compiled.extend_args p.1 (Depth.extra cfg.limbs (.var c.numVars) p.2 col)
+      rw [sendChannel] at channel
+      exact absurd (channel ▸ inside) (fr.sends c hc p.1 (List.of_mem_zip hp).1)
+    · obtain ⟨w, hw, _, _, rfl⟩ := Compiled.mem_rangeSends hs
+      rw [shape]
+      simp [Depth.rangeSend, Depth.unitWire, Erasure.shape]
+
+/-- `Bridge.Shaped` over any subset of chips of a structurally depth-certified system
+(`Depth.Structural.certify`), supporting exempt structurally-recursive SCCs. -/
+theorem shaped_of_compiled_on_structural {artifact : Artifact F}
+    (prepared : Physical.Prepared artifact) {cfg : Depth.Config}
+    (certified : Depth.Structural.certify cfg prepared.system = true)
+    {chips : List (Chip F)} (sub : ∀ c ∈ chips, c ∈ (Depth.system cfg prepared.system).chips)
+    {name : String} (entry : name ∈ artifact.entries)
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed artifact.system ⟨name, wires, output⟩) {root : Message F}
+    (rooted : Depth.erase cfg root = Erasure.message artifact.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false) (entryChip : (artifact.system.findChip? name).isSome = true)
+    (idOf : String → Nat) (bound : Nat)
+    (ids : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) chips root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) chips root, idOf x = idOf y → x = y)
+    (idBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) chips root, idOf x < bound) :
+    Bridge.Shaped (Depth.system cfg prepared.system) chips idOf root bound := by
+  have single := sub
+  have rootIs := Compiled.root_eq rooted entryPlain entryChip
+  obtain ⟨t, found⟩ := Option.isSome_iff_exists.mp entryChip
+  refine ⟨fun c hc s hs c' hc' e =>
+      depth_calls_structural prepared certified c (single c hc) s hs c' (single c' hc') e,
+    fun c hc s hs mc hmc e =>
+      depth_maps_structural prepared certified c (single c hc) s hs mc hmc e,
+    ?_, ?_, fun c hc m hm => Compiled.depth_memory prepared c (single c hc) m hm, ids, idBound⟩
+  · intro D hD e
+    obtain ⟨c, hc, rfl⟩ := Compiled.depth_chip (single D hD)
+    simp only [Depth.compileChip] at e
+    rw [rootIs] at e
+    simp only at e
+    have fixed : Dedup.rename prepared.merged.representatives name = name :=
+      prepared.merged.certificate.2.2.2.2.2.2.2.2 name entry
+    have callee := Compiled.prepared_callee prepared found
+    rw [fixed, ← e, Compiled.findChip_of_mem (Compiled.prepared_nodup prepared) hc,
+      Option.some.injEq] at callee
+    subst callee
+    have plain : (cfg.plan ((Erasure.chip artifact.system t).rename
+        (Dedup.rename prepared.merged.representatives)).name).recursive = false := by
+      rw [e]; exact entryPlain
+    rw [Compiled.compileChip_signature, plain, rootIs]
+    have sig := signed t found
+    simp only [Erasure.messageShape, Erasure.signature, Prod.mk.injEq] at sig
+    have args := congrArg (fun l => (l.map Prod.snd).sum) sig.1
+    simp only [Compiled.length_flatMap_words] at args
+    have result := congrArg Prod.snd sig.2
+    simp only [Erasure.shape] at result
+    simp [Erasure.messageShape, Chip.rename, Erasure.chip, Compiled.shape_pack, args, result]
+  · intro mc hmc e
+    rcases Compiled.depth_claim (fresh_of_structural certified) hmc with ⟨_, member⟩ | ⟨inside, _⟩
+    · rw [Compiled.prepared_mapClaims] at member
+      have absent := Compiled.prepared_claim_channel prepared member
+      rw [e, rootIs] at absent
+      simp [found] at absent
+    · exact absurd (e ▸ inside) outside
+
+/-- `checkContext` of the structurally depth-certified system with the empty ROM,
+supporting exempt structurally-recursive SCCs. -/
+theorem context_of_compiled_structural {artifact : Artifact F}
+    (prepared : Physical.Prepared artifact) {cfg : Depth.Config}
+    (certified : Depth.Structural.certify cfg prepared.system = true)
+    {name : String} {wires : List (WireValue F)} {output : WireValue F}
+    {root : Message F}
+    (rooted : Depth.erase cfg root = Erasure.message artifact.system ⟨name, wires, output⟩)
+    (entryPlain : cfg.recursive name = false) (entryChip : (artifact.system.findChip? name).isSome = true) :
+    (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
+  rw [Compiled.root_eq rooted entryPlain entryChip]
+  refine System.checkContext_iff.mpr
+    ⟨?_, ?_, ?_, system_wellFormed_structural certified (Compiled.prepared_nodup prepared)⟩
+  · refine ⟨?_, ⟨_, Compiled.pack_decode _ _⟩⟩
+    intro a ha
+    simp only [List.mem_singleton] at ha
+    subst ha
+    exact ⟨_, Compiled.pack_decode _ _⟩
+  · intro a ha
+    simp only [List.mem_singleton] at ha
+    subst ha
+    exact Compiled.pack_pointerFree _ _
+  · exact Erasure.rawROM_valid (by intro a ha; simp at ha)
+
+/-- `Shaped.check` and `checkContext` over every chip of a grouped plan, generalized
+from `Depth.Certified` to `Physical.Prepared.DepthCertified` so exempt
+structurally-recursive SCCs are supported. -/
+theorem static_of_compiled_grouped_depthCertified {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Physical.Prepared.DepthCertified compiled prepared cfg)
+    {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id)
+    {name : String} (entry : name ∈ entries)
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message F}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (idOf : String → Nat) {bound : Nat}
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x < bound) :
+    Shaped.check (Depth.system cfg prepared.system) (allChips plan) idOf root bound = true ∧
+      (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
+  have entry' : name ∈ compiled.artifact.entries := by
+    rw [compiled.valid.entries_eq]; exact entry
+  have entryChip := compiled.valid.entry_chip entry
+  have sub : ∀ c ∈ allChips plan, c ∈ (Depth.system cfg prepared.system).chips := by
+    intro c hc
+    rcases List.mem_append.mp hc with hc | hc
+    · exact List.mem_of_find?_eq_some (plan.certificate.1 c hc)
+    · obtain ⟨p, hp, hc⟩ := List.mem_flatMap.mp hc
+      exact List.mem_of_find?_eq_some (plan.certificate.2.1 p hp c hc)
+  exact ⟨Compiled.Shaped.check_of (shaped_of_compiled_on_structural prepared certified.1 sub entry'
+      signed rooted outside entryPlain entryChip idOf bound chanIds chanBound),
+    context_of_compiled_structural prepared certified.1 rooted entryPlain entryChip⟩
+
+/-- Direct corollary of `static_of_compiled_grouped_depthCertified` from the
+executable exporter certificate `Physical.Prepared.checkDepthPlan`. -/
+theorem static_of_checkDepthPlan {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    {measures : Depth.Structural.Plan} {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id)
+    (certOK : prepared.checkDepthPlan compiled.inlined.program cfg measures plan = true)
+    {name : String} (entry : name ∈ entries)
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message F}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (idOf : String → Nat) {bound : Nat}
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x < bound) :
+    Shaped.check (Depth.system cfg prepared.system) (allChips plan) idOf root bound = true ∧
+      (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () :=
+  static_of_compiled_grouped_depthCertified compiled prepared
+    (Physical.Prepared.checkDepthPlan_sound certOK).1 plan entry signed rooted outside
+    entryPlain idOf chanIds chanBound
+
+/-- info: 'Aiur.Tiling.Grouped.static_of_compiled_grouped_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms static_of_compiled_grouped_depthCertified
+
+/-- info: 'Aiur.Tiling.Grouped.static_of_checkDepthPlan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms static_of_checkDepthPlan
+
+end DepthCertifiedStatic
+
+end Aiur.Tiling.Grouped

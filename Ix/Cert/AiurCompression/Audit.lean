@@ -46,8 +46,18 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
   in-circuit-pairing terminal; bridging to `CompressFinal::verify_v1` (and discharging the free
   stage-program implicits `wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc`) remains tracked open work.
 
+## Superseded headline
+`aiur_compression_l3_bn254_sound` is no longer pinned here or a root of
+`Ix.Cert.AiurCompressionClosureManifest`. Its hypothesis bundle `Bn254AiurCompressionTcbGaps`
+contains extraction bridges stating that every accepted stage proof has a witness, which is false
+for any computationally sound but not perfectly knowledge-sound argument
+(`IxCCAiur.Compression.ChainAudit.perfectExtraction_false_of_computationally_sound`); the theorem
+describes the toy models of `Consistency` only. The chain's soundness statement is
+`IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254`, a probability bound under named
+heuristic assumptions about the concrete-hash verifiers.
+
 ## Pinned Properties & Non-Vacuity Guarantee (Zero Custom Axioms)
-1. **Conditional L3 BN254 Model Soundness (`EndToEnd.lean`)**:
+1. **Conditional L3 BN254 Model (`EndToEnd.lean`, superseded, not pinned)**:
    `aiur_compression_l3_bn254_sound` composes the deferred-output `ix-aiur-scs-v1` outer relation
    with four abstract Aiur compression stages (`wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc`) and
    `ix_aggr` certification under both the deployed two-layer `WrapPolicy::statement_for` /
@@ -61,8 +71,8 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
    inhabit the complete `Bn254AiurCompressionTcbGaps` hypothesis bundle over a nontrivial pairing
    (`toyPairing_nontrivial`: `e(1, 1) ≠ 1`) with real kernel-compiled stage witnesses across all
    four stages (`GoldilocksWideStageWitness`, `Bn254GroupedWideStageWitness`,
-   `NarrowCompactStageWitness`, `PlonkSharedTerminalWitness`), AND prove `¬ Bn254AiurEscape` so
-   the main non-escape soundness conclusion is genuinely reachable.
+   `NarrowCompactStageWitness`, `PlonkSharedTerminalWitness`), AND prove that no run satisfies
+   `Bn254AiurEscape` so the main non-escape soundness conclusion is genuinely reachable.
 3. **Outer Deferred-Output PLONK SCS Relation & Negative Controls (`OuterRelation.lean`, `EndToEnd.lean`)**:
    `aiur_scs_outer_sound` models the deferred-output `ix-aiur-scs-v1` external-pairing contract
    (SHA-256 pinning of SCS and pairing parameters, `[statement_low, statement_high]` public limbs,
@@ -84,20 +94,24 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
    and exempt-SCC (`Physical.Prepared.DepthCertified`) compiler/tiling/PLONK soundness theorems.
 
 ## Per-Curve Coverage Fence
-- **BN254 (Full End-to-End + Constructive Consistency):** Full non-vacuous end-to-end soundness
-  (`aiur_compression_l3_bn254_sound`), constructive satisfiability for both statement policies
+- **BN254 (Constructive Consistency of the superseded model):** the superseded deferred-output
+  model (`aiur_compression_l3_bn254_sound`), constructive satisfiability for both statement policies
   (`bn254AiurCompression_consistent`, `bn254AiurCompression_singleLayer_consistent`), outer native
   PLONK SCS relation (`aiur_scs_outer_sound`), exact `MultiStark` AST pins, and all 4 exempt-SCC
   stage bridges.
-- **BLS12-381 (Proved Building Blocks; End-to-End Deferred):** Proved `StatementBinding` codecs,
-  Goldilocks-over-`Fr` no-wrap bounds, and statement-chain uniqueness; proved subgroup-enforced
-  L3 and `k`-stage deferred KZG folding + non-vacuity (`bls12381_l3_deferred_fold_sound`,
-  `bls12381_kstage_deferred_fold_sound`, `bls12381_kstage_deferred_fold_nonvacuous`); proved
-  canonical `5×u80` affine coordinate injectivity (`bls12381AffineU80_injective`); proved
-  exempt-SCC BLS12-381 shared-map PLONK SCS soundness (`plonk_shared_heap_sound_certified_bls12381`,
-  `plonk_shared_heap_sound_structural_bls12381`); and constructive 3-torsion rejection
-  (`negControl_bls12381_torsion_rejected`). No end-to-end BLS12-381 compression theorem is
-  claimed because `MultiStark` currently ships BN254 recursive KZG verifier templates only.
+- **BLS12-381 (Proved Building Blocks & Exact-AST Pins; End-to-End Deferred):** Proved
+  `StatementBinding` codecs, Goldilocks-over-`Fr` no-wrap bounds, and statement-chain uniqueness;
+  proved subgroup-enforced L3 and `k`-stage deferred KZG folding + non-vacuity
+  (`bls12381_l3_deferred_fold_sound`, `bls12381_kstage_deferred_fold_sound`,
+  `bls12381_kstage_deferred_fold_nonvacuous`); proved canonical `5×u80` affine coordinate
+  injectivity (`bls12381AffineU80_injective`); proved exempt-SCC BLS12-381 shared-map PLONK SCS
+  soundness (`plonk_shared_heap_sound_certified_bls12381`,
+  `plonk_shared_heap_sound_structural_bls12381`); proved direct pure-`Blake3.Pure.hash` exact-AST
+  pins for `MultiStark.{NarrowFixedBLS,FinalNarrowBLS}.{source,program}`
+  (`narrowFixedBLS{Source,Program}_exact_pinned`, `finalNarrowBLS{Source,Program}_ok_spec`,
+  `validateFinalNarrowConfigBLS_ok_spec`, `exactPinBLS_rejects_dropped_subgroup_check`); and
+  constructive 3-torsion rejection (`negControl_bls12381_torsion_rejected`). End-to-end BLS12-381
+  compression composition remains deferred.
 
 ## Relation to `IxCCAiur`
 For Lean-compiled compression stages emitted through `IxCCAiur`:
@@ -129,11 +143,14 @@ The open proof-engineering obligations and model boundaries are:
    `glKzgToGroupedWide` (Stage 2 KZG pairing ⇔ `Bn254GroupedWideStageWitness`),
    `wrapFriToWideGoldilocks` (Stage 1 Goldilocks MultiSTARK ⇔ `GoldilocksWideStageWitness`), and
    `rootFriToAggr` (Stage 0 root MultiSTARK ⇔ `AcceptedAggrTree`).
-3. **Pure-Lean `Blake3.Pure.hash` in Key-Embedding Templates:**
-   Replacing `@[extern]` `Blake3.Rust.hash` with `Blake3.Pure.hash` inside
-   `MultiStark.Compress{GLFixed,NarrowFixed,FinalNarrow}.source` so their runtime generators can
-   be pinned directly against `expected{CompressGLFixed,NarrowFixed,FinalNarrow}Template` without
-   importing `native_decide`.
+3. **CLOSED — Pure-Lean `Blake3.Pure.hash` in Key-Embedding Templates (BN254 & BLS12-381):**
+   `MultiStark.{CompressGLFixed,NarrowFixed,FinalNarrow,NarrowFixedBLS,FinalNarrowBLS}.{source,program}`
+   all use pure-Lean `Blake3.Pure.hash` and are exact-AST pinned directly against
+   `CompressGLFixedExactPinned`, `NarrowFixedExactPinned`, `FinalNarrowExactPinned`,
+   `NarrowFixedBLSExactPinned`, and `FinalNarrowBLSExactPinned`
+   (`compressGLFixed{Source,Program}_exact_pinned`, `narrowFixed{Source,Program}_exact_pinned`,
+   `finalNarrow{Source,Program}_ok_spec`, `narrowFixedBLS{Source,Program}_exact_pinned`,
+   `finalNarrowBLS{Source,Program}_ok_spec`) strictly within `[propext, Classical.choice, Quot.sound]`.
 4. **Standard Cryptographic Assumptions:**
    KZG trusted-setup SRS / AGM knowledge extraction, BLAKE3/SHA-256 collision resistance
    (explicitly disjuncted in `Bn254AiurEscape`), Fiat–Shamir ROM, and trusted artifact key
@@ -144,69 +161,7 @@ Every theorem pinned below depends STRICTLY on standard Lean axioms
 zero `native_decide`, zero `bv_decide`.
 -/
 
-/-! ## 1. End-to-End Soundness, Escape Non-Vacuity & Constructive Consistency -/
-
-/--
-info: @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound : ∀ {sha256 : List UInt8 → List UInt8}
-  {manifest : Ix.Cert.AiurCompression.StageManifest} {stmtPolicy : Ix.Cert.AiurCompression.StatementPolicy}
-  {rootClaimsBytes : List UInt8} {finalCfg : MultiStark.Final.Configuration}
-  {finalHeaders : List Ix.Cert.AiurCompression.NarrowClaimHeader}
-  {bp : Ix.Cert.Compression.OuterRelation.BilinearPairing} {vk : Ix.Cert.AiurCompression.AiurScsVerifyingKey bp sha256}
-  {packedCodec : Ix.Cert.AiurCompression.Bn254PackedAccCodec bp} {stmtLow stmtHigh : ℕ}
-  {wrapSrc : Aiur.Generic.Source MultiStark.F} {wrapEntries : List String}
-  {glSrc : Aiur.Generic.Source Ix.Cert.Compression.Foreign.BN254Fr} {glEntries : List String}
-  {narrowSrc : Aiur.Generic.Source Ix.Cert.Compression.Foreign.BN254Fr} {narrowEntries : List String}
-  {finalSrc : Aiur.Generic.Source Ix.Cert.Compression.Foreign.BN254Fr} {finalEntries : List String}
-  {sem :
-    Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-  {batchClaim :
-    ℕ →
-      Aggr.ValidatorMode Address →
-        (Address → Prop) → (Address → Prop) → (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-  {claimsBindStmt :
-    List UInt8 →
-      Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry →
-        Prop}
-  {ε : ℝ} (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
-  (gaps :
-    Ix.Cert.AiurCompression.Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes finalCfg finalHeaders
-      bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-      finalEntries sem batchClaim claimsBindStmt ε),
-  Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps ∨
-    Ix.Cert.AiurCompression.FinalNarrowConfigValid finalCfg finalHeaders ∧
-      manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
-        manifest.narrowKeyAnchors = manifest.outerPairingAnchors ∧
-          manifest.finalAnchors = manifest.outerPairingAnchors ∧
-            ∃ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
-              Aiur.Generic.SourceSemantics.EvalFn finalSrc.world Ix.Cert.AiurCompression.compressFinalNarrowEntry
-                  (Ix.Cert.AiurCompression.compressFinalArgs Ix.Cert.Compression.Foreign.BN254Fr stmtLow stmtHigh) []
-                  value₄ heap₄ ∧
-                gaps.FinalExecRel stmtLow stmtHigh value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords ∧
-                  finalPolicy = manifest.policy ∧
-                    Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors cur₂ = 1 ∧
-                      Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors prevAcc = 1 ∧
-                        ∃ value₃ heap₃ narrowPolicy w₁ cur₁,
-                          Aiur.Generic.SourceSemantics.EvalFn narrowSrc.world
-                              Ix.Cert.AiurCompression.compressNarrowFixedEntry
-                              (Ix.Cert.AiurCompression.compressNarrowArgs Ix.Cert.Compression.Foreign.BN254Fr
-                                finalCfg.policyDigest 1
-                                (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes))
-                              [] value₃ heap₃ ∧
-                            gaps.NarrowExecRel finalCfg.policyDigest
-                                (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes) value₃ heap₃
-                                narrowPolicy w₁ cur₁ ∧
-                              narrowPolicy = manifest.policy ∧
-                                prevAcc = ⋯ ∧
-                                  Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors cur₁ = 1 ∧ ⋯
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound
-
-/-- info: 'Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound
+/-! ## 1. Escape Non-Vacuity & Constructive Consistency of the Superseded Model -/
 
 /--
 info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : List UInt8 → List UInt8}
@@ -231,11 +186,11 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
       Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry →
         Prop}
-  {ε : ℝ} (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
+  (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
   (gaps :
     Ix.Cert.AiurCompression.Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes finalCfg finalHeaders
       bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-      finalEntries sem batchClaim claimsBindStmt ε),
+      finalEntries sem batchClaim claimsBindStmt),
   acc.provenScsBytes = vk.scsBytes →
     acc.provenPairingBytes = vk.pairingBytes →
       ∀
@@ -303,7 +258,7 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
                 gaps.GlExecRel (Ix.Cert.AiurCompression.rootStatementWords manifest.rootKeyPin rootClaimsBytes) value₂
                     heap₂ innerKeyBytes innerClaimsBytes →
                   Blake3.Pure.digest innerKeyBytes = manifest.rootKeyPin ∧ innerClaimsBytes = rootClaimsBytes) →
-          ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+          ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest
@@ -315,8 +270,9 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
 /--
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent : ∃ sha256 manifest wp rootClaimsBytes finalCfg
   finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-  finalEntries sem batchClaim claimsBindStmt ε acc gaps,
-  (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+  finalEntries sem batchClaim claimsBindStmt acc gaps,
+  (∃ P Q, bp.e P Q ≠ 1) ∧
+    ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent
@@ -332,8 +288,9 @@ info: 'Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent' depe
 /--
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent : ∃ sha256 manifest rootClaimsBytes
   finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries
-  finalSrc finalEntries sem batchClaim claimsBindStmt ε acc gaps,
-  (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+  finalSrc finalEntries sem batchClaim claimsBindStmt acc gaps,
+  (∃ P Q, bp.e P Q ≠ 1) ∧
+    ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent
@@ -613,6 +570,80 @@ info: @Ix.Cert.AiurCompression.finalSource_ok_spec : ∀ {cfg : MultiStark.Final
 #print axioms Ix.Cert.AiurCompression.finalSource_ok_spec
 
 /--
+info: Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned : ∀ (key : ByteArray),
+  Ix.Cert.AiurCompression.CompressGLFixedExactPinned (MultiStark.CompressGLFixed.source key)
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned
+
+/--
+info: Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned : ∀ (key : ByteArray),
+  Ix.Cert.AiurCompression.CompressGLFixedExactPinned (MultiStark.CompressGLFixed.program key)
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned
+
+/--
+info: Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned : ∀ (key : ByteArray),
+  Ix.Cert.AiurCompression.NarrowFixedExactPinned (MultiStark.NarrowFixed.source key)
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned
+
+/--
+info: @Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned : ∀ {key : ByteArray}
+  {prog : Aiur.Modules.Program MultiStark.BN.F},
+  MultiStark.NarrowFixed.program key = Except.ok prog → Ix.Cert.AiurCompression.NarrowFixedExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned
+
+/--
+info: @Ix.Cert.AiurCompression.finalNarrowSource_ok_spec : ∀ {cfg : MultiStark.Final.Configuration}
+  {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray} {prog : Aiur.Modules.Program ℕ},
+  MultiStark.FinalNarrow.source cfg headers key = Except.ok prog →
+    Ix.Cert.AiurCompression.FinalNarrowConfigValid cfg (List.map (fun h => { tag := h.tag, key := h.key, values := h.values }) headers) ∧
+      Ix.Cert.AiurCompression.FinalNarrowExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.finalNarrowSource_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.finalNarrowSource_ok_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.finalNarrowSource_ok_spec
+
+/--
+info: @Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec : ∀ {cfg : MultiStark.Final.Configuration}
+  {lines : List (List ℕ)} {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+  {prog : Aiur.Modules.Program MultiStark.BN.F},
+  MultiStark.FinalNarrow.program cfg lines headers key = Except.ok prog →
+    Ix.Cert.AiurCompression.FinalNarrowConfigValid cfg (List.map (fun h => { tag := h.tag, key := h.key, values := h.values }) headers) ∧
+      Ix.Cert.AiurCompression.FinalNarrowExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec
+
+/--
 info: Ix.Cert.AiurCompression.exactPin_rejects_dropped_anchor_check : ¬Ix.Cert.AiurCompression.FinalNarrowExactPinned
     Ix.Cert.AiurCompression.mutatedFinalNarrowNoAnchorCheck
 -/
@@ -665,6 +696,88 @@ info: @Ix.Cert.AiurCompression.validateFinalNarrowConfig_ok_spec : ∀ {cfg : Mu
 /-- info: 'Ix.Cert.AiurCompression.validateFinalNarrowConfig_rejects_wrong_header_width' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.AiurCompression.validateFinalNarrowConfig_rejects_wrong_header_width
+
+/--
+info: Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned : ∀ (key : ByteArray),
+  Ix.Cert.AiurCompression.NarrowFixedBLSExactPinned (MultiStark.NarrowFixedBLS.source key)
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned
+
+/--
+info: @Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned : ∀ {key : ByteArray}
+  {prog : Aiur.Modules.Program MultiStark.BLS.F},
+  MultiStark.NarrowFixedBLS.program key = Except.ok prog → Ix.Cert.AiurCompression.NarrowFixedBLSExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned
+
+/-- info: 'Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned
+
+/--
+info: @Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec : ∀ {cfg : MultiStark.Final.Configuration}
+  {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray} {prog : Aiur.Modules.Program ℕ},
+  MultiStark.FinalNarrowBLS.source cfg headers key = Except.ok prog →
+    Ix.Cert.AiurCompression.FinalNarrowConfigValidBLS cfg
+        (List.map (fun h => { tag := h.tag, key := h.key, values := h.values }) headers) ∧
+      Ix.Cert.AiurCompression.FinalNarrowBLSExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec
+
+/--
+info: @Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec : ∀ {cfg : MultiStark.Final.Configuration}
+  {lines : List (List ℕ)} {headers : List MultiStark.FinalNarrow.Header} {key : ByteArray}
+  {prog : Aiur.Modules.Program MultiStark.BLS.F},
+  MultiStark.FinalNarrowBLS.program cfg lines headers key = Except.ok prog →
+    Ix.Cert.AiurCompression.FinalNarrowConfigValidBLS cfg
+        (List.map (fun h => { tag := h.tag, key := h.key, values := h.values }) headers) ∧
+      Ix.Cert.AiurCompression.FinalNarrowBLSExactPinned prog
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec
+
+/--
+info: Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check : ¬Ix.Cert.AiurCompression.FinalNarrowBLSExactPinned
+    Ix.Cert.AiurCompression.mutatedFinalNarrowBLSNoSubgroupCheck
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check
+
+/-- info: 'Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check
+
+/--
+info: @Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec : ∀ {cfg : MultiStark.Final.Configuration}
+  {headers : List Ix.Cert.AiurCompression.NarrowClaimHeader},
+  Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS cfg headers = Except.ok () →
+    Ix.Cert.AiurCompression.FinalNarrowConfigValidBLS cfg headers
+-/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec
+
+/-- info: 'Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_rejects_wrong_widths' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_rejects_wrong_widths
 
 /-! ## 4. Statement Binding, Codecs, Policy & Manifest Integrity -/
 

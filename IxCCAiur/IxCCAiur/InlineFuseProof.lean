@@ -111,6 +111,107 @@ def WorldProvidesFn (world : World F) (name : String) (paramNames : List String)
     args.length = paramNames.length →
     world.prepare name args = .ok ([], paramNames.zip args, body)
 
+mutual
+
+/-- Core type contains no `.enum` constructors (so every value of that type is
+automatically `Generic.wellFormed` under any enum environment). -/
+def isEnumFreeCoreTy : Aiur.Ty → Bool
+  | .field | .ptr _ => true
+  | .tuple ts => isEnumFreeCoreTyList ts
+  | .enum _ => false
+
+def isEnumFreeCoreTyList : List Aiur.Ty → Bool
+  | [] => true
+  | t :: ts => isEnumFreeCoreTy t && isEnumFreeCoreTyList ts
+
+end
+
+omit [Field F] [DecidableEq F] in
+theorem isEnumFreeCoreTyList_iff {ts : List Aiur.Ty} :
+    isEnumFreeCoreTyList ts = true ↔ ∀ t ∈ ts, isEnumFreeCoreTy t = true := by
+  induction ts with
+  | nil => simp [isEnumFreeCoreTyList]
+  | cons t ts ih => simp [isEnumFreeCoreTyList, ih]
+
+omit [Field F] [DecidableEq F] in
+theorem wellFormed_of_enumFreeCoreTy (enums : String → Option Aiur.EnumDecl) :
+    ∀ (v : SourceValue F), isEnumFreeCoreTy v.type = true → Generic.wellFormed enums v = true
+  | .field _, _ => by simp [Generic.wellFormed]
+  | .ptr _ _, _ => by simp [Generic.wellFormed]
+  | .construct _ _ _, h => by simp [Value.type, isEnumFreeCoreTy] at h
+  | .tuple xs, h => by
+    simp only [Value.type, isEnumFreeCoreTy, isEnumFreeCoreTyList_iff, List.mem_map] at h
+    rw [Generic.wellFormed, List.all_eq_true]
+    intro b hb
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
+    have hsz : sizeOf x < sizeOf (Value.tuple xs) := by
+      have := List.sizeOf_lt_of_mem hx
+      simp [Value.tuple.sizeOf_spec]; omega
+    exact wellFormed_of_enumFreeCoreTy enums x (h x.type ⟨x, hx, rfl⟩)
+termination_by v _ => sizeOf v
+
+/-- Typed constructive converse of `WorldHasFn`, matching `SourceFunction.prepare`
+(`Aiur/Generic/Runtime.lean:94-98`): `world` prepares non-generic function `nm` on any
+argument list whose core types match `params.map Prod.snd`. -/
+def WorldProvidesFnTyped (world : World F) (nm : String)
+    (params : List (String × Aiur.Ty)) (body : Aiur.Generic.Expr F) : Prop :=
+  ∀ args : List (SourceValue F),
+    args.map Value.type = params.map Prod.snd →
+    world.prepare nm args = .ok ([], (params.map Prod.fst).zip args, body)
+
+omit [Field F] [DecidableEq F] in
+theorem WorldProvidesFn.toTyped {world : World F} {nm : String}
+    {params : List (String × Aiur.Ty)} {body : Aiur.Generic.Expr F}
+    (h : WorldProvidesFn world nm (params.map Prod.fst) body) :
+    WorldProvidesFnTyped world nm params body := by
+  intro args hty
+  have hlen : args.length = (params.map Prod.fst).length := by
+    have := congrArg List.length hty
+    simpa using this
+  exact h args hlen
+
+omit [Field F] in
+/-- Any non-generic enum-free-parameter function present in a prepared `Generic.Source F`
+satisfies `WorldProvidesFnTyped` on `s.world`, matching `SourceFunction.prepare` verbatim. -/
+theorem worldProvidesFnTyped_of_findFunction (s : Generic.Source F) {nm : String}
+    {f : Generic.Function F} (hnoDollar : nm.toList.head? ≠ some '$')
+    (hfind : s.program.findFunction? nm = some f) (htp : f.typeParams = [])
+    (hef : ∀ p ∈ f.params, isEnumFreeCoreTy (p.2.subst []).toCore = true) :
+    WorldProvidesFnTyped s.world nm
+      (f.params.map fun (n, t) => (n, (t.subst []).toCore)) f.body := by
+  intro args hty
+  have hsym : Instance.ofSymbol nm = .ok ⟨nm, []⟩ := by
+    unfold Instance.ofSymbol
+    cases hl : nm.toList with
+    | nil => rfl
+    | cons c cs =>
+      rw [hl] at hnoDollar
+      have hc : c ≠ '$' := by simpa using hnoDollar
+      simp [hc]
+  have hsf : s.program.sourceFunction? nm =
+      some { types := [], params := f.params.map fun (n, t) => (n, (t.subst []).toCore),
+             body := f.body } := by
+    unfold Program.sourceFunction?
+    rw [hsym]
+    simp [Except.toOption, hfind, arguments, htp, pure, Except.pure, bind, Except.bind]
+  have hwf : (args.map (Generic.wellFormed s.program.enum?)).all id = true := by
+    rw [List.all_eq_true]
+    intro b hb
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hb
+    have hat : a.type ∈ args.map Value.type := List.mem_map.mpr ⟨a, ha, rfl⟩
+    rw [hty, List.mem_map] at hat
+    obtain ⟨⟨n, ct⟩, hmem, hact⟩ := hat
+    rw [List.mem_map] at hmem
+    obtain ⟨p, hp, hpeq⟩ := hmem
+    have hct : a.type = (p.2.subst []).toCore := by
+      have h1 : (p.2.subst []).toCore = ct := congrArg Prod.snd hpeq
+      exact hact.symm.trans h1.symm
+    exact wellFormed_of_enumFreeCoreTy s.program.enum? a (by rw [hct]; exact hef p hp)
+  have hty' : (List.map (fun x => (x.1, (x.2.subst []).toCore)) f.params).map Prod.snd =
+      args.map Value.type := hty.symm
+  simp only [Generic.Source.world, sourceWorld, hsf, SourceFunction.prepare, hty', hwf,
+    and_self, ↓reduceIte]
+
 /-- Every function in `fns` is bound in `world` under `Prog::<name>` (inversion direction). -/
 def WorldHasFns (world : World F) (fns : List Fn) : Prop :=
   ∀ f ∈ fns, WorldHasFn world (qualified f.name) (f.params.map Prod.fst) (qualifyExprF F f.body)
@@ -1512,8 +1613,8 @@ structure U32WorldSpec (world : World F) : Prop where
   -- Constructive forward builders (for backward simulation of folds, fusions & cancellations):
   compact_mk : ∀ n w h, isU32Val n w →
     EvalFn world "UInt32::compact" [w] h (.field (n : F)) h
-  compact_field_mk : ∀ v h,
-    EvalFn world "UInt32::compact_field" [v] h v h
+  compact_field_mk : ∀ (x : F) h,
+    EvalFn world "UInt32::compact_field" [.field x] h (.field x) h
   from_fields_mk : ∀ n w h, isU32Val n w →
     EvalFn world "UInt32::from_fields" [w] h w h
   from_field_mk : ∀ n w h, isU32Val n w →
@@ -1535,12 +1636,13 @@ structure U32WorldSpec (world : World F) : Prop where
     isU32Val ((a <<< (b % 32)) % U32.base) wr →
     EvalFn world (qualified "u32_shl") [wa, wb] h wr h
 
-/-- Constructive `UInt32::compact_field` bridge directly from its library body. -/
+/-- Constructive `UInt32::compact_field` bridge directly from its library body
+(typed on `Field`, matching `opaque type Compact = Field` in `Aiur.Library.U32`). -/
 theorem evalFn_compact_field_mk {world : World F}
-    (hprov : WorldProvidesFn world "UInt32::compact_field" ["word"] (.var "word"))
-    (v : SourceValue F) (h : Heap F) :
-    EvalFn world "UInt32::compact_field" [v] h v h :=
-  .intro (hprov [v] rfl) (.var (by simp))
+    (hprov : WorldProvidesFnTyped world "UInt32::compact_field" [("word", .field)] (.var "word"))
+    (x : F) (h : Heap F) :
+    EvalFn world "UInt32::compact_field" [.field x] h (.field x) h :=
+  .intro (hprov [.field x] (by simp [Value.type])) (.var (by simp))
 
 /-- Constructive `UInt32::compact` bridge directly from its library body. -/
 theorem evalFn_compact_mk {world : World F}
@@ -1712,7 +1814,7 @@ theorem evalFn_u32_of_field_mk {world : World F}
                  .field c4, .field c5, .field c6, .field c7]) = true)
     (hff : ∀ k w h, isU32Val k w → EvalFn world "UInt32::from_fields" [w] h w h)
     (hcmp : ∀ k w h, isU32Val k w → EvalFn world "UInt32::compact" [w] h (.field (k : F)) h)
-    (hcf : ∀ v h, EvalFn world "UInt32::compact_field" [v] h v h)
+    (hcf : ∀ (x : F) h, EvalFn world "UInt32::compact_field" [.field x] h (.field x) h)
     {n : Nat} (hn : n < natLimit) {w : SourceValue F} (hw : isU32Val (n % U32.base) w)
     (h : Heap F) :
     EvalFn world (qualified "u32_of_field") [.field (n : F)] h w h := by
@@ -1915,7 +2017,7 @@ theorem U32WorldSpec.transfer {w0 w' : World F} {fns : List Fn}
       u8_and := fun a b h r h' ha hb ev => spec.u8_and a b h r h' ha hb (toW0 _ _ _ _ _ rfl ev)
       u8_or := fun a b h r h' ha hb ev => spec.u8_or a b h r h' ha hb (toW0 _ _ _ _ _ rfl ev)
       compact_mk := fun n w h hw => toW' _ _ _ _ _ rfl (spec.compact_mk n w h hw)
-      compact_field_mk := fun v h => toW' _ _ _ _ _ rfl (spec.compact_field_mk v h)
+      compact_field_mk := fun x h => toW' _ _ _ _ _ rfl (spec.compact_field_mk x h)
       from_fields_mk := fun n w h hw => toW' _ _ _ _ _ rfl (spec.from_fields_mk n w h hw)
       from_field_mk := fun n w h hw => toW' _ _ _ _ _ rfl (spec.from_field_mk n w h hw)
       u32_of_field_mk := fun n w h hn hw => hToW' _ _ _ _ _ (Or.inl rfl) (spec.u32_of_field_mk n w h hn hw)
@@ -14673,7 +14775,7 @@ theorem evalExpr_isPureCtorOrVar {world : World F} {enums : List Aiur.Generic.En
           show qualifyName "UInt32::compact" = "UInt32::compact" from rfl]
         refine .call (.cons (.call (.cons (.var hfound) .nil)
             (by simpa [instanceName, Instance.symbol] using spec.compact_mk n w h hn)) .nil)
-          (by simpa [instanceName, Instance.symbol] using spec.compact_field_mk (.field (n : F)) h)
+          (by simpa [instanceName, Instance.symbol] using spec.compact_field_mk (n : F) h)
       | _ => rw [hmc] at hpure; cases hpure
   | global _ _ | control _ _ | tuple _ | array _ | constructAs _ _ _ _ | record _ _
   | update _ _ | builtin _ _ | «repeat» _ _ | index _ _ | slice _ _ _ | member _ _
@@ -15064,7 +15166,7 @@ theorem evalExpr_simpExpr_backward {world : World F} {enums : List Aiur.Generic.
           show qualifyName "UInt32::compact" = "UInt32::compact" from rfl]
         refine .call (.cons (.call (.cons ev .nil)
             (by simpa [instanceName, Instance.symbol] using spec.compact_mk n r h' hrU32)) .nil)
-          (by simpa [instanceName, Instance.symbol] using spec.compact_field_mk (.field (n : F)) h')
+          (by simpa [instanceName, Instance.symbol] using spec.compact_field_mk (n : F) h')
       have evArgs' : EvalArgs world [] locOpt ((simpExprList fuel a c m xs).map (qualifyExprF F)) h [.field (n : F)] h' := by
         rw [hxs, simpExprList, simpExprList, List.map_cons, List.map_nil]
         exact .cons evArg' .nil
@@ -16263,3 +16365,7 @@ end IxCC.AiurBackend.InlineFuseProof
 /-- info: 'IxCC.AiurBackend.InlineFuseProof.inlineFuse_entry_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.inlineFuse_entry_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.worldProvidesFnTyped_of_findFunction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCC.AiurBackend.InlineFuseProof.worldProvidesFnTyped_of_findFunction

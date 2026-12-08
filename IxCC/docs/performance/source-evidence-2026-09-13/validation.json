@@ -169,7 +169,7 @@
     "--print-build-logs"
   ],
   "completed_utc": "2026-09-13T13:36:59.335276+00:00",
-  "cwd": "/home/jcb/projects/ix/IxCC",
+  "cwd": "<REPO>/IxCC",
   "existing_modular_golden_and_rebuilt_baseline_bytes_exact": true,
   "exit_code": 0,
   "fence_sha256": "94865b0af769aceb956d4a7e500cf48dc3aee665e40698abc8dae62a31c514e1",

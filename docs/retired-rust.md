@@ -36,7 +36,7 @@ kernel's egress to Lean declarations.
   `initstd-reference` through `compile-lean --rust-check`, and the merge-queue
   `--ignored compile` over the test environment).
 - **Performance reference.** It remains the speed to aim at. In the
-  historical runs of [BENCHMARKS.md](../BENCHMARKS.md) ("Compilation", an
+  historical runs of [BENCHMARKS-2026-08-07.md](archive/BENCHMARKS-2026-08-07.md) ("Compilation", an
   older pipeline), it compiled, serialized and wrote Mathlib in 63.6 s, where
   the Lean compile phase took 723.0 s; Init+Std took 4.70 s against 39.9 s.
   At the sharing cutover the Lean compile phase took 556.658 s on Mathlib's

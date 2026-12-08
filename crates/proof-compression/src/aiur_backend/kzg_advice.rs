@@ -178,7 +178,7 @@ pub fn register_for<C: AiurCurve>(
     Type::Field,
     Type::Tuple { items: vec![Type::Field; 2] },
     |[value]| {
-      use crate::recursive::native_field::{integer, scalar};
+      use crate::aiur_backend::native_field::{integer, scalar};
       let value = integer::<C>(value);
       if value.bits() > 80 {
         return Err("KZG MSM limb exceeds 80 bits".into());
@@ -217,7 +217,7 @@ pub fn register_for<C: AiurCurve>(
     fields4.clone(),
     Type::Tuple { items: vec![fields4; 2] },
     |input| {
-      use crate::recursive::native_field::{integer, scalar};
+      use crate::aiur_backend::native_field::{integer, scalar};
       let radix = BigUint::from(1u8) << 80usize;
       let mask = &radix - 1u8;
       let maximum = BigUint::from_bytes_le(&C::Fr::MODULUS.to_bytes_le()) - 1u8;

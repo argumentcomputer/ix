@@ -1,10 +1,10 @@
 import IxVM.Field
 import Aiur.Library.U8
+import Aiur.Library.U8.StaticTables
 
-/-! The checked IxVM program's tables, from the table generator
-(`Aiur.Library.U8.tables`): the byte tables of the module `UInt8`, with their
-elaborated row types and their rows over `F`. The test suite
-`ixvm-source` checks that they are the native preparation's. -/
+/-! The checked IxVM (`IxVM-A`) program's tables, re-exported from the neutral byte-table
+module (`Aiur.Library.U8.StaticTables`). The test suite `ixvm-source` checks that they are
+the native preparation's. -/
 
 namespace IxVM
 open Aiur.Generic
@@ -12,14 +12,9 @@ open Aiur.Generic
 /-- The elaborated row types of the byte tables, in the generator's order:
 `UInt8::U8` is the opaque alias of `Field`, and `Parts4`, `Parts7` of
 `(Field, Field)`. -/
-def tableRowTypes : List Ty :=
-  [.tuple [.field], .field, .array .field 8, .tuple [.field, .field], .tuple [], .field,
-    .tuple [.field, .field], .tuple [.field, .field], .tuple [.field, .field],
-    .tuple [.field, .field], .tuple [.field, .field], .tuple [.field], .field]
+abbrev tableRowTypes : List Ty := Aiur.Library.U8.StaticTables.tableRowTypes
 
 /-- The prepared program's tables. -/
-def genericTables : List (Aiur.Generic.Table F) :=
-  (Aiur.Library.U8.tables.zip tableRowTypes).map fun (t, rowType) =>
-    { name := "UInt8::" ++ t.name, rowType, rows := t.rows.map (Aiur.Generic.Expr.map Nat.cast) }
+abbrev genericTables : List (Aiur.Generic.Table F) := Aiur.Library.U8.StaticTables.genericTables
 
 end IxVM

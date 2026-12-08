@@ -67,40 +67,12 @@ module StarkHash {
        [h[6][0], h[6][1], h[6][2], h[6][3], h[7][0], h[7][1], h[7][2], h[7][3]]]
     }
 
-  inline fn digest_to_b3(a: ProofDeserialize::Digest) -> [UInt32::U32; 8] {
-      [UInt32::from_bytes([a[0][0], a[0][1], a[0][2], a[0][3]]),
-       UInt32::from_bytes([a[0][4], a[0][5], a[0][6], a[0][7]]),
-       UInt32::from_bytes([a[1][0], a[1][1], a[1][2], a[1][3]]),
-       UInt32::from_bytes([a[1][4], a[1][5], a[1][6], a[1][7]]),
-       UInt32::from_bytes([a[2][0], a[2][1], a[2][2], a[2][3]]),
-       UInt32::from_bytes([a[2][4], a[2][5], a[2][6], a[2][7]]),
-       UInt32::from_bytes([a[3][0], a[3][1], a[3][2], a[3][3]]),
-       UInt32::from_bytes([a[3][4], a[3][5], a[3][6], a[3][7]])]
-    }
-
-  inline fn b3_words_eq(a: [UInt32::U32; 8], b: [UInt32::U32; 8]) -> Field {
-      let e0 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[0])) - UInt32::compact_field(UInt32::compact(b[0])));
-      let e1 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[1])) - UInt32::compact_field(UInt32::compact(b[1])));
-      let e2 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[2])) - UInt32::compact_field(UInt32::compact(b[2])));
-      let e3 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[3])) - UInt32::compact_field(UInt32::compact(b[3])));
-      let e4 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[4])) - UInt32::compact_field(UInt32::compact(b[4])));
-      let e5 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[5])) - UInt32::compact_field(UInt32::compact(b[5])));
-      let e6 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[6])) - UInt32::compact_field(UInt32::compact(b[6])));
-      let e7 = Fields::is_zero(UInt32::compact_field(UInt32::compact(a[7])) - UInt32::compact_field(UInt32::compact(b[7])));
-      Fields::is_zero(8 - (e0 + e1 + e2 + e3 + e4 + e5 + e6 + e7))
-    }
-
-  fn digest_eq(ap: &[UInt32::U32; 8], bp: &[UInt32::U32; 8]) -> Field {
+  fn digest_eq(ap: ProofDeserialize::DigestP, bp: ProofDeserialize::DigestP) -> Field {
       let a = (*(ap));
       let b = (*(bp));
-      b3_words_eq(a, b)
-    }
-
-  fn digest_eq_cap(ap: ProofDeserialize::DigestP, bp: &[UInt32::U32; 8]) -> Field {
-      let a = digest_to_b3((*(ap)));
-      let b = (*(bp));
-      b3_words_eq(a, b)
-    }
+      UInt64::eq(a[0], b[0]) * UInt64::eq(a[1], b[1]) *
+      UInt64::eq(a[2], b[2]) * UInt64::eq(a[3], b[3])
+  }
 
   fn b3_dk_next_layer(key_cv: &[UInt32::U32; 8], layer: Blake3::Layer, digest: [UInt32::U32; 8], root: Field) -> (Blake3::MaybeDigest, Blake3::Layer) {
       match (*(layer)) {

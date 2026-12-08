@@ -1,5 +1,6 @@
 import IxCCGrounding.Lits
 import IxCC.Src.Word
+import IxCC.Ground.WordCheck
 
 /-!
 # The word equations' `Nat` formulas (`IxCCGrounding.WordForm`, step W)
@@ -19,47 +20,7 @@ open Ix.Kernel
 open Ix.Kernel.SetTheory
 open IxCC.Src (PrimOp Width WordOp)
 
-/-- A `Nat` formula over two variables. -/
-inductive NForm where
-  | x | y
-  | lit (n : Nat)
-  | op (o : PrimOp) (a b : NForm)
-  deriving Inhabited
-
-namespace NForm
-
-/-- The arithmetic operations a formula may use (each a binary role with a `Nat` result). -/
-def arith : PrimOp → Bool
-  | .add | .sub | .mul | .div | .mod | .land | .lor | .xor | .shiftLeft | .shiftRight => true
-  | _ => false
-
-/-- Lean's `Nat` function of an arithmetic operation. -/
-def natOp : PrimOp → Nat → Nat → Nat
-  | .add, a, b => a + b | .sub, a, b => a - b | .mul, a, b => a * b | .div, a, b => a / b
-  | .mod, a, b => a % b | .land, a, b => a &&& b | .lor, a, b => a ||| b | .xor, a, b => a ^^^ b
-  | .shiftLeft, a, b => a <<< b | .shiftRight, a, b => a >>> b
-  | _, _, _ => 0
-
-/-- The formula as a kernel term, `ex` and `ey` for the variables. -/
-def toK (ex ey : KExpr) : NForm → KExpr
-  | .x => ex | .y => ey | .lit n => litE n
-  | .op o a b => .app (.app (.const (primKey o) []) (a.toK ex ey)) (b.toK ex ey)
-
-def val (vx vy : Nat) : NForm → Nat
-  | .x => vx | .y => vy | .lit n => n
-  | .op o a b => natOp o (a.val vx vy) (b.val vx vy)
-
-/-- Every operation arithmetic. -/
-def ok : NForm → Bool
-  | .op o a b => arith o && a.ok && b.ok
-  | _ => true
-
-/-- The operations a formula uses. -/
-def ops : NForm → List PrimOp
-  | .op o a b => o :: (a.ops ++ b.ops)
-  | _ => []
-
-end NForm
+-- `NForm` lives in production `IxCC.Ground.WordCheck`.
 
 theorem shiftRight_eval2 (a b : Nat) :
     (if a.log2 < b then 0 else a / 2 ^ b) = a >>> b := by
@@ -129,36 +90,7 @@ end Den
 
 /-! ## The formula each primitive operation's theorem states -/
 
-open NForm in
-/-- `Table.wordEqnType`'s right-hand side as a formula (`x`, `y` the theorem's variables); the
-decisions have none. For `toNat` it is the `Nat` result; for `ofNat` the bridge's reduced number. -/
-def spec (w : Width) : WordOp → Option NForm
-  | o =>
-    let S := NForm.lit w.size
-    let xm := NForm.op .mod .x S
-    let ym := NForm.op .mod .y S
-    let red := fun (e : NForm) => NForm.op .mod e S
-    match o with
-    | .add => some (red (.op .add xm ym))
-    | .sub => some (red (.op .add (.op .sub S ym) xm))
-    | .mul => some (red (.op .mul xm ym))
-    | .div => some (.op .div xm ym)
-    | .mod => some (.op .mod xm ym)
-    | .land => some (.op .land xm ym)
-    | .lor => some (.op .lor xm ym)
-    | .xor => some (.op .xor xm ym)
-    | .shiftLeft => some (red (.op .shiftLeft xm (.op .mod ym (.lit w.bits))))
-    | .shiftRight => some (.op .shiftRight xm (.op .mod ym (.lit w.bits)))
-    | .complement => some (.op .xor (.lit (w.size - 1)) xm)
-    | .neg => some (red (.op .sub S xm))
-    | .convert w' => some (if w.bits ≤ w'.bits then xm else .op .mod xm (.lit w'.size))
-    | .toNat => some xm
-    | .ofNat => some xm
-    | .mulWideLo => some (red (.op .mul xm ym))
-    | .mulWideHi => some (.op .div (.op .mul xm ym) S)
-    | .decEq | .decLt | .decLe
-    | .clz64 | .divWideQ | .divWideR
-    | .addCarryLo | .addCarryOut | .subBorrowLo | .subBorrowOut => none
+-- `spec` lives in production `IxCC.Ground.WordCheck`.
 
 /-- **At words below the size, the theorem's formula is `WordOp.eval`'s number** (for `ofNat`, `x`
 any number). -/

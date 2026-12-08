@@ -613,8 +613,31 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
       let metaLen := (← _root_.Ixon.getTagN 0).value
       _root_.Ixon.checkCount metaLen
       skipBytes metaLen.toNat
-      if let (some nm, some addr) := (nameRev[nameIdx]?, constOrder[constRank]?) then
-        out := out.insert nm addr
+      let some nm := nameRev[nameIdx]?
+        | throw s!"§5 out-of-bounds name index {nameIdx} (names: {nameRev.size})"
+      let some addr := constOrder[constRank]?
+        | throw s!"§5 out-of-bounds constant rank {constRank} (consts: {constOrder.size})"
+      out := out.insert nm addr
+    -- Valid metadata either ends immediately after §5 (minimal §4/§5 tables) or
+    -- continues with §6 comms (`numComms × 96` bytes) and an optional framed §7
+    -- circuit-metadata section (`TagN(4, 0xE, 24)` + length-prefixed payload),
+    -- followed immediately by EOF. Reject any truncated or unexpected trailing bytes.
+    let st ← get
+    if st.idx < st.bytes.size then
+      let numComms := (← _root_.Ixon.getTagN 0).value
+      _root_.Ixon.checkCount numComms 96
+      skipBytes (numComms.toNat * 96)
+      let st6 ← get
+      if st6.idx < st6.bytes.size then
+        let tag ← _root_.Ixon.getTagN 4
+        if tag.flag != 0xE || tag.value != 24 then
+          throw s!"unexpected trailing bytes after §6 comms ({st6.bytes.size - st6.idx} remaining)"
+        let payloadLen := (← _root_.Ixon.getTagN 0).value
+        _root_.Ixon.checkCount payloadLen 1
+        skipBytes payloadLen.toNat
+        let st7 ← get
+        if st7.idx != st7.bytes.size then
+          throw s!"unexpected trailing bytes after §7 section ({st7.bytes.size - st7.idx} remaining)"
     return out
   match parseMeta.run { bytes := env.metadata, idx := 0 } with
   | .ok m _ => .ok m
@@ -793,5 +816,46 @@ def normalizeEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String :
     return (Hints.toK1Json hints "<ix/compile-equations/2>", true)
   else
     return (j, false)
+
+section ExtractNamedMapTests
+
+private def testAddr0 : Ixon.Address := Ixon.Address.replicate 1
+
+private def testEnv (metaBytes : ByteArray) : V3.Env :=
+  { consts := (Src.AddrMap.empty : Src.AddrMap ByteArray).insert testAddr0 ByteArray.empty
+    metadata := metaBytes }
+
+private def mkTestMeta (nameIdx constRank : UInt8) (tail : ByteArray := .empty) : ByteArray :=
+  -- §4: 1 string name "f"
+  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
+  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
+  ByteArray.mk #[1, 0x66] ++
+  -- §5: 1 named entry (nameIdx, constRank, hint=0, metaLen=0)
+  ByteArray.mk #[1, nameIdx, constRank, 0, 0] ++
+  tail
+
+-- Empty metadata returns empty map cleanly.
+#guard match extractNamedMap (testEnv .empty) with | .ok m => m.isEmpty | .error _ => false
+-- Valid §4/§5 metadata extracts ("f" → testAddr0).
+#guard match extractNamedMap (testEnv (mkTestMeta 0 0)) with
+  | .ok m => m["f"]? == some testAddr0 | .error _ => false
+-- Valid §4/§5 + §6 (empty comms) passes.
+#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0]))) with
+  | .ok m => m["f"]? == some testAddr0 | .error _ => false
+-- Valid §4/§5 + §6 (empty comms) + framed §7 section passes.
+#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 2, 0xAA, 0xBB]))) with
+  | .ok m => m["f"]? == some testAddr0 | .error _ => false
+-- Out-of-bounds nameIdx fails closed.
+#guard !(extractNamedMap (testEnv (mkTestMeta 1 0))).isOk
+-- Out-of-bounds constRank fails closed.
+#guard !(extractNamedMap (testEnv (mkTestMeta 0 1))).isOk
+-- Unexpected trailing bytes after §5 (truncated §6) fail closed.
+#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[1, 0xFF])))).isOk
+-- Unexpected trailing bytes after §6 (non-§7) fail closed.
+#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xFF])))).isOk
+-- Unexpected trailing bytes after §7 fail closed.
+#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 1, 0xAA, 0xBB])))).isOk
+
+end ExtractNamedMapTests
 
 end IxCC.Src.AutoHints

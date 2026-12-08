@@ -1,12 +1,16 @@
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.LookupsPlain
 import CertiFriP3.DomainSep
+import CertiFriP3.Wire
 
 /-! # Multi-STARK Binary Wire Decoders (`Ix.Cert.MultiStark.Wire`)
 
 Exact, Mathlib-free binary decoders matching Protocol `v6` (`Fp^3`, `FriBatching::Tensor`):
-1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format):
-   - strict `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format)
+   for keys without stage-1 pinning:
+   - strict key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+   - the eighth header parameter, the stage-1 pinning flag, is `0` (`rawKeyFlagWord`); keys with
+     the flag set are verified by `Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned`;
    - canonical `ConstSmall`/`ConstBig` field encodings (rejecting `ConstBig ≤ 0xFFFF` and `≥ p`);
    - preprocessed width/height consistency and power-of-two height;
    - `1 ≤ lookupGroupSize ≤ MAX_LOOKUP_GROUP` (`8`);
@@ -34,6 +38,17 @@ def MAX_PROOF_OF_WORK_BITS : Nat := 32
 /-- Maximum per-node degree multiple matching `recompute_degrees`'s `u32` arithmetic
 (`crates/stark-key/src/lib.rs`). -/
 def MAX_NODE_DEGREE : Nat := 0xFFFFFFFF
+
+/-- Offset of the stage-1 pinning flag in a dense `v6` key: the protocol version, the extension
+degree and the batching tag (`u16` each), the 32-byte `vk_digest`, then seven `u16` parameters. -/
+def KEY_FLAG_OFFSET : Nat := 52
+
+/-- The eighth header parameter of a dense `v6` key, the stage-1 pinning flag, read as a
+little-endian `u16` at `KEY_FLAG_OFFSET`; `none` for a key too short to have one. -/
+def rawKeyFlagWord (bytes : ByteArray) : Option Nat :=
+  match bytes.data.toList.drop KEY_FLAG_OFFSET with
+  | b0 :: b1 :: _ => some (b0.toNat + 256 * b1.toNat)
+  | _ => none
 
 /-- Simple immutable byte-slice cursor. -/
 private structure Cursor where
@@ -305,7 +320,63 @@ def computeVkDigest (circuits : Array SysCircuit) : D :=
 
 /-! ## 2. Circuit & Verifying-Key Structural Validation -/
 
-private def checkCircuitMeta (c : SysCircuit) : Except String Unit := do
+/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+`StarkKey.sweepDegCapped` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
+with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
+adversarial DAGs while preserving exact `< cap` decisions. -/
+def wireSweepDegCapped (cap dcol dsel : Nat) (nodes : Array GraphNode) : Array Nat := Id.run do
+  let mut degs : Array Nat := Array.mkEmpty nodes.size
+  for node in nodes do
+    let d := match node with
+      | .const _ | .publicInput _ => 0
+      | .var _ _ _ => min cap dcol
+      | .isFirstRow | .isLastRow => min cap dsel
+      | .isTransition => min cap 1
+      | .add a b | .sub a b => max (degs.getD a 0) (degs.getD b 0)
+      | .mul a b => min cap (degs.getD a 0 + degs.getD b 0)
+      | .neg a => degs.getD a 0
+    degs := degs.push d
+  return degs
+
+/-- Check `Graph.quotientFits` at trace height `n = 2^k` (`k ∈ 0..=32`):
+every zero and every lookup group polynomial fits strictly below `(quotientDegree + 1) * n`. -/
+def wireQuotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
+  let n := 2 ^ k
+  let cap := (c.quotientDegree + 1) * n
+  let degs := wireSweepDegCapped cap (n - 1) (n - 1) c.nodes
+  for z in c.zeros do
+    if !(degs.getD z 0 < cap) then
+      return false
+  let size := max c.lookupGroupSize 1
+  let groups := max ((c.lookups.size + (size - 1)) / size) 1
+  for g in [0:groups] do
+    let start := min (g * size) c.lookups.size
+    let stop := min (start + size) c.lookups.size
+    let mut argDegs : Array Nat := Array.mkEmpty (stop - start)
+    let mut s := 0
+    for idx in [start:stop] do
+      let l := c.lookups.getD idx { multiplicity := 0, args := #[] }
+      let md := l.args.foldl (fun acc a => max acc (degs.getD a 0)) 0
+      argDegs := argDegs.push md
+      s := min cap (s + md)
+    if !(s + (n - 1) < cap) then
+      return false
+    for off in [0:(stop - start)] do
+      let l := c.lookups.getD (start + off) { multiplicity := 0, args := #[] }
+      let md := argDegs.getD off 0
+      if !(degs.getD l.multiplicity 0 + (s - md) < cap) then
+        return false
+  return true
+
+/-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
+`StarkKey.quotientFits`, `OuterCompiled.quotientFitsLoop32`, and
+`crates/stark-key/src/lib.rs::check_quotient_fits`. -/
+def wireQuotientFits (c : SysCircuit) : Bool :=
+  allRange 0 33 (wireQuotientFitsAt c)
+
+private def checkCircuitMeta (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
+  unless c.mainWidth > 0 do
+    throw "vk: circuit has main_width == 0 (violates Admissible.mainWidthOk)"
   if c.preprocessedHeight == 0 then
     unless c.preprocessedWidth == 0 do
       throw s!"vk: nonzero preprocessed_width {c.preprocessedWidth} with zero preprocessed_height"
@@ -314,6 +385,8 @@ private def checkCircuitMeta (c : SysCircuit) : Except String Unit := do
       throw s!"vk: zero preprocessed_width with nonzero preprocessed_height {c.preprocessedHeight}"
     unless c.preprocessedHeight &&& (c.preprocessedHeight - 1) == 0 do
       throw s!"vk: preprocessed_height {c.preprocessedHeight} is not a power of two"
+    unless Nat.log2 c.preprocessedHeight + logBlowup ≤ 32 do
+      throw s!"vk: preprocessed_height {c.preprocessedHeight} (log2 {Nat.log2 c.preprocessedHeight}) + log_blowup {logBlowup} exceeds Goldilocks 2-adicity 32"
   unless 1 ≤ c.lookupGroupSize && c.lookupGroupSize ≤ MAX_LOOKUP_GROUP do
     throw s!"vk: bad lookup group size {c.lookupGroupSize} (expected 1..={MAX_LOOKUP_GROUP})"
   unless c.lookupPrefixLen ≤ c.nodes.size do
@@ -344,13 +417,14 @@ private def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Exc
   pure userMaxDeg
 
 /-- Validate every per-circuit invariant enforced by `crates/stark-key/src/lib.rs`
-(`decode_circuit`, `check_compiler_contexts`) and `multi-stark/src/system.rs`:
-preprocessed width/height consistency & power-of-two height, lookup group size `1..=8`,
-topological order + `u32` degree recomputation, column/public bounds, zero-root bounds,
-`checkCompilerContexts` (`LookupsPlain` + no `Stage2` reachable from `zeros`), derived
-`maxConstraintDegree` equality, and PCS blowup degree budget. -/
+(`decode_circuit`, `check_compiler_contexts`, `check_quotient_fits`) and `multi-stark/src/system.rs`:
+positive `mainWidth`, preprocessed width/height consistency & power-of-two height with
+`Nat.log2 preprocessedHeight + logBlowup ≤ 32`, lookup group size `1..=8`, topological order +
+`u32` degree recomputation, column/public bounds, zero-root bounds, `checkCompilerContexts`
+(`LookupsPlain` + no `Stage2` reachable from `zeros`), derived `maxConstraintDegree` equality,
+PCS blowup degree budget, and `wireQuotientFits` (with true `.isTransition` degree `1`). -/
 def validateSysCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
-  checkCircuitMeta c
+  checkCircuitMeta logBlowup c
   unless checkTopological c.nodes do
     throw "vk: circuit graph is not in topological order"
   let degrees ← recomputeDegrees? c.nodes
@@ -363,6 +437,8 @@ def validateSysCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit :
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMaxDeg}"
   unless respectsBlowupBudget logBlowup c do
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} (quotient degree {c.quotientDegree}) exceeds blowup budget 2^{logBlowup}"
+  unless wireQuotientFits c do
+    throw s!"vk: circuit constraints or lookups do not fit {c.quotientDegree} quotient chunks (quotientFits failed)"
 
 private def checkPreprocessedTrailer (sys : StarkSystem) : Except String Unit := do
   unless sys.preprocessedIndices.size == sys.circuits.size do
@@ -464,7 +540,8 @@ theorem validateSysCircuit_sound {logBlowup : Nat} {c : SysCircuit}
     cases hb : respectsBlowupBudget logBlowup c with
     | true => rfl
     | false =>
-      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h5
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h5
       cases h5
   exact ⟨checkTopological_sound htopo,
     checkCompilerContexts_implies_checkLookupsPlain hcc,
@@ -589,8 +666,8 @@ private def readSysCircuit : DecodeM SysCircuit := do
 
 private def readStarkSystemRaw : DecodeM StarkSystem := do
   let protoVer ← readU16LE
-  unless protoVer == 6 do
-    throw s!"vk: only Protocol v6 is accepted, got {protoVer}"
+  unless protoVer == 7 do
+    throw s!"vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted, got {protoVer}"
   let extDeg ← readU16LE
   unless extDeg == 3 do
     throw s!"vk: only Fp^3 cubic extension (degree 3) is accepted, got {extDeg}"
@@ -607,6 +684,9 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
     commitPowBits := ← readU16LE
     queryPowBits := ← readU16LE
   }
+  let stage1Pinning ← readU16LE
+  unless stage1Pinning == 0 do
+    throw s!"vk: stage-1 pinning flag {stage1Pinning}; only keys without pinning are accepted here"
   let circuitCount ← readU16LE
   let circuits ← readArray circuitCount readSysCircuit
   let preprocessedCommit ← match ← readU8 with
@@ -627,10 +707,20 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
 /-- Decode a Protocol `v6` Multi-STARK verifying key (`crates/stark-key/src/lib.rs`,
 `SystemDeserialize.lean:319-348`), enforcing every structural invariant, compiler context,
 derived degree, blowup budget, canonical `vk_digest`, and preprocessed trailer check. -/
-def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem := do
-  let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
-  validateStarkSystemStructural sys
-  pure sys
+def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem :=
+  if rawKeyFlagWord bytes = some 0 then do
+    let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
+    validateStarkSystemStructural sys
+    pure sys
+  else .error "vk: the stage-1 pinning flag is not 0"
+
+/-- A key accepted by `StarkSystem.fromBytes` has the stage-1 pinning flag `0`. -/
+theorem StarkSystem.fromBytes_rawKeyFlag {bytes : ByteArray} {sys : StarkSystem}
+    (h : StarkSystem.fromBytes bytes = .ok sys) : rawKeyFlagWord bytes = some 0 := by
+  unfold StarkSystem.fromBytes at h
+  split at h
+  · assumption
+  · cases h
 
 /-- Soundness of `StarkSystem.fromBytes`: any successfully decoded key has a verified canonical
 `vk_digest` and every circuit in it satisfies `Topological`, `checkLookupsPlain`, `LookupsPlain`,
@@ -642,17 +732,19 @@ theorem StarkSystem.fromBytes_sound {bytes : ByteArray} {sys : StarkSystem}
         c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
           c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
   unfold StarkSystem.fromBytes at h
+  split at h
+  case isFalse => cases h
   obtain ⟨⟨s, _⟩, _, h1⟩ := except_bind_ok h
   obtain ⟨_, hv, h2⟩ := except_bind_ok h1
   simp only [pure, Except.pure, Except.ok.injEq] at h2
   subst h2
   exact validateStarkSystemStructural_sound hv
 
-/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format
+/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format, key layout `7`
 (`crates/stark-key/src/lib.rs`, `to_bytes`). -/
 def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6
+  buf := pushU16LE buf 7
   buf := pushU16LE buf 3
   buf := pushU16LE buf 1
   buf := buf ++ sys.vkDigest.toBytes
@@ -663,6 +755,7 @@ def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   buf := pushU16LE buf sys.params.numQueries
   buf := pushU16LE buf sys.params.commitPowBits
   buf := pushU16LE buf sys.params.queryPowBits
+  buf := pushU16LE buf 0
   buf := pushU16LE buf sys.circuits.size
   for c in sys.circuits do
     buf := pushU16LE buf c.mainWidth
@@ -765,6 +858,15 @@ private def readFriProof : DecodeM (FriProof F EF D (PrunedPaths D) (PrunedPaths
     queryPowWitness
   }
 
+/-- The opened values of the fixed traces: absent, or present with at least one matrix. A present
+round of no matrices would be a second encoding of the absent one; multi-stark's verifier rejects
+it (`None` exactly when the key has no fixed traces), and so does CertiFRI's decoder
+(`Wire.preprocessedRound`). -/
+private def readPreprocessedRound : DecodeM (Option OpenedRound) := do
+  match ← readOption readOpenedRound with
+  | some r => if r.isEmpty then throw "proof: empty fixed-trace openings" else pure (some r)
+  | none => pure none
+
 private def readShardProof : DecodeM ShardProof := do
   let active ← readVec readBool
   let stage1Trace ← readMerkleCap
@@ -775,7 +877,7 @@ private def readShardProof : DecodeM ShardProof := do
   let logDegrees := (← readVec readU8).map UInt8.toNat
   let openingProof ← readFriProof
   let quotientOpenedValues ← readOpenedRound
-  let preprocessedOpenedValues ← readOption readOpenedRound
+  let preprocessedOpenedValues ← readPreprocessedRound
   let stage1OpenedValues ← readOpenedRound
   let stage2OpenedValues ← readOpenedRound
   pure {
@@ -815,6 +917,312 @@ def decodeClaims (bytes : ByteArray) : Except String (Array (Array F)) := do
     pure cs
   ).run { bytes, pos := 0 }
   pure claims
+
+private def wireSuf (bs : ByteArray) (pos : Nat) : List UInt8 :=
+  bs.data.toList.drop pos
+
+private theorem wireSuf_cons (bs : ByteArray) {pos : Nat} (h : pos < bs.size) :
+    wireSuf bs pos = bs[pos] :: wireSuf bs (pos + 1) := by
+  unfold wireSuf
+  have hi : pos < bs.data.toList.length := by
+    rw [Array.length_toList]; exact h
+  rw [List.drop_eq_getElem_cons hi]
+  rfl
+
+private theorem wireSuf_eq_nil_of_eq (bs : ByteArray) {pos : Nat} (h : pos = bs.size) :
+    wireSuf bs pos = [] := by
+  unfold wireSuf
+  rw [h]
+  unfold ByteArray.size
+  apply List.drop_eq_nil_of_le
+  rw [Array.length_toList]
+  exact Nat.le_refl _
+
+private def DecodeOk {α : Type} (m : DecodeM α) (d : CertiFri.P3.Wire.Decoder α) : Prop :=
+  ∀ c a c', c.pos ≤ c.bytes.size → m.run c = .ok (a, c') →
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+      d (wireSuf c.bytes c.pos) = some (a, wireSuf c.bytes c'.pos)
+
+private theorem decodeM_bind_ok {α β : Type} {m : DecodeM α} {k : α → DecodeM β}
+    {c : Cursor} {b : β} {c' : Cursor}
+    (h : (m >>= k).run c = .ok (b, c')) :
+    ∃ a c₁, m.run c = .ok (a, c₁) ∧ (k a).run c₁ = .ok (b, c') := by
+  change (m.run c >>= fun p => (k p.1).run p.2) = .ok (b, c') at h
+  cases hm : m.run c with
+  | error e => rw [hm] at h; cases h
+  | ok p =>
+    rw [hm] at h
+    exact ⟨p.1, p.2, rfl, h⟩
+
+private theorem readU8_ok {c : Cursor} {b : UInt8} {c' : Cursor}
+    (h : readU8.run c = .ok (b, c')) :
+    c'.bytes = c.bytes ∧ c'.pos = c.pos + 1 ∧ c'.pos ≤ c.bytes.size ∧
+      wireSuf c.bytes c.pos = b :: wireSuf c.bytes c'.pos := by
+  unfold readU8 at h
+  obtain ⟨c0, c0', hget, h⟩ := decodeM_bind_ok h
+  change Except.ok (c, c) = .ok (c0, c0') at hget
+  injection hget with hp; injection hp with hc0 hc0'
+  subst hc0; subst hc0'
+  by_cases hlt : c.pos < c.bytes.size
+  · simp only [hlt, ↓reduceDIte] at h
+    obtain ⟨_, c1, hset, hpure⟩ := decodeM_bind_ok h
+    change Except.ok ((), { c with pos := c.pos + 1 }) = .ok ((), c1) at hset
+    injection hset with hp1; injection hp1 with _ hc1
+    subst hc1
+    change Except.ok (c.bytes[c.pos], { c with pos := c.pos + 1 }) = .ok (b, c') at hpure
+    injection hpure with hp2; injection hp2 with hb hc'
+    subst hb; subst hc'
+    exact ⟨rfl, rfl, hlt, wireSuf_cons c.bytes hlt⟩
+  · simp only [hlt, ↓reduceDIte] at h
+    simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at h
+
+private theorem readU32LE_ok {c : Cursor} {v : Nat} {c' : Cursor}
+    (h : readU32LE.run c = .ok (v, c')) :
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧ v < 2 ^ 32 ∧
+      CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) = some (v, wireSuf c.bytes c'.pos) := by
+  unfold readU32LE at h
+  obtain ⟨b0, c1, h0, h⟩ := decodeM_bind_ok h
+  obtain ⟨b1, c2, h1, h⟩ := decodeM_bind_ok h
+  obtain ⟨b2, c3, h2, h⟩ := decodeM_bind_ok h
+  obtain ⟨b3, c4, h3, h⟩ := decodeM_bind_ok h
+  change Except.ok (b0.toNat + (b1.toNat <<< 8) + (b2.toNat <<< 16) + (b3.toNat <<< 24), c4) =
+    .ok (v, c') at h
+  injection h with hp; injection hp with hv hc
+  subst hv; subst hc
+  obtain ⟨hb0, hp0, hle0, hs0⟩ := readU8_ok h0
+  obtain ⟨hb1, hp1, hle1, hs1⟩ := readU8_ok h1
+  obtain ⟨hb2, hp2, hle2, hs2⟩ := readU8_ok h2
+  obtain ⟨hb3, hp3, hle3, hs3⟩ := readU8_ok h3
+  have hb30 : c3.bytes = c.bytes := hb2.trans (hb1.trans hb0)
+  have hbytes : c4.bytes = c.bytes := hb3.trans hb30
+  have hle4 : c4.pos ≤ c.bytes.size := by rw [← hb30]; exact hle3
+  have hsuf : wireSuf c.bytes c.pos = b0 :: b1 :: b2 :: b3 :: wireSuf c4.bytes c4.pos := by
+    rw [hs0, ← hb0, hs1, ← hb1, hs2, ← hb2, hs3, hb3]
+  have hlt0 := b0.toNat_lt
+  have hlt1 := b1.toNat_lt
+  have hlt2 := b2.toNat_lt
+  have hlt3 := b3.toNat_lt
+  refine ⟨hbytes, by omega, hle4, ?_, ?_⟩
+  · simp only [Nat.shiftLeft_eq]; omega
+  · rw [hbytes] at hsuf
+    rw [hsuf]
+    simp only [CertiFri.P3.Wire.u32, CertiFri.P3.Wire.uLE, CertiFri.P3.Wire.uLEAux,
+      Option.some.injEq, Prod.mk.injEq, Nat.shiftLeft_eq]
+    exact ⟨by omega, trivial⟩
+
+private theorem uLEAux8_split (l : List UInt8) :
+    CertiFri.P3.Wire.uLEAux 8 l =
+      match CertiFri.P3.Wire.uLEAux 4 l with
+      | none => none
+      | some (lo, r1) =>
+        match CertiFri.P3.Wire.uLEAux 4 r1 with
+        | none => none
+        | some (hi, r2) => some (lo + 4294967296 * hi, r2) := by
+  cases l with
+  | nil => rfl
+  | cons b0 l1 => cases l1 with
+  | nil => rfl
+  | cons b1 l2 => cases l2 with
+  | nil => rfl
+  | cons b2 l3 => cases l3 with
+  | nil => rfl
+  | cons b3 l4 => cases l4 with
+  | nil => rfl
+  | cons b4 l5 => cases l5 with
+  | nil => rfl
+  | cons b5 l6 => cases l6 with
+  | nil => rfl
+  | cons b6 l7 => cases l7 with
+  | nil => rfl
+  | cons b7 l8 =>
+    simp only [CertiFri.P3.Wire.uLEAux, Option.some.injEq, Prod.mk.injEq]
+    exact ⟨by omega, trivial⟩
+
+private theorem readU64LE_ok {c : Cursor} {w : UInt64} {c' : Cursor}
+    (h : readU64LE.run c = .ok (w, c')) :
+    c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+      CertiFri.P3.Wire.u64 (wireSuf c.bytes c.pos) = some (w.toNat, wireSuf c.bytes c'.pos) := by
+  unfold readU64LE at h
+  obtain ⟨lo, c1, hlo, h⟩ := decodeM_bind_ok h
+  obtain ⟨hi, c2, hhi, h⟩ := decodeM_bind_ok h
+  change Except.ok (UInt64.ofNat (lo + (hi <<< 32)), c2) = .ok (w, c') at h
+  injection h with hp; injection hp with hw hc
+  subst hw; subst hc
+  obtain ⟨hb1, hp1, _, hlt1, hu1⟩ := readU32LE_ok hlo
+  obtain ⟨hb2, hp2, hle2, hlt2, hu2⟩ := readU32LE_ok hhi
+  have hbytes : c2.bytes = c.bytes := hb2.trans hb1
+  have hle2' : c2.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+  have hwNat : (UInt64.ofNat (lo + (hi <<< 32))).toNat = lo + 4294967296 * hi := by
+    have hlt64 : lo + (hi <<< 32) < 2 ^ 64 := by
+      simp only [Nat.shiftLeft_eq]; omega
+    rw [UInt64.toNat_ofNat_of_lt' hlt64, Nat.shiftLeft_eq]
+    omega
+  refine ⟨hbytes, Nat.le_trans hp1 hp2, hle2', ?_⟩
+  rw [hwNat, CertiFri.P3.Wire.u64, CertiFri.P3.Wire.uLE, uLEAux8_split]
+  change (match CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) with
+    | none => none
+    | some (lo', r1) => match CertiFri.P3.Wire.u32 r1 with
+      | none => none
+      | some (hi', r2) => some (lo' + 4294967296 * hi', r2)) = _
+  rw [hu1]
+  dsimp only
+  rw [← hb1, hu2]
+
+private theorem readLen_ok : DecodeOk readLen CertiFri.P3.Wire.u64 := by
+  intro c n c' _ h
+  unfold readLen at h
+  obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
+  change Except.ok (w.toNat, c1) = .ok (n, c') at h
+  injection h with hp; injection hp with hn hc
+  subst hn; subst hc
+  exact readU64LE_ok hw
+
+private theorem readCanonicalF_ok : DecodeOk readCanonicalF CertiFri.P3.Wire.felt := by
+  intro c x c' _ h
+  unfold readCanonicalF at h
+  obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
+  obtain ⟨hb, hle1, hle2, hu⟩ := readU64LE_ok hw
+  cases hcan : Goldilocks.ofCanonical? w with
+  | none => rw [hcan] at h; cases h
+  | some g =>
+    rw [hcan] at h
+    change Except.ok (g, c1) = .ok (x, c') at h
+    injection h with hp; injection hp with hx hc
+    subst hx; subst hc
+    unfold Goldilocks.ofCanonical? at hcan
+    split at hcan
+    · rename_i hltW
+      injection hcan with hg
+      have hltNat : w.toNat < Goldilocks.order := UInt64.lt_iff_toNat_lt.mp hltW
+      have hfelt : CertiFri.P3.Wire.feltOfNat? w.toNat = some g := by
+        rw [← hg]
+        simp only [CertiFri.P3.Wire.feltOfNat?, hltNat, ↓reduceIte, UInt64.ofNat_toNat,
+          Goldilocks.ofCanonical?, hltW, ↓reduceDIte]
+      refine ⟨hb, hle1, hle2, ?_⟩
+      unfold CertiFri.P3.Wire.felt
+      change (CertiFri.P3.Wire.u64 >>= fun n =>
+        match CertiFri.P3.Wire.feltOfNat? n with
+        | some a => pure a
+        | none => CertiFri.P3.Wire.Decoder.fail) (wireSuf c.bytes c.pos) = _
+      simp only [bind, CertiFri.P3.Wire.Decoder.bind, pure]
+      rw [hu]
+      dsimp only
+      rw [hfelt]
+      rfl
+    · cases hcan
+
+private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) :
+    ∀ (m s : Nat) (acc : Array α) (c : Cursor) (res : Array α) (c' : Cursor),
+      c.pos ≤ c.bytes.size →
+      (forIn (List.range' s m 1) acc
+        (fun _ out => do let a ← f; pure (ForInStep.yield (out.push a)))).run c =
+        .ok (res, c') →
+      c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
+        CertiFri.P3.Wire.manyAux d m acc (wireSuf c.bytes c.pos) =
+          some (res, wireSuf c'.bytes c'.pos)
+  | 0, s, acc, c, res, c', hle, h => by
+    simp only [List.range', List.forIn_nil, pure] at h
+    injection h with hp; injection hp with hres hc
+    subst hres; subst hc
+    exact ⟨rfl, Nat.le_refl _, hle, rfl⟩
+  | m + 1, s, acc, c, res, c', hle, h => by
+    rw [List.range', List.forIn_cons] at h
+    obtain ⟨step, c1, hstep, hrest⟩ := decodeM_bind_ok h
+    obtain ⟨a, c1', ha, hstepEq⟩ := decodeM_bind_ok hstep
+    change Except.ok (ForInStep.yield (acc.push a), c1') = .ok (step, c1) at hstepEq
+    injection hstepEq with hp; injection hp with hst hc1
+    subst hst; subst hc1
+    obtain ⟨hb1, hp1, hle1, hd1⟩ := hf c a c1' hle ha
+    obtain ⟨hb2, hp2, hle2, hmany⟩ :=
+      readArray_loop_ok hf m (s + 1) (acc.push a) c1' res c' (by rw [hb1]; exact hle1) hrest
+    have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+    refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
+    simp only [CertiFri.P3.Wire.manyAux]
+    rw [hd1]
+    dsimp only
+    rw [← hb1, hmany, hb2, hb1]
+
+private theorem readArray_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) (n : Nat) :
+    DecodeOk (readArray n f) (CertiFri.P3.Wire.many d n) := by
+  intro c res c' hle h
+  unfold readArray at h
+  obtain ⟨c0, c0', hget, h⟩ := decodeM_bind_ok h
+  change Except.ok (c, c) = .ok (c0, c0') at hget
+  injection hget with hp; injection hp with hc0 hc0'
+  subst hc0; subst hc0'
+  by_cases hgt : n > c.bytes.size - c.pos
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨_, _, hthrow, _⟩ := decodeM_bind_ok h
+    simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at hthrow
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨arr, c1, hloop, hpure⟩ := decodeM_bind_ok h
+    change Except.ok (arr, c1) = .ok (res, c') at hpure
+    injection hpure with hp; injection hp with hres hc
+    subst hres; subst hc
+    rw [Std.Legacy.Range.forIn_eq_forIn_range'] at hloop
+    have hrange : ([:n]).start = 0 ∧ ([:n]).size = n ∧ ([:n]).step = 1 :=
+      ⟨rfl, by simp [Std.Legacy.Range.size], rfl⟩
+    rw [hrange.1, hrange.2.1, hrange.2.2] at hloop
+    have hemp : Array.mkEmpty n = (#[] : Array α) := Array.toList_inj.mp (by simp)
+    rw [hemp] at hloop
+    obtain ⟨hb1, hp1, hle1, hm⟩ := readArray_loop_ok hf n 0 #[] c arr c1 hle hloop
+    rw [hb1] at hm
+    exact ⟨hb1, hp1, hle1, hm⟩
+
+private theorem readVec_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+    (hf : DecodeOk f d) :
+    DecodeOk (readVec f) (CertiFri.P3.Wire.vec d) := by
+  intro c res c' hle h
+  unfold readVec at h
+  obtain ⟨n, c1, hn, hrest⟩ := decodeM_bind_ok h
+  obtain ⟨hb1, hp1, hle1, hu⟩ := readLen_ok c n c1 hle hn
+  obtain ⟨hb2, hp2, hle2, hm⟩ := readArray_ok hf n c1 res c' (by rw [hb1]; exact hle1) hrest
+  have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
+  refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
+  unfold CertiFri.P3.Wire.vec
+  change (CertiFri.P3.Wire.u64 >>= CertiFri.P3.Wire.many d) (wireSuf c.bytes c.pos) = _
+  simp only [bind, CertiFri.P3.Wire.Decoder.bind]
+  rw [hu]
+  dsimp only
+  rw [← hb1, hm, hb1]
+
+/-- Any claim vector accepted by `Ix.Cert.MultiStark.decodeClaims` is also accepted by
+`CertiFri.P3.Wire.decodeClaims` with the identical `Array (Array Goldilocks)` payload. -/
+theorem decodeClaims_ok_implies_wire (bs : ByteArray) (cs : Array (Array Goldilocks))
+    (h : decodeClaims bs = .ok cs) :
+    CertiFri.P3.Wire.decodeClaims bs = some cs := by
+  unfold decodeClaims at h
+  obtain ⟨⟨claims, c_end⟩, hrun, hok⟩ := except_bind_ok h
+  change Except.ok claims = .ok cs at hok
+  injection hok with hcs
+  subst hcs
+  obtain ⟨cs', c1, hvec, hrest⟩ := decodeM_bind_ok hrun
+  obtain ⟨_, c2, heof, hpure⟩ := decodeM_bind_ok hrest
+  change Except.ok (cs', c2) = .ok (claims, c_end) at hpure
+  injection hpure with hp; injection hp with hclaims _
+  subst hclaims
+  obtain ⟨hb1, _, _, hclaimsDec⟩ :=
+    readVec_ok (readVec_ok readCanonicalF_ok) { bytes := bs, pos := 0 } cs' c1 (Nat.zero_le _) hvec
+  have heofPos : c1.pos = bs.size := by
+    unfold ensureEOF at heof
+    obtain ⟨c_get, c_g', hg, hchk⟩ := decodeM_bind_ok heof
+    change Except.ok (c1, c1) = .ok (c_get, c_g') at hg
+    injection hg with hp'; injection hp' with hcg hcg'
+    subst hcg; subst hcg'
+    dsimp only at hb1
+    by_cases he : c1.pos == c1.bytes.size
+    · rw [← hb1]; exact beq_iff_eq.mp he
+    · simp only [he, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        StateT.run] at hchk
+      cases hchk
+  have hsuf0 : wireSuf bs 0 = bs.data.toList := rfl
+  have hsufEnd : wireSuf bs c1.pos = [] := wireSuf_eq_nil_of_eq bs heofPos
+  change CertiFri.P3.Wire.claims (wireSuf bs 0) = some (cs', wireSuf bs c1.pos) at hclaimsDec
+  rw [hsuf0, hsufEnd] at hclaimsDec
+  unfold CertiFri.P3.Wire.decodeClaims CertiFri.P3.Wire.Decoder.run CertiFri.P3.Wire.Decoder.runList
+  rw [hclaimsDec]
 
 private theorem forIn_except_trajectory {α σ : Type} (R : σ → α → σ → Prop) :
     ∀ (l : List α) (init res : σ) (body : α → σ → Except String (ForInStep σ)),
@@ -1019,5 +1427,83 @@ theorem validateStarkSystemStructural_preprocessed_sound {sys : StarkSystem}
       cases h1
   simp only [hvk, ↓reduceIte] at h1
   exact checkPreprocessedTrailer_sound h1
+
+/-! ## Regression Controls: Finding 16 (`wireQuotientFits`, `mainWidth > 0`, static `preprocessedHeight`) -/
+
+section Finding16Controls
+
+/-- Construct the Finding 16A adversarial circuit computing `1 - IsTransition^(p^3 - 1)` via
+binary exponentiation (`p = Goldilocks.order`), whose `recomputeDegrees?` is `0` on every node
+(`maxConstraintDegree = 1`, `quotientDegree = 1 ≤ 2^2`), yet fails `wireQuotientFits`. -/
+private def finding16IsTransitionPowCircuit : SysCircuit := Id.run do
+  let exp : Nat := Goldilocks.order ^ 3 - 1
+  let mut nodes : Array GraphNode := #[.isTransition]
+  let mut baseIdx : Nat := 0
+  let mut accIdx : Option Nat := none
+  let mut e := exp
+  -- 192 bits suffice since `p^3 - 1 < (2^64)^3 = 2^192`.
+  for _ in [0:192] do
+    if e == 0 then break
+    if e % 2 == 1 then
+      match accIdx with
+      | none => accIdx := some baseIdx
+      | some a =>
+        let idx := nodes.size
+        nodes := nodes.push (.mul a baseIdx)
+        accIdx := some idx
+    e := e / 2
+    if e > 0 then
+      let idx := nodes.size
+      nodes := nodes.push (.mul baseIdx baseIdx)
+      baseIdx := idx
+  let powIdx := accIdx.getD 0
+  let oneIdx := nodes.size
+  nodes := nodes.push (.const Goldilocks.one)
+  let subIdx := nodes.size
+  nodes := nodes.push (.sub oneIdx powIdx)
+  return {
+    mainWidth := 1
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes
+    zeros := #[subIdx]
+    lookups := #[]
+  }
+
+private def finding16MainWidthZeroCircuit : SysCircuit :=
+  { mainWidth := 0
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[]
+    zeros := #[]
+    lookups := #[] }
+
+private def finding16PrepOverflowCircuit : SysCircuit :=
+  { mainWidth := 1
+    preprocessedWidth := 1
+    preprocessedHeight := 2 ^ 31
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[]
+    zeros := #[]
+    lookups := #[] }
+
+-- Finding 16A: `1 - IsTransition^(p^3 - 1)` passes `recomputeDegrees?` & `respectsBlowupBudget`,
+-- but is rejected by `wireQuotientFits` and `validateSysCircuit`.
+#guard wireQuotientFits finding16IsTransitionPowCircuit == false
+#guard (validateSysCircuit 2 finding16IsTransitionPowCircuit).isOk == false
+
+-- Finding 16B: `mainWidth = 0` and static `Nat.log2 preprocessedHeight + logBlowup > 32` are rejected.
+#guard (validateSysCircuit 2 finding16MainWidthZeroCircuit).isOk == false
+#guard (validateSysCircuit 2 finding16PrepOverflowCircuit).isOk == false
+
+end Finding16Controls
 
 end Ix.Cert.MultiStark

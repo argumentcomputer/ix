@@ -3,12 +3,12 @@
 
 use super::{fixed_lines, fixed_lines_bls12_381, verifier_anchors_for};
 use crate::{
+  aiur_backend::native_field::integer,
   aiur_backend::{AiurCurve, AiurField, Bn254, kzg_advice::Policy},
   kzg::{
     Curve, CurveScalar, KzgCurve, Scalar, VerifierParams,
     curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
   },
-  recursive::native_field::integer,
 };
 use aiur::{
   artifact::WidePackage,
@@ -26,7 +26,9 @@ use std::sync::Arc;
 pub const ENTRY: &str = "CompressFinal::verify_v1";
 pub const ACCUMULATOR_ENTRY: &str = "CompressFinal::verify_accumulator_v1";
 /// Terminal over the fixed-key narrow stage: one fixed predecessor key and
-/// stage (`CompressFinalNarrow`).
+/// stage (`CompressFinalNarrow`). The pairing is checked inside the relation.
+pub const NARROW_ENTRY: &str = "CompressFinalNarrow::verify_v1";
+/// The narrow terminal with the pairing left to a consumer of its outputs.
 pub const NARROW_ACCUMULATOR_ENTRY: &str =
   "CompressFinalNarrow::verify_accumulator_v1";
 pub const ACCUMULATOR_WORDS: usize = 18;

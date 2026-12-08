@@ -62,6 +62,7 @@ use ix_proof_compression::{
       v2::{Backend, Config},
     },
   },
+  kzg::setup::SetupClass,
   kzg::{
     Srs, VerifierParams,
     curve::Bls12381 as Bls12381Curve,
@@ -73,7 +74,6 @@ use ix_proof_compression::{
       FILECOIN_TAU_G1, FILECOIN_TAU_G2, load_filecoin_cache,
     },
   },
-  pipeline::SetupClass,
 };
 use multi_stark::{
   config::ProofConfig,

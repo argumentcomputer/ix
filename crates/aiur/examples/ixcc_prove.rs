@@ -81,7 +81,7 @@ const LIES: [(&str, Lie); 3] = [
 const USAGE: &str = "usage: ixcc_prove PACKAGE.ixa [PROOF.bin] [REPORT.json] \
                      [--batch] [--vk VK.bin] [--args N,N,...] \
                      [--ixvm-io INPUT.ixi] [--advice ADVICE.ixa] \
-                     [--tamper-hint CHANNEL] [--no-controls] [--pin PIN.json]";
+                     [--tamper-hint CHANNEL] [--no-controls] [--exec-only] [--pin PIN.json]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Config {
@@ -94,6 +94,7 @@ struct Config {
   advice_path: Option<String>,
   tamper_hint: Option<String>,
   controls: bool,
+  exec_only: bool,
   pin_path: Option<String>,
   batch: bool,
 }
@@ -108,6 +109,7 @@ where
   let mut advice_path: Option<String> = None;
   let mut tamper_hint: Option<String> = None;
   let mut controls = true;
+  let mut exec_only = false;
   let mut pin_path: Option<String> = None;
   let mut vk_path: Option<String> = None;
   let mut batch = false;
@@ -135,6 +137,10 @@ where
           Some(raw.next().ok_or("--tamper-hint needs a channel name")?);
       },
       "--no-controls" => controls = false,
+      "--exec-only" => {
+        exec_only = true;
+        controls = false;
+      },
       "--pin" => pin_path = Some(raw.next().ok_or("--pin needs a file")?),
       "--batch" => batch = true,
       "--vk" => vk_path = Some(raw.next().ok_or("--vk needs a path")?),
@@ -155,6 +161,7 @@ where
     advice_path,
     tamper_hint,
     controls,
+    exec_only,
     pin_path,
     batch,
   })
@@ -183,7 +190,7 @@ fn register_ixvm_streams(
     "ixvm.io.info",
     &address_key,
     None,
-    |channel, _| [1, 2, 4, 6, 7].contains(&channel),
+    |channel, _| [1, 2, 4, 5, 6, 7].contains(&channel),
     false,
   )?;
   data.extend(advice.metadata(
@@ -249,11 +256,83 @@ fn embedded(file: &[u8], program: &[u8]) -> bool {
   file.get(start..start + prefix.len()) == Some(prefix)
 }
 
+/// Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical rows.
+const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
+
+/// Validate `S8-04` parametric `row_cap` metadata inside a `.ixa.pin.json` object.
+/// When `certified_build == true`, requires `certified_artifact == true`,
+/// `static_hfuel_ok == true`, and `1 <= row_cap <= 2^39`.
+fn check_pin_row_cap_metadata(
+  pin_path: &str,
+  pin: &serde_json::Value,
+) -> Result<Option<u64>, String> {
+  let certified_build = pin["certified_build"].as_bool().unwrap_or(false);
+  let row_cap = match pin.get("row_cap") {
+    None | Some(serde_json::Value::Null) => {
+      if certified_build {
+        return Err(format!(
+          "pin {pin_path}: certified_build=true requires pinned row_cap (1..={GOLDILOCKS_MAX_ROW_CAP})"
+        ));
+      }
+      None
+    },
+    Some(v) => {
+      let rc = v.as_u64().ok_or_else(|| {
+        format!("pin {pin_path}: row_cap must be a non-negative integer")
+      })?;
+      if rc == 0 || rc > GOLDILOCKS_MAX_ROW_CAP {
+        return Err(format!(
+          "pin {pin_path}: row_cap {rc} out of certified Goldilocks range 1..={GOLDILOCKS_MAX_ROW_CAP}"
+        ));
+      }
+      Some(rc)
+    },
+  };
+  if certified_build {
+    if pin["certified_artifact"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires certified_artifact=true"
+      ));
+    }
+    if pin["static_hfuel_ok"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires static_hfuel_ok=true"
+      ));
+    }
+  }
+  Ok(row_cap)
+}
+
+/// Enforce the pinned `S8-04` `row_cap` against both executed logical queries and
+/// total padded STARK rows.
+fn check_row_cap(
+  pinned_row_cap: Option<u64>,
+  logical_rows: usize,
+  padded_rows: usize,
+) -> Result<(), String> {
+  if let Some(cap) = pinned_row_cap {
+    let logical = u64::try_from(logical_rows).unwrap_or(u64::MAX);
+    if logical > cap {
+      return Err(format!(
+        "S8-04 row_cap refused: logical rows {logical} exceed pinned row_cap {cap}"
+      ));
+    }
+    let padded = u64::try_from(padded_rows).unwrap_or(u64::MAX);
+    if padded > cap {
+      return Err(format!(
+        "S8-04 row_cap refused: padded trace rows {padded} exceed pinned row_cap {cap}"
+      ));
+    }
+  }
+  Ok(())
+}
+
 /// Check the pin `ixcc-aiur` wrote beside a package (`PACKAGE.ixa.pin.json`)
 /// against the file's bytes, before anything is decoded for proving: the
-/// BLAKE3 of the whole file (`package_blake3`), and the BLAKE3 of the
-/// compiled program alone (`program_blake3`), recomputed from the decoded
-/// program, whose bytes must also be the file's own. Any mismatch refuses.
+/// BLAKE3 of the whole file (`package_blake3`), the BLAKE3 of the compiled
+/// program alone (`program_blake3`), recomputed from the decoded program whose
+/// bytes must also be the file's own, and (for `S8-04`) the pinned `row_cap` /
+/// `static_hfuel_ok` provenance. Any mismatch refuses.
 fn check_pin(
   pin_path: &str,
   file: &[u8],
@@ -303,18 +382,29 @@ fn check_pin(
     Err(error) => mismatches
       .push(format!("program_blake3: the file does not decode ({error})")),
   }
+  let row_cap = match check_pin_row_cap_metadata(pin_path, &pin) {
+    Ok(rc) => rc,
+    Err(err) => {
+      mismatches.push(err);
+      None
+    },
+  };
   if !mismatches.is_empty() {
     return Err(
       format!("pin {pin_path} refused: {}", mismatches.join("; ")).into(),
     );
   }
   Ok(json!({
-    "pin": pin_path, "package_blake3": package_pin.to_string(),
-    "program_blake3": program_pin.to_string(), "checked": true,
+    "pin": pin_path,
+    "package_blake3": package_pin.to_string(),
+    "program_blake3": program_pin.to_string(),
+    "row_cap": row_cap,
+    "checked": true,
   }))
 }
 
 enum ProvedEnvelope {
+  ExecOnly,
   Standalone {
     proof: Box<Proof>,
   },
@@ -339,6 +429,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     Some(pin_path) => check_pin(pin_path, &raw_bytes, digest)?,
     None => serde_json::Value::Null,
   };
+  let pinned_row_cap = pin["row_cap"].as_u64();
   let (package, embedded_args, embedded_hints, kind) = if raw_bytes
     .starts_with(PACKAGE_MAGIC)
   {
@@ -358,6 +449,18 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   drop(raw_bytes);
   eprintln!("artifact {path} ({kind}): blake3 {digest}");
   let (program, trace) = package.traced()?;
+  let fn_meta: Vec<(String, String)> = program
+    .functions
+    .iter()
+    .map(|f| {
+      let chip = trace
+        .functions
+        .iter()
+        .find(|p| p.name == f.name)
+        .map_or_else(|| f.name.clone(), |p| p.chip.clone());
+      (f.name.clone(), chip)
+    })
+    .collect();
   let mut program = program.check_field::<multi_stark::types::Val>()?;
   program.track_depth(&trace)?;
   let field = program.field();
@@ -458,7 +561,23 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   let start = Instant::now();
   let record = hints.execute(entry, address.clone())?;
   let execution_seconds = start.elapsed().as_secs_f64();
+  let logical_rows = record.queries.len();
+  check_row_cap(pinned_row_cap, logical_rows, 0)?;
   let divmod64_calls = divmod64_counter.load(Ordering::Relaxed);
+  let mut fn_counts = vec![0_usize; fn_meta.len()];
+  for key in record.queries.keys() {
+    if let Some(count) = fn_counts.get_mut(key.function) {
+      *count += 1;
+    }
+  }
+  let function_rows: Vec<serde_json::Value> = fn_meta
+    .iter()
+    .enumerate()
+    .filter_map(|(i, (name, chip))| {
+      let rows = fn_counts[i];
+      (rows > 0).then(|| json!({ "name": name, "chip": chip, "rows": rows }))
+    })
+    .collect();
   let public_args = plan.public_args(&record, entry, &address)?;
 
   let start = Instant::now();
@@ -515,6 +634,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       })
       .collect();
     let rows: usize = batch_plan.population.iter().map(|p| p.padded_rows).sum();
+    check_row_cap(pinned_row_cap, logical_rows, rows)?;
     let rows_named = |prefix: &str| -> usize {
       statistics
         .iter()
@@ -602,6 +722,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       })
       .collect();
     let rows: usize = witness.traces.iter().map(|t| t.height()).sum();
+    check_row_cap(pinned_row_cap, logical_rows, rows)?;
     // Rows of the fixed tables and of the memory argument, apart from the
     // program's own circuits.
     let rows_named = |prefix: &str| -> usize {
@@ -619,32 +740,52 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     let stage1_words: usize =
       witness.traces.iter().map(|t| t.values.len()).sum();
     drop(record);
-    eprintln!(
-      "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
-    );
-    let start = Instant::now();
-    let proof = backend.prove(entry, &public_args, &output, witness)?;
-    let prove_seconds = start.elapsed().as_secs_f64();
-    let bytes = proof.to_bytes()?;
-    let proof = Proof::from_bytes(&bytes)?;
-    eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
-    let start = Instant::now();
-    backend.verify(entry, &public_args, &output, &proof)?;
-    let verify_seconds = start.elapsed().as_secs_f64();
-    (
-      circuits,
-      rows,
-      table_rows,
-      rom_rows,
-      program_rows,
-      active,
-      stage1_words,
-      witness_seconds,
-      prove_seconds,
-      verify_seconds,
-      bytes,
-      ProvedEnvelope::Standalone { proof: Box::new(proof) },
-    )
+    if config.exec_only {
+      eprintln!(
+        "Exec-only profile: {active} active circuits ({rows} rows, {program_rows} prog, {rom_rows} rom, {stage1_words} stage-1 words)"
+      );
+      (
+        circuits,
+        rows,
+        table_rows,
+        rom_rows,
+        program_rows,
+        active,
+        stage1_words,
+        witness_seconds,
+        0.0,
+        0.0,
+        Vec::new(),
+        ProvedEnvelope::ExecOnly,
+      )
+    } else {
+      eprintln!(
+        "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
+      );
+      let start = Instant::now();
+      let proof = backend.prove(entry, &public_args, &output, witness)?;
+      let prove_seconds = start.elapsed().as_secs_f64();
+      let bytes = proof.to_bytes()?;
+      let proof = Proof::from_bytes(&bytes)?;
+      eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
+      let start = Instant::now();
+      backend.verify(entry, &public_args, &output, &proof)?;
+      let verify_seconds = start.elapsed().as_secs_f64();
+      (
+        circuits,
+        rows,
+        table_rows,
+        rom_rows,
+        program_rows,
+        active,
+        stage1_words,
+        witness_seconds,
+        prove_seconds,
+        verify_seconds,
+        bytes,
+        ProvedEnvelope::Standalone { proof: Box::new(proof) },
+      )
+    }
   };
   // What the run has cost up to here; the controls below are not part of it.
   let total_seconds = total.elapsed().as_secs_f64();
@@ -666,6 +807,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   for index in 0..checked_outputs {
     let wrong = flip(&output, index)?;
     match &envelope {
+      ProvedEnvelope::ExecOnly => {},
       ProvedEnvelope::Standalone { proof } => {
         match backend.verify(entry, &public_args, &wrong, proof) {
           Ok(()) => {
@@ -762,6 +904,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   for index in 0..checked_arguments {
     let wrong = flip(&public_args, index)?;
     match &envelope {
+      ProvedEnvelope::ExecOnly => {},
       ProvedEnvelope::Standalone { proof } => {
         match backend.verify(entry, &wrong, &output, proof) {
           Ok(()) => {
@@ -1000,6 +1143,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       (1u64, "tree_stream"),
       (2u64, "constant_stream"),
       (4u64, "blob_stream"),
+      (5u64, "syntax_stream"),
       (6u64, "role_stream"),
       (7u64, "model_stream"),
     ] {
@@ -1135,7 +1279,10 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     }
   }
 
-  if let Some(path) = &config.proof_path {
+  if !config.exec_only
+    && let Some(path) = &config.proof_path
+    && path != "-"
+  {
     std::fs::write(path, &bytes)?;
   }
   if let (Some(path), ProvedEnvelope::Batch { vk_bytes, .. }) =
@@ -1144,7 +1291,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     std::fs::write(path, vk_bytes)?;
   }
   let mut report = json!({
-      "mode": if config.batch { "batch" } else { "standalone" },
+      "mode": if config.exec_only { "exec_only" } else if config.batch { "batch" } else { "standalone" },
       "artifact_blake3": digest.to_string(),
       "pin": pin,
       "advice_blake3": advice_digest.map(|d| d.to_string()),
@@ -1160,7 +1307,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       "program_rows": program_rows, "table_rows": table_rows,
       "rom_rows": rom_rows, "controls": controls,
       "stage1_words": stage1_words,
-      "verified": true, "rejected_wrong_claims": rejections.len(),
+      "verified": !config.exec_only, "rejected_wrong_claims": rejections.len(),
       "rejections": rejections,
       "divmod64_calls": divmod64_calls,
       "rejected_wrong_advice": advice_rejections.len(),
@@ -1173,6 +1320,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
         .count(),
       "stream_rejections": stream_rejections,
       "circuits": circuits,
+      "function_rows": function_rows,
   });
   if let ProvedEnvelope::Batch {
     vk_bytes,
@@ -1203,6 +1351,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut summary = run(&config)?;
   // Circuit details go in the report; stdout is a short summary.
   summary.as_object_mut().unwrap().remove("circuits");
+  summary.as_object_mut().unwrap().remove("function_rows");
   println!("{}", serde_json::to_string_pretty(&summary)?);
   Ok(())
 }
@@ -1277,6 +1426,7 @@ mod tests {
       advice_path: None,
       tamper_hint: None,
       controls: true,
+      exec_only: false,
       pin_path: None,
       batch: true,
     };
@@ -1327,6 +1477,7 @@ mod tests {
       advice_path: None,
       tamper_hint: None,
       controls: true,
+      exec_only: false,
       pin_path: None,
       batch: false,
     };
@@ -1336,5 +1487,69 @@ mod tests {
     assert_eq!(report["output"], json!([140]));
     assert_eq!(report["rejected_wrong_claims"], 2);
     assert!(report.get("shards").is_none());
+  }
+
+  #[test]
+  fn s8_04_pin_row_cap_metadata_and_enforcement() {
+    let valid_cert = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": 1u64 << 30,
+    });
+    assert_eq!(
+      check_pin_row_cap_metadata("test.pin.json", &valid_cert).unwrap(),
+      Some(1u64 << 30)
+    );
+
+    // Missing row_cap on certified_build=true fails closed.
+    let missing_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &missing_cap).is_err());
+
+    // static_hfuel_ok=false on certified_build=true fails closed.
+    let bad_hfuel = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": false,
+      "row_cap": 1u64 << 30,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &bad_hfuel).is_err());
+
+    // row_cap > 2^39 fails closed.
+    let over_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": (1u64 << 39) + 1,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &over_cap).is_err());
+
+    // row_cap == 0 fails closed.
+    let zero_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": 0,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &zero_cap).is_err());
+
+    // Uncertified legacy pin without row_cap stays backwards-compatible.
+    let uncert = json!({
+      "certified_build": false,
+    });
+    assert_eq!(
+      check_pin_row_cap_metadata("test.pin.json", &uncert).unwrap(),
+      None
+    );
+
+    // Runtime row_cap enforcement.
+    assert!(check_row_cap(Some(1024), 512, 1024).is_ok());
+    assert!(check_row_cap(Some(1024), 1025, 1024).is_err());
+    assert!(check_row_cap(Some(1024), 512, 1025).is_err());
+    assert!(check_row_cap(None, 2048, 4096).is_ok());
   }
 }

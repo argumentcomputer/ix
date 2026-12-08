@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package aiur where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   -- Preserve the elaboration of the verified 4.29 monadic definitions.
   leanOptions := #[
     ⟨`backward.do.legacy, true⟩,

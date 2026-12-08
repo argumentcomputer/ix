@@ -2189,7 +2189,7 @@ theorem pap_iface_funOk {P : Prog} {ext : ExternOracle} {B : Nat}
                           (fun h => let hu := huniqG h; ⟨hu.1, fun l hor => (hu.2 l hor).2⟩) hnoArgG
 
 /-- General `FunOkAt .unknown false False` for a runtime `.pap r out` cell of ANY constructor
-`P.find? r = some (.ctor ind cidx nP fields)` (including constructors with `@shared`/`@erased`
+`P.find? r = some (.ctor ind cidx nP fields)` (including constructors with `@[shared]`/`@[erased]`
 fields). Proved by strong induction on `B_call`. -/
 theorem pap_ctor_funOk {P : Prog} {ext : ExternOracle} :
     ∀ {B_call : Nat} {st₀ : St} {loc cap : Nat} {t₀ : List Nat}
@@ -4047,8 +4047,8 @@ theorem applyAllS_bridge {P : Prog} {ext : ExternOracle} :
 
 /-- Source-tracking invariant on an abstract value produced between `σ₀` and `σ₁`:
 if `av.src = some x`, either `x` is a non-erased in-scope binding in `aenv` with matching
-`onceOnly` and `deps`, or `x` was freshly allocated at `≥ σ₀.st.size` and if `@once`, any
-old `@once` dependency `< σ₀.st.size` carried by `av` has already been marked `spent`. -/
+`onceOnly` and `deps`, or `x` was freshly allocated at `≥ σ₀.st.size` and if `@[once]`, any
+old `@[once]` dependency `< σ₀.st.size` carried by `av` has already been marked `spent`. -/
 def SrcOk (Scope : Nat → Prop) (aenv : List ABnd) (σ₀ σ₁ : AState) (av : AVal) : Prop :=
   ∀ x, av.src = some x →
     (∃ i ab, Scope i ∧ aenv[i]? = some ab ∧ ab.mode ≠ .erased ∧ ab.id = x ∧

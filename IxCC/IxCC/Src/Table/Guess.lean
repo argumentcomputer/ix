@@ -862,4 +862,169 @@ theorem validateGuess_with_table (p : Program) (t0 : Table) (f : CId) (g : Guess
   unfold validateGuess
   rw [checkGuess_with_table]
 
+/-! ## Mandatory-completeness guess checks (`S1-11`) -/
+
+/-- Reconstruct a `Π`-telescope from a peeled binder list and body. -/
+def mkPis (bs : List (Binder × Term)) (body : Term) : Term :=
+  bs.foldr (fun (b, d) acc => .pi b d acc) body
+
+theorem peelPis_mkPis : ∀ (k : Nat) (t : Term) (bs : List (Binder × Term)) (body : Term),
+    peelPis k t = some (bs, body) → t = mkPis bs body ∧ bs.length = k
+  | 0, t, bs, body, h => by
+    simp only [peelPis, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
+  | k + 1, .pi b d t, bs, body, h => by
+    simp only [peelPis, Option.bind_eq_bind] at h
+    cases h' : peelPis k t with
+    | none => simp [h'] at h
+    | some pair =>
+      rcases pair with ⟨bs', body'⟩
+      simp only [h', Option.bind_some, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨ht, hl⟩ := peelPis_mkPis k t bs' body' h'
+      exact ⟨by rw [ht]; rfl, by simp [hl]⟩
+  | _ + 1, .var _, _, _, h | _ + 1, .sort _, _, _, h | _ + 1, .const _ _, _, _, h
+  | _ + 1, .app _ _ _ _, _, _, h | _ + 1, .lam _ _ _, _, _, h | _ + 1, .letE _ _ _ _ _ _, _, _, h
+  | _ + 1, .proj _ _ _, _, _, h | _ + 1, .natLit _, _, _, h | _ + 1, .strLit _, _, _, h => by
+    simp [peelPis] at h
+
+/-- **Syntactic shape soundness of `checkComp` (`S1-11`)**: extracts the exact syntactic shape of
+`comp`'s type (`∀ (xs : compBinders), @Eq.{1} Bool (c xs (f xs)) Bool.true` with `compBinders`
+matching `fBinders` via `domainEqv`), standard-axiom closure (`checkAxiomClosure p comp = .ok ()`),
+and proof presence (`(!p.byStatement.contains comp) = true`). -/
+theorem checkComp_sound_shape {p : Program} {f c comp : CId} {n k : Nat}
+    {fBinders : List (Binder × Term)} {eqC boolC boolTrueC : CId}
+    (h : checkComp p f c comp n k fBinders eqC boolC boolTrueC = .ok ()) :
+    ∃ (tComp vComp : Term) (compBinders : List (Binder × Term)) (compBody : Term),
+      p.decl? comp = some (.defn .thm .safe n tComp vComp) ∧
+      (!p.byStatement.contains comp) = true ∧
+      tComp.nodesLe maxTermNodes = true ∧
+      checkAxiomClosure p comp = .ok () ∧
+      tComp = mkPis compBinders compBody ∧
+      compBinders.length = k ∧
+      peelPis k tComp = some (compBinders, compBody) ∧
+      (fBinders.zip compBinders).all (fun ((_, a), (_, a')) => domainEqv p a a') = true ∧
+      compBody.eqv
+        (mkEq1 eqC (.const boolC []) (mkCompCApp c f n k) (.const boolTrueC [])) = true := by
+  obtain ⟨tComp, vComp, compBinders, compBody, hdecl, hbs, hnd, hax, hpeel, hdom, hbody⟩ :=
+    checkComp_ok_props h
+  obtain ⟨htEq, hlen⟩ := peelPis_mkPis k tComp compBinders compBody hpeel
+  exact ⟨tComp, vComp, compBinders, compBody, hdecl, by simp [hbs], hnd, hax, htEq, hlen, hpeel,
+    hdom, hbody⟩
+
+/-- Check a forward-complete Phase 2 Tier-2 guess-and-verify proposal `guess f c thm comp` (`S1-11`).
+Delegates to `checkGuess p f c thm (some comp)` and guarantees `comp? = some comp`, ruling out
+unsatisfiable checkers (e.g. `c _ _ := false`). -/
+def checkGuessComplete (p : Program) (f c thm comp : CId) : Except String GuessEntry :=
+  checkGuess p f c thm (some comp)
+
+/-- Revalidate a stored `GuessEntry` for subject `f` under the forward-completeness requirement
+(`S1-11`): requires both `g.comp?.isSome` and `validateGuess p f g = .ok ()`. -/
+def validateGuessComplete (p : Program) (f : CId) (g : GuessEntry) : Except String Unit :=
+  match g.comp? with
+  | none => .error "guess: forward-complete entry requires a completeness theorem (`comp?`)"
+  | some _ => validateGuess p f g
+
+theorem checkGuessComplete_comp_some {p : Program} {f c thm comp : CId} {g : GuessEntry}
+    (h : checkGuessComplete p f c thm comp = .ok g) :
+    g.comp? = some comp ∧ g.comp?.isSome = true := by
+  have hcomp := (checkGuess_ok_fields h).2.2
+  exact ⟨hcomp, by simp [hcomp]⟩
+
+theorem checkGuessComplete_ok_props {p : Program} {f c thm comp : CId} {g : GuessEntry}
+    (h : checkGuessComplete p f c thm comp = .ok g) :
+    GuessOkProps p f c thm (some comp) g :=
+  checkGuess_ok_props h
+
+/-- Extract the explicit `checkComp ... = .ok ()` witness from `checkGuess p f c thm (some comp) = .ok g`. -/
+theorem checkGuess_some_checkComp {p : Program} {f c thm comp : CId} {g : GuessEntry}
+    (h : checkGuess p f c thm (some comp) = .ok g) :
+    ∃ (n : Nat) (tf vf : Term) (fBinders : List (Binder × Term)) (fBody : Term)
+      (eqC boolC boolTrueC : CId),
+      n < UInt64.size ∧
+      safeDefn? p f = some (n, tf, vf) ∧
+      peelPis g.arity tf = some (fBinders, fBody) ∧
+      p.known.eq = some eqC ∧
+      p.known.bool = some boolC ∧
+      p.known.boolTrue = some boolTrueC ∧
+      checkComp p f c comp n g.arity fBinders eqC boolC boolTrueC = .ok () := by
+  unfold checkGuess at h
+  split at h; · cases h
+  rename_i d hd
+  obtain ⟨hlt, hsf, _, _, _, _, _, _, _⟩ := checkGuessDecls_ok hd
+  split at h
+  · rename_i eqC boolC boolTrueC heqC hboolC hbtC
+    split at h; · cases h
+    rename_i k fBinders fBody hDom θBody hbind
+    obtain ⟨_, _, _, _, _, _, _, _, hpeelF, _⟩ := checkGuessBinders_ok hbind
+    split at h; · cases h
+    dsimp only at h
+    split at h; · cases h
+    rename_i hcompRes
+    split at h; · cases h
+    split at h; · cases h
+    cases h
+    exact ⟨d.lvls, d.tf, d.vf, fBinders, fBody, eqC, boolC, boolTrueC,
+      hlt, hsf, hpeelF, heqC, hboolC, hbtC, hcompRes⟩
+  · cases h
+
+theorem validateGuessComplete_iff {p : Program} {f : CId} {g : GuessEntry} :
+    validateGuessComplete p f g = .ok () ↔
+      g.comp?.isSome = true ∧ validateGuess p f g = .ok () := by
+  unfold validateGuessComplete
+  cases hc : g.comp? with
+  | none => simp
+  | some comp => simp
+
+theorem validateGuessComplete_of_validateGuess {p : Program} {f : CId} {g : GuessEntry}
+    (hv : validateGuess p f g = .ok ()) (hc : g.comp?.isSome = true) :
+    validateGuessComplete p f g = .ok () :=
+  validateGuessComplete_iff.mpr ⟨hc, hv⟩
+
+theorem validateGuessComplete_validateGuess {p : Program} {f : CId} {g : GuessEntry}
+    (h : validateGuessComplete p f g = .ok ()) :
+    validateGuess p f g = .ok () :=
+  (validateGuessComplete_iff.mp h).2
+
+/-- **Specification of `validateGuessComplete` (`S1-11`)**: if `validateGuessComplete p f g = .ok ()`,
+then `∃ comp, g.comp? = some comp`, `checkGuess p f g.checker g.thm (some comp) = .ok g`, and
+`checkComp p f g.checker comp n g.arity fBinders eqC boolC boolTrueC = .ok ()` against `f`'s
+checked universe count, binders, and pinned `Eq`/`Bool`/`Bool.true`. -/
+theorem validateGuessComplete_spec {p : Program} {f : CId} {g : GuessEntry}
+    (h : validateGuessComplete p f g = .ok ()) :
+    ∃ (comp : CId) (n : Nat) (tf vf : Term) (fBinders : List (Binder × Term)) (fBody : Term)
+      (eqC boolC boolTrueC : CId),
+      g.comp? = some comp ∧
+      checkGuess p f g.checker g.thm (some comp) = .ok g ∧
+      n < UInt64.size ∧
+      safeDefn? p f = some (n, tf, vf) ∧
+      peelPis g.arity tf = some (fBinders, fBody) ∧
+      p.known.eq = some eqC ∧
+      p.known.bool = some boolC ∧
+      p.known.boolTrue = some boolTrueC ∧
+      checkComp p f g.checker comp n g.arity fBinders eqC boolC boolTrueC = .ok () := by
+  obtain ⟨hSome, hVal⟩ := validateGuessComplete_iff.mp h
+  cases hc : g.comp? with
+  | none => simp [hc] at hSome
+  | some comp =>
+    have hCheck : checkGuess p f g.checker g.thm (some comp) = .ok g := by
+      have h' := validateGuess_iff.mp hVal
+      rwa [hc] at h'
+    obtain ⟨n, tf, vf, fBinders, fBody, eqC, boolC, boolTrueC,
+      hlt, hsf, hpeelF, heqC, hboolC, hbtC, hComp⟩ := checkGuess_some_checkComp hCheck
+    exact ⟨comp, n, tf, vf, fBinders, fBody, eqC, boolC, boolTrueC,
+      rfl, hCheck, hlt, hsf, hpeelF, heqC, hboolC, hbtC, hComp⟩
+
+theorem checkGuessComplete_with_table (p : Program) (t0 : Table) (f c thm comp : CId) :
+    checkGuessComplete { p with table := t0 } f c thm comp = checkGuessComplete p f c thm comp :=
+  checkGuess_with_table p t0 f c thm (some comp)
+
+theorem validateGuessComplete_with_table (p : Program) (t0 : Table) (f : CId) (g : GuessEntry) :
+    validateGuessComplete { p with table := t0 } f g = validateGuessComplete p f g := by
+  unfold validateGuessComplete
+  cases g.comp? with
+  | none => rfl
+  | some _ => exact validateGuess_with_table p t0 f g
+
 end IxCC.Src.Table.Guess

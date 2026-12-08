@@ -1344,21 +1344,27 @@ modes apart and writes nothing it has not checked:
     (`bigNatLibDigest`), embedding it in self-contained certificates for
     offline `check-cert` and `verify-exe`, and enforcing Ixon v5
     `Definition.asserts` (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) on
-    the verified object.
+    the verified object. Because end-to-end `Fir/Cfg → Lir` semantic refinement
+    through `Rt.BigNat.lowerRepBig` is not yet proved, `--bignat` is a
+    **lib-pinned partial replay**: its provenance sets `uncertifiedPolicyBit`
+    (`0x80000000`, `provenanceCovered = false`), and `check-cert` /
+    `verify-exe` refuse `"ixcc/bignat-cert/1"` by default unless the verifier
+    explicitly supplies a trusted `--bignat-lib` or `--bignat-lib-digest`.
 
-  Every emitted object carries a covered provenance note (`provenanceCovered = true`,
-  zero `uncertifiedPolicyBit`), and all five certificate formats combine with
-  `--emit-cert`, `check-cert`, `--exe --embed-cert [--cert-mode 01|02]`, and
-  `verify-exe`:
+  The four zero-RC and plain-RC modes carry a covered provenance note
+  (`provenanceCovered = true`, zero `uncertifiedPolicyBit`); `--bignat` modes
+  carry `uncertifiedPolicyBit` (`provenanceCovered = false`). All five
+  certificate formats combine with `--emit-cert`, `check-cert`,
+  `--exe --embed-cert [--cert-mode 01|02]`, and `verify-exe`:
 
-  | Mode | Certificate format | Lowering word | Pass-policy word | Note's last eight bytes |
-  | --- | --- | --- | --- | --- |
-  | zero RC (`--rc off`, `auto`) | `ixcc/cert/1` | 1 | 1 | `01 00 00 00 01 00 00 00` |
-  | plain RC (`--rc on`, `auto`) | `ixcc/rc-cert/2` | 3 | 1 | `03 00 00 00 01 00 00 00` |
-  | zero RC `--opt` | `ixcc/opt-cert/1` | 1 | 2 | `01 00 00 00 02 00 00 00` |
-  | plain RC `--opt` | `ixcc/rc-opt-cert/1` | 3 | 2 | `03 00 00 00 02 00 00 00` |
-  | `--bignat` | `ixcc/bignat-cert/1` | 4 | 1 | `04 00 00 00 01 00 00 00` |
-  | `--bignat --opt` | `ixcc/bignat-cert/1` | 4 | 2 | `04 00 00 00 02 00 00 00` |
+  | Mode | Certificate format | Lowering word | Pass-policy word | `provenanceCovered` | Note's last eight bytes |
+  | --- | --- | --- | --- | --- | --- |
+  | zero RC (`--rc off`, `auto`) | `ixcc/cert/1` | 1 | 1 | `true` | `01 00 00 00 01 00 00 00` |
+  | plain RC (`--rc on`, `auto`) | `ixcc/rc-cert/2` | 3 | 1 | `true` | `03 00 00 00 01 00 00 00` |
+  | zero RC `--opt` | `ixcc/opt-cert/1` | 1 | 2 | `true` | `01 00 00 00 02 00 00 00` |
+  | plain RC `--opt` | `ixcc/rc-opt-cert/1` | 3 | 2 | `true` | `03 00 00 00 02 00 00 00` |
+  | `--bignat` (partial replay) | `ixcc/bignat-cert/1` | 4 | `1 \| 0x80000000` | `false` | `04 00 00 00 01 00 00 80` |
+  | `--bignat --opt` (partial replay) | `ixcc/bignat-cert/1` | 4 | `2 \| 0x80000000` | `false` | `04 00 00 00 02 00 00 80` |
 - **All or nothing.** A run computes the object, the executable, the
   certificate text and the signatures first, then writes them to temporary
   files and renames them into place; a run that fails writes none and removes

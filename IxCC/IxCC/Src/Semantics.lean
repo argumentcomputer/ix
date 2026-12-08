@@ -236,8 +236,14 @@ def limbForceSlots (op : LimbOp) (args : List Slot) : Option (List Slot) :=
   | .divWide64, _ => none
   | _, _ => some args
 
-/-- F6a on the type parameter slot `sα` and forced value arguments (at universe `0`):
-all 7 `ArraySpec` operations proved in `IxCCGrounding.BigNatBridge`. -/
+/-- F6a on the type parameter slot `sα` and forced value arguments (at universe `0`): hand-written
+list-level rules for the nine pinned array constants (`mk`, `emptyWithCapacity`, `size`, `push`,
+`pop`, `setIfInBounds`, `getD`, `set`, `getInternal`). Eight of them (all but `mk`) are proved to
+agree with the kernel's meaning (`IxCCGrounding.ArrayFire`, `arrayFires_of_facts`) when the entry
+carries its stored equation theorem, and `mk` is proved when admitted as the `Array` structure's
+constructor key (`ArrayMkOk`, E1). Theorem-free entries (`Table.Array.checkArrayPrim`) for every
+operation other than `mk` are unproved and refused by every grounding check (`wordB` refuses every
+`.array` entry, `arrayB` refuses theorem-free entries other than `mk` via `ArrayTheoremFree`). -/
 def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : List Value) :
     Result Value :=
   if ls != [0] then .stuck

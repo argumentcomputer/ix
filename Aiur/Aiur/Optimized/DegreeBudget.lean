@@ -251,13 +251,36 @@ structure ChipBudgetReport where
   freeDegreeCap : Nat
   deriving Repr, BEq, DecidableEq
 
+/-- Fast `O(E)` budget-only equivalent of `MultiStarkSpec.compileCircuit` that
+computes `userMaxDegree` directly without `O(E^2)` `List.dedup` on folded
+constraints (which `analyzeChip` discards). -/
+private def compileCircuitForBudget {F : Type} [Ring F] [DecidableEq F] (input : CircuitInput F)
+    (extDegree : Nat := v6ExtDegree) : CompiledCircuit F :=
+  let userMax := input.constraints.foldl (fun acc e =>
+    let f := AirExpr.fold e
+    if f == .const 0 then acc else max acc f.degree) 0
+  let degs := lookupDegrees input.lookups
+  let group := max input.lookupGroupSize 1
+  let logupMax := logupMaxDegreeForDegs degs group
+  let maxDeg := max userMax logupMax
+  { name := input.name
+    mainWidth := input.mainWidth
+    preprocessed := input.preprocessed
+    constraints := []
+    lookups := input.lookups
+    lookupGroupSize := group
+    stage2Width := stage2Width input.lookups.length group extDegree
+    constraintCount := 0
+    userMaxDegree := userMax
+    maxConstraintDegree := maxDeg }
+
 /-- Analyze a single physical chip under Multi-STARK `Activation.compile` +
 `lowerSingleChip` + `compileCircuit` + `lookup_groups::retune`. -/
 def analyzeChip {F : Type} [Field F] [DecidableEq F] (chip : Circuit.Chip F)
     (logBlowup : Nat) (extDegree : Nat := v6ExtDegree) : ChipBudgetReport :=
   let activated := Activation.compile chip
   let input := lowerSingleChip (fun _ => 0) activated chip.numVars
-  let initial := compileCircuit input extDegree
+  let initial := compileCircuitForBudget input extDegree
   let tuned := retune initial (starkBlowup logBlowup) extDegree
   let stage1 := tuned.mainWidth
   let stage2 := tuned.stage2Width
@@ -462,41 +485,79 @@ def layOutQuotientAware {F : Type} [Field F] [DecidableEq F]
       | .error err0 =>
           rest.foldl step (.error err0)
 
+/-- True when at least one equation in `chip` exceeds degree cap `cap` once
+multiplied by its scope activation, so a higher `maxDegree` can avoid auxiliary
+witness splits in `Degree.boundState`. -/
+private def needsHigherDegree {F : Type} [Field F] [DecidableEq F]
+    (chip : ScopedChip F) (cap : Nat) : Bool :=
+  chip.equations.any fun eq =>
+    match chip.scopes[eq.scope]? with
+    | some sc => eq.polynomial.degree + sc.activation.degree > cap
+    | none => true
+
 /-- Per-chip quotient-aware layout sharing `preDegree` (`Alias` +
 `ScopedPropagation` + `ConstraintElimination`) once across all candidate
 `maxDegree` budgets and returning the certified `CheckedLayoutWithReplay` so
-trace export builds its companion replay directly without duplicate passes. -/
+trace export builds its companion replay directly without duplicate passes.
+Skips higher candidates when the chip is branchless (or lookup merging is off)
+and every equation already fits in `d0`, and evaluates higher candidates in
+parallel with `d0` on larger chips to halve critical-path tail latency. -/
 def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
     (chip : ScopedChip F) (logBlowup : Nat := 2) (base : Config := {})
     (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
     Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport) := do
   let pre ← preDegree base chip
   let cands := candidateMaxDegrees logBlowup isZk
-  let step := fun (acc : Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport))
-      (d : Nat) =>
-    let cfg : Config := { base with maxDegree := d }
-    match acc, checkedLayOutFromPreWithReplay cfg chip pre with
+  let mergeCandidate := fun (acc : Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport))
+      (cfg : Config)
+      (res : Except String (CheckedLayoutWithReplay chip × ChipBudgetReport)) =>
+    match acc, res with
     | .error _, .error err => .error err
-    | .error _, .ok laid =>
-        .ok (cfg, laid, analyzeChip laid.chip logBlowup extDegree)
+    | .error _, .ok (laid, rep) => .ok (cfg, laid, rep)
     | .ok best, .error _ => .ok best
-    | .ok (bestCfg, bestLaid, bestRep), .ok laid =>
-        let rep := analyzeChip laid.chip logBlowup extDegree
+    | .ok (bestCfg, bestLaid, bestRep), .ok (laid, rep) =>
         if betterChipReport rep bestRep then .ok (cfg, laid, rep)
         else .ok (bestCfg, bestLaid, bestRep)
+  let evalOne := fun (cfg : Config) =>
+    match checkedLayOutFromPreWithReplay cfg chip pre with
+    | .error err => .error err
+    | .ok laid => .ok (laid, analyzeChip laid.chip logBlowup extDegree)
   match cands with
   | [] => .error "no candidate degree budgets"
   | d0 :: rest =>
       let cfg0 : Config := { base with maxDegree := d0 }
-      match checkedLayOutFromPreWithReplay cfg0 chip pre with
-      | .ok laid0 =>
-          let rep0 := analyzeChip laid0.chip logBlowup extDegree
-          if laid0.logical.roles.size ≤ pre.chip.roles.size then
-            .ok (cfg0, laid0, rep0)
-          else
-            rest.foldl step (.ok (cfg0, laid0, rep0))
-      | .error err0 =>
-          rest.foldl step (.error err0)
+      let canBenefitHigher :=
+        !rest.isEmpty &&
+          (needsHigherDegree pre.chip d0 || (base.mergeLookups && !pre.chip.choices.isEmpty))
+      if !canBenefitHigher then
+        match evalOne cfg0 with
+        | .ok (laid0, rep0) => .ok (cfg0, laid0, rep0)
+        | .error err0 => .error err0
+      else if pre.chip.equations.size ≥ 32 then
+        -- Non-trivial chip: launch higher degree candidates at `.max` priority so they
+        -- run immediately on idle pool workers instead of queueing behind thousands of
+        -- `.default`-priority small chips in `parMapMLpt`.
+        let restTasks := rest.map fun d =>
+          let cfg : Config := { base with maxDegree := d }
+          (cfg, Task.spawn (prio := .max) fun _ => evalOne cfg)
+        let init := match evalOne cfg0 with
+          | .ok (laid0, rep0) => .ok (cfg0, laid0, rep0)
+          | .error err0 => .error err0
+        restTasks.foldl (fun acc (cfg, t) => mergeCandidate acc cfg t.get) init
+      else
+        match evalOne cfg0 with
+        | .ok (laid0, rep0) =>
+            if laid0.logical.roles.size ≤ pre.chip.roles.size &&
+                !(base.mergeLookups && !pre.chip.choices.isEmpty) then
+              .ok (cfg0, laid0, rep0)
+            else
+              rest.foldl (fun acc d =>
+                let cfg : Config := { base with maxDegree := d }
+                mergeCandidate acc cfg (evalOne cfg)) (.ok (cfg0, laid0, rep0))
+        | .error err0 =>
+            rest.foldl (fun acc d =>
+              let cfg : Config := { base with maxDegree := d }
+              mergeCandidate acc cfg (evalOne cfg)) (.error err0)
 
 /-! ## 4. Certified Soundness, Completeness & Degree-Budget Invariance -/
 

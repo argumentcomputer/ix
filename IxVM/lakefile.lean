@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package ixvm where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
 
 require aiur from "../Aiur"
 

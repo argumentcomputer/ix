@@ -208,13 +208,74 @@ def Tier1.{w} (claim : Claim) (envBytes exe : ByteArray) : Prop :=
         ∃ xs answer, claim.abi.parse args = some xs ∧
           stdout σ = claim.abi.render answer ∧ Agrees.{w} claim r xs answer)
 
+
+/-! ## Tier 1 under the `stdinBytes` convention -/
+
+/-- **The kernel term of a `ByteArray` literal** (the convention's constants by
+address, `BytesAddrs`): `ByteArray.mk (Array.mk UInt8 (List.cons UInt8
+(UInt8.ofNat b₀) (… (List.nil UInt8))))`, `IxCCGrounding.RootCheckExt.byteArrayE`'s
+shape. -/
+def bytesTerm (a : BytesAddrs) (key : Ixon.Address → Option KKey) (bs : List UInt8) : Option KExpr := do
+  let mk ← key a.byteArrayMk
+  let arrayMk ← key a.arrayMk
+  let nil ← key a.listNil
+  let cons ← key a.listCons
+  let u8 ← key a.uint8
+  let ofNat ← key a.uint8OfNat
+  let ty : KExpr := .const u8 []
+  let list : KExpr := bs.foldr
+    (fun b acc => Ix.Kernel.Expr.mkAppN (.const cons [.zero]) [ty, .app (.const ofNat []) (litE b.toNat), acc])
+    (.app (.const nil [.zero]) ty)
+  pure (.app (.const mk []) (Ix.Kernel.Expr.mkAppN (.const arrayMk [.zero]) [ty, list]))
+
+/-- **The answer agrees with the kernel meaning of the target on standard input
+`bs`**: in every model of the admitted environment, the target applied to the
+`ByteArray` literal of `bs` denotes what the answer's term denotes. -/
+def AgreesStdin.{w} (claim : Claim) (addrs : BytesAddrs) (r : EnvReading) (bs : List UInt8)
+    (answer : Answer) : Prop :=
+  ∃ target arg out, r.keyAt claim.target = some target ∧
+    bytesTerm addrs r.keyAt bs = some arg ∧
+    answerTerm claim.abi r.keyAt answer = some out ∧
+    SameDenotation.{w} r.kenv (.app (Ix.Kernel.Expr.const target []) arg) out
+
+/-- **Tier 1 for the `stdinBytes` convention**: as `Tier1`, with the argument the
+bytes the trace read from standard input, which it read to their end. Standard
+output is empty, or a prefix of the rendering of an answer that agrees with the
+kernel meaning of the target on those bytes; a trace that exits with status 0 has
+written all of it. The invocation passes no arguments. Established by
+`IxCC.Correct.verifySoundStdin_sound` (zero-RC/immortal) and
+`IxCC.Correct.verifySoundStdinA_sound` (Route M `LetTyped` + F6a `Array`, covering
+zero-RC/immortal, plain-RC, `--opt`, and plain-RC `--opt`). -/
+def Tier1Stdin.{w} (claim : Claim) (addrs : BytesAddrs) (envBytes exe : ByteArray) : Prop :=
+  ∃ r, Admits.{w} claim envBytes r ∧
+    ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
+      (stdout σ = [] ∨
+        ∃ answer, args = [] ∧ EndOfInput σ ∧
+          stdout σ <+: claim.abi.render answer ∧ AgreesStdin.{w} claim addrs r (stdin σ) answer) ∧
+      (exitStatus σ = some 0 →
+        ∃ answer, args = [] ∧ EndOfInput σ ∧
+          stdout σ = claim.abi.render answer ∧ AgreesStdin.{w} claim addrs r (stdin σ) answer)
+
+/-- Tier 1 of the claim's calling convention. -/
+def Tier1Of.{w} (claim : Claim) (envBytes exe : ByteArray) : Prop :=
+  match claim.abi.convention with
+  | .argvDecimal => Tier1.{w} claim envBytes exe
+  | .stdinBytes addrs => Tier1Stdin.{w} claim addrs envBytes exe
 /-! ## Tier 2: safety -/
 
-/-- The system calls a calling convention's executable may make. A convention that
-reads standard input adds `read` here (and to `Process.Syscall`). -/
+/-- The system calls a calling convention's executable may make: `SysAllowed`, and
+under `stdinBytes` also `read` from standard input (`SysAllowedStdin`). -/
 def Abi.sysAllowed (abi : Abi) : Sys → Prop :=
   match abi.convention with
   | .argvDecimal => SysAllowed
+  | .stdinBytes _ => SysAllowedStdin
+
+/-- Every convention's envelope contains `argvDecimal`'s. -/
+theorem Abi.sysAllowed_of_sysAllowed (abi : Abi) {e : Sys} (h : SysAllowed e) : abi.sysAllowed e := by
+  unfold Abi.sysAllowed
+  cases abi.convention with
+  | argvDecimal => exact h
+  | stdinBytes _ => exact .inl h
 
 /-- **Tier 2.** For every invocation and every loader state of the shipped file,
 with no hypothesis on the source:
@@ -327,6 +388,14 @@ def Tier3Tight.{w} (need : List Nat → Nat × Nat) (claim : Claim) (envBytes ex
       (exitStatus σ = some (statusOf .stack) → claim.resources.stack < (need xs).1) ∧
       (exitStatus σ = some (statusOf .heap) → claim.resources.region < (need xs).2)
 
+/-- Tier 3 of the claim's calling convention. Under `stdinBytes` it is not stated yet
+(`False`: such a claim cannot claim termination until the endings of a run that reads
+standard input are written down, as `Ending` does for `argvDecimal`). -/
+def Tier3Of.{w} (claim : Claim) (envBytes exe : ByteArray) : Prop :=
+  match claim.abi.convention with
+  | .argvDecimal => Tier3.{w} claim envBytes exe
+  | .stdinBytes _ => False
+
 /-! ## `Correct` -/
 
 /-- **`Correct claim envBytes exe`**: the file is laid out as the claim says, and
@@ -335,9 +404,9 @@ def Correct.{w} (claim : Claim) (envBytes exe : ByteArray) : Prop :=
   match claim.platform with
   | .x86_64Linux =>
     LayoutIs claim exe ∧
-    (claim.tiers.functional = true → Tier1.{w} claim envBytes exe) ∧
+    (claim.tiers.functional = true → Tier1Of.{w} claim envBytes exe) ∧
     (claim.tiers.safety = true → Tier2 claim exe) ∧
-    (claim.tiers.total = true → Tier3.{w} claim envBytes exe)
+    (claim.tiers.total = true → Tier3Of.{w} claim envBytes exe)
 
 /-- **What a consumer who holds only the claim learns**: some environment and some
 file with the claim's digests are correct. With the file in hand they check

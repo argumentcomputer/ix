@@ -38,7 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     lookups: vec![Lookup::pull(one, lookup)],
     ..Default::default()
   }];
-  let (system, pk) = System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+  let (system, pk) = System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    inputs,
+  );
   let args: Vec<_> = args.into_iter().map(Val::from_u64).collect();
   let mut claim = vec![Val::ONE, Val::ZERO];
   claim.extend(&args);

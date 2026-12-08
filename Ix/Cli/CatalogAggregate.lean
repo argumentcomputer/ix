@@ -1,16 +1,3 @@
-/-
-  `ix aggregate --ixc` and `ix verify --aggregate --ixc`: join the aggregate
-  roots of a `.ixc` catalog's members, which may come from different Lean
-  toolchains and so carry different role bindings, into one root
-  (`Aggr.catalogPlan`), and verify that root against the catalog.
-
-  A member's statement is the unconditional `CheckEnv` claim its own
-  aggregate root states (`ix aggregate --ixe --ixes --binding-proof`):
-  validating the member's binding, over its piece's constants. It is the
-  canonical claim of the piece (`ix verify --aggregate --ixe`), or, when the
-  catalog directory holds `<label>.ixes` beside the piece, the claim of the
-  aggregate of that shard manifest (`ix verify --aggregate --ixe --ixes`).
--/
 module
 public import Cli
 public import Ix.Aggr
@@ -19,9 +6,22 @@ public import Ix.Aggr.Verification
 public import Ix.Catalog
 public import Ix.Cli.CatalogCmd
 public import Ix.Cli.FormalAggregate
+public import Ix.Cli.StarkShrinker
 public import Ix.Cli.ClaimPolicy
 public import Ix.IxVM.ClaimHarness
 public import Ix.Store
+
+/-! # Catalog Proof Aggregation & Verification (`Ix.Cli.CatalogAggregate`)
+
+Implements `ix aggregate --ixc` and `ix verify --aggregate --ixc`: joins the aggregate
+roots of a `.ixc` catalog's members (which may come from different Lean toolchains and carry
+different role bindings) into one `Catalog` root (`Aggr.catalogPlan`), and verifies either
+an `IXAGGR2` aggregate root or an `IXSTARK6\0` v3 shrunk STARK wrapping that catalog root
+(including compiled-IxVM and pinned-VK `--stark-zk` / `1..=8`-hop `lean-tiling2-v1` routes).
+
+Each member's statement is the unconditional `CheckEnv` claim its own aggregate root states
+(`ix aggregate --ixe --ixes --binding-proof`): the canonical claim of the piece
+(`ix verify --aggregate --ixe`), or the claim of `<label>.ixes` when present beside the piece. -/
 
 public section
 
@@ -132,10 +132,85 @@ def readProven (address : Address) : IO (Except String Proven) := do
     | .error e => return .error e
   return .ok { claim := wrapper.claim, wrapper, address }
 
+/-- Theorem attribution line for `ix verify --aggregate --ixc` (raw `IXAGGR2` and shrunk
+`IXSTARK6` v3 catalog roots): distinguishes uncertified, certified compiled-IxVM (raw vs
+transparent/ZK shrunk, dynamic vs `--fixed-ixvm-vk`), and handwritten routes. -/
+def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
+    (compressed : Bool := false) (zk : Bool := false)
+    (devKeysOuter : Bool := vctx.devKeysOuter) : String :=
+  if compressed && devKeysOuter then
+    if vctx.uncertified then
+      "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and verified under \
+        --allow-uncertified-ixvm outside both handwritten and certified compiled-IxVM theorem \
+        envelopes); see each member's statement above"
+    else
+      "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (outer verifying key is \
+        not checked against tools/formal-aiur.keys and is outside the proved theorem envelope); \
+        see each member's statement above"
+  else if vctx.uncertified then
+    "theorem: none; WARNING — verified under --allow-uncertified-ixvm outside both handwritten \
+      and certified compiled-IxVM theorem envelopes; see each member's statement above"
+  else if vctx.compiledIxvm then
+    if compressed then
+      if zk then
+        if vctx.fixedIxvmVk then
+          "theorem: Refine.H3.CompiledIxVMOuterE2E \
+            (compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
+            over Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
+            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+        else
+          "theorem: Refine.H3.CompiledIxVMOuterE2E \
+            (compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
+            over Ix.Cert.Aggr.HandwrittenAggrPcd + \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
+            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+      else if vctx.fixedIxvmVk then
+        "theorem: Refine.H3.CompiledIxVMOuterE2E \
+          (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
+          over Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
+          WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+      else
+        "theorem: Refine.H3.CompiledIxVMOuterE2E \
+          (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
+          over Ix.Cert.Aggr.HandwrittenAggrPcd + \
+          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
+          WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
+    else if vctx.fixedIxvmVk then
+      "theorem: Refine.H3.CompiledIxVMAggrE2E \
+        (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap, over \
+        Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk), \
+        123-bit classical byte-ROM, WellFounded Dep, ChildKnowledgeAfter); see each member's \
+        statement above"
+    else
+      "theorem: Refine.H3.CompiledIxVMAggrE2E \
+        (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap, over \
+        Ix.Cert.Aggr.HandwrittenAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
+        ChildKnowledgeAfter); see each member's statement above"
+  else
+    "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
+      WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
+    (if compressed then
+      "; shrunk outer STARK wraps the aggregation root through " ++
+      (if zk then "hiding Protocol v6-zk (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+       else "transparent Protocol v6 (Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)")
+    else "") ++
+    "; see each member's statement above"
+
 /-- `ix verify --aggregate <root> --ixc <cat.ixc>`: recompute the catalog's
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
 def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+  catch e =>
+    IO.eprintln s!"error: {e}"
+    return 1
   if p.hasFlag "ixe" then
     IO.eprintln "error: --ixc takes the members from the catalog; drop --ixe"
     return 1
@@ -147,6 +222,7 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
   if hexes.isEmpty then
     IO.eprintln "error: --aggregate requires at least one aggregate proof address"
     return 1
+  let compiledMode := FormalAiur.compiledIxvmSelected p
   let structuralAbove := ((p.flag? "structural-above").map (·.as! Nat)).getD
     defaultStructuralAbove
   let members ← match ← catalogMembers ixc structuralAbove with
@@ -156,18 +232,29 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     | .ok r => pure r
     | .error e => IO.eprintln s!"error: {e}"; return 1
   printStatements members plan
-  -- The root's conditions are its members': each is admitted under the claim
-  -- policy, its table over the member's own piece, read only if needed.
+  let prelimRoute : ClaimPolicy.Route :=
+    if compiledMode then .compiledAggregated else .aggregate
+  -- Enforce ClaimPolicy on every member before loading any STARK artifact or verifying key.
+  let mut memberStatements : Array (String × Ix.Claim × String) := #[]
   for (m, _, _) in members do
     let piece := (System.FilePath.mk ixc / s!"{m.label}.ixe").toString
     try
       let statement ← ClaimPolicy.admit p m.claim
-        (envs := do return [← TableAdmission.readEnv piece]) (route := .aggregate)
-      IO.println s!"[catalog] member {m.label} admitted, claim {Ix.Claim.commit m.claim}:\n{statement}"
+        (envs := do return [← TableAdmission.readEnv piece]) (route := prelimRoute)
+      memberStatements := memberStatements.push (m.label, m.claim, statement)
     catch e =>
       IO.eprintln s!"error: member {m.label}: {e}"
       return 1
   let vctx ← FormalAggregate.verifyContext p
+  let liveRoute := vctx.route false
+  for (label, claim, prelimStmt) in memberStatements do
+    let statement ← if liveRoute == prelimRoute then
+        pure prelimStmt
+      else
+        let piece := (System.FilePath.mk ixc / s!"{label}.ixe").toString
+        ClaimPolicy.admit p claim (envs := do return [← TableAdmission.readEnv piece])
+          (route := liveRoute)
+    IO.println s!"[catalog] member {label} admitted, claim {Ix.Claim.commit claim}:\n{statement}"
   let constants := members.foldl (fun n m => n + m.2.2) 0
   let mut rc : UInt32 := 0
   for hex in hexes do
@@ -188,13 +275,31 @@ where
     if root.claim != expected then
       return .error s!"aggregate proof {address} states {root.claim}, not the catalog's \
         root {expected}"
+    if StarkShrinker.isShrunk root.wrapper.proof then
+      let zk := (StarkShrinker.aiurEnvelopeIsZk root.wrapper.proof).getD false
+      let catalogStmt :=
+        s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
+          {count} members, {constants} constants, each member's under its own role binding)\n  \
+          subject: the {count} members' claims, as admitted above\n  \
+          {catalogTheoremLine vctx (compressed := true) (zk := zk)
+            (devKeysOuter := p.hasFlag "dev-keys")}\n  \
+          conditions: each member's, as admitted above"
+      try
+        let shrinkRc ← FormalAggregate.verifyShrunkProofWith p address root.wrapper catalogStmt (some vctx)
+        if shrinkRc != 0 then
+          return .error s!"shrunk STARK catalog verification of {address} exited with code {shrinkRc}"
+        return .ok s!"ok: shrunk STARK proof {address} verifies the catalog's root {expected}: \
+          {count} members, {constants} constants, each member's under its own role binding"
+      catch e =>
+        return .error s!"shrunk STARK catalog verification of {address} failed: {e}"
     try
+      FormalAiur.checkDevKeysIxvmGuard p
       FormalAggregate.verifyAggrWrapper vctx root.wrapper
       return .ok s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
         {count} members, {constants} constants, each member's under its own role binding\n  \
         kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected})\n  \
         subject: the {count} members' claims, as admitted above\n  \
-        theorem: none states an aggregation root; see each member's statement above\n  \
+        {catalogTheoremLine vctx}\n  \
         conditions: each member's, as admitted above"
     catch e =>
       return .error s!"aggregate verification of {address} failed: {e}"
@@ -224,6 +329,8 @@ recomputes the plan from the members and must reach this plan's root claim,
 then persists every join's proof wrapper. The root is printed only after
 `acceptCatalog`. -/
 def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+  FormalAiur.rejectIxvmACompiledConflict p
+  FormalAiur.checkDevKeysIxvmGuard p
   let structuralAbove := ((p.flag? "structural-above").map (·.as! Nat)).getD
     defaultStructuralAbove
   let members ← match ← catalogMembers ixc structuralAbove with

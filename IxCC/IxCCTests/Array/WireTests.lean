@@ -377,6 +377,32 @@ structure CompiledWire where
   object : ByteArray
   rootSym : String
 
+private def refineLimbsArrayCert (P : Fir.Program) (cert : Fir.Rep.Cert) : Fir.Rep.Cert :=
+  let tryFun (c : Fir.Rep.Cert) (f : Fir.FunId) : Fir.Rep.Cert :=
+    match P.fun? f, c.arrayPrims.get? f with
+    | some fd, some spec =>
+      if spec.kind != .limbs then c
+      else
+        let updateParam (fc0 : Fir.Rep.FunCert) (idx : Nat) (rep : Fir.Rep) : Fir.Rep.FunCert :=
+          match fd.params[idx]? with
+          | some (v, _) =>
+            { fc0 with
+              params := fc0.params.set idx rep
+              vars := fc0.vars.insert v rep }
+          | none => fc0
+        let tryParam (c0 : Fir.Rep.Cert) (idx : Nat) (rep : Fir.Rep) : Fir.Rep.Cert :=
+          let fc' := updateParam (c0.funCert f) idx rep
+          let c' := { c0 with funs := c0.funs.insert f fc' }
+          if Fir.Rep.checkWithArrays P c' then c' else c0
+        match spec.op, spec.argIdx with
+        | .set, [_, ii, vi] => tryParam (tryParam c vi .word) ii .tobj
+        | .push, [_, vi] => tryParam c vi .word
+        | .get, [_, ii] => tryParam c ii .tobj
+        | .emptyCap, [ci] => tryParam c ci .tobj
+        | _, _ => c
+    | _, _ => c
+  (List.range P.size).foldl tryFun cert
+
 private def compileWireFromInput (inp : Recheck.Input)
     (limbPins : List (Src.CId × Src.LimbOp) := [])
     (prodKey : Option Key.CtorKey := none)
@@ -389,7 +415,8 @@ private def compileWireFromInput (inp : Recheck.Input)
     return { lowered := art.lowered, cert := {}, info := {}, object := art.object, rootSym := r.symbol }
   let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked
       .fixed limbPins prodKey kindOverride).mapError toString
-  let (_, _, fir, cert) ← (Recheck.produceArrayFir ps.src lam info).mapError (·.render)
+  let (_, _, fir, inferred) ← (Recheck.produceArrayFir ps.src lam info).mapError (·.render)
+  let cert := if info.arrayKind == .limbs then refineLimbsArrayCert fir inferred else inferred
   unless Fir.Rep.checkWithArrays fir cert do
     throw "Fir.Rep.checkWithArrays failed"
   let own := Own.immortal fir

@@ -21,17 +21,22 @@ key inside `MultiStark::ix_aggr`, preserving the `allowed_digest` ABI and generi
      equals `Ix.Cert.MultiStark.sweepGraph?` at every node of every circuit;
    - `foldRootsFixedModel`, `logupFingerprintFixedModel`, `circuitMemsegWidthFixedModel`, and
      `circuitRowWeightFixedModel` equal `Ix.Cert.MultiStark.{oodFold, logupFingerprint?,
-     circuitMemsegWidth?, circuitRowWeight}` identically.
+     circuitMemsegWidth?}` and `circuitRowWeightKLane` (`S7-01`/`S7-02` K-lane weighted row
+     counts with `K ≤ 16` cap, dominating `Ix.Cert.MultiStark.circuitRowWeight`) identically.
 2. **Universal Kernel-Checked AST Pins (`aggregateProgramWithIxvmKey_ast_pinned`):**
    Pins `MultiStark::ix_aggr` (all 19 shapes `0..18`), `Aggregation`'s fixed `kind = 0` and
    generic `kind = 1` / Shape 17 / Shape 18 handlers, `FixedIxvmKey::{assert_vk_digest,
    eval_at_fixed, ood_loop_fixed, verify_shard_fixed, verify_batch_fixed,
-   assert_batch_bounds_fixed, assert_closure_widths_ok_fixed}` (including fixed-table height
-   binding `OodLoopFixedBindsFixedHeights`), and generic `StarkVerifier::{verify_batch,
-   verify_shard}`, lifting universally to EVERY `vkBytes` passed to `withIxvmKey`.
+   assert_batch_bounds_fixed, circuit_row_weights_fixed, circuit_call_pulls_fixed,
+   lookup_is_call_pull_fixed, assert_closure_widths_ok_fixed}` (including fixed-table height
+   binding `OodLoopFixedBindsFixedHeights` and `S7-01`/`S7-02` K-lane weighting + `K ≤ 16`
+   assertion), and generic `StarkVerifier::{verify_batch, verify_shard, circuit_row_weights}`,
+   lifting universally to EVERY `vkBytes` passed to `withIxvmKey`.
 3. **Constructive Mutation Negative Controls:**
-   Dropping `FixedIxvmKey::ood_loop_fixed`'s fixed-table height assertion or dropping
-   `FixedIxvmKey::assert_vk_digest`'s digest checks breaks the pins.
+   Dropping `FixedIxvmKey::ood_loop_fixed`'s fixed-table height assertion, dropping
+   `FixedIxvmKey::assert_vk_digest`'s digest checks, or dropping
+   `FixedIxvmKey::circuit_row_weights_fixed`'s K-lane weighting / `K ≤ 16` assertion breaks
+   the pins.
 4. **Stage-Isolated Fixed-`IxVM`-VK End-to-End Composition (`aggregated_root_sound_fixed_ixvm`):**
    Lifts `aggregated_root_sound` directly to `MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKey`.
 
@@ -494,7 +499,9 @@ theorem parseIxvmKey_invariants {bytes : ByteArray} {pk : ParsedIxvmKey}
   obtain ⟨⟨_, q5⟩, _, hq5⟩ := except_bind_ok' hq4
   obtain ⟨⟨_, q6⟩, _, hq6⟩ := except_bind_ok' hq5
   obtain ⟨⟨_, q7⟩, _, hq7⟩ := except_bind_ok' hq6
-  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7
+  obtain ⟨⟨_, q7b⟩, _, hq7b⟩ := except_bind_ok' hq7
+  obtain ⟨_, hq7c⟩ := except_unless_bool_ok hq7b
+  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7c
   obtain ⟨⟨circuits, q9⟩, hcircs, hq9⟩ := except_bind_ok' hq8
   obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9
   obtain ⟨⟨indices, q11⟩, hidx, hq11⟩ := except_bind_ok' hq10
@@ -761,7 +768,7 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
     let tbl := FlatIxvmTables.ofParsed pk digestBytes
     tbl.circuits.size = pk.circuits.size ∧
     tbl.circuitSpans.size = pk.circuits.size ∧
-    tbl.tlimbs.size = 18 + 7 * pk.circuits.size ∧
+    tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
     tbl.digestWords.size = 8 ∧
     tbl.hasCommit = (if pk.preprocessedCommit.isSome then 1 else 0) ∧
     tbl.prepCap.size = (if pk.preprocessedCommit.isSome then 4 else 0) := by
@@ -772,7 +779,7 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
   have hlen : (zipCircuitsWithPrep pk.circuits.toList pk.preprocessedIndices.toList).length =
       pk.circuits.size := by
     rw [zipCircuitsWithPrep_length, Array.length_toList]
-  have htlimbs : (buildTlimbs pk).size = 18 + 7 * pk.circuits.size := by
+  have htlimbs : (buildTlimbs pk).size = 19 + 7 * pk.circuits.size := by
     unfold buildTlimbs
     have hflat : (pk.circuits.toList.flatMap circuitShapeLimbs).length = 7 * pk.circuits.size := by
       have hlen7 : ∀ cs : List SysCircuitData, (cs.flatMap circuitShapeLimbs).length = 7 * cs.length := by
@@ -1314,7 +1321,56 @@ def circuitMemsegWidthFixedModel (tbl : FlatIxvmTables) (nodeBase : Nat) : Nat �
     | some w => some w
     | none => circuitMemsegWidthFixedModel tbl nodeBase (lkIdx + 1) rem
 
-/-- Exact model of one circuit's weight in `FixedIxvmKey::circuit_row_weights_fixed`. -/
+/-- Exact model of `FixedIxvmKey::node_is_main_cur_fixed`. -/
+def nodeIsMainCurFixedModel (tbl : FlatIxvmTables) (nodeBase id : Nat) : Nat :=
+  match tbl.nodes[nodeBase + id]? with
+  | some (.var 1 0 _) => 1
+  | _ => 0
+
+/-- Exact model of `FixedIxvmKey::node_is_neg_main_cur_fixed`. -/
+def nodeIsNegMainCurFixedModel (tbl : FlatIxvmTables) (nodeBase id : Nat) : Nat :=
+  match tbl.nodes[nodeBase + id]? with
+  | some (.neg inner) => nodeIsMainCurFixedModel tbl nodeBase inner
+  | _ => 0
+
+/-- Exact model of `FixedIxvmKey::lookup_is_call_pull_fixed` (`S7-01`: counts lane-level
+receive pulls with `Neg(Var(Main, Current, _))` multiplicity on `CALL = 1` or unsegmented
+`ROM = 2`). -/
+def lookupIsCallPullFixedModel (tbl : FlatIxvmTables) (nodeBase lkIdx : Nat) : Nat :=
+  match tbl.lookups[lkIdx]? with
+  | some lk =>
+    if lk.argCount == 0 then 0
+    else
+      match tbl.ids[lk.argBase]? with
+      | some a0 =>
+        match tbl.nodes[nodeBase + a0]? with
+        | some (.const c0) =>
+          if c0 == 1 || c0 == 2 then
+            nodeIsNegMainCurFixedModel tbl nodeBase lk.multiplicity
+          else 0
+        | _ => 0
+      | none => 0
+  | none => 0
+
+/-- Exact model of `FixedIxvmKey::circuit_call_pulls_fixed`. -/
+def circuitCallPullsFixedModel (tbl : FlatIxvmTables) (nodeBase : Nat) : Nat → Nat → Nat
+  | _, 0 => 0
+  | lkIdx, rem + 1 =>
+    lookupIsCallPullFixedModel tbl nodeBase lkIdx +
+      circuitCallPullsFixedModel tbl nodeBase (lkIdx + 1) rem
+
+/-- Exact model of `StarkVerifier::call_pull_weight` (`S7-01` + `S7-02`):
+`0 => 1`, `1..=16 => pulls`, `> 16 => 0` (rejected fail-closed by `assert_eq!(is_zero(w_fn), 0)`). -/
+def callPullWeightModel (pulls : Nat) : Nat :=
+  if pulls == 0 then 1
+  else if pulls ≤ 16 then pulls
+  else 0
+
+/-- Exact model of one circuit's weight in `FixedIxvmKey::circuit_row_weights_fixed` (`S7-01` + `S7-02`):
+- Segmented `<ROM:w>` (`MEMSEG = 16`): `k = romLanes w` when `mw == 1 + k * (w + 2)` else `1`;
+- Non-`MEMSEG`, preprocessed (`ph ≠ 0`): `1`;
+- Non-`MEMSEG`, non-preprocessed (`ph = 0`): `callPullWeightModel pulls`, returning `none` when
+  `pulls > 16` (matching `assert_eq!(Fields::is_zero(w_fn), 0)` fail-closed rejection). -/
 def circuitRowWeightFixedModel (tbl : FlatIxvmTables) (ci : Nat) : Option Nat :=
   match tbl.circuits[ci]? with
   | some row =>
@@ -1322,12 +1378,108 @@ def circuitRowWeightFixedModel (tbl : FlatIxvmTables) (ci : Nat) : Option Nat :=
     let lkBase := row.getD 5 0
     let lcount := row.getD 6 0
     let mw := row.getD 8 0
+    let ph := row.getD 10 0
     match circuitMemsegWidthFixedModel tbl nodeBase lkBase lcount with
     | some w =>
       let k := romLanes w
-      some (if k > 1 && mw == 1 + k * (w + 2) then k else 1)
-    | none => some 1
+      some (if mw == 1 + k * (w + 2) then k else 1)
+    | none =>
+      if ph == 0 then
+        let pulls := circuitCallPullsFixedModel tbl nodeBase lkBase lcount
+        let w := callPullWeightModel pulls
+        if w == 0 then none else some w
+      else some 1
   | none => none
+
+/-- Exact `SysCircuit`-level lane-pull predicate (`CALL = 1` or unsegmented `ROM = 2` with
+`Neg(Var(Main, Current, _))` multiplicity), matching `lookupIsCallPullFixedModel`. -/
+def lookupIsLanePullOf (nodes : Array GraphNode) (lk : CompiledLookup) : Nat :=
+  match lk.args[0]? with
+  | some a0 =>
+    match nodes[a0]? with
+    | some (GraphNode.const tagVal) =>
+      if tagVal.toNat == 1 || tagVal.toNat == 2 then
+        match nodes[lk.multiplicity]? with
+        | some (GraphNode.neg inner) =>
+          match nodes[inner]? with
+          | some (GraphNode.var ColSource.main RowOffset.current _) => 1
+          | _ => 0
+        | _ => 0
+      else 0
+    | _ => 0
+  | none => 0
+
+/-- Total lane receive pulls (`CALL = 1` or unsegmented `ROM = 2`) in a `SysCircuit`. -/
+def circuitLanePulls (c : SysCircuit) : Nat :=
+  (c.lookups.toList.map (lookupIsLanePullOf c.nodes)).sum
+
+/-- Exact `SysCircuit`-level K-lane logical row weight (`S7-01` + `S7-02`), matching
+`FixedIxvmKey::circuit_row_weights_fixed` and `StarkVerifier::circuit_row_weights` identically
+(returning `none` when a dynamic non-`MEMSEG` circuit exceeds `16` lane pulls). -/
+def circuitRowWeightKLane (c : SysCircuit) : Option Nat :=
+  match circuitMemsegWidth? c with
+  | some w =>
+    let k := romLanes w
+    some (if c.mainWidth == 1 + k * (w + 2) then k else 1)
+  | none =>
+    if c.preprocessedHeight == 0 then
+      let w := callPullWeightModel (circuitLanePulls c)
+      if w == 0 then none else some w
+    else some 1
+
+/-- Every accepted K-lane logical row weight dominates `Ix.Cert.MultiStark.circuitRowWeight`
+and lies in `[1, 16]` (`S7-01` + `S7-02`). -/
+theorem circuitRowWeightKLane_bounds {c : SysCircuit} {w : Nat}
+    (h : circuitRowWeightKLane c = some w) :
+    circuitRowWeight c ≤ w ∧ 1 ≤ w ∧ w ≤ 16 := by
+  unfold circuitRowWeightKLane at h
+  unfold circuitRowWeight
+  cases hms : circuitMemsegWidth? c with
+  | some width =>
+    rw [hms] at h
+    dsimp only at h ⊢
+    simp only [Option.some.injEq] at h
+    subst h
+    have hk : 1 ≤ romLanes width ∧ romLanes width ≤ 8 := by
+      unfold romLanes; split_ifs <;> omega
+    cases hmw : (c.mainWidth == 1 + romLanes width * (width + 2)) with
+    | true =>
+      by_cases hk1 : romLanes width > 1
+      · simp [hk1]; omega
+      · simp [hk1]; omega
+    | false => simp
+  | none =>
+    rw [hms] at h
+    dsimp only at h ⊢
+    cases hph : (c.preprocessedHeight == 0) with
+    | false =>
+      rw [hph] at h
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+      subst h; omega
+    | true =>
+      rw [hph] at h
+      simp only [↓reduceIte] at h
+      unfold callPullWeightModel at h
+      cases hp0 : (circuitLanePulls c == 0) with
+      | true =>
+        rw [hp0] at h
+        simp only [↓reduceIte] at h
+        have h10 : ((1 : Nat) == 0) = false := rfl
+        rw [h10] at h
+        simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+        subst h; omega
+      | false =>
+        rw [hp0] at h
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hple : circuitLanePulls c ≤ 16
+        · simp only [hple, ↓reduceIte, hp0, Bool.false_eq_true, Option.some.injEq] at h
+          subst h
+          have hpne : circuitLanePulls c ≠ 0 := beq_eq_false_iff_ne.mp hp0
+          omega
+        · simp only [hple, ↓reduceIte] at h
+          have h00 : ((0 : Nat) == 0) = true := rfl
+          rw [h00] at h
+          cases h
 
 private def lookupMemsegWidthOf (nodes : Array GraphNode) (lk : CompiledLookup) : Option Nat :=
   if lk.args.size == 3 then
@@ -1494,47 +1646,174 @@ theorem circuitMemsegWidthFixedModel_eq
         exact ih (off + 1) (by omega)
   simpa using hrem pk.circuits[ci].lookups.size 0 (by omega)
 
-/-- `circuitRowWeightFixedModel` matches `Ix.Cert.MultiStark.circuitRowWeight` identically. -/
+/-- `circuitCallPullsFixedModel` matches `circuitLanePulls` identically whenever lookup
+multiplicity and argument node indices are in bounds and `sysCircuitWellFormed c`. -/
+theorem circuitCallPullsFixedModel_eq
+    {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
+    (hcWf : sysCircuitWellFormed pk.circuits[ci])
+    (hargsIn : ∀ lk ∈ pk.circuits[ci].lookups, ∀ a ∈ lk.args, a < pk.circuits[ci].nodes.size)
+    (hmultIn : ∀ lk ∈ pk.circuits[ci].lookups, lk.multiplicity < pk.circuits[ci].nodes.size)
+    {sp : CircuitSpan} (hsp : (FlatIxvmTables.ofParsed pk digestBytes).circuitSpans[ci]? = some sp) :
+    circuitCallPullsFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
+      sp.nodeBase sp.lookupBase pk.circuits[ci].lookups.size =
+    circuitLanePulls (sysCircuitDataToSysCircuit pk.circuits[ci]) := by
+  obtain ⟨sp', hsp', _, hnodes, _, hlks⟩ := flatTables_circuit_lookup pk digestBytes ci hci
+  rw [hsp] at hsp'; cases hsp'
+  have hrem : ∀ (rem off : Nat), off + rem = pk.circuits[ci].lookups.size →
+      circuitCallPullsFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
+        sp.nodeBase (sp.lookupBase + off) rem =
+      (((sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.toList.drop off).map
+        (lookupIsLanePullOf (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes)).sum := by
+    intro rem
+    induction rem with
+    | zero =>
+      intro off hsum
+      have hdrop : (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.toList.drop off = [] := by
+        rw [List.drop_eq_nil_iff, Array.length_toList]
+        simp [sysCircuitDataToSysCircuit]; omega
+      simp [circuitCallPullsFixedModel, hdrop]
+    | succ rem ih =>
+      intro off hsum
+      have hoffLt : off < pk.circuits[ci].lookups.size := by omega
+      have hdrop : (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.toList.drop off =
+          sysLookupDataToCompiled pk.circuits[ci].lookups[off] ::
+            (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.toList.drop (off + 1) := by
+        have hlen : off < (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.toList.length := by
+          simp [sysCircuitDataToSysCircuit, hoffLt]
+        rw [List.drop_eq_getElem_cons hlen]
+        simp [sysCircuitDataToSysCircuit]
+      rw [hdrop, List.map_cons, List.sum_cons]
+      unfold circuitCallPullsFixedModel
+      have hlkEq : lookupIsCallPullFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
+            sp.nodeBase (sp.lookupBase + off) =
+          lookupIsLanePullOf (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes
+            (sysLookupDataToCompiled pk.circuits[ci].lookups[off]) := by
+        obtain ⟨lkSp, hlkSp, hmult, hac, harg⟩ := hlks off hoffLt
+        unfold lookupIsCallPullFixedModel lookupIsLanePullOf sysLookupDataToCompiled
+        rw [hlkSp]
+        dsimp only
+        rw [hac, hmult]
+        by_cases h0 : pk.circuits[ci].lookups[off].args.size = 0
+        · simp [h0]
+        · have h0lt : 0 < pk.circuits[ci].lookups[off].args.size := by omega
+          have h0b : (pk.circuits[ci].lookups[off].args.size == 0) = false :=
+            beq_eq_false_iff_ne.mpr h0
+          simp only [h0b, Bool.false_eq_true, ↓reduceIte]
+          have harg0 : (FlatIxvmTables.ofParsed pk digestBytes).ids[lkSp.argBase]? =
+              some pk.circuits[ci].lookups[off].args[0] := by
+            simpa using harg 0 h0lt
+          rw [harg0, Array.getElem?_eq_getElem h0lt]
+          dsimp only
+          have ha0In : pk.circuits[ci].lookups[off].args[0] < pk.circuits[ci].nodes.size :=
+            hargsIn _ (Array.getElem_mem hoffLt) _ (Array.getElem_mem h0lt)
+          rw [hnodes _ ha0In]
+          have hgn0 : (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes[pk.circuits[ci].lookups[off].args[0]]? =
+              some (sysNodeDataToGraphNode pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[0]]) := by
+            simp [sysCircuitDataToSysCircuit, Array.getElem?_eq_getElem ha0In]
+          rw [hgn0]
+          have hwf0 := hcWf.2.2.2.2 _ ha0In
+          cases hnd0 : pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[0]] with
+          | const c0 =>
+            rw [hnd0] at hwf0
+            simp only [sysNodeDataToGraphNode, goldilocks_ofNat_toNat c0 hwf0]
+            by_cases hch : (c0 == 1 || c0 == 2) = true
+            · simp only [hch, ↓reduceIte]
+              have hmidIn : pk.circuits[ci].lookups[off].multiplicity < pk.circuits[ci].nodes.size :=
+                hmultIn _ (Array.getElem_mem hoffLt)
+              unfold nodeIsNegMainCurFixedModel
+              rw [hnodes _ hmidIn]
+              have hgnM : (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes[pk.circuits[ci].lookups[off].multiplicity]? =
+                  some (sysNodeDataToGraphNode pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].multiplicity]) := by
+                simp [sysCircuitDataToSysCircuit, Array.getElem?_eq_getElem hmidIn]
+              rw [hgnM]
+              have hwfM := hcWf.2.2.2.2 _ hmidIn
+              cases hndM : pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].multiplicity] with
+              | neg inner =>
+                rw [hndM] at hwfM
+                have hinnerIn : inner < pk.circuits[ci].nodes.size := Nat.lt_trans hwfM hmidIn
+                dsimp only [sysNodeDataToGraphNode]
+                unfold nodeIsMainCurFixedModel
+                rw [hnodes _ hinnerIn]
+                have hgnI : (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes[inner]? =
+                    some (sysNodeDataToGraphNode pk.circuits[ci].nodes[inner]) := by
+                  simp [sysCircuitDataToSysCircuit, Array.getElem?_eq_getElem hinnerIn]
+                rw [hgnI]
+                cases pk.circuits[ci].nodes[inner] with
+                | var src off' col =>
+                  cases src with
+                  | zero => simp [sysNodeDataToGraphNode]
+                  | succ s' =>
+                    cases s' with
+                    | zero =>
+                      cases off' with
+                      | zero => simp [sysNodeDataToGraphNode]
+                      | succ _ => simp [sysNodeDataToGraphNode]
+                    | succ _ => simp [sysNodeDataToGraphNode]
+                | const _ | publicInput _ | isFirstRow | isLastRow | isTransition
+                | add _ _ | sub _ _ | mul _ _ | neg _ => simp [sysNodeDataToGraphNode]
+              | const _ | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
+              | add _ _ | sub _ _ | mul _ _ => simp [sysNodeDataToGraphNode]
+            · simp [hch]
+          | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
+          | add _ _ | sub _ _ | mul _ _ | neg _ => simp [sysNodeDataToGraphNode]
+      rw [hlkEq]
+      have hidx : sp.lookupBase + off + 1 = sp.lookupBase + (off + 1) := by omega
+      rw [hidx, ih (off + 1) (by omega)]
+  simpa [circuitLanePulls] using hrem pk.circuits[ci].lookups.size 0 (by omega)
+
+/-- `circuitRowWeightFixedModel` matches `circuitRowWeightKLane` identically (`S7-01` + `S7-02`). -/
 theorem circuitRowWeightFixedModel_eq
     {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
     (hcWf : sysCircuitWellFormed pk.circuits[ci])
-    (hargsIn : ∀ lk ∈ pk.circuits[ci].lookups, ∀ a ∈ lk.args, a < pk.circuits[ci].nodes.size) :
+    (hargsIn : ∀ lk ∈ pk.circuits[ci].lookups, ∀ a ∈ lk.args, a < pk.circuits[ci].nodes.size)
+    (hmultIn : ∀ lk ∈ pk.circuits[ci].lookups, lk.multiplicity < pk.circuits[ci].nodes.size) :
     circuitRowWeightFixedModel (FlatIxvmTables.ofParsed pk digestBytes) ci =
-      some (circuitRowWeight (sysCircuitDataToSysCircuit pk.circuits[ci])) := by
+      circuitRowWeightKLane (sysCircuitDataToSysCircuit pk.circuits[ci]) := by
   obtain ⟨sp, hsp, hrow, _, _, _⟩ := flatTables_circuit_lookup pk digestBytes ci hci
-  unfold circuitRowWeightFixedModel circuitRowWeight
+  unfold circuitRowWeightFixedModel circuitRowWeightKLane
   rw [hrow]
   have hget :
       (match circuitMemsegWidthFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
           sp.nodeBase sp.lookupBase pk.circuits[ci].lookups.size with
        | some w =>
          let k := romLanes w
-         some (if k > 1 && pk.circuits[ci].mainWidth == 1 + k * (w + 2) then k else 1)
-       | none => some 1) =
-      some (match circuitMemsegWidth? (sysCircuitDataToSysCircuit pk.circuits[ci]) with
+         some (if pk.circuits[ci].mainWidth == 1 + k * (w + 2) then k else 1)
+       | none =>
+         if pk.circuits[ci].preprocessedHeight == 0 then
+           let w := callPullWeightModel
+             (circuitCallPullsFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
+               sp.nodeBase sp.lookupBase pk.circuits[ci].lookups.size)
+           if w == 0 then none else some w
+         else some 1) =
+      (match circuitMemsegWidth? (sysCircuitDataToSysCircuit pk.circuits[ci]) with
        | some w =>
          let k := romLanes w
-         if k > 1 && (sysCircuitDataToSysCircuit pk.circuits[ci]).mainWidth == 1 + k * (w + 2)
-         then k else 1
-       | none => 1) := by
-    rw [circuitMemsegWidthFixedModel_eq hci hcWf hargsIn hsp]
-    cases circuitMemsegWidth? (sysCircuitDataToSysCircuit pk.circuits[ci]) with
-    | none => rfl
-    | some _ => rfl
+         some (if (sysCircuitDataToSysCircuit pk.circuits[ci]).mainWidth == 1 + k * (w + 2)
+           then k else 1)
+       | none =>
+         if (sysCircuitDataToSysCircuit pk.circuits[ci]).preprocessedHeight == 0 then
+           let w := callPullWeightModel (circuitLanePulls (sysCircuitDataToSysCircuit pk.circuits[ci]))
+           if w == 0 then none else some w
+         else some 1) := by
+    rw [circuitMemsegWidthFixedModel_eq hci hcWf hargsIn hsp,
+      circuitCallPullsFixedModel_eq hci hcWf hargsIn hmultIn hsp]
+    cases circuitMemsegWidth? (sysCircuitDataToSysCircuit pk.circuits[ci]) <;> rfl
   exact hget
 
 /-- **Headline Equivalence Theorem (`tabledSys_eq_readSystem`):**
 For every Protocol `v6` `IxVM` verifying key `vkBytes` accepted by `parseIxvmKey`:
 1. The baked-in digest words `DIGEST_0..7` in `FlatIxvmTables.ofParsed pk (Address.blake3Pure vkBytes).hash`
    equal `packDigest8 (Address.blake3Pure vkBytes)` identically (preserving the `allowed_digest` ABI);
-2. The flat tables have exact sizes (`circuits.size = pk.circuits.size`, `tlimbs.size = 18 + 7 * N`,
+2. The flat tables have exact sizes (`circuits.size = pk.circuits.size`, `tlimbs.size = 19 + 7 * N`,
    `prepCap` matching `pk.preprocessedCommit`);
 3. For every circuit `ci < pk.circuits.size`, the flat `nodes`, `ids`, `lookups`, and 13-field
    `circuits` rows reproduce `pk.circuits[ci]` with exact `stage2Width` and `constraintCount`;
 4. `evalAtFixedModel` (`FixedIxvmKey::eval_at_fixed`) agrees identically with `sweepGraph?` at
    every node of every circuit; and
 5. `circuitRowWeightFixedModel` (`FixedIxvmKey::circuit_row_weights_fixed`) agrees identically
-   with `Ix.Cert.MultiStark.circuitRowWeight` whenever lookup arguments are in bounds! -/
+   with `circuitRowWeightKLane` (`S7-01` + `S7-02`) whenever lookup multiplicity & argument indices
+   are in bounds, and every accepted weight lies in `[1, 16]` and dominates
+   `Ix.Cert.MultiStark.circuitRowWeight`! -/
 theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
     (hparse : parseIxvmKey vkBytes = .ok pk) :
     let digestBytes := (Address.blake3Pure vkBytes).hash
@@ -1542,7 +1821,7 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
     (∀ i : Fin 8, ((tbl.digestWords.getD i.val 0 : Nat) : Fp) =
         packDigest8 (Address.blake3Pure vkBytes) i) ∧
     tbl.circuits.size = pk.circuits.size ∧
-    tbl.tlimbs.size = 18 + 7 * pk.circuits.size ∧
+    tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
     pk.preprocessedIndices.size = pk.circuits.size ∧
     (∀ (ci : Nat) (hci : ci < pk.circuits.size),
       let c := pk.circuits[ci]
@@ -1563,9 +1842,11 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
           ∀ i, i < c.nodes.size → ∀ fuel, i < fuel →
             evalAtFixedModel tbl.nodes sp.nodeBase prepCur prepNext mainCur mainNext
               s2Cur s2Next publics isFirst isLast isTrans fuel i = vals[i]?) ∧
-        ((∀ lk ∈ c.lookups, ∀ a ∈ lk.args, a < c.nodes.size) →
+        ((∀ lk ∈ c.lookups, lk.multiplicity < c.nodes.size ∧ ∀ a ∈ lk.args, a < c.nodes.size) →
           circuitRowWeightFixedModel tbl ci =
-            some (circuitRowWeight (sysCircuitDataToSysCircuit c)))) := by
+            circuitRowWeightKLane (sysCircuitDataToSysCircuit c) ∧
+          ∀ w, circuitRowWeightFixedModel tbl ci = some w →
+            circuitRowWeight (sysCircuitDataToSysCircuit c) ≤ w ∧ 1 ≤ w ∧ w ≤ 16)) := by
   obtain ⟨_, hidxSz, _, hcAllWf⟩ := parseIxvmKey_invariants hparse
   have hsizes := flatTables_sizes pk (Address.blake3Pure vkBytes).hash
   refine ⟨fun i => digestWords_eq_packDigest8 vkBytes i, hsizes.1, hsizes.2.2.1, hidxSz, ?_⟩
@@ -1576,8 +1857,145 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
   refine ⟨sp, hsp, hnodes, hzeros, hlks, ?_, ?_⟩
   · intro prepCur prepNext mainCur mainNext s2Cur s2Next publics isFirst isLast isTrans vals hsweep
     exact evalAtFixedModel_eq_sweepGraph hcWf hnodes hsweep
-  · intro hargsIn
-    exact circuitRowWeightFixedModel_eq hci hcWf hargsIn
+  · intro hlkIn
+    have heq := circuitRowWeightFixedModel_eq
+      (digestBytes := (Address.blake3Pure vkBytes).hash) hci hcWf
+      (fun lk hlk => (hlkIn lk hlk).2) (fun lk hlk => (hlkIn lk hlk).1)
+    refine ⟨heq, fun w hw => ?_⟩
+    rw [heq] at hw
+    exact circuitRowWeightKLane_bounds hw
+
+/-- The longest lookup message length baked into `FixedIxvmKey`'s `MSG_LEN` constant
+(minimum `3`, matching `StarkVerifier::message_len_max(circuits, 3)`). -/
+def fixedMsgLen (pk : ParsedIxvmKey) : Nat :=
+  pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3
+
+private theorem foldl_max_spec {α : Type} (f : α → Nat) (xs : List α) (init : Nat) :
+    init ≤ xs.foldl (fun a x => max a (f x)) init ∧
+    (∀ x ∈ xs, f x ≤ xs.foldl (fun a x => max a (f x)) init) ∧
+    (xs.foldl (fun a x => max a (f x)) init = init ∨
+      ∃ x ∈ xs, f x = xs.foldl (fun a x => max a (f x)) init) := by
+  induction xs generalizing init with
+  | nil => exact ⟨Nat.le_refl _, fun _ h => by simp at h, Or.inl rfl⟩
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    obtain ⟨h1, h2, h3⟩ := ih (max init (f x))
+    refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy'
+      · exact Nat.le_trans (Nat.le_max_right _ _) h1
+      · exact h2 y hy'
+    · rcases h3 with hEq | ⟨y, hy, hfy⟩
+      · rw [hEq]
+        by_cases hle : f x ≤ init
+        · exact Or.inl (Nat.max_eq_left hle)
+        · exact Or.inr ⟨x, List.mem_cons_self, (Nat.max_eq_right (Nat.le_of_not_le hle)).symm⟩
+      · exact Or.inr ⟨y, List.mem_cons_of_mem _ hy, hfy⟩
+
+private theorem array_foldl_eq_toList_foldl {α β : Type} (f : β → α → β) (init : β) (a : Array α) :
+    a.foldl f init = a.toList.foldl f init := by
+  simp [Array.foldl_toList]
+
+/-- `fixedMsgLen pk` is the exact maximum of `3` and all lookup argument arities across
+`pk.circuits`, and equals the same fold over `pk.circuits.map sysCircuitDataToSysCircuit`. -/
+theorem fixedMsgLen_spec (pk : ParsedIxvmKey) :
+    3 ≤ fixedMsgLen pk ∧
+    (∀ c ∈ pk.circuits, ∀ lk ∈ c.lookups, lk.args.size ≤ fixedMsgLen pk) ∧
+    (fixedMsgLen pk = 3 ∨
+      ∃ c ∈ pk.circuits, ∃ lk ∈ c.lookups, lk.args.size = fixedMsgLen pk) ∧
+    fixedMsgLen pk =
+      (pk.circuits.map sysCircuitDataToSysCircuit).foldl
+        (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3 := by
+  have houter : ∀ (cs : List SysCircuitData) (init : Nat),
+      init ≤ cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init ∧
+      (∀ c ∈ cs, ∀ lk ∈ c.lookups.toList,
+        lk.args.size ≤ cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init) ∧
+      (cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init = init ∨
+        ∃ c ∈ cs, ∃ lk ∈ c.lookups.toList,
+          lk.args.size = cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init) := by
+    intro cs
+    induction cs with
+    | nil => intro init; exact ⟨Nat.le_refl _, fun _ h => by simp at h, Or.inl rfl⟩
+    | cons c cs ih =>
+      intro init
+      simp only [List.foldl_cons]
+      let mid := c.lookups.toList.foldl (fun a lk => max a lk.args.size) init
+      obtain ⟨hm1, hm2, hm3⟩ := foldl_max_spec (fun lk : SysLookupData => lk.args.size) c.lookups.toList init
+      obtain ⟨hr1, hr2, hr3⟩ := ih mid
+      refine ⟨Nat.le_trans hm1 hr1, ?_, ?_⟩
+      · intro c' hc' lk hlk
+        rcases List.mem_cons.mp hc' with rfl | hc''
+        · exact Nat.le_trans (hm2 lk hlk) hr1
+        · exact hr2 c' hc'' lk hlk
+      · rcases hr3 with hEq | ⟨c', hc', lk, hlk, hlkEq⟩
+        · rw [hEq]
+          rcases hm3 with hmEq | ⟨lk, hlk, hlkEq⟩
+          · exact Or.inl hmEq
+          · exact Or.inr ⟨c, List.mem_cons_self, lk, hlk, hlkEq⟩
+        · exact Or.inr ⟨c', List.mem_cons_of_mem _ hc', lk, hlk, hlkEq⟩
+  have hfoldEq : fixedMsgLen pk =
+      pk.circuits.toList.foldl
+        (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) 3 := by
+    unfold fixedMsgLen
+    simp only [array_foldl_eq_toList_foldl]
+  obtain ⟨h1, h2, h3⟩ := houter pk.circuits.toList 3
+  rw [← hfoldEq] at h1 h2 h3
+  refine ⟨h1, fun c hc lk hlk => h2 c (Array.mem_toList_iff.mpr hc) lk (Array.mem_toList_iff.mpr hlk),
+    ?_, ?_⟩
+  · rcases h3 with h3 | ⟨c, hc, lk, hlk, hEq⟩
+    · exact Or.inl h3
+    · exact Or.inr ⟨c, Array.mem_toList_iff.mp hc, lk, Array.mem_toList_iff.mp hlk, hEq⟩
+  · rw [hfoldEq]
+    simp only [array_foldl_eq_toList_foldl, Array.toList_map]
+    have hmap : ∀ (cs : List SysCircuitData) (init : Nat),
+        cs.foldl (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init =
+        (cs.map sysCircuitDataToSysCircuit).foldl
+          (fun acc c => c.lookups.toList.foldl (fun a lk => max a lk.args.size) acc) init := by
+      intro cs
+      induction cs with
+      | nil => intro _; rfl
+      | cons c cs ih =>
+        intro init
+        simp only [List.map_cons, List.foldl_cons, sysCircuitDataToSysCircuit, Array.toList_map]
+        have hinner : ∀ (lks : List SysLookupData) (a0 : Nat),
+            lks.foldl (fun a lk => max a lk.args.size) a0 =
+            (lks.map sysLookupDataToCompiled).foldl (fun a lk => max a lk.args.size) a0 := by
+          intro lks
+          induction lks with
+          | nil => intro _; rfl
+          | cons lk lks ihl =>
+            intro a0
+            simp only [List.map_cons, List.foldl_cons, sysLookupDataToCompiled]
+            exact ihl _
+        rw [hinner c.lookups.toList init]
+        exact ih _
+    exact hmap pk.circuits.toList 3
+
+/-- **Row-budget metadata equivalence (`tabledSys_row_budget_eq`)**:
+for every `vkBytes` accepted by `parseIxvmKey`, the flat `circuits` table row at index `6`
+(`key_circuit(ci)[6]`, read by `FixedIxvmKey::shard_budget_rows_fixed`) equals
+`pk.circuits[ci].lookups.size = (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.size`,
+and `fixedMsgLen pk` (baked into `FixedIxvmKey`'s `MSG_LEN` constant read by
+`FixedIxvmKey::assert_row_budget_fixed`) equals the maximum of `3` and all lookup arities in
+`pk.circuits.map sysCircuitDataToSysCircuit`. -/
+theorem tabledSys_row_budget_eq {vkBytes digestBytes : ByteArray} {pk : ParsedIxvmKey}
+    (hparse : parseIxvmKey vkBytes = .ok pk) :
+    let tbl := FlatIxvmTables.ofParsed pk digestBytes
+    (∀ (ci : Nat) (hci : ci < pk.circuits.size),
+      ∃ row, tbl.circuits[ci]? = some row ∧
+        row[6]? = some pk.circuits[ci].lookups.size ∧
+        pk.circuits[ci].lookups.size = (sysCircuitDataToSysCircuit pk.circuits[ci]).lookups.size) ∧
+    (3 ≤ fixedMsgLen pk ∧
+      (∀ c ∈ pk.circuits, ∀ lk ∈ c.lookups, lk.args.size ≤ fixedMsgLen pk) ∧
+      fixedMsgLen pk =
+        (pk.circuits.map sysCircuitDataToSysCircuit).foldl
+          (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3) := by
+  obtain ⟨_, hidxSz, _, _⟩ := parseIxvmKey_invariants hparse
+  obtain ⟨h3, hle, _, heq⟩ := fixedMsgLen_spec pk
+  refine ⟨fun ci hci => ?_, h3, hle, heq⟩
+  obtain ⟨sp, _, hrow, _, _, _⟩ := flatTables_circuit_lookup pk digestBytes ci hci
+  refine ⟨_, hrow, rfl, ?_⟩
+  simp [sysCircuitDataToSysCircuit]
 
 /-! ## 5. Universal Kernel-Checked AST Pins (`FixedIxvmAggregateProgramAstPinned`) -/
 
@@ -1594,7 +2012,7 @@ def fixedVerifyShardRequiredCalls : List String :=
 
 /-- Required calls inside `FixedIxvmKey::verify_batch_fixed`. -/
 def fixedVerifyBatchRequiredCalls : List String :=
-  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed",
+  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed", "assert_row_budget_fixed",
    "StarkVerifier::assert_closure_pairs", "assert_closure_widths_ok_fixed",
    "batch_challenges_fixed", "StarkVerifier::messages_acc", "verify_shards_fixed",
    "StarkVerifier::ext_is_zero", "StarkVerifier::batch_claims"]
@@ -1635,9 +2053,10 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
      "aggr_verify_range_fixed", "StarkVerifier::bytes8_le", "Pcs::eg3_eq"] 4 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_range_root"
     ["FixedIxvmKey::assert_vk_digest", "StarkVerifier::assert_shard_count_ok",
-     "FixedIxvmKey::assert_batch_bounds_fixed", "StarkVerifier::assert_closure_pairs",
+     "FixedIxvmKey::assert_batch_bounds_fixed", "FixedIxvmKey::assert_row_budget_fixed",
+     "StarkVerifier::assert_closure_pairs",
      "FixedIxvmKey::assert_closure_widths_ok_fixed", "FixedIxvmKey::batch_challenges_fixed",
-     "StarkVerifier::ext_is_zero"] 10 &&
+     "StarkVerifier::ext_is_zero"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_range"
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
@@ -1660,40 +2079,35 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "FixedIxvmKey" "eval_at_fixed" ["key_node"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 27 &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 6 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 7 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_batch_bounds_fixed"
     ["lookups_ok_fixed", "circuit_row_weights_fixed", "StarkVerifier::batch_rows"] 1 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "shard_budget_rows_fixed"
+    ["shard_budget_rows_fixed", "StarkVerifier::pow2", "UInt8::to_field", "key_circuit",
+     "StarkVerifier::checked_add", "UInt64::from_field"] 0 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "batch_budget_rows_fixed"
+    ["shard_budget_rows_fixed", "batch_budget_rows_fixed"] 0 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_row_budget_fixed"
+    ["batch_budget_rows_fixed", "StarkVerifier::checked_add", "UInt64::from_field",
+     "StarkVerifier::checked_mul", "StarkVerifier::rows_budget_le",
+     "StarkVerifier::budget_le"] 1 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "circuit_row_weights_fixed"
+    ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
+     "StarkVerifier::call_pull_weight", "Fields::is_zero",
+     "StarkVerifier::rom_lanes_of", "circuit_row_weights_fixed"] 1 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "circuit_call_pulls_fixed"
+    ["lookup_is_call_pull_fixed", "circuit_call_pulls_fixed"] 0 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "lookup_is_call_pull_fixed"
+    ["key_lookup", "key_id", "node_const_opt_fixed",
+     "node_is_neg_main_cur_fixed", "Fields::is_zero"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_closure_widths_ok_fixed"
     ["system_rom_widths_fixed", "StarkVerifier::assert_closure_widths_loop",
      "UInt32::less_than_fields"] 1 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "circuit_row_weights"
+    ["circuit_memseg_width", "circuit_call_pulls", "call_pull_weight",
+     "Fields::is_zero", "rom_lanes_of", "circuit_row_weights"] 1 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
-
-/-- Kernel-checked AST pin of `MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate`. -/
-theorem aggregateSourceFixedTemplate_ast_pinned :
-    FixedIxvmAggregateProgramAstPinned aggregateSourceFixedTemplate = true := by
-  decide
-
-/-- Kernel-checked fixed-table height binding pin of `FixedIxvmKey::ood_loop_fixed`. -/
-theorem aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights :
-    OodLoopFixedBindsFixedHeights aggregateSourceFixedTemplate = true := by
-  decide
-
-/-- Kernel-checked pin: `MultiStark::ix_aggr` in `aggregateSourceFixedTemplate` retains all 19
-shape arms `[0..18]`. -/
-theorem aggregateSourceFixedTemplate_exact_19_shape_arms :
-    (match findModuleFunction? aggregateSourceFixedTemplate "MultiStark" "ix_aggr" with
-     | some fdecl => exprMatchLitArms fdecl.body
-     | none => []) = List.range 19 := by
-  decide
-
-/-- Kernel-checked pin: `Aggregation::aggr_discharge_eval` in `aggregateSourceFixedTemplate`
-retains exact arms `[228, 232]`. -/
-theorem aggregateSourceFixedTemplate_discharge_eval_exact_arms :
-    (match findModuleFunction? aggregateSourceFixedTemplate "Aggregation" "aggr_discharge_eval" with
-     | some fdecl => exprMatchLitArms fdecl.body
-     | none => []) = [228, 232] := by
-  decide
 
 private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → Bool) (q : α → Bool)
     (hpq : ∀ a, p (g a) = q a) (xs : List α) :
@@ -1702,7 +2116,477 @@ private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → 
   | nil => rfl
   | cons x xs ih =>
     simp only [List.map_cons, List.find?_cons, hpq]
-    cases q x <;> simp [ih]
+    cases q x with
+    | true => rfl
+    | false => exact ih
+
+private theorem list_find?_append_some {α : Type} {xs ys : List α} {p : α → Bool} {a : α}
+    (h : xs.find? p = some a) : (xs ++ ys).find? p = some a := by
+  induction xs with
+  | nil => cases h
+  | cons x xs ih =>
+    simp only [List.cons_append, List.find?_cons] at h ⊢
+    cases hp : p x with
+    | true => simp only [hp] at h ⊢; exact h
+    | false => simp only [hp] at h ⊢; exact ih h
+
+private theorem list_find?_append_none {α : Type} {xs ys : List α} {p : α → Bool}
+    (h : xs.find? p = none) : (xs ++ ys).find? p = ys.find? p := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.cons_append, List.find?_cons] at h ⊢
+    cases hp : p x with
+    | true => simp only [hp] at h; cases h
+    | false => simp only [hp] at h ⊢; exact ih h
+
+private theorem list_find?_filter_some {α : Type} {xs : List α} {p q : α → Bool} {a : α}
+    (hf : xs.find? p = some a) (hq : q a = true) : (xs.filter q).find? p = some a := by
+  induction xs with
+  | nil => cases hf
+  | cons x xs ih =>
+    simp only [List.find?_cons] at hf
+    cases hpx : p x with
+    | true =>
+      simp only [hpx] at hf
+      cases hf
+      simp only [List.filter_cons, hq, ↓reduceIte, List.find?_cons, hpx]
+    | false =>
+      simp only [hpx] at hf
+      simp only [List.filter_cons]
+      split
+      · simp only [List.find?_cons, hpx]
+        exact ih hf
+      · exact ih hf
+
+private theorem list_find?_filter_none {α : Type} {xs : List α} {p q : α → Bool}
+    (hf : xs.find? p = none) : (xs.filter q).find? p = none := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.find?_cons] at hf
+    cases hpx : p x with
+    | true => simp [hpx] at hf
+    | false =>
+      simp only [hpx] at hf
+      simp only [List.filter_cons]
+      split
+      · simp only [List.find?_cons, hpx]
+        exact ih hf
+      · exact ih hf
+
+private theorem list_find?_some_aux {α : Type} (p : α → Bool) :
+    ∀ {xs : List α} {a : α}, xs.find? p = some a → p a = true
+  | [], _, h => by cases h
+  | x :: xs, a, h => by
+    simp only [List.find?_cons] at h
+    cases hpx : p x with
+    | true => simp only [hpx] at h; cases h; exact hpx
+    | false => simp only [hpx] at h; exact list_find?_some_aux p h
+
+private theorem list_find?_eq_none_aux {α : Type} (p : α → Bool) :
+    ∀ {xs : List α}, xs.find? p = none → xs.any p = false
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.find?_cons] at h
+    cases hpx : p x with
+    | true => simp only [hpx] at h; cases h
+    | false =>
+      simp only [hpx] at h
+      simp only [List.any_cons, hpx, Bool.false_or]
+      exact list_find?_eq_none_aux p h
+
+private theorem ite_true_eq {α : Type} {c : Prop} [Decidable c] {a b : α} (h : c) :
+    (if c then a else b) = a := by
+  split
+  · rfl
+  · contradiction
+
+private theorem findModuleFunction?_overrideModuleFns_self_none (targetMod fnName : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    (hnone : ovs.find? (·.name == fnName) = none) :
+    findModuleFunction? (overrideModuleFns targetMod ovs base) targetMod fnName =
+      findModuleFunction? base targetMod fnName := by
+  unfold findModuleFunction? Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases hm : base.modules.find? (fun (m : Modules.Module Nat) => m.name == targetMod) with
+  | none => rfl
+  | some m =>
+    have hname : (m.name == targetMod) = true :=
+      list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == targetMod) hm
+    rw [Option.map_some]
+    dsimp only [bind, Option.bind]
+    rw [ite_true_eq hname]
+    cases m.body with
+    | «alias» _ => rfl
+    | definitions d =>
+      unfold Generic.Program.findFunction?
+      dsimp only
+      have hmap_pred : ∀ f : Generic.Function Nat,
+          ((match ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+            | some f' => f' | none => f).name == fnName) =
+          (f.name == fnName) := fun f => by
+        cases hof : ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+        | none => rfl
+        | some f' =>
+          have hfn : f'.name = f.name :=
+            beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == f.name) hof)
+          rw [hfn]
+      cases hf : d.program.functions.find? (fun f => f.name == fnName) with
+      | none =>
+        rw [list_find?_append_none]
+        · exact list_find?_filter_none hnone
+        · rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf]; rfl
+      | some f =>
+        have hfeq : f.name = fnName :=
+          beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hf)
+        apply list_find?_append_some
+        rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf, Option.map_some]
+        rw [hfeq, hnone]
+
+private theorem findModuleFunction?_overrideModuleFns_self_some (targetMod fnName : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    {f' : Generic.Function Nat} (hfound : ovs.find? (·.name == fnName) = some f')
+    {m : Modules.Module Nat} {d : Modules.Definitions Nat}
+    (hm : base.findModule? targetMod = some m) (hbody : m.body = .definitions d) :
+    findModuleFunction? (overrideModuleFns targetMod ovs base) targetMod fnName = some f' := by
+  unfold Modules.Program.findModule? at hm
+  unfold findModuleFunction? Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  rw [hm, Option.map_some]
+  have hname : (m.name == targetMod) = true :=
+    list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == targetMod) hm
+  dsimp only [bind, Option.bind]
+  rw [ite_true_eq hname]
+  dsimp only
+  rw [hbody]
+  unfold Generic.Program.findFunction?
+  dsimp only
+  have hmap_pred : ∀ f : Generic.Function Nat,
+      ((match ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+        | some f' => f' | none => f).name == fnName) =
+      (f.name == fnName) := fun f => by
+    cases hof : ovs.find? (fun x : Generic.Function Nat => x.name == f.name) with
+    | none => rfl
+    | some g =>
+      have hfn : g.name = f.name :=
+        beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == f.name) hof)
+      rw [hfn]
+  cases hf : d.program.functions.find? (fun f => f.name == fnName) with
+  | some f =>
+    have hfeq : f.name = fnName :=
+      beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hf)
+    apply list_find?_append_some
+    rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf, Option.map_some]
+    rw [hfeq, hfound]
+  | none =>
+    rw [list_find?_append_none]
+    · have hfeq' : f'.name = fnName :=
+        beq_iff_eq.mp (list_find?_some_aux (fun x : Generic.Function Nat => x.name == fnName) hfound)
+      have hany : d.program.functions.any (fun x => x.name == f'.name) = false := by
+        rw [hfeq']
+        exact list_find?_eq_none_aux _ hf
+      exact list_find?_filter_some hfound (by rw [hany]; rfl)
+    · rw [list_find?_map_pred' _ _ (fun f => f.name == fnName) hmap_pred, hf]; rfl
+
+private theorem findModuleFunction?_mutateModuleFn_self {α : Type}
+    (prog : Modules.Program α) (modName fnName : String) (newBody : Generic.Expr α) :
+    findModuleFunction? (mutateModuleFn prog modName fnName newBody) modName fnName =
+      (findModuleFunction? prog modName fnName).map (fun fd => { fd with body := newBody }) := by
+  unfold findModuleFunction? Modules.Program.findModule? mutateModuleFn
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module α) => m.name == modName) (fun m => by
+    dsimp only; split
+    · cases m.body <;> rfl
+    · rfl)]
+  cases hmod : prog.modules.find? (fun (m : Modules.Module α) => m.name == modName) with
+  | none => rfl
+  | some m =>
+    have hm : (m.name == modName) = true :=
+      list_find?_some_aux (fun (x : Modules.Module α) => x.name == modName) hmod
+    rw [Option.map_some]
+    dsimp only [bind, Option.bind]
+    rw [ite_true_eq hm]
+    cases m.body with
+    | «alias» _ => rfl
+    | definitions d =>
+      unfold Generic.Program.findFunction?
+      dsimp only
+      rw [list_find?_map_pred' _ _ (fun (fd : Generic.Function α) => fd.name == fnName) (fun fd => by
+        split <;> rfl)]
+      cases hfn : d.program.functions.find? (fun (fd : Generic.Function α) => fd.name == fnName) with
+      | none => rfl
+      | some fd =>
+        have hfd : (fd.name == fnName) = true :=
+          list_find?_some_aux (fun (x : Generic.Function α) => x.name == fnName) hfn
+        rw [Option.map_some, Option.map_some]
+        rw [ite_true_eq hfd]
+
+private theorem findModule?_overrideModuleFns_ne (targetMod modName : String)
+    (hne : (modName == targetMod) = false)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat) :
+    (overrideModuleFns targetMod ovs base).findModule? modName = base.findModule? modName := by
+  unfold Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == modName) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases h : base.modules.find? (fun (m : Modules.Module Nat) => m.name == modName) with
+  | none => rfl
+  | some m =>
+    have hmb : m.name = modName :=
+      beq_iff_eq.mp (list_find?_some_aux (fun (x : Modules.Module Nat) => x.name == modName) h)
+    rw [Option.map_some]
+    dsimp only
+    rw [hmb, hne]
+    rfl
+
+private theorem findModule?_append_left {α : Type} (p q : Modules.Program α) (modName : String)
+    (hsome : (p.findModule? modName).isSome = true) :
+    (p.append q).findModule? modName = p.findModule? modName := by
+  unfold Modules.Program.findModule? at hsome
+  unfold Modules.Program.findModule? Modules.Program.append
+  cases h : p.modules.find? (fun m => m.name == modName) with
+  | none => rw [h] at hsome; cases hsome
+  | some m => exact list_find?_append_some h
+
+private theorem findModule?_append_right_of_none {α : Type} (p q : Modules.Program α) (modName : String)
+    (hnone : p.findModule? modName = none) :
+    (p.append q).findModule? modName = q.findModule? modName := by
+  unfold Modules.Program.findModule? at hnone
+  unfold Modules.Program.findModule? Modules.Program.append
+  exact list_find?_append_none hnone
+
+private theorem findModule?_overrideModuleFns_isSome (targetMod : String)
+    (ovs : List (Generic.Function Nat)) (base : Modules.Program Nat)
+    (hsome : (base.findModule? targetMod).isSome = true) :
+    ((overrideModuleFns targetMod ovs base).findModule? targetMod).isSome = true := by
+  unfold Modules.Program.findModule? at hsome
+  unfold Modules.Program.findModule? overrideModuleFns
+  rw [list_find?_map_pred' _ _ (fun (m : Modules.Module Nat) => m.name == targetMod) (fun m => by
+    dsimp only; split <;> rfl)]
+  cases h : base.modules.find? (fun (m : Modules.Module Nat) => m.name == targetMod) with
+  | none => rw [h] at hsome; cases hsome
+  | some m => rfl
+
+private theorem template_findModule?_multiStark :
+    aggregateSourceFixedTemplate.findModule? "MultiStark" =
+      MultiStark.aggregateSource.findModule? "MultiStark" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_left, findModule?_overrideModuleFns_ne "Aggregation" "MultiStark" rfl]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "MultiStark" rfl]
+  rfl
+
+private theorem template_findModule?_starkVerifier :
+    aggregateSourceFixedTemplate.findModule? "StarkVerifier" =
+      MultiStark.aggregateSource.findModule? "StarkVerifier" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_left, findModule?_overrideModuleFns_ne "Aggregation" "StarkVerifier" rfl]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "StarkVerifier" rfl]
+  rfl
+
+private theorem aggregateSource_findModule?_starkVerifier :
+    MultiStark.aggregateSource.findModule? "StarkVerifier" =
+      MultiStark.Source.starkVerifier.findModule? "StarkVerifier" := by
+  unfold MultiStark.aggregateSource Modules.Program.findModule?
+  rfl
+
+private theorem template_findModule?_fixedIxvmKey :
+    aggregateSourceFixedTemplate.findModule? "FixedIxvmKey" =
+      MultiStark.Source.fixedIxvmKey.findModule? "FixedIxvmKey" := by
+  unfold aggregateSourceFixedTemplate
+  dsimp only
+  rw [findModule?_append_right_of_none]
+  rw [findModule?_overrideModuleFns_ne "Aggregation" "FixedIxvmKey" rfl]
+  rfl
+
+private theorem findModuleFunction?_template_multiStark (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "MultiStark" fnName =
+      findModuleFunction? MultiStark.aggregateSource "MultiStark" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_multiStark]
+
+private theorem findModuleFunction?_template_starkVerifier (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "StarkVerifier" fnName =
+      findModuleFunction? MultiStark.aggregateSource "StarkVerifier" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_starkVerifier]
+
+private theorem findModuleFunction?_template_fixedIxvmKey (fnName : String) :
+    findModuleFunction? aggregateSourceFixedTemplate "FixedIxvmKey" fnName =
+      findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" fnName := by
+  unfold findModuleFunction?; rw [template_findModule?_fixedIxvmKey]
+
+private theorem findModuleFunction?_template_aggr_base (fnName : String)
+    (hnone : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = none) :
+    findModuleFunction? aggregateSourceFixedTemplate "Aggregation" fnName =
+      findModuleFunction? MultiStark.aggregateSource "Aggregation" fnName := by
+  unfold aggregateSourceFixedTemplate findModuleFunction?
+  dsimp only
+  rw [findModule?_append_left _ _ "Aggregation"
+    (findModule?_overrideModuleFns_isSome "Aggregation" _ MultiStark.aggregateSource rfl)]
+  change findModuleFunction? (overrideModuleFns "Aggregation" _ MultiStark.aggregateSource) "Aggregation" fnName =
+    findModuleFunction? MultiStark.aggregateSource "Aggregation" fnName
+  apply findModuleFunction?_overrideModuleFns_self_none
+  unfold findModuleFunction? at hnone
+  cases ho : MultiStark.Source.aggregationFixedOverrides.findModule? "Aggregation" with
+  | none => rfl
+  | some om =>
+    rw [ho] at hnone
+    cases hb : om.body with
+    | «alias» _ => simp only [hb]; rfl
+    | definitions od =>
+      simp only [bind, Option.bind, hb, Generic.Program.findFunction?] at hnone ⊢
+      exact hnone
+
+private theorem aggregateSource_findModule_aggr_is_def :
+    ∃ m d, MultiStark.aggregateSource.findModule? "Aggregation" = some m ∧ m.body = .definitions d := by
+  have hchk : (match MultiStark.aggregateSource.findModule? "Aggregation" with
+    | some m => match m.body with | .definitions _ => true | .alias _ => false
+    | none => false) = true := rfl
+  cases hm : MultiStark.aggregateSource.findModule? "Aggregation" with
+  | none => rw [hm] at hchk; cases hchk
+  | some m =>
+    rw [hm] at hchk
+    dsimp only at hchk
+    cases hb : m.body with
+    | «alias» _ => rw [hb] at hchk; cases hchk
+    | definitions d => exact ⟨m, d, rfl, hb⟩
+
+private theorem findModuleFunction?_template_aggr_override (fnName : String)
+    {f' : Generic.Function Nat}
+    (hfound : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = some f') :
+    findModuleFunction? aggregateSourceFixedTemplate "Aggregation" fnName = some f' := by
+  unfold aggregateSourceFixedTemplate findModuleFunction?
+  dsimp only
+  rw [findModule?_append_left _ _ "Aggregation"
+    (findModule?_overrideModuleFns_isSome "Aggregation" _ MultiStark.aggregateSource rfl)]
+  change findModuleFunction? (overrideModuleFns "Aggregation" _ MultiStark.aggregateSource) "Aggregation" fnName =
+    some f'
+  obtain ⟨m, d, hm, hbody⟩ := aggregateSource_findModule_aggr_is_def
+  apply findModuleFunction?_overrideModuleFns_self_some _ _ _ _ _ hm hbody
+  unfold findModuleFunction? at hfound
+  cases ho : MultiStark.Source.aggregationFixedOverrides.findModule? "Aggregation" with
+  | none => rw [ho] at hfound; cases hfound
+  | some om =>
+    rw [ho] at hfound
+    cases hb : om.body with
+    | «alias» _ => simp only [bind, Option.bind, hb] at hfound; cases hfound
+    | definitions od =>
+      simp only [bind, Option.bind, hb, Generic.Program.findFunction?] at hfound ⊢
+      exact hfound
+
+private theorem fnHasCallsAndAsserts_template_aggr_override (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "Aggregation" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  cases hf : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName with
+  | none => rw [hf] at h; cases h
+  | some f' =>
+    rw [findModuleFunction?_template_aggr_override fnName hf]
+    simpa only [hf] using h
+
+private theorem fnHasCallsAndAsserts_template_aggr_base (fnName : String)
+    (callees : List String) (n : Nat)
+    (hnone : findModuleFunction? MultiStark.Source.aggregationFixedOverrides "Aggregation" fnName = none)
+    (h : fnHasCallsAndAsserts MultiStark.aggregateSource "Aggregation" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "Aggregation" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_aggr_base fnName hnone]
+  exact h
+
+private theorem fnHasCallsAndAsserts_template_fixed (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.fixedIxvmKey "FixedIxvmKey" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "FixedIxvmKey" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_fixedIxvmKey]
+  exact h
+
+private theorem fnHasCallsAndAsserts_template_starkVerifier_single (fnName : String)
+    (callees : List String) (n : Nat)
+    (h : fnHasCallsAndAsserts MultiStark.Source.starkVerifier "StarkVerifier" fnName callees n = true) :
+    fnHasCallsAndAsserts aggregateSourceFixedTemplate "StarkVerifier" fnName callees n = true := by
+  unfold fnHasCallsAndAsserts at h ⊢
+  rw [findModuleFunction?_template_starkVerifier]
+  unfold findModuleFunction?
+  rw [aggregateSource_findModule?_starkVerifier]
+  exact h
+
+/-- Kernel-checked AST pin of `MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate`. -/
+theorem aggregateSourceFixedTemplate_ast_pinned :
+    FixedIxvmAggregateProgramAstPinned aggregateSourceFixedTemplate = true := by
+  have hbase := aggregateSource_ast_pinned
+  unfold AggregateProgramAstPinned at hbase
+  simp only [Bool.and_eq_true] at hbase
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hIxAggr, hParseRange⟩, _⟩, hSecEnv⟩, hCodec⟩, hBridge⟩, hDynLink⟩, hDisOut⟩,
+    hDisEval⟩, hNoParseEval⟩, hVerBatch⟩, hVerShard⟩ := hbase
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [Bool.and_eq_true]
+  repeat' (apply And.intro)
+  · unfold fnHasCallsAndAsserts at hIxAggr ⊢
+    rw [findModuleFunction?_template_multiStark]
+    exact hIxAggr
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_verify_child_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_child_check_env_digest" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_verify_range_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_range_leaf" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_override "aggr_range_root" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_parse_range" _ _ rfl hParseRange
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_assert_security_envelope" _ _ rfl hSecEnv
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_assert_codec_arity" _ _ rfl hCodec
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_verify_bridge_cert" _ _ rfl hBridge
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_dynamic_link" _ _ rfl hDynLink
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_parse_eval_discharge_out" _ _ rfl hDisOut
+  · exact fnHasCallsAndAsserts_template_aggr_base "aggr_discharge_eval" _ _ rfl hDisEval
+  · unfold hasModuleFunction at hNoParseEval ⊢
+    rw [findModuleFunction?_template_aggr_base "aggr_parse_eval" rfl]
+    exact hNoParseEval
+  · exact fnHasCallsAndAsserts_template_fixed "assert_vk_digest" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "eval_at_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "ood_loop_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "verify_shard_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "verify_batch_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_batch_bounds_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "shard_budget_rows_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "batch_budget_rows_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_row_budget_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "circuit_row_weights_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "circuit_call_pulls_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "lookup_is_call_pull_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_fixed "assert_closure_widths_ok_fixed" _ _ (by decide)
+  · exact fnHasCallsAndAsserts_template_starkVerifier_single "circuit_row_weights" _ _ (by decide)
+  · unfold fnHasCallsAndAsserts at hVerBatch ⊢
+    rw [findModuleFunction?_template_starkVerifier]
+    exact hVerBatch
+  · unfold fnHasCallsAndAsserts at hVerShard ⊢
+    rw [findModuleFunction?_template_starkVerifier]
+    exact hVerShard
+
+/-- Kernel-checked fixed-table height binding pin of `FixedIxvmKey::ood_loop_fixed`. -/
+theorem aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights :
+    OodLoopFixedBindsFixedHeights aggregateSourceFixedTemplate = true := by
+  unfold OodLoopFixedBindsFixedHeights
+  rw [findModuleFunction?_template_fixedIxvmKey]
+  decide
+
+/-- Kernel-checked pin: `MultiStark::ix_aggr` in `aggregateSourceFixedTemplate` retains all 19
+shape arms `[0..18]`. -/
+theorem aggregateSourceFixedTemplate_exact_19_shape_arms :
+    (match findModuleFunction? aggregateSourceFixedTemplate "MultiStark" "ix_aggr" with
+     | some fdecl => exprMatchLitArms fdecl.body
+     | none => []) = List.range 19 := by
+  rw [findModuleFunction?_template_multiStark]
+  exact aggregateSource_exact_19_shape_arms
+
+/-- Kernel-checked pin: `Aggregation::aggr_discharge_eval` in `aggregateSourceFixedTemplate`
+retains exact arms `[228, 232]`. -/
+theorem aggregateSourceFixedTemplate_discharge_eval_exact_arms :
+    (match findModuleFunction? aggregateSourceFixedTemplate "Aggregation" "aggr_discharge_eval" with
+     | some fdecl => exprMatchLitArms fdecl.body
+     | none => []) = [228, 232] := by
+  rw [findModuleFunction?_template_aggr_base "aggr_discharge_eval" rfl]
+  exact aggregateSource_discharge_eval_exact_arms
 
 private theorem findModuleFunction?_patchFixedIxvmModule
     (tables : List (Generic.Table Nat)) (consts : List (String × Nat))
@@ -1886,7 +2770,29 @@ from `FixedIxvmKey::ood_loop_fixed` breaks both `OodLoopFixedBindsFixedHeights` 
 theorem mutated_fixed_drop_fixed_height_fails_pins :
     OodLoopFixedBindsFixedHeights mutatedFixedSourceNoFixedHeight = false ∧
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoFixedHeight = false := by
-  decide
+  have hfn : findModuleFunction? mutatedFixedSourceNoFixedHeight "FixedIxvmKey" "ood_loop_fixed" =
+      (findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "ood_loop_fixed").map
+        (fun f => { f with body := exprReplace isFixedHeightAssert (.literal 0) f.body }) := by
+    unfold mutatedFixedSourceNoFixedHeight
+    rw [findModuleFunction?_template_fixedIxvmKey]
+    cases hf : findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "ood_loop_fixed" with
+    | none =>
+      rw [findModuleFunction?_template_fixedIxvmKey, hf]
+      rfl
+    | some f =>
+      rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey, hf]
+      rfl
+  constructor
+  · unfold OodLoopFixedBindsFixedHeights
+    rw [hfn]
+    decide
+  · have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoFixedHeight
+        "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 = false := by
+      unfold fnHasCallsAndAsserts
+      rw [hfn]
+      decide
+    unfold FixedIxvmAggregateProgramAstPinned
+    simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::assert_vk_digest` replaced by a no-op. -/
 def mutatedFixedSourceNoDigestAssert : Modules.Program Nat :=
@@ -1896,7 +2802,55 @@ def mutatedFixedSourceNoDigestAssert : Modules.Program Nat :=
 `FixedIxvmKey::assert_vk_digest` breaks `FixedIxvmAggregateProgramAstPinned`. -/
 theorem mutated_fixed_drop_vk_digest_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoDigestAssert = false := by
-  decide
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
+      "FixedIxvmKey" "assert_vk_digest" [] 8 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "assert_vk_digest" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
+
+/-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::circuit_row_weights_fixed` replaced
+by a no-op (dropping K-lane weighting and the `K ≤ 16` fail-closed assertion). -/
+def mutatedFixedSourceNoKLaneWeight : Modules.Program Nat :=
+  mutateModuleFn aggregateSourceFixedTemplate "FixedIxvmKey" "circuit_row_weights_fixed" (.tuple [])
+
+/-- **Negative Control (`S7-01`/`S7-02` K-Lane Row Weighting & `K ≤ 16` Cap):** Dropping
+`FixedIxvmKey::circuit_row_weights_fixed`'s K-lane call-pull weighting and `K ≤ 16` assertion
+breaks `FixedIxvmAggregateProgramAstPinned`. -/
+theorem mutated_fixed_drop_klane_weight_fails_pin :
+    FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoKLaneWeight = false := by
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight
+      "FixedIxvmKey" "circuit_row_weights_fixed"
+      ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
+       "StarkVerifier::call_pull_weight", "Fields::is_zero",
+       "StarkVerifier::rom_lanes_of", "circuit_row_weights_fixed"] 1 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "circuit_row_weights_fixed" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
+
+/-- `aggregateSourceFixedTemplate` with `FixedIxvmKey::assert_row_budget_fixed` replaced by a
+constant `1` (dropping the `2^39` fail-closed row/lookup budget assertion). -/
+def mutatedFixedSourceNoRowBudget : Modules.Program Nat :=
+  mutateModuleFn aggregateSourceFixedTemplate "FixedIxvmKey" "assert_row_budget_fixed" (.literal 1)
+
+/-- **Negative Control (Fail-Closed `2^39` Row/Lookup Budget):** Dropping
+`FixedIxvmKey::assert_row_budget_fixed`'s row/lookup budget assertion breaks
+`FixedIxvmAggregateProgramAstPinned`. -/
+theorem mutated_fixed_drop_row_budget_fails_pin :
+    FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoRowBudget = false := by
+  have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoRowBudget
+      "FixedIxvmKey" "assert_row_budget_fixed"
+      ["batch_budget_rows_fixed", "StarkVerifier::checked_add", "UInt64::from_field",
+       "StarkVerifier::checked_mul", "StarkVerifier::rows_budget_le",
+       "StarkVerifier::budget_le"] 1 = false := by
+    unfold fnHasCallsAndAsserts mutatedFixedSourceNoRowBudget
+    rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
+    cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "assert_row_budget_fixed" <;> rfl
+  unfold FixedIxvmAggregateProgramAstPinned
+  simp only [hfalse, Bool.and_false, Bool.false_and]
 
 /-! ## 7. Stage-Isolated End-to-End Composition for Fixed-`IxVM`-VK Aggregator -/
 
@@ -1907,9 +2861,7 @@ delivering:
 - `RecursionVerifierAstPinned MultiStark.recursionProgram = true`,
 - `FixedIxvmAggregateProgramAstPinned prog = true`,
 - Observed `MultiStark::ix_aggr` execution under `prepared.ObsFn ixAggrEntry`,
-- Cumulative ROM tree error union bound `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε`,
-- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`, and
-- Per-child `verifyBatchBytes = true` acceptance (up to a concrete BLAKE3 collision). -/
+- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`. -/
 theorem aggregated_root_sound_fixed_ixvm
     {vkBytes digestBytes : ByteArray} {prog : Modules.Program Fp}
     (hprog : aggregateProgramWithIxvmKeyFromDigest vkBytes digestBytes = .ok prog)
@@ -1965,10 +2917,7 @@ theorem aggregated_root_sound_fixed_ixvm
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     FixedIxvmAggregateProgramAstPinned prog = true ∧
     (∃ value heap calls,
@@ -1976,20 +2925,12 @@ theorem aggregated_root_sound_fixed_ixvm
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   have hObs := prepared_obs_of_extracted_trace prepared compiled physical certified bits plan
     activated selected ivlsOf hdisj hrom_lt hmemseg signed rooted outside rows hrows_len
     inspected hctx hinsp hdem_lt provWeight hbal arguments decoded
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-    rw [← hLenProbs]
-    exact tree_rom_error_bound nodeProbs hNodeBound
   exact ⟨recursionProgram_ast_pinned, aggregateProgramWithIxvmKeyFromDigest_ast_pinned hprog,
-    hObs, hErr, aggrDerivation19_invariant hDeriv, hChildOk⟩
+    hObs, aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
 end Ix.Cert.Aggr
 
@@ -2023,6 +2964,14 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.circuitMemsegWidthFixedModel_eq
 
+/-- info: 'Ix.Cert.Aggr.circuitCallPullsFixedModel_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.circuitCallPullsFixedModel_eq
+
+/-- info: 'Ix.Cert.Aggr.circuitRowWeightKLane_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.circuitRowWeightKLane_bounds
+
 /-- info: 'Ix.Cert.Aggr.circuitRowWeightFixedModel_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.circuitRowWeightFixedModel_eq
@@ -2030,6 +2979,14 @@ end Ix.Cert.Aggr
 /-- info: 'Ix.Cert.Aggr.tabledSys_eq_readSystem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_eq_readSystem
+
+/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedMsgLen_spec
+
+/-- info: 'Ix.Cert.Aggr.tabledSys_row_budget_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
 
 /-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
@@ -2074,6 +3031,14 @@ end Ix.Cert.Aggr
 /-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin
+
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin
+
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -306,7 +306,7 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
       (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
 
 -- Compile-time `#guard` negative controls for P0 #2 (`DefAsserts.stmtWritesRcHeader`,
--- `lirHasRcHeaderStore` across hot and cold blocks, immortal-header exclusion, and
+-- `stmtWritesRcHeaderSlot`, `lirHasInlineRcStore`, `lirHasRcHeaderStore` across hot and cold blocks, immortal-header exclusion, and
 -- `Lir.Opt.run` inlining a zero-call RC `inc` helper into an `@[no_rc]` caller).
 #guard
   let hotRcStore : Lir.Stmt := .store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)
@@ -323,10 +323,17 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   let fnImm : Lir.Func :=
     { name := "imm", params := [0], results := 1,
       blocks := #[{ body := #[immortalInit, fieldStore], term := .ret [.v 0] }] }
+  Recheck.DefAsserts.stmtWritesRcHeaderSlot hotRcStore &&
+  Recheck.DefAsserts.stmtWritesRcHeaderSlot fastDecStore &&
+  !Recheck.DefAsserts.stmtWritesRcHeaderSlot immortalInit &&
+  !Recheck.DefAsserts.stmtWritesRcHeaderSlot fieldStore &&
   Recheck.DefAsserts.stmtWritesRcHeader hotRcStore &&
-  Recheck.DefAsserts.stmtWritesRcHeader fastDecStore &&
+  !Recheck.DefAsserts.stmtWritesRcHeader fastDecStore &&
   !Recheck.DefAsserts.stmtWritesRcHeader immortalInit &&
   !Recheck.DefAsserts.stmtWritesRcHeader fieldStore &&
+  Recheck.DefAsserts.lirHasInlineRcStore fnHot &&
+  Recheck.DefAsserts.lirHasInlineRcStore fnCold &&
+  !Recheck.DefAsserts.lirHasInlineRcStore fnImm &&
   Recheck.DefAsserts.lirHasRcHeaderStore fnHot &&
   Recheck.DefAsserts.lirHasRcHeaderStore fnCold &&
   !Recheck.DefAsserts.lirHasRcHeaderStore fnImm

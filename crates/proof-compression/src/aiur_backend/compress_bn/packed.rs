@@ -16,8 +16,8 @@ use crate::{
     kzg::{check_shape, circuit_inputs_with_budget},
     kzg_packed_advice as packed_wire, wide,
   },
+  kzg::setup::SetupConfig,
   kzg::{VerifierParams, packed_shplonk::PackedShplonkConfig},
-  pipeline::SetupConfig,
 };
 use multi_stark::traits::TwoAdicField;
 use multi_stark::{

@@ -167,10 +167,7 @@ theorem Rc.tier2_plain_shippedT {cfg : Recheck.Config} {P : Src.Program}
       unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := PlainExeOutcomeT.mono (fun ns hlen hgw => hns ns hlen hgw)
       (IxCC.Exe.Plain.Rc.plain_exe_trailer_soundT h hto hb hag hargs hcoreLoad hargCore heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcomeT hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcomeT hout e he)
   · intro σ s hr
     have hr' : Run (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ s := by
       unfold FileRun at hr; rwa [himg] at hr
@@ -209,10 +206,7 @@ theorem tier2_plain_shippedT {cfg : Recheck.Config} {P : Src.Program} {c : Reche
       unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := PlainExeOutcomeT.mono (fun ns hlen hgw => hns ns hlen hgw)
       (IxCC.Exe.Plain.plain_exe_trailer_soundT h hb hag hargs hcoreLoad hargCore heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcomeT hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcomeT hout e he)
   · intro σ s hr
     have hr' : Run (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ s := by
       unfold FileRun at hr; rwa [himg] at hr

@@ -10,7 +10,7 @@ driver for `lean --run`: each stdin line `ROOT ARG…` prints that root's
 value on those arguments.
 -/
 
-def pick (@erased _h : True) (n : Nat) : Nat := n + 1
+def pick (@[erased] _h : True) (n : Nat) : Nat := n + 1
 
 def entry (n : Nat) : Nat := pick trivial n
 

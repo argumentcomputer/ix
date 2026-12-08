@@ -1,8 +1,12 @@
-//! Generic Goldilocks recursion as a stable input to fixed-shape compression.
+//! Generic Goldilocks Protocol `v6` recursion as a stable input to fixed-shape
+//! Endpoint 1 (`v6` / `v6-zk`, `1..=8`-hop) compression.
 //!
 //! The recursive program verifies a key and claims supplied as data. Its public
 //! arguments bind both byte strings, so the compression key can remain fixed
 //! while a caller independently authorizes another root key and statement.
+//! Normalized wrapper hops prove via streaming `prove_stage_1_streaming` and
+//! support disk-backed LDE spilling via [`SPILL_DIR_ENV`]
+//! (`IX_SHRINK_SPILL_DIR`).
 use aiur::{
   artifact::{EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
   bytecode::{CheckedProgram, Program as RawProgram, Type},
@@ -13,14 +17,15 @@ use aiur::{
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, Parameters, RomLayout, VerifyingKey, rom_lanes,
+      Backend, BatchProof, LookupGroupPolicy, Parameters, RomLayout,
+      VerifyingKey, rom_lanes,
       wide::{CrossCheck, Export, WideBackend},
     },
   },
 };
 use multi_stark::{
   p3_field::{PrimeCharacteristicRing, PrimeField64},
-  types::Val,
+  types::{CommitmentParameters, FriParameters, Val},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +36,45 @@ use std::{
 pub const ENTRY: &str = "CompressWrap::verify_root";
 pub const STATEMENT_DOMAIN: &[u8; 20] = b"ix/compress-wrap/v1\0";
 pub const STATEMENT_BYTES: usize = STATEMENT_DOMAIN.len() + 64;
+
+/// Environment variable selecting a directory for disk-backed LDE spilling
+/// (`multi-stark`'s `with_disk_spill`) across wide `Wrapper` and outer STARK
+/// shrinker hops. Set to `"0"` / `"off"` / `"none"` to disable spilling.
+pub const SPILL_DIR_ENV: &str = "IX_SHRINK_SPILL_DIR";
+
+/// Parse an optional `IX_SHRINK_SPILL_DIR` value:
+/// - `None` -> env var unset (caller chooses default).
+/// - `Some(None)` -> explicitly disabled (`""`, `"0"`, `"off"`, `"none"`).
+/// - `Some(Some(path))` -> explicit spill directory path.
+pub fn parse_spill_dir_env(raw: Option<&str>) -> Option<Option<PathBuf>> {
+  let value = raw?.trim();
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+  {
+    Some(None)
+  } else {
+    Some(Some(PathBuf::from(value)))
+  }
+}
+
+/// Read [`SPILL_DIR_ENV`] from the environment, creating the directory when a
+/// spill path is configured.
+pub fn spill_dir_from_env() -> Result<Option<Option<PathBuf>>, String> {
+  let raw = match std::env::var(SPILL_DIR_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{SPILL_DIR_ENV}: {err}")),
+  };
+  let parsed = parse_spill_dir_env(raw.as_deref());
+  if let Some(Some(dir)) = &parsed {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create spill directory {}: {err}", dir.display())
+    })?;
+  }
+  Ok(parsed)
+}
 
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
@@ -88,6 +132,25 @@ impl Input {
     expected_claims: &[Vec<Val>],
     proof: &[u8],
   ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      stark_key::security::ShapeLimits::BINARY,
+    )
+  }
+
+  /// Like [`Self::new`], decoding `key` under an explicit FRI shape limit
+  /// (e.g. 8-ary `max_log_arity <= 3, log_final_poly_len <= 8` for multi-hop
+  /// outer recursion).
+  pub fn new_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[Vec<Val>],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
     if blake3::hash(key).as_bytes() != &expected_key_digest {
       return Err(
         "compression wrapper root key differs from the trusted pin".into(),
@@ -96,7 +159,7 @@ impl Input {
     if expected_claims.is_empty() {
       return Err("compression wrapper needs an expected root claim".into());
     }
-    let verifying_key = VerifyingKey::from_bytes(key)?;
+    let verifying_key = VerifyingKey::from_bytes_with_shape(key, shape)?;
     let decoded =
       BatchProof::from_bytes(proof).map_err(|error| error.to_string())?;
     if decoded.to_bytes().map_err(|error| error.to_string())? != proof {
@@ -121,6 +184,22 @@ impl Input {
     proof: &[u8],
   ) -> Result<Self, String> {
     Self::new(key, expected_key_digest, &decode_claims(expected_claims)?, proof)
+  }
+
+  pub fn from_bytes_with_shape(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[u8],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::new_with_shape(
+      key,
+      expected_key_digest,
+      &decode_claims(expected_claims)?,
+      proof,
+      shape,
+    )
   }
 
   pub const fn statement(&self) -> &Statement {
@@ -943,7 +1022,7 @@ impl Wrapper {
   fn finish(
     program: Arc<Program>,
     entry: String,
-    backend: Circuits,
+    mut backend: Circuits,
     artifact_digest: [u8; 32],
     parameters: Parameters,
     cross_check: Option<CrossCheck>,
@@ -954,6 +1033,12 @@ impl Wrapper {
     ));
     if claim.len() != 18 {
       return Err("compression wrapper must expose an 18-word claim".into());
+    }
+    if let Some(env_spill) = spill_dir_from_env()? {
+      match &mut backend {
+        Circuits::Rust(b) => b.set_spill_dir(env_spill),
+        Circuits::Lean(b) => b.set_spill_dir(env_spill),
+      }
     }
     let key_digest = *blake3::hash(&key).as_bytes();
     Ok(Self {
@@ -967,6 +1052,39 @@ impl Wrapper {
       parameters,
       cross_check,
     })
+  }
+
+  /// Enable or disable disk-backed LDE spilling on this wrapper's proving
+  /// backend (`multi-stark` `with_disk_spill`). Creates `dir` when `Some`.
+  /// Proofs produced with disk spilling are byte-identical to in-memory proofs.
+  pub fn set_spill_dir(&mut self, dir: Option<PathBuf>) -> Result<(), String> {
+    if let Some(path) = &dir {
+      std::fs::create_dir_all(path).map_err(|err| {
+        format!("create spill directory {}: {err}", path.display())
+      })?;
+    }
+    match &mut self.backend {
+      Circuits::Rust(b) => b.set_spill_dir(dir),
+      Circuits::Lean(b) => b.set_spill_dir(dir),
+    }
+    Ok(())
+  }
+
+  /// Builder variant of [`Self::set_spill_dir`].
+  pub fn with_spill_dir(
+    mut self,
+    dir: Option<PathBuf>,
+  ) -> Result<Self, String> {
+    self.set_spill_dir(dir)?;
+    Ok(self)
+  }
+
+  /// Configured disk-spill directory for committed LDE matrices, if any.
+  pub fn spill_dir(&self) -> Option<&Path> {
+    match &self.backend {
+      Circuits::Rust(b) => b.spill_dir(),
+      Circuits::Lean(b) => b.spill_dir(),
+    }
   }
 
   /// Attach an unmodified pre-guess `ixcc` advice package (written by
@@ -1023,7 +1141,58 @@ impl Wrapper {
   ) -> Result<Self, String> {
     let entry = entry.into();
     let (artifact_digest, program, plan) = Self::program(package, &entry)?;
-    let backend = Backend::for_batch_on_device(plan, parameters, device)?;
+    let backend =
+      Backend::for_one_shard_batch_on_device(plan, parameters, device)?;
+    Self::finish(
+      program,
+      entry,
+      Circuits::Rust(Box::new(backend)),
+      artifact_digest,
+      parameters,
+      None,
+    )
+  }
+
+  /// Build a `CompressWrap` wrapper under explicit multi-arity FRI parameters
+  /// (e.g. an intermediate multi-arity hop of a multi-hop `LeanTiling2V1`
+  /// pipeline using 8-ary FRI `lb=4, mla=3, lfp=8`), enforcing
+  /// `stark_key::security::check_with_shape` and using
+  /// [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
+  pub fn new_with_fri(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::new_with_fri_and_entry(package, commitment, fri, shape, device, ENTRY)
+  }
+
+  /// [`Self::new_with_fri`] selecting a custom entry point.
+  pub fn new_with_fri_and_entry(
+    package: Package,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+    entry: impl Into<String>,
+  ) -> Result<Self, String> {
+    let entry = entry.into();
+    let (artifact_digest, program, plan) = Self::program(package, &entry)?;
+    let backend = Backend::for_batch_on_device_with_fri_and_policy(
+      plan,
+      commitment,
+      fri,
+      shape,
+      device,
+      LookupGroupPolicy::FriAware,
+    )?;
+    let parameters = Parameters {
+      log_blowup: commitment.log_blowup,
+      num_queries: fri.num_queries,
+      commit_proof_of_work_bits: fri.commit_proof_of_work_bits,
+      query_proof_of_work_bits: fri.query_proof_of_work_bits,
+    };
     Self::finish(
       program,
       entry,
@@ -1541,8 +1710,10 @@ mod tests {
         lookups: vec![Lookup::pull(one, message)],
         ..Default::default()
       }];
-      let (system, pk) =
-        System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+      let (system, pk) = System::new(
+        GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+        inputs,
+      );
       let mut words = (0..16).map(Val::from_u64).collect::<Vec<_>>();
       words[0] = Val::from_u64(3);
       words[1] = Val::from_u64(9);
@@ -1967,12 +2138,8 @@ mod tests {
     let input = Input::new(&f.key, pin, &f.claims, &f.proof).unwrap();
     let (pkg, good_advice) = compiled_wrapper_fixture(5);
     let (_, bad_advice) = compiled_wrapper_fixture(6);
-    let params = Parameters {
-      log_blowup: 1,
-      num_queries: 282,
-      commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 0,
-    };
+    // The proved inner preset (the key floor admits no other inner parameters).
+    let params = Parameters::DEFAULT;
 
     // Without advice attached, execution fails on the unbound guess channel.
     let no_advice =
@@ -2262,5 +2429,18 @@ mod tests {
     assert!(!lingering_tmp, "failed export left .tmp-* staging dir behind");
 
     let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn spill_dir_env_parser_handles_unset_disable_and_paths() {
+    assert_eq!(parse_spill_dir_env(None), None);
+    assert_eq!(parse_spill_dir_env(Some("")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("0")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("OFF")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("none")), Some(None));
+    assert_eq!(
+      parse_spill_dir_env(Some(" /tmp/ix-spill ")),
+      Some(Some(PathBuf::from("/tmp/ix-spill")))
+    );
   }
 }

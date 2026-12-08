@@ -4,17 +4,24 @@ import Ix.Cert.MultiStark.Security128Audit
 
 /-! # 128-Bit Certified Aggregation Security Audit (`Ix.Cert.Aggr.Security128Audit`)
 
-Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 128-bit
-post-quantum Shape 17 security envelope predicate (`SecurityEnvelope128Ok`), its
-monotonic upgrade over the `v5` envelope (`SecurityEnvelopeOk`), its exact
-equivalence with `Ix.Cert.MultiStark.Security128.Security128Profile` /
-`Aiur.meetsSecurityFloor128*`, the shared-log monolithic ROM aggregation bound
+Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 64-byte
+`BLAKE2b-512` + classical 128-bit query-floor Shape 17 security envelope predicate
+(`SecurityEnvelope128Ok`), its monotonic upgrade over the `v5` envelope (`SecurityEnvelopeOk`),
+its exact equivalence with `Ix.Cert.MultiStark.Security128.Security128Profile` /
+`Aiur.meetsSecurityFloor128*`, the batch rules of the verifier (`BatchRules128Ok`: row budgets
+for keys with stage-1 pinning, `unpinnedShardsOk` for keys without), the shared-log monolithic
+classical ROM aggregation bound
 (`Q + M`, no `M * Q` blowup, over 64-byte RFC 7693 `BLAKE2b-512` `2 ^ 512`), the
 `M ≤ 16384` naive union-bound headroom theorem at `(2, 128, 0, 20)`, and
 constructive negative controls rejecting `Fp^2`, `v5` protocol, 32B `BLAKE3-256`
-digests (production 128-bit classical profile), retired 48B `BLAKE3-XOF48`
-digests (256-bit internal `cv` cap at `85.3b` BHT), weak external VKs,
-`(2, 100, 0, 20)`, and `(4, 55, 0, 0)`.
+digests (shipped production profile: `127.71b` ideal-sponge classical ceiling / `124b`
+single-proof byte-ROM), retired 48B `BLAKE3-XOF48` digests (256-bit internal `cv` cap at
+`85.3b` BHT), weak external VKs, `(2, 100, 0, 20)`, and `(4, 55, 0, 0)`.
+
+Note: as in `Ix.Cert.MultiStark.Security128Audit`, no prover or verifier ships the 64-byte
+`BLAKE2b-512` profile and no theorem here models a quantum adversary (under Grover on
+Fiat–Shamir grinding and queries, the query-phase bound halves; see
+`Ix.Cert.Release05.SecurityAudit` for the proved Release `0.5` concrete standard-QRO bounds).
 
 Every theorem pinned here depends strictly on standard Lean axioms
 (`propext`, `Classical.choice`, `Quot.sound`) — zero `sorry`, zero custom
@@ -32,16 +39,24 @@ open Ix.Cert.Aggr
 /-- Target 128-bit Shape 17 security envelope in millibits (`128.000` bits). -/
 def minSecurity128Millibits : Nat := Aiur.minProvableSecurityBits128 * 1000
 
-/-- 128-bit post-quantum `v6` Shape 17 security envelope predicate:
+/-- 64-byte `v6` Shape 17 security envelope predicate (classical 128-bit query floor + 64-byte
+digest width; NOT a post-quantum soundness theorem — no quantum adversary is modeled, and no
+shipped prover uses `BLAKE2b-512`):
 * Extension degree `≥ 3` (`Fp^3`, `p^3 > 2^191`);
 * Protocol version `≥ 6` (`multi-stark` `v6` domain-separated commitments/transcripts);
-* Digest width `≥ 64` bytes (RFC 7693 `BLAKE2b-512`, 512-bit internal state; production
-  128-bit classical deployments continue to use 32-byte `BLAKE3-256`, while 48-byte
-  `BLAKE3-XOF48` is rejected for concrete 128-bit PQ due to BLAKE3's 256-bit internal `cv`);
+* Digest width `≥ 64` bytes (RFC 7693 `BLAKE2b-512`, 512-bit internal state; shipped production
+  deployments use 32-byte `BLAKE3-256` with a `127.71b` ideal-sponge classical ceiling / `124b`
+  single-proof byte-ROM, while 48-byte `BLAKE3-XOF48` is excluded because BLAKE3's 256-bit
+  internal `cv` caps BHT at `85.3b`);
 * Strictly implies the existing `v5` Shape 17 envelope (`SecurityEnvelopeOk p`);
 * Meets the 128-bit UD floor (`udQueryMillibits ≥ 128000`) when `requireUd = true`,
   or the 128-bit finite-`m` (`m = 16`) Johnson floor (`johnsonMillibits ≥ 128000`)
-  when `requireUd = false`. -/
+  when `requireUd = false`.
+
+The parameters alone do not decide how many shards a batch may have. Under a key with stage-1
+pinning the batch is bounded by the key's row budgets at either floor; under a key without it,
+several shards need the UD floor and the key's lookup rounds at `2^16` shards
+(`BatchRules128Ok`, `verifyBatchBytes_batchRules128Ok`). -/
 def SecurityEnvelope128Ok (extensionDegree protocolVersion digestBytes : Nat)
     (p : StarkParams) (requireUd : Bool) : Prop :=
   Aiur.extensionDegreeV6 ≤ extensionDegree ∧
@@ -178,6 +193,44 @@ theorem v6_shape17_envelopes_ok :
          (securityEnvelope128Ok_iff_profile ..).mpr h2,
          (securityEnvelope128Ok_iff_profile ..).mpr h3⟩
 
+/-- **The batch rules of the verifier** for a verifying key `vkBytes` and a batch `proofBytes`:
+* a key without stage-1 pinning (Ix's decoder `StarkSystem.fromBytes` accepts it) admits a batch
+  of one shard, or of several when its parameters reach `128` unique-decoding bits and its lookup
+  rounds hold at `2^16` shards with list size `1` (`unpinnedShardsOk`);
+* a key with it (CertiFRI's decoder accepts it with the flag) passes Ix's key checks
+  `Pinned.keyOk`, and the batch has at most `2^16` shards, log trace heights at most the
+  system's largest, and row sums over its pairs (shard, active circuit) within the row budget
+  `Pinned.rowsBudget` and the key's lookup-row budget `Pinned.lookupRowsBudget`. -/
+def BatchRules128Ok (vkBytes proofBytes : ByteArray) : Prop :=
+  (∃ sys batch, StarkSystem.fromBytes vkBytes = .ok sys ∧
+      BatchProof.fromBytes proofBytes = .ok batch ∧
+      unpinnedShardsOk sys batch.preamble.headers.size = true) ∨
+    (∃ key, CertiFri.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
+      Pinned.keyOk key = true ∧
+      ∃ sys pb, key.toPinnedSystem = some sys ∧
+        CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+        pb.batch.preamble.headers.size ≤ MAX_BATCH_SHARDS ∧
+        (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
+        CertiFri.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
+          Pinned.rowsBudget ∧
+        CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
+            pb.batch.preamble ≤ Pinned.lookupRowsBudget sys (Pinned.aiurSizeBounds key))
+
+/-- Every batch `verifyBatchBytes` accepts satisfies the batch rules. -/
+theorem verifyBatchBytes_batchRules128Ok {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    BatchRules128Ok vkBytes proofBytes := by
+  rcases verifyBatchBytes_eq_true h with ⟨-, -, hu⟩ | ⟨-, hp⟩
+  · obtain ⟨sys, batch, -, -, hsys, -, hb, -, -, hshards⟩ := verifyBatchBytesUnpinned_eq_true hu
+    refine Or.inl ⟨sys, batch, hsys, hb, ?_⟩
+    simp only [unpinnedShardsOk, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
+    exact hshards
+  · obtain ⟨key, hk, hkey, -, -⟩ := Pinned.verifyBatchBytesPinned_eq_true hp
+    have hpin : key.params.stage1Pinning = true := by
+      simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+    exact Or.inr ⟨key, hk, hpin, hkey, Pinned.verifyBatchBytesPinned_rowBudget hp hk⟩
+
 /-! ## 2. Monolithic Shared-Log ROM & Tree Union-Bound Headroom Theorems -/
 
 /-- **Monolithic Shared-Log Aggregation ROM Bound (`aggr_shared_log_rom_bound_128`):**
@@ -246,37 +299,38 @@ theorem aggr_johnson_128_union_headroom (probs : List ℝ)
         apply mul_le_mul_of_nonneg_left _ (le_of_lt (pow_pos (by norm_num : (0 : ℝ) < 2) 14))
         exact mul_le_mul_of_nonneg_left hreal (le_of_lt hpos128)
 
-/-! ## 3. Constructive Negative Controls (Shape 17 128-Bit PQ Envelope) -/
+/-! ## 3. Constructive Negative Controls (Shape 17 64-Byte Envelope) -/
 
-/-- Negative control 1: `Fp^2` external VKs are rejected on the 128-bit PQ Shape 17 envelope. -/
+/-- Negative control 1: `Fp^2` external VKs are rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_fp2 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 2 6 64 v6Ud160Params reqUd := by
   intro h; exact absurd h.1 (by decide)
 
-/-- Negative control 2: `v5` protocol external VKs are rejected on the 128-bit PQ Shape 17 envelope. -/
+/-- Negative control 2: `v5` protocol external VKs are rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_v5_protocol (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 5 64 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.1 (by decide)
 
-/-- Negative control 3: 32-byte `BLAKE3-256` digest external VKs (production 128-bit classical
-profile) are rejected on the 128-bit PQ `BLAKE2b-512` Shape 17 envelope. -/
+/-- Negative control 3: 32-byte `BLAKE3-256` digest external VKs (shipped classical profile,
+`127.71b` ideal-sponge ceiling / `124b` byte-ROM) are rejected on the 64-byte `BLAKE2b-512`
+Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_32b_digest (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 32 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.2.1 (by decide)
 
 /-- Negative control 3b: Retired 48-byte `BLAKE3-XOF48` digest external VKs are rejected on the
-128-bit PQ `BLAKE2b-512` Shape 17 envelope (BLAKE3's 256-bit internal `cv` caps BHT at `85.3b`). -/
+64-byte `BLAKE2b-512` Shape 17 envelope (BLAKE3's 256-bit internal `cv` caps BHT at `85.3b`). -/
 theorem negControl_aggr128_rejects_48b_xof (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 48 v6Ud160Params reqUd := by
   intro h; exact absurd h.2.2.1 (by decide)
 
 /-- Negative control 4: Weak Shape 17 external VK (`weakExternalStarkParams`, 60 conj. bits)
-is rejected on the 128-bit PQ Shape 17 envelope. -/
+is rejected on the 64-byte Shape 17 envelope. -/
 theorem negControl_aggr128_rejects_weak_envelope (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 weakExternalStarkParams reqUd := by
   intro h; exact negative_control_weak_security_envelope h.2.2.2.1
 
-/-- Negative control 5: Legacy `v5` default `(2, 100, 0, 20)` is rejected on the 128-bit PQ
+/-- Negative control 5: Legacy `v5` default `(2, 100, 0, 20)` is rejected on the 64-byte
 Shape 17 envelope in BOTH UD and Johnson modes. -/
 theorem negControl_aggr128_rejects_v5_default_100_20 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 v5Default100Params reqUd := by
@@ -286,7 +340,7 @@ theorem negControl_aggr128_rejects_v5_default_100_20 (reqUd : Bool) :
   · exact negControl_v5_default_100_20_rejected_128.2.2 hprof
   · exact negControl_v5_default_100_20_rejected_128.2.1 hprof
 
-/-- Negative control 6: Deceptive high-blowup `(4, 55, 0, 0)` is rejected on the 128-bit PQ
+/-- Negative control 6: Deceptive high-blowup `(4, 55, 0, 0)` is rejected on the 64-byte
 Shape 17 envelope in BOTH UD and Johnson modes. -/
 theorem negControl_aggr128_rejects_deceptive_4_55_0 (reqUd : Bool) :
     ¬ SecurityEnvelope128Ok 3 6 64 deceptiveHighBlowupParams reqUd := by
@@ -307,6 +361,14 @@ end Ix.Cert.Aggr.Security128
 /-- info: Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok : Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Ud160Params true ∧ Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Johnson118Params false ∧ Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Johnson128Params false -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok
+
+/-- info: @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok : ∀ {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option ℕ}, Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true → Ix.Cert.Aggr.Security128.BatchRules128Ok vkBytes proofBytes -/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
+
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
 /-- info: @Ix.Cert.Aggr.Security128.aggr_shared_log_rom_bound_128 : ∀ {Q M : ℕ}, Q + M ≤ 2 ^ 128 → ∀ {εmax : ℝ}, εmax ≤ 3 / 4 / 2 ^ 128 → ↑(Q + M) * εmax + 3 * ↑(Q + M) ^ 2 / (2 * 2 ^ 512) ≤ ↑(Q + M) / 2 ^ 128 -/
 #guard_msgs (whitespace := lax) in

@@ -7,7 +7,18 @@ fn main() {
   if std::env::var_os("CARGO_FEATURE_EXECUTORS").is_none() {
     return;
   }
-  for var in ["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT"] {
+  for var in [
+    "IX_AIUR_ARTIFACT",
+    "IX_VERIFIER_ARTIFACT",
+    "IX_AGGR_ARTIFACT",
+    "IX_IXVM_COMPILED_ARTIFACT",
+    "IX_IXVM_COMPILED_PIN",
+    "IX_IXVM_COMPILED_PIN_DIGEST",
+    "IX_IXVM_COMPILED_DIGEST",
+    "IX_IXVM_COMPILED_VK_DIGEST",
+    "IX_AGGR_FIXED_IXVM_VK",
+    "IX_CODEGEN_IXVM_A",
+  ] {
     println!("cargo:rerun-if-env-changed={var}");
   }
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))

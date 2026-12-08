@@ -602,7 +602,7 @@ theorem reuseShell {H H' : Heap nc} {l : Nat} {b b' : Body} {r v : RVal}
 
 end BorrowVal
 
-/-- A table-valid immediate value: safe to pass to `@unique` parameters and return from `@unique`
+/-- A table-valid immediate value: safe to pass to `@[unique]` parameters and return from `@[unique]`
 functions without colliding with any positive-arity constructor key (when `strictCtor0 = true`). -/
 def ImmUniq (ctors : List Lam.CtorInfo) (v : RVal) (strictCtor0 : Bool := true) : Prop :=
   ImmVal v ∧

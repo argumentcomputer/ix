@@ -167,8 +167,10 @@ def refusedTable : List (String × List String) :=
    ("bench-k1/prime-count", ["eqnShape"]), ("phase1-scalar/scalar", ["eqnShape"]),
    ("phase1-resource/resource", ["eqnShape"]),
    ("phase1-decline/loops", ["eqnShape"]),
-   -- `proj` dropped by IxMP lane R task 3: the structure it refused has only proof fields (`projPropB`)
-   ("phase1-decline/strings", ["noWord", "caseRec", "valueCorr", "caseShape", "caseProg"]),
+   -- `proj` dropped by IxMP lane R task 3: the structure it refused has only proof fields (`projPropB`);
+   -- `recShape` added by S1-10 (`Table.Check.checkAxiomClosure` tightening `allStandard` for `byStatement`),
+   -- which refuses `ByteArray.utf8Decode?.go` eqn proposals and leaves `Nat.rec` reachable in `strings`.
+   ("phase1-decline/strings", ["noWord", "recShape", "caseRec", "valueCorr", "caseShape", "caseProg"]),
    -- `String.Internal.append` is allowlisted in `Pinned.dr4OpaqueByValuePins` (DR4 `panic!` admission),
    -- so `groundCheck`'s Phase-1 `notOpaque` conjunct also rejects `phase1-decline/panic`.
    ("phase1-decline/panic", ["noWord", "notOpaque", "valueCorr"]),  -- `proj` dropped (task 3), as strings

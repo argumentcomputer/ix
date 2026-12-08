@@ -5,6 +5,7 @@ import Aiur.Library.Field.Goldilocks
 import Blake3.Rust
 import MultiStark.Modules.ProofDeserialize
 import MultiStark.Modules.SystemDeserialize
+import MultiStark.Modules.VkDigest
 import MultiStark.Modules.Pcs
 import MultiStark.Modules.Aggregation
 import MultiStark.Modules.StarkIO
@@ -36,13 +37,13 @@ abbrev F := Library.U32.Goldilocks.F
 
 /-- The recursive verifier's modules, in the order they are composed. -/
 def recursionSource : Modules.Program Nat :=
-  [Source.proofDeserialize, Source.systemDeserialize, Source.pcs, Source.starkIO,
+  [Source.proofDeserialize, Source.systemDeserialize, Source.vkDigest, Source.pcs, Source.starkIO,
     Source.starkHash, Source.mmcs, Source.starkVerifier, Source.transcript,
     Source.recursion].foldl Modules.Program.append {}
 
 /-- The aggregator's modules, in the order they are composed. -/
 def aggregateSource : Modules.Program Nat :=
-  [Source.proofDeserialize, Source.systemDeserialize, Source.pcs, Source.aggregation,
+  [Source.proofDeserialize, Source.systemDeserialize, Source.vkDigest, Source.pcs, Source.aggregation,
     Source.starkIO, Source.starkHash, Source.mmcs, Source.starkVerifier, Source.transcript,
     Source.aggregate].foldl Modules.Program.append {}
 

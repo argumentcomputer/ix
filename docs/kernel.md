@@ -1635,7 +1635,7 @@ or a variable are printed, with their sources, before the kernel runs
 (`kernel limits: max-depth 20000 (--max-depth), …`); nothing is printed when all
 are at their defaults.
 
-| field | flag | variable | `ix check-lean`, `ix verify-host`, `ix compile`, `kernel-check-ixe` default |
+| field | flag | variable | `ixck check`, `ixck verify-host`, `ix compile`, `kernel-check-ixe` default |
 | --- | --- | --- | --- |
 | `maxRecords` | `--max-records` | `IX_KERNEL_MAX_RECORDS` | 2^22 |
 | `maxBlobs` | `--max-blobs` | `IX_KERNEL_MAX_BLOBS` | 2^22 |
@@ -1647,8 +1647,8 @@ are at their defaults.
 | `workers` | `--workers` | `IX_KERNEL_WORKERS` | unbounded (one phase-B task per 64 records) |
 
 `kernel-check-ixe` reads the variables only (it is a measurement harness; its
-flags are its own). `--workers` keeps the meaning it had on `ix check-lean`
-(the requested worker count) and on `ix compile` (the compiler's worker count,
+flags are its own). `--workers` keeps the meaning it had on `ixck check`
+(deprecated alias `ix check-lean`: the requested worker count) and on `ix compile` (the compiler's worker count,
 default 32), and, given, also bounds the tasks of the kernel's phase B;
 `IX_KERNEL_WORKERS` applies to the kernel when the flag is absent. A host passes
 a bound to phase B only when the flag or the variable is given: by default the
@@ -1675,16 +1675,16 @@ below refer to it):
 
 | exit | meaning |
 | --- | --- |
-| 0 | `ix check-lean`: everything asked for passed; for a whole bound run, through the certified entry. `ix verify-host`: the statement replayed. `ix compile`: the output written. `kernel-check-ixe`: the run completed; its rows carry each record's outcome, a rejection included |
+| 0 | `ixck check` (`ix check-lean`): everything asked for passed; for a whole bound run, through the certified entry. `ixck verify-host` (`ix verify-host`): the statement replayed. `ix compile`: the output written. `kernel-check-ixe`: the run completed; its rows carry each record's outcome, a rejection included |
 | 1 | an infrastructure failure: an unreadable file, an artifact the loader refuses; `ix compile`: also a failure of the compile or of its typing; `kernel-check-ixe`: also a check that raises an error other than a decline by a limit |
-| 2 | a usage error: a bad flag or selector, a malformed limit setting (`0` included), a run that certainly cannot fit the address-space limit ("Under an address-space limit" below); `ix check-lean`: also a selected name that resolves to no declaration, or a host statement the run cannot issue (a selected, capped, unbound, `--allow-declined` or conditional run); `kernel-check-ixe --allow-user-axioms`: an artifact whose binding does not bind every axiom role in `Admission.userAxiomRoles` (`propext`, `Classical.choice`, `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) |
-| 3 | `ix check-lean`: a declaration failed (or, under `--allow-declined`, a declaration or dependency record was rejected), or the artifact was refused. `ix verify-host`: the replay rejected or failed. Both: a fixed decline (a fixed bound's exhaustion, above) |
-| 4 | `ix check-lean`, partial: every declaration passed, but the whole artifact asked for carries no role binding, so its admission did not run |
-| 5 | `ix check-lean`, conditional: everything passed, but only with the listed user axioms admitted |
+| 2 | a usage error: a bad flag or selector, a malformed limit setting (`0` included), a run that certainly cannot fit the address-space limit ("Under an address-space limit" below); `ixck check`: also a selected name that resolves to no declaration, or a host statement the run cannot issue (a selected, capped, unbound, `--allow-declined` or conditional run); `kernel-check-ixe --allow-user-axioms`: an artifact whose binding does not bind every axiom role in `Admission.userAxiomRoles` (`propext`, `Classical.choice`, `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) |
+| 3 | `ixck check`: a declaration failed (or, under `--allow-declined`, a declaration or dependency record was rejected), or the artifact was refused. `ixck verify-host`: the replay rejected or failed. Both: a fixed decline (a fixed bound's exhaustion, above) |
+| 4 | `ixck check`, partial: every declaration passed, but the whole artifact asked for carries no role binding, so its admission did not run |
+| 5 | `ixck check`, conditional: everything passed, but only with the listed user axioms admitted |
 | 6 | declined by a limit a setting raises (every host): the message names the limit, its value and source, and the flag and variable that raise it |
 | 7 | `kernel-check-ixe`'s watchdog (`CHECK_IXE_WATCH_MS`, `CHECK_IXE_WATCH_MB`, "Environment check" below); `--guarded` reruns on it |
 
-**Threads.** `ix check-lean`, `ix verify-host` and `ix compile` set the stack of
+**Threads.** `ixck check`, `ixck verify-host` and `ix compile` set the stack of
 every thread started afterwards to `Limits.stackFor` (16 KiB per level of
 `maxDepth`, at least 256 MiB) before they start any task
 (`Ix.Cli.KernelLimits.prepareThreads`), and run everything after option
@@ -1808,16 +1808,19 @@ Run one environment check at a time, under a memory cap, with no concurrent buil
 Mathlib's `.ixe` comes from `Benchmarks/Compile/CompileMathlib.lean`
 (`Benchmarks/Compile/README.md`).
 
-### `ix check-lean`
+### `ixck check` (and deprecated `ix check-lean`)
 
-`ix check-lean <input.ixe>` (`Ix/Cli/CheckLeanCmd.lean`) is the host checker
-behind the merge-queue gate `initstd-reference` and the `ixvm-ooc` benchmark. It
-authenticates the bytes and checks every declaration, or a selection
-(`--consts`, `--consts-file`, `--max`), with the same incremental step as the
-environment check. When a whole run of a bound artifact passes, it runs the
-certified entry (`Ix.HostAdmission.certify`, behind the strict admission's
-refusals above) and reports the host statement,
-which `--host-out` and `--host-store` persist (`docs/host-admission.md`). A
+`ixck check <input.ixe>` (`Ix/Cli/IxckMain.lean`, `Ix/Cli/CheckLeanCmd.lean`;
+standalone binary linking neither CUDA, nor prover/verifier crates, nor
+networking, verified by `Scripts/CheckVerifierLinkage.lean`) is the primary
+certified host checker (`ix check-lean` and `ix verify-host` remain one-release
+deprecated aliases on `ix`) behind the merge-queue gate `initstd-reference` and
+the `ixvm-ooc` benchmark. It authenticates the bytes and checks every declaration,
+or a selection (`--consts`, `--consts-file`, `--max`), with the same incremental
+step as the environment check. When a whole run of a bound artifact passes, it
+runs the certified entry (`Ix.HostAdmission.certify`, behind the strict admission's
+refusals above) and reports the `IXHC` v1 host statement, which `--host-out` and
+`--host-store` persist and `ixck verify-host` replays (`docs/host-admission.md`). A
 whole bound run prints `bound roles: N admitted, M refused`: a role is refused
 when the run refused its record. In meta mode, the default, an artifact whose
 published role names disagree with its binding is refused before any check

@@ -22,7 +22,7 @@ squaring (`mulToom3`, `sqrToom3`):
 - No `Nat` literal `≥ 2^63` (`inv3_64` is built via 32-bit halves).
 - `toom3Interp` consumes freshly allocated evaluation results `r2` (and fresh
   intermediates `hi`, `lo`, `u`) linearly in place; `r0`, `r1`, `rm1`, `rInf` are
-  `@borrowed`.
+  `@[borrowed]`.
 
 ## References
 
@@ -43,7 +43,7 @@ so no `Nat` literal `≥ 2^63` appears. -/
 @[inline] def inv3_64 : UInt64 :=
   ((0xAAAAAAAA : UInt64) <<< 32) ||| (0xAAAAAAAB : UInt64)
 
-/-- Linear exact-division-by-3 loop (`@borrowed a`, `@unique acc`, structural recursion
+/-- Linear exact-division-by-3 loop (`@[borrowed] a`, `@[unique] acc`, structural recursion
 on `rem`, 0 hardware `div`s). Maintains `carry ≤ 2`. -/
 def divExact3Loop (a : Array UInt64) (i : Nat) (carry : UInt64) (acc : Array UInt64) :
     Nat → Array UInt64
@@ -55,7 +55,7 @@ def divExact3Loop (a : Array UInt64) (i : Nat) (carry : UInt64) (acc : Array UIn
     let carry' := if borrow then pHi + 1 else pHi
     divExact3Loop a (i + 1) carry' (acc.push q) rem
 
-/-- Exact division by `3` (`@borrowed a`): whenever `3 ∣ toNat a`, returns canonical
+/-- Exact division by `3` (`@[borrowed] a`): whenever `3 ∣ toNat a`, returns canonical
 `WF` quotient with `toNat (divExact3 a) * 3 = toNat a` (zero hardware `div`s). -/
 def divExact3 (a : Array UInt64) : Array UInt64 :=
   if a.size == 0 then #[]
@@ -63,7 +63,7 @@ def divExact3 (a : Array UInt64) : Array UInt64 :=
 
 /-! ### Signed Difference (`signedSub`) & Size Bounds -/
 
-/-- Return `(isNeg, |a - b|)` for canonical `a`, `b` (`@borrowed a`, `@borrowed b`),
+/-- Return `(isNeg, |a - b|)` for canonical `a`, `b` (`@[borrowed] a`, `@[borrowed] b`),
 where `isNeg = true` iff `toNat a < toNat b`. -/
 def signedSub (a b : Array UInt64) : Bool × Array UInt64 :=
   match cmp a b with
@@ -98,8 +98,8 @@ def toom3EvalLoop (a : Array UInt64) (k : Nat) (a0 a1 a2 : Array UInt64) :
 
 /-- In-place Karatsuba middle-term subtraction and shifted recombination
 `z0 + (z1Full - z0 - z2) * B^m + z2 * B^(2m)`, mutating freshly owned `z1Full`
-in place and allocating a single `outSize`-limb output buffer (`@borrowed z0`,
-`@borrowed z2`, `@unique z1Full`). -/
+in place and allocating a single `outSize`-limb output buffer (`@[borrowed] z0`,
+`@[borrowed] z2`, `@[unique] z1Full`). -/
 def karatsubaCombine (z0 z2 z1Full : Array UInt64) (m outSize : Nat) : Array UInt64 :=
   let z1a := (subAtInPlace z1Full z0 0).1
   let z1b := (subAtInPlace z1a z2 0).1
@@ -112,7 +112,7 @@ def karatsubaCombine (z0 z2 z1Full : Array UInt64) (m outSize : Nat) : Array UIn
 /-! ### Toom-3 In-Place Recombination & 5-Point Nonnegative Interpolation -/
 
 /-- Tail-recursive shifted recombination loop adding `c1·B^k + c2·B^(2k) + c3·B^(3k) + c4·B^(4k)`
-into `@unique acc` via a single `addAtInPlace` site (keeps ANF globals compact). -/
+into `@[unique] acc` via a single `addAtInPlace` site (keeps ANF globals compact). -/
 def toom3CombineLoop (c1 c2 c3 c4 : Array UInt64) (k : Nat) (acc : Array UInt64) :
     Nat → Array UInt64
   | 0 => normalize acc
@@ -125,12 +125,12 @@ def toom3CombineLoop (c1 c2 c3 c4 : Array UInt64) (k : Nat) (acc : Array UInt64)
     toom3CombineLoop c1 c2 c3 c4 k (addAtInPlace acc term (mult * k)) step
 
 /-- Recombine the 5 Toom-3 coefficients `c0 + c1·B^k + c2·B^(2k) + c3·B^(3k) + c4·B^(4k)`
-into a single pre-sized buffer via in-place `addAtInPlace` (`@borrowed c0..c4`). -/
+into a single pre-sized buffer via in-place `addAtInPlace` (`@[borrowed] c0..c4`). -/
 def toom3Combine (c0 c1 c2 c3 c4 : Array UInt64) (k outSize : Nat) : Array UInt64 :=
   toom3CombineLoop c1 c2 c3 c4 k (copyIntoZeros c0 outSize) 4
 
 /-- Tail-recursive in-place linear subtraction loop subtracting up to 3 scaled terms from
-`@unique acc` and normalizing (single `subAtInPlace` + single `subMul1InPlace` site). -/
+`@[unique] acc` and normalizing (single `subAtInPlace` + single `subMul1InPlace` site). -/
 def subMul3Loop (a b c : Array UInt64) (m1 m2 m3 : UInt64) (acc : Array UInt64) :
     Nat → Array UInt64
   | 0 => normalize acc
@@ -146,11 +146,11 @@ def subMul3Loop (a b c : Array UInt64) (m1 m2 m3 : UInt64) (acc : Array UInt64) 
     subMul3Loop a b c m1 m2 m3 next step
 
 /-- Exact 5-point Toom-3 interpolation over `{0, 1, -1, 2, ∞}`:
-- `r0   = C(0)  = c0` (`@borrowed`)
-- `r1   = C(1)  = c0 + c1 + c2 + c3 + c4` (`@borrowed`)
-- `rm1  = |C(-1)|` with sign `rm1Neg` (`@borrowed`)
-- `r2   = C(2)  = c0 + 2·c1 + 4·c2 + 8·c3 + 16·c4` (`@unique`, mutated in place!)
-- `rInf = C(∞)  = c4` (`@borrowed`)
+- `r0   = C(0)  = c0` (`@[borrowed]`)
+- `r1   = C(1)  = c0 + c1 + c2 + c3 + c4` (`@[borrowed]`)
+- `rm1  = |C(-1)|` with sign `rm1Neg` (`@[borrowed]`)
+- `r2   = C(2)  = c0 + 2·c1 + 4·c2 + 8·c3 + 16·c4` (`@[unique]`, mutated in place!)
+- `rInf = C(∞)  = c4` (`@[borrowed]`)
 
 Every intermediate (`hi, lo, c2, u, diff3, c3, c1`) is nonnegative (`≥ 0`), avoiding
 signed limb arithmetic completely. -/

@@ -31,35 +31,8 @@ open IxCC.Src (Value Slot Term CId Program Levels Width WordOp WordResult PrimOp
 
 universe w
 
-/-- A `Nat` formula over three variables. -/
-inductive NForm3 where
-  | x | y | z
-  | lit (n : Nat)
-  | op (o : PrimOp) (a b : NForm3)
-  deriving Inhabited
-
-namespace NForm3
-
-/-- The formula as a kernel term, `ex`, `ey`, `ez` for the variables. -/
-def toK (ex ey ez : KExpr) : NForm3 → KExpr
-  | .x => ex | .y => ey | .z => ez | .lit n => litE n
-  | .op o a b => .app (.app (.const (primKey o) []) (a.toK ex ey ez)) (b.toK ex ey ez)
-
-def val (vx vy vz : Nat) : NForm3 → Nat
-  | .x => vx | .y => vy | .z => vz | .lit n => n
-  | .op o a b => NForm.natOp o (a.val vx vy vz) (b.val vx vy vz)
-
-/-- Every operation arithmetic. -/
-def ok : NForm3 → Bool
-  | .op o a b => NForm.arith o && a.ok && b.ok
-  | _ => true
-
-/-- The operations a formula uses. -/
-def ops : NForm3 → List PrimOp
-  | .op o a b => o :: (a.ops ++ b.ops)
-  | _ => []
-
-end NForm3
+-- `NForm3`, `spec3`, `wordStmtK3` live in production `IxCC.Ground.WordCheck` (transitively
+-- imported via `WordAccel`).
 
 section Den
 
@@ -105,24 +78,6 @@ theorem form_den3 (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)
 end Den
 
 /-! ## The formula each carry component's theorem states -/
-
-/-- `Src.Table.statementWordEqnType`'s right-hand side for a carry component as a formula (`x`,
-`y`, `z` the theorem's three variables, the carry last); every other operation has none. -/
-def spec3 (w : Width) : WordOp → Option NForm3
-  | o =>
-    let S := NForm3.lit w.size
-    let xm := NForm3.op .mod .x S
-    let ym := NForm3.op .mod .y S
-    let cm := NForm3.op .mod .z S
-    let cin := NForm3.op .sub (.lit 1) (.op .sub (.lit 1) cm)
-    let sum := NForm3.op .add (.op .add xm ym) cin
-    let dif := NForm3.op .sub (.op .add S xm) (.op .add ym cin)
-    match o with
-    | .addCarryLo => some (.op .mod sum S)
-    | .addCarryOut => some (.op .div sum S)
-    | .subBorrowLo => some (.op .mod dif S)
-    | .subBorrowOut => some (.op .sub (.lit 1) (.op .div dif S))
-    | _ => none
 
 theorem div_of_lt_two {t S : Nat} (h : t < 2 * S) : t / S = if S ≤ t then 1 else 0 := by
   split
@@ -170,14 +125,6 @@ theorem resultWidth_of_arity3 {w : Width} {op : WordOp} (h : op.arity = 3) : op.
   cases op <;> simp_all [WordOp.arity, WordOp.resultWidth]
 
 /-! ## The statement over keys -/
-
-/-- **A carry component's statement over keys**: `∀ x y z : Nat, kc (ofNat x) (ofNat y) (ofNat z) =
-ofNat' (F x y z)`, binder data as stored. -/
-def wordStmtK3 (kc : KKey) (tk tk' : TowKeys) (f : NForm3) (m1 m2 m3 : BinderMeta) : KExpr :=
-  .forallE natK (.forallE natK (.forallE natK (eqK (.const tk'.ty [])
-    (.app (.app (.app (.const kc []) (.app (.const tk.ofNat []) (.bvar 2)))
-      (.app (.const tk.ofNat []) (.bvar 1))) (.app (.const tk.ofNat []) (.bvar 0)))
-    (.app (.const tk'.ofNat []) (f.toK (.bvar 2) (.bvar 1) (.bvar 0)))) m3) m2) m1
 
 /-- **What the model fact reads of a three-argument entry's statement** (decided by the check):
 the operation has a carry formula, whose `Nat` operations are stored, and the stored theorem has

@@ -1,4 +1,5 @@
 import IxCCGrounding.Syntax
+import IxCCGrounding.RecSelfFacts
 import IxCCGrounding.Facts
 import IxCCGrounding.Laws
 import IxCCGrounding.Model
@@ -57,3 +58,7 @@ import IxCCGrounding.BigNatBridge
 import IxCCGrounding.Guess
 import IxCCGrounding.Fence
 import IxCCGrounding.RootCheckExt
+import IxCCGrounding.Forward
+import IxCCGrounding.CsimpQuot
+import IxCCGrounding.ByteRoot
+import IxCCGrounding.LetTyped

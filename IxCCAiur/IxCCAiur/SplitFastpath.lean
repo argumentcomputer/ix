@@ -24,9 +24,11 @@ cold arms pay columns only when taken.
 * **Decidable syntactic certificate (`checkSplitProgram`)**: verifies that `P'`
   matches `P` up to wrapping arbitrary sub-expressions `c` in
   `.jp j [] false c' (.jmp j [])`, prefix `case`-switch splits, and hot-first
-  order-preserving arm partitions (`extractHotAlts`).
-* **Exact operational equivalence (`evalCall_splitFastpath`)**:
-  `checkSplitProgram P P' = true → evalCall P' k f vs = .ok v → evalCall P k f vs = .ok v`
+  order-preserving arm partitions (`extractHotAlts`), and that every function in
+  `P` is present in `P'`.
+* **Exact bidirectional operational equivalence (`evalCall_splitFastpath`,
+  `evalCall_splitFastpath_fwd`, `evalCall_splitFastpath_ok_iff`)**:
+  `checkSplitProgram P P' = true → (evalCall P' k f vs = .ok v ↔ evalCall P k f vs = .ok v)`
   at the exact same clock `k` and exact same value `v` (for ALL values, flat or
   structured!).
 
@@ -142,14 +144,18 @@ theorem checkKnownEq_eq {k₁ k₂ : Lam.Known} (h : checkKnownEq k₁ k₂ = tr
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
   subst h1; subst h2; subst h3; subst h4; subst h5; subst h6; rfl
 
-/-- Certified whole-program checker for fast-path/cold-path outlining. -/
+/-- Certified whole-program checker for fast-path/cold-path outlining.
+Checks that `P'` preserves `known`, `ctors`, `exports`, `size`, that every function in `P'`
+outlines a function of `P`, AND that every function in `P` is present in `P'` (ensuring
+bidirectional simulation). -/
 def checkSplitProgram (P P' : Program) : Bool :=
   checkKnownEq P'.known P.known &&
   decide (P'.ctors = P.ctors ∧ P'.exports = P.exports ∧ P'.size = P.size) &&
-  P'.funs.toList.all fun (f, fd') =>
+  P'.funs.toList.all (fun (f, fd') =>
     match P.fun? f with
     | some fd => checkSplitFun fd fd'
-    | none => false
+    | none => false) &&
+  P.funs.toList.all fun (f, _) => (P'.fun? f).isSome
 
 theorem checkSplitProgram_spec {P P' : Program} (h : checkSplitProgram P P' = true) :
     P'.known = P.known ∧
@@ -159,7 +165,7 @@ theorem checkSplitProgram_spec {P P' : Program} (h : checkSplitProgram P P' = tr
     ∀ f fd', P'.fun? f = some fd' → ∃ fd, P.fun? f = some fd ∧ checkSplitFun fd fd' = true := by
   unfold checkSplitProgram at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨hk, hc, he, hs⟩, hall⟩ := h
+  obtain ⟨⟨⟨hk, hc, he, hs⟩, hall⟩, _⟩ := h
   refine ⟨checkKnownEq_eq hk, hc, he, hs, fun f fd' hget => ?_⟩
   have hmem : (f, fd') ∈ P'.funs.toList := IxCC.Src.NatMap.mem_toList hget
   have hf := hall (f, fd') hmem
@@ -168,6 +174,23 @@ theorem checkSplitProgram_spec {P P' : Program} (h : checkSplitProgram P P' = tr
   | some fd =>
     simp only [hPf] at hf
     exact ⟨fd, rfl, hf⟩
+
+theorem checkSplitProgram_spec_fwd {P P' : Program} (h : checkSplitProgram P P' = true) :
+    ∀ f fd, P.fun? f = some fd → ∃ fd', P'.fun? f = some fd' ∧ checkSplitFun fd fd' = true := by
+  have hSpec := checkSplitProgram_spec h
+  unfold checkSplitProgram at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨_, hallP⟩ := h
+  intro f fd hPf
+  have hmem : (f, fd) ∈ P.funs.toList := IxCC.Src.NatMap.mem_toList hPf
+  have hisSome := hallP (f, fd) hmem
+  cases hPf' : P'.fun? f with
+  | none => simp [hPf'] at hisSome
+  | some fd' =>
+    obtain ⟨fd0, hPf0, hcf⟩ := hSpec.2.2.2.2 f fd' hPf'
+    rw [hPf, Option.some.injEq] at hPf0
+    subst hPf0
+    exact ⟨fd', rfl, hcf⟩
 
 /-! ## 2. Join-Stack Relation & Exact Backward Simulation -/
 
@@ -696,6 +719,452 @@ theorem evalCall_splitFastpath {P P' : Program} (hProg : checkSplitProgram P P' 
     evalCall P k f vs = .ok v :=
   evalCall_step hProg (sim_strong hProg k) heval
 
+/-! ### Exact Forward Simulation & Bidirectional Equivalence -/
+
+private theorem lookupJ_rel_fwd {j : JoinId} :
+    ∀ {J' J : List JEntry} {e : JEntry} {rest : List JEntry},
+      JStackRel J' J →
+      lookupJ j J = some (e, rest) →
+      ∃ e' rest',
+        lookupJ j J' = some (e', rest') ∧
+        e'.id = e.id ∧ e'.charged = e.charged ∧ e'.params = e.params ∧
+        e'.isRec = e.isRec ∧ e'.env = e.env ∧
+        checkSplitCode e.body e'.body = true ∧
+        JStackRel rest' rest
+  | [], [], _, _, .nil, h => by simp [lookupJ] at h
+  | e' :: J', e :: J, _, _, .cons hid hch hps hrec henv hbody hrest, h => by
+    simp only [lookupJ, hid] at h ⊢
+    by_cases heq : e.id = j
+    · simp only [heq, ↓reduceIte] at h ⊢
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e', J', rfl, hid, hch, hps, hrec, henv, hbody, hrest⟩
+    · simp only [heq, ↓reduceIte] at h ⊢
+      exact lookupJ_rel_fwd hrest h
+
+private abbrev SimFwdIH (P P' : Program) (k : Nat) : Prop :=
+  ∀ j < k,
+    (∀ f vs v, evalCall P j f vs = .ok v → evalCall P' j f vs = .ok v) ∧
+    (∀ ρ J' J c c' v,
+      checkSplitCode c c' = true →
+      JStackRel J' J →
+      eval P j ρ J c = .ok v →
+      eval P' j ρ J' c' = .ok v)
+
+private theorem evalCall_fwd_step {P P' : Program} (hProg : checkSplitProgram P P' = true)
+    {k : Nat} (ih : SimFwdIH P P' k)
+    {f : FunId} {vs : List Val} {v : Val}
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f vs = .ok v := by
+  rw [evalCall_eq] at heval
+  cases hPf : P.fun? f with
+  | none => rw [hPf] at heval; cases heval
+  | some fd =>
+    rw [hPf] at heval
+    simp only [Result.ofOption, Result.bind_ok, callFun] at heval
+    obtain ⟨fd', hPf', hcf⟩ := checkSplitProgram_spec_fwd hProg f fd hPf
+    unfold checkSplitFun at hcf
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcf
+    obtain ⟨hpEq, hbody⟩ := hcf
+    rw [evalCall_of P' k hPf']
+    unfold callFun
+    rw [← hpEq]
+    split at heval
+    · rename_i hlen
+      simp only [hlen, ↓reduceIte]
+      cases k with
+      | zero => simp [later] at heval
+      | succ j =>
+        simp only [later] at heval ⊢
+        exact (ih j (by omega)).2 _ [] [] fd.body fd'.body v hbody .nil heval
+    · cases heval
+
+private theorem evalAlts_fwd_rel {P P' : Program} {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts alts' : List Alt} {d d' : Option Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkSplitCode b b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      checkSplitAlts alts alts' = true →
+      checkSplitOpt d d' = true →
+      evalAlts P k ρ J key alts d = .ok v →
+      evalAlts P' k ρ J' key alts' d' = .ok v
+  | [], [], d, d', key, v, hEval, _, hd, hev => by
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp [checkSplitOpt] at hd
+    · simp [checkSplitOpt] at hd
+    · rename_i c c'
+      simp only [checkSplitOpt] at hd
+      rw [evalAlts_nil] at hev ⊢
+      exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) hd hev
+  | [], _ :: _, _, _, _, _, _, ha, _, _ => by simp [checkSplitAlts] at ha
+  | _ :: _, [], _, _, _, _, _, ha, _, _ => by simp [checkSplitAlts] at ha
+  | .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', key, v, hEval, ha, hd, hev => by
+    unfold checkSplitAlts at ha
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+    obtain ⟨⟨rfl, hab⟩, hrest⟩ := ha
+    rw [evalAlts_cons] at hev ⊢
+    split at hev
+    · rename_i heq
+      simp only [heq, ↓reduceIte]
+      exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hev
+    · rename_i hne
+      simp only [hne, ↓reduceIte]
+      exact evalAlts_fwd_rel
+        (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+        hrest hd hev
+
+private theorem evalAlts_split_fwd_rel {P P' : Program} {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts₁ alts₁' alts₂ : List Alt} {d : Option Code} {rest' : Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts₁' + rest'.size + 2 →
+        checkSplitCode b b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      (evalAlts P k ρ J key alts₂ d = .ok v → eval P' k ρ J' rest' = .ok v) →
+      checkSplitAlts alts₁ alts₁' = true →
+      evalAlts P k ρ J key (alts₁ ++ alts₂) d = .ok v →
+      evalAlts P' k ρ J' key alts₁' (some rest') = .ok v
+  | [], [], _, _, _, _, _, _, hRest, _, hev => by
+    rw [evalAlts_nil]
+    exact hRest hev
+  | [], _ :: _, _, _, _, _, _, _, _, ha, _ => by simp [checkSplitAlts] at ha
+  | _ :: _, [], _, _, _, _, _, _, _, ha, _ => by simp [checkSplitAlts] at ha
+  | .mk ak ab :: t₁, .mk ak' ab' :: t₁', alts₂, d, rest', key, v, hEval, hRest, ha, hev => by
+    unfold checkSplitAlts at ha
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+    obtain ⟨⟨rfl, hab⟩, ht⟩ := ha
+    rw [List.cons_append, evalAlts_cons] at hev
+    rw [evalAlts_cons]
+    split at hev
+    · rename_i heq
+      simp only [heq, ↓reduceIte]
+      exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hev
+    · rename_i hne
+      simp only [hne, ↓reduceIte]
+      exact evalAlts_split_fwd_rel
+        (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+        hRest ht hev
+
+private theorem evalAlts_hot_split_fwd_rel {P P' : Program} {k : Nat} {ρ : Env}
+    {J' J : List JEntry} :
+    ∀ {hotKeys : List CtorKey} {alts hotAlts hotAlts' coldAlts : List Alt}
+      {d : Option Code} {rest' : Code} {key : CtorKey} {v : Val},
+      extractHotAlts alts hotKeys = some (hotAlts, coldAlts) →
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize hotAlts' + rest'.size + 2 →
+        checkSplitCode b b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      (evalAlts P k ρ J key coldAlts d = .ok v → eval P' k ρ J' rest' = .ok v) →
+      checkSplitAlts hotAlts hotAlts' = true →
+      evalAlts P k ρ J key alts d = .ok v →
+      evalAlts P' k ρ J' key hotAlts' (some rest') = .ok v
+  | [], alts, hotAlts, hotAlts', coldAlts, d, rest', key, v, hex, _, hRest, ha, hev => by
+    simp only [extractHotAlts, Option.some.injEq, Prod.mk.injEq] at hex
+    obtain ⟨rfl, rfl⟩ := hex
+    cases hotAlts' with
+    | cons _ _ => simp [checkSplitAlts] at ha
+    | nil =>
+      rw [evalAlts_nil]
+      exact hRest hev
+  | k0 :: ks, alts, hotAlts, hotAlts', coldAlts, d, rest', key, v, hex, hEval, hRest, ha, hev => by
+    unfold extractHotAlts at hex
+    cases hfind : alts.find? (·.key == k0) with
+    | none => simp [hfind] at hex
+    | some a =>
+      simp only [hfind] at hex
+      cases hrec : extractHotAlts (alts.filter (·.key != k0)) ks with
+      | none => simp [hrec] at hex
+      | some p =>
+        rcases p with ⟨hs, cs⟩
+        simp only [hrec, Option.some.injEq, Prod.mk.injEq] at hex
+        obtain ⟨rfl, rfl⟩ := hex
+        cases hotAlts' with
+        | nil => simp [checkSplitAlts] at ha
+        | cons a' hs' =>
+          cases a with | mk ak ab =>
+          cases a' with | mk ak' ab' =>
+          unfold checkSplitAlts at ha
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+          obtain ⟨⟨rfl, hab⟩, hhs⟩ := ha
+          have hak0 : ak = k0 := beq_iff_eq.mp (by simpa only [Alt.key] using List.find?_some hfind)
+          rw [evalAlts_cons]
+          by_cases hkey : ak = key
+          · simp only [hkey, ↓reduceIte]
+            have hkeyEq : key = k0 := hkey.symm.trans hak0
+            have hfindKey : alts.find? (·.key == key) = some (.mk ak ab) := by
+              rw [hkeyEq]; exact hfind
+            rw [evalAlts_of_find?_some hfindKey] at hev
+            dsimp only [Alt.body] at hev
+            exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hev
+          · simp only [hkey, ↓reduceIte]
+            have hne : key ≠ k0 := fun h => hkey (hak0.trans h.symm)
+            rw [← evalAlts_filter_ne hne alts] at hev
+            exact evalAlts_hot_split_fwd_rel hrec
+              (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+              hRest hhs hev
+
+private theorem eval_fwd_step {P P' : Program} (hProg : checkSplitProgram P P' = true)
+    {k : Nat} (ih : SimFwdIH P P' k) :
+    ∀ (ρ : Env) (J' J : List JEntry) (c c' : Code) (v : Val),
+      checkSplitCode c c' = true →
+      JStackRel J' J →
+      eval P k ρ J c = .ok v →
+      eval P' k ρ J' c' = .ok v
+  | ρ, J', J, c, .jp j' ps' r' b' rest', v, hchk, hJ, heval => by
+      cases c with
+      | jp j ps r b rest =>
+        unfold checkSplitCode at hchk
+        simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hchk
+        rcases hchk with hWrap | ⟨⟨⟨rfl, rfl, rfl⟩, hb⟩, hrest⟩
+        · cases ps' with
+          | cons _ _ => simp at hWrap
+          | nil =>
+            cases r' with
+            | true => simp at hWrap
+            | false =>
+              cases rest' with
+              | jmp j'' as'' =>
+                cases as'' with
+                | cons _ _ => simp at hWrap
+                | nil =>
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hWrap
+                  obtain ⟨rfl, hb⟩ := hWrap
+                  rw [eval_wrap_jp]
+                  exact eval_fwd_step hProg ih ρ J' J (.jp j ps r b rest) b' v hb hJ heval
+              | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap => simp at hWrap
+        · rw [eval_jp] at heval ⊢
+          exact eval_fwd_step hProg ih ρ
+            ({ id := j, charged := false, env := ρ, params := ps, body := b', isRec := r } :: J')
+            ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := r } :: J)
+            rest rest' v hrest (.cons rfl rfl rfl rfl rfl hb hJ) heval
+      | bind _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        cases ps' with
+        | cons _ _ => simp [checkSplitCode] at hchk
+        | nil =>
+          cases r' with
+          | true => simp [checkSplitCode] at hchk
+          | false =>
+            cases rest' with
+            | jmp j'' as'' =>
+              cases as'' with
+              | cons _ _ => simp [checkSplitCode] at hchk
+              | nil =>
+                simp only [checkSplitCode, Bool.and_eq_true, beq_iff_eq] at hchk
+                obtain ⟨rfl, hb⟩ := hchk
+                rw [eval_wrap_jp]
+                exact eval_fwd_step hProg ih ρ J' J _ b' v hb hJ heval
+            | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+              simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .bind x' r' rest', v, hchk, hJ, heval => by
+      obtain ⟨hknown, hctors, _, _, _⟩ := checkSplitProgram_spec hProg
+      cases c with
+      | bind x r rest =>
+        unfold checkSplitCode at hchk
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk
+        obtain ⟨⟨rfl, rfl⟩, hrest⟩ := hchk
+        cases r with
+        | call f as =>
+          rw [eval_bindCall] at heval ⊢
+          obtain ⟨vs, hvsO, hcallCont⟩ := result_bind_ok_inv heval
+          have hvs := result_ofOption_ok_inv hvsO
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv hcallCont
+          rw [hvs]
+          simp only [Result.ofOption, Result.bind_ok, evalCall_fwd_step hProg ih hval]
+          exact eval_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hJ hcont
+        | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hJ hcont
+      | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap => simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .case x' alts' d', v, hchk, hJ, heval => by
+      obtain ⟨hknown, _, _, _, _⟩ := checkSplitProgram_spec hProg
+      cases c with
+      | case x alts d =>
+        unfold checkSplitCode at hchk
+        split at hchk
+        · rename_i hxEq
+          obtain rfl := beq_iff_eq.mp hxEq
+          split at hchk
+          · simp only [Bool.and_eq_true] at hchk
+            obtain ⟨ha, hd⟩ := hchk
+            rw [eval_case] at heval ⊢
+            obtain ⟨xv, hxO, hev1⟩ := result_bind_ok_inv heval
+            have hx := result_ofOption_ok_inv hxO
+            rw [hx]
+            simp only [Result.ofOption, Result.bind_ok, hknown]
+            cases hct : xv.asCtor P.known with
+            | none => simp [hct] at hev1
+            | some pair =>
+              rcases pair with ⟨key, _⟩
+              simp only [hct] at hev1 ⊢
+              exact evalAlts_fwd_rel
+                (fun b b' w hsz hb hevB => eval_fwd_step hProg ih ρ J' J b b' w hb hJ hevB)
+                ha hd hev1
+          · cases hd' : d' with
+            | none => simp [hd'] at hchk
+            | some rest' =>
+              simp only [hd', Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hchk
+              rw [eval_case] at heval ⊢
+              obtain ⟨xv, hxO, hev1⟩ := result_bind_ok_inv heval
+              have hx := result_ofOption_ok_inv hxO
+              rw [hx]
+              simp only [Result.ofOption, Result.bind_ok, hknown]
+              cases hct : xv.asCtor P.known with
+              | none => simp [hct] at hev1
+              | some pair =>
+                rcases pair with ⟨key, _⟩
+                simp only [hct] at hev1 ⊢
+                rcases hchk with ⟨⟨_, ha⟩, hrestChk⟩ | ⟨_, hhot⟩
+                · have hrestSim : evalAlts P k ρ J key (alts.drop alts'.length) d = .ok v →
+                      eval P' k ρ J' rest' = .ok v := fun hEvDrop => by
+                    have hrestDec : rest'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                      rw [hd']; simp only [Code.size, Code.optSize]; omega
+                    have hCaseDrop : eval P k ρ J (.case x (alts.drop alts'.length) d) = .ok v := by
+                      rw [eval_case, hx]
+                      simp only [Result.ofOption, Result.bind_ok, hct]
+                      exact hEvDrop
+                    exact eval_fwd_step hProg ih ρ J' J (.case x (alts.drop alts'.length) d) rest' v hrestChk hJ hCaseDrop
+                  rw [← List.take_append_drop alts'.length alts] at hev1
+                  exact evalAlts_split_fwd_rel
+                    (fun b b' w hsz hb hevB => by
+                      have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                        rw [hd']; simp only [Code.size, Code.optSize]; omega
+                      exact eval_fwd_step hProg ih ρ J' J b b' w hb hJ hevB)
+                    hrestSim ha hev1
+                · cases hex : extractHotAlts alts (alts'.map (·.key)) with
+                  | none => simp [hex] at hhot
+                  | some hc =>
+                    rcases hc with ⟨hotAlts, coldAlts⟩
+                    simp only [hex, Bool.and_eq_true] at hhot
+                    obtain ⟨ha, hrestChk⟩ := hhot
+                    have hrestSim : evalAlts P k ρ J key coldAlts d = .ok v →
+                        eval P' k ρ J' rest' = .ok v := fun hEvCold => by
+                      have hrestDec : rest'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                        rw [hd']; simp only [Code.size, Code.optSize]; omega
+                      have hCaseCold : eval P k ρ J (.case x coldAlts d) = .ok v := by
+                        rw [eval_case, hx]
+                        simp only [Result.ofOption, Result.bind_ok, hct]
+                        exact hEvCold
+                      exact eval_fwd_step hProg ih ρ J' J (.case x coldAlts d) rest' v hrestChk hJ hCaseCold
+                    exact evalAlts_hot_split_fwd_rel hex
+                      (fun b b' w hsz hb hevB => by
+                        have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                          rw [hd']; simp only [Code.size, Code.optSize]; omega
+                        exact eval_fwd_step hProg ih ρ J' J b b' w hb hJ hevB)
+                      hrestSim ha hev1
+        · cases hchk
+      | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap => simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .jmp j' as', v, hchk, hJ, heval => by
+      cases c with
+      | jmp j as =>
+        unfold checkSplitCode at hchk
+        simp only [decide_eq_true_eq] at hchk
+        obtain ⟨rfl, rfl⟩ := hchk
+        rw [eval_jmp] at heval
+        obtain ⟨⟨e, rest⟩, hluO, hev1⟩ := result_bind_ok_inv heval
+        have hlu := result_ofOption_ok_inv hluO
+        obtain ⟨vs, hvsO, hev2⟩ := result_bind_ok_inv hev1
+        have hvs := result_ofOption_ok_inv hvsO
+        obtain ⟨e', rest', hlu', hid, hch, hps, hrec, henv, hbody, hrestRel⟩ := lookupJ_rel_fwd hJ hlu
+        rw [eval_jmp_of P' k ρ J' hlu' hvs]
+        unfold jumpTo at hev2 ⊢
+        rw [hps, hch, henv]
+        split at hev2
+        · rename_i hlen
+          simp only [hlen, ↓reduceIte]
+          have hAfter : JStackRel (e'.after rest') (e.after rest) := by
+            unfold JEntry.after
+            rw [hrec]
+            split
+            · exact .cons hid rfl hps rfl henv hbody hrestRel
+            · exact hrestRel
+          cases hce : e.charged with
+          | true =>
+            rw [hce] at hev2
+            simp only [↓reduceIte] at hev2 ⊢
+            cases k with
+            | zero => simp [later] at hev2
+            | succ k' =>
+              simp only [later] at hev2 ⊢
+              exact (ih k' (by omega)).2 _ _ _ e.body e'.body v hbody hAfter hev2
+          | false =>
+            rw [hce] at hev2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hev2 ⊢
+            have hw : e'.body.size + jweight (e'.after rest') < Code.size (.jmp j as) + jweight J' := by
+              have hlw := lookupJ_weight j hlu'
+              rw [JEntry.jweight_after]
+              simp only [Code.size, JEntry.weight, hch, hce, Bool.false_eq_true, ↓reduceIte] at hlw ⊢
+              omega
+            exact eval_fwd_step hProg ih _ _ _ e.body e'.body v hbody hAfter hev2
+        · cases hev2
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap => simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .ret a', v, hchk, _, heval => by
+      cases c with
+      | ret a =>
+        unfold checkSplitCode at hchk
+        simp only [decide_eq_true_eq] at hchk; subst hchk
+        rw [eval_ret] at heval ⊢; exact heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | tcall _ _ | trap => simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .tcall f' as', v, hchk, _, heval => by
+      cases c with
+      | tcall f as =>
+        unfold checkSplitCode at hchk
+        simp only [decide_eq_true_eq] at hchk
+        obtain ⟨rfl, rfl⟩ := hchk
+        rw [eval_tcall] at heval ⊢
+        obtain ⟨vs, hvsO, hcall⟩ := result_bind_ok_inv heval
+        have hvs := result_ofOption_ok_inv hvsO
+        rw [hvs]
+        simp only [Result.ofOption, Result.bind_ok]
+        exact evalCall_fwd_step hProg ih hcall
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | trap => simp [checkSplitCode] at hchk
+  | ρ, J', J, c, .trap, v, hchk, _, heval => by
+      cases c with
+      | trap => rw [eval_trap] at heval; cases heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ => simp [checkSplitCode] at hchk
+termination_by _ J' _ _ c' _ _ _ _ => c'.size + jweight J'
+decreasing_by
+  all_goals first
+    | exact hw
+    | exact hrestDec
+    | exact hbDec
+    | (simp only [Code.size]; omega)
+    | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+
+private theorem sim_fwd_strong {P P' : Program} (hProg : checkSplitProgram P P' = true) :
+    ∀ k, SimFwdIH P P' k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    intro j hjk
+    have ihJ : SimFwdIH P P' j := ih j hjk
+    exact ⟨fun _ _ _ hev => evalCall_fwd_step hProg ihJ hev,
+           fun ρ J' J c c' v hchk hJ hev => eval_fwd_step hProg ihJ ρ J' J c c' v hchk hJ hev⟩
+
+/-- **Exact Forward Simulation Theorem for Fast-Path / Cold-Path Outlining**:
+if `checkSplitProgram P P' = true`, then every successful evaluation of `P` is
+an identical evaluation of `P'` at the exact same clock `k` and exact same value `v`. -/
+theorem evalCall_splitFastpath_fwd {P P' : Program} (hProg : checkSplitProgram P P' = true)
+    {k : Nat} {f : FunId} {vs : List Val} {v : Val}
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f vs = .ok v :=
+  evalCall_fwd_step hProg (sim_fwd_strong hProg k) heval
+
+/-- **Exact Bidirectional Equivalence Theorem for Fast-Path / Cold-Path Outlining**:
+if `checkSplitProgram P P' = true`, then `P'` and `P` have identical successful call
+evaluations at every clock `k`, function `f`, arguments `vs`, and value `v`. -/
+theorem evalCall_splitFastpath_ok_iff {P P' : Program} (hProg : checkSplitProgram P P' = true)
+    {k : Nat} {f : FunId} {vs : List Val} {v : Val} :
+    evalCall P' k f vs = .ok v ↔ evalCall P k f vs = .ok v :=
+  ⟨evalCall_splitFastpath hProg, evalCall_splitFastpath_fwd hProg⟩
+
 /-! ## 3. Untrusted Fast-Path / Cold-Path Planner & Fail-Closed Runner -/
 
 mutual
@@ -1223,6 +1692,28 @@ private def testExplicitStillSplits : Bool :=
 
 #guard testExplicitStillSplits
 
+-- 5. Dropping a function from `P.funs` is rejected by `checkSplitProgram` (S3-9 completeness check).
+private def testDroppedFunRejected : Bool :=
+  let P := mkTestProg (.ret (.var 0))
+  let PEmpty : Program := { P with funs := .leaf }
+  !checkSplitProgram P PEmpty
+
+#guard testDroppedFunRejected
+
 end PlannerGuardTests
+
+/-! ## 4. Axiom Audit (`#print axioms`) -/
+
+/-- info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_splitFastpath
+
+/-- info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_splitFastpath_fwd
+
+/-- info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_splitFastpath_ok_iff
 
 end IxCC.AiurBackend.SplitFastpath

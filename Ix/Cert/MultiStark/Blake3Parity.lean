@@ -2552,7 +2552,7 @@ theorem ext3HasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
 
 /-- **`v6-zk` salted Merkle leaf parity:** `hashSaltedRow row salt` equals two-pass
 `digestDeriveKey v6ZkMerkleLeafContext` of `DomainSep.saltedRowBytes row salt`. -/
-theorem hashSaltedRow_eq_pure (row : Array Goldilocks) (salt : DomainSep.Salt16) :
+theorem hashSaltedRow_eq_pure (row : Array Goldilocks) (salt : DomainSep.Salt) :
     (CertiFri.P3.hashSaltedRow row salt).toBytes =
       ByteArray.mk
         (digestDeriveKey v6ZkMerkleLeafContext

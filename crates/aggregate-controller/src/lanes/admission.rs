@@ -274,7 +274,7 @@ impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Model` claim charges once enough
   /// claims have completed, with a +10% safety margin above observed p90.
   pub(crate) fn model_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.model, 0.70, 1.50)
+    live_calibration_factor(&self.model, 0.25, 4.0)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` aggregation charges once
@@ -401,5 +401,14 @@ mod tests {
       vec![(20 * GIB, 6 * GIB), (20 * GIB, 7 * GIB), (20 * GIB, 7 * GIB)];
     let aggr_factor = stats.aggr_input_calibration_factor().unwrap();
     assert!((aggr_factor - 0.45).abs() < 1e-6, "got {aggr_factor}");
+
+    // Model calibration widens to [0.25, 4.0] for low/high-ratio workloads.
+    stats.model = vec![(20 * GIB, GIB), (20 * GIB, GIB), (20 * GIB, GIB)];
+    let low = stats.model_calibration_factor().unwrap();
+    assert!((low - 0.25).abs() < 1e-6, "got {low}");
+    stats.model =
+      vec![(4 * GIB, 20 * GIB), (4 * GIB, 20 * GIB), (4 * GIB, 20 * GIB)];
+    let high = stats.model_calibration_factor().unwrap();
+    assert!((high - 4.0).abs() < 1e-6, "got {high}");
   }
 }

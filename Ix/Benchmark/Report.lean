@@ -5,6 +5,8 @@ public import Ix.Benchmark.Ansi
 
 public section
 
+namespace Ix.Benchmark
+
 /-! # Benchmark report output — console (ANSI) and Markdown table
 
 This module contains display logic and the data types that form the interface
@@ -356,5 +358,7 @@ def mkReportMarkdown (groupName : String) (report : Array BenchReport) : String 
     would render as literal HTML and emoji/bold would just be noise. -/
 def mkReportPlain (groupName : String) (report : Array BenchReport) : String :=
   s!"## {groupName}\n\n{mkReportTable false report}"
+
+end Ix.Benchmark
 
 end

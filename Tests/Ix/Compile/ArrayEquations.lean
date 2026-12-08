@@ -101,7 +101,7 @@ def arrayTheorems (names : List Name) : List Name :=
 def kinds (names : List Name) : List String :=
   (Ix.Compile.Equations.theorems names).toList.map (·.kind)
 
-def suite : IO (List LSpec.TestSeq) := do
+def suite : IO LSpec.Spec := do
   IO.FS.withTempDir fun dir => do
     let plain ← elaborate dir "Plain.lean" plainSource
     let eqs := Ix.Compile.ArrayEquations.equations
@@ -151,44 +151,44 @@ def suite : IO (List LSpec.TestSeq) := do
         helpers.map (·.theoremName)
     let proposals := (Ix.Compile.Equations.theorems (closed.map (·.1))).toList.filter
       (·.kind == "array")
-    return [
-      test "8 equations (the operations with a statement form), 14 List helpers"
-        (eqs.length == 8 && helpers.length == 14),
-      test "every equation elaborates as a theorem with one universe parameter" eqsOk,
-      test "every List helper elaborates as a level-monomorphic theorem" helpersOk,
-      test s!"the walk reaches the four operations the root uses: {reached.toList}"
-        (reachedOps.all reached.contains && reached.toList.length == reachedOps.length),
-      test "no unfolding-theorem failure on the array source" failed.isEmpty,
-      test s!"the array source's closure holds its operations' theorems and the helpers, and only \
+    return do
+      itBool "8 equations (the operations with a statement form), 14 List helpers"
+        (eqs.length == 8 && helpers.length == 14)
+      itBool "every equation elaborates as a theorem with one universe parameter" eqsOk
+      itBool "every List helper elaborates as a level-monomorphic theorem" helpersOk
+      itBool s!"the walk reaches the four operations the root uses: {reached.toList}"
+        (reachedOps.all reached.contains && reached.toList.length == reachedOps.length)
+      itBool "no unfolding-theorem failure on the array source" failed.isEmpty
+      itBool s!"the array source's closure holds its operations' theorems and the helpers, and only \
           those: {added}"
-        (expected.all added.contains && added.length == expected.length),
-      test s!"the output proposes each operation's theorem with kind `array`: \
+        (expected.all added.contains && added.length == expected.length)
+      itBool s!"the output proposes each operation's theorem with kind `array`: \
           {proposals.map (·.subject)}"
         (proposals.length == reachedOps.length &&
           reachedOps.all fun op => proposals.any fun t =>
-            t.subject == op && eqs.any fun e => e.operation == op && e.theoremName == t.theorem),
-      test "a closure without arrays gets no array equation or helper"
-        (arrayTheorems (plainClosed.map (·.1))).isEmpty,
-      test "a closure with words but no arrays gets no array equation or helper"
-        (arrayTheorems (wordClosed.map (·.1))).isEmpty,
-      test s!"a `for` loop over a range reaches no array operation (its loop's `autoParam` tactic \
+            t.subject == op && eqs.any fun e => e.operation == op && e.theoremName == t.theorem)
+      itBool "a closure without arrays gets no array equation or helper"
+        (arrayTheorems (plainClosed.map (·.1))).isEmpty
+      itBool "a closure with words but no arrays gets no array equation or helper"
+        (arrayTheorems (wordClosed.map (·.1))).isEmpty
+      itBool s!"a `for` loop over a range reaches no array operation (its loop's `autoParam` tactic \
           syntax is data for the elaborator, not run): {rangeReached.toList}"
-        (rangeReached.isEmpty && (arrayTheorems (rangeClosed.map (·.1))).isEmpty),
-      test s!"panic formatting alone adds no array equations or list helpers: {panicReached.toList}"
-        (panicReached.isEmpty && (arrayTheorems (panicClosed.map (·.1))).isEmpty),
-      test "direct calls to either formatter still discover its array operations"
-        ([direct, directPos].all fun ops => ops.contains `Array.emptyWithCapacity && ops.contains `Array.push),
-      test s!"reading a byte array also includes the operations used only by its program's panic formatter: \
+        (rangeReached.isEmpty && (arrayTheorems (rangeClosed.map (·.1))).isEmpty)
+      itBool s!"panic formatting alone adds no array equations or list helpers: {panicReached.toList}"
+        (panicReached.isEmpty && (arrayTheorems (panicClosed.map (·.1))).isEmpty)
+      itBool "direct calls to either formatter still discover its array operations"
+        ([direct, directPos].all fun ops => ops.contains `Array.emptyWithCapacity && ops.contains `Array.push)
+      itBool s!"reading a byte array also includes the operations used only by its program's panic formatter: \
           {mixed.toList}"
-        ([`Array.size, `Array.emptyWithCapacity, `Array.push].all mixed.contains),
-      test s!"byte-array allocation, push, size, get! and set! reach the backing array operations \
+        ([`Array.size, `Array.emptyWithCapacity, `Array.push].all mixed.contains)
+      itBool s!"byte-array allocation, push, size, get! and set! reach the backing array operations \
           and propose their stored equations: {baProposals.map (·.subject)}"
         (baExpected.all fun (op, thm) => baReached.contains op &&
-          baProposals.any fun t => t.subject == op && t.theorem == thm),
-      test "a closure without arrays gets no `array` proposal"
+          baProposals.any fun t => t.subject == op && t.theorem == thm)
+      itBool "a closure without arrays gets no `array` proposal"
         (!(kinds (plainClosed.map (·.1))).contains "array" &&
-          !(kinds (wordClosed.map (·.1))).contains "array"),
-      test "with words off (`ix compile --no-word-equations`) the array source gets nothing"
-        (arrayTheorems (closedOff.map (·.1))).isEmpty]
+          !(kinds (wordClosed.map (·.1))).contains "array")
+      itBool "with words off (`ix compile --no-word-equations`) the array source gets nothing"
+        (arrayTheorems (closedOff.map (·.1))).isEmpty
 
 end Tests.Ix.Compile.ArrayEquations

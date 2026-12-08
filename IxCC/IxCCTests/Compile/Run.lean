@@ -86,10 +86,10 @@ def modeOf : String → Option Compile.Rc
   | "off" => some .off | "on" => some .on | "auto" => some .auto | _ => none
 
 def kindName : X86.Exe.Cert.ExeKind → String
-  | .plain => "plain" | .machine => "machine"
+  | .plain => "plain" | .machine => "machine" | .bytes => "stdin"
 
 def kindOf : String → Option X86.Exe.Cert.ExeKind
-  | "plain" => some .plain | "machine" => some .machine | _ => none
+  | "plain" => some .plain | "machine" => some .machine | "stdin" => some .bytes | _ => none
 
 /-- One case: a closure, a target in it, and the executable's kind. -/
 structure Case where
@@ -189,6 +189,7 @@ def kindArgs (opts : Compile.Options) : List String :=
   match opts.kind with
   | .plain => []
   | .machine => ["--machine"]
+  | .bytes => ["--stdin"]
 
 /-- **The developer path's file from what `compile` returns**: the returned
 executable with the `.ix.cert` v1 trailer whose payload is the claim's six-field
@@ -278,7 +279,8 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
   let cert := work / "cli.cert"
   for f in [exe, obj, cert] do
     if ← f.pathExists then IO.FS.removeFile f
-  let base := ["compile", c.closure.toString, "--root", toString c.target, "--no-opt", "--rc", modeName opts.rc]
+  let base := ["compile", c.closure.toString, "--root", toString c.target, "--no-opt", "--rc", modeName opts.rc,
+    "--uncertified"]
   let code ← ixcc (base ++ ["--exe", exe.toString, "-o", obj.toString, "--emit-cert", cert.toString] ++
     kindArgs opts ++ layoutArgs opts)
   n.modify fun k => { k with cli := k.cli + 1 }
@@ -352,7 +354,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
       let side := work / "cli.sidecar"
       if ← side.pathExists then IO.FS.removeFile side
       let code ← ixcc (["compile", c.closure.toString, "--equations", eqs.toString, "--root", c.root,
-        "--no-opt", "--rc", modeName opts.rc, "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
+        "--no-opt", "--rc", modeName opts.rc, "--uncertified", "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
       match first, code == 0 with
       | .ok out, true =>
         let sideExe ← IO.FS.readBinFile side

@@ -24,7 +24,6 @@ namespace Ix.Cert.AiurCompressionClosureManifest
 
 /-- The constants `Ix.Cert.AiurCompression.Audit` pins by `#check`. -/
 def roots : Array Lean.Name := #[
-  ``Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound,
   ``Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest,
   ``Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent,
   ``Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent,
@@ -45,9 +44,21 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.AiurCompression.compressBNPacked_exact_pinned,
   ``Ix.Cert.AiurCompression.kzgPackedDeserialize_exact_pinned,
   ``Ix.Cert.AiurCompression.finalSource_ok_spec,
+  ``Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned,
+  ``Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned,
+  ``Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned,
+  ``Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned,
+  ``Ix.Cert.AiurCompression.finalNarrowSource_ok_spec,
+  ``Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec,
   ``Ix.Cert.AiurCompression.exactPin_rejects_dropped_anchor_check,
   ``Ix.Cert.AiurCompression.moduleFunctionsExactPinned_implies_digest_eq,
   ``Ix.Cert.AiurCompression.validateFinalNarrowConfig_ok_spec,
+  ``Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned,
+  ``Ix.Cert.AiurCompression.narrowFixedBLSProgram_exact_pinned,
+  ``Ix.Cert.AiurCompression.finalNarrowBLSSource_ok_spec,
+  ``Ix.Cert.AiurCompression.finalNarrowBLSProgram_ok_spec,
+  ``Ix.Cert.AiurCompression.exactPinBLS_rejects_dropped_subgroup_check,
+  ``Ix.Cert.AiurCompression.validateFinalNarrowConfigBLS_ok_spec,
   ``Ix.Cert.AiurCompression.compressWrap_statement_binds_root_or_collision,
   ``Ix.Cert.AiurCompression.rootClaimsBytesOfClaim_binds_or_collision,
   ``Ix.Cert.AiurCompression.WrapPolicySpec.claimsBytes_injective,
@@ -170,7 +181,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-m
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "2c07100a7528494e4dc52be5b5eacb8cf11b270deae8e95e6bddfe0dbbc19508"
+def pinnedDigest : String := "7d2797ef7ae72a4ee2eaa21b8a635f49256647dc4026c950b2f8da4360235ced"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants

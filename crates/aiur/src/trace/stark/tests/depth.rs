@@ -442,10 +442,15 @@ fn unsegmented_vectorized_rom_row_weight_enforced() {
   );
 
   // `check_system_shape` must count each unsegmented `<ROM:1>` row with weight
-  // `K = 8`: `at_bound` active circuits of height `2^max_log` hit `2^39`
+  // `K = 8`: at the height cap of the unpinned system `build_system` builds,
+  // `at_bound` active circuits of height `2^max_log` hit `2^39`
   // weighted rows exactly, while `at_bound + 1` active circuits (unweighted
   // still well below `2^39`) must be rejected.
-  let max_log = u8::try_from(32 - params.log_blowup).unwrap();
+  let max_log = u8::try_from(multi_stark::types::v6_max_log_degree(
+    params.log_blowup,
+    false,
+  ))
+  .unwrap();
   let weight = rom_lanes(1) as u64;
   let at_bound = usize::try_from(MAX_BATCH_ROWS / (weight << max_log)).unwrap();
   assert!(at_bound >= 1);
@@ -459,21 +464,18 @@ fn unsegmented_vectorized_rom_row_weight_enforced() {
   let mut inputs = Vec::new();
   let mut names = Vec::new();
   rom_n.append_circuits(&mut inputs, &mut names, false).unwrap();
-  let (synthetic, _) = build_system(inputs, &names, params, None).unwrap();
+  let (synthetic, _) =
+    build_system(inputs, &names, params, None, true).unwrap();
 
   let mut active_at = vec![true; at_bound + 1];
   active_at[at_bound] = false;
-  check_system_shape(&synthetic, params, &active_at, &vec![max_log; at_bound])
+  check_system_shape(&synthetic, &active_at, &vec![max_log; at_bound])
     .expect("weighted rows == 2^39 should be accepted");
 
   let active_over = vec![true; at_bound + 1];
-  let err = check_system_shape(
-    &synthetic,
-    params,
-    &active_over,
-    &vec![max_log; at_bound + 1],
-  )
-  .unwrap_err();
+  let err =
+    check_system_shape(&synthetic, &active_over, &vec![max_log; at_bound + 1])
+      .unwrap_err();
   assert!(err.contains("2^39"), "{err}");
 }
 

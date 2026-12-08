@@ -1,3 +1,4 @@
+import IxCC.Ground.ArrayCheck
 import IxCCGrounding.LimbWord
 import IxCCGrounding.StrLit
 import IxCC.BigNat.Basic
@@ -64,12 +65,6 @@ open Ix.Kernel.SetModel
 open IxCC.Src (Value Slot Term CId Program Levels Width PrimOp)
 
 universe w
-
-/-! ## Helper syntax -/
-
-/-- `@Eq.{u} T a b` in kernel syntax. -/
-def eqE (u : Level) (T a b : KExpr) : KExpr :=
-  Expr.mkAppN (.const eqName [u]) [T, a, b]
 
 /-! ## Section 1: `FalseBasis`, `bool_true_ne_false`, and `litSet_inj` -/
 
@@ -332,20 +327,8 @@ structure ListBasis (env : KEnv) : Prop where
           (.forallE (.app (.const listName [.param p]) (.bvar 1))
             (.app (.const listName [.param p]) (.bvar 2)) mb3) mb2) mb1
 
-def listBasisB (env : KEnv) : Bool :=
-  listTyOk (env.find? listName) &&
-  listNilTyOk (env.find? listNilName) &&
-  listConsTyOk (env.find? listConsName)
-
 theorem listBasis_of_strBasis {env : KEnv} (h : StrBasis env) : ListBasis env :=
   ⟨h.list, h.listNil, h.listCons⟩
-
-/-- Keys and universe parameter for `Array`, `Array.mk`, and `Array.toList`. -/
-structure ArrayKeys where
-  array : KKey
-  arrayMk : KKey
-  toList : KKey
-  lvlParam : LevelParam := 0
 
 /-- The kernel environment stores `Array.{p}`, its 1-field native structure constructor
 `Array.mk.{p}`, its projection table entry at field 0 (`entry.off ≤ 1`), and
@@ -379,47 +362,6 @@ structure ArrayBasis (env : KEnv) (ak : ArrayKeys) : Prop where
       .forallE (.sort (.succ (.param ak.lvlParam)))
         (.forallE (.app (.const ak.array [.param ak.lvlParam]) (.bvar 0))
           (.app (.const listName [.param ak.lvlParam]) (.bvar 1)) mb2) mb1
-
-/-- Decidable check for `ArrayBasis env ak`. -/
-def arrayBasisB (env : KEnv) (ak : ArrayKeys) : Bool :=
-  let p := ak.lvlParam
-  let arrOk := match env.find? ak.array with
-    | some (.indInfo cvA _) =>
-      cvA.levelParams == [p] &&
-      match cvA.type with
-      | .forallE (.sort u1) (.sort u2) _ =>
-        u1 == .succ (.param p) && u2 == .succ (.param p)
-      | _ => false
-    | _ => false
-  let mkOk := match env.find? ak.arrayMk with
-    | some (.ctorInfo cvM 1 1) =>
-      cvM.levelParams == [p] &&
-      match cvM.type with
-      | .forallE (.sort u1) (.forallE (.app (.const l1 us1) (.bvar 0))
-          (.app (.const a1 us2) (.bvar 1)) _) _ =>
-        u1 == .succ (.param p) && l1 == listName && us1 == [.param p] &&
-          a1 == ak.array && us2 == [.param p]
-      | _ => false
-    | _ => false
-  let projOk := match env.findProj? ak.array 0 with
-    | some entry =>
-      decide (entry.ctor = ak.arrayMk) && entry.numParams == 1 && entry.numFields == 1 &&
-      decide (entry.off ≤ 1) && entry.levelParams == [p] &&
-      decide (entry.structSort = .succ (.param p))
-    | none => false
-  let toListOk := match env.find? ak.toList with
-    | some (.defnInfo cvL val _) =>
-      cvL.levelParams == [p] &&
-      match val, cvL.type with
-      | .lam (.sort u1) (.lam (.app (.const a1 us1) (.bvar 0)) (.proj a2 0 (.bvar 0)) mb2) mb1,
-        .forallE (.sort u1') (.forallE (.app (.const a1' us1') (.bvar 0))
-          (.app (.const l1' us2') (.bvar 1)) mb2') mb1' =>
-        u1 == .succ (.param p) && a1 == ak.array && us1 == [.param p] && a2 == ak.array &&
-        u1' == .succ (.param p) && a1' == ak.array && us1' == [.param p] &&
-        l1' == listName && us2' == [.param p] && mb1 == mb1' && mb2 == mb2'
-      | _, _ => false
-    | _ => false
-  arrOk && mkOk && projOk && toListOk
 
 /-- **`arrayBasisB` is sound.** -/
 theorem arrayBasis_of_check {env : KEnv} {ak : ArrayKeys} (h : arrayBasisB env ak = true) :

@@ -34,16 +34,7 @@ universe w
 
 /-! ## The word family's check -/
 
-/-- **The conjuncts of the word family's check**: `checkParts`, `noWord` replaced by `word`. -/
-def checkPartsW (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  (checkParts p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "noWord" then ("word", wordB p env κ lpsOf Sl) else nb
-
-/-- **The word family's check.** -/
-def groundCheckW (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  (checkPartsW p env κ lpsOf ann Sl).all (·.2)
+-- `checkPartsW`, `groundCheckW` live in production `IxCC.Ground.WordCheck`.
 
 section Check
 

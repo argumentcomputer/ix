@@ -77,7 +77,7 @@ def elaborate (dir : System.FilePath) (file : String) (text : String) : IO Envir
   IO.FS.writeFile path text
   getFileEnv path
 
-def suite : IO (List LSpec.TestSeq) := do
+def suite : IO LSpec.Spec := do
   IO.FS.withTempDir fun dir => do
     let env ← elaborate dir "Equations.lean" source
     let before := structural.map fun d => env.contains (d ++ `eq_def)
@@ -102,32 +102,32 @@ def suite : IO (List LSpec.TestSeq) := do
           | _, _ => none
       | .error _ => []
     let sorted := listed.map (·.1)
-    return [
-      test "no structural unfolding theorem exists before the export" (before.all (!·)),
-      test "every local recursive definition is associated with its own eq_def"
-        (recursive.all pairs.contains),
-      test "the non-recursive definitions are not associated"
-        (!pairs.any fun (d, _) => d == `EqnFixture.double || d == `EqnFixture.entry),
-      test "a library definition the root reaches is associated (List.length)"
-        (pairs.contains (`List.length, `List.length.eq_def)),
-      test "no equation generation failed" failed.isEmpty,
-      test "each definition is associated once"
-        ((pairs.map (·.1)).eraseDups.length == pairs.length),
-      test "the closure holds every associated theorem"
-        (found.all fun a => closedNames.contains a.equation),
-      test "each realized theorem has the statement Lean's elaborator gives it" sameAsLean,
-      test "each associated theorem states `f xs = …` for its definition" selfUnfolding,
-      test "the JSON names its format"
-        ((json.getObjValAs? String "format").toOption == some "ix/compile-equations/2"),
-      test "the closure reaches word operations, through log2's omega proof only"
-        (closed.any fun (n, _) => Ix.Compile.WordEquations.operations.contains n),
-      test "with the word equations on (ix compile's default) none joins the closure: a proof is a theorem, which the word walk does not enter"
+    return do
+      itBool "no structural unfolding theorem exists before the export" (before.all (!·))
+      itBool "every local recursive definition is associated with its own eq_def"
+        (recursive.all pairs.contains)
+      itBool "the non-recursive definitions are not associated"
+        (!pairs.any fun (d, _) => d == `EqnFixture.double || d == `EqnFixture.entry)
+      itBool "a library definition the root reaches is associated (List.length)"
+        (pairs.contains (`List.length, `List.length.eq_def))
+      itBool "no equation generation failed" failed.isEmpty
+      itBool "each definition is associated once"
+        ((pairs.map (·.1)).eraseDups.length == pairs.length)
+      itBool "the closure holds every associated theorem"
+        (found.all fun a => closedNames.contains a.equation)
+      itBool "each realized theorem has the statement Lean's elaborator gives it" sameAsLean
+      itBool "each associated theorem states `f xs = …` for its definition" selfUnfolding
+      itBool "the JSON names its format"
+        ((json.getObjValAs? String "format").toOption == some "ix/compile-equations/2")
+      itBool "the closure reaches word operations, through log2's omega proof only"
+        (closed.any fun (n, _) => Ix.Compile.WordEquations.operations.contains n)
+      itBool "with the word equations on (ix compile's default) none joins the closure: a proof is a theorem, which the word walk does not enter"
         ((json.getObjValAs? (Array Json) "theorems").toOption.map (·.size) == some 0 &&
-          !closed.any fun (n, _) => n.getPrefix == `IxWordEquations),
-      test "the JSON lists every association, sorted by definition"
+          !closed.any fun (n, _) => n.getPrefix == `IxWordEquations)
+      itBool "the JSON lists every association, sorted by definition"
         (listed.length == found.size && sorted == sorted.mergeSort (· ≤ ·) &&
-          recursive.all fun (d, e) => listed.contains (d.toString, e.toString)),
-      test "the JSON lists no failure"
-        (json.getObjValAs? (Array Json) "failures" |>.toOption |>.map (·.isEmpty) |>.getD false)]
+          recursive.all fun (d, e) => listed.contains (d.toString, e.toString))
+      itBool "the JSON lists no failure"
+        (json.getObjValAs? (Array Json) "failures" |>.toOption |>.map (·.isEmpty) |>.getD false)
 
 end Tests.Ix.Compile.Equations
