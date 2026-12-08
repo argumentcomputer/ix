@@ -3644,9 +3644,10 @@ impl Tiling2OuterBackend {
             "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
           ));
         }
-        // Align every constituent circuit height to `max_log - k * max_log_arity`
-        // so 8-ary FRI folding never inserts forced lower-arity rounds and
-        // nearby table heights coalesce into shared Merkle commitment levels.
+        // Align constituent circuit heights to `max_log - k * max_log_arity`
+        // so 8-ary FRI folding avoids forced lower-arity rounds and coalesces
+        // Merkle levels. On intermediate hops, skip alignment for ultra-wide
+        // auxiliary chips (>512 cols) to avoid 4x host RAM inflation.
         let mla = fp.max_log_arity.max(1);
         let align_log = |raw: usize| -> usize {
           if mla <= 1 || raw >= max_log {
@@ -3679,7 +3680,12 @@ impl Tiling2OuterBackend {
           target_heights.push(shard_h);
         }
         for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
-          let wu_log = align_log(raw_log);
+          let wu_log = if config.stage_1_pinning && wu.circuit.main_width > 512
+          {
+            raw_log
+          } else {
+            align_log(raw_log)
+          };
           let wu_h = 1usize << wu_log;
           let mut ci = CircuitInputs {
             main_width: wu.circuit.main_width,
@@ -4051,81 +4057,70 @@ impl Tiling2OuterBackend {
       traces.iter().map(|t| (t.height(), t.width())).collect();
     let claim_refs: Vec<&[Val]> =
       narrow_claims.iter().map(Vec::as_slice).collect();
-    let spill_enabled = self.config.spill_dir.is_some();
     let batch = match &mut self.system {
       Tiling2OuterSystem::Transparent { system, key, .. } => {
-        // When disk spilling is enabled, a mixed hybrid commitment can hold
-        // resident wide units alongside spilled shard LDEs. Calling
-        // `prove_one_shard` invokes `stage_1_pins` ->
-        // `get_evaluations_on_domain` -> `CudaMmcs::get_matrices`, which
-        // materializes every spilled sibling LDE into host RAM at once.
-        // Evaluating `z0` pins directly from the 1x host preprocessed and main
-        // traces avoids `get_matrices` completely and releases the 1x main
-        // traces before round 2.
+        // Always evaluate `z0` pins directly from the 1x host preprocessed and
+        // main traces (and drop 1x main traces before round 2) instead of
+        // calling `prove_one_shard`, which invokes `get_evaluations_on_domain`
+        // on the 4x/16x preprocessed and main LDEs (materializing tens to
+        // hundreds of GiB into host RAM and running redundant CPU iDFTs).
         let prove_with_key =
           |system: &System<GoldilocksBlake3V6Config>,
            k: &ProverKey<GoldilocksBlake3V6Config>,
            traces: Vec<RowMajorMatrix<Val>>|
            -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
-            if spill_enabled {
-              let arc_traces: Vec<Arc<RowMajorMatrix<Val>>> =
-                traces.into_iter().map(Arc::new).collect();
-              let stage1 =
-                system.prove_stage_1_streaming(arc_traces.iter().map(|t| {
-                  TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(
-                    Arc::clone(t),
-                  )))
-                }));
-              let preamble = BatchPreamble {
-                headers: vec![stage1.header(&claim_refs)],
-                messages: Vec::new(),
-              };
-              let pinning = system.pinning_transcript(&preamble);
-              let point = pinning.point();
-              let fixed = pinned_eval::fixed_values_from_system(
-                system,
+            let arc_traces: Vec<Arc<RowMajorMatrix<Val>>> =
+              traces.into_iter().map(Arc::new).collect();
+            let stage1 =
+              system.prove_stage_1_streaming(arc_traces.iter().map(|t| {
+                TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(
+                  Arc::clone(t),
+                )))
+              }));
+            let preamble = BatchPreamble {
+              headers: vec![stage1.header(&claim_refs)],
+              messages: Vec::new(),
+            };
+            let pinning = system.pinning_transcript(&preamble);
+            let point = pinning.point();
+            let fixed = pinned_eval::fixed_values_from_system(
+              system,
+              k,
+              &stage1.active,
+              point,
+            );
+            let host_traces = arc_traces
+              .into_iter()
+              .map(|arc| {
+                let mat =
+                  Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone());
+                TraceSource::Host(mat)
+              })
+              .collect();
+            let shard_pins = system.witness_pins(
+              PreparedWitness { traces: host_traces, lookups: Vec::new() },
+              &fixed,
+              point,
+            );
+            let pins = BatchPins::new(vec![shard_pins]);
+            let transcript = pinning.absorb(pins.values());
+            let proof = system
+              .prove_batch_shard(
                 k,
-                &stage1.active,
-                point,
-              );
-              let host_traces = arc_traces
-                .into_iter()
-                .map(|arc| {
-                  let mat =
-                    Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone());
-                  TraceSource::Host(mat)
-                })
-                .collect();
-              let shard_pins = system.witness_pins(
-                PreparedWitness { traces: host_traces, lookups: Vec::new() },
-                &fixed,
-                point,
-              );
-              let pins = BatchPins::new(vec![shard_pins]);
-              let transcript = pinning.absorb(pins.values());
-              let proof = system
-                .prove_batch_shard(
-                  k,
-                  stage1,
-                  &claim_refs,
-                  &transcript,
-                  &pins,
-                  0,
-                )
-                .map_err(|e| {
-                  format!("tiling2 intermediate prove_batch_shard failed: {e}")
-                })?;
-              Ok(BatchProof {
-                preamble,
-                proofs: vec![proof],
-                pinned: pins.into_values(),
-              })
-            } else {
-              let stage1 = system.prove_stage_1_streaming(traces);
-              system.prove_one_shard(k, &claim_refs, stage1).map_err(|e| {
-                format!("tiling2 intermediate prove_one_shard failed: {e}")
-              })
-            }
+                stage1,
+                &claim_refs,
+                &transcript,
+                &pins,
+                0,
+              )
+              .map_err(|e| {
+                format!("tiling2 intermediate prove_batch_shard failed: {e}")
+              })?;
+            Ok(BatchProof {
+              preamble,
+              proofs: vec![proof],
+              pinned: pins.into_values(),
+            })
           };
         let b = if drop_key_after_prove {
           let k = key
@@ -4870,10 +4865,8 @@ impl Tiling2PinnedVkVerifier {
 
 /// Streaming `TraceGenerator` backed by a shared 1x host trace matrix.
 ///
-/// Only used when `spill_dir` is set, where `commit_main_streaming`
-/// materializes each trace sequentially on host via `write_rows` so the
-/// caller retains the 1x host trace for `witness_pins` without duplicating all
-/// traces upfront.
+/// Serves row tiles to both host-spilled and GPU streaming commits so the
+/// caller retains the 1x host matrix for `witness_pins` without cloning it.
 struct ArcMatrixGenerator(Arc<RowMajorMatrix<Val>>);
 
 impl TraceGenerator<Val> for ArcMatrixGenerator {
@@ -4910,12 +4903,39 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
   #[cfg(feature = "cuda")]
   fn write_device_rows(
     &self,
-    _output: multi_stark::cuda::DeviceTraceView<'_>,
+    output: multi_stark::cuda::DeviceTraceView<'_>,
   ) -> Result<(), String> {
-    Err(
-      "ArcMatrixGenerator is only used with disk-spilled streaming commits"
-        .to_string(),
-    )
+    let width = self.0.width();
+    let height = self.0.height();
+    if output.width() != width {
+      return Err(format!(
+        "ArcMatrixGenerator width mismatch: tile {} != matrix {}",
+        output.width(),
+        width
+      ));
+    }
+    let rows = output.rows();
+    if width == 0 || rows == 0 {
+      return Ok(());
+    }
+    if height == 0 {
+      return Err("ArcMatrixGenerator write_device_rows on empty matrix".into());
+    }
+    let first = output.first_row();
+    let mut done = 0usize;
+    while done < rows {
+      let src_row = (first + done) % height;
+      let take = (rows - done).min(height - src_row);
+      let src_start = src_row * width;
+      let dst_start = done * width;
+      let cells = take * width;
+      output.copy_from_host_slice(
+        dst_start,
+        &self.0.values[src_start..src_start + cells],
+      )?;
+      done += take;
+    }
+    Ok(())
   }
 }
 

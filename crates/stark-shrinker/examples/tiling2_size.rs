@@ -267,8 +267,17 @@ fn parse_args() -> Result<Cli, String> {
         unpinned_outer = true;
       },
       "--prover-cache-dir" => {
-        prover_cache_dir =
-          Some(PathBuf::from(next_val(&args, &mut i, "--prover-cache-dir")?));
+        let v = next_val(&args, &mut i, "--prover-cache-dir")?;
+        let trimmed = v.trim();
+        prover_cache_dir = if trimmed.is_empty()
+          || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "0" | "off" | "none" | "false"
+          ) {
+          None
+        } else {
+          Some(PathBuf::from(trimmed))
+        };
       },
       "--lookup-group-size" => {
         let v = next_val(&args, &mut i, "--lookup-group-size")?;
@@ -788,6 +797,7 @@ fn run() -> Result<(), String> {
       None => None,
     };
     let layout = Tiling2Layout::parse(&layout_bytes)?;
+    drop(layout_bytes);
     if let Some(pin) = layout.artifact_blake3()
       && !pin.eq_ignore_ascii_case(&narrow_blake3)
     {
@@ -800,6 +810,8 @@ fn run() -> Result<(), String> {
       &fixed_bytes,
       tables_bytes.as_deref(),
     )?;
+    drop(fixed_bytes);
+    drop(tables_bytes);
     let backend_cfg = Tiling2OuterConfig {
       mode: ShrinkMode::Stark128,
       params: t2.params,
