@@ -1033,6 +1033,303 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept
 
 end WorldTransport23
 
+/-- Check structurally that `args` is the exact parameter variable list `[.var p0, ..., .var pk]`
+matching `paramNames`. -/
+def isParamVarArgs : List String → List Lower.Expr → Bool
+  | [], [] => true
+  | p :: ps, .var q :: es => (q == p) && isParamVarArgs ps es
+  | _, _ => false
+
+/-- Check that `f` is a direct forwarding stub to a certified library chip `chip`
+(`Blake3::*`, `BytesPrim::*`, or `KernelPrim::*`) with distinct parameter names and body
+`chip(p0, ..., pk)` (zero type args, either `some []` or `none`). -/
+def isCertifiedLibForwardingStub (chip : String) (f : Lower.Fn) : Bool :=
+  isCertifiedLibQName chip &&
+  decide (f.params.map Prod.fst).Nodup &&
+  match f.body with
+  | .call nm (some []) args => nm == chip && isParamVarArgs (f.params.map Prod.fst) args
+  | .call nm none args => nm == chip && isParamVarArgs (f.params.map Prod.fst) args
+  | _ => false
+
+/-- Decidable forwarding-stub checker for `certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept`:
+verifies that `fnsRun` has distinct function names (`(fnsRun.map (·.name)).Nodup`) and that every
+`(g, chip)` in `bindings` has a matching function `f` in `fnsRun` (`f.name == funName g`) whose body
+forwards directly to the certified library chip `chip`. -/
+def checkCertifiedBindings23EntryStubs (fnsRun : List Lower.Fn)
+    (bindings : List (FunId × String)) : Bool :=
+  decide (fnsRun.map (·.name)).Nodup &&
+  bindings.all fun (g, chip) =>
+    match fnsRun.find? (fun f => f.name == funName g) with
+    | some f => isCertifiedLibForwardingStub chip f
+    | none => false
+
+private theorem isParamVarArgs_eq :
+    ∀ {ps : List String} {es : List Lower.Expr},
+      isParamVarArgs ps es = true → es = ps.map (Aiur.Generic.Expr.var (α := Nat))
+  | [], [], _ => rfl
+  | _ :: _, [], h => by cases h
+  | [], _ :: _, h => by cases h
+  | _ :: _, e :: _, h => by
+    cases e with
+    | var _ =>
+      simp only [isParamVarArgs, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨rfl, htl⟩ := h
+      rw [isParamVarArgs_eq htl]
+      rfl
+    | _ => cases h
+
+private theorem hasDoubleColon_append_of_left :
+    ∀ {xs ys : List Char}, Lower.hasDoubleColon xs = true → Lower.hasDoubleColon (xs ++ ys) = true
+  | [], _, h => by cases h
+  | [_], _, h => by cases h
+  | _ :: _ :: _, _, h => by
+    simp only [Lower.hasDoubleColon, List.cons_append, Bool.or_eq_true] at h ⊢
+    rcases h with hEq | htl
+    · exact Or.inl hEq
+    · exact Or.inr (hasDoubleColon_append_of_left htl)
+
+theorem qualifyName_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = true) :
+    Lower.qualifyName nm = nm := by
+  unfold Lower.qualifyName
+  have hdc : Lower.hasDoubleColon nm.toList = true := by
+    unfold isCertifiedLibQName at h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with (h1 | h2) | h3
+    · rw [← List.take_append_drop 8 nm.toList, h1]
+      exact hasDoubleColon_append_of_left (by decide)
+    · rw [← List.take_append_drop 11 nm.toList, h2]
+      exact hasDoubleColon_append_of_left (by decide)
+    · rw [← List.take_append_drop 12 nm.toList, h3]
+      exact hasDoubleColon_append_of_left (by decide)
+  simp only [hdc, ↓reduceIte]
+
+private theorem map_qualifyExpr_var (ps : List String) :
+    (ps.map (Aiur.Generic.Expr.var (α := Nat))).map Lower.qualifyExpr =
+      ps.map (Aiur.Generic.Expr.var (α := Nat)) := by
+  induction ps with
+  | nil => rfl
+  | cons _ _ ih =>
+    simp only [List.map_cons, ih]
+    rw [Lower.qualifyExpr]
+
+private theorem map_exprMap_var (F : Type) [NatCast F] (ps : List String) :
+    (ps.map (Aiur.Generic.Expr.var (α := Nat))).map (Aiur.Generic.Expr.map (Nat.cast : Nat → F)) =
+      ps.map (Aiur.Generic.Expr.var (α := F)) := by
+  induction ps with
+  | nil => rfl
+  | cons _ _ ih =>
+    simp only [List.map_cons, ih]
+    rw [Aiur.Generic.Expr.map]
+
+private theorem qualifyExprF_call_paramVars (F : Type) [NatCast F]
+    {chip : String} (hlib : isCertifiedLibQName chip = true)
+    (ts : Option (List Aiur.Generic.Ty)) (hts : ts = some [] ∨ ts = none)
+    (ps : List String) :
+    qualifyExprF F (.call chip ts (ps.map (Aiur.Generic.Expr.var (α := Nat)))) =
+      .call chip ts (ps.map (Aiur.Generic.Expr.var (α := F))) := by
+  unfold qualifyExprF
+  rw [Lower.qualifyExpr, qualifyName_of_certifiedLib hlib, map_qualifyExpr_var]
+  rw [Aiur.Generic.Expr.map, map_exprMap_var]
+  rcases hts with rfl | rfl <;> rfl
+
+section WorldTransport23Check
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+private theorem evalFnN_forwardingStub_step {world : World F}
+    {depth : Nat} {stubName targetName : String} {paramNames : List String}
+    {ts : Option (List Aiur.Generic.Ty)} (hts : ts = some [] ∨ ts = none)
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hnd : paramNames.Nodup)
+    (hStub : WorldHasFn world stubName paramNames
+      (.call targetName ts (paramNames.map .var)))
+    (ev : Backward.EvalFnN world depth stubName args h r h') :
+    ∃ d', d' < depth ∧ Backward.EvalFnN world d' targetName args h r h' := by
+  have hplain : Lower.isPlainExpr
+      (Aiur.Generic.Expr.call (α := F) targetName ts (paramNames.map .var)) = true :=
+    Lower.isPlainList_iff.mpr fun _ hx => by
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hx
+      rfl
+  obtain ⟨hLen, evBody⟩ := Backward.evalFnN_plain_inv hStub hplain ev
+  obtain ⟨d', _, _, hlt, hArgs, hCal⟩ :
+      ∃ d' vs hm, d' < depth ∧
+        Backward.EvalArgsN world depth [] (paramNames.zip args) (paramNames.map .var) h vs hm ∧
+        Backward.EvalFnN world d' targetName vs hm r h' := by
+    cases evBody with
+    | call hlt hargs hcal =>
+      rcases hts with rfl | rfl
+      · simp only [instanceName, Option.getD_some, List.map_nil, Instance.symbol, List.isEmpty_nil,
+          ↓reduceIte] at hcal
+        exact ⟨_, _, _, hlt, hargs, hcal⟩
+      · simp only [instanceName, Option.getD_none, List.map_nil, Instance.symbol, List.isEmpty_nil,
+          ↓reduceIte] at hcal
+        exact ⟨_, _, _, hlt, hargs, hcal⟩
+  have hevalVars : ∀ (ps : List String) (ws : List (SourceValue F)) (locals : Environment F Nat)
+      {vs' : List (SourceValue F)} {h0 h1 : Heap F},
+      (hlen : ps.length = ws.length) →
+      (∀ i (hi : i < ps.length),
+        locals.find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi))) →
+      Backward.EvalArgsN world depth [] locals (ps.map .var) h0 vs' h1 →
+      vs' = ws ∧ h1 = h0 := by
+    intro ps
+    induction ps with
+    | nil =>
+      intro ws _ _ _ _ hlen _ hA
+      cases ws with
+      | nil => cases hA; exact ⟨rfl, rfl⟩
+      | cons _ _ => cases hlen
+    | cons p rest ih =>
+      intro ws locals _ _ _ hlen hlook hA
+      cases ws with
+      | nil => cases hlen
+      | cons w wtl =>
+        cases hA with
+        | cons ehd etl =>
+          have hp0 : locals.find? (·.1 == p) = some (p, w) := hlook 0 (by simp)
+          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hp0 ehd
+          have hlen' : rest.length = wtl.length := by simpa using hlen
+          have hlook' : ∀ i (hi : i < rest.length),
+              locals.find? (·.1 == rest[i]) = some (rest[i], wtl[i]'(hlen' ▸ hi)) :=
+            fun i hi => hlook (i + 1) (Nat.succ_lt_succ hi)
+          obtain ⟨rfl, rfl⟩ := ih wtl locals hlen' hlook' etl
+          exact ⟨rfl, rfl⟩
+  have hzipLook : ∀ (ps : List String) (ws : List (SourceValue F)),
+      ps.Nodup → (hlen : ps.length = ws.length) →
+      ∀ i (hi : i < ps.length),
+        (ps.zip ws).find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi)) := by
+    intro ps
+    induction ps with
+    | nil => intro _ _ _ _ hi; cases hi
+    | cons p rest ih =>
+      intro ws hnd' hlen i hi
+      cases ws with
+      | nil => cases hlen
+      | cons _ wtl =>
+        rw [List.nodup_cons] at hnd'
+        cases i with
+        | zero => simp
+        | succ j =>
+          have hj : j < rest.length := Nat.lt_of_succ_lt_succ hi
+          have hlen' : rest.length = wtl.length := by simpa using hlen
+          have hne : p ≠ rest[j] := fun heq => hnd'.1 (heq ▸ List.getElem_mem hj)
+          simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ]
+          rw [beq_false_of_ne hne]
+          exact ih wtl hnd'.2 hlen' j hj
+  obtain ⟨rfl, rfl⟩ := hevalVars paramNames args (paramNames.zip args) hLen.symm
+    (hzipLook paramNames args hnd hLen.symm) hArgs
+  exact ⟨d', hlt, hCal⟩
+
+/-- **Decidable Forwarding-Stub Soundness for Certified `InlineFuse` (`unfusedWorldExcept`):**
+Discharges the `hEntryTr` forwarding-stub hypothesis of
+`certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept` completely from the decidable check
+`checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true`, leaving zero manual entry-transfer
+obligation. -/
+theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
+    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
+    (hStubs : checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+      (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth := by
+  unfold checkCertifiedBindings23EntryStubs at hStubs
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hStubs
+  obtain ⟨hNdFns, hAll⟩ := hStubs
+  have hHasFns :
+      InlineFuseProof.WorldHasFns
+        (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun) fnsRun :=
+    InlineFuseProof.overlayWorld_hasFns
+      (InlineFuseDriverBridge.stripProgAndSkipWorld skip sPruned.world) hNdFns
+  refine certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept hlib c ?_
+  intro g chip hmem
+  have hEntry := hAll (g, chip) hmem
+  dsimp only at hEntry
+  cases hfind : fnsRun.find? (fun f => f.name == funName g) with
+  | none =>
+    rw [hfind] at hEntry
+    cases hEntry
+  | some f =>
+    rw [hfind] at hEntry
+    dsimp only at hEntry
+    have hfMem : f ∈ fnsRun := List.mem_of_find?_eq_some hfind
+    have hfName : f.name = funName g :=
+      beq_iff_eq.mp (by simpa using List.find?_some hfind)
+    unfold isCertifiedLibForwardingStub at hEntry
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hEntry
+    obtain ⟨⟨hLibChip, hNdParams⟩, hBodyChk⟩ := hEntry
+    have hWf : WorldHasFn (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+        (qualified (funName g)) (f.params.map Prod.fst) (qualifyExprF F f.body) := by
+      rw [← hfName]
+      exact hHasFns f hfMem
+    have hStep : ∃ ts' : Option (List Aiur.Generic.Ty), (ts' = some [] ∨ ts' = none) ∧
+        qualifyExprF F f.body =
+          .call chip ts' ((f.params.map Prod.fst).map (Aiur.Generic.Expr.var (α := F))) := by
+      cases hbody : f.body with
+      | call _ ts _ =>
+        rw [hbody] at hBodyChk
+        cases ts with
+        | none =>
+          simp only [Bool.and_eq_true, beq_iff_eq] at hBodyChk
+          obtain ⟨rfl, hArgs⟩ := hBodyChk
+          exact ⟨none, Or.inr rfl, by
+            rw [isParamVarArgs_eq hArgs]
+            exact qualifyExprF_call_paramVars F hLibChip none (Or.inr rfl) _⟩
+        | some l =>
+          cases l with
+          | nil =>
+            simp only [Bool.and_eq_true, beq_iff_eq] at hBodyChk
+            obtain ⟨rfl, hArgs⟩ := hBodyChk
+            exact ⟨some [], Or.inl rfl, by
+              rw [isParamVarArgs_eq hArgs]
+              exact qualifyExprF_call_paramVars F hLibChip (some []) (Or.inl rfl) _⟩
+          | cons _ _ => cases hBodyChk
+      | _ =>
+        rw [hbody] at hBodyChk
+        cases hBodyChk
+    obtain ⟨_, hts, hQual⟩ := hStep
+    rw [hQual] at hWf
+    refine Or.inl ⟨hLibChip, fun _ _ _ _ _ _ ev => ?_⟩
+    obtain ⟨_, hlt, evSub⟩ := evalFnN_forwardingStub_step hts hNdParams hWf ev
+    exact evSub.mono (Nat.le_of_lt hlt)
+
+end WorldTransport23Check
+
+section EntryStubCheckSelfTests
+
+private def mkEntryStubFn (g : FunId) (ps : List String) (body : Lower.Expr) : Lower.Fn where
+  name := funName g
+  params := ps.map (·, .field)
+  result := .field
+  body := body
+
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
+  [(0, "Blake3::hash")] == true
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" none [.var "a", .var "b"])]
+  [(1, "KernelPrim::int_add")] == true
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 0 ["x"] (.call "Prog::foo" (some []) [.var "x"])]
+  [(0, "Prog::foo")] == false
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" (some []) [.var "b", .var "a"])]
+  [(1, "KernelPrim::int_add")] == false
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 1 ["a", "a"] (.call "KernelPrim::int_add" (some []) [.var "a", .var "a"])]
+  [(1, "KernelPrim::int_add")] == false
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some [.field]) [.var "x"])]
+  [(0, "Blake3::hash")] == false
+#guard checkCertifiedBindings23EntryStubs
+  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"]),
+   mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
+  [(0, "Blake3::hash")] == false
+#guard checkCertifiedBindings23EntryStubs [] [(0, "Blake3::hash")] == false
+
+end EntryStubCheckSelfTests
+
 section Assembly23
 
 variable {F : Type} [Field F] [DecidableEq F]
@@ -2106,5 +2403,9 @@ end Assembly23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrUtf8Encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedBindingEntry.ofStrUtf8Encode
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
 
 end IxCC.AiurBackend.CertifiedBindings23

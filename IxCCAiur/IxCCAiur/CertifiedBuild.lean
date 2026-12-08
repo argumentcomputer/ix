@@ -3797,11 +3797,11 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
   constFoldEq : l.firWork = l.firBase
   firChain :
     FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly
-      (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
+      (cond deadJpEraseEnabled l.firSplit l.firBase)
       l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
   deadJpStep :
     FirPassCompose.DeadJpStep
-      (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
+      (cond deadJpEraseEnabled l.firSplit l.firBase)
       l.firBase
   unfused : inlineFuseEnabled = false
   typedWorld : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
@@ -3896,21 +3896,21 @@ private theorem generalCertifiedChecks_implies_hyps_aux
     · exact Or.inl (Driver.firProgramEq_eq hEq).symm
     · exact Or.inr hChk
   have hSplitAndDeadJp :
-      ((match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase) = l.firPoly ∨
+      (cond deadJpEraseEnabled l.firSplit l.firBase = l.firPoly ∨
         SplitFastpath.checkSplitProgram l.firPoly
-          (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase) = true) ∧
+          (cond deadJpEraseEnabled l.firSplit l.firBase) = true) ∧
       FirPassCompose.DeadJpStep
-        (match deadJpEraseEnabled with | true => l.firSplit | false => l.firBase)
+        (cond deadJpEraseEnabled l.firSplit l.firBase)
         l.firBase := by
     cases deadJpEraseEnabled with
     | false =>
-      dsimp only at hSplit
+      dsimp only [cond] at hSplit ⊢
       refine ⟨?_, FirPassCompose.DeadJpStep.refl l.firBase⟩
       rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
       · exact Or.inl (Driver.firProgramEq_eq hEq).symm
       · exact Or.inr hChk
     | true =>
-      dsimp only at hSplit
+      dsimp only [cond] at hSplit ⊢
       obtain ⟨hSp, hDj⟩ := (Bool.and_eq_true _ _).mp hSplit
       constructor
       · rcases (Bool.or_eq_true _ _).mp hSp with hEq | hChk
