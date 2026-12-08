@@ -2248,12 +2248,13 @@ theorem fixedHop_to_narrow_obs (key : ByteArray) {name : String} {args : List (S
   ObsFn.transferSub (fixedHop_to_narrow_subWorld key) ob hB
 
 /-- Transfer any shared callee (`IsNarrowBase` ∧ `IsNarrowShared`) from `NarrowFixedHop.W key`
-directly into `MultiStarkSource.Aggregate.W` with identical call trace `cs`. -/
+directly into `MultiStarkSource.Aggregate.W` (with subset call trace `cs' ⊆ cs`). -/
 theorem fixedHop_to_aggr_obs (key : ByteArray) {name : String} {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
     (ob : ObsFn (W key) name args h r h' cs)
     (hB : IsNarrowBase name) (hS : IsNarrowShared name) :
-    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+    ObsFn MultiStarkSource.Aggregate.W name args h r h'
+      (narrowToAggrCalls (fixedHop_to_narrow_obs key ob hB) hS) :=
   narrow_to_aggr_obs (fixedHop_to_narrow_obs key ob hB) hS
 
 /-- Transfer `Blake3::hash` from `NarrowFixedHop.W key` directly into
@@ -2261,7 +2262,9 @@ theorem fixedHop_to_aggr_obs (key : ByteArray) {name : String} {args : List (Sou
 theorem fixedHop_blake3_hash_to_aggr (key : ByteArray) {inp r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn (W key) "Blake3::hash" [inp] h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h' cs :=
+    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h'
+      (narrowBlake3HashCalls (fixedHop_to_narrow_obs key ob
+        (isNarrowBase_of_contains "Blake3::hash" (by decide +kernel) (by decide +kernel)))) :=
   narrow_blake3_hash_to_aggr (fixedHop_to_narrow_obs key ob
     (isNarrowBase_of_contains "Blake3::hash" (by decide +kernel) (by decide +kernel)))
 
@@ -2370,7 +2373,11 @@ private theorem fh_transfer_aggr (key : ByteArray) {name : String} {args : List 
     (hneF : NarrowFixedHop.fixedHopExcluded.contains name = false := by decide +kernel)
     (hneN : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
     (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel) :
-    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+    ObsFn MultiStarkSource.Aggregate.W name args h r h'
+      (narrowToAggrCalls
+        (NarrowFixedHop.fixedHop_to_narrow_obs key ob
+          (NarrowFixedHop.isNarrowBase_of_contains name hneF hh))
+        (isNarrowShared_of_contains name hneN hh)) :=
   NarrowFixedHop.fixedHop_to_aggr_obs key ob
     (NarrowFixedHop.isNarrowBase_of_contains name hneF hh)
     (isNarrowShared_of_contains name hneN hh)
@@ -2523,8 +2530,8 @@ private theorem fh_let_read_byte_stream_inv {key : ByteArray} {locals : Environm
   rw [instanceName_plain_some] at ev
   have hmt := matchPattern_bind_inv mt
   subst hmt
-  exact ⟨bytes, m, cs1, cs2, fh_transfer_aggr key ev, drest,
-    fun c hc' => by simp [hc, hca, hc'], fun c hc' => by simp [hc, hc']⟩
+  exact ⟨bytes, m, _, cs2, fh_transfer_aggr key ev, drest,
+    fun c hc' => by simp [hc, hca, narrow_to_aggr_obs_subset _ _ hc'], fun c hc' => by simp [hc, hc']⟩
 
 private theorem fh_digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
     (h : IxVM.Refinement.digestValue a = digestWV w) :

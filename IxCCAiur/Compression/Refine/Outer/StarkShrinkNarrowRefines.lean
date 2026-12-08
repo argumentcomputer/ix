@@ -59,8 +59,18 @@ private theorem transfer_aggr {name : String} {args : List (SourceValue F)}
     (hne : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
     (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel)
     (ob : ObsFn NarrowRec.W name args h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+    ObsFn MultiStarkSource.Aggregate.W name args h r h'
+      (narrowToAggrCalls ob (isNarrowShared_of_contains name hne hh)) :=
   narrow_to_aggr_obs ob (isNarrowShared_of_contains name hne hh)
+
+private theorem transfer_aggr_ex {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hne : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
+    (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel)
+    (ob : ObsFn NarrowRec.W name args h r h' cs) :
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs :=
+  ⟨_, narrow_to_aggr_obs ob (isNarrowShared_of_contains name hne hh),
+    narrow_to_aggr_obs_subset ob (isNarrowShared_of_contains name hne hh)⟩
 
 private theorem transfer_aggr_gen {name : String} {targs : List Generic.Ty} {sym : String}
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -68,7 +78,8 @@ private theorem transfer_aggr_gen {name : String} {targs : List Generic.Ty} {sym
     (hne : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
     (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel)
     (ob : ObsFn NarrowRec.W sym args h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W (Instance.mk name targs).symbol args h r h' cs := by
+    ObsFn MultiStarkSource.Aggregate.W (Instance.mk name targs).symbol args h r h'
+      (narrowToAggrCalls (hsym ▸ ob) (isNarrowShared_generic name targs hne hh)) := by
   subst hsym
   exact narrow_to_aggr_obs ob (isNarrowShared_generic name targs hne hh)
 
@@ -79,7 +90,8 @@ private theorem transfer_aggr_sym {name : String} {targs : List Generic.Ty} {sym
     (hne : NarrowRecElab.narrowExcluded.contains name = false := by decide +kernel)
     (hh : name.toByteArray.data.toList.head? ≠ some 36 := by decide +kernel)
     (ob : ObsFn NarrowRec.W sym1 args h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W sym2 args h r h' cs := by
+    ObsFn MultiStarkSource.Aggregate.W sym2 args h r h'
+      (narrowToAggrCalls (hs1 ▸ ob) (isNarrowShared_generic name targs hne hh)) := by
   subst hs1 hs2
   exact narrow_to_aggr_obs ob (isNarrowShared_generic name targs hne hh)
 
@@ -2107,7 +2119,7 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
         rcases extListList_inv hfp lfp with ⟨rfl, -⟩ | ⟨_, _, _, _, _, he, _⟩
         swap; · simp at he
         obtain ⟨ext1, hok, hrep⟩ := L.appendPinRows hs1 hmp (transfer_aggr (ob := evap))
-          (bnd fun c hc => by simp [hcl, hc])
+          (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
         refine ⟨ext1, .inr rfl, fun _ => ⟨hok, rfl⟩, by simpa [pinStage1] using hrep, ?_⟩
         simpa [pinPrep, RepPrepOpt] using hpov
     · have : pinning = 1 := natCast_inj hpin (by simp [Canon, p]) (by simpa using Value.field.inj hp1)
@@ -2122,10 +2134,10 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
         simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hpov
         subst hpov
         obtain ⟨ext1, hok1, hrep1⟩ := L.appendPinRows hrr hfp (transfer_aggr (ob := evap1))
-          (bnd fun c hc => by simp [hcl, hc])
+          (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
         obtain ⟨ext2, hok2, hrep2⟩ := L.appendPinRows (repRound_mono ext1 hs1)
           (repExtListList_mono ext1 hmp) (transfer_aggr (ob := evap2))
-          (bnd fun c hc => by simp [hcl, hc])
+          (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
         refine ⟨ext1.trans ext2, .inr rfl, fun _ => ⟨hok2, hok1⟩,
           by simpa [pinStage1] using hrep2, ?_⟩
         simp only [pinPrep, ↓reduceIte]
@@ -2189,14 +2201,14 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
   have e13 : Heap.Extends h (m8e ++ [.construct NarrowRec.Obs.Names.«Lists::Node<Field>» "Nil" []]) :=
     e8e.trans (Heap.Extends.snoc _ _)
   obtain ⟨x12, hpro⟩ := L.prepOnto (repPrep_mono (extELA.trans (Heap.Extends.snoc _ _)) hPO)
-    (nBytes_nil m8e) (transfer_aggr (ob := evPO)) (bnd fun c hc => by simp [hcl, hc])
+    (nBytes_nil m8e) (transfer_aggr (ob := evPO)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x11, hro1⟩ := L.roundOnto (repRound_mono (e13.trans x12) hq) hpro
-    (transfer_aggr (ob := evRO1)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evRO1)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x10, hro2⟩ := L.roundOnto (repRound_mono ((e13.trans x12).trans x11) hs2) hro1
-    (transfer_aggr (ob := evRO2)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evRO2)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x9, hro3⟩ := L.roundOnto
     (repRound_mono (((extELA.trans (Heap.Extends.snoc _ _)).trans x12).trans (x11.trans x10)) hS1)
-    hro2 (transfer_aggr (ob := evRO3)) (bnd fun c hc => by simp [hcl, hc])
+    hro2 (transfer_aggr (ob := evRO3)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   have e9 : Heap.Extends h m9 := (((e13.trans x12).trans x11).trans x10).trans x9
   obtain ⟨x14, hin0⟩ := concat_bytes
     (transfer_aggr_sym (name := "Lists::concat") (targs := [.field]) (ob := evCat))
@@ -2217,11 +2229,11 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
   have y9 : Heap.Extends m9 m15 := x14.trans ((Heap.Extends.snoc _ _).trans x15)
   have y1_15 := (extELA.trans y8e).trans y9
   obtain ⟨rfl, rfl, hw0⟩ := L.roundMaxWidth (repRound_mono y1_15 hS1)
-    (by norm_num) (rows _ wfS1) (transfer_aggr (ob := evW0)) (bnd fun c hc => by simp [hcl, hc])
+    (by norm_num) (rows _ wfS1) (transfer_aggr (ob := evW0)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨rfl, rfl, hw1⟩ := L.roundMaxWidth (repRound_mono e15 hs2) hw0 (rows _ wfS2)
-    (transfer_aggr (ob := evW1)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evW1)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨rfl, rfl, hw2⟩ := L.roundMaxWidth (repRound_mono e15 hq) hw1 (rows _ wfQ)
-    (transfer_aggr (ob := evW2)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evW2)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   have hW : vw = natV (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
       (pinPrep pinning prepOpt fixedPins)) ∧
       pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
@@ -2238,13 +2250,13 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
         simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hpo2
         subst hpo2
         obtain ⟨rfl, rfl, hw3⟩ := L.roundMaxWidth hrd hw2 (rows _ wfP) (transfer_aggr (ob := evw))
-          (bnd fun c hc => by simp [hcl, hcs2, hc])
+          (bnd fun c hc => by simp [hcl, hcs2, narrow_to_aggr_obs_subset _ _ hc])
         exact ⟨rfl, hw3, rfl⟩
   obtain ⟨rfl, hWlt, rfl⟩ := hW
   have hldLen : natListLen logDegrees < 2 ^ 56 := by rw [natListLen_toL]; exact hldLt
   obtain ⟨rfl, rfl, hmoLt⟩ := L.maxOpenings hhs hlb (repU8List_mono e15 hldR)
     (repPrep_mono y1_15 hPO) (repOptIdxList_mono e15 hpi)
-    hpin01 (by norm_num) hldLen (transfer_aggr (ob := evMO)) (bnd fun c hc => by simp [hcl, hc])
+    hpin01 (by norm_num) hldLen (transfer_aggr (ob := evMO)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨rfl, rfl⟩ := tensor_num_challenges_refines (canon_of_lt32 hWlt) (transfer_aggr (ob := evK1))
   obtain ⟨rfl, rfl⟩ := tensor_num_challenges_refines (canon_of_lt32 hmoLt) (transfer_aggr (ob := evK2))
   -- 4. Extract folding height bound < 33 BEFORE pcsCheckWitness
@@ -2269,40 +2281,43 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     (by unfold Canon p; show 33 < 18446744069414584321; omega) (transfer_aggr (ob := evLt))
   -- 5. Lenient challenges via SampleBound
   subst hm25
+  obtain ⟨_, hEvS1, hSubS1⟩ := transfer_aggr_ex (ob := evS1)
   obtain ⟨x24, hcolOk, hl60_1, hout1, vl, vi', vo', heq1, hcolR, hin1R, hout1R⟩ :=
     sample_ext_n_obsF (st := ⟨byteListAppend postZetaInput
         (pcsObs (pinStage1 pinning stage1 mainPins) stage2 qOpened
           (pinPrep pinning prepOpt fixedPins)), .nil⟩) _
       (RepBytes.mono (((Heap.Extends.snoc _ _).trans x15).trans (Heap.Extends.snoc _ _)) hin0)
       (nBytes_nil m23) hobs (.inl rfl) (tnc_canon _)
-      (hsamp.mono fun c hc => by simp [hcl, hc]) (transfer_aggr (ob := evS1))
+      (hsamp.mono fun c hc => by simp [hcl, hSubS1 hc]) hEvS1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq1
   obtain ⟨rfl, rfl, rfl⟩ := heq1
+  obtain ⟨_, hEvS2, hSubS2⟩ := transfer_aggr_ex (ob := evS2)
   obtain ⟨x26, hopenOk, hl60_2, -, vl, vi', vo', heq2, hopenR, hin2R, hout2R⟩ :=
     sample_ext_n_obsF _ hin1R hout1R hl60_1 hout1 (tnc_canon _)
-      (hsamp.mono fun c hc => by simp [hcl, hc]) (transfer_aggr (ob := evS2))
+      (hsamp.mono fun c hc => by simp [hcl, hSubS2 hc]) hEvS2
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
   obtain ⟨rfl, rfl, rfl⟩ := heq2
   obtain ⟨x27, hcwR⟩ := L.tensorWeights (repExtList_mono x26 hcolR) hWlt
-    (transfer_aggr (ob := evTW1)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evTW1)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x28, hlowR⟩ := L.tensorWeights (repExtList_mono x27 hopenR) hmoLt
-    (transfer_aggr (ob := evTW2)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evTW2)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   have e28 : Heap.Extends h m28 :=
     (((e14.trans ((Heap.Extends.snoc _ _).trans x15)).trans (Heap.Extends.snoc _ _)).trans
       (x24.trans x26)).trans (x27.trans x28)
   have hlenW : u64ListLen opening.commitPowWitnesses = merkleCapListLen opening.commitPhaseCommits := by
     rw [u64ListLen_toL, merkleCapListLen_toL, hpwEq]
+  obtain ⟨_, hEvB, hSubB⟩ := transfer_aggr_ex (ob := evB)
   obtain ⟨x29, hbOk, hl60_3, vb, vi3, heq3, hbetR, hin3R⟩ := pcs_betas_obsF _
     (RepBytes.mono (x27.trans x28) hin2R) (repMerkleCapList_mono e28 hcpcR)
     (repU64List_mono e28 hpwR) hcb hlenW hl60_2
-    (hsamp.mono fun c hc => by simp [hcl, hc]) (transfer_aggr (ob := evB))
+    (hsamp.mono fun c hc => by simp [hcl, hSubB hc]) hEvB
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq3
   obtain ⟨rfl, rfl⟩ := heq3
   have e29 := e28.trans x29
   subst hm32
   obtain ⟨x31, hrowR⟩ := L.extRowOnto
     (repExtList_mono (e29.trans (Heap.Extends.snoc _ _)) hfpR) (nBytes_nil m29)
-    (transfer_aggr (ob := evER)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evER)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x30, hin4R⟩ := concat_bytes
     (transfer_aggr_sym (name := "Lists::concat") (targs := [.field]) (ob := evCat2))
     (RepBytes.mono ((Heap.Extends.snoc _ _).trans x31) hin3R) hrowR
@@ -2326,7 +2341,7 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
       rw [byteListLen_obsLogArities, CompressWrapSpec.byteListLen_append, byteListLen_extRowOnto',
         byteListLen, hfpLen]
       omega)
-    (transfer_aggr (ob := evPW)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evPW)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq4
   obtain ⟨rfl, rfl⟩ := heq4
   have e34 := (e30.trans x33).trans x34
@@ -2343,7 +2358,7 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
       (by unfold Canon p; show 1 < 18446744069414584321; omega)
       (by simpa using Value.field.inj hhf1)
   obtain ⟨x37, hidxR⟩ := L.sampleQueryIndices hin5R hout5R hlen5 hnq (by omega)
-    (transfer_aggr (ob := evSQ)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evSQ)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   have e37 := e34.trans x37
   rw [nName_bo] at ldio ldio1 ldio2
   obtain ⟨bo1, io1', hioE, hbo1, hio1R⟩ := batchOpenings_cons (repBatchOpeningList_mono e37 hioR) ldio
@@ -2423,7 +2438,7 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
         rw [hsubN] at evdrop
         obtain ⟨xc, hdropR⟩ := L.dropIndexBits (repBitListList_mono (x3741.trans xa) hidxR)
           (by unfold Canon p at hgC ⊢; omega) (transfer_aggr (ob := evdrop))
-          (bnd fun c hc => by simp [hcl, hcs3, hc])
+          (bnd fun c hc => by simp [hcl, hcs3, narrow_to_aggr_obs_subset _ _ hc])
         have xd : Heap.Extends mc m42 := evmm.heap_extends
         refine ⟨boP.openedValues, repU64List3_mono ((xa.trans xc).trans xd) hrPR,
           (xa.trans xc).trans xd, fun hnatP => ?_⟩
@@ -2452,9 +2467,9 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     · simp [NatList.toL] at h0
     · have := hfitAll ld hld'; omega
   obtain ⟨x44, hhiR⟩ := L.buildHeightInfos (repNatList_mono (y15.trans x43) hhs) hlb hzeta hhsB
-    (transfer_aggr (ob := evHI)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evHI)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   obtain ⟨x45, hssR⟩ := L.extractStepSibs (repCommitStepList_mono ((e42.trans x43).trans x44) hcpoR)
-    (transfer_aggr (ob := evES)) (bnd fun c hc => by simp [hcl, hc])
+    (transfer_aggr (ob := evES)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
   have y42 : Heap.Extends m42 m45 := (x43.trans x44).trans x45
   have y27 : Heap.Extends m27 m45 := (x28.trans y28).trans y42
   -- 7. Evaluate multi-arity `query_loop` FIRST to derive `LeafNative` for all opened batches!
@@ -3053,12 +3068,13 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
     have hu64 : byteListLen (snocU64 inp (u64BytesOfU32 shard)) = byteListLen inp + 8 := by
       simp [snocU64, CompressWrapSpec.byteListLen_append, byteListLen]
     omega
+  obtain ⟨_, hEvSfs, hSubSfs⟩ := transfer_aggr_ex (ob := evSfs)
   obtain ⟨x35, hSfsOk, hPzi32, vA, vZ, vI, hSfsR, hAlphaR, hZetaR, hPziR⟩ :=
     Refine.Transcript.shard_fiat_shamir_refinesF (RepBytes.mono e33 hInp) hShard
       (repDigestList_of_rep (Refine.repMerkleCap_mono e33 hS2cR))
       (repDigestList_of_rep (Refine.repMerkleCap_mono e33 hQcR))
       (repExtList_iff_rep.2 (Refine.repExtList_mono e33 hPaccR))
-      hShardInpOk (hsamp.mono fun c hc => by simp [hcl, hc]) (transfer_aggr (ob := evSfs))
+      hShardInpOk (hsamp.mono fun c hc => by simp [hcl, hSubSfs hc]) hEvSfs
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hSfsR
   obtain ⟨hvA, hvZ, hvI⟩ := hSfsR
   subst vA; subst vZ; subst vI
@@ -3411,9 +3427,10 @@ private theorem batch_challenges_narrow_segF {fuel : Nat}
     subst hN0 hh
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hr
+    obtain ⟨_, hEvFs, hSubFs⟩ := transfer_aggr_ex (ob := eFs)
     obtain ⟨x, hok, hlen56, l', f', i', hr', hl, hf, hi⟩ :=
       Refine.Transcript.batch_fiat_shamir_refinesF (fuel := fuel) hTl hcap hH hM hHok hHn32 hMok
-        hBinp (hsamp.mono fun c hc => by simp [hcalls, hc]) (transfer_aggr (ob := eFs))
+        hBinp (hsamp.mono fun c hc => by simp [hcalls, hSubFs hc]) hEvFs
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr'
     obtain ⟨rfl, rfl, rfl⟩ := hr'
     have hbc : batchChallengesF fuel S H M .nil =
@@ -3437,10 +3454,11 @@ private theorem batch_challenges_narrow_segF {fuel : Nat}
         simp [natV] at hv1
       · exact e
     have hPinInp := (pinsInputOk_of_pinsOk hSok hHlen hpo).1
+    obtain ⟨_, hEvFs, hSubFs⟩ := transfer_aggr_ex (ob := eFs)
     obtain ⟨x, hok, hlen56, z', l', f', i', hr', hz, hl, hf, hi⟩ :=
       Refine.Transcript.pinned_fiat_shamir_refinesF (fuel := fuel) hTl hcap hH hM hN hHok hHn32
-        hMok hBinp hPinInp (hb.mono fun c hc => by simp [hcalls, hc])
-        (hsamp.mono fun c hc => by simp [hcalls, hc]) (transfer_aggr (ob := eFs))
+        hMok hBinp hPinInp (hb.mono fun c hc => by simp [hcalls, hSubFs hc])
+        (hsamp.mono fun c hc => by simp [hcalls, hSubFs hc]) hEvFs
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr'
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hr'
     have hbc : batchChallengesF fuel S H M N =
@@ -3528,7 +3546,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   have hcb : countBound = 2 ^ 56 := rfl
   have hnp : (headersL B.headers).length < Refine.p := by omega
   obtain ⟨x2, hcnt⟩ := shardCountLeaf (transfer_aggr (ob := eCnt))
-    (sub fun c hc => by simp [hcalls, hc])
+    (sub fun c hc => by simp [hcalls, narrow_to_aggr_obs_subset _ _ hc])
   have hcnt1 := hcnt hCnt
   rw [Refine.StarkVerifier.val_natCast hnp] at hcnt1
   have hHlenLe : (headersL B.headers).length ≤ 65536 := by
@@ -3544,7 +3562,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   have hbnd1 := hbnd hBnd
   have x23 := x2.trans x3
   obtain ⟨x4, hbud⟩ := rowBudgetLeaf (Refine.StarkVerifier.repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH hbnd1
-    (transfer_aggr (ob := eBud)) (sub fun c hc => by simp [hcalls, hc])
+    (transfer_aggr (ob := eBud)) (sub fun c hc => by simp [hcalls, narrow_to_aggr_obs_subset _ _ hc])
   have hbud1 := hbud hBud
   have x24 := x23.trans x4
   obtain ⟨hlk, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
@@ -3565,12 +3583,12 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     Refine.natCast_inj (by unfold Refine.Canon; omega) hnp (Value.field.inj hLeq)
   -- 4. closure messages & widths
   obtain ⟨x7, hpr⟩ := closurePairsLeaf (repMessages_mono x24 hM) wfM (transfer_aggr (ob := ePr))
-    (sub fun c hc => by simp [hcalls, hc])
+    (sub fun c hc => by simp [hcalls, narrow_to_aggr_obs_subset _ _ hc])
   have hpr1 := hpr hPr
   have x27 := x24.trans x7
   obtain ⟨x8, hw⟩ := closureWidthsLeaf (repSysCircuits_mono x27 hC) hSok (repHeaders_mono x27 hH)
     wfH (repMessages_mono x27 hM) wfM (transfer_aggr (ob := eW))
-    (sub fun c hc => by simp [hcalls, hc])
+    (sub fun c hc => by simp [hcalls, narrow_to_aggr_obs_subset _ _ hc])
   have hw1 := hw hW
   obtain ⟨x9, hcap⟩ := opt_commit_cap_refines (Refine.StarkVerifier.repOptCommit_mono (x27.trans x8) hCom)
     (transfer_aggr (ob := eCap))
@@ -3604,7 +3622,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   -- 7. messages accumulator
   obtain ⟨x11, hmok, hacc⟩ := messagesAccLeaf ⟨extV_extZero.symm, extOk_zero⟩
     (repMessages_mono x210 hM) wfM hl hf (transfer_aggr (ob := eAcc))
-    (sub fun c hc => by simp [hcalls, hc])
+    (sub fun c hc => by simp [hcalls, narrow_to_aggr_obs_subset _ _ hc])
   -- 8. shard loop (narrow lenient!)
   rw [← natV_zero] at eSh
   have x211 := x210.trans x11
@@ -3834,8 +3852,9 @@ private theorem narrow_let_read_byte_stream_inv {locals : Environment F Nat}
   rw [instanceName_plain_some] at ev
   have hmt := matchPattern_bind_inv mt
   subst hmt
-  exact ⟨bytes, m, cs1, cs2, transfer_aggr (ob := ev), drest,
-    fun c hc' => by simp [hc, hca, hc'], fun c hc' => by simp [hc, hc']⟩
+  exact ⟨bytes, m, _, cs2, transfer_aggr (ob := ev), drest,
+    fun c hc' => by simp [hc, hca, narrow_to_aggr_obs_subset _ _ hc'],
+    fun c hc' => by simp [hc, hc']⟩
 
 private theorem narrow_let_assert_blake3_inv {locals : Environment F Nat}
     {bytesName digName : String} {bytesV digV : SourceValue F} {a : Aiur.Assertion}
@@ -3869,7 +3888,7 @@ private theorem narrow_let_assert_blake3_inv {locals : Environment F Nat}
   rw [instanceName_plain_some] at evHash evPack
   have hmt := matchPattern_wildcard_inv mt
   subst hmt
-  exact ⟨dh, m1, m2, csH, csP, cs2, narrow_blake3_hash_to_aggr evHash,
+  exact ⟨dh, m1, m2, _, _, cs2, narrow_blake3_hash_to_aggr evHash,
     transfer_aggr (ob := evPack), drest, fun c hc' => by simp [hc, hc']⟩
 
 private theorem narrow_let_read_pair_nil_inv {locals : Environment F Nat}
@@ -3905,8 +3924,9 @@ private theorem narrow_let_read_pair_nil_inv {locals : Environment F Nat}
   subst hv2
   simp [matchListWith, pure, Except.pure] at ml2
   subst ml2
-  exact ⟨valV, restV, _, cs1, cs2, transfer_aggr (hne := hneFn) (hh := hhFn) (ob := ev),
-    hld, drest, fun c hc' => by simp [hc1, hca, hc'], fun c hc' => by simp [hc1, hc2, hc']⟩
+  exact ⟨valV, restV, _, _, cs2, transfer_aggr (hne := hneFn) (hh := hhFn) (ob := ev),
+    hld, drest, fun c hc' => by simp [hc1, hca, narrow_to_aggr_obs_subset _ _ hc'],
+    fun c hc' => by simp [hc1, hc2, hc']⟩
 
 private theorem verify_multi_stark_proof_narrow_noControl :
     ControlLower.hasControl NarrowRec.Entry.verify_multi_stark_proof.body = false := by
