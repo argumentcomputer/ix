@@ -24,6 +24,7 @@ import IxCCAiur.DeadJpErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
 import IxCCAiur.FirPassCompose
+import IxCCAiur.ConstFoldProof
 import IxCCAiur.Hints
 import IxCC.Compile
 import IxCC.Recheck.RunFir
@@ -4532,6 +4533,7 @@ structure TypedLoweredResult where
   deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
+  firSplit : Fir.Program := default
   firBase : Fir.Program := default
   resolvedSched : Schedule.CircuitSchedule := {}
   constFoldChangedFns : List Fir.FunId := []
@@ -5139,7 +5141,6 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     throw "params-entry: the VerifyParams entry (paramsEntry) and a structured entry ABI are exclusive"
   let resolvedSched := resolveSchedule src P sched
   let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
-  let effConstFold := if certifiedLink then false else constFold
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched effFuelEraseMin false
     else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
@@ -5155,8 +5156,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let (PBase, deadJpsErased) :=
-    if certifiedLink then (PBase0, 0) else DeadJpErase.eraseProgram PBase0
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let (cert0, shapeAccepted0, shapeDiag) ← match paramsNames?, recursiveNames?, rangeNames? with
     | none, none, none => pure (TypedRep.inferCheckedShapesWithDiag src PBase)
     | none, none, some names => do
@@ -5174,14 +5174,16 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     | _, _, _ => throw "choose one structured entry ABI"
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
-    if effConstFold then
-      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+    if constFold then
+      let folded := ConstFoldProof.constFoldProg PBase cert
+      let ok := shapeAccepted0 &&
+        (if certifiedLink then ConstFoldProof.checkConstFold PBase cert else true) &&
+        Fir.Shape.check folded cert
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
-    if effConstFold && foldedOk then firProgramBodiesChanged PBase PWork else []
+    if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
   let PWorkLower := if structured then { PWork with exports := [] } else PWork
   let paramsEntry? ← match paramsNames? with
     | none => pure none
@@ -5253,6 +5255,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     deadIsDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -5293,6 +5296,7 @@ structure TypedLinked where
   deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
+  firSplit : Fir.Program := default
   firBase : Fir.Program := default
   resolvedSched : Schedule.CircuitSchedule := {}
   constFoldChangedFns : List Fir.FunId := []
@@ -5391,6 +5395,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     deadIsDead := res.deadIsDead
     firPoly := res.firPoly
     polyOrigOf := res.polyOrigOf
+    firSplit := res.firSplit
     firBase := res.firBase
     resolvedSched := res.resolvedSched
     constFoldChangedFns := res.constFoldChangedFns
@@ -6842,6 +6847,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     firDead := PDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -7024,6 +7030,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     firDead := PDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PBase0
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -7322,7 +7329,7 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
     (feRes : FuelErase.FuelEraseResult)
     (PDead : Fir.Program) (deadFieldsErased : Nat) (deadIsDead : Key.CtorKey → Nat → Bool)
     (PPoly : Fir.Program) (origOf : Array Fir.FunId) (polyClones : Nat)
-    (PBase : Fir.Program) (splitFastpathArms : Nat)
+    (PSplit PBase : Fir.Program) (deadJpsErased splitFastpathArms : Nat)
     (cert : Fir.Shape.ShapeCert) (shapeAccepted0 : Bool) (shapeDiag : String)
     (inlineFuse : Bool) (partialEval : Bool) (fieldLower : Bool)
     (fieldTarget : FieldTarget) (compression : CompressionOptions)
@@ -7330,8 +7337,10 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
     (certifiedLink : Bool) (paramsEntry : Bool) : Except String TypedLoweredResult := do
   let workRes :=
     if constFold then
-      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      let folded := ConstFoldProof.constFoldProg PBase cert
+      let ok := shapeAccepted0 &&
+        (if certifiedLink then ConstFoldProof.checkConstFold PBase cert else true) &&
+        Fir.Shape.check folded cert
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
@@ -7364,13 +7373,14 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
   let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
   return {
     lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
-    fuelErase := feRes, deadFieldsErased, splitFastpathArms, bigNatPlan, firWork := PWork
+    fuelErase := feRes, deadFieldsErased, deadJpsErased, splitFastpathArms, bigNatPlan, firWork := PWork
     shapeDiag
     firInput := P
     firDead := PDead
     deadIsDead
     firPoly := PPoly
     polyOrigOf := origOf
+    firSplit := PSplit
     firBase := PBase
     resolvedSched
     constFoldChangedFns
@@ -7405,7 +7415,6 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
     (paramsEntry : Bool := false) : Except String TypedLoweredResult :=
   let resolvedSched0 := resolveSchedule src P sched
   let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
-  let effConstFold := if certifiedLink then false else constFold
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched0 effFuelEraseMin false
     else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
@@ -7427,19 +7436,24 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
   let polyClones := polyRes.2.2
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched0
   let splitRes := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let PBase := splitRes.1
+  let PSplit := splitRes.1
   let splitFastpathArms := splitRes.2
+  let deadJpRes := DeadJpErase.eraseProgram PSplit
+  let PBase := deadJpRes.1
+  let deadJpsErased := deadJpRes.2
   let shape0Res :=
     match paramsEntry, env?, PBase.exports[i]? with
     | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
     | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
   let cert0 := shape0Res.1
   let shapeAccepted0 := shape0Res.2.1
-  let shapeDiag := shape0Res.2.2
+  let shapeDiag0 := shape0Res.2.2
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag0}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag0
   let certRes := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
-    PPoly origOf polyClones PBase splitFastpathArms certRes.1 shapeAccepted0 shapeDiag
-    inlineFuse partialEval fieldLower fieldTarget compression effConstFold
+    PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms certRes.1 shapeAccepted0 shapeDiag
+    inlineFuse partialEval fieldLower fieldTarget compression constFold
     partialEvalTargeted certifiedLink paramsEntry
 
 /-- `linkTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
@@ -7473,6 +7487,7 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
     aliasSpec? := res.aliasSpec?
     fuelErase := res.fuelErase
     deadFieldsErased := res.deadFieldsErased
+    deadJpsErased := res.deadJpsErased
     splitFastpathArms := res.splitFastpathArms
     bigNatPlan := res.bigNatPlan
     firWork := res.firWork
@@ -7482,6 +7497,7 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
     deadIsDead := res.deadIsDead
     firPoly := res.firPoly
     polyOrigOf := res.polyOrigOf
+    firSplit := res.firSplit
     firBase := res.firBase
     resolvedSched := res.resolvedSched
     constFoldChangedFns := res.constFoldChangedFns
@@ -8130,12 +8146,12 @@ theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Sh
 private theorem applyTypedOptsCheckedWithTrace_certified_cert
     {src : Src.Program} {P : Fir.Program} {i : Nat}
     {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
-    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
     {diagTail : String} {partialEvalTargeted : Bool}
     {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
     {tr : TypedOptsTrace}
     (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
-      false false false fieldTarget false compression diagTail partialEvalTargeted
+      inlineFuse false false fieldTarget false compression diagTail partialEvalTargeted
       true paramsAppend? = .ok tr) :
     tr.lowered.cert = lowered0.cert := by
   unfold applyTypedOptsCheckedWithTrace at h
@@ -8148,9 +8164,11 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert
   dsimp only [bind, Except.bind, pure, Except.pure] at h5
   cases h5
   rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
-  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-      appendParamsEntryFns]
+  · cases inlineFuse <;>
+      simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  · cases inlineFuse <;>
+      simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        appendParamsEntryFns]
 
 /-- **Driver → `LinkPasses.certifiedLinkFns` Unbound-Function Preservation (`S5-15`):**
 Because `applyTypedOptsCheckedWithTrace` (`certifiedLink = true`) directly invokes
@@ -8269,25 +8287,24 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
   · refine ⟨rfl, fun g hg hunb => ?_⟩
     exact List.mem_append_left _ (hPres g hg hunb)
 
-private theorem lowerTypedWithEnvTail_certified_low
+private theorem lowerTypedWithEnvTail_certified_low_opt
     {src : Src.Program} {P : Fir.Program} {i : Nat}
     {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
     {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
     {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
-    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
     {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
-    {fieldTarget : FieldTarget} {compression : CompressionOptions}
-    {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
-      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
-      false false false fieldTarget compression false partialEvalTargeted true true = .ok res) :
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true = .ok res) :
     res.firInput = P ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
         res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnvTail at h
-  simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
   have hlow0 := except_mapError_eq_ok hlowErr
   have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
@@ -8298,7 +8315,28 @@ private theorem lowerTypedWithEnvTail_certified_low
   obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
   dsimp only [pure, Except.pure] at h5
   cases h5
-  exact ⟨rfl, lowered0, rfl, by rw [hcert1, hcert0]; exact hlow0⟩
+  exact ⟨rfl, lowered0, rfl, by
+    rw [hcert1, hcert0]
+    simp only [↓reduceIte] at hlow0 ⊢
+    exact hlow0⟩
+
+/-- Any certified `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
+(for arbitrary `inlineFuse` and `constFold`) formally satisfies `hlow` on
+`{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
+theorem lowerTypedWithEnv_certified_low_opt
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_certified_low_opt h
 
 /-- Any certified unfused `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
 formally satisfies `hlow` on `{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
@@ -8313,22 +8351,21 @@ theorem lowerTypedWithEnv_certified_low
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
-  unfold lowerTypedWithEnv at h
-  exact lowerTypedWithEnvTail_certified_low h
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) :=
+  lowerTypedWithEnv_certified_low_opt h
 
 private theorem lowerTypedWithEnvTail_certified_preserves_unbound
     {src : Src.Program} {P : Fir.Program} {i : Nat}
     {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
     {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
     {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
-    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
     {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
     {inlineFuse partialEval fieldLower : Bool}
     {fieldTarget : FieldTarget} {compression : CompressionOptions}
     {constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
-      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
       inlineFuse partialEval fieldLower fieldTarget compression constFold partialEvalTargeted
       true paramsEntry = .ok res) :
     ∃ lpOrig lpPre,
@@ -8397,6 +8434,28 @@ theorem linkTypedWithEnv_certified_preserves_unbound
   cases h3
   exact lowerTypedWithEnv_certified_preserves_unbound hRes
 
+/-- Any certified `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
+(for arbitrary `inlineFuse` and `constFold`) formally discharges `hRaw`, `hlow` on
+`{ l.firWork with exports := [] }`, and `l.firInput = P`. -/
+theorem linkTypedWithEnv_certified_low_opt
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok l) :
+    l.firInput = P ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_low_opt hRes
+
 /-- Any certified unfused `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
 formally discharges `hRaw`, `hlow` on `{ l.firWork with exports := [] }`, and `l.firInput = P`. -/
 theorem linkTypedWithEnv_certified_low
@@ -8410,13 +8469,8 @@ theorem linkTypedWithEnv_certified_low
     ∃ lpOrig,
       l.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
-        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
-  unfold linkTypedWithEnv at h
-  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
-  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
-  dsimp only [pure, Except.pure] at h3
-  cases h3
-  exact lowerTypedWithEnv_certified_low hRes
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) :=
+  linkTypedWithEnv_certified_low_opt h
 
 private theorem runDeadFieldEraseWithPred_step (P : Fir.Program)
     (protectedFuns : Std.HashSet Fir.FunId) :
@@ -8436,14 +8490,14 @@ private theorem lowerTypedWithEnvTail_firFields
     {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
     {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
     {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
-    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
     {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
     {inlineFuse partialEval fieldLower : Bool}
     {fieldTarget : FieldTarget} {compression : CompressionOptions}
     {constFold partialEvalTargeted certifiedLink paramsEntry : Bool}
     {res : TypedLoweredResult}
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
-      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
       inlineFuse partialEval fieldLower fieldTarget compression
       constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
     res.firInput = P ∧
@@ -8452,24 +8506,46 @@ private theorem lowerTypedWithEnvTail_firFields
     res.deadIsDead = deadIsDead ∧
     res.firPoly = PPoly ∧
     res.polyOrigOf = origOf ∧
+    res.firSplit = PSplit ∧
     res.firBase = PBase ∧
-    (constFold = false → res.firWork = PBase) := by
+    (constFold = false → res.firWork = PBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep PBase res.firWork res.lowered.cert constFold) := by
   unfold lowerTypedWithEnvTail at h
-  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h
+  obtain ⟨⟨lowered0, _⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
   obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
-  obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
   obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
   dsimp only [pure, Except.pure] at h5
   cases h5
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun hcf => ?_⟩
-  subst hcf
-  rfl
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun hcf => ?_, fun hcl hpe hfl => ?_⟩
+  · subst hcf
+    rfl
+  · subst hcl
+    subst hpe
+    subst hfl
+    have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+    rw [hcert1, hcert0]
+    cases constFold with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      exact .refl rfl
+    | true =>
+      simp only [↓reduceIte]
+      split
+      · rename_i hok
+        simp only [Bool.and_eq_true] at hok
+        exact .fold rfl hok.1.2
+      · exact .foldUnchanged rfl
 
 /-- Any `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv` formally carries the 4-stage
 `FirPassCompose.FirChain` (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`)
-at threshold `effectiveFuelEraseMin certifiedLink fuelEraseMin`, and satisfies
-`res.firWork = res.firBase` whenever `constFold = false` or `certifiedLink = true` (`S3-8`). -/
+to `res.firSplit`, the exact 0-slack `FirPassCompose.DeadJpStep res.firSplit res.firBase`, and
+certified `ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold`
+whenever `certifiedLink = true`, `partialEval = false`, and `fieldLower = false` (`S3-8`). -/
 theorem lowerTypedWithEnv_firChain
     {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
     {sched : Schedule.CircuitSchedule} {inlineFuse partialEval fieldLower : Bool}
@@ -8479,12 +8555,15 @@ theorem lowerTypedWithEnv_firChain
     (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget compression
       fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
     res.firInput = P ∧
-    FirPassCompose.FirChain res.firInput res.fuelErase.program res.firDead res.firPoly res.firBase
+    FirPassCompose.FirChain res.firInput res.fuelErase.program res.firDead res.firPoly res.firSplit
       res.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) res.deadIsDead res.polyOrigOf ∧
-    ((constFold = false ∨ certifiedLink = true) → res.firWork = res.firBase) := by
+    FirPassCompose.DeadJpStep res.firSplit res.firBase ∧
+    (constFold = false → res.firWork = res.firBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold) := by
   unfold lowerTypedWithEnv at h
   dsimp only at h
-  obtain ⟨hIn, hFe, hDeadEq, hIsDeadEq, hPolyEq, hOrigEq, hBaseEq, hWorkEq⟩ :=
+  obtain ⟨hIn, hFe, hDeadEq, hIsDeadEq, hPolyEq, hOrigEq, hSplitEq, hBaseEq, hWorkEq, hCF⟩ :=
     lowerTypedWithEnvTail_firFields h
   have hFuel :
       res.fuelErase.program = res.firInput ∨
@@ -8509,22 +8588,22 @@ theorem lowerTypedWithEnv_firChain
     rw [hPolyEq, hOrigEq, hDeadEq]
     exact FirPassCompose.runPolyFunSpecializeChecked_step _ _ _ _ _ _ _ _ _
   have hSplit :
-      res.firBase = res.firPoly ∨
-      SplitFastpath.checkSplitProgram res.firPoly res.firBase = true := by
-    rw [hBaseEq, hPolyEq]
+      res.firSplit = res.firPoly ∨
+      SplitFastpath.checkSplitProgram res.firPoly res.firSplit = true := by
+    rw [hSplitEq, hPolyEq]
     exact FirPassCompose.runSplitFastpath_step _ _ _ _ _ _
-  refine ⟨hIn, ⟨hFuel, hDead, hPoly, hSplit⟩, fun hcf => ?_⟩
-  rw [hBaseEq]
-  apply hWorkEq
-  rcases hcf with rfl | rfl
-  · cases certifiedLink <;> rfl
-  · rfl
+  have hDeadJp : FirPassCompose.DeadJpStep res.firSplit res.firBase := by
+    rw [hSplitEq, hBaseEq]
+    exact FirPassCompose.DeadJpStep.ofErase _
+  refine ⟨hIn, ⟨hFuel, hDead, hPoly, hSplit⟩, hDeadJp, fun hcf => ?_, fun hcl hpe hfl => ?_⟩
+  · rw [hBaseEq]
+    exact hWorkEq hcf
+  · rw [hBaseEq]
+    exact hCF hcl hpe hfl
 
-/-- Any `TypedLinked` returned by `Driver.linkTypedWithEnv` formally carries the 4-stage
-`FirPassCompose.FirChain` (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`)
-from `l.firInput` (`= P`) to `l.firBase` at threshold `effectiveFuelEraseMin certifiedLink fuelEraseMin`
-(which is `≥ FuelErase.minFuel55Bound` whenever `certifiedLink = true`), and satisfies
-`l.firWork = l.firBase` whenever `constFold = false` or `certifiedLink = true` (`S3-8`). -/
+/-- Any `TypedLinked` returned by `Driver.linkTypedWithEnv` formally carries `FirChain` to
+`l.firSplit`, `DeadJpStep l.firSplit l.firBase`, and certified `ConstFoldStep` when
+`certifiedLink = true`, `partialEval = false`, and `fieldLower = false` (`S3-8`). -/
 theorem linkTypedWithEnv_firChain
     {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
     {sched : Schedule.CircuitSchedule} {inlineFuse partialEval fieldLower : Bool}
@@ -8534,9 +8613,12 @@ theorem linkTypedWithEnv_firChain
     (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
       fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok l) :
     l.firInput = P ∧
-    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firBase
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
       l.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) l.deadIsDead l.polyOrigOf ∧
-    ((constFold = false ∨ certifiedLink = true) → l.firWork = l.firBase) := by
+    FirPassCompose.DeadJpStep l.firSplit l.firBase ∧
+    (constFold = false → l.firWork = l.firBase) ∧
+    (certifiedLink = true → partialEval = false → fieldLower = false →
+      ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold) := by
   unfold linkTypedWithEnv at h
   obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
@@ -8544,31 +8626,31 @@ theorem linkTypedWithEnv_firChain
   cases h3
   exact lowerTypedWithEnv_firChain hRes
 
-/-- Certified corollary of `linkTypedWithEnv_firChain`: when `certifiedLink = true` and
-`FuelErase.minFuel55Bound ≤ fuelEraseMin`, `l.firWork = l.firBase` unconditionally and `l`
-directly carries `FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly
-l.firWork l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf` (`S3-8`). -/
+/-- Certified corollary of `linkTypedWithEnv_firChain`: when `certifiedLink = true`,
+`partialEval = false`, `fieldLower = false`, and `FuelErase.minFuel55Bound ≤ fuelEraseMin`,
+`l` directly carries `FirChain` to `l.firSplit`, `DeadJpStep l.firSplit l.firBase`, and
+`ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold` (`S3-8`). -/
 theorem linkTypedWithEnv_certified_firChain
     {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
-    {sched : Schedule.CircuitSchedule} {inlineFuse partialEval fieldLower : Bool}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool}
     {compression : CompressionOptions}
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
     {paramsEntry : Bool} {l : TypedLinked}
     (hfloor : FuelErase.minFuel55Bound ≤ fuelEraseMin)
-    (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
+    (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
       fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
     l.firInput = P ∧
-    l.firWork = l.firBase ∧
-    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firWork
-      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf := by
-  obtain ⟨hIn, hChain, hWork⟩ := linkTypedWithEnv_firChain h
-  have hEq : l.firWork = l.firBase := hWork (Or.inr rfl)
-  rw [effectiveFuelEraseMin_true_of_le hfloor, ← hEq] at hChain
-  exact ⟨hIn, hEq, hChain⟩
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf ∧
+    FirPassCompose.DeadJpStep l.firSplit l.firBase ∧
+    ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFold := by
+  obtain ⟨hIn, hChain, hDeadJp, _, hCF⟩ := linkTypedWithEnv_firChain h
+  rw [effectiveFuelEraseMin_true_of_le hfloor] at hChain
+  exact ⟨hIn, hChain, hDeadJp, hCF rfl rfl rfl⟩
 
 /-- Certified wrapper corollary of `linkTypedWithEnv_firChain` for `Driver.linkTypedWithEnvCertified`
 (`S3-8`): enforces `FuelErase.minFuel55Bound ≤ effectiveFuelEraseMin true fuelEraseMin`,
-`l.firWork = l.firBase`, and full `FirPassCompose.FirChain` to `l.firWork`. -/
+`l.firWork = l.firBase`, `FirChain` to `l.firSplit`, and `DeadJpStep l.firSplit l.firBase`. -/
 theorem linkTypedWithEnvCertified_firChain
     {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
     {sched : Schedule.CircuitSchedule} {compression : CompressionOptions}
@@ -8579,13 +8661,12 @@ theorem linkTypedWithEnvCertified_firChain
     l.firInput = P ∧
     l.firWork = l.firBase ∧
     FuelErase.minFuel55Bound ≤ effectiveFuelEraseMin true fuelEraseMin ∧
-    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firWork
-      l.fuelErase.plan (effectiveFuelEraseMin true fuelEraseMin) l.deadIsDead l.polyOrigOf := by
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan (effectiveFuelEraseMin true fuelEraseMin) l.deadIsDead l.polyOrigOf ∧
+    FirPassCompose.DeadJpStep l.firSplit l.firBase := by
   unfold linkTypedWithEnvCertified at h
-  obtain ⟨hIn, hChain, hWork⟩ := linkTypedWithEnv_firChain h
-  have hEq : l.firWork = l.firBase := hWork (Or.inr rfl)
-  rw [← hEq] at hChain
-  exact ⟨hIn, hEq, minFuel55Bound_le_effectiveFuelEraseMin fuelEraseMin, hChain⟩
+  obtain ⟨hIn, hChain, hDeadJp, hWork, _⟩ := linkTypedWithEnv_firChain h
+  exact ⟨hIn, hWork rfl, minFuel55Bound_le_effectiveFuelEraseMin fuelEraseMin, hChain, hDeadJp⟩
 
 /-! ## Square 1 Certified Front Alignment, Canonical Shape Checks & Grounded Front (`S1-04`, `S1-05`, `S1-06`, `S1-08`, `S1-12`) -/
 

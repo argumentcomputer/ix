@@ -1,5 +1,6 @@
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
+import IxCCAiur.DeadJpEraseProof
 import IxCCAiur.PolyFunSpecialize
 import IxCCAiur.SplitFastpath
 import IxCCAiur.TypedBackward
@@ -210,6 +211,67 @@ theorem split_step {P3 P4 : Program}
   · rw [← h]; exact heval
   · exact SplitFastpath.evalCall_splitFastpath h heval
 
+/-- Certified dead join-point erasure step (`DeadJpErase.eraseProgram`): either the identity or
+exact `DeadJpErase.eraseProgram`, giving exact two-way `evalCall` equality with zero clock slack
+and preserving `exports`, `known`, `ctors`, and `size` verbatim. -/
+def DeadJpStep (P4 P5 : Program) : Prop :=
+  P5 = P4 ∨ P5 = (DeadJpErase.eraseProgram P4).1
+
+theorem DeadJpStep.refl (P : Program) : DeadJpStep P P :=
+  Or.inl rfl
+
+theorem DeadJpStep.ofErase (P : Program) : DeadJpStep P (DeadJpErase.eraseProgram P).1 :=
+  Or.inr rfl
+
+theorem DeadJpStep.exports_eq {P4 P5 : Program} (h : DeadJpStep P4 P5) :
+    P5.exports = P4.exports := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.eraseProgram_exports P4
+
+theorem DeadJpStep.known_eq {P4 P5 : Program} (h : DeadJpStep P4 P5) :
+    P5.known = P4.known := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.eraseProgram_known P4
+
+theorem DeadJpStep.ctors_eq {P4 P5 : Program} (h : DeadJpStep P4 P5) :
+    P5.ctors = P4.ctors := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.eraseProgram_ctors P4
+
+theorem DeadJpStep.size_eq {P4 P5 : Program} (h : DeadJpStep P4 P5) :
+    P5.size = P4.size := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.eraseProgram_size P4
+
+theorem DeadJpStep.evalCall_eq {P4 P5 : Program} (h : DeadJpStep P4 P5)
+    (k : Nat) (f : FunId) (vs : List Val) :
+    evalCall P5 k f vs = evalCall P4 k f vs := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.evalCall_eraseProgram P4 k f vs
+
+theorem DeadJpStep.step {P4 P5 : Program} (h : DeadJpStep P4 P5)
+    {k : Nat} {f : FunId} {vs : List Val} {v : Val} (heval : evalCall P5 k f vs = .ok v) :
+    evalCall P4 k f vs = .ok v := by
+  rwa [h.evalCall_eq] at heval
+
+theorem DeadJpStep.withExports {P4 P5 : Program} (h : DeadJpStep P4 P5) (es : List FunId) :
+    DeadJpStep { P4 with exports := es } { P5 with exports := es } := by
+  rcases h with rfl | rfl
+  · exact Or.inl rfl
+  · exact Or.inr rfl
+
+theorem DeadJpStep.run_eq {P4 P5 : Program} (h : DeadJpStep P4 P5)
+    (k : Nat) (f : FunId) (vs : List Val) :
+    IxCC.Fir.run P5 k f vs = IxCC.Fir.run P4 k f vs := by
+  rcases h with rfl | rfl
+  · rfl
+  · exact DeadJpErase.run_eraseProgram P4 k f vs
+
 /-! ### Composed backward simulation -/
 
 /-- **Composed Fir-pass backward soundness.** A successful call of an exported, non-erased
@@ -241,6 +303,28 @@ theorem evalCall_firChain_lit {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelP
   obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hk hplan hexp heval
   rw [hrel.eq_of_lit] at h0
   exact h0
+
+/-- Composed 5-stage Fir-pass backward soundness (`FirChain` + `DeadJpStep`, 0 clock slack). -/
+theorem evalCall_firChain_deadJp {P0 P1 P2 P3 P4 P5 : Program} {plan : FuelErase.FuelPlan}
+    {minFuel : Nat} {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    (hdj : DeadJpStep P4 P5)
+    {k : Nat} (hk : k ≤ minFuel) {f : FunId} (hplan : plan.get? f = none)
+    (hexp : f ∈ P0.exports) {vs : List Val} {v : Val}
+    (heval : evalCall P5 k f vs = .ok v) :
+    ∃ v0, evalCall P0 k f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 :=
+  evalCall_firChain hc hk hplan hexp (hdj.step heval)
+
+/-- Exact composed 5-stage soundness on literal results (`FirChain` + `DeadJpStep`, 0 clock slack). -/
+theorem evalCall_firChain_deadJp_lit {P0 P1 P2 P3 P4 P5 : Program} {plan : FuelErase.FuelPlan}
+    {minFuel : Nat} {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    (hdj : DeadJpStep P4 P5)
+    {k : Nat} (hk : k ≤ minFuel) {f : FunId} (hplan : plan.get? f = none)
+    (hexp : f ∈ P0.exports) {vs : List Val} {l : Lam.Lit}
+    (heval : evalCall P5 k f vs = .ok (.lit l)) :
+    evalCall P0 k f vs = .ok (.lit l) :=
+  evalCall_firChain_lit hc hk hplan hexp (hdj.step heval)
 
 /-- Exact composed soundness on nullary-constructor results (e.g. `Bool`). -/
 theorem evalCall_firChain_nullary {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelPlan}
@@ -4026,5 +4110,10 @@ info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChainWithFold_ok_iff_of_deadF
 info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_certified_bounded_of_exp0' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms typed_circuit_sound_firChain_certified_bounded_of_exp0
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_deadJp_lit' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms evalCall_firChain_deadJp_lit
 
 end IxCC.AiurBackend.FirPassCompose

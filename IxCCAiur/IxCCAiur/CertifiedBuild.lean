@@ -1,6 +1,7 @@
 import IxCCAiur.Driver
 import IxCCAiur.LinkPasses
 import IxCCAiur.FirPassCompose
+import IxCCAiur.ConstFoldProof
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
 import IxCCAiur.ParamsEntrySound
@@ -434,10 +435,18 @@ def checkU32WorldSpecUnfusedExceptOk {F : Type} [Field F] [DecidableEq F]
   decide (fns.map (·.name)).Nodup &&
   InlineFuseDriverBridge.checkU32HelpersInFns fns
 
-/-- Decidable certified-build flag guard (`S4-07`): refuses all uncertified pass flags
-(`fieldLower`, `partialEval`, `enableGuesses`, `constFold`). -/
+/-- Decidable certified-build flag guard (`S4-07`): refuses all four legacy uncertified pass flags
+(`fieldLower`, `partialEval`, `enableGuesses`, `constFold`). Retained verbatim for
+`Sq4Bridge.checkNoUncertifiedPasses_sound`; for builds allowing certified `--const-fold`
+(verified by `ConstFoldProof.checkConstFold`), use `checkNoUncertifiedPassesOpt`. -/
 def checkNoUncertifiedPasses (fieldLower partialEval enableGuesses constFold : Bool) : Bool :=
   !fieldLower && !partialEval && !enableGuesses && !constFold
+
+/-- Decidable certified-build flag guard allowing certified `--const-fold` (checked by
+`ConstFoldProof.checkConstFold`) while refusing uncertified `fieldLower`, `partialEval`,
+and `enableGuesses`. -/
+def checkNoUncertifiedPassesOpt (fieldLower partialEval enableGuesses : Bool) : Bool :=
+  !fieldLower && !partialEval && !enableGuesses
 
 end Helpers
 
@@ -512,17 +521,18 @@ circuits with large precompile slopes (e.g. `blake3.hash*` with `bindSlope = 63`
 def checkStaticHfuelParametric (inlineFuse : Bool)
     (rowCap minFuel inlinedFnCount maxExpandDepth
      bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat)
-    (u32D : Nat := 0) : Bool :=
+    (u32D : Nat := 0) (constFold : Bool := false) : Bool :=
   let slope :=
     if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
     else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
   let slack :=
-    if inlineFuse then
+    (if inlineFuse then
       (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
         Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
     else
       (bindSlope + 1) * maxExpandDepth +
-        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) +
+    ConstFoldProof.constFoldFuelSlack constFold
   decide (rowCap * slope + slack ≤ minFuel)
 
 theorem groupedClockBoundVal_le_of_le_maxRows
@@ -669,6 +679,33 @@ theorem checkStaticHfuelParametric_grouped_sound
     (hrows : numRows ≤ rowCap) :
     groupedClockBoundVal inlinedFnCount maxExpandDepth numRows
       bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuelParametric, ConstFoldProof.constFoldFuelSlack, Nat.add_zero,
+    Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hchk
+  unfold groupedClockBoundVal
+  rw [Nat.mul_add]
+  have hlinEq :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) =
+        numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [← Nat.mul_assoc (bindSlope + 1), ← Nat.mul_assoc (bindSlope + 1),
+      Nat.mul_comm (bindSlope + 1) numRows, Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) ≤
+        rowCap * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [hlinEq]
+    exact Nat.mul_le_mul_right _ hrows
+  omega
+
+/-- Soundness of `checkStaticHfuelParametric` for the unfused grouped clock bound with
+optional certified `--const-fold` fuel slack (`+1024` when `constFold = true`, `0` when `false`). -/
+theorem checkStaticHfuelParametric_grouped_sound_constFold
+    {constFold : Bool} {rowCap minFuel inlinedFnCount maxExpandDepth u32D numRows
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuelParametric false rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold = true)
+    (hrows : numRows ≤ rowCap) :
+    groupedClockBoundVal inlinedFnCount maxExpandDepth numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth +
+      ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel := by
   simp only [checkStaticHfuelParametric, Bool.false_eq_true, ↓reduceIte,
     decide_eq_true_eq] at hchk
   unfold groupedClockBoundVal
@@ -696,6 +733,38 @@ theorem checkStaticHfuelParametric_inlineFuse_sound
     (hrows : numRows ≤ rowCap) :
     inlineFuseClockBoundVal inlinedFnCount maxExpandDepth u32D numRows
       bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuelParametric, ConstFoldProof.constFoldFuelSlack, Nat.add_zero,
+    ↓reduceIte, decide_eq_true_eq] at hchk
+  unfold inlineFuseClockBoundVal inlineFuseDepthBound
+  have hexp :
+      (bindSlope + 1) *
+          (8 * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) + 15 * u32D + 22) =
+        numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) +
+        (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) := by
+    rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
+    congr 1
+    rw [← Nat.mul_assoc (bindSlope + 1) 8, Nat.mul_comm (bindSlope + 1) 8,
+      ← Nat.mul_assoc (8 * (bindSlope + 1)), ← Nat.mul_assoc (8 * (bindSlope + 1)),
+      Nat.mul_comm (8 * (bindSlope + 1)) numRows,
+      Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) ≤
+        rowCap * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) :=
+    Nat.mul_le_mul_right _ hrows
+  rw [hexp]
+  omega
+
+/-- Soundness of `checkStaticHfuelParametric` for the `InlineFuse` clock bound with
+optional certified `--const-fold` fuel slack (`+1024` when `constFold = true`, `0` when `false`). -/
+theorem checkStaticHfuelParametric_inlineFuse_sound_constFold
+    {constFold : Bool} {rowCap minFuel inlinedFnCount maxExpandDepth u32D numRows
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuelParametric true rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold = true)
+    (hrows : numRows ≤ rowCap) :
+    inlineFuseClockBoundVal inlinedFnCount maxExpandDepth u32D numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth +
+      ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel := by
   simp only [checkStaticHfuelParametric, ↓reduceIte, decide_eq_true_eq] at hchk
   unfold inlineFuseClockBoundVal inlineFuseDepthBound
   have hexp :
@@ -716,6 +785,19 @@ theorem checkStaticHfuelParametric_inlineFuse_sound
   rw [hexp]
   omega
 
+/-- Monotonicity of `checkStaticHfuelParametric` in `constFold`: passing with `constFold`
+implies passing with `constFold = false` (purely constructive, `[propext]` only). -/
+theorem checkStaticHfuelParametric_weaken_constFold
+    {inlineFuse constFold : Bool} {rowCap minFuel inlinedFnCount maxExpandDepth
+     bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat}
+    (h : checkStaticHfuelParametric inlineFuse rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold = true) :
+    checkStaticHfuelParametric inlineFuse rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D false = true := by
+  unfold checkStaticHfuelParametric at h ⊢
+  simp only [decide_eq_true_eq] at h ⊢
+  exact Nat.le_trans (Nat.add_le_add_left (Nat.le_add_right _ _) _) h
+
 /-- Legacy `checkStaticHfuel55` strictly implies `checkStaticHfuelParametric` at `rowCap = 2^39`. -/
 theorem checkStaticHfuel55_implies_parametric
     {inlineFuse : Bool} {minFuel inlinedFnCount maxExpandDepth u32D
@@ -726,7 +808,8 @@ theorem checkStaticHfuel55_implies_parametric
       bindSlope bindSlack ptrSlope ptrSlack romDepth u32D = true := by
   unfold checkStaticHfuel55 at h
   unfold checkStaticHfuelParametric
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+  simp only [Bool.and_eq_true, decide_eq_true_eq, ConstFoldProof.constFoldFuelSlack,
+    Nat.add_zero] at h ⊢
   obtain ⟨⟨hminFuel, hSlopeCap⟩, hSlackCap⟩ := h
   have hmul := Nat.mul_le_mul_left (2 ^ 39) hSlopeCap
   omega
@@ -783,6 +866,7 @@ structure RowCapPin where
   certifiedBuild : Bool := true
   certifiedArtifact : Bool := true
   staticHfuelOk : Bool := true
+  constFold : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse a certified `RowCapPin` from `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
@@ -820,10 +904,14 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
     "row-cap pin: missing natural 'rom_depth'"
   let u32D ← (j.getObjValAs? Nat "u32_d").mapError fun _ =>
     "row-cap pin: missing natural 'u32_d'"
+  let constFold ← match j.getObjVal? "const_fold" with
+    | .error _ => pure false
+    | .ok v => v.getBool?.mapError fun _ =>
+        "row-cap pin: malformed boolean 'const_fold'"
   return {
     rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
     bindSlope, bindSlack, ptrSlope, ptrSlack, romDepth, u32D,
-    certifiedBuild, certifiedArtifact, staticHfuelOk
+    certifiedBuild, certifiedArtifact, staticHfuelOk, constFold
   }
 
 /-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
@@ -833,7 +921,8 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
 3. Requires `groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth + 1 ≤ 2^56`
    (`groupedCallDepthLimit` / `natLimit`);
 4. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
-   arithmetic parameters (so a spoofed `"static_hfuel_ok": true` in JSON is rejected). -/
+   arithmetic parameters (including `+1024` fuel slack when `constFold = true`, so a spoofed
+   `"static_hfuel_ok": true` in JSON is rejected). -/
 def RowCapPin.isValid (p : RowCapPin) : Bool :=
   p.certifiedBuild &&
   p.certifiedArtifact &&
@@ -845,7 +934,7 @@ def RowCapPin.isValid (p : RowCapPin) : Bool :=
   checkGroupedCallDepthCap p.rowCap p.inlinedFnCount p.maxExpandDepth &&
   checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
     p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
-    p.ptrSlope p.ptrSlack p.romDepth p.u32D
+    p.ptrSlope p.ptrSlack p.romDepth p.u32D p.constFold
 
 /-- Decidable verifier check: accept `logicalRows` iff the pin is valid AND `logicalRows ≤ p.rowCap`. -/
 def RowCapPin.admitsLogicalRows (p : RowCapPin) (logicalRows : Nat) : Bool :=
@@ -899,7 +988,16 @@ theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
     checkGroupedCallDepthCap groupedCallDepthLimit at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hfn⟩, hfuel⟩, hdepth⟩, hparam⟩ := h
-  exact ⟨hcb, hca, hsh, hpos, hcap, hfn, hfuel, hdepth, hparam⟩
+  exact ⟨hcb, hca, hsh, hpos, hcap, hfn, hfuel, hdepth,
+    checkStaticHfuelParametric_weaken_constFold hparam⟩
+
+theorem RowCapPin.isValid_bounds_constFold {p : RowCapPin} (h : p.isValid = true) :
+    checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
+      p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
+      p.ptrSlope p.ptrSlack p.romDepth p.u32D p.constFold = true := by
+  unfold RowCapPin.isValid at h
+  simp only [Bool.and_eq_true] at h
+  exact h.2
 
 theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
     (h : p.admitsLogicalRows numRows = true) :
@@ -1057,6 +1155,15 @@ private def validRowCapPinFields : List (String × Lean.Json) := [
   !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields.filter (·.1 != k)))).isOk &&
   !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, .null)]))).isOk &&
   !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, Lean.toJson "bad")]))).isOk) == true
+-- Certified const_fold (+1024 fuel slack) positive, boundary negative, and malformed JSON controls:
+#guard ({ ixvmBlake3RowCapPin with constFold := true }).isValid == true
+#guard (RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", Lean.toJson true)]))).isOk == true
+#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", .null)]))).isOk == true
+#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("const_fold", Lean.toJson "bad")]))).isOk == true
+#guard checkStaticHfuelParametric false (2 ^ 30)
+    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1024) 3394 5 63 256 0 0 0 0 true == true
+#guard checkStaticHfuelParametric false (2 ^ 30)
+    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1023) 3394 5 63 256 0 0 0 0 true == false
 
 end RowCapPinSelfTests
 
@@ -1231,14 +1338,21 @@ def CertifiedChecksReport.failedMandatory (r : CertifiedChecksReport) : List Str
 def evaluateCertifiedChecks (l : Driver.TypedLinked)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (inlineFuseEnabled : Bool := false)
-    (rootIdx : Nat := 0) : CertifiedChecksReport :=
+    (rootIdx : Nat := 0)
+    (constFoldEnabled : Bool := false)
+    (deadJpEraseEnabled : Bool := false) : CertifiedChecksReport :=
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let roots := [entryLocal]
   let entryWrappers := match l.aliasSpec? with
     | some spec => [spec.entry]
     | none => []
-  let noConstFold := Driver.firProgramEq l.firBase l.firWork
+  let noConstFold := match constFoldEnabled with
+    | true =>
+      Driver.firProgramEq l.firBase l.firWork ||
+      (Driver.firProgramEq (ConstFoldProof.constFoldProg l.firBase l.lowered.cert) l.firWork &&
+       ConstFoldProof.checkConstFold l.firBase l.lowered.cert)
+    | false => Driver.firProgramEq l.firBase l.firWork
   let fuelEraseOk :=
     Driver.firProgramEq l.firInput l.fuelErase.program ||
     match FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
@@ -1252,9 +1366,15 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
   let polyCloneOk :=
     Driver.firProgramEq l.firDead l.firPoly ||
     PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf
-  let splitProgramOk :=
-    Driver.firProgramEq l.firPoly l.firBase ||
-    SplitFastpath.checkSplitProgram l.firPoly l.firBase
+  let splitProgramOk := match deadJpEraseEnabled with
+    | true =>
+      (Driver.firProgramEq l.firPoly l.firSplit ||
+       SplitFastpath.checkSplitProgram l.firPoly l.firSplit) &&
+      (Driver.firProgramEq l.firSplit l.firBase ||
+       Driver.firProgramEq (DeadJpErase.eraseProgram l.firSplit).1 l.firBase)
+    | false =>
+      Driver.firProgramEq l.firPoly l.firBase ||
+      SplitFastpath.checkSplitProgram l.firPoly l.firBase
   let bigCoreOk := bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
   let worldReportOk := (Driver.typedWorldReport l).ok
   let typedWorldFinalOk := TypedWorld.checkTypedWorld s l.lowered
@@ -2207,9 +2327,12 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (rootIdx : Nat := 0)
     (front? : Option Driver.Front := none)
     (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none)
-    (expectedRootName : String := expectedCertifiedRootName) :
+    (expectedRootName : String := expectedCertifiedRootName)
+    (constFoldEnabled : Bool := false)
+    (deadJpEraseEnabled : Bool := false) :
     CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
+    constFoldEnabled deadJpEraseEnabled
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let firLow : Program := { l.firWork with exports := [] }
@@ -2634,6 +2757,275 @@ theorem certifiedCutoverChecks_strict_implies_hyps
         rw [hFr] at hGuessB
         exact checkGuessesComplete_sound hGuessB }
 
+/-- Extended certified-cutover hypothesis bundle supporting certified `DeadJpErase` (0 clock slack)
+and certified `--const-fold` (`ConstFoldProof.ConstFoldStep`, `+1024` fuel slack when enabled). -/
+structure CertifiedCutoverOptHyps (l : Driver.TypedLinked)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
+    (front? : Option Driver.Front)
+    (constFoldEnabled : Bool := false)
+    (expectedRootName : String := expectedCertifiedRootName) : Prop where
+  unfused : inlineFuseEnabled = false
+  fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
+  firChain :
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  deadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase
+  constFoldStep :
+    ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled
+  bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
+  typedWorldFinal : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
+  kernelPrimWorld :
+    l.bigNatPlan.isEmpty = false →
+    KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true
+  emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
+  skipNonIxVMIO :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isIxVMIOQName nm) = true
+  ixvmIOWorld : WitnessIO.IxVMIOWorld l.prepared.environment.source.world
+  aliasSelected :
+    ∃ spec, l.aliasSpec? = some spec ∧ spec.entry = l.entry ∧
+      ∃ entry, l.prepared.find? l.entry = some entry ∧ entry.resolved.name = l.entry
+  rootInfo :
+    ∃ root fd,
+      l.firInput.exports[rootIdx]? = some root ∧
+      root ∈ l.firInput.exports ∧
+      l.firWork.fun? root = some fd ∧
+      root < l.firWork.size ∧
+      l.fuelErase.plan.get? root = none
+  unfusedHyps :
+    ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      checkUnfusedBigLoweredWorld l.prepared.environment.source lpRaw l.bigNatPlan l.boundFunIds = true
+  paramsActive : ∃ desc, l.paramsDesc? = some desc
+  paramsHyps :
+    ∀ desc, l.paramsDesc? = some desc →
+    ∀ root, l.firInput.exports[rootIdx]? = some root →
+      let entryLocal := l.paramsEntryName?.getD (entryName 0)
+      let firLow : Program := { l.firWork with exports := [] }
+      desc.matches l.firWork l.lowered.cert root = true ∧
+      paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true ∧
+      bigCoreProgram firLow l.lowered.cert l.bigNatPlan = true ∧
+      desc.matches firLow l.lowered.cert root = true ∧
+      paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root = true ∧
+      ParamsEntry.ParamsReadersWorld l.prepared.environment.source.world desc ∧
+      Gadgets.WorldHasFn l.prepared.environment.source.world (qualified entryLocal)
+        ParamsEntry.paramsEntryParamNames
+        (Lower.qualifyExprF Driver.F (ParamsEntry.paramsEntryBody desc (funName root))) ∧
+      (∀ spec, l.aliasSpec? = some spec →
+        Gadgets.WorldHasFn l.prepared.environment.source.world spec.entry
+          ParamsEntry.paramsEntryParamNames
+          (.call (qualified entryLocal) (some [])
+            (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := Driver.F)))))
+  frontPresent : ∃ fr, front? = some fr
+  frontHyps :
+    ∀ fr, front? = some fr →
+    ∀ desc, l.paramsDesc? = some desc →
+      fr.levels.fir = l.firInput ∧
+      checkFrontPureVerifyRootName fr rootIdx expectedRootName = true ∧
+      ∃ rootAddr srcRoot cids,
+        fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot) ∧
+        FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids ∧
+        checkFrontPureVerifyArity fr.levels rootIdx srcRoot = true ∧
+        checkFrontPureVerifyCtors fr.levels cids = true ∧
+        checkFrontPureVerifyDesc fr.levels desc cids = true ∧
+        checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true
+  bytesPrimWorld :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.checkBytesPrimWorld l.prepared.environment.source = true
+  bytesPrimContracts :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  noRecursivePtrEqWraps :
+    (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
+    ((l.ptrEqWrapFns = [] ∨
+      PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+        (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true) ∧
+     let firLow : Program := { l.firWork with exports := [] }
+     BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+       (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+       (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
+  certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
+
+private theorem certifiedCutoverChecks_opt_implies_hyps_aux
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    {expectedRootName : String} (constFoldEnabled : Bool)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?
+      allowlist? expectedRootName constFoldEnabled true).mandatoryOk = true) :
+    CertifiedCutoverOptHyps l fuelEraseMin inlineFuseEnabled rootIdx front?
+        constFoldEnabled expectedRootName ∧
+      CertifiedBindingsAllowlistProp l allowlist? := by
+  unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+    _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
+    _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
+    hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
+    hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+  have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
+    checkTypedLinkedBindingsAllowlist_sound hAllowlist
+  have hNIF : inlineFuseEnabled = false := by
+    cases inlineFuseEnabled with
+    | false => rfl
+    | true => cases hUnfOnly
+  have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
+  have hCFStep : ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled := by
+    cases constFoldEnabled with
+    | false =>
+      exact .refl (Driver.firProgramEq_eq hNoCF).symm
+    | true =>
+      dsimp only at hNoCF
+      rcases (Bool.or_eq_true _ _).mp hNoCF with hEq | hFold
+      · exact .foldUnchanged (Driver.firProgramEq_eq hEq).symm
+      · simp only [Bool.and_eq_true] at hFold
+        exact .fold (Driver.firProgramEq_eq hFold.1).symm hFold.2
+  have hFuelChain :
+      l.fuelErase.program = l.firInput ∨
+      FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false =
+        some l.fuelErase.program := by
+    rcases (Bool.or_eq_true _ _).mp hFuel with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hfe : FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+      | none => rw [hfe] at hOpt; cases hOpt
+      | some P1 =>
+        rw [hfe] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hDeadChain :
+      l.firDead = l.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
+    rcases (Bool.or_eq_true _ _).mp hDead with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hde : DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+      | none => rw [hde] at hOpt; cases hOpt
+      | some P2 =>
+        rw [hde] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hPolyChain :
+      l.firPoly = l.firDead ∨
+      PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
+    rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hSplitChain :
+      l.firSplit = l.firPoly ∨
+      SplitFastpath.checkSplitProgram l.firPoly l.firSplit = true := by
+    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hDeadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase := by
+    rcases (Bool.or_eq_true _ _).mp hDeadJp with hEq | hErase
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr (Driver.firProgramEq_eq hErase).symm
+  refine ⟨
+    { unfused := hNIF
+      fuelFloor55 := hFloor
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      deadJpStep := hDeadJpStep
+      constFoldStep := hCFStep
+      bigCore := hBC
+      typedWorldFinal := hTWFinal
+      kernelPrimWorld := fun hne => by
+        rw [hne, Bool.false_or] at hKpB
+        exact hKpB
+      emptyBindings := fun he => by
+        rw [he, Bool.not_true, Bool.false_or] at hEmptyB
+        exact List.isEmpty_iff.mp hEmptyB
+      skipNonIxVMIO := hSkipIO
+      ixvmIOWorld := WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hB3W) hIxIO
+      aliasSelected := aliasSelected_of_check hAliasSel
+      rootInfo := checkP4Root_sound hP4Root
+      unfusedHyps := by
+        cases hRaw : l.loweredRaw? with
+        | none => rw [hRaw] at hUnfBig; cases hUnfBig
+        | some lpRaw =>
+          rw [hRaw] at hUnfBig
+          exact ⟨lpRaw, rfl, hUnfBig⟩
+      paramsActive := by
+        cases hD : l.paramsDesc? with
+        | none => rw [hD] at hParamsAct; cases hParamsAct
+        | some desc => exact ⟨desc, rfl⟩
+      paramsHyps := fun desc hDesc root hRoot => by
+        rw [hDesc, hRoot] at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn
+        rw [hDesc] at hAliasW
+        dsimp only at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn hAliasW
+        rw [hNIF] at hFnsOrR
+        simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR
+        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow,
+          ParamsEntry.paramsReadersWorld_of_check hFnsOrR,
+          paramsEntryFnWorld_of_check hEntryFn, fun spec hSpec => ?_⟩
+        obtain ⟨spec', hSpec', hW⟩ := paramsAliasWorldStrict_of_check hAliasW
+        rw [hSpec, Option.some.injEq] at hSpec'
+        subst hSpec'
+        exact hW
+      frontPresent := by
+        cases hF : front? with
+        | none => rw [hF] at hFrontProv; cases hFrontProv
+        | some fr => exact ⟨fr, rfl⟩
+      frontHyps := fun fr hFr desc hDesc => by
+        rw [hFr] at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        rw [hDesc] at hDescOk hP4Ok
+        dsimp only at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        refine ⟨Driver.firProgramEq_eq hFirEq, hRootNm, ?_⟩
+        cases hCIds : FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src with
+        | none =>
+          rw [hCIds] at hCIdsFound
+          cases hCIdsFound
+        | some cids =>
+          rw [hCIds] at hCtors hDescOk hP4Ok
+          dsimp only at hCtors hDescOk hP4Ok
+          cases hRoot : fr.levels.src.roots[rootIdx]? with
+          | none =>
+            rw [hRoot] at hArity
+            cases hArity
+          | some rs =>
+            rcases rs with ⟨rootAddr, srcRoot⟩
+            rw [hRoot] at hArity
+            dsimp only at hArity
+            exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩
+      bytesPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact hBytesPrim
+      bytesPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      noRecursivePtrEqWraps := by
+        rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
+        · left
+          cases hAny : l.ptrEqWrapFns.any (·.2.2) with
+          | true => rw [hAny] at hNotRec; cases hNotRec
+          | false =>
+            intro w hw
+            cases hw2 : w.2.2 with
+            | false => rfl
+            | true =>
+              have hTrue : l.ptrEqWrapFns.any (·.2.2) = true := List.any_eq_true.mpr ⟨w, hw, hw2⟩
+              rw [hAny] at hTrue
+              cases hTrue
+        · right
+          simp only [Bool.and_eq_true] at hCtorBoth
+          have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
+            BigNatWholeProof.bigCoreProgram_checked hBCLow
+          exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+    hAllowProp⟩
+
+/-- Soundness of `evaluateCertifiedCutoverChecks` with certified `DeadJpErase` and optional
+certified `--const-fold` (`constFoldEnabled : Bool`). -/
+theorem certifiedCutoverChecks_opt_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (constFoldEnabled : Bool) {expectedRootName : String}
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?
+      none expectedRootName constFoldEnabled true).mandatoryOk = true) :
+    CertifiedCutoverOptHyps l fuelEraseMin inlineFuseEnabled rootIdx front?
+      constFoldEnabled expectedRootName :=
+  (certifiedCutoverChecks_opt_implies_hyps_aux l fuelEraseMin inlineFuseEnabled rootIdx
+    front? none constFoldEnabled h).1
+
 end S6CutoverGate
 
 /-! ## Section 4c: General (Non-`--params-entry`) Certified Build Gate -/
@@ -2755,7 +3147,9 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
 def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false)
-    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none) :
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none)
+    (constFoldEnabled : Bool := false)
+    (deadJpEraseEnabled : Bool := false) :
     GeneralCertifiedReport :=
   let s := l.prepared.environment.source
   let shapeCheckCanonOk := Driver.shapeCheckCanon fr.levels arity
@@ -2766,7 +3160,12 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let noArrayLimbOk := fr.levels.src.table.resolve.toList.all fun (_, r) =>
     Driver.aiurSupportedResolve r
   let frontFirMatchesInputOk := Driver.firProgramEq fr.levels.fir l.firInput
-  let noConstFoldOk := Driver.firProgramEq l.firBase l.firWork
+  let noConstFoldOk := match constFoldEnabled with
+    | true =>
+      Driver.firProgramEq l.firBase l.firWork ||
+      (Driver.firProgramEq (ConstFoldProof.constFoldProg l.firBase l.lowered.cert) l.firWork &&
+       ConstFoldProof.checkConstFold l.firBase l.lowered.cert)
+    | false => Driver.firProgramEq l.firBase l.firWork
   let fuelEraseOk :=
     Driver.firProgramEq l.firInput l.fuelErase.program ||
     match FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
@@ -2780,9 +3179,15 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let polyCloneOk :=
     Driver.firProgramEq l.firDead l.firPoly ||
     PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf
-  let splitProgramOk :=
-    Driver.firProgramEq l.firPoly l.firBase ||
-    SplitFastpath.checkSplitProgram l.firPoly l.firBase
+  let splitProgramOk := match deadJpEraseEnabled with
+    | true =>
+      (Driver.firProgramEq l.firPoly l.firSplit ||
+       SplitFastpath.checkSplitProgram l.firPoly l.firSplit) &&
+      (Driver.firProgramEq l.firSplit l.firBase ||
+       Driver.firProgramEq (DeadJpErase.eraseProgram l.firSplit).1 l.firBase)
+    | false =>
+      Driver.firProgramEq l.firPoly l.firBase ||
+      SplitFastpath.checkSplitProgram l.firPoly l.firBase
   let worldOk := TypedWorld.checkTypedWorld s l.lowered && (Driver.typedWorldReport l).ok
   let unfusedOnlyOk := !inlineFuseEnabled
   let unfusedBigLoweredWorldOk := match l.loweredRaw? with
@@ -3155,6 +3560,10 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_strict_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedCutoverChecks_strict_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_opt_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedCutoverChecks_opt_implies_hyps
 
 /-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -764,6 +764,126 @@ theorem paramsEntry_backward_big_bound_constFold_firChain [DecidableEq F]
   exact ⟨p, d, k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf, hkBase,
     hds, hdLt, hKeys, hHints, hrun0⟩
 
+/-- Depth-capped counterpart of `paramsEntry_backward_big_bound_constFold_firChain`, accepting
+`BigBoundHookBelow ... maxDepth` (including `CertifiedBindings23Cert`), both non-empty and empty
+`BigNatPlan`, exact 0-slack `DeadJpStep`, and certified `ConstFoldStep` (`+1024` fuel slack when
+`cf = true`, `0` when `false`). -/
+theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
+    {P0 P1 P2 P3 PSplit PBase P4 : Program}
+    {fplan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel firMinFuel : Nat}
+    {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 PSplit fplan firMinFuel isDead origOf)
+    (hdj : IxCC.AiurBackend.FirPassCompose.DeadJpStep PSplit PBase)
+    {cert : ShapeCert} {cf : Bool}
+    (hcf : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 cert cf)
+    (hslack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel)
+    {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {boundFids : List FunId} {world : World F}
+    (fc : FieldCompatible64 F)
+    (lw : BigLoweredWorld (functionsOnly P4) cert sched lp bigPlan world boundFids)
+    (hbc : bigCoreProgram (functionsOnly P4) cert bigPlan = true)
+    (hix : IxVMIOWorld world)
+    {root : FunId} {fd : Fun}
+    (hfun : (functionsOnly P4).fun? root = some fd)
+    (hsz : root < (functionsOnly P4).size)
+    (hplan : fplan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc)
+    (hdesc : desc.matches (functionsOnly P4) cert root = true)
+    (hclean : paramsBigRepClean (functionsOnly P4) cert bigPlan desc root = true)
+    {entryName : String}
+    (hentry : WorldHasFn world entryName paramsEntryParamNames
+      (IxCC.AiurBackend.Lower.qualifyExprF F (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld world desc)
+    {depth bindSlope bindSlack ptrSlope ptrSlack valCap maxDepth : Nat} {ds : List F}
+    {h' H : Heap F}
+    (hBelow : Heap.Extends h' H)
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly P4) cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false →
+      BigBoundHookBelow (functionsOnly P4) cert bigPlan world boundFids
+        (some (bindSlope, bindSlack)) maxDepth)
+    (hEmpty : bigPlan.isEmpty = true → boundFids = [])
+    (hDepthCap : depth ≤ maxDepth)
+    (hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue F),
+      (bigFast (functionsOnly P4) cert).isPtrData dId = true →
+      BTVR (functionsOnly P4) cert bigPlan (bigFast (functionsOnly P4) cert) H
+        (.base (.data dId)) v w →
+      firValCtorDepth v ≤ valCap)
+    (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
+    (hfuel :
+      (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+      k ≤ firMinFuel ∧
+      ds = digestToFields d ∧
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      IxCC.Fir.run P0 k root
+        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        .ok (.lit (.nat 1)) := by
+  obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
+    paramsEntry_eval_root_N hix hreaders hentry ev
+  have hStep : ∃ k : Nat,
+      k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
+      IxCC.Fir.Shape.ValsOk cert IxCC.Fir.Shape.arrEnc (cert.fn root).params
+        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) ∧
+      IxCC.Fir.run (functionsOnly P4) k root
+        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    cases hemp : bigPlan.isEmpty with
+    | false =>
+      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
+        IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
+          hfun hdesc hclean hKeys hHints hPRel hdLt
+      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+        IxCC.AiurBackend.Sq5BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
+          fc lw hemp hbc hbud hcap (hBound hemp) (Nat.le_trans hlt hDepthCap)
+          hfun hsz hBelow hbtvrs hvalsOk evRoot
+      rw [hRetEq] at hbtvr
+      have hv1 : v = .lit (.nat 1) :=
+        IxCC.AiurBackend.IxVMCertChain.btvr_fieldNat_eq_one fc hRetFn hbtvr
+      subst hv1
+      have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
+        Nat.mul_le_mul_left (bindSlope + 1) hlt
+      exact ⟨k, by omega, hvalsOk, hrun4⟩
+    | true =>
+      have hbindNil : boundFids = [] := hEmpty hemp
+      subst hbindNil
+      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
+        paramsAndDigest_to_tvrs_valsOk hfun hdesc hKeys hHints hPRel hdLt
+      have hcore := coreProgram_of_bigCoreProgram_empty hbc hemp
+      have hcap' : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue F),
+          (bigFast (functionsOnly P4) cert).isPtrData dId = true →
+          BTVR (functionsOnly P4) cert bigPlan (bigFast (functionsOnly P4) cert) h'
+            (.base (.data dId)) v w →
+          firValCtorDepth v ≤ valCap :=
+        fun dId v w hptr hbtvr => hcap dId v w hptr (hbtvr.extend hBelow)
+      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
+        IxCC.AiurBackend.TypedBackward.typed_backward_sound_bounded fc
+          (lw.toTypedLoweredWorld hemp) hcore hfun hsz
+          (IxCC.AiurBackend.BigNatChainBridge.bigPtrEqClockBudgetRelative_to_ptrEqClockBudget
+            hbc hemp hbud hcap')
+          htvrs hvalsOk evRoot
+      have hv1 : v = .lit (.nat 1) :=
+        IxCC.AiurBackend.IxVMCertChain.tvr_fieldNat_eq_one_cc fc hRetFn htvr
+      subst hv1
+      have hdLe : depth ≤ (bindSlope + 1) * depth :=
+        Nat.le_mul_of_pos_left depth (Nat.succ_pos bindSlope)
+      have hmaxR : ptrSlope * valCap + ptrSlack ≤ Nat.max bindSlack (ptrSlope * valCap + ptrSlack) :=
+        Nat.le_max_right _ _
+      exact ⟨k, by omega, hvalsOk, hrun4⟩
+  obtain ⟨k, hk, hvalsOk, hrun4⟩ := hStep
+  have hrunBase := hcf.run_backward hvalsOk hrun4
+  have hevalBase : IxCC.Fir.evalCall PBase
+      (k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf) root
+      (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
+      IxCC.AiurBackend.StructuredEntry.run_withExports] at hrunBase
+    rwa [IxCC.Fir.run_eq] at hrunBase
+  have hkBase : k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel :=
+    Nat.le_trans (Nat.add_le_add_right (hk.trans hfuel) _) hslack
+  have h0 := IxCC.AiurBackend.FirPassCompose.evalCall_firChain_deadJp_lit hc hdj hkBase hplan hexp0 hevalBase
+  exact ⟨p, d, k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf, hkBase,
+    hds, hdLt, hKeys, hHints, by rw [IxCC.Fir.run_eq]; exact h0⟩
+
 end BigParamsBridge
 
 /-! ## Section 2b: Static Trace-ROM Depth & `hfuel` Discharge -/
@@ -1145,6 +1265,81 @@ theorem groupedClockBoundVal_le_of_checkStaticHfuel55_traceROM
   groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert
     (IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_implies_parametric hchk) hrom hrows
 
+/-- Automatic `hfuel` discharge on `cert.compiled.traceROM rom` (unfused, with optional
+certified `--const-fold` `+1024` fuel slack) from `checkStaticHfuelParametric false ... constFold = true`. -/
+theorem groupedClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM
+    {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+    (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id)
+    {constFold : Bool} {rom : Aiur.WidthROM Fp}
+    {romCap rowCap firMinFuel numRows bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hchk : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap firMinFuel
+      cert.compiled.inlined.program.functions.length
+      cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack
+      (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope romCap)
+      0 constFold = true)
+    (hrom : rom.entries.length ≤ romCap)
+    (hrows : numRows ≤ rowCap) :
+    (bindSlope + 1) * Ix.Cert.ProgramBridge.depthCallBound cert numRows +
+      Nat.max bindSlack
+        (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+          ptrSlack) +
+      IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFold ≤ firMinFuel := by
+  have hstatic :=
+    IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound_constFold hchk hrows
+  unfold IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal at hstatic
+  have hptr := ptrSlope_mul_romValDepthBound_traceROM_le cert (ptrSlope := ptrSlope) hrom
+  have hmax : Nat.max bindSlack
+        (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+          ptrSlack) ≤
+      Nat.max bindSlack
+        (ptrSlope * effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          ptrSlope romCap + ptrSlack) :=
+    Nat.max_le.mpr ⟨Nat.le_max_left _ _, Nat.le_trans (Nat.add_le_add_right hptr ptrSlack) (Nat.le_max_right _ _)⟩
+  exact Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_left hmax _) _) hstatic
+
+/-- Automatic `hfuel` discharge on `cert.compiled.traceROM rom` (`InlineFuse`, with optional
+certified `--const-fold` `+1024` fuel slack) from `checkStaticHfuelParametric true ... u32D constFold = true`. -/
+theorem inlineFuseClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM
+    {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+    (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id)
+    {constFold : Bool} {rom : Aiur.WidthROM Fp}
+    {romCap rowCap firMinFuel numRows bindSlope bindSlack ptrSlope ptrSlack u32D : Nat}
+    (hchk : IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true rowCap firMinFuel
+      cert.compiled.inlined.program.functions.length
+      cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack
+      (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope romCap)
+      u32D constFold = true)
+    (hrom : rom.entries.length ≤ romCap)
+    (hrows : numRows ≤ rowCap) :
+    (bindSlope + 1) * (8 * Ix.Cert.ProgramBridge.depthCallBound cert numRows + (15 * u32D + 22)) +
+      Nat.max bindSlack
+        (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+          ptrSlack) +
+      IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFold ≤ firMinFuel := by
+  have hstatic :=
+    IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound_constFold hchk hrows
+  unfold IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound at hstatic
+  have hptr := ptrSlope_mul_romValDepthBound_traceROM_le cert (ptrSlope := ptrSlope) hrom
+  have hmax : Nat.max bindSlack
+        (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+          ptrSlack) ≤
+      Nat.max bindSlack
+        (ptrSlope * effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums
+          ptrSlope romCap + ptrSlack) :=
+    Nat.max_le.mpr ⟨Nat.le_max_left _ _, Nat.le_trans (Nat.add_le_add_right hptr ptrSlack) (Nat.le_max_right _ _)⟩
+  have hassoc :
+      8 * Ix.Cert.ProgramBridge.depthCallBound cert numRows + (15 * u32D + 22) =
+      8 * ((numRows * cert.compiled.inlined.program.functions.length) *
+        (cert.compiled.inlined.maxExpandDepth + 1) + cert.compiled.inlined.maxExpandDepth) +
+        15 * u32D + 22 := by
+    unfold Ix.Cert.ProgramBridge.depthCallBound
+    omega
+  rw [hassoc]
+  exact Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_left hmax _) _) hstatic
+
 end StaticTraceROMBound
 
 /-! ## Section 3: Translator Agreement (`FrontRootAgreement`) & Whole-Entry `CertifiedIxVMLinked` -/
@@ -1416,7 +1611,8 @@ Generalizes `CertifiedIxVMLinked` to:
   discharge of `hDepth`, `Heap.Extends`, `valCap ≤ romValDepthBound`, and `hfuel` from CertiFRI's
   bounded `EvalFnBounded` + `HeapInROM` extraction with ZERO open `hDepth` hypothesis! -/
 structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx : Nat)
-    (argsOf : Fields8 → List (SourceValue Fp)) where
+    (argsOf : Fields8 → List (SourceValue Fp))
+    (entryDepthSlope : Nat := 1) (entryDepthSlack : Nat := 0) where
   linked : IxCC.AiurBackend.Driver.TypedLinked
   publicEntry : String
   paramsEntry : String
@@ -1430,14 +1626,21 @@ structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx 
   P1 : Program
   P2 : Program
   P3 : Program
+  PSplit : Program
+  PBase : Program
   P4 : Program
   fplan : IxCC.AiurBackend.FuelErase.FuelPlan
   minFuel : Nat
+  firMinFuel : Nat
   isDead : CtorKey → Nat → Bool
   origOf : Array FunId
-  firChain : FirChain levels.fir P1 P2 P3 P4 fplan minFuel isDead origOf
+  firChain : FirChain levels.fir P1 P2 P3 PSplit fplan firMinFuel isDead origOf
+  deadJpStep : IxCC.AiurBackend.FirPassCompose.DeadJpStep PSplit PBase
   hRetained : fplan.get? root = none
   shape : ShapeCert
+  constFoldFlag : Bool
+  constFoldStep : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 shape constFoldFlag
+  hFuelSlack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFoldFlag ≤ firMinFuel
   sched : CircuitSchedule
   lp : LoweredProgram
   boundFids : List FunId
@@ -1466,7 +1669,7 @@ structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx 
     EvalFnN linked.prepared.environment.source.world depth publicEntry
       (argsOf d) [] (.tuple []) h' →
     ∃ (dBig : Nat) (hBig' : Heap Fp),
-      dBig ≤ depth ∧
+      dBig ≤ entryDepthSlope * depth + entryDepthSlack ∧
       Heap.Extends hBig' h' ∧
       EvalFnN wBig dBig paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig'
   hFrontAgree : FrontRootAgreement front.cfg front.input.program front.cert levels idx srcRoot desc
@@ -1500,20 +1703,21 @@ def CertifiedIxVMLinked.toBelow
   P1 := c.P1
   P2 := c.P2
   P3 := c.P3
+  PSplit := c.PBase
+  PBase := c.PBase
   P4 := c.P4
   fplan := c.fplan
   minFuel := c.firMinFuel
+  firMinFuel := c.firMinFuel
   isDead := c.isDead
   origOf := c.origOf
-  firChain := by
-    have hP4Eq : c.P4 = c.PBase := by
-      have hcs := c.constFoldStep
-      rw [hNoCF] at hcs
-      cases hcs with
-      | refl h => exact h
-    exact hP4Eq ▸ c.firChain
+  firChain := c.firChain
+  deadJpStep := .refl c.PBase
   hRetained := c.hRetained
   shape := c.shape
+  constFoldFlag := false
+  constFoldStep := hNoCF ▸ c.constFoldStep
+  hFuelSlack := Nat.le_refl c.firMinFuel
   sched := c.sched
   lp := c.lp
   boundFids := c.bindings.map Prod.fst
@@ -1537,8 +1741,94 @@ def CertifiedIxVMLinked.toBelow
   hIxIO := c.hIxIO
   hReaders := c.hReaders
   hParamsEntry := c.hParamsEntry
-  hEntryTransferN := hEntryTransferN
+  hEntryTransferN := fun depth d h' ev => by
+    obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := hEntryTransferN depth d h' ev
+    exact ⟨dBig, hBig', by simpa only [Nat.one_mul, Nat.add_zero] using hdBig, hExt, evBig⟩
   hFrontAgree := c.hFrontAgree
+
+/-- **Generalized Automatic `hDepth`-Free Compiler-to-PureVerify Bridge
+(`verify_eq_one_of_evalFnBounded_opt`):**
+Supports arbitrary entry depth amplification `(entryDepthSlope, entryDepthSlack)` (`(1, 0)` unfused,
+`(8, 15 * u32D + 22)` fused), certified `DeadJpErase` (0 slack), and certified `--const-fold`
+(`+1024` fuel slack when `constFoldFlag = true`). -/
+theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    {entryDepthSlope entryDepthSlack : Nat}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf entryDepthSlope entryDepthSlack)
+    {id : String → Except String Nat}
+    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {h' : Heap Fp}
+    (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
+    (hromValid : (cert.compiled.traceROM rom).Valid)
+    (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (.tuple []) h')
+    (hMaxDepth :
+      entryDepthSlope * Ix.Cert.ProgramBridge.depthCallBound cert rows.length +
+        entryDepthSlack ≤ c.maxDepth)
+    (hFuel :
+      (c.bindSlope + 1) *
+          (entryDepthSlope * Ix.Cert.ProgramBridge.depthCallBound cert rows.length +
+            entryDepthSlack) +
+        Nat.max c.bindSlack
+          (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+            ptrSlack) +
+        IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack c.constFoldFlag ≤ c.firMinFuel) :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      let d := digestWordsOfFields8 d8
+      let p' := toPureVerifyParams p
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      (WireLift.ByteListOk p'.claim ∧
+        (∀ kv ∈ p'.consts, WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.blobs,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
+      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
+  have evN := EvalFnN.ofEvalFnBounded evB
+  obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := c.hEntryTransferN _ d8 h' evN
+  have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
+      (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
+      BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
+        (bigFast (functionsOnly c.P4) c.shape) h' (.base (.data dId)) v w →
+      firValCtorDepth v ≤
+        IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) :=
+    fun _ _ _ hptr hbtvr =>
+      IxCC.AiurBackend.BigNatChainBridge.btvr_firValCtorDepth_le_romValDepthBound
+        hromValid hcells hptr hbtvr
+  have hdBigCap : dBig ≤ c.maxDepth := hdBig.trans hMaxDepth
+  let kBudget :=
+    (c.bindSlope + 1) * dBig +
+      Nat.max c.bindSlack
+        (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+          ptrSlack)
+  have hSlack : kBudget + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack c.constFoldFlag ≤
+      c.firMinFuel := by
+    have hmul : (c.bindSlope + 1) * dBig ≤
+        (c.bindSlope + 1) *
+          (entryDepthSlope * Ix.Cert.ProgramBridge.depthCallBound cert rows.length +
+            entryDepthSlack) :=
+      Nat.mul_le_mul_left (c.bindSlope + 1) hdBig
+    dsimp only [kBudget]
+    omega
+  have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
+  obtain ⟨p, d, _, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
+    paramsEntry_backward_big_bound_constFold_firChain_below c.firChain c.deadJpStep
+      c.constFoldStep hSlack fieldCompatible64_goldilocks c.hLow
+      c.hBigCore c.hIxIO c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean
+      c.hParamsEntry c.hReaders hExt hbud c.hBound c.hEmpty hdBigCap hcap evBig (Nat.le_refl kBudget)
+  have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
+  subst hdEq
+  have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
+    hKeys hHints hdLt hrun0
+  exact ⟨p, hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_all p, hv⟩
 
 /-- **Automatic `hDepth`-Free Compiler-to-PureVerify Bridge (`verify_eq_one_of_evalFnBounded`):**
 Directly lifts any CertiFRI/Aiur-extracted `EvalFnBounded` at `depthCallBound cert rows.length`
@@ -1579,38 +1869,13 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
-  have evN := EvalFnN.ofEvalFnBounded evB
-  obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := c.hEntryTransferN _ d8 h' evN
-  have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
-      (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
-      BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
-        (bigFast (functionsOnly c.P4) c.shape) h' (.base (.data dId)) v w →
-      firValCtorDepth v ≤
-        IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) :=
-    fun _ _ _ hptr hbtvr =>
-      IxCC.AiurBackend.BigNatChainBridge.btvr_firValCtorDepth_le_romValDepthBound
-        hromValid hcells hptr hbtvr
-  have hdBigCap : dBig ≤ c.maxDepth := hdBig.trans hMaxDepth
-  have hFuelBig :
-      (c.bindSlope + 1) * dBig +
-        Nat.max c.bindSlack
-          (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
-            ptrSlack) ≤ c.minFuel := by
-    have hmul : (c.bindSlope + 1) * dBig ≤
-        (c.bindSlope + 1) * Ix.Cert.ProgramBridge.depthCallBound cert rows.length :=
-      Nat.mul_le_mul_left (c.bindSlope + 1) hdBig
-    omega
-  have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
-  obtain ⟨p, d, _, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
-    paramsEntry_backward_big_bound_firChain_below c.firChain fieldCompatible64_goldilocks c.hLow
-      c.hBigCore c.hIxIO c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean
-      c.hParamsEntry c.hReaders hExt hbud c.hBound c.hEmpty hdBigCap hcap evBig hFuelBig
-  have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
-  subst hdEq
-  have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
-    hKeys hHints hdLt hrun0
-  exact ⟨p, hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_all p, hv⟩
+      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
+    (by simpa only [Nat.one_mul, Nat.add_zero] using hMaxDepth)
+    (by
+      have h1 := Nat.add_le_add_right hFuel
+        (IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack c.constFoldFlag)
+      simpa only [Nat.one_mul, Nat.add_zero] using h1.trans c.hFuelSlack)
 
 /-- **Static Parametric `hfuel` Discharge (`verify_eq_one_of_checkStaticHfuelParametric`):**
 Discharges ALL depth, ROM-depth, and fuel hypotheses from two purely static checks:
@@ -1740,6 +2005,10 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 #guard_msgs (whitespace := lax) in
 #print axioms paramsEntry_backward_big_bound_constFold_firChain
 
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.paramsEntry_backward_big_bound_constFold_firChain_below' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms paramsEntry_backward_big_bound_constFold_firChain_below
+
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.guardedGlAdd_binding_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms guardedGlAdd_binding_sound
@@ -1751,6 +2020,10 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded
+
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
 
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

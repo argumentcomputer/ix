@@ -279,6 +279,43 @@ theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
       (CompiledVerifyBridge.groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
   exact ⟨toPureVerifyParams p, hOk, hv⟩
 
+/-- **Zero-`hDepth` Parametric `rowCap` Bounded Program Discharge (Certified `DeadJpErase` + `--const-fold`):**
+Directly checks `checkStaticHfuelParametric false rowCap c.firMinFuel ... 0 c.constFoldFlag = true`
+(accounting for the `+1024` `constFoldFuelSlack` when `c.constFoldFlag = true`). -/
+theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
+    {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf)
+    {id : String → Except String Nat}
+    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      groupedCallDepth rowCap
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false rowCap c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        0 c.constFoldFlag = true) :
+    VerifiedIxVMProgramBoundedArgsWithCap rowCap
+      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  obtain ⟨p, _, _, _, hOk, hv⟩ :=
+    c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
+      (by
+        simpa only [Nat.one_mul, Nat.add_zero] using
+          (CompiledVerifyBridge.depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
+      (by
+        simpa only [Nat.one_mul, Nat.add_zero] using
+          CompiledVerifyBridge.groupedClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM
+            cert hHfuel hromLen hrowsLen)
+  exact ⟨toPureVerifyParams p, hOk, hv⟩
+
 /-- **Zero-`hDepth` & Zero-`hbud` Parametric `rowCap` Bounded Program Discharge:**
 Also discharges `BigPtrEqClockBudgetRelative` automatically from `checkActivePtrEqCtorBounded`. -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
@@ -2023,6 +2060,10 @@ theorem shipped_ixvm_rowCap_2p30_fuel_2p55_ok :
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
+
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
