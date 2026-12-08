@@ -387,6 +387,23 @@ fn memory(t: Field, x: Field) -> Field {
   let p = match t { 0 => &x, 1 => &(x + 1), _ => &(x + 2) };
   *p
 }
+fn pair_sq(x: Field) -> (Field, Field) { (x * x, x + 1) }
+fn channel_shift(t: Field, x: Field) -> Field {
+  match t {
+    0 => { let (a, b) = pair_sq(x); a + b },
+    1 => { let tmp0 = x * x; let (a, b) = pair_sq(tmp0); a + b },
+    _ => { let tmp0 = x * x; let tmp1 = tmp0 * x; let (a, b) = pair_sq(tmp1); a + b },
+  }
+}
+fn no_poison_ret(t: Field, x: Field) -> Field {
+  let a = square(x);
+  let b = square(x + 1);
+  let c = square(x + 2);
+  let d = square(a);
+  let e = square(b);
+  let f = match t { 0 => c, 1 => d, _ => e };
+  f
+}
 fn branchless(x: Field) -> Field { let a = square(x); let b = square(x + 1); a + b }
 "
 
@@ -401,8 +418,14 @@ private def checkLookupMerging : IO Unit := do
   let triple ← get <| chip compiled "triple"
   ensure "three exclusive calls did not merge" (triple.sends.length == 1 && triple.stats.maxLookupDegree == 2)
   let ordered ← get <| chip compiled "ordered"
-  -- Only one result column aligns across these branches; the other calls stay separate.
-  ensure "compatible ordered calls did not merge" (ordered.sends.length < 4)
+  -- Channel-aware column allocation aligns both compatible call pairs across branches.
+  ensure "compatible ordered calls did not align and merge" (ordered.sends.length == 2)
+  let channelShift ← get <| chip compiled "channel_shift"
+  ensure "channel-aware allocation failed to align shifted multi-word call results"
+    (channelShift.sends.length == 1 && channelShift.stats.maxLookupDegree == 2)
+  let noPoisonRet ← get <| chip compiled "no_poison_ret"
+  ensure "lookup merging poisoned degree-1 chip via branch outputs"
+    (noPoisonRet.stats.maxLookupDegree ≤ 1)
   let unitOrdered ← get <| chip compiled "unit_ordered"
   ensure "exclusive calls across an inactive gap did not merge" (unitOrdered.sends.length == 2)
   let independent ← get <| chip compiled "independent"
@@ -426,6 +449,14 @@ private def checkLookupMerging : IO Unit := do
         checkCase program compiled "triple" [.field t, .field x] (.field result) (result == value * value)
         checkCase program compiled "memory" [.field t, .field x] (.field result) (result == value)
           ⟨[(0, .field value)]⟩
+        let shiftedArg := if t == 0 then x else if t == 1 then x * x else x * x * x
+        let shiftedRes := shiftedArg * shiftedArg + shiftedArg + 1
+        checkCase program compiled "channel_shift" [.field t, .field x] (.field result) (result == shiftedRes)
+        let a := x * x
+        let b := (x + 1) * (x + 1)
+        let c := (x + 2) * (x + 2)
+        let npRes := if t == 0 then c else if t == 1 then a * a else b * b
+        checkCase program compiled "no_poison_ret" [.field t, .field x] (.field result) (result == npRes)
       let claim : Circuit.Message K := ⟨"triple", [.field t, .field x], .field (value * value)⟩
       let some rows := rowsFor program compiled.system ⟨[]⟩ 4 claim |
         throw (IO.userError "merged lookup rows missing")
