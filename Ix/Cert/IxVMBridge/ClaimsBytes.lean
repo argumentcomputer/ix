@@ -1,7 +1,7 @@
 import Ix.Cli.FormalAiur
 import CertiFriProofs.P3.WireRoundTrip
 import CertiFriProofs.P3.Goldilocks
-import Ix.IxVM.Refinement.Statement
+import Ix.Cert.IxVMBridge.Digest
 import Ix.Cert.MultiStark.FieldModel
 
 set_option autoImplicit false

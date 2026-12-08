@@ -1,4 +1,5 @@
 import Ix.IxVM.Refinement.Claim
+import Ix.Cert.IxVMBridge.Digest
 import Aiur.Generic.Observe
 import IxVM
 import Aiur.Optimized.Observed
@@ -95,21 +96,8 @@ open Aiur.Generic.SourceSemantics (Call)
 
 /-! ## Public input -/
 
-/-- `verify_claim`'s public input: the claim digest as eight field elements. -/
-abbrev Digest := Fin 8 → IxVM.F
-
-/-- **A digest as `verify_claim`'s public input**: eight words, word `i` the
-little-endian value of bytes `4i … 4i+3` (`Blake3::pack_digest` of the
-digest's words; `IxVM.ClaimHarness.packedDigestKey` on the host). Each word
-is below `2^32`, so packing is injective on 32-byte digests. -/
-def packDigest (a : Address) : Digest := fun i =>
-  let byte (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
-  ((byte (4 * i.val) + 256 * byte (4 * i.val + 1) + 65536 * byte (4 * i.val + 2) +
-    16777216 * byte (4 * i.val + 3) : Nat) : IxVM.F)
-
-/-- The source value of a `[Field; 8]` argument. -/
-def digestValue (d : Digest) : Aiur.SourceValue IxVM.F :=
-  .tuple (List.ofFn fun i => .field (d i))
+-- `IxVM.Refinement.Digest`, `IxVM.Refinement.packDigest`, and `IxVM.Refinement.digestValue`
+-- are defined in `Ix.Cert.IxVMBridge.Digest` and re-exported here in `namespace IxVM.Refinement`.
 
 /-- The entry the statements are about. -/
 def verifyClaim : String := "IxVM::verify_claim"
