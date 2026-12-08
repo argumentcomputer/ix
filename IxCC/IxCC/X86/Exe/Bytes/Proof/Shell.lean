@@ -138,14 +138,17 @@ variable {input : X86.Exe.Input} (ce : Certified input)
 /-- The driver of `cx_init`'s call at `baddr ce 8 9` (return address `baddr ce 8 10`),
 from the state `s₀` at the call. -/
 def byteInitDriver (s₀ : ByteEval.State) : Driver :=
-  bytesDriverAt input.layout ce.plan.placement.textOffset (byteAddr ce 8 10)
-    s₀.core.memory.bytes s₀.flags s₀.core.registers
+  { bytesDriverAt input.layout ce.plan.placement.textOffset (byteAddr ce 8 10)
+      s₀.core.memory.bytes s₀.flags s₀.core.registers with
+    otherXmm := s₀.core.xmms }
 
 /-- The root's call site at `baddr ce 10 10` (return address `baddr ce 10 11`): the
-flags the shell's last compare left, and the registers of `cx_init`'s call with `rax`,
-`r10` and `r11` zero (the shell clears them). -/
-def byteRootSite (s₀ : ByteEval.State) (fl : ByteEval.Flags) : Driver.Site :=
-  ⟨baddr ce 10 11, fl, ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0⟩
+flags the shell's last compare left, the registers of `cx_init`'s call with `rax`,
+`r10` and `r11` zero (the shell clears them), and the XMM bank `xmms` the process
+holds at the root's call. -/
+def byteRootSite (s₀ : ByteEval.State) (fl : ByteEval.Flags) (xmms : XMMRegisters := s₀.core.xmms) :
+    Driver.Site :=
+  ⟨baddr ce 10 11, fl, ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0, xmms⟩
 
 theorem byteInitDriver_ok (s₀ : ByteEval.State) :
     (byteInitDriver ce s₀).Ok ce.plan.placement.textSize := by
@@ -156,10 +159,12 @@ theorem byteInitDriver_ok (s₀ : ByteEval.State) :
     have h := byteAddr_term_in ce (b := 8) (by decide)
     rw [BBk.block_callInit] at h
     exact byteAddr_below ce h
-  exact (bytesDriverAt_canonicalOk input.layout ff.layoutCheck hlo hhi _ _ _).toOk
+  have h := (bytesDriverAt_canonicalOk input.layout ff.layoutCheck hlo hhi s₀.core.memory.bytes s₀.flags
+    s₀.core.registers).toOk
+  exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
-theorem byteRootDriver_ok (s₀ : ByteEval.State) (fl : ByteEval.Flags) :
-    ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).Ok ce.plan.placement.textSize := by
+theorem byteRootDriver_ok (s₀ : ByteEval.State) (fl : ByteEval.Flags) (xmms : XMMRegisters := s₀.core.xmms) :
+    ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl xmms)).Ok ce.plan.placement.textSize := by
   have ff := byteFileFacts ce
   have hlo : fileBase + ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ byteAddr ce 10 11 := by
     unfold byteAddr; have := ff.textEnd; have := ff.dataEnd; omega
@@ -168,7 +173,7 @@ theorem byteRootDriver_ok (s₀ : ByteEval.State) (fl : ByteEval.Flags) :
     rw [BBk.block_callRoot] at h
     exact byteAddr_below ce h
   have h := (bytesDriverAt_canonicalOk input.layout ff.layoutCheck hlo hhi s₀.core.memory.bytes
-    (byteRootSite ce s₀ fl).flags (byteRootSite ce s₀ fl).other).toOk
+    (byteRootSite ce s₀ fl xmms).flags (byteRootSite ce s₀ fl xmms).other).toOk
   exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
 
