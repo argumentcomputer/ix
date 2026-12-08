@@ -37,10 +37,11 @@ abbrev Bounded (cs : List (Call F)) : Prop := FieldArgsBounded cs callBound
 /-- The shard count `n` is in `1 ..= 2^16` (`StarkVerifier::assert_shard_count_ok`). -/
 def shardCountOk (n : Nat) : Nat := if n == 0 || n > 65536 then 0 else 1
 
-/-- The lookup counts of the key and the row bounds of the headers
+/-- The lookup counts of the key, `S7-02` call-pull lane cap, and the row bounds of the headers
 (`StarkVerifier::assert_batch_bounds`). -/
 def batchBoundsOk (S : SysKey) (H : ShardHeaderList) : Nat :=
   if lookupsCountOk S.circuits == 0 then 0
+  else if circuitCallPullsOk S.circuits == 0 then 0
   else batchRowsOk (circuitRowWeights S.circuits) H 0
 
 /-- Every closure pull names a ROM width of the key, and there are at most
@@ -134,14 +135,15 @@ def BatchBoundsLeaf : Prop :=
     ObsFn W "StarkVerifier::assert_batch_bounds" [sv, hv] h r h' cs → Bounded cs →
     Heap.Extends h h' ∧ (r = .field 1 → batchBoundsOk S H = 1)
 
-/-- `StarkVerifier::assert_row_budget(sys, headers)`. -/
+/-- `StarkVerifier::assert_row_budget(sys, headers)` (binary `L = 5` budget, matching
+`rowBudgetOkWithFloor 0`; combined with `logBlowup = 2` from shard 0, yields `rowBudgetOk`). -/
 def RowBudgetLeaf : Prop :=
   ∀ {S : SysKey} {H : ShardHeaderList} {sv hv r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)},
     RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
     batchBoundsOk S H = 1 →
     ObsFn W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ (r = .field 1 → rowBudgetOk S H = 1)
+    Heap.Extends h h' ∧ (r = .field 1 → rowBudgetOkWithFloor 0 S H = 1)
 
 /-- `StarkVerifier::assert_closure_pairs(messages, 0, 0)`. -/
 def ClosurePairsLeaf : Prop :=

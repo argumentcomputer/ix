@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.Refine.SysDes.Circuit
 import IxCCAiur.Compression.Refine.SysDes.VkHash
 import IxCCAiur.Compression.Refine.SysDes.VkSize
+import IxCCAiur.Compression.Refine.StarkVerifier.OodQd
 
 /-! # The verifying key (`Refine.SysDes.System`)
 
@@ -216,6 +217,44 @@ def hasCommitOf : OptCommit → Nat
   | .noCommit => 0
   | .someCommit _ => 1
 
+/-- **`SystemDeserialize::assert_circuits_qd_ok`** refines `StarkWire.assertCircuitsQdOk`. -/
+private theorem assert_circuits_qd_ok_obs : ∀ (cs : SysCircuitList) {maxQd : Nat}
+    {cp r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
+    maxQd < 2 ^ 31 → RepSysCircuitList h cs cp →
+    ObsFn W "SystemDeserialize::assert_circuits_qd_ok" [cp, natV maxQd] h r h' calls →
+    h' = h ∧ r = .field 1 ∧ assertCircuitsQdOk cs maxQd = 1 := by
+  intro cs
+  induction cs with
+  | nil =>
+    intro maxQd cp r h h' calls _ hc ob
+    unfold RepSysCircuitList at hc; rw [sysCircuitNodeEnum_eq] at hc
+    rcases MultiStarkSource.Aggregate.Obs.«SystemDeserialize::assert_circuits_qd_ok».obs ob with
+      ⟨_, hr, hh, _⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, _⟩
+    · exact ⟨hh, hr, rfl⟩
+    · obtain ⟨_, _, eq, _, _⟩ := StarkVerifier.repList_cons_inv hc ld; cases eq
+  | cons c rest ih =>
+    intro maxQd cp r h h' calls hmax hc ob
+    unfold RepSysCircuitList at hc; rw [sysCircuitNodeEnum_eq] at hc
+    rcases MultiStarkSource.Aggregate.Obs.«SystemDeserialize::assert_circuits_qd_ok».obs ob with
+      ⟨ld, _, _, _⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, eqd, hadd, hlt, hlt1, erec, _⟩
+    · cases StarkVerifier.repList_nil_inv hc ld
+    · obtain ⟨hcc, hrest⟩ := VkDigest.repConsParts hc ld
+      obtain ⟨_, _, _, hmk, -, -, -, -, hmdC, -⟩ := hcc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
+      obtain ⟨rfl, rfl⟩ := StarkVerifier.quotient_degree_of_refines hmdC eqd.erase
+      rw [← sysQuotientDegreeOf_eq] at hlt
+      have hqdLe : sysQuotientDegreeOf c.maxDegree ≤ 32 := by
+        unfold sysQuotientDegreeOf; split_ifs <;> omega
+      obtain rfl := natV_add_one hadd
+      obtain ⟨hltQd, rfl⟩ := lessThanFields_one (canon_of_lt32 (by omega))
+        (canon_of_lt32 (by omega)) hlt hlt1
+      rw [← sysCircuitNodeEnum_eq] at hrest
+      obtain ⟨rfl, hr, hok⟩ := ih hmax hrest erec
+      refine ⟨rfl, hr, ?_⟩
+      unfold assertCircuitsQdOk
+      simp [show sysQuotientDegreeOf c.maxDegree ≤ maxQd by omega, hok]
+
 /-- **`read_system(s)`** reads the verifying key: the mirror's `readSystemOpen`. -/
 theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hs : Stream h l s)
@@ -224,11 +263,16 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
       readSystemOpen (ofBytes l) = { ok := 1, val := key, rest := ofBytes l' } ∧
       r = .tuple [sysV, q] ∧ RepSys h' key sysV ∧ Stream h' l' q := by
   obtain ⟨m_zvjg, _, x_proto_ver, x_i0, m_rokh, _, x_ext_deg, x_i1, m_pamd, _, x_fri, x_i2,
-    m_olin, _, x_vk, x_i3, m_dksw, _, x_params, x_plimbs, x_j, m_wedb, _, x_n, x_nlimb, x_j1,
-    m_mkzo, _, x_circuits, x_climbs, x_j2, x_material, vcheck, mCheck, _, m_azlr, _, x_commit, x_j3, v_wgcj, m_cryb, _, m_urai, _,
+    m_olin, _, x_vk, x_i3, m_dksw, _, x_plimbs, x_j, m_wedb, _, x_n, x_nlimb, x_j1,
+    m_mkzo, _, x_circuits, x_climbs, x_j2, x_material, vcheck, mCheck, _,
+    x_lb, x_ch, x_lf, x_la, x_nq, x_cp, x_qp, x_pin,
+    v_lb1, m_lb1, _, v_lb2, m_lb2, _, v_qd, m_qd, _, v_p2, m_p2, _,
+    m_azlr, _, x_commit, x_j3, v_wgcj, m_cryb, _, m_urai, _,
     x_indices, x_j4, v_cush, m_ksvf, _, v_ucor, m_kfym, y_exmp, _, m_kwhi, m_vxxg, m_kqyn, m_vzhr,
     m_zcix, m_wnlo, m_apvy, v_hpwq, m_smgo, v_uond, m_ejau, v_whpu, m_zxqo, v_fucg, m_ezjy, v_ajru,
-    m_ztgh, _, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, hDigest, h11, h12, h13, h14, h15, h16, h17, h18, h19,
+    m_ztgh, _, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, hDigest,
+    hlb1, hlb1_eq, hlb2, hlb2_eq, hp2, hqd, hqd_eq,
+    h11, h12, h13, h14, h15, h16, h17, h18, h19,
     h20, h21, h22, h23, h24, h25, h26, h27, h28, h29, h30, h31, h32, h33, h34, h35, _⟩ :=
     MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_system».obs ev
   -- the header
@@ -242,7 +286,9 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
   have hf1 : u16 f0 f1 = 1 :=
     natCast_inj (canonU16 f0 f1) (canon_of_lt32 (by omega)) (by simpa using Value.field.inj h6)
   obtain ⟨rfl, d, l4, hmd, rfl, hdok, q4⟩ := vk_digest_step q3 h7
-  obtain ⟨extp, prm, lim, l5, hmp, hpin, ⟨rfl, hpc⟩, hrlim, q5⟩ := read_sys_params_step_pinned q4 h8
+  obtain ⟨extp, prm, lim, l5, hmp, hpin, ⟨hparEq, hpc⟩, hrlim, q5⟩ := read_sys_params_step_pinned q4 h8
+  simp only [sysParamsV, Value.construct.injEq, List.cons.injEq, true_and, and_true] at hparEq
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hparEq
   obtain ⟨rfl, n0, n1, l6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h9
   -- circuits, commitment, indices and the trailer
   obtain ⟨parsedExt, cl, clim, l7, cv, lv, q7', material, mp, hmc, hrc, rc, rl, qs, rm⟩ :=
@@ -252,6 +298,19 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
   have fits := readSysCircuitsN_hash_input_size (ofBytes l6) (u16_lt n0 n1)
   rw [hmc] at fits
   obtain ⟨checkedExt, digestOk⟩ := VkDigest.assert_digest_refines hdok (canonU16 n0 n1) rm fits hDigest
+  -- blowup range (`1 ≤ logBlowup ≤ 4`) and per-circuit quotient-degree check
+  rw [field_zero_natV] at hlb1
+  obtain ⟨hlbPos, rfl⟩ := lessThanFields_one (canon_of_lt32 (by omega)) hpc.1 hlb1 hlb1_eq
+  rw [show (Value.field 5 : SourceValue F) = natV 5 by simp [natV]] at hlb2
+  obtain ⟨hlbLt5, rfl⟩ := lessThanFields_one hpc.1 (canon_of_lt32 (by omega)) hlb2 hlb2_eq
+  obtain ⟨rfl, rfl⟩ := StarkVerifier.pow2_refines_b prm.logBlowup hpc.1 hp2
+  have hpowEq : CompressWrapPure.pow2NatExact prm.logBlowup = pow2Lb prm.logBlowup := by
+    have h14 : 1 ≤ prm.logBlowup ∧ prm.logBlowup ≤ 4 := ⟨by omega, by omega⟩
+    interval_cases prm.logBlowup <;> decide
+  have hpowLe : pow2Lb prm.logBlowup < 2 ^ 31 := by
+    unfold pow2Lb; split_ifs <;> omega
+  rw [hpowEq] at hqd
+  obtain ⟨rfl, _, hqdOk⟩ := assert_circuits_qd_ok_obs cl hpowLe (repSysCircuitList_mono checkedExt rc) hqd
   have extc := parsedExt.trans checkedExt
   have hrepc := repSysCircuitList_mono checkedExt rc
   have hrepcl := repU64List_mono checkedExt rl
@@ -339,9 +398,11 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
             (.cons d.d0 (.cons d.d1 (.cons d.d2 (.cons d.d3 (.cons (limb16 n0 n1) clim))))))),
       circuits := cl, prepCommit := oc, prepIndices := is },
     l9, _, _, ?_, rfl, ?_, stream_mono (Heap.Extends.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩ extt) q9⟩
-  · cases oc <;> simp only [hasCommitOf] at hmi <;>
-      simp [readSystemOpen, readU16LE_bytes, hp7, he3, hf1, hmd, hmp, hpin, readU16Limb_bytes, hmc, hmo,
-        hmi, htrail, digestOk, limbOne, u64Zero]
+  · have hlb1' : ¬ prm.logBlowup < 1 := by omega
+    have hlb4' : ¬ 4 < prm.logBlowup := by omega
+    cases oc <;> simp only [hasCommitOf] at hmi <;>
+      simp [readSystemOpen, readU16LE_bytes, hp7, he3, hf1, hmd, hmp, hpin, hlb1', hlb4', hqdOk,
+        readU16Limb_bytes, hmc, hmo, hmi, htrail, digestOk, limbOne, u64Zero]
   · refine ⟨_, _, _, _, rfl, hpc, ?_,
       repSysCircuitList_mono ((exto.trans exti).trans
         (Heap.Extends.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩ extt)) hrepc,

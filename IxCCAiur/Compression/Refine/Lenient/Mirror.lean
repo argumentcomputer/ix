@@ -328,13 +328,15 @@ def verifyBatchWithFloorF (fuel : Nat) (enforceFloor : Nat) (sys : SysKey) (batc
   if numShards == 0 || numShards > 65536 then bad
   else if shardProofListLen batch.proofs != numShards then bad
   else if lookupsCountOk sys.circuits == 0 then bad
+  else if circuitCallPullsOk sys.circuits == 0 then bad
   else if batchRowsOk (circuitRowWeights sys.circuits) batch.headers 0 == 0 then bad
-  else if rowBudgetOk sys batch.headers == 0 then bad
+  else if rowBudgetOkWithFloor enforceFloor sys batch.headers == 0 then bad
   else if assertClosurePairs batch.messages u64Zero u64Zero 0 == 0 then bad
   else
     let romWidths := systemRomWidths sys.circuits
     let cw := assertClosureWidthsLoop batch.messages romWidths 0
     if cw.fst == 0 || cw.snd > numShards * natListLen romWidths then bad
+    else if assertUnsegmentedRomShardsOk sys.circuits batch.headers == 0 then bad
     else
       let bch := batchChallengesF fuel sys batch.headers batch.messages batch.pinned
       if bch.ok == 0 then bad

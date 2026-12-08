@@ -418,52 +418,281 @@ pub fn check_batch_max_log_degree(
 /// `Ix.Cert.MultiStark.Preamble`.
 pub const MAX_CLOSURE_PAIRS: usize = 65536;
 
-/// Extract the ROM payload width from a segmented `<ROM:w>` circuit's
-/// `MEMSEG = 16` lookup (`args = [Const(16), Const(w), ...]`).
-pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
-  use multi_stark::graph::Node;
-  for lookup in &circuit.graph.lookups {
-    if lookup.args.len() == 3 {
-      let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-      let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-      if let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w)
-        && *c == Val::from_u64(MEMSEG)
-      {
-        return Some(width.as_canonical_u64());
-      }
-    }
-  }
-  None
+/// Return `true` iff `c` lies in the upper half of Goldilocks (`c > (p - 1)/2`),
+/// representing a small negative constant (`-1 = p - 1`, `-2 = p - 2`, ...).
+#[inline]
+fn is_negative_const(c: Val) -> bool {
+  c.as_canonical_u64() > Val::ORDER_U64 / 2
 }
 
-/// Extract the ROM payload width from a `<ROM:w>` circuit, either segmented
-/// (via its `MEMSEG = 16` lookup) or unsegmented (no preprocessed table,
-/// non-empty lookups, and every lookup is a `ROM = 2` pull with `3 + w`
-/// arguments for the same width `w`).
+/// Return `Some(col.index)` iff `nodes[id]` is `Var(Main, Current, col.index)`.
+fn main_cur_col(
+  nodes: &[multi_stark::graph::Node<Val>],
+  id: usize,
+) -> Option<u32> {
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+  };
+  match nodes.get(id) {
+    Some(Node::Var(col))
+      if col.source == Column::Main && col.offset == RowOffset::Current =>
+    {
+      Some(col.index)
+    },
+    _ => None,
+  }
+}
+
+/// Return `Some(col.index)` iff `nodes[id]` is `Neg(Var(Main, Current, col.index))`
+/// or `Sub(Const(0), Var(Main, Current, col.index))`.
+fn neg_main_cur_col(
+  nodes: &[multi_stark::graph::Node<Val>],
+  id: usize,
+) -> Option<u32> {
+  use multi_stark::graph::Node;
+  match nodes.get(id) {
+    Some(Node::Neg(inner)) => main_cur_col(nodes, inner.0 as usize),
+    Some(Node::Sub(z, inner))
+      if matches!(nodes.get(z.0 as usize), Some(Node::Const(c)) if *c == Val::ZERO) =>
+    {
+      main_cur_col(nodes, inner.0 as usize)
+    },
+    _ => None,
+  }
+}
+
+/// Analyze a circuit's expression DAG in a single O(`nodes.len()`) pass,
+/// returning `(const_val, is_negated)` for every node:
+/// - `const_val[i]` folds pure-constant subexpressions (`Const`, `Neg`, `Add`,
+///   `Sub`, `Mul`);
+/// - `is_negated[i]` is `true` iff node `i` represents a negated / negative-sign
+///   multiplicity (catching `Neg(_)`, `Sub(Const(0), _)`, `Mul(Const(p-1), _)`,
+///   `Add(Neg(_), Const(0))`, `Sub(Neg(_), Const(0))`, `Mul(Const(1), Neg(_))`,
+///   `Mul(Var(sel), Neg(_))`, `Add(Neg(_), Neg(_))`, constant-folded negative
+///   multipliers such as `Mul(Sub(Const(1), Const(2)), _)`, etc.) while
+///   remaining `false` for constant zero, positive `Var(Main)` enables,
+///   `Const(1)`, and branch-guard enables such as `Sub(Const(1), Var)` or
+///   `Add(Const(1), Mul(Const(p-1), Var))`.
+fn analyze_multiplicity_nodes(
+  nodes: &[multi_stark::graph::Node<Val>],
+) -> (Vec<Option<Val>>, Vec<bool>) {
+  use multi_stark::graph::Node;
+  let mut const_val = vec![None; nodes.len()];
+  let mut is_negated = vec![false; nodes.len()];
+  for (i, node) in nodes.iter().enumerate() {
+    match *node {
+      Node::Const(c) => {
+        const_val[i] = Some(c);
+        is_negated[i] = is_negative_const(c);
+      },
+      Node::Neg(a) => {
+        let ai = a.0 as usize;
+        if ai < i {
+          const_val[i] = const_val[ai].map(|x| -x);
+          is_negated[i] = if let Some(c) = const_val[i] {
+            is_negative_const(c)
+          } else {
+            const_val[ai] != Some(Val::ZERO) && !is_negated[ai]
+          };
+        }
+      },
+      Node::Add(a, b) => {
+        let (ai, bi) = (a.0 as usize, b.0 as usize);
+        if ai < i && bi < i {
+          const_val[i] =
+            const_val[ai].zip(const_val[bi]).map(|(x, y)| x + y);
+          is_negated[i] = if let Some(c) = const_val[i] {
+            is_negative_const(c)
+          } else if const_val[ai] == Some(Val::ZERO) {
+            is_negated[bi]
+          } else if const_val[bi] == Some(Val::ZERO) {
+            is_negated[ai]
+          } else {
+            is_negated[ai] && is_negated[bi]
+          };
+        }
+      },
+      Node::Sub(a, b) => {
+        let (ai, bi) = (a.0 as usize, b.0 as usize);
+        if ai < i && bi < i {
+          const_val[i] =
+            const_val[ai].zip(const_val[bi]).map(|(x, y)| x - y);
+          is_negated[i] = if let Some(c) = const_val[i] {
+            is_negative_const(c)
+          } else if const_val[ai] == Some(Val::ZERO) {
+            const_val[bi] != Some(Val::ZERO) && !is_negated[bi]
+          } else if const_val[bi] == Some(Val::ZERO) {
+            is_negated[ai]
+          } else {
+            false
+          };
+        }
+      },
+      Node::Mul(a, b) => {
+        let (ai, bi) = (a.0 as usize, b.0 as usize);
+        if ai < i && bi < i {
+          const_val[i] =
+            const_val[ai].zip(const_val[bi]).map(|(x, y)| x * y);
+          is_negated[i] = if let Some(c) = const_val[i] {
+            is_negative_const(c)
+          } else if const_val[ai] == Some(Val::ZERO)
+            || const_val[bi] == Some(Val::ZERO)
+          {
+            false
+          } else {
+            is_negated[ai] ^ is_negated[bi]
+          };
+        }
+      },
+      Node::Var(_)
+      | Node::Public(_)
+      | Node::IsFirstRow
+      | Node::IsLastRow
+      | Node::IsTransition => {},
+    }
+  }
+  (const_val, is_negated)
+}
+
+/// Extract the ROM payload width from a canonical segmented `<ROM:w>` circuit
+/// matching `rom.rs:143-290`:
+/// - `preprocessed_height == 0`,
+/// - every lookup in `circuit.graph.lookups` is either:
+///   1. a `ROM = 2` receive pull (`Neg(Var(Main, Cur, _))` or
+///      `Sub(Const(0), Var(Main, Cur, _))`, `args = [Const(2), Const(w), ...]`,
+///      `args.len() == w + 3`), OR
+///   2. a `MEMSEG = 16` boundary push (`Var(Main, Cur, active_col)`,
+///      `args = [Const(16), Const(w), ptr]` with `ptr` referencing `Main`), OR
+///   3. a `MEMSEG = 16` boundary pull (`Neg(Var(Main, Cur, active_col))` or
+///      `Sub(Const(0), Var(Main, Cur, active_col))`,
+///      `args = [Const(16), Const(w), ptr]` with `ptr` referencing `Main`),
+/// - all lookups share the same payload width `w`,
+/// - there is exactly 1 `MEMSEG` push and 1 `MEMSEG` pull on the same `Main`
+///   `active` column,
+/// - `lanes = rom_pulls` is either `1` (scalar layout) or `rom_lanes(w)`
+///   (vectorized layout), so `lookups.len() == lanes + 2`, and
+/// - `main_width == 1 + lanes * (w + 2)` (`3 + w` when `lanes == 1`).
+///
+/// An inert dummy `MEMSEG = 16` lookup (e.g. `mult = Const(0)`,
+/// `args = [Const(16), Const(w), Const(0)]`), a `preprocessed_height > 0`
+/// circuit, or a `CALL`-pull function chip can never satisfy this check.
+pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
+  use multi_stark::graph::Node;
+  if circuit.preprocessed_height != 0 || circuit.graph.lookups.len() < 3 {
+    return None;
+  }
+  let nodes = &circuit.graph.nodes;
+  let mut rom_width: Option<u64> = None;
+  let mut rom_pulls = 0usize;
+  let mut memseg_push_col: Option<u32> = None;
+  let mut memseg_pull_col: Option<u32> = None;
+
+  for lookup in &circuit.graph.lookups {
+    if lookup.args.len() < 3 {
+      return None;
+    }
+    let ch = nodes.get(lookup.args[0].0 as usize);
+    let w = nodes.get(lookup.args[1].0 as usize);
+    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
+      return None;
+    };
+    let w_val = width.as_canonical_u64();
+    match rom_width {
+      None => rom_width = Some(w_val),
+      Some(prev) if prev != w_val => return None,
+      Some(_) => {},
+    }
+    let mult_idx = lookup.multiplicity.0 as usize;
+    if *c == Val::from_u64(ROM) {
+      if neg_main_cur_col(nodes, mult_idx).is_none() {
+        return None;
+      }
+      if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
+        != Some(lookup.args.len())
+      {
+        return None;
+      }
+      rom_pulls += 1;
+    } else if *c == Val::from_u64(MEMSEG) {
+      if lookup.args.len() != 3 {
+        return None;
+      }
+      if !any_node_references_main(nodes, [lookup.args[2].0 as usize]) {
+        return None;
+      }
+      if let Some(col) = main_cur_col(nodes, mult_idx) {
+        if memseg_push_col.is_some() {
+          return None;
+        }
+        memseg_push_col = Some(col);
+      } else if let Some(col) = neg_main_cur_col(nodes, mult_idx) {
+        if memseg_pull_col.is_some() {
+          return None;
+        }
+        memseg_pull_col = Some(col);
+      } else {
+        return None;
+      }
+    } else {
+      return None;
+    }
+  }
+
+  let w_val = rom_width?;
+  let w_usize = usize::try_from(w_val).ok()?;
+  let (Some(push_col), Some(pull_col)) = (memseg_push_col, memseg_pull_col)
+  else {
+    return None;
+  };
+  if push_col != pull_col {
+    return None;
+  }
+  if rom_pulls != 1 && rom_pulls != rom_lanes(w_usize) {
+    return None;
+  }
+  let expected_main_width = w_usize
+    .checked_add(2)
+    .and_then(|s| s.checked_mul(rom_pulls))
+    .and_then(|n| n.checked_add(1))?;
+  if circuit.main_width != expected_main_width {
+    return None;
+  }
+  Some(w_val)
+}
+
+/// Extract the ROM payload width from a `<ROM:w>` circuit, either canonical
+/// segmented (via [`circuit_memseg_width`]) or unsegmented (no preprocessed
+/// table, non-empty lookups, and every lookup is a `ROM = 2` receive pull
+/// with `3 + w` arguments for the same width `w` — accepting `Neg(_)`,
+/// `Sub(Const(0), _)`, and algebraically equivalent negations).
 pub(crate) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
   if let Some(w) = circuit_memseg_width(circuit) {
     return Some(w);
   }
-  use multi_stark::graph::Node;
   if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
     return None;
   }
+  let (const_val, is_negated) =
+    analyze_multiplicity_nodes(&circuit.graph.nodes);
   let mut rom_width: Option<u64> = None;
   for lookup in &circuit.graph.lookups {
-    let Some(Node::Neg(_)) =
-      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
-    else {
+    if !is_negated
+      .get(lookup.multiplicity.0 as usize)
+      .copied()
+      .unwrap_or(false)
+    {
       return None;
-    };
+    }
     if lookup.args.len() < 3 {
       return None;
     }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
+    let ch = const_val.get(lookup.args[0].0 as usize).copied().flatten();
+    let w = const_val.get(lookup.args[1].0 as usize).copied().flatten();
+    let (Some(c), Some(width)) = (ch, w) else {
       return None;
     };
-    if *c != Val::from_u64(ROM) {
+    if c != Val::from_u64(ROM) {
       return None;
     }
     let w_val = width.as_canonical_u64();
@@ -543,11 +772,13 @@ fn node_references_main(
 
 /// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
 /// preprocessed lookup that cannot be safely split across multiple shards:
-/// no `MEMSEG = 16` boundary lookup, and EITHER:
+/// not a canonical segmented `<ROM:w>` circuit ([`circuit_memseg_width`]), and
+/// EITHER:
 ///
-/// 1. At least one lookup whose multiplicity is `Node::Neg(_)` or
-///    `Node::Sub(Const(0), _)` with `args = [Const(ROM), Const(w), ...]` and
-///    `args.len() == w + 3` (standalone `<ROM:w>`, `WideStage.romCircuit`,
+/// 1. At least one lookup whose multiplicity is negated (`Neg(_)`,
+///    `Sub(Const(0), _)`, `Mul(Const(p-1), _)`, `Add(Neg(_), Const(0))`, etc.
+///    per [`analyze_multiplicity_nodes`]) on channel `ROM = 2`
+///    (standalone `<ROM:w>`, `WideStage.romCircuit`,
 ///    `VectorRom.vectorRomCircuit`); OR
 /// 2. `circuit.preprocessed_height > 0` and at least one lookup in
 ///    `circuit.graph.lookups` has an `arg` whose expression DAG transitively
@@ -556,37 +787,27 @@ fn node_references_main(
 ///    `SingleCircuit.pack`).
 ///
 /// Read-only fixed map tables (`UInt8`, `FixedIxvmKey`, etc.) only reference
-/// `Column::Main` in `lookup.multiplicity` — never in `lookup.args` — so rule
-/// (2) has zero false positives on multi-shard `IxVM` / `Aggregation` keys.
+/// `Column::Main` in `lookup.multiplicity` — never in `lookup.args` — and
+/// normal function chips only emit positive-multiplicity `ROM = 2` pushes, so
+/// both rules have zero false positives on multi-shard `IxVM` / `Aggregation`
+/// keys.
 pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
   if circuit_memseg_width(circuit).is_some() {
     return false;
   }
-  use multi_stark::graph::Node;
+  let (const_val, is_negated) =
+    analyze_multiplicity_nodes(&circuit.graph.nodes);
   for lookup in &circuit.graph.lookups {
-    let is_pull = match circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
+    if !is_negated
+      .get(lookup.multiplicity.0 as usize)
+      .copied()
+      .unwrap_or(false)
+      || lookup.args.is_empty()
     {
-      Some(Node::Neg(_)) => true,
-      Some(Node::Sub(z, _)) => matches!(
-        circuit.graph.nodes.get(z.0 as usize),
-        Some(Node::Const(c)) if *c == Val::ZERO
-      ),
-      _ => false,
-    };
-    if !is_pull || lookup.args.len() < 3 {
       continue;
     }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
-      continue;
-    };
-    if *c != Val::from_u64(ROM) {
-      continue;
-    }
-    let w_val = width.as_canonical_u64();
-    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
-      == Some(lookup.args.len())
+    if const_val.get(lookup.args[0].0 as usize).copied().flatten()
+      == Some(Val::from_u64(ROM))
     {
       return true;
     }
@@ -613,23 +834,46 @@ pub fn has_unsegmented_rom(circuits: &[Circuit<Val>]) -> bool {
 
 /// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` accounting:
 /// - `1` for preprocessed fixed-table circuits;
-/// - `K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both segmented
-///   and unsegmented, where `main_width == 1 + K * (w + 2)`);
-/// - the count of `CALL`-channel receive pulls (`>= 1`) for non-preprocessed,
-///   non-ROM function circuits (`1` for scalar chips and function groups, `K`
-///   for `K`-lane horizontally vectorized chips).
+/// - `K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both canonical
+///   segmented and unsegmented, where `main_width == 1 + K * (w + 2)`), never
+///   dropping below the count of `CALL`/`ROM` receive pulls;
+/// - the count of `CALL`/`ROM` receive pulls (`>= 1`) for non-preprocessed
+///   function circuits (`1` for scalar chips and function groups, `K` for
+///   `K`-lane horizontally vectorized chips — unaffected by inert dummy
+///   `MEMSEG = 16` lookups).
 pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
   if circuit.preprocessed_height != 0 {
     return 1;
   }
+  let (const_val, is_negated) =
+    analyze_multiplicity_nodes(&circuit.graph.nodes);
+  let lane_pulls = circuit
+    .graph
+    .lookups
+    .iter()
+    .filter(|lookup| {
+      is_negated
+        .get(lookup.multiplicity.0 as usize)
+        .copied()
+        .unwrap_or(false)
+        && matches!(
+          lookup
+            .args
+            .first()
+            .and_then(|id| const_val.get(id.0 as usize).copied().flatten()),
+          Some(tag) if tag == Val::from_u64(CALL) || tag == Val::from_u64(ROM)
+        )
+    })
+    .count() as u64;
+  let w_fn = lane_pulls.max(1);
   if let Some(w) = circuit_rom_width(circuit) {
     let Ok(w_usize) = usize::try_from(w) else {
-      return 1;
+      return w_fn;
     };
     let k = rom_lanes(w_usize);
     let expected_lookups =
       if circuit_memseg_width(circuit).is_some() { k + 2 } else { k };
-    return if k > 1
+    if k > 1
       && circuit.graph.lookups.len() == expected_lookups
       && w_usize
         .checked_add(2)
@@ -637,35 +881,10 @@ pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
         .and_then(|n| n.checked_add(1))
         == Some(circuit.main_width)
     {
-      k as u64
-    } else {
-      1
-    };
+      return (k as u64).max(w_fn);
+    }
   }
-  use multi_stark::{
-    expr::{RowOffset, Source as Column},
-    graph::Node,
-  };
-  let call_pulls = circuit
-    .graph
-    .lookups
-    .iter()
-    .filter(|lookup| {
-      matches!(
-        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
-        Some(Node::Neg(inner))
-          if matches!(
-            circuit.graph.nodes.get(inner.0 as usize),
-            Some(Node::Var(col))
-              if col.source == Column::Main && col.offset == RowOffset::Current
-          )
-      ) && matches!(
-        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
-        Some(Node::Const(tag)) if *tag == Val::from_u64(CALL)
-      )
-    })
-    .count();
-  (call_pulls as u64).max(1)
+  w_fn
 }
 
 fn validate_preamble<C: AsRef<[Val]>>(
@@ -1992,7 +2211,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// Re-encode this committed batch backend's verifying key under alternate
   /// FRI parameters `fri` while keeping `self.parameters.commitment()`
-  /// unchanged, enforcing [`stark_key::security::check_with_shape`].
+  /// unchanged, enforcing [`stark_key::security::check_with_shape_for_pinning`].
   pub fn verifying_key_bytes_with_fri(
     &self,
     fri: FriParameters,
@@ -2003,7 +2222,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       return Err("export a batch backend key for recursion".into());
     }
     let commitment = self.parameters.commitment();
-    stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    stark_key::security::check_with_shape_for_pinning(
+      &commitment,
+      &fri,
+      shape,
+      self.system.config.stage_1_pinning(),
+    )?;
     stark_key::try_to_bytes_named(
       &self.system,
       commitment,
@@ -3300,5 +3524,465 @@ mod tests {
     table_vk
       .verify(&empty_claims, &table_2)
       .expect("read-only fixed map table must still be accepted on 2 shards");
+  }
+
+  /// Regression test for Finding 31:
+  /// 1. Inert `Lookup { mult = Const(0), args = [Const(16), Const(1), Const(0)] }`
+  ///    spoof appended to unsegmented `<ROM:1>`, `Periodic.Compact`, or
+  ///    `SingleCircuit.pack` MUST fail `circuit_memseg_width` (`None`), remain
+  ///    flagged by `circuit_has_unsegmented_rom_pull` (`true`), and be REJECTED
+  ///    on 2-shard batches.
+  /// 2. Appending that inert `MEMSEG = 16` lookup to a `K`-lane `CALL`-pull
+  ///    chip MUST keep `circuit_row_weight == K` (never dropping to `1`).
+  /// 3. Algebraic negations (`Mul(Const(p-1), count)`, `Add(Neg(count), Const(0))`,
+  ///    `Sub(Neg(count), Const(0))`, `Mul(Sub(Const(1), Const(2)), count)`) on
+  ///    `ROM = 2` pulls MUST be detected as unsegmented ROM, while legitimate
+  ///    function-chip `ROM = 2` pushes (`Var`, `Const(1)`, `1 - cond`,
+  ///    `active * (1 - cond)`, `1 + (p-1)*cond`) MUST NOT false-positive.
+  /// 4. Unfolded `Node::Sub(Const(0), Var)` `K`-lane unsegmented `<ROM:1>`
+  ///    MUST get `circuit_rom_width == Some(1)` and `circuit_row_weight == K`.
+  /// 5. Canonical scalar & vectorized segmented `<ROM:w>` circuits pass
+  ///    `circuit_memseg_width` with exact weights and zero false positives,
+  ///    while any tampering of canonical structure flips back to `None`.
+  #[test]
+  fn finding_31_memseg_spoof_algebraic_rom_pull_and_row_weight_controls() {
+    use multi_stark::{
+      batch::ShardInput,
+      expr::Expr,
+      graph::{Node, NodeId},
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System, SystemWitness},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_sys = |circuits: Vec<CircuitInputs<Val>>| {
+      System::new(
+        GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+          .with_stage_1_pinning(true),
+        circuits,
+      )
+    };
+    let inert_memseg = || {
+      Lookup::push(
+        Expr::constant(Val::ZERO),
+        vec![
+          Expr::constant(Val::from_u64(MEMSEG)),
+          Expr::constant(Val::ONE),
+          Expr::constant(Val::ZERO),
+        ],
+      )
+    };
+
+    // 1a. Unsegmented `<ROM:1>` + inert `MEMSEG = 16` spoof -> still unsegmented,
+    //     rejected on 2-shard batch.
+    let (unseg_spoof_sys, unseg_spoof_pk) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&unseg_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&unseg_spoof_sys.circuits[0]));
+    assert!(has_unsegmented_rom(&unseg_spoof_sys.circuits));
+    let w4 = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(Val::zero_vec(4), 4)],
+      &unseg_spoof_sys,
+    );
+    let spoof_2 = unseg_spoof_sys.prove_batch(
+      &unseg_spoof_pk,
+      vec![
+        ShardInput { claims: vec![], witness: w4.clone() },
+        ShardInput { claims: vec![], witness: w4 },
+      ],
+      vec![],
+    );
+    let empty_claims: Vec<Vec<Val>> = vec![];
+    let err = validate_preamble(
+      &unseg_spoof_sys,
+      cp.log_blowup,
+      &empty_claims,
+      &spoof_2.preamble,
+    )
+    .expect_err("inert MEMSEG spoof on unsegmented ROM must fail on 2 shards");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 1b. `Periodic.Compact` + inert `MEMSEG = 16` spoof -> still unsegmented.
+    let mut compact_prep = Val::zero_vec(8 * 4);
+    for row in 0..8usize {
+      compact_prep[row * 4] = Val::ONE;
+      compact_prep[row * 4 + 2] = Val::from_u64(ROM);
+      compact_prep[row * 4 + 3] = Val::from_usize(row);
+    }
+    let (compact_spoof_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(compact_prep, 4)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
+          vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&compact_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&compact_spoof_sys.circuits[0]));
+
+    // 1c. `SingleCircuit.pack` + inert `MEMSEG = 16` spoof -> still unsegmented.
+    let (single_spoof_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 3,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::preprocessed(0) * Expr::main(0),
+          vec![
+            Expr::preprocessed(0),
+            Expr::constant(Val::ONE) + Expr::main(2),
+          ],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&single_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&single_spoof_sys.circuits[0]));
+
+    // 2. `K`-lane `CALL`-pull chip + inert `MEMSEG = 16` lookup MUST keep
+    //    `circuit_row_weight == K` (never dropping to `1`).
+    for k in [4usize, 8] {
+      let mut lookups: Vec<_> = (0..k)
+        .map(|lane| {
+          Lookup::pull(
+            Expr::main(lane as u32),
+            vec![
+              Expr::constant(Val::from_u64(CALL)),
+              Expr::constant(Val::ZERO),
+              Expr::main((k + lane) as u32),
+            ],
+          )
+        })
+        .collect();
+      lookups.push(inert_memseg());
+      let (call_sys, _) = build_sys(vec![CircuitInputs {
+        main_width: 2 * k,
+        constraints: vec![],
+        lookups,
+        ..Default::default()
+      }]);
+      assert_eq!(circuit_memseg_width(&call_sys.circuits[0]), None);
+      assert_eq!(circuit_row_weight(&call_sys.circuits[0]), k as u64);
+    }
+
+    // 3. Algebraic negations on `ROM = 2` pulls MUST all be detected as
+    //    unsegmented ROM (including raw unfolded DAGs), while legitimate
+    //    function-chip `ROM = 2` pushes MUST NOT false-positive.
+    let neg_one = Val::ZERO - Val::ONE; // p - 1
+    let (mut alg_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::constant(neg_one) * Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    }]);
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Mul(Const(p-1), count) ROM pull must be detected"
+    );
+
+    // Raw unfolded `Add(Neg(Var(0)), Const(0))`, `Sub(Neg(Var(0)), Const(0))`,
+    // and `Mul(Sub(Const(1), Const(2)), Var(0))`.
+    let (var0, neg0, zero, add_neg_zero, sub_neg_zero, mul_neg1) = {
+      let g = &mut alg_sys.circuits[0].graph;
+      let var0 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(multi_stark::expr::ColRef {
+        source: multi_stark::expr::Source::Main,
+        offset: multi_stark::expr::RowOffset::Current,
+        index: 0,
+      }));
+      let neg0 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Neg(var0));
+      let zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      let add_neg_zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Add(neg0, zero));
+      let sub_neg_zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(neg0, zero));
+      let c1 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ONE));
+      let c2 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::from_u64(2)));
+      let sub12 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(c1, c2));
+      let mul_neg1 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Mul(sub12, var0));
+      (var0, neg0, zero, add_neg_zero, sub_neg_zero, mul_neg1)
+    };
+    let _ = (var0, neg0, zero);
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = add_neg_zero;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Add(Neg(count), Const(0)) ROM pull must be detected"
+    );
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = sub_neg_zero;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Sub(Neg(count), Const(0)) ROM pull must be detected"
+    );
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = mul_neg1;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Mul(Sub(Const(1), Const(2)), count) ROM pull must be detected"
+    );
+
+    // Positive controls: legitimate function-chip `ROM = 2` pushes MUST NOT
+    // be flagged as unsegmented ROM.
+    let (fn_chip_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(CALL)),
+            Expr::constant(Val::ZERO),
+            Expr::main(1),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::constant(Val::ONE),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(0) * (Expr::constant(Val::ONE) - Expr::main(1)),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::constant(Val::ONE) + Expr::constant(neg_one) * Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&fn_chip_sys.circuits[0]),
+      "legitimate function-chip ROM=2 pushes must not false-positive"
+    );
+    assert_eq!(circuit_row_weight(&fn_chip_sys.circuits[0]), 1);
+
+    // 4. Unfolded `Node::Sub(Const(0), Var)` `K`-lane unsegmented `<ROM:1>`
+    //    (`K = 8`, `main_width = 1 + 8 * 3 = 25`) MUST get
+    //    `circuit_rom_width == Some(1)` and `circuit_row_weight == 8`.
+    let k = rom_lanes(1);
+    assert_eq!(k, 8);
+    let stride = 1 + 2;
+    let rom_lookups: Vec<_> = (0..k)
+      .map(|lane| {
+        let count = Expr::main((1 + lane * stride) as u32);
+        let payload = Expr::main((1 + lane * stride + 2) as u32);
+        let addr = Expr::main(0) + Expr::constant(Val::from_usize(lane));
+        Lookup::pull(
+          count,
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            addr,
+            payload,
+          ],
+        )
+      })
+      .collect();
+    let (mut unseg_k_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 1 + k * stride,
+      constraints: vec![],
+      lookups: rom_lookups,
+      ..Default::default()
+    }]);
+    // Replace every `Neg(Var)` multiplicity with unfolded `Sub(Const(0), Var)`.
+    {
+      let g = &mut unseg_k_sys.circuits[0].graph;
+      let zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      for lk in &mut g.lookups {
+        let inner = match g.nodes[lk.multiplicity.0 as usize] {
+          Node::Neg(a) => a,
+          other => panic!("expected Neg, got {other:?}"),
+        };
+        let sub_id = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Sub(zero, inner));
+        lk.multiplicity = sub_id;
+      }
+    }
+    assert_eq!(circuit_memseg_width(&unseg_k_sys.circuits[0]), None);
+    assert_eq!(circuit_rom_width(&unseg_k_sys.circuits[0]), Some(1));
+    assert!(circuit_has_unsegmented_rom_pull(&unseg_k_sys.circuits[0]));
+    assert_eq!(circuit_row_weight(&unseg_k_sys.circuits[0]), k as u64);
+
+    // 5. Canonical scalar & vectorized segmented `<ROM:1>` positive & tamper
+    //    controls.
+    let (canon_scalar_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4, // 1 + 1 * (1 + 2)
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&canon_scalar_sys.circuits[0]), Some(1));
+    assert!(!circuit_has_unsegmented_rom_pull(&canon_scalar_sys.circuits[0]));
+    assert_eq!(circuit_row_weight(&canon_scalar_sys.circuits[0]), 1);
+
+    // Tamper: MEMSEG push `args[2] = Const(0)` (instead of Main) -> rejected!
+    let (bad_ptr_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::constant(Val::ZERO),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&bad_ptr_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&bad_ptr_sys.circuits[0]));
+
+    // Tamper: MEMSEG push & pull on different active columns -> rejected!
+    let (bad_col_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&bad_col_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&bad_col_sys.circuits[0]));
   }
 }

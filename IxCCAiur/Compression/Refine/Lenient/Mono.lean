@@ -233,17 +233,35 @@ theorem verifyShardsWithFloorF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor 
     simp only [hr, Bool.false_eq_true, ↓reduceIte]
     exact verifyShardsWithFloorF_mono hle hok
 
+private theorem ite_batch_ne_zero {c : Prop} [Decidable c] {a : VerifyBatchOut}
+    (h : (if c then ({ ok := 0, claims := .nil } : VerifyBatchOut) else a).ok ≠ 0) :
+    ¬ c ∧ a.ok ≠ 0 := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
 theorem verifyBatchWithFloorF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor : Nat}
     {sys : SysKey} {batch : BatchProof}
     (hok : (verifyBatchWithFloorF k enforceFloor sys batch).ok ≠ 0) :
     verifyBatchWithFloorF k' enforceFloor sys batch = verifyBatchWithFloorF k enforceFloor sys batch := by
-  simp only [verifyBatchWithFloorF] at hok ⊢
-  repeat' (split at hok <;> (try exact absurd rfl hok))
-  all_goals
-    rw [batchChallengesF_mono hle
-      (ne_zero_of_not_beq ‹¬((batchChallengesF k _ _ _ _).ok == 0) = true›)]
-    rw [verifyShardsWithFloorF_mono hle
-      (ne_zero_of_not_beq_or ‹¬((verifyShardsWithFloorF k _ _ _ _ _ _ _ _ _ _ _).ok == 0 || _) = true›)]
+  unfold verifyBatchWithFloorF at hok ⊢
+  dsimp +zetaHave only at hok ⊢
+  obtain ⟨h1, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h2, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h3, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h4, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h5, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h6, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h7, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h8, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h9, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨hbc, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨hm, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨hsh, _⟩ := ite_batch_ne_zero hok
+  simp only [h1, h2, h3, h4, h5, h6, h7, h8, h9]
+  rw [batchChallengesF_mono hle (ne_zero_of_not_beq hbc)]
+  simp only [hbc, hm]
+  rw [verifyShardsWithFloorF_mono hle (ne_zero_of_not_beq_or hsh)]
 
 theorem verifyBatchBytesCoreF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor : Nat}
     {keyBytes claimsBytes proofBytes : ByteList}

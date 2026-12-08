@@ -173,25 +173,24 @@ private theorem batchRowsOk_bit' (w : NatList) : ∀ (hs : ShardHeaderList) (acc
     · exact batchRowsOk_bit' w rest _
     · exact Or.inl rfl
 
+private theorem circuitCallPullsOk_bit' : ∀ cs : SysCircuitList,
+    circuitCallPullsOk cs = 0 ∨ circuitCallPullsOk cs = 1
+  | .nil => Or.inr rfl
+  | .cons _ rest => by
+    unfold circuitCallPullsOk; dsimp only
+    split
+    · exact Or.inl rfl
+    · exact circuitCallPullsOk_bit' rest
+
+private theorem assertUnsegmentedRomShardsOk_bit' (cs : SysCircuitList) (H : ShardHeaderList) :
+    assertUnsegmentedRomShardsOk cs H = 0 ∨ assertUnsegmentedRomShardsOk cs H = 1 := by
+  unfold assertUnsegmentedRomShardsOk
+  repeat' split
+  all_goals first | exact Or.inl rfl | exact Or.inr rfl
+
 private theorem rowBudgetOk_bit' (S : SysKey) (H : ShardHeaderList) :
-    rowBudgetOk S H = 0 ∨ rowBudgetOk S H = 1 := by
-  unfold rowBudgetOk
-  by_cases h1 : (S.params.pinning == 1) = true
-  · simp only [h1, ↓reduceIte]; split <;> simp
-  · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-    by_cases h2 : (shardHeaderListLen H == 1) = true
-    · simp [h2]
-    · simp only [h2, Bool.false_eq_true, ↓reduceIte]
-      by_cases h3 : (checkPinningRule S.params == 0) = true
-      · simp [h3]
-      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
-        generalize (if S.params.logBlowup == 1 then 2147483648
-          else if S.params.logBlowup == 2 then 1073741824
-          else if S.params.logBlowup == 3 then 536870912
-          else if S.params.logBlowup == 4 then 268435456 else 0) = rows
-        by_cases h4 : (rows == 0) = true
-        · simp [h4]
-        · simp only [h4, Bool.false_eq_true, ↓reduceIte]; split <;> simp
+    rowBudgetOk S H = 0 ∨ rowBudgetOk S H = 1 :=
+  CompressWrapSpec.rowBudgetOk_zero_or_one S H
 
 private theorem assertClosurePairs_bit' : ∀ (ms : BatchMessageList) (pw pb : U64Bytes) (c : Nat),
     assertClosurePairs ms pw pb c = 0 ∨ assertClosurePairs ms pw pb c = 1
@@ -839,6 +838,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
   generalize hk : shardHeaderListLen pPre.headers = k at h
   obtain ⟨c7, h⟩ := ite_zero_one' h
   obtain ⟨c8, h⟩ := ite_zero_one' h
+  obtain ⟨c8b, h⟩ := ite_zero_one' h
   obtain ⟨c9, h⟩ := ite_zero_one' h
   obtain ⟨c10, h⟩ := ite_zero_one' h
   obtain ⟨c11, h⟩ := ite_zero_one' h
@@ -846,6 +846,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
   generalize hrw : systemRomWidths pSys.val.circuits = romWidths at h
   generalize hcw : assertClosureWidthsLoop pPre.messages romWidths 0 = cw at h
   obtain ⟨c13, h⟩ := ite_zero_one' h
+  obtain ⟨c13b, h⟩ := ite_zero_one' h
   generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h
   obtain ⟨c14, h⟩ := ite_zero_one' h
   generalize htot : messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch = total at h
@@ -885,6 +886,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
       countPos := by rw [hmpreEq, hk]; exact c7.1
       countLe := by rw [hmpreEq, hk]; exact c7.2
       lookups := (lookupsCountOk_bit' _).resolve_left (by dsimp only [rootNodeOf]; rw [hpSys]; simpa using c8)
+      callPulls := (circuitCallPullsOk_bit' _).resolve_left (by dsimp only [rootNodeOf]; rw [hpSys]; simpa using c8b)
       rows := (batchRowsOk_bit' _ _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys]; simpa using c9)
       budget := (rowBudgetOk_bit' _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys]; simpa using c10)
       lo := by dsimp only [rootNodeOf]; unfold rangeLo; rw [hpRng]; exact c11.1
@@ -892,6 +894,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
       pairs := (assertClosurePairs_bit' _ _ _ _).resolve_left (by rw [hmpreEq]; simpa using c12)
       widths := (assertClosureWidthsLoop_bit' _ _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys, hrw]; exact c13.1)
       widthsLe := by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys, hrw, hk]; exact c13.2
+      unsegRom := (assertUnsegmentedRomShardsOk_bit' _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys]; simpa using c13b)
       bch := (batchChallenges_ok_bit' _ _ _ _).resolve_left (by change (bchOf (readSystem w.rangeVkBytes).val (rootNodeOf w).preamble).ok ≠ 0; rw [hbchEq]; simpa using c14)
       balanceOk := (messagesAcc_ok_bit' _ _ _ _).resolve_left (by
         change (messagesAcc (aggrParseRange w.child0Preimage).residual (rootNodeOf w).preamble.messages
@@ -955,12 +958,13 @@ private theorem verifyBatchWithFloor_len_eq {S : SysKey} {B : BatchProof}
     shardProofListLen B.proofs = shardHeaderListLen B.headers := by
   by_contra hne
   unfold verifyBatchWithFloor at h
-  dsimp only at h
-  split at h
-  · cases h
+  dsimp +zetaHave only at h
+  by_cases hc1 : ((shardHeaderListLen B.headers == 0) || decide (shardHeaderListLen B.headers > 65536)) = true
+  · simp only [hc1, ↓reduceIte] at h; cases h
   · have hb : (shardProofListLen B.proofs != shardHeaderListLen B.headers) = true :=
       bne_iff_ne.mpr hne
-    simp [hb] at h
+    simp only [hc1, hb, Bool.false_eq_true, ↓reduceIte] at h
+    cases h
 
 /-- **Shapes 10–12 end-to-end range assembly (`aggrRangeTree_assembly`):**
 Given an accepted shape-12 root `wR` over an accepted shape 10–11 subtree `T`, either the nodes

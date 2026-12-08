@@ -54,6 +54,19 @@ def narrowObsPcsEntry : List String := [
 ]
 
 def narrowObsSvNames : List String := [
+  "StarkVerifier::rows_budget_le_8",
+  "StarkVerifier::rows_budget_le_10",
+  "StarkVerifier::rows_budget_le_preset",
+  "StarkVerifier::assert_row_budget",
+  "StarkVerifier::node_is_neg_mult",
+  "StarkVerifier::lookup_is_rom_pull",
+  "StarkVerifier::circuit_has_rom_pull",
+  "StarkVerifier::node_refs_main",
+  "StarkVerifier::args_ref_main",
+  "StarkVerifier::lookups_ref_main_arg",
+  "StarkVerifier::circuit_has_unsegmented_rom",
+  "StarkVerifier::sys_has_unsegmented_rom",
+  "StarkVerifier::assert_unsegmented_rom_shards_ok",
   "StarkVerifier::verify_shard",
   "StarkVerifier::verify_shards",
   "StarkVerifier::verify_batch",

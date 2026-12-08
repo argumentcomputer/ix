@@ -528,7 +528,9 @@ theorem verify_shard_refinesF {fuel : Nat}
     vAc, m22, cs22, vAp, m23, cs23, vZac, m24, cs24, vSub2, m25, xLac, yLacc, m26, csLac, csLacc,
     xS1c, xS2c, xQc, vSb, m27, cs27, vSc, m28, cs28, vSu, m29, cs29, vLdok, m30, cs30,
     vCo, vLld, m31, cs31, m32, cs32, vPcap, m33, cs33, vPm, m34, cs34, m35, cs35,
-    xAlpha, xZeta, xPzi, vZ0, m36, cs36, vAcc0, m37, cs37, vOod, m38, cs38, m39, cs39,
+    xAlpha, xZeta, xPzi, vZ0, m36, cs36, vAcc0, m37, cs37,
+    vQd, mQd, csQd, vPow2, mPow2, csPow2,
+    vOod, m38, cs38, m39, cs39,
     xMp, xFp, vPcs, m40, cs40, cs41,
     hsysEq, hch0, hlf0, hmla1, l1, e1, l2, e2, l3, e3, l4, e4, l5, e5,
     m1op, m2op, l6, e6, segUd, m3op, m4op, m5op, l7, e7, m6op, m7op, m8op, m9op, m10op, l8, e8,
@@ -536,7 +538,9 @@ theorem verify_shard_refinesF {fuel : Nat}
     evLacc, evNc0, hNc0, evLs1, hLs1, evLs2, hLs2, evLq, hLq, evAb, hAb,
     evLa, evLc, opSub1, evZ1, hZ1, evAc, evAp, evLac, evLacc2, opSub2, evZ2, hZ2,
     evSb, hSb, evSc, hSc, evSu, hSu, evLdok, hLdok, evCo, evLld, hCoEq,
-    evPcap, segPm, evSfs, evZeta0, hZeta0, evClAcc, evOod, segPin, evPcs, hPcs1, evLast, hcl⟩ :=
+    evPcap, segPm, evSfs, evZeta0, hZeta0, evClAcc,
+    evPow2, evQdOk, hQdOk,
+    evOod, segPin, evPcs, hPcs1, evLast, hcl⟩ :=
     MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_shard».obs ob
   -- Unpack system, header, proof representations
   obtain ⟨tlV, cV, comV, idxV, hSv, hPcan, hTlR, hCR, hComR, hIdxR⟩ := hS
@@ -577,12 +581,20 @@ theorem verify_shard_refinesF {fuel : Nat}
   obtain ⟨hm9, hKf⟩ := vs_key_checks clb cnq ccp cqp l1 e1 l2 e2 l3 e3 l4 e4 l5 e5
     m1op m2op l6 e6 hUdEq m3op m4op m5op l7 e7 m6op m7op m8op m9op m10op l8 e8
   subst m9
+  have hLb2 : S.params.logBlowup = 2 :=
+    natCast_inj clb (canon_of_lt (by omega)) (by simpa using Value.field.inj hlb2)
+  have hQp20 : S.params.queryPowBits = 20 :=
+    natCast_inj cqp (canon_of_lt (by omega)) (by simpa using Value.field.inj hqpb20)
   rw [vsk_natV_lit 127] at l9
-  obtain ⟨-, -, hm10⟩ := vsk_lt cnq (by rw [p_eq]; omega) l9 e9
+  obtain ⟨hNq127, -, hm10⟩ := vsk_lt cnq (by rw [p_eq]; omega) l9 e9
   subst m10
+  have hInnerPreset : isInnerProvedPreset S.params = true := by
+    have hnq128 : 128 ≤ S.params.numQueries := by omega
+    have hcp32 : S.params.commitPowBits ≤ 32 := by have := hKf.cp_le; omega
+    simp [isInnerProvedPreset, hChEq, hLb2, hLfEq, hMlaEq, hQp20, hnq128, hcp32]
   have hFloor : checkSecurityFloor S.params = 1 :=
     checkSecurityFloor_of hKf.lb_pos hKf.lb_lt hKf.nq_pos hKf.cp_le hKf.qp_le
-      hKf.floor hKf.ud hKf.johnson
+      hKf.floor hKf.ud hKf.johnson (by split_ifs <;> simp [hInnerPreset])
   have x11 : Heap.Extends h m11 := by
     cases segCpw with
     | n0 _ _ _ _ ob' _ _ hh _ => rw [hh]; exact ob'.heap_extends
@@ -785,24 +797,27 @@ theorem verify_shard_refinesF {fuel : Nat}
   obtain ⟨hm37, hClAccOk, hVacc0, hAcc0Ok⟩ := claims_acc_refines hd.claims extOk_zero hLchOk hFchOk
     (Refine.repU64ListList_mono e36 hHclR) evClAcc
   subst m37; subst vAcc0
+  have xQd : Heap.Extends m36 mQd := evPow2.heap_extends.trans evQdOk.heap_extends
+  have e36q := e36.trans xQd
   -- ood_loop
   have hOodAc := oodKeyOk_select S.circuits S.prepIndices q.active hOod hAcOk hApOk
   have hShort : RoundShort q.stage1Opened ∧ RoundShort q.stage2Opened ∧
       RoundShort q.quotientOpened ∧ PrepShort q.preprocessedOpened :=
     ⟨roundShort_of_wf wfPs1, roundShort_of_wf wfPs2, roundShort_of_wf wfPq, prepShort_of_wf wfPpo⟩
-  obtain ⟨x38, hOodOk, -⟩ := ood_loop_refines
-    (Refine.repSysCircuitList_mono (x33.trans (x35.trans x36)) hAcR23)
-    (Refine.repOptIdxList_mono (x33.trans (x35.trans x36)) hApR23)
-    (Refine.repNatList_mono e36 hPldsR)
-    (Refine.repExtList_mono e36 hPaccR)
-    (Refine.repOpenedRound_mono e36 hPs1R)
-    (Refine.repOpenedRound_mono e36 hPs2R)
-    (Refine.repPrepOpt_mono e36 hPpoR)
-    (Refine.repOpenedRound_mono e36 hPqR)
+  obtain ⟨x38', hOodOk, -⟩ := ood_loop_refines
+    (Refine.repSysCircuitList_mono (x33.trans (x35.trans (x36.trans xQd))) hAcR23)
+    (Refine.repOptIdxList_mono (x33.trans (x35.trans (x36.trans xQd))) hApR23)
+    (Refine.repNatList_mono e36q hPldsR)
+    (Refine.repExtList_mono e36q hPaccR)
+    (Refine.repOpenedRound_mono e36q hPs1R)
+    (Refine.repOpenedRound_mono e36q hPs2R)
+    (Refine.repPrepOpt_mono e36q hPpoR)
+    (Refine.repOpenedRound_mono e36q hPqR)
     ⟨rfl, hAcc0Ok⟩ ⟨rfl, hLchOk⟩ ⟨rfl, hFchOk⟩
-    ((repExt_iff_rep).1 (repExt_mono x36 hAlphaR))
-    ((repExt_iff_rep).1 (repExt_mono x36 hZetaR))
+    ((repExt_iff_rep).1 (repExt_mono (x36.trans xQd) hAlphaR))
+    ((repExt_iff_rep).1 (repExt_mono (x36.trans xQd) hZetaR))
     hOodAc hShort evOod.erase
+  have x38 : Heap.Extends m36 m38 := xQd.trans x38'
   have e38 := e36.trans x38
   -- Extract round bounds from oodLoop = 1
   have hAcWidths : ∀ c ∈ (selectActiveCircuits S.circuits q.active).circuits.toL,

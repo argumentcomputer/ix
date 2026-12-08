@@ -54,18 +54,48 @@ def advanceAssumedIdempLoop (final : FinalTrie md) (limit0 : Nat) :
         | some limit' => advanceAssumedIdempLoop final limit0 limit' ⟨ci :: env.consts⟩ rest
       else none
 
+/-- First-order membership check on a short canonical basis `List (ConstantInfo md)`
+using exact structural equality `constantInfoEqFO`. -/
+def constantInfoListContainsEqFO (ci : ConstantInfo md) : List (ConstantInfo md) → Bool
+  | [] => false
+  | x :: rest => if constantInfoEqFO ci x then true else constantInfoListContainsEqFO ci rest
+
+/-- First-order kernel invariant for assumed constants (`advanceAssumedListFinal`):
+whenever `ci.name` is one of the 19 `reservedBasisNames` (roles `0..3, 8..17, 32..36`),
+`ci` MUST be structurally identical (`constantInfoEqFO`) to its canonical pinned
+`BasisKind.*.declsA` entry. Non-basis keys pass in O(1) without scanning any list. -/
+def assumedReservedBasisOkFO (ci : ConstantInfo md) : Bool :=
+  match ci.name with
+  | .id _ => true
+  | .aux _ _ => true
+  | .role r =>
+    let idx := r.toIdx
+    if Nat.ble idx 3 then constantInfoListContainsEqFO ci BasisKind.natK.declsA
+    else if Nat.ble 8 idx && Nat.ble idx 10 then constantInfoListContainsEqFO ci BasisKind.eqK.declsA
+    else if Nat.ble 11 idx && Nat.ble idx 13 then constantInfoListContainsEqFO ci BasisKind.punitK.declsA
+    else if Nat.ble 14 idx && Nat.ble idx 15 then constantInfoListContainsEqFO ci BasisKind.emptyK.declsA
+    else if Nat.ble 16 idx && Nat.ble idx 17 then constantInfoListContainsEqFO ci BasisKind.falseK.declsA
+    else if Nat.ble 32 idx && Nat.ble idx 36 then constantInfoListContainsEqFO ci BasisKind.quotK.declsA
+    else true
+
+/-- First-order list lift of `assumedReservedBasisOkFO`. -/
+def assumedReservedBasisListOkFO : List (ConstantInfo md) → Bool
+  | [] => true
+  | ci :: rest => assumedReservedBasisOkFO ci && assumedReservedBasisListOkFO rest
+
 /-- Advance `(ctx, limit, env)` across a chronological list `cis` of
 already-authenticated constants: advances slots idempotently (checking
 `addedNoBackAuxOneIdx` at the starting `limit` for every newly exposed constant),
-checks `addedRecCtorsOkIdx` at the ending `limit'`, and refreshes `ctx`'s three
-monotone capability flags. -/
+checks `addedRecCtorsOkIdx` at the ending `limit'` and `assumedReservedBasisListOkFO`
+(requiring every `reservedBasisNames` entry to match its canonical pinned `BasisKind.*.declsA`
+structurally), and refreshes `ctx`'s three monotone capability flags. -/
 def advanceAssumedListFinal (st : FinalEnv md × Nat × Env md)
     (cis : List (ConstantInfo md)) : Option (FinalEnv md × Nat × Env md) :=
   let (ctx, limit, env) := st
   match advanceAssumedIdempLoop ctx.trie limit limit env cis with
   | none => none
   | some (limit', env') =>
-    if addedRecCtorsOkIdx ctx.trie limit' cis then
+    if addedRecCtorsOkIdx ctx.trie limit' cis && assumedReservedBasisListOkFO cis then
       some (refreshFinalEnvCaps ctx limit', limit', env')
     else none
 

@@ -713,7 +713,7 @@ private theorem advanceAssumedListFinal_noLateAux {ctx ctx' : FinalEnv .anon}
     obtain ⟨lim1, _⟩ := res
     rw [hl] at h
     dsimp only at h
-    by_cases hrcOk : addedRecCtorsOkIdx ctx.trie lim1 cis = true
+    by_cases hrcOk : (addedRecCtorsOkIdx ctx.trie lim1 cis && assumedReservedBasisListOkFO cis) = true
     · simp only [hrcOk, ↓reduceIte] at h
       have ht := Option.some.inj h
       have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht

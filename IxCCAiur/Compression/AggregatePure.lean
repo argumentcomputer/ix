@@ -1228,14 +1228,17 @@ def aggrContextClass (ctx : CheckEnvCtx) (bindingBytes : ByteList) : BindingClas
   else { ok := 0, cls := dummyDigestBytes }
 
 /-- Exact Shape `17` uniform Multi-STARK security envelope (`Aggregation::aggr_assert_security_envelope`):
-`capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`, `1 ≤ logBlowup ≤ 4`, `1 ≤ numQueries`,
-`commitPowBits ≤ 32`, `queryPowBits ≤ 32`, conjectured `≥ 220` bits, provable UD `≥ 80` bits,
-and finite-`m` (`m = 16`) Johnson `≥ 128` bits. -/
+`capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`, exact proved inner binary preset
+(`logBlowup = 2`, `numQueries ≥ 128`, `commitPowBits ≤ 32`, `queryPowBits = 20`), plus
+conjectured `≥ 220` bits, provable UD `≥ 80` bits, and finite-`m` (`m = 16`) Johnson `≥ 128` bits. -/
 @[circuit_noinline]
 def aggrAssertSecurityEnvelope (p : SysParams) : Nat :=
   if p.capHeight != 0 then 0
   else if p.logFinalPolyLen != 0 then 0
   else if p.maxLogArity != 1 then 0
+  else if p.logBlowup != 2 then 0
+  else if p.numQueries < 128 then 0
+  else if p.queryPowBits != 20 then 0
   else checkSecurityFloor p
 
 /-- Enforce Shape `17` codec-specific `pubInputs`/`pubOutputs` arities (`Aggregation::aggr_assert_codec_arity`):
@@ -1376,7 +1379,8 @@ def aggrReadTagN0 (s : ByteList) : ParseNat :=
     if rv.ok == 0 then bad else { ok := 1, val := 16859264 + rv.val, rest := rv.rest }
   else if bv == 195 then
     let ru := readU64LE rb.rest
-    if ru.ok == 0 then bad else { ok := 1, val := 4311826560 + glValBytes ru.val, rest := ru.rest }
+    if ru.ok == 0 || ru.val.b7 != 0 || ru.val.b6 ≥ 255 then bad
+    else { ok := 1, val := 4311826560 + glValBytes ru.val, rest := ru.rest }
   else bad
 
 @[circuit_noinline]
@@ -1471,7 +1475,8 @@ def aggrReadTagN4 (s : ByteList) : ParseTagN4Out :=
     if rv.ok == 0 then bad else { ok := 1, flag := flag, val := 16843784 + rv.val, rest := rv.rest }
   else
     let ru := readU64LE rb.rest
-    if ru.ok == 0 then bad else { ok := 1, flag := flag, val := 4311811080 + glValBytes ru.val, rest := ru.rest }
+    if ru.ok == 0 || ru.val.b7 != 0 || ru.val.b6 ≥ 255 then bad
+    else { ok := 1, flag := flag, val := 4311811080 + glValBytes ru.val, rest := ru.rest }
 
 /-- Structural-fuel skipper for `count` consecutive Ixon expressions (`Aggregation::aggr_skip_expr{,s_n}`). -/
 @[circuit_noinline]
@@ -1927,6 +1932,7 @@ def verifyShapeRangeRoot (enforceFloor : Nat) (ap : AllowedParams)
   let k := shardHeaderListLen pPre.headers
   if k == 0 || k > 65536 then 0 else
   if lookupsCountOk pSys.val.circuits == 0 then 0 else
+  if circuitCallPullsOk pSys.val.circuits == 0 then 0 else
   if batchRowsOk (circuitRowWeights pSys.val.circuits) pPre.headers 0 == 0 then 0 else
   if rowBudgetOk pSys.val pPre.headers == 0 then 0 else
   if glValBytes pRng.lo != 0 || glValBytes pRng.hi != k then 0 else
@@ -1934,6 +1940,7 @@ def verifyShapeRangeRoot (enforceFloor : Nat) (ap : AllowedParams)
   let romWidths := systemRomWidths pSys.val.circuits
   let cw := assertClosureWidthsLoop pPre.messages romWidths 0
   if cw.fst == 0 || cw.snd > k * natListLen romWidths then 0 else
+  if assertUnsegmentedRomShardsOk pSys.val.circuits pPre.headers == 0 then 0 else
   let bfs := batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned
   if bfs.ok == 0 then 0 else
   let total := messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch
@@ -2080,6 +2087,7 @@ def verifyShapeDynamicLink (enforceFloor : Nat) (ap : AllowedParams)
   let extVkAddr := bytesToAddr w.child0.vkBytes
   let pSys := readSystem w.child0.vkBytes
   if pSys.ok == 0 then 0 else
+  if !circuitsPlainBoundsOk pSys.val.circuits then 0 else
   if enforceFloor != 0 && aggrAssertSecurityEnvelope pSys.val.params == 0 then 0 else
   let vc := verifyChildBatchWithFloor enforceFloor w.child0
   if vc.ok == 0 then 0 else
@@ -2376,19 +2384,31 @@ private def testAllowedDigest : Digest32Words := packDigest (blake3HashBytes tes
 #guard (parseAllowedBlob { testAllowedDigest with w0 := testAllowedDigest.w0 + 1 } testAllowedBytes).ok == 0
 #guard (parseAllowedBlob testAllowedDigest (byteListAppend testAllowedBytes (.cons 0 .nil))).ok == 0
 
--- 5. Shape 17 security envelope acceptance & deceptive high-blowup rejection
+-- 5. Shape 17 security envelope: exact inner proved preset accepted; off-preset & deceptive keys rejected
+#guard aggrAssertSecurityEnvelope
+  { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 } == 1
+#guard aggrAssertSecurityEnvelope
+  { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 160, commitPowBits := 16, queryPowBits := 20, pinning := 0 } == 1
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 1
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 0  -- off-preset lb=3 rejected!
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0  -- off-preset lb=3 rejected!
+#guard aggrAssertSecurityEnvelope
+  { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 127, commitPowBits := 0, queryPowBits := 20, pinning := 1 } == 0  -- q < 128 rejected!
+#guard aggrAssertSecurityEnvelope
+  { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 128, commitPowBits := 0, queryPowBits := 19, pinning := 1 } == 0  -- qpow ≠ 20 rejected!
 #guard aggrAssertSecurityEnvelope
   { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
     numQueries := 55, commitPowBits := 0, queryPowBits := 0, pinning := 1 } == 0  -- 220 conj, 50.2 UD rejected!
 #guard aggrAssertSecurityEnvelope
-  { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 2
-    numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 0  -- maxLogArity ≠ 1 rejected!
+  { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 2
+    numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 } == 0  -- maxLogArity ≠ 1 rejected!
 
 -- 6. Shape 18 Mode 2 (`10 → 14`, `11 → 15`) & Mode 3a (`10/12 → 12`, `11/13 → 13`) validator isolation
 private def mkEvalDischargeClaimBytes (tag val : Nat) (extra : ByteList) : ByteList :=

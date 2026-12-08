@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchMain
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier1
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier2
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier3
 
 /-! # The key's small projections (`Refine.StarkVerifier.BatchSmall`)
 
@@ -16,10 +17,6 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire CompressWrapPure
 open MultiStark (F)
 open Refine.ProofDes (headersL countBound digestsL)
-
-theorem digNodeEnum_eq :
-    digNodeEnum = MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<&[[Field; 8]; 4]>» := by
-  decide +kernel
 
 /-- **`StarkVerifier::sys_pinning(sys)`** is the key's pinning flag. -/
 theorem sys_pinning_refines : SysPinningLeaf := by

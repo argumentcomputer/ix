@@ -375,15 +375,15 @@ def entryRequiredCalls : List String :=
 /-- Required calls inside `StarkVerifier::verify_batch`. -/
 def verifyBatchRequiredCalls : List String :=
   ["assert_shard_count_ok", "assert_batch_bounds", "assert_row_budget",
-   "assert_closure_pairs", "assert_closure_widths_ok", "sys_pinning",
-   "Transcript::batch_fiat_shamir", "pins_ok", "Transcript::pinned_fiat_shamir", "messages_acc",
-   "verify_shards", "ext_is_zero", "batch_claims"]
+   "assert_closure_pairs", "assert_closure_widths_ok", "assert_unsegmented_rom_shards_ok",
+   "sys_pinning", "Transcript::batch_fiat_shamir", "pins_ok", "Transcript::pinned_fiat_shamir",
+   "messages_acc", "verify_shards", "ext_is_zero", "batch_claims"]
 
 /-- Required calls inside `StarkVerifier::verify_shard`. -/
 def verifyShardRequiredCalls : List String :=
   ["UInt32::less_than_fields", "assert_u64s_zero", "UInt64::is_zero",
-   "Transcript::shard_fiat_shamir", "claims_acc", "ood_loop", "pinning_point_ok", "split_pins",
-   "Pcs::pcs_fri_verify", "last_acc"]
+   "Transcript::shard_fiat_shamir", "claims_acc", "SystemDeserialize::assert_circuits_qd_ok",
+   "ood_loop", "pinning_point_ok", "split_pins", "Pcs::pcs_fri_verify", "last_acc"]
 
 /-- Required calls inside `StarkVerifier::assert_row_budget`: under pinning, the checked `u64` row
 sums of the headers compared with the row and round budgets; without pinning, the rule for a batch
@@ -407,9 +407,10 @@ def checkedMulRequiredCalls : List String :=
   ["UInt64::mul", "UInt64::is_zero"]
 
 /-- Required calls inside `SystemDeserialize::read_sys_circuit` (structural fixed-table invariants:
-`preprocessed_width == 0 ↔ preprocessed_height == 0` and `preprocessed_height` zero or a power of two). -/
+`main_width > 0`, `preprocessed_width == 0 ↔ preprocessed_height == 0`, `preprocessed_height` zero or
+a power of two, `Stage2`-in-`zeros` isolation, derived `max_constraint_degree`, and `quotientFits`). -/
 def readSysCircuitRequiredCalls : List String :=
-  ["byte_popcount", "Fields::is_zero", "UInt32::less_than_fields"]
+  ["byte_popcount", "Fields::is_zero", "UInt32::less_than_fields", "validate_sys_circuit"]
 
 /-- Required calls inside `SystemDeserialize::read_opt_idx_n` (requires `has_commit == 1` whenever
 a preprocessed index is present). -/

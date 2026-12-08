@@ -966,6 +966,69 @@ module StarkVerifier {
       }
     }
 
+  -- Extract `(1, w)` if `lk` is an unsegmented `ROM = 2` receive pull
+  -- (`Neg(_)` or `Sub(Const(0), _)` multiplicity, `args = [Const(2), Const(w), ...]`,
+  -- `args.len == w + 3`), else `(0, 0)`.
+  fn lookup_rom_pull_width(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> (Field, Field) {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      let is_neg = match Lists::lookup(nodes, mid) {
+        SystemDeserialize::SysNode::Neg(_a) => {  1 } ,
+        SystemDeserialize::SysNode::Sub(z, _b) => {
+          let (is_c, c) = node_const_opt(nodes, z);
+          is_c * Fields::is_zero(c) } ,
+        _ => {  0 } ,
+      };
+      match is_neg {
+        0 => {  (0, 0) } ,
+        _ => {
+          match (*(args)) {
+            Lists::Node::Cons(a0, r1) => {
+              match (*(r1)) {
+                Lists::Node::Cons(a1, r2) => {
+                  match (*(r2)) {
+                    Lists::Node::Cons(_a2, r3) => {
+                      let (is_c0, c0) = node_const_opt(nodes, a0);
+                      let (is_c1, w) = node_const_opt(nodes, a1);
+                      let len = 3 + Lists::length(r3);
+                      let ok = is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - len);
+                      (ok, ok * w) } ,
+                    _ => {  (0, 0) } ,
+                  } } ,
+                _ => {  (0, 0) } ,
+              } } ,
+            _ => {  (0, 0) } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width_rest(nodes: Lists::List<SystemDeserialize::SysNode>,
+        lks: Lists::List<SystemDeserialize::SysLookup>, w: Field) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w1) = lookup_rom_pull_width(nodes, lk);
+          match ok * Fields::is_zero(w1 - w) {
+            1 => {  circuit_unseg_rom_width_rest(nodes, rest, w) } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width(nodes: Lists::List<SystemDeserialize::SysNode>,
+        lks: Lists::List<SystemDeserialize::SysLookup>) -> (Field, Field) {
+      match (*(lks)) {
+        Lists::Node::Nil => {  (0, 0) } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w) = lookup_rom_pull_width(nodes, lk);
+          match ok {
+            1 => {
+              let all_ok = circuit_unseg_rom_width_rest(nodes, rest, w);
+              (all_ok, all_ok * w) } ,
+            _ => {  (0, 0) } ,
+          } } ,
+      }
+    }
+
   fn circuit_row_weights(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Lists::List<Field> {
       match (*(circuits)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
@@ -979,7 +1042,16 @@ module StarkVerifier {
                   let pulls = circuit_call_pulls(nodes, lks);
                   let w_fn = call_pull_weight(pulls);
                   assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
-                  w_fn } ,
+                  let (found_rom, w_rom) = circuit_unseg_rom_width(nodes, lks);
+                  match found_rom {
+                    1 => {
+                      let k = rom_lanes_of(w_rom);
+                      match Fields::is_zero(mw - (1 + k * (w_rom + 2))) {
+                        1 => {  field_max(k, w_fn) } ,
+                        _ => {  w_fn } ,
+                      } } ,
+                    _ => {  w_fn } ,
+                  } } ,
                 _ => {  1 } ,
               } } ,
             _ => {
@@ -1163,6 +1235,147 @@ module StarkVerifier {
       let max_pairs = Lists::length(headers) * Lists::length(rom_widths);
       assert_eq!(UInt32::less_than_fields(pairs, max_pairs + 1), 1);
       1
+    }
+
+  -- True (1) iff `nodes[id]` is a negated multiplicity expression: either `Neg(_)`
+  -- or `Sub(z, _)` where `nodes[z] = Const(0)`.
+  fn node_is_neg_mult(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Neg(_a) => {  1 } ,
+        SystemDeserialize::SysNode::Sub(z, _b) => {
+          let (is_c, c) = node_const_opt(nodes, z);
+          is_c * Fields::is_zero(c) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  -- True (1) iff `lk` is an unsegmented `ROM = 2` receive pull: negated multiplicity,
+  -- `args.len >= 3`, `args[0] = Const(2)`, `args[1] = Const(w)`, and `w + 3 == args.len`.
+  fn lookup_is_rom_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> Field {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      match node_is_neg_mult(nodes, mid) {
+        0 => {  0 } ,
+        _ => {
+          match (*(args)) {
+            Lists::Node::Cons(a0, r1) => {
+              match (*(r1)) {
+                Lists::Node::Cons(a1, r2) => {
+                  match (*(r2)) {
+                    Lists::Node::Cons(_a2, r3) => {
+                      let (is_c0, c0) = node_const_opt(nodes, a0);
+                      let (is_c1, w) = node_const_opt(nodes, a1);
+                      let len = 3 + Lists::length(r3);
+                      is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - len) } ,
+                    _ => {  0 } ,
+                  } } ,
+                _ => {  0 } ,
+              } } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  fn circuit_has_rom_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          match lookup_is_rom_pull(nodes, lk) {
+            1 => {  1 } ,
+            _ => {  circuit_has_rom_pull(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  -- True (1) iff the DAG rooted at `nodes[id]` transitively references any `Main` column (`src == 1`).
+  fn node_refs_main(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Var(src, _off, _idx) => {  Fields::is_zero(src - 1) } ,
+        SystemDeserialize::SysNode::Add(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Sub(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Mul(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Neg(a) => {  node_refs_main(nodes, a) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn args_ref_main(nodes: Lists::List<SystemDeserialize::SysNode>, args: Lists::List<Field>) -> Field {
+      match (*(args)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(a, rest) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  args_ref_main(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  fn lookups_ref_main_arg(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let SystemDeserialize::SysLookup::Mk(_mid, args) = lk;
+          match args_ref_main(nodes, args) {
+            1 => {  1 } ,
+            _ => {  lookups_ref_main_arg(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  -- True (1) iff `circ` is an unsegmented ROM / witness-valued fixed-address circuit
+  -- (sound only for 1 shard), matching `Pinned.keyCircuitHasUnsegmentedRomPull`:
+  -- no `MEMSEG = 16` boundary lookup, and EITHER an explicit `ROM = 2` receive pull
+  -- OR `preprocessed_height > 0` with a lookup whose `args` transitively reference a `Main` column.
+  fn circuit_has_unsegmented_rom(circ: SystemDeserialize::SysCircuit) -> Field {
+      let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, ph, _s2w) = circ;
+      let (has_memseg, _w) = circuit_memseg_width(nodes, lks);
+      match has_memseg {
+        1 => {  0 } ,
+        _ => {
+          match circuit_has_rom_pull(nodes, lks) {
+            1 => {  1 } ,
+            _ => {
+              match ph {
+                0 => {  0 } ,
+                _ => {  lookups_ref_main_arg(nodes, lks) } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  fn sys_has_unsegmented_rom(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(circ, rest) => {
+          match circuit_has_unsegmented_rom(circ) {
+            1 => {  1 } ,
+            _ => {  sys_has_unsegmented_rom(rest) } ,
+          } } ,
+      }
+    }
+
+  -- Any system containing an unsegmented ROM / witness-valued fixed-address circuit
+  -- is restricted to a single shard (`headers.len == 1`).
+  fn assert_unsegmented_rom_shards_ok(circuits: Lists::List<SystemDeserialize::SysCircuit>,
+        headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      match Fields::is_zero(Lists::length(headers) - 1) {
+        1 => {  1 } ,
+        _ => {
+          assert_eq!(sys_has_unsegmented_rom(circuits), 0,
+            "batch: multi-shard batch not allowed for unsegmented ROM circuit");
+          1 } ,
+      }
     }
 
   fn assert_u64s_zero(ws: Lists::List<UInt64::U64>) -> Field {
@@ -1360,6 +1573,7 @@ module StarkVerifier {
       let (alpha, zeta, post_zeta_input) = Transcript::shard_fiat_shamir(input, shard, s2c, qc, accs);
       assert_eq!(ext_is_zero(zeta), 0);
       let acc0 = claims_acc([0, 0, 0], h_claims, lch, fch);
+      assert_eq!(SystemDeserialize::assert_circuits_qd_ok(acirc, pow2(log_blowup)), 1);
       let _ood = ood_loop(acirc, aprep, log_degrees, accs, stage1, stage2,
                prep_opt, q_opened, acc0, lch, fch, alpha, zeta);
       let (main_pins, fixed_pins) = match pinning {
@@ -1436,6 +1650,7 @@ module StarkVerifier {
       assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
       assert_eq!(assert_closure_widths_ok(circuits, headers, messages), 1);
+      assert_eq!(assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let prep_cap = opt_commit_cap(commit);
       let (z0, lch, fch, input) = match sys_pinning(sys) {
         0 => {

@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchBasic
 import IxCCAiur.Compression.Refine.Transcript.Gl
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier1
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier2
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier3
 

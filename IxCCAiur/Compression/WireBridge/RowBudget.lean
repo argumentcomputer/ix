@@ -370,8 +370,8 @@ theorem rowBudgetOk_bridge {m : SysKey} {k : Key} {S : Stark.System Goldilocks D
     Stark.Admissible.rowBudgetOk S (Ix.Cert.MultiStark.Pinned.aiurProfile k).bounds pre = true := by
   have hsum := batchBudgetRows_eq_preambleRows hrel hS mh pre.headers.toList hH
     (batchRowsOk_shards _ mh 0 hrows)
-  have hc := (RowBudgetSpec.rowBudgetOk_iff_circuitBudgetOk m mh hpin k S
-    (messageLenMax_eq_lenBound hrel hS)).mp hbud
+  have hc := RowBudgetSpec.rowBudgetOk_implies_circuitBudgetOk m mh hpin k S
+    (messageLenMax_eq_lenBound hrel hS) hbud
   rw [hsum] at hc
   have hb := (Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget hB hadm pre).mp hc
   simp only [Stark.Admissible.rowBudgetOk, Bool.and_eq_true, decide_eq_true_eq]
@@ -398,7 +398,7 @@ theorem batchRowsOk_zero_or_one (ws : NatList) :
 
 theorem rowBudgetOk_zero_or_one (sys : SysKey) (headers : ShardHeaderList) :
     rowBudgetOk sys headers = 0 ∨ rowBudgetOk sys headers = 1 := by
-  unfold rowBudgetOk
+  unfold rowBudgetOk rowBudgetOkWithFloor
   dsimp only
   repeat' split
   all_goals first | exact Or.inl rfl | exact Or.inr rfl
@@ -455,6 +455,7 @@ theorem verifyBatch_rowChecks {sys : SysKey} {batch : StarkWire.BatchProof}
   · refine (batchRowsOk_zero_or_one _ _ _).resolve_left fun h0 => hok ?_
     simp [verifyBatchWithFloor, h0]
   · refine (rowBudgetOk_zero_or_one _ _).resolve_left fun h0 => hok ?_
+    change rowBudgetOkWithFloor 1 sys batch.headers = 0 at h0
     simp [verifyBatchWithFloor, h0]
   · by_contra hC
     have hz : ∀ (input : ByteList) (lch fch z0 acc : ExtGl),

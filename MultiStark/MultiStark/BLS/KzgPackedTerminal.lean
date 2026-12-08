@@ -1,4 +1,5 @@
 import MultiStark.BLS.KzgPackedProgram
+import Blake3.Pure
 
 /-! Terminal verification of one fixed BLS12-381 predecessor key. The key is
 embedded in this program's fixed tables, so the terminal's own circuit commits
@@ -377,12 +378,317 @@ def circuit (key : ByteArray) (budget copies : Nat) : Parse Circuit := do
   pure { shape, nodes, roots, lookups, copies,
          mainNext := if mainNext then 1 else 0, fixedNext := if fixedNext then 1 else 0 }
 
+structure FixedShape where
+  log : Nat
+  width : Nat
+  hasNext : Nat
+
+structure FixedCommitment where
+  shapes : Array FixedShape
+  points : Array ByteArray
+
+inductive FixedSection where
+  | none
+  | some (commit : FixedCommitment)
+  | shared (commit : FixedCommitment) (slots : Array Nat)
+
+private def flagChunkStart : UInt32 := 1
+private def flagChunkEnd : UInt32 := 2
+private def flagParent : UInt32 := 4
+private def flagRoot : UInt32 := 8
+private def flagDeriveKeyContext : UInt32 := 32
+private def flagDeriveKeyMaterial : UInt32 := 64
+
+private def readWordLE (bytes : ByteArray) (start len off : Nat) : UInt32 :=
+  let getB (i : Nat) : Nat :=
+    if off + i < len then
+      match bytes[start + off + i]? with
+      | some b => b.toNat
+      | none => 0
+    else 0
+  UInt32.ofNat (getB 0 + (getB 1 <<< 8) + (getB 2 <<< 16) + (getB 3 <<< 24))
+
+private def blockWordsSlice (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Block :=
+  Vector.ofFn fun w => readWordLE bytes start len (w.val * 4)
+
+private def chunkLoopSlice (flags : UInt32) (counter : UInt64) (cv : Blake3.Pure.CV)
+    (isStart : Bool) (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Output :=
+  let startFlag := if isStart then flagChunkStart else 0
+  if _h : len ≤ 64 then
+    ⟨cv, blockWordsSlice bytes start len, len.toUInt32, counter, flags ||| startFlag ||| flagChunkEnd⟩
+  else
+    let next := Blake3.Pure.compress cv (blockWordsSlice bytes start 64) counter 64 (flags ||| startFlag)
+    chunkLoopSlice flags counter next false bytes (start + 64) (len - 64)
+termination_by len
+decreasing_by omega
+
+private def subtreeSlice (key : Blake3.Pure.CV) (flags : UInt32) (counter : Nat)
+    (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Output :=
+  if _h : len ≤ 1024 then
+    chunkLoopSlice flags counter.toUInt64 key true bytes start len
+  else
+    let split := Blake3.Pure.leftLen len
+    let left := subtreeSlice key flags counter bytes start split
+    let right := subtreeSlice key flags (counter + split / 1024) bytes (start + split) (len - split)
+    ⟨key, left.chainingValue ++ right.chainingValue, 64, 0, flags ||| flagParent⟩
+termination_by len
+decreasing_by
+  · exact Blake3.Pure.leftLen_lt (by omega)
+  · have := Blake3.Pure.leftLen_positive len; omega
+
+private def digestCVSlice (key : Blake3.Pure.CV) (flags : UInt32) (bytes : ByteArray) : Blake3.Pure.CV :=
+  let out := subtreeSlice key flags 0 bytes 0 bytes.size
+  Blake3.Pure.compress out.cv out.block 0 out.blockLen (out.flags ||| flagRoot)
+
+private def hashBytes (bytes : ByteArray) : ByteArray :=
+  ⟨(Blake3.Pure.cvBytes (digestCVSlice Blake3.Pure.iv 0 bytes)).toArray⟩
+
+private def deriveKeyBytes (ctx : String) (bytes : ByteArray) : ByteArray :=
+  let ctxCv := digestCVSlice Blake3.Pure.iv flagDeriveKeyContext ctx.toUTF8
+  ⟨(Blake3.Pure.cvBytes (digestCVSlice ctxCv flagDeriveKeyMaterial bytes)).toArray⟩
+
+private def pushU32LE (buf : ByteArray) (n : Nat) : ByteArray :=
+  let buf := buf.push (n &&& 0xFF).toUInt8
+  let buf := buf.push ((n >>> 8) &&& 0xFF).toUInt8
+  let buf := buf.push ((n >>> 16) &&& 0xFF).toUInt8
+  buf.push ((n >>> 24) &&& 0xFF).toUInt8
+
+private def pushU64LE (buf : ByteArray) (n : Nat) : ByteArray :=
+  pushU32LE (pushU32LE buf n) (n >>> 32)
+
+private def pushScalarLE (buf : ByteArray) (v : Nat) : ByteArray := Id.run do
+  let mut out := buf
+  let mut cur := v
+  for _ in [0:32] do
+    out := out.push (cur &&& 0xFF).toUInt8
+    cur := cur >>> 8
+  out
+
+private def encodeVkCircuit (c : Circuit) : ByteArray := Id.run do
+  let mut degrees := Array.mkEmpty c.nodes.size
+  for n in c.nodes do
+    let d := match n with
+      | .const _ | .publicInput _ | .transition => 0
+      | .var _ _ _ | .first | .last => 1
+      | .add a b | .sub a b => max degrees[a]! degrees[b]!
+      | .mul a b => degrees[a]! + degrees[b]!
+      | .neg a => degrees[a]!
+    degrees := degrees.push d
+  let mut userMaxDeg := 0
+  for r in c.roots do
+    userMaxDeg := max userMaxDeg degrees[r]!
+  let lookupPrefixLen :=
+    if c.lookups.isEmpty then 0
+    else Id.run do
+      let mut maxId := 0
+      for (mult, args) in c.lookups do
+        maxId := max maxId mult
+        for arg in args do
+          maxId := max maxId arg
+      maxId + 1
+  let s := c.shape
+  let mut buf := ByteArray.empty
+  buf := pushU64LE buf s[4]!
+  buf := pushU64LE buf s[3]!
+  buf := pushU64LE buf s[2]!
+  buf := pushU64LE buf c.lookups.size
+  buf := pushU64LE buf s[5]!
+  buf := pushU64LE buf 4
+  buf := pushU64LE buf s[6]!
+  buf := pushU64LE buf s[0]!
+  buf := pushU64LE buf s[1]!
+  buf := pushU64LE buf lookupPrefixLen
+  buf := pushU32LE buf userMaxDeg
+  buf := pushU64LE buf c.nodes.size
+  for n in c.nodes do
+    match n with
+    | .const v =>
+      buf := buf.push 0
+      buf := pushScalarLE buf v
+    | .var src off col =>
+      buf := buf.push 1
+      buf := buf.push src.toUInt8
+      buf := buf.push off.toUInt8
+      buf := pushU32LE buf col
+    | .publicInput idx =>
+      buf := buf.push 2
+      buf := pushU32LE buf idx
+    | .first => buf := buf.push 3
+    | .last => buf := buf.push 4
+    | .transition => buf := buf.push 5
+    | .add a b =>
+      buf := buf.push 6
+      buf := pushU32LE buf a
+      buf := pushU32LE buf b
+    | .sub a b =>
+      buf := buf.push 7
+      buf := pushU32LE buf a
+      buf := pushU32LE buf b
+    | .mul a b =>
+      buf := buf.push 8
+      buf := pushU32LE buf a
+      buf := pushU32LE buf b
+    | .neg a =>
+      buf := buf.push 9
+      buf := pushU32LE buf a
+  buf := pushU64LE buf c.roots.size
+  for r in c.roots do
+    buf := pushU32LE buf r
+  buf := pushU64LE buf c.lookups.size
+  for (mult, args) in c.lookups do
+    buf := pushU32LE buf mult
+    buf := pushU64LE buf args.size
+    for arg in args do
+      buf := pushU32LE buf arg
+  buf
+
+/-- Canonical verifying-key digest under `BLAKE3_derive_key("multi-stark/v6/vk", ...)`,
+matching `multi_stark::system::compute_vk_digest::<Bls12381Scalar, Bls12381Scalar>`
+and `KzgWire.computeVkDigest`. -/
+def computeVkDigest (circuits : Array Circuit) : ByteArray := Id.run do
+  let totalCircuits := circuits.foldl (fun acc c => acc + c.copies) 0
+  let mut buf := pushU64LE ByteArray.empty 1
+  buf := buf.push 0
+  buf := pushU64LE buf totalCircuits
+  for c in circuits do
+    let encoded := encodeVkCircuit c
+    for _ in [0:c.copies] do
+      buf := buf.append encoded
+  deriveKeyBytes "multi-stark/v6/vk" buf
+
+private def pushFixedCommit (buf : ByteArray) (comm : FixedCommitment) : ByteArray := Id.run do
+  let mut out := buf.push 1
+  out := pushU64LE out comm.shapes.size
+  for sh in comm.shapes do
+    out := out.push sh.log.toUInt8
+    out := out.push sh.hasNext.toUInt8
+    out := pushU32LE out sh.width
+  out := pushU64LE out comm.points.size
+  for pt in comm.points do
+    out := out.append pt
+  out
+
+/-- Canonical packed-SHPLONK system key digest matching
+`crates/proof-compression/src/kzg/packed_shplonk/config.rs::bind_packed_system_key`
+and `KzgWire.computePackedKeyDigest`. -/
+def computePackedKeyDigest (circuits : Array Circuit) (fixed : FixedSection) : ByteArray := Id.run do
+  let vkDigest := computeVkDigest circuits
+  let totalCircuits := circuits.foldl (fun acc c => acc + c.copies) 0
+  let mut buf := "ix/packed-shplonk/system-key/v1".toUTF8.push 0
+  buf := buf.append vkDigest
+  buf := pushU64LE buf totalCircuits
+  match fixed with
+  | .none =>
+    for _ in [0:totalCircuits] do
+      buf := buf.push 0
+    buf := buf.push 0
+  | .some comm =>
+    let mut cnt := 0
+    for c in circuits do
+      for _ in [0:c.copies] do
+        if c.shape[3]! != 0 then
+          buf := buf.push 1
+          buf := pushU64LE buf cnt
+          cnt := cnt + 1
+        else
+          buf := buf.push 0
+    buf := pushFixedCommit buf comm
+  | .shared comm slots =>
+    for slot in slots do
+      if slot == 0 then
+        buf := buf.push 0
+      else
+        buf := buf.push 1
+        buf := pushU64LE buf (slot - 1)
+    buf := pushFixedCommit buf comm
+  hashBytes buf
+
+/-- Canonical transcript-seed suffix binding `vk_digest`, `preprocessed_indices`, and
+`preprocessed_commit` into the packed-SHPLONK Fiat-Shamir transcript, matching
+`KzgConfig::with_key_digest` + `PackedShplonkConfig::reseed` and `KzgWire.packedKeySeedSuffix`. -/
+def packedKeySeedSuffix (circuits : Array Circuit) (fixed : FixedSection) : ByteArray :=
+  let keyDigest := computePackedKeyDigest circuits fixed
+  let domain := "ix/aiur/kzg-key/v1".toUTF8.push 0
+  let tag := "ix/multi-stark/packed-shplonk/v1".toUTF8.push 0
+  (domain.append keyDigest).append tag
+
+/-- Returns `true` iff `seed` ends with the canonical `packedKeySeedSuffix`. -/
+def seedBindsPackedKey (seed : ByteArray) (circuits : Array Circuit) (fixed : FixedSection) : Bool :=
+  let suffix := packedKeySeedSuffix circuits fixed
+  seed.size ≥ suffix.size && seed.extract (seed.size - suffix.size) seed.size == suffix
+
+def parseCommitment (blob : ByteArray) : Except String FixedCommitment := do
+  let parse : Parse FixedCommitment := do
+    unless blob.size ≥ 8 && (blob.extract 0 8).data.toList.map (·.toNat) == [73,88,80,83,72,67,48,50] do
+      throw "KZG packed commitment magic mismatch"
+    skip blob 8
+    let shapeCount ← u32 blob
+    let mut shapes := #[]
+    for _ in [0:shapeCount] do
+      let log ← byte blob
+      let width ← u32 blob
+      let hasNext ← byte blob
+      unless log < 33 do throw "packed matrix domain"
+      unless width != 0 do throw "empty packed matrix"
+      unless hasNext ≤ 1 do throw "packed matrix class"
+      shapes := shapes.push { log, width, hasNext }
+    let pointCount ← u32 blob
+    let mut points := #[]
+    for _ in [0:pointCount] do
+      let p ← get
+      unless p + 48 ≤ blob.size do throw "packed commitment truncated"
+      points := points.push (blob.extract p (p + 48))
+      set (p + 48)
+    let endPos ← get
+    unless endPos == blob.size do throw "trailing packed commitment bytes"
+    pure { shapes, points }
+  let (comm, _) ← parse.run 0
+  pure comm
+
+def parseFixed (key : ByteArray) (totalCircuits : Nat) : Parse FixedSection := do
+  let tag ← byte key
+  match tag with
+  | 0 =>
+    let p ← get
+    unless p == key.size do throw "trailing packed key bytes"
+    pure .none
+  | 1 =>
+    let blobLen ← u32 key
+    let p ← get
+    unless p + blobLen ≤ key.size do throw "packed key truncated"
+    let blob := key.extract p (p + blobLen)
+    set (p + blobLen)
+    let endPos ← get
+    unless endPos == key.size do throw "trailing packed key bytes"
+    let comm ← liftM (parseCommitment blob)
+    pure (.some comm)
+  | 2 =>
+    let blobLen ← u32 key
+    let p ← get
+    unless p + blobLen ≤ key.size do throw "packed key truncated"
+    let blob := key.extract p (p + blobLen)
+    set (p + blobLen)
+    let comm ← liftM (parseCommitment blob)
+    let slotCount ← u32 key
+    unless slotCount == totalCircuits do throw "packed fixed slot count"
+    let mut slots := #[]
+    for _ in [0:slotCount] do
+      slots := slots.push (← u32 key)
+    let endPos ← get
+    unless endPos == key.size do throw "trailing packed key bytes"
+    pure (.shared comm slots)
+  | _ => throw "unknown packed fixed section tag"
+
 def parseKey (key : ByteArray) : Except String ParsedKey := do
-  let parse : Parse (Nat × Nat × Array Circuit) := do
-    unless (key.extract 0 8).data.toList.map (·.toNat) == [73,88,65,85,83,75,48,50] do
+  let parse : Parse (ByteArray × Nat × Nat × Array Circuit × FixedSection) := do
+    unless key.size ≥ 8 && (key.extract 0 8).data.toList.map (·.toNat) == [73,88,65,85,83,75,48,50] do
       throw "KZG wire version mismatch"
     skip key 8
-    let seed ← u32 key; skip key seed
+    let seedLen ← u32 key
+    let seedStart ← get
+    unless seedStart + seedLen ≤ key.size do throw "packed key truncated"
+    let seed := key.extract seedStart (seedStart + seedLen)
+    set (seedStart + seedLen)
     let _maxLog ← u32 key
     let budget ← u32 key
     -- BLS12-381 G1 generator (48 compressed bytes) and G2 anchor pair (192 bytes).
@@ -392,12 +698,18 @@ def parseKey (key : ByteArray) : Except String ParsedKey := do
     let count ← u32 key
     unless count != 0 do throw "empty packed system"
     let mut circuits := #[]
+    let mut totalCircuits := 0
     for _ in [0:count] do
       let copies ← u32 key
       unless copies != 0 do throw "packed circuit without copies"
       circuits := circuits.push (← circuit key budget copies)
-    pure (start, ← get, circuits)
-  let ((start, stop, circuits), _) ← parse.run 0
+      totalCircuits := totalCircuits + copies
+    let stop ← get
+    let fixed ← parseFixed key totalCircuits
+    pure (seed, start, stop, circuits, fixed)
+  let ((seed, start, stop, circuits, fixed), _) ← parse.run 0
+  unless seedBindsPackedKey seed circuits fixed do
+    throw "packed key transcript seed does not bind canonical system key digest"
   pure { rest := (key.extract 0 start).append (key.extract stop key.size), circuits }
 
 /-- The terminal module with `key`'s tables and constants. -/
@@ -489,5 +801,104 @@ def compilePackage (key : ByteArray) (entries : List String := [entry]) : IO Byt
 def digestWords (digest : ByteArray) : List Nat :=
   (List.range 8).map fun i =>
     (List.range 4).foldl (fun acc j => acc + (digest.get! (4 * i + j)).toNat * 256 ^ j) 0
+
+section SeedBindingTests
+
+private def testMkPackedKey (seed : ByteArray) (withFixed : Bool)
+    (constVal : Nat := 7) (fixedPtByte : UInt8 := 0x01) : ByteArray := Id.run do
+  let mut buf := "IXAUSK02".toUTF8
+  buf := pushU32LE buf seed.size
+  buf := buf.append seed
+  buf := pushU32LE buf 3     -- maxLog = 3
+  buf := pushU32LE buf 4     -- budget = 4
+  buf := buf.append (ByteArray.mk (Array.replicate 48 0))   -- generator (48B BLS12-381)
+  buf := buf.append (ByteArray.mk (Array.replicate 192 0))  -- anchors (192B BLS12-381)
+  buf := pushU32LE buf (if withFixed then 2 else 1)
+  -- Circuit 0: copies = 2, main_width = 2, 1 lookup, 1 root
+  buf := pushU32LE buf 2     -- copies
+  for v in #[2, 2, 0, 0, 2, 1, 1, 1] do
+    buf := pushU32LE buf v
+  buf := pushU32LE buf 3     -- nodeCount = 3
+  buf := buf.push 1 |>.push 1 |>.push 0 |> (pushU32LE · 0)  -- node 0: Var(main, cur, 0)
+  buf := buf.push 0 |> (pushScalarLE · constVal)             -- node 1: Const(constVal)
+  buf := buf.push 7 |> (pushU32LE · 0) |> (pushU32LE · 1)    -- node 2: Sub(0, 1)
+  buf := pushU32LE buf 1 |> (pushU32LE · 2)                  -- roots = [2]
+  buf := pushU32LE buf 1                                     -- lookupCount = 1
+  buf := pushU32LE buf 0 |> (pushU32LE · 1) |> (pushU32LE · 1) -- mult=0, args=[1]
+  if withFixed then
+    -- Circuit 1: copies = 1, prep_height = 2, prep_width = 1, main_width = 1, 0 lookups, 1 root
+    buf := pushU32LE buf 1   -- copies
+    for v in #[2, 2, 2, 1, 1, 1, 1, 1] do
+      buf := pushU32LE buf v
+    buf := pushU32LE buf 3   -- nodeCount = 3
+    buf := buf.push 1 |>.push 1 |>.push 0 |> (pushU32LE · 0) -- node 0: Var(main, cur, 0)
+    buf := buf.push 1 |>.push 0 |>.push 0 |> (pushU32LE · 0) -- node 1: Var(prep, cur, 0)
+    buf := buf.push 7 |> (pushU32LE · 0) |> (pushU32LE · 1)  -- node 2: Sub(0, 1)
+    buf := pushU32LE buf 1 |> (pushU32LE · 2)                -- roots = [2]
+    buf := pushU32LE buf 0                                   -- lookupCount = 0
+    -- Fixed section tag = 1 (IXPSHC02 commitment, 48B compressed G1 point)
+    let mut comm := "IXPSHC02".toUTF8
+    comm := pushU32LE comm 1
+    comm := comm.push 1 |> (pushU32LE · 1) |>.push 0         -- log=1, width=1, next=0
+    comm := pushU32LE comm 1
+    comm := comm.append (ByteArray.mk (Array.replicate 48 fixedPtByte))
+    buf := buf.push 1
+    buf := pushU32LE buf comm.size
+    buf := buf.append comm
+  else
+    buf := buf.push 0
+  buf
+
+private def testCircuits (withFixed : Bool) (constVal : Nat := 7) : Array Circuit :=
+  let c0 : Circuit :=
+    { shape := #[2, 2, 0, 0, 2, 1, 1, 1]
+      nodes := #[.var 1 0 0, .const constVal, .sub 0 1]
+      roots := #[2]
+      lookups := #[(0, #[1])]
+      mainNext := 0, fixedNext := 0, copies := 2 }
+  if withFixed then
+    let c1 : Circuit :=
+      { shape := #[2, 2, 2, 1, 1, 1, 1, 1]
+        nodes := #[.var 1 0 0, .var 0 0 0, .sub 0 1]
+        roots := #[2]
+        lookups := #[]
+        mainNext := 0, fixedNext := 0, copies := 1 }
+    #[c0, c1]
+  else
+    #[c0]
+
+private def testFixed (withFixed : Bool) (fixedPtByte : UInt8 := 0x01) : FixedSection :=
+  if withFixed then
+    .some { shapes := #[{ log := 1, width := 1, hasNext := 0 }]
+            points := #[ByteArray.mk (Array.replicate 48 fixedPtByte)] }
+  else
+    .none
+
+private def testBoundSeed (withFixed : Bool) : ByteArray :=
+  "base-seed".toUTF8.append (packedKeySeedSuffix (testCircuits withFixed) (testFixed withFixed))
+
+#guard hashBytes ByteArray.empty == (Blake3.Pure.hash ByteArray.empty).val
+#guard hashBytes "ix-bls12-381-packed-key-check".toUTF8 ==
+  (Blake3.Pure.hash "ix-bls12-381-packed-key-check".toUTF8).val
+
+-- Validly bound keys (without and with fixed commitment) parse cleanly.
+#guard (parseKey (testMkPackedKey (testBoundSeed false) false)).isOk
+#guard (parseKey (testMkPackedKey (testBoundSeed true) true)).isOk
+
+-- Unbound seed is rejected.
+#guard !(parseKey (testMkPackedKey "unbound-seed".toUTF8 false)).isOk
+#guard !(parseKey (testMkPackedKey "unbound-seed".toUTF8 true)).isOk
+
+-- Tampered seed (1-bit flip in canonical suffix) is rejected.
+#guard
+  let s := testBoundSeed true
+  let tampered := s.set! (s.size - 40) (s.get! (s.size - 40) ^^^ 1)
+  !(parseKey (testMkPackedKey tampered true)).isOk
+
+-- Tampered circuit constant or fixed commitment point under original seed is rejected.
+#guard !(parseKey (testMkPackedKey (testBoundSeed true) true (constVal := 8))).isOk
+#guard !(parseKey (testMkPackedKey (testBoundSeed true) true (fixedPtByte := 0x02))).isOk
+
+end SeedBindingTests
 
 end MultiStark.BLS.PackedTerminal

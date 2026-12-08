@@ -894,7 +894,7 @@ info: @RunChain.Bls.l3_run_chain_sound_bls12381 : ∀ {Ω : Type} [inst : Fintyp
       Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
         Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (g : Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P)) (τOf : Ω → BLS12381Fr),
-  ManifestPinned sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  ManifestPinnedFor OuterPairingCurve.bls12381 sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (KzgPairingSpec.uint8ListToByteList
@@ -1224,7 +1224,7 @@ info: @RunChain.Bls.l3_run_chain_sound_bls12381_bits : ∀ {Ω : Type} [inst : F
       Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
         Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (g : Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P)) (τOf : Ω → BLS12381Fr),
-  ManifestPinned sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  ManifestPinnedFor OuterPairingCurve.bls12381 sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (KzgPairingSpec.uint8ListToByteList
@@ -3556,7 +3556,7 @@ info: @RunChain.Bls.l3_run_chain_to_root_sound_bls12381 : ∀ {Ω : Type} [inst 
       Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
         Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (g : Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P)) (τOf : Ω → BLS12381Fr),
-  ManifestPinned sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  ManifestPinnedFor OuterPairingCurve.bls12381 sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (KzgPairingSpec.uint8ListToByteList
@@ -4256,7 +4256,7 @@ info: @RunChain.Bls.l3_run_chain_children_sound_bls12381 : ∀ {Ω : Type} [inst
       Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
         Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (g : Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P)) (τOf : Ω → BLS12381Fr),
-  ManifestPinned sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  ManifestPinnedFor OuterPairingCurve.bls12381 sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (KzgPairingSpec.uint8ListToByteList
@@ -4765,7 +4765,8 @@ fun (P : RunChain.ChainParamsBN254)
               (IxccKzgFinalStageBN254.fixedMaps s₄) (IxccKzgFinalStageBN254.logBlowup s₄)
               (IxccKzgFinalStageBN254.traces s₄))) ∧
         KzgPairingSpec.chainPolicyToCert
-              (KzgWire.ParsePolicy.policy (KzgWire.readChainPolicy (KzgPairingSpec.uint8ListToByteList polB₄))) =
+              (KzgWire.ParsePolicy.policy
+                (KzgWire.readChainPolicy KzgWire.bn254CurveParams (KzgPairingSpec.uint8ListToByteList polB₄))) =
             StageManifest.policy (RunChain.ChainParamsBN254.manifest P) ∧
           KzgWire.seedBindsPackedKey KzgWire.bn254CurveParams (KzgWire.PackedKey.seed (IxccKzgFinalStageBN254.key s₄))
                 (KzgWire.PackedKey.circuits (IxccKzgFinalStageBN254.key s₄))
@@ -4784,7 +4785,8 @@ fun (P : RunChain.ChainParamsBN254)
                 (IxccKzgStepV1StageBN254.fixedMaps s₃) (IxccKzgStepV1StageBN254.logBlowup s₃)
                 (IxccKzgStepV1StageBN254.traces s₃))) ∧
           KzgPairingSpec.chainPolicyToCert
-                (KzgWire.ParsePolicy.policy (KzgWire.readChainPolicy (KzgPairingSpec.uint8ListToByteList polB₃))) =
+                (KzgWire.ParsePolicy.policy
+                  (KzgWire.readChainPolicy KzgWire.bn254CurveParams (KzgPairingSpec.uint8ListToByteList polB₃))) =
               StageManifest.policy (RunChain.ChainParamsBN254.manifest P) ∧
             KzgWire.seedBindsPackedKey KzgWire.bn254CurveParams
                 (KzgWire.PackedKey.seed (IxccKzgStepV1StageBN254.key s₃))
@@ -4837,7 +4839,8 @@ fun (P : RunChain.Bls.ChainParamsBLS12381)
               (IxccKzgFinalStageBLS12381.fixedMaps s₄) (IxccKzgFinalStageBLS12381.logBlowup s₄)
               (IxccKzgFinalStageBLS12381.traces s₄))) ∧
         KzgPairingSpec.chainPolicyToCert
-              (KzgWire.ParsePolicy.policy (KzgWire.readChainPolicy (KzgPairingSpec.uint8ListToByteList polB₄))) =
+              (KzgWire.ParsePolicy.policy
+                (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (KzgPairingSpec.uint8ListToByteList polB₄))) =
             StageManifest.policy (RunChain.Bls.ChainParamsBLS12381.manifest P) ∧
           KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams
                 (KzgWire.PackedKey.seed (IxccKzgFinalStageBLS12381.key s₄))
@@ -4857,7 +4860,8 @@ fun (P : RunChain.Bls.ChainParamsBLS12381)
                 (IxccKzgStepV1StageBLS12381.fixedMaps s₃) (IxccKzgStepV1StageBLS12381.logBlowup s₃)
                 (IxccKzgStepV1StageBLS12381.traces s₃))) ∧
           KzgPairingSpec.chainPolicyToCert
-                (KzgWire.ParsePolicy.policy (KzgWire.readChainPolicy (KzgPairingSpec.uint8ListToByteList polB₃))) =
+                (KzgWire.ParsePolicy.policy
+                  (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (KzgPairingSpec.uint8ListToByteList polB₃))) =
               StageManifest.policy (RunChain.Bls.ChainParamsBLS12381.manifest P) ∧
             KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams
                 (KzgWire.PackedKey.seed (IxccKzgStepV1StageBLS12381.key s₃))

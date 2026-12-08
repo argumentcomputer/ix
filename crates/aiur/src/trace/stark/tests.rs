@@ -2529,3 +2529,108 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
   let compact_claim = compact_verifier.claim("root", &[3], &[9]).unwrap();
   compact_vk.verify(&[compact_claim], &compact_proof).unwrap();
 }
+
+/// Finding 18A regression: Aiur pinned batch builders (`stage_1_pinning = true`)
+/// MUST reject `COMPACT_400KB_FAST` `(4, 8, 3, 62, 0, 24)` and accept
+/// `COMPACT_400KB_BALANCED` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
+/// `ULTRA_COMPACT_400KB_ZK` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`),
+/// while unpinned (`stage_1_pinning = false`) accepts `COMPACT_400KB_FAST`.
+#[test]
+fn ep1_pinned_builders_reject_fast_and_accept_balanced_ultra() {
+  let (program, artifact) = eleven_lookup_fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let wide = stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+  let mk = |(lb, lfp, mla, q, cpow, qpow)| {
+    (
+      CommitmentParameters { log_blowup: lb, cap_height: 0 },
+      FriParameters {
+        log_final_poly_len: lfp,
+        max_log_arity: mla,
+        num_queries: q,
+        commit_proof_of_work_bits: cpow,
+        query_proof_of_work_bits: qpow,
+      },
+    )
+  };
+  let (fast_cp, fast_fp) = mk(stark_key::security::EP1_FAST_PRESET);
+  let (bal_cp, bal_fp) = mk(stark_key::security::EP1_BALANCED_PRESET);
+  let (ult_cp, ult_fp) = mk(stark_key::security::EP1_ULTRA_ZK_PRESET);
+
+  // Pinned batch constructors MUST reject COMPACT_400KB_FAST.
+  for err in [
+    Backend::for_batch_verification_with_fri(&plan, fast_cp, fast_fp, wide)
+      .err()
+      .expect("for_batch_verification_with_fri accepted pinned fast"),
+    Backend::for_batch_on_device_with_fri(&plan, fast_cp, fast_fp, wide, None)
+      .err()
+      .expect("for_batch_on_device_with_fri accepted pinned fast"),
+  ] {
+    assert!(err.contains("compact400KBFast"), "{err}");
+  }
+
+  // Unpinned assembly MUST accept COMPACT_400KB_FAST.
+  let unpinned_fast = Backend::assemble_with_fri_and_pinning(
+    &plan,
+    fast_cp,
+    fast_fp,
+    false,
+    false,
+    RomLayout::Vectorized,
+    None,
+    false,
+    Some(wide),
+    false,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("unpinned assembly must accept COMPACT_400KB_FAST");
+  assert!(!unpinned_fast.system().config.stage_1_pinning());
+
+  // Pinned balanced (L=8) and ultraZk (L=10) MUST be accepted with exact preset budgets.
+  let bal = Backend::for_batch_verification_with_fri_and_policy(
+    &plan,
+    bal_cp,
+    bal_fp,
+    wide,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("pinned balanced must succeed");
+  assert!(bal.system().config.stage_1_pinning());
+  assert_eq!(
+    bal.row_budget().expect("balanced row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 28
+  );
+
+  // Re-deriving or re-encoding a pinned lb=4 backend with fast MUST fail;
+  // switching to ultraZk MUST succeed and recompute the L=10 (C(10,2)=45) budget.
+  let err_prover = bal
+    .to_prover_on_device_with_fri(fast_fp, Some(wide), None)
+    .err()
+    .expect("to_prover_on_device_with_fri accepted pinned fast");
+  assert!(err_prover.contains("compact400KBFast"), "{err_prover}");
+  let err_vk = bal
+    .verifying_key_bytes_with_fri(fast_fp, wide)
+    .err()
+    .expect("verifying_key_bytes_with_fri accepted pinned fast");
+  assert!(err_vk.contains("compact400KBFast"), "{err_vk}");
+
+  let ult_derived = bal
+    .to_prover_on_device_with_fri(ult_fp, Some(wide), None)
+    .expect("pinned ultraZk derive must succeed");
+  assert_eq!(
+    ult_derived.row_budget().expect("ultraZk row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let ult_vk_bytes = bal
+    .verifying_key_bytes_with_fri(ult_fp, wide)
+    .expect("pinned ultraZk vk export must succeed");
+  let ult_vk = VerifyingKey::from_bytes_with_shape(&ult_vk_bytes, wide)
+    .expect("decode pinned ultraZk vk");
+  assert_eq!(
+    ult_vk.system().config.batch_row_budget().unwrap().rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let _ = ult_cp;
+}

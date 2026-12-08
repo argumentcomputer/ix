@@ -66,7 +66,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       unless expected.all (· == wrapper.claim) do
         throw <| IO.userError "L3 proof does not match the requested environment/manifest"
       let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-        (route := .compressed)
+        (route := .compressed (devSrs := allowDev))
       let .checkEnv .. := wrapper.claim
         | throw <| IO.userError s!"L3 proof {addr} must bundle a CheckEnv claim"
       unless FormalAggregate.isL3Proof wrapper.proof do

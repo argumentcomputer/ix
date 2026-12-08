@@ -716,7 +716,7 @@ constructs an explicit `PinnedAcceptedAggrTree` rooted at `.dynamicLinkStmt (fib
 for `vk = Address.blake3Pure (byteListToByteArray wExt.vkBytes)`. -/
 def fibDlc_pinnedTree_5_5 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
-    (hEnv : Ix.Cert.Aggr.SecurityEnvelopeOk
+    (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
     let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
@@ -726,7 +726,7 @@ def fibDlc_pinnedTree_5_5 {wExt : AggregatePure.ChildProofWitness}
 /-- **Concrete `PinnedAcceptedAggrTree` Constructor at `K1.fib 10 = 55`.** -/
 def fibDlc_pinnedTree_10_55 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
-    (hEnv : Ix.Cert.Aggr.SecurityEnvelopeOk
+    (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
     let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
@@ -1353,9 +1353,12 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwr
 /-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator) -/
 
 /-- **Closed Concrete Arbitrary `(m + 1)`-Hop Heterogeneous Constructive `LeanTiling2V1` 3-Stage E2E
-(`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits).** -/
+(`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits):**
+requires `ValidMultiHopSchedule hops` (pinned multi-arity intermediate hops; terminal transparent
+or `--stark-zk` hop) and delivers explicit claim-chaining (`MultiHopChainedNarrowMirrorHolds`). -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    (s₀ : Digest) {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1374,14 +1377,15 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_agg
     (accepts := fibDlcTraceRelation vkDigest)
     (sem := fibDlcAggrSemantics vkDigest)
     (batchClaim := fibDlcBatchClaim)
-    (fibDlc_hDLTrace vkDigest) hops
+    (fibDlc_hDLTrace vkDigest) hops hSched
   rw [← pcdFibDlcVSetFails_eq hΩ vkDigest kA kV idxV] at h
   exact ⟨fibDlcWitnessFacts vkDigest, h⟩
 
 /-- **Closed Concrete `4`-Hop (`compactFourHops = 4`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (s₀ : Digest) (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1396,12 +1400,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_fi
       (PcdFibDlcVSetFails hΩ vkDigest kA kV idxV) :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops hSched
 
 /-- **Closed Concrete `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Handwritten Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1416,7 +1421,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fi
       (PcdFibDlcVSetFails hΩ vkDigest kA kV idxV) :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops hSched
 
 /-! #### 4-Stage Frontend (`verifyElabIxonLitePure`) → `IxonLite` → Compiled IxVM → Handwritten Aggregator → Outer STARK E2E (`Sq8FibCert` Shape-17 DLC) -/
 
@@ -2040,9 +2045,12 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_
 /-! #### Multi-Hop (`(m + 1)`-Hop, `4`-Hop, `8`-Hop) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator) -/
 
 /-- **Closed Concrete Arbitrary `(m + 1)`-Hop Heterogeneous Constructive `LeanTiling2V1` 3-Stage E2E
-(`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits).** -/
+(`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits):**
+requires `ValidMultiHopSchedule hops` and delivers explicit claim-chaining
+(`MultiHopChainedNarrowMirrorHolds`). -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    (s₀ : Digest) {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -2061,14 +2069,15 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr
     (accepts := fibDlcTraceRelation vkDigest)
     (sem := fibDlcAggrSemantics vkDigest)
     (batchClaim := fibDlcBatchClaim)
-    (fibDlc_hDLTrace vkDigest) hprog hops
+    (fibDlc_hDLTrace vkDigest) hprog hops hSched
   rw [← pcdFibDlcVSetFails_eq hΩ vkDigest kA kV idxV] at h
   exact ⟨fibDlcWitnessFacts vkDigest, h⟩
 
 /-- **Closed Concrete `4`-Hop (`compactFourHops = 4`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (s₀ : Digest) (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -2083,12 +2092,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fib
       (PcdFibDlcVSetFails hΩ vkDigest kA kV idxV) :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops hSched
 
 /-- **Closed Concrete `8`-Hop (`maxAiurHops = 8`) Heterogeneous Constructive `LeanTiling2V1`
 3-Stage E2E (`Sq8FibCert` Shape-17 DLC × Fixed-Leaf-VK Aggregator, 122–123 bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-    (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (s₀ : Digest) (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     FibDlcWitnessFacts vkDigest ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -2103,7 +2113,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fib
       (PcdFibDlcVSetFails hΩ vkDigest kA kV idxV) :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
     hΩ vkDigest hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops hSched
 
 /-! #### 4-Stage Frontend (`verifyElabIxonLitePure`) → `IxonLite` → Compiled IxVM → Fixed-Leaf-VK Aggregator → Outer STARK E2E (`Sq8FibCert` Shape-17 DLC) -/
 

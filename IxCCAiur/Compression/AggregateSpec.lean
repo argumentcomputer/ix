@@ -2398,38 +2398,56 @@ theorem messagesAcc_add_spec (acc : ExtGl) (ms : BatchMessageList) (lch fch : Ex
 /-! ### Shape 17 Uniform Security Envelope & Shape 18 Validator Isolation -/
 
 /-- **Shape 17 Uniform Security Envelope Equivalence (`aggrAssertSecurityEnvelope_iff`):**
-`aggrAssertSecurityEnvelope p = 1` holds iff `Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams p)` holds
-(which by `Ix.Cert.Aggr.securityEnvelopeOk_iff` implies BOTH `Ix.Cert.MultiStark.checkParams = true`
-AND `Aiur.meetsSecurityFloor = true`!). -/
+`aggrAssertSecurityEnvelope p = 1` holds iff `Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams p)`
+holds (which implies `SecurityEnvelopeOk`, `Aiur.meetsInnerProvedPreset = true`,
+`Ix.Cert.MultiStark.checkParams = true`, and `Aiur.meetsSecurityFloor = true`!). -/
 theorem aggrAssertSecurityEnvelope_iff (p : SysParams) :
-    aggrAssertSecurityEnvelope p = 1 ↔ Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams p) := by
+    aggrAssertSecurityEnvelope p = 1 ↔ Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams p) := by
   constructor
   · intro hok
     unfold aggrAssertSecurityEnvelope at hok
     obtain ⟨hcap, hok⟩ := ite_nat_eq_one_right hok
     obtain ⟨hfin, hok⟩ := ite_nat_eq_one_right hok
     obtain ⟨har, hok⟩ := ite_nat_eq_one_right hok
+    obtain ⟨hlb, hok⟩ := ite_nat_eq_one_right hok
+    obtain ⟨hnq, hok⟩ := ite_nat_eq_one_right hok
+    obtain ⟨hqp, hok⟩ := ite_nat_eq_one_right hok
     have hs := checkSecurityFloor_sound hok
     have hcap0 : p.capHeight = 0 := by simpa [bne_iff_ne] using hcap
     have hfin0 : p.logFinalPolyLen = 0 := by simpa [bne_iff_ne] using hfin
     have har1 : p.maxLogArity = 1 := by simpa [bne_iff_ne] using har
+    have hlb2 : p.logBlowup = 2 := by simpa [bne_iff_ne] using hlb
+    have hnq128 : 128 ≤ p.numQueries := by omega
+    have hqp20 : p.queryPowBits = 20 := by simpa [bne_iff_ne] using hqp
     have hudEq : Ix.Cert.Aggr.udMillibitsPerQuery p.logBlowup = udMillibitsOf p.logBlowup := by
-      have hlb : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by
-        have := hs.logBlowup_ge; have := hs.logBlowup_le; omega
-      rcases hlb with h | h | h | h <;> rw [h] <;> rfl
-    exact ⟨hcap0, hfin0, har1, hs.logBlowup_ge, hs.logBlowup_le, hs.numQueries_pos,
-      hs.commitPow_le, hs.queryPow_le, hs.conjectured_ge_220,
-      by simpa [Ix.Cert.Aggr.minProvableUdMillibits, Ix.Cert.Aggr.udQueryMillibits, toStarkParams, hudEq] using hs.ud_ge_80000,
-      by simpa [Ix.Cert.Aggr.minJohnson128Millibits, Ix.Cert.Aggr.johnsonQueryMillibits, toStarkParams] using hs.johnson_ge_128000⟩
-  · rintro ⟨hcap, hfin, har, hlb1, hlb4, hnq, hcp, hqp, hconj, hud, hj⟩
-    unfold aggrAssertSecurityEnvelope checkSecurityFloor
+      rw [hlb2]; rfl
+    have hEnv : Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams p) :=
+      ⟨hcap0, hfin0, har1, hs.logBlowup_ge, hs.logBlowup_le, hs.numQueries_pos,
+        hs.commitPow_le, hs.queryPow_le, hs.conjectured_ge_220,
+        by simpa [Ix.Cert.Aggr.minProvableUdMillibits, Ix.Cert.Aggr.udQueryMillibits, toStarkParams, hudEq] using hs.ud_ge_80000,
+        by simpa [Ix.Cert.Aggr.minJohnson128Millibits, Ix.Cert.Aggr.johnsonQueryMillibits, toStarkParams] using hs.johnson_ge_128000⟩
+    have hPreset : Aiur.meetsInnerProvedPreset
+        (Ix.Cert.Aggr.toAiurParams (toStarkParams p)).1
+        (Ix.Cert.Aggr.toAiurParams (toStarkParams p)).2 = true := by
+      simp [Ix.Cert.Aggr.toAiurParams, toStarkParams, Aiur.meetsInnerProvedPreset,
+        Aiur.maxProofOfWorkBits, hcap0, hlb2, hfin0, har1, hqp20, hnq128, hs.commitPow_le]
+    exact ⟨hEnv, hPreset⟩
+  · rintro ⟨⟨hcap, hfin, har, hlb1, hlb4, hnq, hcp, hqp, hconj, hud, hj⟩, hPreset⟩
+    simp only [Ix.Cert.Aggr.toAiurParams, toStarkParams, Aiur.meetsInnerProvedPreset,
+      Aiur.maxProofOfWorkBits, Bool.and_eq_true, beq_iff_eq] at hPreset
+    obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, hlb2⟩, hnq128d⟩, _⟩, hqp20⟩ := hPreset
+    have hnq128 : 128 ≤ p.numQueries := of_decide_eq_true hnq128d
+    unfold aggrAssertSecurityEnvelope checkSecurityFloor isInnerProvedPreset
     simp only [toStarkParams, Ix.Cert.Aggr.minProvableUdMillibits, Ix.Cert.Aggr.udQueryMillibits,
       Ix.Cert.Aggr.minJohnson128Millibits, Ix.Cert.Aggr.johnsonQueryMillibits,
       Aiur.maxProofOfWorkBits, Aiur.minConjecturedSecurityBits] at *
     have hcapB : (p.capHeight != 0) = false := by simp [hcap]
     have hfinB : (p.logFinalPolyLen != 0) = false := by simp [hfin]
     have harB : (p.maxLogArity != 1) = false := by simp [har]
-    simp only [hcapB, hfinB, harB, Bool.false_eq_true, ↓reduceIte]
+    have hlbB : (p.logBlowup != 2) = false := by simp [hlb2]
+    have hnqB : ¬ p.numQueries < 128 := by omega
+    have hqpB : (p.queryPowBits != 20) = false := by simp [hqp20]
+    simp only [hcapB, hfinB, harB, hlbB, hnqB, hqpB, Bool.false_eq_true, ↓reduceIte]
     have h1 : (decide (p.logBlowup < 1) || decide (p.logBlowup > 4)) = false := by
       simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
     have h2 : ¬ p.numQueries < 1 := by omega
@@ -2437,18 +2455,13 @@ theorem aggrAssertSecurityEnvelope_iff (p : SysParams) :
       simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
     have h4 : ¬ p.logBlowup * p.numQueries + p.queryPowBits < 220 := by omega
     simp only [h1, h2, h3, h4, Bool.false_eq_true, ↓reduceIte]
-    have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by omega
-    rcases hlbCases with hlb | hlb | hlb | hlb <;>
-    · rw [hlb] at hud hj ⊢
-      simp only [Ix.Cert.Aggr.udMillibitsPerQuery] at hud
-      simp only [show (1 == 1) = true from rfl, show (2 == 1) = false from rfl,
-        show (2 == 2) = true from rfl, show (3 == 1) = false from rfl,
-        show (3 == 2) = false from rfl, show (3 == 3) = true from rfl,
-        show (4 == 1) = false from rfl, show (4 == 2) = false from rfl,
-        show (4 == 3) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-      split; · omega
-      split; · omega
-      rfl
+    rw [hlb2] at hud hj ⊢
+    simp only [Ix.Cert.Aggr.udMillibitsPerQuery] at hud
+    simp only [show (2 == 1) = false from rfl, show (2 == 2) = true from rfl,
+      Bool.false_eq_true, ↓reduceIte]
+    split; · omega
+    split; · omega
+    split <;> simp [hcap, hfin, har, hqp20, hnq128, hcp]
 
 /-- Exact validator characterization of `aggrParseEvalAssumed` (Shape 18 child 0):
 admits ONLY validators `∈ {10, 11, 12, 13}` (never `3`/`4`/`5`/`14`/`15`), and
@@ -3009,7 +3022,7 @@ structure AggregateStepAccepted (allowedDigest outClaimDigest : Digest32Words)
           (verifyChildDigestWithFloor 1 1 ap allowedDigest w.child1).digest
     | 17 => verifyShapeDynamicLink 1 ap allowedDigest outClaimDigest w = 1 ∧
         PureVerifiedChild w.child0 ∧
-        Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem w.child0.vkBytes).val.params)
+        Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem w.child0.vkBytes).val.params)
     | 18 => verifyShapeDischargeEval 1 ap allowedDigest outClaimDigest w = 1 ∧
         let p0 := aggrParseEvalAssumed w.child0Preimage
         let pOut := aggrParseEvalDischargeOut w.outputBytes p0.tag p0.ctx.validator
@@ -3358,16 +3371,20 @@ private theorem verifyShapeDynamicLink_sound {ap : AllowedParams}
     {allowedDigest outClaimDigest : Digest32Words} {w : AggrStepWitness}
     (hp : verifyShapeDynamicLink 1 ap allowedDigest outClaimDigest w = 1) :
     PureVerifiedChild w.child0 ∧
-    Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem w.child0.vkBytes).val.params) := by
+    Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem w.child0.vkBytes).val.params) := by
   unfold verifyShapeDynamicLink at hp
   generalize hext : bytesToAddr w.child0.vkBytes = extVkAddr at hp
   generalize hpSys : readSystem w.child0.vkBytes = pSys at hp
+  obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨henv, hp⟩ := ite_nat_eq_one_right hp
   generalize hvc : verifyChildBatchWithFloor 1 w.child0 = vc at hp
   obtain ⟨hvc0, _⟩ := ite_nat_eq_one_right hp
   have henv01 : ∀ p, aggrAssertSecurityEnvelope p = 0 ∨ aggrAssertSecurityEnvelope p = 1 := fun p => by
     unfold aggrAssertSecurityEnvelope
+    split; · exact Or.inl rfl
+    split; · exact Or.inl rfl
+    split; · exact Or.inl rfl
     split; · exact Or.inl rfl
     split; · exact Or.inl rfl
     split; · exact Or.inl rfl
@@ -3786,10 +3803,10 @@ private theorem verifyShapeRangeRoot_ok_01 (ef : Nat) (ap : AllowedParams)
   generalize aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre
   apply ite_zero_or_one
   generalize shardHeaderListLen pPre.headers = k
-  apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one
+  apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one
   generalize systemRomWidths pSys.val.circuits = romWidths
   generalize assertClosureWidthsLoop pPre.messages romWidths 0 = cw
-  apply ite_zero_or_one
+  apply ite_zero_or_one; apply ite_zero_or_one
   generalize batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs
   apply ite_zero_or_one
   generalize messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch = total
@@ -4062,7 +4079,7 @@ inductive PureAcceptedAggrTree
       PureAcceptedAggrTree sem batchClaim (.catalogStmt membersOut)
   | dynamicLink {stmt : Ix.DynamicLink.DynamicLinkStatement} {wExt : ChildProofWitness} :
       PureVerifiedChild wExt →
-      Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem wExt.vkBytes).val.params) →
+      Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem wExt.vkBytes).val.params) →
       digestBytesToAddress (bytesToAddr wExt.vkBytes) = stmt.circuit.vkDigest →
       (bridgeCert? : Option { wB : ChildProofWitness // PureVerifiedChild wB }) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
@@ -5084,7 +5101,9 @@ private theorem verifyShapeRangeRoot_extract {ap : AllowedParams}
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
+  obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨hbounds, hp⟩ := ite_nat_eq_one_right hp
+  obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at hp ⊢
@@ -5362,6 +5381,7 @@ private theorem verifyShapeDynamicLink_extract {ap : AllowedParams}
   unfold verifyShapeDynamicLink at hp
   generalize hext : bytesToAddr w.child0.vkBytes = extVkAddr at hp ⊢
   generalize hpSys : readSystem w.child0.vkBytes = pSys at hp
+  obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   obtain ⟨_, hp⟩ := ite_nat_eq_one_right hp
   generalize hvc : verifyChildBatchWithFloor 1 w.child0 = vc at hp
@@ -6630,7 +6650,7 @@ private def buildDynamicLinkStep
     (hcov : AggrStepCovered tbl s)
     (hdl : verifyShapeDynamicLink 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hExt : PureVerifiedChild s.child0)
-    (hEnv : Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem s.child0.vkBytes).val.params)) :
+    (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem s.child0.vkBytes).val.params)) :
     { t : PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) //
       ∀ w ∈ t.childWitnesses,
         w = s.child0 ∨ ((aggrParseDynamicLink s.outputBytes).bridge ≠ .noBridge ∧ w = s.child1) } := by

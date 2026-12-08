@@ -24,11 +24,11 @@ open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
 /-- A dense `v6` key (layout `7`): canonical graph digest and stage-1 pinning, one circuit of one
 node, the constant `5` written with the large-constant tag `1`, no fixed trace. -/
 def keyShortBigConst : List UInt8 :=
-  let c : KeyCircuit := ⟨0, 0, 0, 0, 1, 0, ⟨#[.const (Goldilocks.ofNat 5)], #[], #[]⟩⟩
+  let c : KeyCircuit := ⟨1, 0, 0, 1, 1, 0, ⟨#[.const (Goldilocks.ofNat 5)], #[], #[]⟩⟩
   let header := (vkDigestOf #[c] #[0]).toBytes.data.toList
-  [7, 0, 3, 0, 1, 0] ++ header ++ List.replicate 14 0 ++ [1, 0, 1, 0] ++
+  [7, 0, 3, 0, 1, 0] ++ header ++ ([1, 0] ++ List.replicate 12 0) ++ [1, 0, 1, 0] ++
     -- main width, fixed width, fixed height, degree, group size, node count, prefix length
-    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0] ++
+    [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0] ++
     -- node 0: tag 1, value 5 as a `u64`
     [1, 5, 0, 0, 0, 0, 0, 0, 0] ++
     -- no zeros, no lookups, no fixed commitment, no fixed index

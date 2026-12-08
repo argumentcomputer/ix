@@ -100,8 +100,8 @@ theorem readSysCircuit_ok {s : ByteList} (h : (readSysCircuit s).ok ≠ 0) :
   all_goals first | (simp at h; done) | skip
   all_goals
     dsimp only
-    simp only [beq_iff_eq, Nat.mul_eq_zero, not_or] at h2
-    obtain ⟨l1, l2⟩ := readSysLookupsN_ok _ _ h2.2
+    simp only [Bool.or_eq_true, beq_iff_eq, Nat.mul_eq_zero, not_or] at h2
+    obtain ⟨l1, l2⟩ := readSysLookupsN_ok _ _ h2.1.2
     refine ⟨readU16Limb_val_lt _, readU16Limb_val_lt _, ?_, l2⟩
     rw [l1]
     exact readU16LE_val_lt' _

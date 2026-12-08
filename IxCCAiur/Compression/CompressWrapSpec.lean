@@ -900,11 +900,13 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   obtain ⟨hns, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hplen, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hlk, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hcpulls, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hbr, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hadm, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hcp, hok⟩ := ite_verifyBatch_ok hok
   generalize hcw : assertClosureWidthsLoop batch.messages (systemRomWidths sys.circuits) 0 = cw at hok
   obtain ⟨hcwRaw, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hunseg, hok⟩ := ite_verifyBatch_ok hok
   generalize hbfs : batchChallenges sys batch.headers batch.messages batch.pinned = bfs at hok
   obtain ⟨hbfsOk, hok⟩ := ite_verifyBatch_ok hok
   generalize hmAcc : messagesAcc extZero batch.messages bfs.lch bfs.fch = mAcc at hok
@@ -969,8 +971,9 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   have hclaimsEq : (verifyBatch sys batch).claims = batchClaims batch.headers := by
     unfold verifyBatch verifyBatchWithFloor
     dsimp only
-    rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hbr, ite_eq_right hadm,
-        ite_eq_right hcp, hcw, ite_eq_right hcwRaw, hbfs, ite_eq_right hbfsOk,
+    rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hcpulls,
+        ite_eq_right hbr, ite_eq_right hadm,
+        ite_eq_right hcp, hcw, ite_eq_right hcwRaw, ite_eq_right hunseg, hbfs, ite_eq_right hbfsOk,
         hmAcc, ite_eq_right hmAccOk, htot, ite_eq_right htotRaw]
   exact
     { numShards_bounds := hnsB
@@ -982,7 +985,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
       batchRows_bounded := by
         simpa using batchRowsOk_sound (circuitRowWeights sys.circuits) batch.headers 0 (Nat.zero_le _) hbr1
       row_budget_ok := (rowBudgetOk_zero_or_one sys _).resolve_left
-        (by simpa [beq_iff_eq] using hadm)
+        (by unfold rowBudgetOk; simpa [beq_iff_eq] using hadm)
       memseg_pairs_valid := assertClosurePairs_sound batch.messages u64Zero u64Zero 0 hcp1
       closure_widths_valid := hcwValid
       closure_pairs_bounded := by rw [← hcwCnt]; exact hcwSnd

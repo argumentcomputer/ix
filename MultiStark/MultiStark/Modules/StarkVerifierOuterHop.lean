@@ -6,10 +6,17 @@ Dedicated multi-arity outer-hop multi-stark verifier for Hop 3 / Hop 4 of the
 4-hop `<500 KiB` shrinker (`MultiStark.StarkShrinkNarrow`).
 
 Leaves `StarkVerifier.lean` untouched so pinned `ixvm` / `aggregation` keys stay
-byte-identical. Relaxes the parameter gate in `verify_shard` to accept both:
-* the inner binary preset (`lb = 2`, `mla = 1`, `lfp = 0`, `q >= 128`, `qpow = 20`), and
-* the outer multi-arity presets (`lb = 4`, `mla ∈ {1, 2, 3}`, `lfp ∈ {0, 8}`,
-  `(q, qpow) ∈ {(55, 30), (58, 28), (62, 24)}`),
+byte-identical. Enforces:
+* the exact CertiFRI-proved pinned parameter presets (`CertiFri.Stark.Preset.pinned`):
+  - inner binary preset (`Preset.binary`, `L = 5`):
+    `lb = 2`, `lfp = 0`, `mla = 1`, `q >= 128`, `cpow <= 32`, `qpow = 20`,
+  - outer pinned multi-arity presets (`Preset.balanced`, `L = 8` and `Preset.ultraZk`, `L = 10`):
+    `lb = 4`, `lfp = 8`, `mla = 3`, `cpow = 0`, `(q, qpow) ∈ {(58, 28), (55, 30)}`
+    (explicitly rejecting `Preset.fast` `(4, 8, 3, 62, 0, 24)` and all off-preset tuples),
+* preset-specific pinned row budgets `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
+* the unified unsegmented-ROM 1-shard gate (`headers.len == 1` whenever any circuit without
+  `MEMSEG = 16` has either a `ROM = 2` receive pull or `preprocessed_height > 0` with a lookup
+  whose `args` transitively reference any `Main` column),
 
 dispatching FRI verification to `PcsMultiArity` (`Pcs::pcs_fri_verify` with
 `log_final_poly_len` and `max_log_arity`). -/
@@ -747,12 +754,48 @@ module StarkVerifier {
     }
 
   -- `x <= floor(ROUND_BUDGET / 10) = 1383505804561848730`, the row budget of
-  -- every pinned key (`Ix.Cert.MultiStark.rowsBudget`).
+  -- binary pinned keys (`L = 5`, `C(5, 2) = 10`, `Ix.Cert.MultiStark.rowsBudget`).
   fn rows_budget_le(x: UInt64::U64) -> Field {
       let budget = [UInt8::BYTE_154, UInt8::BYTE_153, UInt8::BYTE_153, UInt8::BYTE_249,
                     UInt8::BYTE_50, UInt8::BYTE_51, UInt8::BYTE_51, UInt8::BYTE_19];
       let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
       1 - borrow
+    }
+
+  -- `x <= floor(ROUND_BUDGET / 28) = 494109215914945975`, the row budget of
+  -- `Preset.balanced` pinned keys (`L = 8`, `C(8, 2) = 28`).
+  fn rows_budget_le_8(x: UInt64::U64) -> Field {
+      let budget = [UInt8::BYTE_183, UInt8::BYTE_109, UInt8::BYTE_219, UInt8::BYTE_198,
+                    UInt8::BYTE_182, UInt8::BYTE_109, UInt8::BYTE_219, UInt8::BYTE_6];
+      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      1 - borrow
+    }
+
+  -- `x <= floor(ROUND_BUDGET / 45) = 307445734347077495`, the row budget of
+  -- `Preset.ultraZk` pinned keys (`L = 10`, `C(10, 2) = 45`).
+  fn rows_budget_le_10(x: UInt64::U64) -> Field {
+      let budget = [UInt8::BYTE_119, UInt8::BYTE_119, UInt8::BYTE_119, UInt8::BYTE_55,
+                    UInt8::BYTE_68, UInt8::BYTE_68, UInt8::BYTE_68, UInt8::BYTE_4];
+      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      1 - borrow
+    }
+
+  -- Preset-specific pinned row budget:
+  -- * `lb = 2` (`Preset.binary`, `L = 5`, `C(5, 2) = 10`),
+  -- * `lb = 4, nq = 58` (`Preset.balanced`, `L = 8`, `C(8, 2) = 28`),
+  -- * `lb = 4, nq = 55` (`Preset.ultraZk`, `L = 10`, `C(10, 2) = 45`),
+  -- failing closed (`0`) on any other `(lb, nq)`.
+  fn rows_budget_le_preset(x: UInt64::U64, lb: Field, nq: Field) -> Field {
+      match lb {
+        2 => {  rows_budget_le(x) } ,
+        4 => {
+          match nq {
+            58 => {  rows_budget_le_8(x) } ,
+            55 => {  rows_budget_le_10(x) } ,
+            _ => {  0 } ,
+          } } ,
+        _ => {  0 } ,
+      }
     }
 
   -- The row sums of one shard added to `(rows, lrows)`: `2^ld` and
@@ -807,7 +850,7 @@ module StarkVerifier {
   -- pinning see `assert_unpinned_shards`.
   fn assert_row_budget(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
       let SystemDeserialize::Sys::Mk(params, _tlimbs, circuits, _commit, _prep_indices) = sys;
-      let SystemDeserialize::SysParams::Mk(_lb, _ch, _lf, _la, _nq, _cp, _qp, pinning) = params;
+      let SystemDeserialize::SysParams::Mk(lb, _ch, _lf, _la, nq, _cp, _qp, pinning) = params;
       match pinning {
         0 => {
           match Fields::is_zero(Lists::length(headers) - 1) {
@@ -816,10 +859,12 @@ module StarkVerifier {
           } } ,
         1 => {
           let len = message_len_max(circuits, 3);
-          let (rows, lrows, ok) = batch_budget_rows(circuits, headers, UInt64::ZERO, UInt64::ZERO);
+          let z64 = [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
+                     UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
+          let (rows, lrows, ok) = batch_budget_rows(circuits, headers, z64, z64);
           let (items, ok_a) = checked_add(lrows, UInt64::from_field(196608));
           let (gamma, ok_b) = checked_mul(items, UInt64::from_field(2 * len));
-          assert_eq!(ok * ok_a * ok_b * rows_budget_le(rows) * budget_le(gamma), 1,
+          assert_eq!(ok * ok_a * ok_b * rows_budget_le_preset(rows, lb, nq) * budget_le(gamma), 1,
             "batch: over the key's row budget");
           1 } ,
       }
@@ -973,6 +1018,69 @@ module StarkVerifier {
       }
     }
 
+  -- Extract `(1, w)` if `lk` is an unsegmented `ROM = 2` receive pull
+  -- (`Neg(_)` or `Sub(Const(0), _)` multiplicity, `args = [Const(2), Const(w), ...]`,
+  -- `args.len == w + 3`), else `(0, 0)`.
+  fn lookup_rom_pull_width(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> (Field, Field) {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      let is_neg = match Lists::lookup(nodes, mid) {
+        SystemDeserialize::SysNode::Neg(_a) => {  1 } ,
+        SystemDeserialize::SysNode::Sub(z, _b) => {
+          let (is_c, c) = node_const_opt(nodes, z);
+          is_c * Fields::is_zero(c) } ,
+        _ => {  0 } ,
+      };
+      match is_neg {
+        0 => {  (0, 0) } ,
+        _ => {
+          match (*(args)) {
+            Lists::Node::Cons(a0, r1) => {
+              match (*(r1)) {
+                Lists::Node::Cons(a1, r2) => {
+                  match (*(r2)) {
+                    Lists::Node::Cons(_a2, r3) => {
+                      let (is_c0, c0) = node_const_opt(nodes, a0);
+                      let (is_c1, w) = node_const_opt(nodes, a1);
+                      let len = 3 + Lists::length(r3);
+                      let ok = is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - len);
+                      (ok, ok * w) } ,
+                    _ => {  (0, 0) } ,
+                  } } ,
+                _ => {  (0, 0) } ,
+              } } ,
+            _ => {  (0, 0) } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width_rest(nodes: Lists::List<SystemDeserialize::SysNode>,
+        lks: Lists::List<SystemDeserialize::SysLookup>, w: Field) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w1) = lookup_rom_pull_width(nodes, lk);
+          match ok * Fields::is_zero(w1 - w) {
+            1 => {  circuit_unseg_rom_width_rest(nodes, rest, w) } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width(nodes: Lists::List<SystemDeserialize::SysNode>,
+        lks: Lists::List<SystemDeserialize::SysLookup>) -> (Field, Field) {
+      match (*(lks)) {
+        Lists::Node::Nil => {  (0, 0) } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w) = lookup_rom_pull_width(nodes, lk);
+          match ok {
+            1 => {
+              let all_ok = circuit_unseg_rom_width_rest(nodes, rest, w);
+              (all_ok, all_ok * w) } ,
+            _ => {  (0, 0) } ,
+          } } ,
+      }
+    }
+
   fn circuit_row_weights(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Lists::List<Field> {
       match (*(circuits)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
@@ -986,7 +1094,16 @@ module StarkVerifier {
                   let pulls = circuit_call_pulls(nodes, lks);
                   let w_fn = call_pull_weight(pulls);
                   assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
-                  w_fn } ,
+                  let (found_rom, w_rom) = circuit_unseg_rom_width(nodes, lks);
+                  match found_rom {
+                    1 => {
+                      let k = rom_lanes_of(w_rom);
+                      match Fields::is_zero(mw - (1 + k * (w_rom + 2))) {
+                        1 => {  field_max(k, w_fn) } ,
+                        _ => {  w_fn } ,
+                      } } ,
+                    _ => {  w_fn } ,
+                  } } ,
                 _ => {  1 } ,
               } } ,
             _ => {
@@ -1172,6 +1289,147 @@ module StarkVerifier {
       1
     }
 
+  -- True (1) iff `nodes[id]` is a negated multiplicity expression: either `Neg(_)`
+  -- or `Sub(z, _)` where `nodes[z] = Const(0)`.
+  fn node_is_neg_mult(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Neg(_a) => {  1 } ,
+        SystemDeserialize::SysNode::Sub(z, _b) => {
+          let (is_c, c) = node_const_opt(nodes, z);
+          is_c * Fields::is_zero(c) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  -- True (1) iff `lk` is an unsegmented `ROM = 2` receive pull: negated multiplicity,
+  -- `args.len >= 3`, `args[0] = Const(2)`, `args[1] = Const(w)`, and `w + 3 == args.len`.
+  fn lookup_is_rom_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> Field {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      match node_is_neg_mult(nodes, mid) {
+        0 => {  0 } ,
+        _ => {
+          match (*(args)) {
+            Lists::Node::Cons(a0, r1) => {
+              match (*(r1)) {
+                Lists::Node::Cons(a1, r2) => {
+                  match (*(r2)) {
+                    Lists::Node::Cons(_a2, r3) => {
+                      let (is_c0, c0) = node_const_opt(nodes, a0);
+                      let (is_c1, w) = node_const_opt(nodes, a1);
+                      let len = 3 + Lists::length(r3);
+                      is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - len) } ,
+                    _ => {  0 } ,
+                  } } ,
+                _ => {  0 } ,
+              } } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  fn circuit_has_rom_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          match lookup_is_rom_pull(nodes, lk) {
+            1 => {  1 } ,
+            _ => {  circuit_has_rom_pull(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  -- True (1) iff the DAG rooted at `nodes[id]` transitively references any `Main` column (`src == 1`).
+  fn node_refs_main(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Var(src, _off, _idx) => {  Fields::is_zero(src - 1) } ,
+        SystemDeserialize::SysNode::Add(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Sub(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Mul(a, b) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  node_refs_main(nodes, b) } ,
+          } } ,
+        SystemDeserialize::SysNode::Neg(a) => {  node_refs_main(nodes, a) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn args_ref_main(nodes: Lists::List<SystemDeserialize::SysNode>, args: Lists::List<Field>) -> Field {
+      match (*(args)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(a, rest) => {
+          match node_refs_main(nodes, a) {
+            1 => {  1 } ,
+            _ => {  args_ref_main(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  fn lookups_ref_main_arg(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let SystemDeserialize::SysLookup::Mk(_mid, args) = lk;
+          match args_ref_main(nodes, args) {
+            1 => {  1 } ,
+            _ => {  lookups_ref_main_arg(nodes, rest) } ,
+          } } ,
+      }
+    }
+
+  -- True (1) iff `circ` is an unsegmented ROM / witness-valued fixed-address circuit
+  -- (sound only for 1 shard), matching `Pinned.keyCircuitHasUnsegmentedRomPull`:
+  -- no `MEMSEG = 16` boundary lookup, and EITHER an explicit `ROM = 2` receive pull
+  -- OR `preprocessed_height > 0` with a lookup whose `args` transitively reference a `Main` column.
+  fn circuit_has_unsegmented_rom(circ: SystemDeserialize::SysCircuit) -> Field {
+      let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, ph, _s2w) = circ;
+      let (has_memseg, _w) = circuit_memseg_width(nodes, lks);
+      match has_memseg {
+        1 => {  0 } ,
+        _ => {
+          match circuit_has_rom_pull(nodes, lks) {
+            1 => {  1 } ,
+            _ => {
+              match ph {
+                0 => {  0 } ,
+                _ => {  lookups_ref_main_arg(nodes, lks) } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  fn sys_has_unsegmented_rom(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(circ, rest) => {
+          match circuit_has_unsegmented_rom(circ) {
+            1 => {  1 } ,
+            _ => {  sys_has_unsegmented_rom(rest) } ,
+          } } ,
+      }
+    }
+
+  -- Any system containing an unsegmented ROM / witness-valued fixed-address circuit
+  -- is restricted to a single shard (`headers.len == 1`).
+  fn assert_unsegmented_rom_shards_ok(circuits: Lists::List<SystemDeserialize::SysCircuit>,
+        headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      match Fields::is_zero(Lists::length(headers) - 1) {
+        1 => {  1 } ,
+        _ => {
+          assert_eq!(sys_has_unsegmented_rom(circuits), 0,
+            "batch: multi-shard batch not allowed for unsegmented ROM circuit");
+          1 } ,
+      }
+    }
+
   fn assert_u64s_zero(ws: Lists::List<UInt64::U64>) -> Field {
       match (*(ws)) {
         Lists::Node::Nil => {  1 } ,
@@ -1313,30 +1571,30 @@ module StarkVerifier {
       let johnson_millibits = 500 * log_blowup - 45;
       assert_eq!(UInt32::less_than_fields(127999, johnson_millibits * num_queries + 1000 * query_pow_bits), 1,
         "vk: finite-m Johnson query soundness below 128-bit floor");
-      -- Admitted presets for outer-hop recursion:
-      -- (1) inner binary preset: lb = 2, mla = 1, lfp = 0, q >= 128, qpow = 20;
-      -- (2) outer multi-arity presets: lb = 4, mla in {1, 2, 3}, lfp in {0, 8},
-      --     (q, qpow) in {(55, 30), (58, 28), (62, 24)}.
+      -- Admitted presets for outer-hop recursion (strictly `CertiFri.Stark.Preset.pinned`):
+      -- (1) inner binary preset (`Preset.binary`, `L = 5`):
+      --     lb = 2, lfp = 0, mla = 1, q >= 128, cpow <= 32, qpow = 20;
+      -- (2) outer pinned multi-arity presets:
+      --     - `Preset.balanced` (`L = 8`): lb = 4, lfp = 8, mla = 3, q = 58, cpow = 0, qpow = 28;
+      --     - `Preset.ultraZk` (`L = 10`): lb = 4, lfp = 8, mla = 3, q = 55, cpow = 0, qpow = 30.
+      -- Explicitly rejects `Preset.fast` (4, 8, 3, 62, 0, 24) and all off-preset tuples.
       let is_inner =
         Fields::is_zero(log_blowup - 2) *
         Fields::is_zero(log_final_poly_len) *
         Fields::is_zero(max_log_arity - 1) *
         UInt32::less_than_fields(127, num_queries) *
         Fields::is_zero(query_pow_bits - 20);
-      let lfp_ok =
-        Fields::is_zero(log_final_poly_len) +
-        Fields::is_zero(log_final_poly_len - 8);
-      let mla_ok =
-        UInt32::less_than_fields(0, max_log_arity) *
-        UInt32::less_than_fields(max_log_arity, 4);
       let outer_q_ok =
         Fields::is_zero(num_queries - 55) * Fields::is_zero(query_pow_bits - 30) +
-        Fields::is_zero(num_queries - 58) * Fields::is_zero(query_pow_bits - 28) +
-        Fields::is_zero(num_queries - 62) * Fields::is_zero(query_pow_bits - 24);
+        Fields::is_zero(num_queries - 58) * Fields::is_zero(query_pow_bits - 28);
       let is_outer =
-        Fields::is_zero(log_blowup - 4) * lfp_ok * mla_ok * outer_q_ok;
+        Fields::is_zero(log_blowup - 4) *
+        Fields::is_zero(log_final_poly_len - 8) *
+        Fields::is_zero(max_log_arity - 3) *
+        Fields::is_zero(commit_pow_bits) *
+        outer_q_ok;
       assert_eq!(is_inner + is_outer, 1,
-        "vk: parameters outside proved inner/outer multi-arity presets");
+        "vk: parameters outside proved inner/outer pinned presets");
       let ProofDeserialize::ShardHeader::Mk(h_active, h_cap, h_lds, h_claims) = header;
       let ProofDeserialize::Proof::Mk(active, commitments, accs, log_degrees, opening,
                    q_opened, prep_opt, stage1, stage2) = proof;
@@ -1459,6 +1717,7 @@ module StarkVerifier {
       assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
       assert_eq!(assert_closure_widths_ok(circuits, headers, messages), 1);
+      assert_eq!(assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let prep_cap = opt_commit_cap(commit);
       let (z0, lch, fch, input) = match sys_pinning(sys) {
         0 => {

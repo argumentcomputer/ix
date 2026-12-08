@@ -2265,6 +2265,55 @@ def circuitCallPulls (nodes : SysNodeList) (lks : SysLookupList) : Nat :=
   | .cons lk rest => lookupIsCallPull nodes lk + circuitCallPulls nodes rest
 termination_by structural lks
 
+/-- True iff `nodes[id]` is a negated multiplicity expression (`Neg _` or `Sub (Const 0) _`,
+matching `StarkVerifier::node_is_neg_mult`). -/
+@[circuit_noinline]
+def nodeIsNegMult (nodes : SysNodeList) (id : Nat) : Bool :=
+  match sysNodeLookup nodes id with
+  | .neg _ => true
+  | .sub z _ =>
+    match sysNodeLookup nodes z with
+    | .const c => c == 0
+    | _ => false
+  | _ => false
+
+/-- Extract `{ fst := 1, snd := w }` if `lk` is an unsegmented `ROM = 2` receive pull
+(`Neg(_)` or `Sub(Const(0), _)` multiplicity, `args = [Const(2), Const(w), ...]`,
+`args.len == w + 3`), matching `StarkVerifier::lookup_rom_pull_width`. -/
+@[circuit_noinline]
+def lookupRomPullWidth (nodes : SysNodeList) (lk : SysLookup) : NatPair :=
+  if !nodeIsNegMult nodes lk.multNode then { fst := 0, snd := 0 }
+  else
+    match lk.args with
+    | .cons a0 (.cons a1 (.cons _ r3)) =>
+      match sysNodeLookup nodes a0, sysNodeLookup nodes a1 with
+      | .const c0, .const w =>
+        if c0 == 2 && w + 3 == 3 + natListLen r3 then { fst := 1, snd := w }
+        else { fst := 0, snd := 0 }
+      | _, _ => { fst := 0, snd := 0 }
+    | _ => { fst := 0, snd := 0 }
+
+@[circuit_noinline]
+def circuitUnsegRomWidthRest (nodes : SysNodeList) (lks : SysLookupList) (w : Nat) : Nat :=
+  match lks with
+  | .nil => 1
+  | .cons lk rest =>
+    let r := lookupRomPullWidth nodes lk
+    if r.fst == 1 && r.snd == w then circuitUnsegRomWidthRest nodes rest w else 0
+termination_by structural lks
+
+/-- Extract `{ fst := 1, snd := w }` iff `lks` is non-empty and every lookup is an unsegmented
+`ROM = 2` receive pull of width `w` (`StarkVerifier::circuit_unseg_rom_width`). -/
+@[circuit_noinline]
+def circuitUnsegRomWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
+  match lks with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons lk rest =>
+    let r := lookupRomPullWidth nodes lk
+    if r.fst == 1 then
+      if circuitUnsegRomWidthRest nodes rest r.snd == 1 then r else { fst := 0, snd := 0 }
+    else { fst := 0, snd := 0 }
+
 @[circuit_noinline]
 def circuitRowWeights (circuits : SysCircuitList) : NatList :=
   match circuits with
@@ -2275,13 +2324,92 @@ def circuitRowWeights (circuits : SysCircuitList) : NatList :=
       if mw.fst == 0 then
         if c.prepHeight == 0 then
           let pulls := circuitCallPulls c.nodes c.lookups
-          if pulls == 0 then 1 else pulls
+          let wFn := if pulls == 0 then 1 else pulls
+          let rom := circuitUnsegRomWidth c.nodes c.lookups
+          if rom.fst == 1 then
+            let k := romLanesOf rom.snd
+            if c.mainWidth == 1 + k * (rom.snd + 2) then max k wFn else wFn
+          else wFn
         else 1
       else
         let k := romLanesOf mw.snd
         if c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
     .cons wt (circuitRowWeights rest)
 termination_by structural circuits
+
+/-- Fail-closed `S7-02` lane-count cap (`pulls ≤ 16`) mirroring `StarkVerifier::call_pull_weight`. -/
+@[circuit_noinline]
+def circuitCallPullsOk (circuits : SysCircuitList) : Nat :=
+  match circuits with
+  | .nil => 1
+  | .cons c rest =>
+    let mw := circuitMemsegWidth c.nodes c.lookups
+    if mw.fst == 0 && c.prepHeight == 0 && circuitCallPulls c.nodes c.lookups > 16 then 0
+    else circuitCallPullsOk rest
+termination_by structural circuits
+
+/-- True iff `lk` is an unsegmented `ROM = 2` receive pull (`StarkVerifier::lookup_is_rom_pull`). -/
+@[circuit_inline]
+def lookupIsRomPull (nodes : SysNodeList) (lk : SysLookup) : Bool :=
+  (lookupRomPullWidth nodes lk).fst == 1
+
+@[circuit_noinline]
+def circuitHasRomPull (nodes : SysNodeList) : SysLookupList → Bool
+  | .nil => false
+  | .cons lk rest => lookupIsRomPull nodes lk || circuitHasRomPull nodes rest
+termination_by structural lks => lks
+
+/-- Bounded-fuel transitive `Main` (`src == 1`) reference check (`StarkVerifier::node_refs_main`). -/
+@[circuit_noinline]
+def nodeRefsMainFuel (nodes : SysNodeList) : Nat → Nat → Bool
+  | 0, _ => false
+  | fuel + 1, id =>
+    match sysNodeLookup nodes id with
+    | .var src _ _ => src == 1
+    | .add a b | .sub a b | .mul a b =>
+      nodeRefsMainFuel nodes fuel a || nodeRefsMainFuel nodes fuel b
+    | .neg a => nodeRefsMainFuel nodes fuel a
+    | _ => false
+termination_by structural fuel => fuel
+
+@[circuit_inline]
+def nodeRefsMain (nodes : SysNodeList) (id : Nat) : Bool :=
+  nodeRefsMainFuel nodes (id + 1) id
+
+@[circuit_noinline]
+def argsRefMain (nodes : SysNodeList) : NatList → Bool
+  | .nil => false
+  | .cons a rest => nodeRefsMain nodes a || argsRefMain nodes rest
+termination_by structural args => args
+
+@[circuit_noinline]
+def lookupsRefMainArg (nodes : SysNodeList) : SysLookupList → Bool
+  | .nil => false
+  | .cons lk rest => argsRefMain nodes lk.args || lookupsRefMainArg nodes rest
+termination_by structural lks => lks
+
+/-- True iff `c` is an unsegmented ROM or witness-valued fixed-address circuit
+(`StarkVerifier::circuit_has_unsegmented_rom`): no `MEMSEG = 16` boundary lookup, and EITHER
+a `ROM = 2` receive pull OR `prepHeight ≠ 0` with a lookup arg referencing a `Main` column. -/
+@[circuit_noinline]
+def circuitHasUnsegmentedRom (c : SysCircuit) : Bool :=
+  (circuitMemsegWidth c.nodes c.lookups).fst == 0 &&
+    (circuitHasRomPull c.nodes c.lookups ||
+      (c.prepHeight != 0 && lookupsRefMainArg c.nodes c.lookups))
+
+@[circuit_noinline]
+def sysHasUnsegmentedRom : SysCircuitList → Bool
+  | .nil => false
+  | .cons c rest => circuitHasUnsegmentedRom c || sysHasUnsegmentedRom rest
+termination_by structural cs => cs
+
+/-- Any system containing an unsegmented ROM / witness-valued fixed-address circuit is restricted
+to a single shard (`numShards == 1`, mirroring `StarkVerifier::assert_unsegmented_rom_shards_ok`). -/
+@[circuit_noinline]
+def assertUnsegmentedRomShardsOk (circuits : SysCircuitList) (headers : ShardHeaderList) : Nat :=
+  if shardHeaderListLen headers == 1 then 1
+  else if sysHasUnsegmentedRom circuits then 0
+  else 1
 
 @[circuit_noinline]
 def natInList (xs : NatList) (target : Nat) : Nat :=
@@ -2396,12 +2524,41 @@ def optCommitCap (oc : OptCommit) : DigestBytesList :=
   | .noCommit => .nil
   | .someCommit c => c
 
-/-- Production Aiur security floor matching `MultiStark/Modules/StarkVerifier.lean`:
-1. `1 ≤ logBlowup ≤ 4`, `numQueries ≥ 1`,
-2. `commitPowBits ≤ 32`, `queryPowBits ≤ 32`,
-3. Conjectured query soundness: `logBlowup * numQueries + queryPowBits ≥ 220`,
-4. Provable unique-decoding soundness: `udMillibits(logBlowup) * numQueries + 1000 * queryPowBits ≥ 80000`,
-5. Finite-`m` Johnson soundness: `(500 * logBlowup - 45) * numQueries + 1000 * queryPowBits ≥ 128000`. -/
+/-- Exact CertiFRI proved inner binary preset (`Preset.binary`, `L = 5`):
+`capHeight = 0, logBlowup = 2, logFinalPolyLen = 0, maxLogArity = 1, numQueries ≥ 128,
+commitPowBits ≤ 32, queryPowBits = 20`. -/
+@[circuit_inline]
+def isInnerProvedPreset (p : SysParams) : Bool :=
+  p.capHeight == 0 && p.logBlowup == 2 && p.logFinalPolyLen == 0 && p.maxLogArity == 1 &&
+    decide (128 ≤ p.numQueries) && decide (p.commitPowBits ≤ 32) && p.queryPowBits == 20
+
+/-- Exact CertiFRI proved outer pinned multi-arity presets (`CertiFri.Stark.Preset.pinned`):
+* `Preset.balanced` (`L = 8`): `(4, 0, 8, 3, 58, 0, 28)`
+* `Preset.ultraZk` (`L = 10`): `(4, 0, 8, 3, 55, 0, 30)`
+Explicitly rejects pinned `Preset.fast` `(4, 0, 8, 3, 62, 0, 24)` and all off-preset tuples. -/
+@[circuit_inline]
+def isOuterPinnedProvedPreset (p : SysParams) : Bool :=
+  p.capHeight == 0 && p.logBlowup == 4 && p.logFinalPolyLen == 8 && p.maxLogArity == 3 &&
+    p.commitPowBits == 0 &&
+    ((p.numQueries == 58 && p.queryPowBits == 28) ||
+     (p.numQueries == 55 && p.queryPowBits == 30))
+
+/-- Exact CertiFRI proved outer unpinned multi-arity presets (`balanced`, `ultraZk`, `fast`). -/
+@[circuit_inline]
+def isOuterUnpinnedProvedPreset (p : SysParams) : Bool :=
+  isOuterPinnedProvedPreset p ||
+    (p.capHeight == 0 && p.logBlowup == 4 && p.logFinalPolyLen == 8 && p.maxLogArity == 3 &&
+      p.commitPowBits == 0 && p.numQueries == 62 && p.queryPowBits == 24)
+
+/-- Production Aiur security floor + exact CertiFRI proved-preset gate matching
+`MultiStark/Modules/{StarkVerifier,StarkVerifierOuterHop}.lean`:
+1. `1 ≤ logBlowup ≤ 4`, `numQueries ≥ 1`, `commitPowBits ≤ 32`, `queryPowBits ≤ 32`,
+2. Conjectured query soundness: `logBlowup * numQueries + queryPowBits ≥ 220`,
+3. Provable unique-decoding soundness: `udMillibits(logBlowup) * numQueries + 1000 * queryPowBits ≥ 80000`,
+4. Finite-`m` Johnson soundness: `(500 * logBlowup - 45) * numQueries + 1000 * queryPowBits ≥ 128000`,
+5. Exact CertiFRI proved preset:
+   - Pinned (`pinning == 1`): `isInnerProvedPreset` (`L = 5`) or `isOuterPinnedProvedPreset` (`balanced` `L = 8` / `ultraZk` `L = 10`, rejecting pinned `fast` and all off-preset tuples),
+   - Unpinned (`pinning != 1`): `isInnerProvedPreset` or `isOuterUnpinnedProvedPreset`. -/
 @[circuit_noinline]
 def checkSecurityFloor (p : SysParams) : Nat :=
   if p.logBlowup < 1 || p.logBlowup > 4 then 0
@@ -2418,7 +2575,10 @@ def checkSecurityFloor (p : SysParams) : Nat :=
     else
       let johnsonMillibits := 500 * p.logBlowup - 45
       if johnsonMillibits * p.numQueries + 1000 * p.queryPowBits < 128000 then 0
-      else 1
+      else if p.pinning == 1 then
+        if isInnerProvedPreset p || isOuterPinnedProvedPreset p then 1 else 0
+      else
+        if isInnerProvedPreset p || isOuterUnpinnedProvedPreset p then 1 else 0
 
 /-- A batch of several shards under a key without stage-1 pinning needs `128` unique-decoding
 query bits, `udMillibits(logBlowup) * numQueries + 1000 * queryPowBits ≥ 128000`
@@ -2708,11 +2868,34 @@ def messageLenMax (circuits : SysCircuitList) (acc : Nat) : Nat :=
   | .cons c rest => messageLenMax rest (lookupArgsMax c.lookups acc)
 termination_by structural circuits
 
-/-- `floor(ROUND_BUDGET / 10) = 1383505804561848730`, the row budget of every pinned key
-(`StarkVerifier::rows_budget_le`, `Ix.Cert.MultiStark.rowsBudget`). -/
+/-- `floor(ROUND_BUDGET / 10) = 1383505804561848730`, the row budget of binary pinned keys
+(`L = 5`, `C(5, 2) = 10`, `StarkVerifier::rows_budget_le`, `Ix.Cert.MultiStark.rowsBudget`). -/
 @[circuit_inline]
 def rowsBudgetNat : Nat :=
   1383505804561848730
+
+/-- `floor(ROUND_BUDGET / 28) = 494109215914945975`, the row budget of `Preset.balanced` pinned
+keys (`L = 8`, `C(8, 2) = 28`, `StarkVerifierOuterHop::rows_budget_le_8`). -/
+@[circuit_inline]
+def rowsBudgetNat8 : Nat :=
+  494109215914945975
+
+/-- `floor(ROUND_BUDGET / 45) = 307445734347077495`, the row budget of `Preset.ultraZk` pinned
+keys (`L = 10`, `C(10, 2) = 45`, `StarkVerifierOuterHop::rows_budget_le_10`). -/
+@[circuit_inline]
+def rowsBudgetNat10 : Nat :=
+  307445734347077495
+
+/-- Preset-specific pinned row budget (`L ∈ {5, 8, 10}`, mirroring
+`StarkVerifierOuterHop::rows_budget_le_preset`), failing closed (`0`) on off-preset `(lb, nq)`. -/
+@[circuit_inline]
+def rowsBudgetOfPreset (lb nq : Nat) : Nat :=
+  if lb == 2 then rowsBudgetNat
+  else if lb == 4 then
+    if nq == 58 then rowsBudgetNat8
+    else if nq == 55 then rowsBudgetNat10
+    else 0
+  else 0
 
 /-- The claims of `2^16` shards and the `2^17` closure messages, `2^16 + 2^17`
 (`Ix.Cert.MultiStark.fixedItems` of the Aiur size bounds). -/
@@ -2761,22 +2944,18 @@ def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : Bu
     { fst := s.fst + t.fst, snd := s.snd + t.snd }
 termination_by structural headers
 
-/-- The row budgets of the key (`StarkVerifier::assert_row_budget`,
-`Ix.Cert.MultiStark.circuitBudgetOk`). Under pinning the row sums of the headers satisfy
-`rows ≤ rowsBudgetNat` and `(lookupRows + 2^16 + 2^17) · 2 · len ≤ shardRoundBudget`, `len ≥ 3`
-the longest message. Without pinning a batch of one shard passes; a batch of several shards needs
-`128` unique-decoding query bits (`checkPinningRule`) and the key's lookup rounds within the budget
-at `2^16` shards with `L = 1` (`StarkVerifier::assert_unpinned_shards`):
-`2 · (2^16 · a + 2^17)` and `2 · (2^16 · a + 2^17) · len` points, `a = 1 + rows · lookups`
-(`rows = 2^(32 - logBlowup)`). The program computes these in checked `u64` arithmetic;
-`RowBudgetSpec.rowBudgetOk_eq_u64` proves the two agree under pinning. -/
+/-- The row budgets of the key (`StarkVerifierOuterHop::assert_row_budget`,
+`StarkVerifier::assert_row_budget`, `Ix.Cert.MultiStark.circuitBudgetOk`) with configurable
+floor toggle (`enforceFloor = 1` enforces exact `L ∈ {5, 8, 10}` preset budgets via
+`rowsBudgetOfPreset`; `enforceFloor = 0` is strictly for synthetic mini-prover test fixtures). -/
 @[circuit_noinline]
-def rowBudgetOk (sys : SysKey) (headers : ShardHeaderList) : Nat :=
+def rowBudgetOkWithFloor (enforceFloor : Nat) (sys : SysKey) (headers : ShardHeaderList) : Nat :=
   let p := sys.params
   let len := messageLenMax sys.circuits 3
   if p.pinning == 1 then
     let s := batchBudgetRows sys.circuits headers
-    if s.fst > rowsBudgetNat || (s.snd + fixedItemsNat) * (2 * len) > shardRoundBudget then 0
+    let budget := if enforceFloor == 0 then rowsBudgetNat else rowsBudgetOfPreset p.logBlowup p.numQueries
+    if budget == 0 || s.fst > budget || (s.snd + fixedItemsNat) * (2 * len) > shardRoundBudget then 0
     else 1
   else if shardHeaderListLen headers == 1 then 1
   else if checkPinningRule p == 0 then 0
@@ -2791,6 +2970,12 @@ def rowBudgetOk (sys : SysKey) (headers : ShardHeaderList) : Nat :=
     else
       let beta := (65536 * (rows * lookupsTotal sys.circuits + 1) + 131072) * 2
       if beta > shardRoundBudget || beta * len > shardRoundBudget then 0 else 1
+
+/-- Production row-budget check enforcing exact `L ∈ {5, 8, 10}` preset budgets under pinning
+(`rowsBudgetOfPreset`) and `128`-bit UD + `L = 1` lookup bounds on multi-shard unpinned batches. -/
+@[circuit_inline]
+def rowBudgetOk (sys : SysKey) (headers : ShardHeaderList) : Nat :=
+  rowBudgetOkWithFloor 1 sys headers
 
 /-- Exact `StarkVerifier::verify_shard` with configurable security-floor toggle
 (`enforceFloor = 1` for production; `enforceFloor = 0` strictly for tiny synthetic test harnesses).
@@ -2913,13 +3098,15 @@ def verifyBatchWithFloor (enforceFloor : Nat) (sys : SysKey) (batch : BatchProof
   if numShards == 0 || numShards > 65536 then bad
   else if shardProofListLen batch.proofs != numShards then bad
   else if lookupsCountOk sys.circuits == 0 then bad
+  else if circuitCallPullsOk sys.circuits == 0 then bad
   else if batchRowsOk (circuitRowWeights sys.circuits) batch.headers 0 == 0 then bad
-  else if rowBudgetOk sys batch.headers == 0 then bad
+  else if rowBudgetOkWithFloor enforceFloor sys batch.headers == 0 then bad
   else if assertClosurePairs batch.messages u64Zero u64Zero 0 == 0 then bad
   else
     let romWidths := systemRomWidths sys.circuits
     let cw := assertClosureWidthsLoop batch.messages romWidths 0
     if cw.fst == 0 || cw.snd > numShards * natListLen romWidths then bad
+    else if assertUnsegmentedRomShardsOk sys.circuits batch.headers == 0 then bad
     else
       let bch := batchChallenges sys batch.headers batch.messages batch.pinned
       if bch.ok == 0 then bad
@@ -3016,10 +3203,10 @@ def smokeKeyBytes : ByteList :=
     (.cons 1 (.cons 0 (.cons 2 (.cons 0 (.cons 0 (.cons 0
     (.cons 0 (.cons 255 (.cons 255 .nil)))))))))))))))))))
   let circHdr : ByteList :=
-    -- n_circuits=1; circuit 0: mw=1, pw=0, ph=0 (u32), md=2, k=1, ncount=4, lplen=0
+    -- n_circuits=1; circuit 0: mw=1, pw=0, ph=0 (u32), md=1, k=1, ncount=4, lplen=0
     .cons 1 (.cons 0
     (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
-    (.cons 2 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 0 (.cons 0 tailCirc))))))))))))))))
+    (.cons 1 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 0 (.cons 0 tailCirc))))))))))))))))
   let paramsAndRest : ByteList :=
     -- SysParams (8 × u16 LE): logBlowup=1, capHeight=0, logFinalPolyLen=0, maxLogArity=1,
     -- numQueries=1, commitPowBits=0, queryPowBits=0, pinning=1
@@ -3029,7 +3216,7 @@ def smokeKeyBytes : ByteList :=
   -- outside the empty lookup prefix.
   let c : SysCircuit :=
     { nodes := .cons (.var 1 0 0) (.cons (.pub 0) (.cons (.sub 0 1) (.cons .isFirstRow .nil)))
-      nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 2, lookups := .nil
+      nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 1, lookups := .nil
       lookupGroupSize := 1, mainWidth := 1, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
   let digest := vkDigestOfMaterial 1 (vkCircuitOnto c 0 0 .nil).bytes
   let vkAndRest := digestBytesOnto digest paramsAndRest
@@ -3595,11 +3782,13 @@ private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
 #guard pinningPointOk (extOfBase glCosetShift) (.cons 2 .nil) 1 == 0
 #guard glMul glCosetShift glCosetShiftInv == 1
 
--- 1b'. Row budgets: `shardRoundBudget = floor(3 p^3 / 2^130)`, `rowsBudgetNat = floor(shardRoundBudget / 10)`
+-- 1b'. Row budgets: `shardRoundBudget = floor(3 p^3 / 2^130)`, exact `L ∈ {5, 8, 10}` preset budgets
 #guard shardRoundBudget == 3 * glPrime ^ 3 / 2 ^ 130
 #guard rowsBudgetNat == shardRoundBudget / 10
-#guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
-#guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
+#guard rowsBudgetNat8 == shardRoundBudget / 28
+#guard rowsBudgetNat10 == shardRoundBudget / 45
+#guard rowBudgetOkWithFloor 0 (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
+#guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 0 -- off-preset lb=1 rejected in prod!
 #guard (batchBudgetRows (readSystem fxBinary.keyBytes).val.circuits fxBinary.batch.headers).fst > 0
 #guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
 #guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 1
@@ -3611,11 +3800,20 @@ private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
   fxBinary.stmt.w4 fxBinary.stmt.w5 fxBinary.stmt.w6 fxBinary.stmt.w7
   fxBinary.keyBytes fxBinary.claimsBytes fxBinary.proofBytes == 0
 
--- 1c. `checkSecurityFloor` positive & boundary negative tests across all 8 floor bounds
-#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 282, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 1
-#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 118, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
-#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 71, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
+-- 1c. `checkSecurityFloor` exact CertiFRI proved-preset positive & negative controls (Finding 21)
+-- Positive: exact proved presets (`L = 5` binary, `L = 8` balanced, `L = 10` ultraZk, unpinned fast)
+#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 } == 1
+#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 160, commitPowBits := 16, queryPowBits := 20, pinning := 0 } == 1
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3, numQueries := 58, commitPowBits := 0, queryPowBits := 28, pinning := 1 } == 1
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3, numQueries := 55, commitPowBits := 0, queryPowBits := 30, pinning := 1 } == 1
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3, numQueries := 62, commitPowBits := 0, queryPowBits := 24, pinning := 0 } == 1
+-- Negative: pinned `fast`, off-preset `lb=1/3/4`, off-preset `lb=2` (`q=118, qpow=16`), unbounded `lfp` ALL REJECTED!
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3, numQueries := 62, commitPowBits := 0, queryPowBits := 24, pinning := 1 } == 0
+#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 282, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 118, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 71, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 1, maxLogArity := 1, numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 } == 0
 #guard checkSecurityFloor { logBlowup := 0, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 300, commitPowBits := 0, queryPowBits := 32, pinning := 0 } == 0
 #guard checkSecurityFloor { logBlowup := 5, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 100, commitPowBits := 0, queryPowBits := 16, pinning := 0 } == 0
 #guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 0, commitPowBits := 0, queryPowBits := 32, pinning := 0 } == 0
@@ -3624,6 +3822,52 @@ private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
 #guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 67, commitPowBits := 0, queryPowBits := 18, pinning := 0 } == 0 -- conjectured 219 < 220
 #guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 65, commitPowBits := 0, queryPowBits := 20, pinning := 0 } == 0 -- UD 79280 < 80000
 #guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 281, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 0 -- Johnson 127855 < 128000
+
+-- 1d. Finding 21 P0 forgery & unsegmented-ROM multi-shard negative controls on `verifyRootBytes`
+private def mkForgedRootKey (lb mw md : Nat) (nodes : SysNodeList) (nc : Nat) (zeros : NatList) :
+    ByteList :=
+  let params : SysParams :=
+    { logBlowup := lb, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+      numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 }
+  let circ : SysCircuit :=
+    { nodes := nodes, nodeCount := nc, zeros := zeros, maxDegree := md
+      lookups := .nil, lookupGroupSize := 1, mainWidth := mw, prepWidth := 0
+      prepHeight := 0, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ 0 0 .nil).bytes
+  encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
+
+private def checkForgedRootRejected (kb : ByteList) : Nat :=
+  let st := computeStatementDigest kb fxBinary.claimsBytes
+  verifyRootBytes 0 0 0 0 0 0 0 0 st.w0 st.w1 st.w2 st.w3 st.w4 st.w5 st.w6 st.w7
+    kb fxBinary.claimsBytes fxBinary.proofBytes
+
+-- Forged `maxDegree = 10` at `lb = 2` (`qd = 16 > 4`) REJECTED by `verifyRootBytes`!
+#guard checkForgedRootRejected (mkForgedRootKey 2 1 10
+  (.cons (.var 1 0 0) (.cons (.mul 0 0) (.cons (.mul 1 1) (.cons (.mul 2 2) (.cons (.mul 3 1) .nil)))))
+  5 (.cons 4 .nil)) == 0
+-- Forged under-declared `maxDegree = 2` on deg-5 constraint REJECTED by `verifyRootBytes`!
+#guard checkForgedRootRejected (mkForgedRootKey 2 1 2
+  (.cons (.var 1 0 0) (.cons (.mul 0 0) (.cons (.mul 1 1) (.cons (.mul 2 0) .nil))))
+  4 (.cons 3 .nil)) == 0
+-- Forged `IsTransition^2` constraint REJECTED by `verifyRootBytes`!
+#guard checkForgedRootRejected (mkForgedRootKey 2 1 1
+  (.cons .isTransition (.cons (.mul 0 0) (.cons (.var 1 0 0) (.cons (.mul 1 2) .nil))))
+  4 (.cons 3 .nil)) == 0
+-- Forged `Stage2`-in-`zeros` constraint REJECTED by `verifyRootBytes`!
+#guard checkForgedRootRejected (mkForgedRootKey 2 1 1
+  (.cons (.var 2 0 0) .nil) 1 (.cons 0 .nil)) == 0
+
+-- Unsegmented `ROM = 2` multi-shard guard: 1 shard ACCEPTED, 2 shards REJECTED!
+private def unsegRomCirc : SysCircuit :=
+  { nodes := .cons (.const 2) (.cons (.const 1) (.cons (.var 1 0 0)
+      (.cons (.var 1 0 1) (.cons (.var 1 0 2) (.cons (.neg 4) .nil)))))
+    nodeCount := 6, zeros := .nil, maxDegree := 2
+    lookups := .cons { multNode := 5, args := .cons 0 (.cons 1 (.cons 2 (.cons 3 .nil))) } .nil
+    lookupGroupSize := 1, mainWidth := 3, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
+private def dummyHdr : ShardHeader :=
+  { active := .cons 1 .nil, stage1 := .nil, logDegrees := .cons 2 .nil, claims := .nil }
+#guard assertUnsegmentedRomShardsOk (.cons unsegRomCirc .nil) (.cons dummyHdr .nil) == 1
+#guard assertUnsegmentedRomShardsOk (.cons unsegRomCirc .nil) (.cons dummyHdr (.cons dummyHdr .nil)) == 0
 
 -- 2. Reserved words non-zero rejected
 #guard verifyRootBytesWithFloor 0 1 0 0 0 0 0 0 0

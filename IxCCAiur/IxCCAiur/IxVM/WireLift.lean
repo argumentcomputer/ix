@@ -3169,18 +3169,18 @@ theorem parseWInd_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                     refine PrefixReadsN.bind_ge (Nat.le_refl _) hrCs ?_
                     exact PrefixReadsN.pure _
 
-theorem parseWMutConsts_reads : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+theorem parseWMutConstsAux_reads : ∀ (fuel mode n : Nat) {acc : WConstRefs} {s : ByteList}
     {res : ParseWMutConsts},
-    ByteListOk s → parseWMutConsts fuel acc n s = res → res.ok = true →
+    ByteListOk s → parseWMutConstsAux fuel acc mode n s = res → res.ok = true →
     ∃ ms : Array Ixon.MutConst,
       ms.toList.map ofIxonMutConst = res.vals ∧
       ByteListOk res.rest ∧
       PrefixReadsN (ConstantTables.getMany Ixon.getMutConst n) n s res.rest ms
-  | _, 0, _, s, res, hok, h, _ => by
-    simp only [parseWMutConsts] at h; subst h
+  | _, _, 0, _, s, res, hok, h, _ => by
+    simp only [parseWMutConstsAux] at h; subst h
     exact ⟨#[], rfl, hok, reads_getMany_zero Ixon.getMutConst s⟩
-  | fuel, n + 1, acc, s, res, hok, h, ht => by
-    unfold parseWMutConsts at h
+  | fuel, mode, n + 1, acc, s, res, hok, h, ht => by
+    unfold parseWMutConstsAux at h
     dsimp only at h
     generalize hpTagDef : parseU8 s = pTag at h
     cases hpTagOk : pTag.ok with
@@ -3191,72 +3191,93 @@ theorem parseWMutConsts_reads : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteL
       match htv : pTag.val with
       | 0 =>
         simp only [htv] at h
-        generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
-        cases hpDOk : pD.ok with
-        | false => simp only [hpDOk] at h; subst h; cases ht
-        | true =>
-          simp only [hpDOk] at h
-          generalize hpRestDef : parseWMutConsts fuel pD.refs n pD.rest = pRest at h
-          cases hpRestOk : pRest.ok with
-          | false => simp only [hpRestOk] at h; subst h; cases ht
+        cases hm : Nat.beq mode 2 with
+        | true => simp only [hm] at h; subst h; cases ht
+        | false =>
+          simp only [hm] at h
+          generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
+          cases hpDOk : pD.ok with
+          | false => simp only [hpDOk] at h; subst h; cases ht
           | true =>
-            simp only [hpRestOk] at h; subst h
-            obtain ⟨d, hd, hDRest, hrD⟩ := parseWDef_reads hTagRest hpDDef hpDOk
-            obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConsts_reads fuel n hDRest hpRestDef hpRestOk
-            have hrOne : PrefixReadsN Ixon.getMutConst 1 s pD.rest (.defn d) := by
-              unfold Ixon.getMutConst
-              rw [htv] at hrTag
-              exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.defn hrD))
-            refine ⟨#[.defn d] ++ msT, ?_, hRestOk, ?_⟩
-            · simp only [Array.toList_append, List.cons_append,
-                List.nil_append, List.map_cons, ofIxonMutConst, hd, hmsT]
-            · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
+            simp only [hpDOk] at h
+            generalize hpRestDef : parseWMutConstsAux fuel pD.refs 1 n pD.rest = pRest at h
+            cases hpRestOk : pRest.ok with
+            | false => simp only [hpRestOk] at h; subst h; cases ht
+            | true =>
+              simp only [hpRestOk] at h; subst h
+              obtain ⟨d, hd, hDRest, hrD⟩ := parseWDef_reads hTagRest hpDDef hpDOk
+              obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConstsAux_reads fuel 1 n hDRest hpRestDef hpRestOk
+              have hrOne : PrefixReadsN Ixon.getMutConst 1 s pD.rest (.defn d) := by
+                unfold Ixon.getMutConst
+                rw [htv] at hrTag
+                exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.defn hrD))
+              refine ⟨#[.defn d] ++ msT, ?_, hRestOk, ?_⟩
+              · simp only [Array.toList_append, List.cons_append,
+                  List.nil_append, List.map_cons, ofIxonMutConst, hd, hmsT]
+              · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
       | 1 =>
         simp only [htv] at h
-        generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
-        cases hpIOk : pI.ok with
-        | false => simp only [hpIOk] at h; subst h; cases ht
-        | true =>
-          simp only [hpIOk] at h
-          generalize hpRestDef : parseWMutConsts fuel pI.refs n pI.rest = pRest at h
-          cases hpRestOk : pRest.ok with
-          | false => simp only [hpRestOk] at h; subst h; cases ht
+        cases hm : Nat.beq mode 1 with
+        | true => simp only [hm] at h; subst h; cases ht
+        | false =>
+          simp only [hm] at h
+          generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
+          cases hpIOk : pI.ok with
+          | false => simp only [hpIOk] at h; subst h; cases ht
           | true =>
-            simp only [hpRestOk] at h; subst h
-            obtain ⟨ind, hind, hIRest, hrI⟩ := parseWInd_reads hTagRest hpIDef hpIOk
-            obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConsts_reads fuel n hIRest hpRestDef hpRestOk
-            have hrOne : PrefixReadsN Ixon.getMutConst 1 s pI.rest (.indc ind) := by
-              unfold Ixon.getMutConst
-              rw [htv] at hrTag
-              exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.indc hrI))
-            refine ⟨#[.indc ind] ++ msT, ?_, hRestOk, ?_⟩
-            · simp only [Array.toList_append, List.cons_append,
-                List.nil_append, List.map_cons, ofIxonMutConst, hind, hmsT]
-            · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
+            simp only [hpIOk] at h
+            generalize hpRestDef : parseWMutConstsAux fuel pI.refs 2 n pI.rest = pRest at h
+            cases hpRestOk : pRest.ok with
+            | false => simp only [hpRestOk] at h; subst h; cases ht
+            | true =>
+              simp only [hpRestOk] at h; subst h
+              obtain ⟨ind, hind, hIRest, hrI⟩ := parseWInd_reads hTagRest hpIDef hpIOk
+              obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConstsAux_reads fuel 2 n hIRest hpRestDef hpRestOk
+              have hrOne : PrefixReadsN Ixon.getMutConst 1 s pI.rest (.indc ind) := by
+                unfold Ixon.getMutConst
+                rw [htv] at hrTag
+                exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.indc hrI))
+              refine ⟨#[.indc ind] ++ msT, ?_, hRestOk, ?_⟩
+              · simp only [Array.toList_append, List.cons_append,
+                  List.nil_append, List.map_cons, ofIxonMutConst, hind, hmsT]
+              · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
       | 2 =>
         simp only [htv] at h
-        generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
-        cases hpROk : pR.ok with
-        | false => simp only [hpROk] at h; subst h; cases ht
-        | true =>
-          simp only [hpROk] at h
-          generalize hpRestDef : parseWMutConsts fuel pR.refs n pR.rest = pRest at h
-          cases hpRestOk : pRest.ok with
-          | false => simp only [hpRestOk] at h; subst h; cases ht
+        cases hm : Nat.beq mode 1 with
+        | true => simp only [hm] at h; subst h; cases ht
+        | false =>
+          simp only [hm] at h
+          generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
+          cases hpROk : pR.ok with
+          | false => simp only [hpROk] at h; subst h; cases ht
           | true =>
-            simp only [hpRestOk] at h; subst h
-            obtain ⟨r, hr, hRRest, hrR⟩ := parseWRec_reads hTagRest hpRDef hpROk
-            obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConsts_reads fuel n hRRest hpRestDef hpRestOk
-            have hrOne : PrefixReadsN Ixon.getMutConst 1 s pR.rest (.recr r) := by
-              unfold Ixon.getMutConst
-              rw [htv] at hrTag
-              exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.recr hrR))
-            refine ⟨#[.recr r] ++ msT, ?_, hRestOk, ?_⟩
-            · simp only [Array.toList_append, List.cons_append,
-                List.nil_append, List.map_cons, ofIxonMutConst, hr, hmsT]
-            · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
+            simp only [hpROk] at h
+            generalize hpRestDef : parseWMutConstsAux fuel pR.refs 2 n pR.rest = pRest at h
+            cases hpRestOk : pRest.ok with
+            | false => simp only [hpRestOk] at h; subst h; cases ht
+            | true =>
+              simp only [hpRestOk] at h; subst h
+              obtain ⟨r, hr, hRRest, hrR⟩ := parseWRec_reads hTagRest hpRDef hpROk
+              obtain ⟨msT, hmsT, hRestOk, hrT⟩ := parseWMutConstsAux_reads fuel 2 n hRRest hpRestDef hpRestOk
+              have hrOne : PrefixReadsN Ixon.getMutConst 1 s pR.rest (.recr r) := by
+                unfold Ixon.getMutConst
+                rw [htv] at hrTag
+                exact PrefixReadsN.weaken (by omega) (hrTag.bind (prefixReadsN_map Ixon.MutConst.recr hrR))
+              refine ⟨#[.recr r] ++ msT, ?_, hRestOk, ?_⟩
+              · simp only [Array.toList_append, List.cons_append,
+                  List.nil_append, List.map_cons, ofIxonMutConst, hr, hmsT]
+              · exact (reads_getMany_succ hrOne hrT).weaken (by omega)
       | _ + 3 =>
         simp only [htv] at h; subst h; cases ht
+
+theorem parseWMutConsts_reads (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts}
+    (hok : ByteListOk s) (h : parseWMutConsts fuel acc n s = res) (ht : res.ok = true) :
+    ∃ ms : Array Ixon.MutConst,
+      ms.toList.map ofIxonMutConst = res.vals ∧
+      ByteListOk res.rest ∧
+      PrefixReadsN (ConstantTables.getMany Ixon.getMutConst n) n s res.rest ms :=
+  parseWMutConstsAux_reads fuel 0 n hok h ht
 
 theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
     {res : ParseWConstInfo}

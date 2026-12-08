@@ -233,8 +233,187 @@ module SystemDeserialize {
       bits[0] + bits[1] + bits[2] + bits[3] + bits[4] + bits[5] + bits[6] + bits[7]
     }
 
+  fn node_deg(nd: SysNode, ds: Lists::List<Field>, n: Field) -> Field {
+      match nd {
+        SysNode::Const(_v) => {  0 } ,
+        SysNode::Var(_src, _off, _col) => {  1 } ,
+        SysNode::Public(_i) => {  0 } ,
+        SysNode::IsFirstRow => {  1 } ,
+        SysNode::IsLastRow => {  1 } ,
+        SysNode::IsTransition => {  0 } ,
+        SysNode::Add(a, b) => {  StarkVerifier::field_max(VkDigest::prior(ds, n, a), VkDigest::prior(ds, n, b)) } ,
+        SysNode::Sub(a, b) => {  StarkVerifier::field_max(VkDigest::prior(ds, n, a), VkDigest::prior(ds, n, b)) } ,
+        SysNode::Mul(a, b) => {
+          let d = VkDigest::prior(ds, n, a) + VkDigest::prior(ds, n, b);
+          UInt32::from_field(d);
+          d } ,
+        SysNode::Neg(a) => {  VkDigest::prior(ds, n, a) } ,
+      }
+    }
+
+  fn build_degs(nodes: Lists::List<SysNode>, ds: Lists::List<Field>, idx: Field) -> Lists::List<Field> {
+      match (*(nodes)) {
+        Lists::Node::Nil => {  ds } ,
+        Lists::Node::Cons(nd, rest) => {
+          let d = node_deg(nd, ds, idx);
+          build_degs(rest, (&(Lists::Node::Cons(d, ds))), idx + 1) } ,
+      }
+    }
+
+  fn node_tdeg(nd: SysNode, ts: Lists::List<Field>, n: Field, cap: Field) -> Field {
+      match nd {
+        SysNode::IsTransition => {  1 } ,
+        SysNode::Add(a, b) => {  StarkVerifier::field_max(VkDigest::prior(ts, n, a), VkDigest::prior(ts, n, b)) } ,
+        SysNode::Sub(a, b) => {  StarkVerifier::field_max(VkDigest::prior(ts, n, a), VkDigest::prior(ts, n, b)) } ,
+        SysNode::Mul(a, b) => {
+          let s = VkDigest::prior(ts, n, a) + VkDigest::prior(ts, n, b);
+          match UInt32::less_than_fields(s, cap) {
+            1 => {  s } ,
+            _ => {  cap } ,
+          } } ,
+        SysNode::Neg(a) => {  VkDigest::prior(ts, n, a) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn build_tdegs(nodes: Lists::List<SysNode>, ts: Lists::List<Field>, idx: Field, cap: Field) -> Lists::List<Field> {
+      match (*(nodes)) {
+        Lists::Node::Nil => {  ts } ,
+        Lists::Node::Cons(nd, rest) => {
+          let d = node_tdeg(nd, ts, idx, cap);
+          build_tdegs(rest, (&(Lists::Node::Cons(d, ts))), idx + 1, cap) } ,
+      }
+    }
+
+  fn node_has_s2(nd: SysNode, s2s: Lists::List<Field>, n: Field) -> Field {
+      match nd {
+        SysNode::Var(src, _off, _col) => {  Fields::is_zero(src - 2) } ,
+        SysNode::Add(a, b) => {
+          let x = VkDigest::prior(s2s, n, a);
+          let y = VkDigest::prior(s2s, n, b);
+          1 - (1 - x) * (1 - y) } ,
+        SysNode::Sub(a, b) => {
+          let x = VkDigest::prior(s2s, n, a);
+          let y = VkDigest::prior(s2s, n, b);
+          1 - (1 - x) * (1 - y) } ,
+        SysNode::Mul(a, b) => {
+          let x = VkDigest::prior(s2s, n, a);
+          let y = VkDigest::prior(s2s, n, b);
+          1 - (1 - x) * (1 - y) } ,
+        SysNode::Neg(a) => {  VkDigest::prior(s2s, n, a) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn build_s2_flags(nodes: Lists::List<SysNode>, s2s: Lists::List<Field>, idx: Field) -> Lists::List<Field> {
+      match (*(nodes)) {
+        Lists::Node::Nil => {  s2s } ,
+        Lists::Node::Cons(nd, rest) => {
+          let f = node_has_s2(nd, s2s, idx);
+          build_s2_flags(rest, (&(Lists::Node::Cons(f, s2s))), idx + 1) } ,
+      }
+    }
+
+  fn check_zeros(zeros: Lists::List<Field>, degs: Lists::List<Field>, tdegs: Lists::List<Field>,
+        s2s: Lists::List<Field>, n: Field, cap: Field, acc: Field) -> Field {
+      match (*(zeros)) {
+        Lists::Node::Nil => {  acc } ,
+        Lists::Node::Cons(z, rest) => {
+          assert_eq!(VkDigest::prior(s2s, n, z), 0, "vk: zero constraint reads stage-2 column");
+          assert_eq!(UInt32::less_than_fields(VkDigest::prior(tdegs, n, z), cap), 1,
+            "vk: zero constraint exceeds quotient degree");
+          let d = VkDigest::prior(degs, n, z);
+          check_zeros(rest, degs, tdegs, s2s, n, cap, StarkVerifier::field_max(acc, d)) } ,
+      }
+    }
+
+  fn args_max_deg(args: Lists::List<Field>, degs: Lists::List<Field>, n: Field, acc: Field) -> Field {
+      match (*(args)) {
+        Lists::Node::Nil => {  acc } ,
+        Lists::Node::Cons(a, rest) => {
+          args_max_deg(rest, degs, n, StarkVerifier::field_max(acc, VkDigest::prior(degs, n, a))) } ,
+      }
+    }
+
+  fn lookup_group_pass1(lks: Lists::List<SysLookup>, rem: Field, degs: Lists::List<Field>,
+        n: Field, sum: Field) -> (Lists::List<SysLookup>, Lists::List<Field>, Field) {
+      match rem {
+        0 => {  (lks, (&(Lists::Node::Nil)), sum) } ,
+        _ => {
+          match (*(lks)) {
+            Lists::Node::Nil => {  (lks, (&(Lists::Node::Nil)), sum) } ,
+            Lists::Node::Cons(lk, rest) => {
+              let SysLookup::Mk(_m, args) = lk;
+              let md_l = args_max_deg(args, degs, n, 0);
+              let s1 = sum + md_l;
+              UInt32::from_field(s1);
+              let (after, mds, total) = lookup_group_pass1(rest, rem - 1, degs, n, s1);
+              (after, (&(Lists::Node::Cons(md_l, mds))), total) } ,
+          } } ,
+      }
+    }
+
+  fn lookup_group_pass2(lks: Lists::List<SysLookup>, mds: Lists::List<Field>, degs: Lists::List<Field>,
+        n: Field, total: Field, best: Field) -> Field {
+      match (*(mds)) {
+        Lists::Node::Nil => {  best } ,
+        Lists::Node::Cons(md_l, mrest) => {
+          let Lists::Node::Cons(lk, lrest) = (*(lks));
+          let SysLookup::Mk(m, _args) = lk;
+          let term = VkDigest::prior(degs, n, m) + (total - md_l);
+          UInt32::from_field(term);
+          lookup_group_pass2(lrest, mrest, degs, n, total, StarkVerifier::field_max(best, term)) } ,
+      }
+    }
+
+  fn derive_lookup_deg(lks: Lists::List<SysLookup>, k: Field, degs: Lists::List<Field>,
+        n: Field, best: Field) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  best } ,
+        Lists::Node::Cons(_lk, _rest) => {
+          let (after, mds, total) = lookup_group_pass1(lks, k, degs, n, 0);
+          let prod_term = total + 1;
+          UInt32::from_field(prod_term);
+          let b1 = StarkVerifier::field_max(best, prod_term);
+          let b2 = lookup_group_pass2(lks, mds, degs, n, total, b1);
+          derive_lookup_deg(after, k, degs, n, b2) } ,
+      }
+    }
+
+  -- Recompute `expected_max_deg` from user constraints and grouped LogUp lookups,
+  -- reject any `Stage2` column reachable from `zeros`, and enforce `quotientFits`
+  -- with true `IsTransition` degree 1 (`StarkKey.validateCircuit` / `stark-key::decode_circuit`).
+  fn validate_sys_circuit(nodes: Lists::List<SysNode>, ncount: Field, zeros: Lists::List<Field>,
+        lks: Lists::List<SysLookup>, k: Field, md: Field) -> Field {
+      let qd = StarkVerifier::quotient_degree_of(md);
+      let cap = qd + 1;
+      assert_eq!(UInt32::less_than_fields(md, cap + 1), 1,
+        "vk: max_constraint_degree exceeds quotient capacity");
+      let degs = build_degs(nodes, (&(Lists::Node::Nil)), 0);
+      let tdegs = build_tdegs(nodes, (&(Lists::Node::Nil)), 0, cap);
+      let s2s = build_s2_flags(nodes, (&(Lists::Node::Nil)), 0);
+      let user_md = check_zeros(zeros, degs, tdegs, s2s, ncount, cap, 0);
+      let lkp_md = derive_lookup_deg(lks, k, degs, ncount, 1);
+      let expected_md = StarkVerifier::field_max(user_md, lkp_md);
+      assert_eq!(md, expected_md, "vk: max_constraint_degree does not match derived");
+      1
+    }
+
+  fn assert_circuits_qd_ok(circuits: Lists::List<SysCircuit>, max_qd: Field) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(circ, rest) => {
+          let SysCircuit::Mk(_nodes, _nc, _zeros, md, _lks, _k, _mw, _pw, _ph, _s2w) = circ;
+          let qd = StarkVerifier::quotient_degree_of(md);
+          assert_eq!(UInt32::less_than_fields(qd, max_qd + 1), 1,
+            "vk: circuit quotient_degree exceeds 2^log_blowup");
+          assert_circuits_qd_ok(rest, max_qd) } ,
+      }
+    }
+
   inline fn read_sys_circuit(base: Bytes::Stream) -> (SysCircuit, [UInt64::U64; 7], Bytes::Stream, Field) {
       let (mw, mwl, c1) = read_vk_u16_limb(base);
+      assert_eq!(Fields::is_zero(mw), 0, "vk: main_width must be positive");
       let (pw, pwl, c2) = read_vk_u16_limb(c1);
       let (ph, phl, c3) = read_vk_u32_limb(c2);
       assert_eq!(Fields::is_zero(pw), Fields::is_zero(ph),
@@ -256,6 +435,7 @@ module SystemDeserialize {
       let (zeros, c8) = read_node_ids_n(c7, zcount);
       let (lcount, c9) = read_vk_u16(c8);
       let (lks, c10) = read_sys_lookups_n(c9, lcount);
+      assert_eq!(validate_sys_circuit(nodes, ncount, zeros, lks, k, md), 1);
 
       let groups = lookup_groups_count(lcount, 0, k);
       let gslots = groups + Fields::is_zero(groups);
@@ -372,6 +552,10 @@ module SystemDeserialize {
       let (n, nlimb, j1) = read_vk_u16_limb(j);
       let (circuits, climbs, j2, material) = read_sys_circuits_n(j1, n);
       VkDigest::assert_digest(vk_digest, n, material);
+      let SysParams::Mk(log_blowup, _ch, _lf, _la, _nq, _cp, _qp, _pin) = params;
+      assert_eq!(UInt32::less_than_fields(0, log_blowup), 1, "vk: log_blowup must be >= 1");
+      assert_eq!(UInt32::less_than_fields(log_blowup, 5), 1, "vk: log_blowup must be <= 4");
+      assert_eq!(assert_circuits_qd_ok(circuits, StarkVerifier::pow2(log_blowup)), 1);
       let (commit, j3) = read_opt_commit(j2);
       let has_commit = match commit {
         OptCommit::NoCommit => {  0 } ,

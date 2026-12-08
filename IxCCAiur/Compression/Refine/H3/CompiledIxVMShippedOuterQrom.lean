@@ -12339,10 +12339,204 @@ and Mixed Transparent-Prefix + Final ZK Hop) -/
 
 section MultiHopShippedOuterInfra
 
-/-- A single full-cap (`61.5b`) shipped outer hop in a heterogeneous multi-hop Standard-QRO chain:
-freely selects either `CompressWrap::verify_root` or `FixedHop::verify_root`, Option C
-(`SingleCircuit`) or Option B (`MixedStrict`), and transparent `OuterCompact` or hiding
-`--stark-zk` `OuterZkCompact`. -/
+open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+
+/-- Shared-QRO acceptance predicate for a **1-shard pinned multi-arity intermediate outer hop**
+(`stage1Pinning = true`, `multiArity = true`, `headers.size = 1`, `messages = #[]`, optional
+`rejectInactivePreprocessed → Admissible.fixedActiveOk`), matching production intermediate hops
+verified by `StarkVerifierOuterHop` (Finding 18B). -/
+def QromAcceptedPinnedOuterShared {fslots slots width : ℕ}
+    (stepMax chunkMax rowMax : ℕ) (s₀ : Digest) (P : Profile) (sys : System Goldilocks Digest)
+    (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
+    (d : Digest) (_pubBytes pfBytes : ByteArray) : Prop :=
+  let pa := pinnedBatchOf pfBytes
+  QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sys P.bounds H d pa ∧
+  (P.rejectInactivePreprocessed = true →
+    CertiFri.Stark.Admissible.fixedActiveOk sys pa.batch.preamble = true)
+
+/-- Tightened `64.0b` shared-QRO acceptance predicate for a **1-shard pinned multi-arity
+intermediate outer hop** (`BatchLogDegLE 23` + `QromAcceptedPinnedOuterShared`). -/
+def QromAcceptedPinnedOuterShared64 {fslots slots width : ℕ}
+    (stepMax chunkMax rowMax : ℕ) (s₀ : Digest) (P : Profile) (sys : System Goldilocks Digest)
+    (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
+    (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
+  QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P sys H d pubBytes pfBytes ∧
+  BatchLogDegLE 23 (pinnedBatchOf pfBytes)
+
+private theorem pinnedImported_parts_of_keyChecks {P : Profile} {pre : Preset} {vkBytes : ByteArray}
+    {k : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hdec : decodeKey vkBytes = some k) (hks : k.toPinnedSystem = some sys)
+    (hchk : P.keyChecksPinnedImported pre vkBytes T false true = true) :
+    k.wireOk = true ∧ k.check = true ∧ fixedTraceOk sys T = true ∧
+    k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+    pre.pinned = true ∧ pre.friOk P = true ∧ sys.admissible = true ∧
+    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 pre.listBound P.bounds sys = true ∧
+    CertiFri.Stark.Admissible.mainWidthOk sys = true ∧
+    CertiFri.Stark.Admissible.constraintsPlainOk sys = true ∧
+    sys.fri = P.fri := by
+  unfold Profile.keyChecksPinnedImported at hchk
+  rw [hdec] at hchk
+  dsimp only at hchk
+  rw [hks] at hchk
+  dsimp only at hchk
+  simp only [Bool.and_eq_true, decide_eq_true_eq, KeyChecks.pinnedSysOk, KeyChecks.pinnedGateOk,
+    Bool.not_false, Bool.true_or, Bool.and_true, Bool.not_true, Bool.false_or] at hchk
+  exact ⟨hchk.1.1.1.1.1, hchk.1.1.1.1.2, hchk.1.1.1.2, hchk.1.1.2,
+    hchk.1.2.1.1.1.1.1, hchk.1.2.1.1.1.1.2, hchk.1.2.1.1.1.2,
+    hchk.1.2.1.1.2, hchk.1.2.1.2, hchk.1.2.2, hchk.2.2⟩
+
+private theorem pinnedOuterFacts_of_qrom_shared_fieldBase
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {s₀ d : Digest} {B : BatchBounds}
+    {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
+    {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
+    (hfixed : sys.FixedOk)
+    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hT : fixedTraceOk sys T = true)
+    (hQacc : QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sys B H d pa)
+    (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
+    ∃ hdr : ShardHeader Goldilocks Digest,
+      pa.batch.preamble.headers = #[hdr] ∧
+      pa.batch.preamble.messages = #[] ∧
+      hdr.active.size = sys.circuits.size ∧
+      (∀ q ∈ shardPairs pa.batch.preamble,
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+        2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+          (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+      (∀ q ∈ shardPairs pa.batch.preamble,
+        q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree) ∧
+      BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod
+        B pa.batch.preamble := by
+  obtain ⟨hacc, hcov, hsz, hmsgs⟩ := hQacc
+  have hpreEq : ∃ hdr : ShardHeader Goldilocks Digest, pa.batch.preamble.headers = #[hdr] := by
+    rcases hhdrs : pa.batch.preamble.headers with ⟨l⟩
+    rw [hhdrs] at hsz
+    cases l with
+    | nil => simp at hsz
+    | cons hdr tl =>
+      cases tl with
+      | nil => exact ⟨hdr, rfl⟩
+      | cons _ _ => simp at hsz
+  obtain ⟨hdr, hhdrEq⟩ := hpreEq
+  have hpreOk : PreOk (sys.withFixedCommit d) B.toBounds pa.batch.preamble :=
+    preOk_of_accepts hacc hcov
+  have hhdrOk := hpreOk.header hdr (by rw [hhdrEq]; simp)
+  have hact : hdr.active.size = sys.circuits.size := hhdrOk.active
+  have hheights : ∀ q ∈ shardPairs pa.batch.preamble,
+      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight := by
+    intro q hq
+    obtain ⟨hhdrMem, hm⟩ := header_mem_of_mem_shardPairs hq
+    exact heights_of_accepts hacc hhdrMem q.2.2 hm
+  have hdeg : ∀ q ∈ shardPairs pa.batch.preamble,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree := by
+    intro q hq
+    obtain ⟨hhdrMem, _⟩ := header_mem_of_mem_shardPairs hq
+    have hqHdr : q.2.1 = hdr := by
+      rw [hhdrEq] at hhdrMem
+      simpa using hhdrMem
+    rw [hqHdr]
+    exact hhdrOk.logDegree_le _
+  have htwo' := twoAdic_of_verifyBatchPinned (sys := sys.withFixedCommit d) hfixed
+    (by rw [batchPinnedPrunedSpongeAccepts] at hacc; exact hacc)
+  have htwo : ∀ q ∈ shardPairs pa.batch.preamble,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks) :=
+    fun q hq => by
+      have := htwo' q hq
+      omega
+  have hFPB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod
+      B pa.batch.preamble :=
+    BatchStatementHoldsFieldBase.plainBase (φ := Fp3Model.embedHom)
+      Fp3Model.embedHom_injective (fun _ => rfl) hFB hplainC hT hheights htwo
+  exact ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hFPB⟩
+
+/-- **Deterministic Shipped Pinned Intermediate QROM → `OuterTiling2CompressWrapMirrorLenientHolds`
+(Option C `SingleCircuit`, Finding 18B):** lifts a 1-shard pinned multi-arity QROM batch directly
+to `OuterTiling2CompressWrapMirrorLenientHolds` for `CompressWrap::verify_root` or
+`FixedHop::verify_root` (ZERO `MirrorBridge`!). -/
+theorem shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {s₀ d : Digest} {P : Profile} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+    (hm : outerProg.Matches prep)
+    (LO : OuterTiling2SingleLink sys T)
+    (hsrc : LO.base.source = prep.environment.source)
+    {sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances}
+    (hfind : prep.find? outerProg.entry = some sel)
+    (hres : sel.resolved.name = outerProg.entry)
+    (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+    (hfixed : sys.FixedOk)
+    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hT : fixedTraceOk sys T = true)
+    {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
+    {pubBytes pfBytes : ByteArray}
+    (hacc : QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P sys H d pubBytes pfBytes)
+    (hstmt : BatchStatementHoldsFieldBase starkModel sys T P.bounds
+      (pinnedBatchOf pfBytes).batch.preamble) :
+    OuterTiling2CompressWrapMirrorLenientHolds outerProg.entry LO.base
+      (pinnedBatchOf pfBytes).batch.preamble := by
+  obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hFPB⟩ :=
+    pinnedOuterFacts_of_qrom_shared_fieldBase hfixed hplainC hT hacc.1 hstmt
+  have hObs : OuterTiling2SingleSourceObsHolds LO (pinnedBatchOf pfBytes).batch.preamble := by
+    intro R hclaims
+    obtain ⟨w, t, hW, hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW
+    exact outerTiling2Single_obsFn_of_tables LO R hhdrEq hmsgs hact hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact outerTiling2SingleSourceObsHolds_to_compressWrap_lenient prep
+    (outerProg.provider hm (fun e hf => by rw [hfind] at hf; cases hf; exact hres))
+    LO hsrc hfind hres hret hObs
+
+/-- **Deterministic Shipped Pinned Intermediate QROM → `OuterTiling2CompressWrapMirrorLenientHolds`
+(Option B `MixedStrict`, Finding 18B):** requires `P.rejectInactivePreprocessed = true`. -/
+theorem shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom
+    {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {s₀ d : Digest} {P : Profile} (hrej : P.rejectInactivePreprocessed = true)
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+    (hm : outerProg.Matches prep)
+    (LO : OuterTiling2MixedLink sys T)
+    (hsrc : LO.base.source = prep.environment.source)
+    {sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances}
+    (hfind : prep.find? outerProg.entry = some sel)
+    (hres : sel.resolved.name = outerProg.entry)
+    (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+    (hfixed : sys.FixedOk)
+    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hT : fixedTraceOk sys T = true)
+    {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
+    {pubBytes pfBytes : ByteArray}
+    (hacc : QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P sys H d pubBytes pfBytes)
+    (hstmt : BatchStatementHoldsFieldBase starkModel sys T P.bounds
+      (pinnedBatchOf pfBytes).batch.preamble) :
+    OuterTiling2CompressWrapMirrorLenientHolds outerProg.entry LO.base
+      (pinnedBatchOf pfBytes).batch.preamble := by
+  obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hFPB⟩ :=
+    pinnedOuterFacts_of_qrom_shared_fieldBase hfixed hplainC hT hacc.1 hstmt
+  have hfixedAct := hacc.2 hrej
+  have hObs : OuterTiling2MixedSourceObsHolds LO (pinnedBatchOf pfBytes).batch.preamble := by
+    intro R hclaims
+    obtain ⟨w, t, hW, hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW
+    exact outerTiling2Mixed_obsFn_of_tables LO R hhdrEq hmsgs hact hfixedAct hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact outerTiling2MixedSourceObsHolds_to_compressWrap_lenient prep
+    (outerProg.provider hm (fun e hf => by rw [hfind] at hf; cases hf; exact hres))
+    LO hsrc hfind hres hret hObs
+
+/-- A single full-cap (`61.5b`) shipped outer hop in a heterogeneous multi-hop Standard-QRO chain
+(Finding 18B): freely selects either `CompressWrap::verify_root` or `FixedHop::verify_root`,
+Option C (`SingleCircuit`) or Option B (`MixedStrict`), and ANY of:
+- **Pinned multi-arity 1-shard intermediate hops** (`pinnedSingle`, `pinnedMixedStrict`,
+  `stage1Pinning = true`, `key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`), matching
+  production intermediate hops `0..m-1` verified by `StarkVerifierOuterHop`;
+- **Terminal unpinned transparent `OuterCompact` hops** (`transparentSingle`, `transparentMixedStrict`,
+  `stage1Pinning = false`, `key.toSystem = some sys`);
+- **Terminal hiding `--stark-zk` `OuterZkCompact` hops** (`zkSingle`, `zkMixedStrict`). -/
 inductive ShippedQromHop61_5 where
   | transparentSingle
       (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
@@ -12394,39 +12588,83 @@ inductive ShippedQromHop61_5 where
       (hfind : prep.find? outerProg.entry = some sel)
       (hres : sel.resolved.name = outerProg.entry)
       (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+  | pinnedSingle
+      (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+      (hm : outerProg.Matches prep)
+      (P : Profile) (pre : Preset) (hpre : pre = .balanced ∨ pre = .ultraZk)
+      (vkBytes : ByteArray) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (hdec : decodeKey vkBytes = some k) (hks : k.toPinnedSystem = some sys)
+      (hchk : P.keyChecksPinnedImported pre vkBytes T false true = true)
+      (LO : OuterTiling2SingleLink sys T) (hsrc : LO.base.source = prep.environment.source)
+      (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
+      (hfind : prep.find? outerProg.entry = some sel)
+      (hres : sel.resolved.name = outerProg.entry)
+      (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+  | pinnedMixedStrict
+      (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+      (hm : outerProg.Matches prep)
+      (P : Profile) (hrej : P.rejectInactivePreprocessed = true)
+      (pre : Preset) (hpre : pre = .balanced ∨ pre = .ultraZk)
+      (vkBytes : ByteArray) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (hdec : decodeKey vkBytes = some k) (hks : k.toPinnedSystem = some sys)
+      (hchk : P.keyChecksPinnedImported pre vkBytes T false true = true)
+      (LO : OuterTiling2MixedLink sys T) (hsrc : LO.base.source = prep.environment.source)
+      (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
+      (hfind : prep.find? outerProg.entry = some sel)
+      (hres : sel.resolved.name = outerProg.entry)
+      (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
 
 namespace ShippedQromHop61_5
 
 def isZk : ShippedQromHop61_5 → Bool
-  | .transparentSingle .. | .transparentMixedStrict .. => false
+  | .transparentSingle .. | .transparentMixedStrict ..
+  | .pinnedSingle .. | .pinnedMixedStrict .. => false
   | .zkSingle .. | .zkMixedStrict .. => true
+
+def isPinned : ShippedQromHop61_5 → Bool
+  | .pinnedSingle .. | .pinnedMixedStrict .. => true
+  | .transparentSingle .. | .transparentMixedStrict ..
+  | .zkSingle .. | .zkMixedStrict .. => false
+
+def vkBytes : ShippedQromHop61_5 → ByteArray
+  | .transparentSingle _ _ _ _ _ _ vk .. | .transparentMixedStrict _ _ _ _ _ _ _ vk ..
+  | .zkSingle _ _ _ _ _ vk .. | .zkMixedStrict _ _ _ _ _ _ vk ..
+  | .pinnedSingle _ _ _ _ _ _ vk .. | .pinnedMixedStrict _ _ _ _ _ _ _ vk .. => vk
 
 def outerProg : ShippedQromHop61_5 → ShippedOuterProgram
   | .transparentSingle p .. | .transparentMixedStrict p ..
-  | .zkSingle p .. | .zkMixedStrict p .. => p
+  | .zkSingle p .. | .zkMixedStrict p ..
+  | .pinnedSingle p .. | .pinnedMixedStrict p .. => p
 
 def entry (h : ShippedQromHop61_5) : String := h.outerProg.entry
 
 def profile : ShippedQromHop61_5 → Profile
   | .transparentSingle _ _ _ P .. | .transparentMixedStrict _ _ _ P ..
-  | .zkSingle _ _ _ P .. | .zkMixedStrict _ _ _ P .. => P
+  | .zkSingle _ _ _ P .. | .zkMixedStrict _ _ _ P ..
+  | .pinnedSingle _ _ _ P .. | .pinnedMixedStrict _ _ _ P .. => P
 
 def sys : ShippedQromHop61_5 → System Goldilocks Digest
   | .transparentSingle _ _ _ _ _ _ _ _ s .. | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s ..
-  | .zkSingle _ _ _ _ _ _ _ s .. | .zkMixedStrict _ _ _ _ _ _ _ _ s .. => s
+  | .zkSingle _ _ _ _ _ _ _ s .. | .zkMixedStrict _ _ _ _ _ _ _ _ s ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ s .. | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ s .. => s
 
 def fixedTrace : ShippedQromHop61_5 → FixedTrace Goldilocks
   | .transparentSingle _ _ _ _ _ _ _ _ _ T .. | .transparentMixedStrict _ _ _ _ _ _ _ _ _ _ T ..
-  | .zkSingle _ _ _ _ _ _ _ _ T .. | .zkMixedStrict _ _ _ _ _ _ _ _ _ T .. => T
+  | .zkSingle _ _ _ _ _ _ _ _ T .. | .zkMixedStrict _ _ _ _ _ _ _ _ _ T ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ _ T .. | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ _ T .. => T
 
 def base : ShippedQromHop61_5 → Tiling2ExportBase
   | .transparentSingle _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
   | .transparentMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
   | .zkSingle _ _ _ _ _ _ _ _ _ _ _ _ LO ..
-  | .zkMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ LO .. => LO.base
+  | .zkMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO .. => LO.base
 
-def stepReq (h : ShippedQromHop61_5) : ℕ :=
-  starkSpongeMaxSteps h.profile.bounds.toBounds 32
+def stepReq : ShippedQromHop61_5 → ℕ
+  | .pinnedSingle _ _ _ P .. | .pinnedMixedStrict _ _ _ P .. =>
+    pinnedSpongeMaxSteps P.bounds.toBounds 32
+  | h => starkSpongeMaxSteps h.profile.bounds.toBounds 32
 
 def chunkReq : ShippedQromHop61_5 → ℕ
   | .transparentSingle _ _ _ P _ _ _ _ s ..
@@ -12435,10 +12673,15 @@ def chunkReq : ShippedQromHop61_5 → ℕ
   | .zkSingle _ _ _ P _ _ k s ..
   | .zkMixedStrict _ _ _ P _ _ _ k s .. =>
     singleZkSpongeChunkMax s k.hidingParams P.bounds.toBounds 3 32
+  | .pinnedSingle _ _ _ P _ _ _ _ s ..
+  | .pinnedMixedStrict _ _ _ P _ _ _ _ _ s .. =>
+    pinnedSpongeChunkMax s P.bounds.toBounds 3 32
 
 def rowReq : ShippedQromHop61_5 → ℕ
   | .transparentSingle _ _ _ _ _ _ _ _ s ..
-  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s .. =>
+  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ s ..
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ s .. =>
     pinnedSpongeRowMax s 3 3
   | .zkSingle _ _ _ _ _ _ k s ..
   | .zkMixedStrict _ _ _ _ _ _ _ k s .. =>
@@ -12448,24 +12691,32 @@ def fslotsReq : ShippedQromHop61_5 → ℕ
   | .transparentSingle _ _ _ _ _ _ _ _ s ..
   | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s .. => fslotsBound s 3
   | .zkSingle .. | .zkMixedStrict .. => defaultTensorChallengeCap
+  | .pinnedSingle .. | .pinnedMixedStrict .. => 32
 
 def slotsReq (h : ShippedQromHop61_5) : ℕ := h.sys.fri.numQueries + 1
 
 noncomputable def rootQueries : ShippedQromHop61_5 → ℕ
   | .transparentSingle _ _ _ _ _ _ _ _ s T ..
-  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T .. => fixedRootQueries starkModel s T
+  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ s T ..
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ s T .. => fixedRootQueries starkModel s T
   | .zkSingle _ _ _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ _ _ s T .. => fixedRootQueriesZk starkModel s T
 
-def verifierQueries (h : ShippedQromHop61_5) : ℕ :=
-  shardQueriesPrunedSponge h.sys h.profile.bounds.toBounds 32
+def verifierQueries : ShippedQromHop61_5 → ℕ
+  | .pinnedSingle _ _ _ P _ _ _ _ s ..
+  | .pinnedMixedStrict _ _ _ P _ _ _ _ _ s .. =>
+    P.bounds.toBounds.shards * shardQueriesPinnedSponge s P.bounds.toBounds 32
+  | h => shardQueriesPrunedSponge h.sys h.profile.bounds.toBounds 32
 
 noncomputable def sharedRootH {fslots slots width : ℕ}
     (s₀ : Digest) (stepMax chunkMax rowMax : ℕ) :
     (h : ShippedQromHop61_5) →
       (SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width) → Digest
   | .transparentSingle _ _ _ _ _ _ _ _ s T .., H
-  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T .., H =>
+  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T .., H
+  | .pinnedSingle _ _ _ _ _ _ _ _ s T .., H
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ s T .., H =>
     sharedFixedRootH s₀ s T stepMax chunkMax rowMax H
   | .zkSingle _ _ _ _ _ _ _ s T .., H
   | .zkMixedStrict _ _ _ _ _ _ _ _ s T .., H =>
@@ -12476,7 +12727,9 @@ noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax
       OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
         PinnedSpongeAns fslots slots width) Digest
   | .transparentSingle _ _ _ _ _ _ _ _ s T ..
-  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T .. =>
+  | .transparentMixedStrict _ _ _ _ _ _ _ _ _ s T ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ s T ..
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ s T .. =>
     sharedPlainKeygenComp stepMax chunkMax rowMax s T
   | .zkSingle _ _ _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ _ _ s T .. =>
@@ -12509,6 +12762,9 @@ def acceptedShared {fslots slots width : ℕ}
   | .zkSingle _ _ _ P _ _ k .., H, d, pub, pf
   | .zkMixedStrict _ _ _ P _ _ _ k .., H, d, pub, pf =>
     QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pub pf
+  | .pinnedSingle _ _ _ P _ _ _ _ s .., H, d, pub, pf
+  | .pinnedMixedStrict _ _ _ P _ _ _ _ _ s .., H, d, pub, pf =>
+    QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P s H d pub pf
 
 def preamble : ShippedQromHop61_5 → ByteArray → ByteArray → BatchPreamble Goldilocks Digest
   | .transparentSingle _ _ _ _ _ _ _ k .., pub, pf
@@ -12517,6 +12773,9 @@ def preamble : ShippedQromHop61_5 → ByteArray → ByteArray → BatchPreamble 
   | .zkSingle _ _ _ _ _ _ k .., pub, pf
   | .zkMixedStrict _ _ _ _ _ _ _ k .., pub, pf =>
     outerZkCompactPreamble k pub pf
+  | .pinnedSingle .., _, pf
+  | .pinnedMixedStrict .., _, pf =>
+    (pinnedBatchOf pf).batch.preamble
 
 def statementHolds : ShippedQromHop61_5 → ByteArray → ByteArray → Prop
   | .transparentSingle _ _ _ P _ _ _ k s T .., pub, pf
@@ -12527,6 +12786,9 @@ def statementHolds : ShippedQromHop61_5 → ByteArray → ByteArray → Prop
   | .zkMixedStrict _ _ _ P _ _ _ k s T .., pub, pf =>
     OneShardStatementHoldsFieldPlainFixedBaseZk starkModel s T Goldilocks.toZMod P.bounds
       (outerZkCompactPreamble k pub pf)
+  | .pinnedSingle _ _ _ P _ _ _ _ s T .., _, pf
+  | .pinnedMixedStrict _ _ _ P _ _ _ _ _ s T .., _, pf =>
+    BatchStatementHoldsFieldBase starkModel s T P.bounds (pinnedBatchOf pf).batch.preamble
 
 theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax : ℕ}
     {s₀ : Digest} (h : ShippedQromHop61_5)
@@ -12552,6 +12814,91 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
     have ⟨hd, hs⟩ := zkKeyWith_decode_toSystem_of_imported hdec hks hchk d
     exact shippedOuterZkCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrej op prep hm LO hsrc
       hfind hres hret hd hs hacc hstmt
+  | pinnedSingle op prep hm P pre _ vk k s T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨-, -, hT, -, -, -, hadm, -, -, hplain, -⟩ :=
+      pinnedImported_parts_of_keyChecks hdec hks hchk
+    exact shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) op prep hm LO hsrc
+      hfind hres hret (CertiFri.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
+  | pinnedMixedStrict op prep hm P hrej pre _ vk k s T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨-, -, hT, -, -, -, hadm, -, -, hplain, -⟩ :=
+      pinnedImported_parts_of_keyChecks hdec hks hchk
+    exact shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) hrej op prep hm LO hsrc
+      hfind hres hret (CertiFri.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
+
+private theorem stdQro61_5_shared_pinned_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (pre : Preset) (hpre : pre = .balanced ∨ pre = .ultraZk)
+    {vkBytes : ByteArray} {k : Key} {s : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hdec : decodeKey vkBytes = some k) (hks : k.toPinnedSystem = some s)
+    (hchk : P.keyChecksPinnedImported pre vkBytes T false true = true)
+    (s₀ : Digest)
+    (hstepMax : pinnedSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : pinnedSpongeChunkMax s P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax s 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel s T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ s T stepMax chunkMax rowMax H)
+    (hfslots : 32 ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ}
+    (hQ : (Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux) ^ 2 ≤ 2 ^ 123)
+    (hNv : P.bounds.toBounds.shards * shardQueriesPinnedSponge s P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    [∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P s H (projD dout)
+          (output dout a).1 (output dout a).2 ∧
+        ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+            (pinnedBatchOf (output dout a).2).batch.preamble)] :
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let dout := keygenComp.run H
+          QromAcceptedPinnedOuterShared stepMax chunkMax rowMax s₀ P s H (projD dout)
+            (output dout a).1 (output dout a).2 ∧
+          ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+              (pinnedBatchOf (output dout a).2).batch.preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  obtain ⟨-, -, hT, -, -, hfriOk, hadm, hpinOk, hmainOk, -, hfriEq⟩ :=
+    pinnedImported_parts_of_keyChecks hdec hks hchk
+  rcases hpre with rfl | rfl
+  · have hfri : s.fri = FriParams.compact400KBBalanced := by
+      rw [hfriEq]; simpa [Preset.friOk] using hfriOk
+    have hsl59 : 59 ≤ slots := by
+      have : s.fri.numQueries + 1 = 59 := by rw [hfri]; rfl
+      omega
+    exact avg_measProb_mono_shipped (fun _ _ ⟨⟨⟨hacc, hcov, _, _⟩, _⟩, hNot⟩ => ⟨hacc, hcov, hNot⟩)
+      (ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared s₀ s T P.bounds
+        hadm hmainOk hT hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+        hfslots hwidth hAdvU hψ0 hQ hNv (fun dout a => pinnedBatchOf (output dout a).2)
+        hfri hpinOk hsl59)
+  · have hfri : s.fri = FriParams.ultraCompact400KBZk := by
+      rw [hfriEq]; simpa [Preset.friOk] using hfriOk
+    have hsl56 : 56 ≤ slots := by
+      have : s.fri.numQueries + 1 = 56 := by rw [hfri]; rfl
+      omega
+    exact avg_measProb_mono_shipped (fun _ _ ⟨⟨⟨hacc, hcov, _, _⟩, _⟩, hNot⟩ => ⟨hacc, hcov, hNot⟩)
+      (ep1Compact_fixedKeygenFieldBase_stdQro61_5_shared s₀ s T P.bounds
+        hadm hmainOk hT hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+        hfslots hwidth hAdvU hψ0 hQ hNv (fun dout a => pinnedBatchOf (output dout a).2)
+        hfri hpinOk hsl56)
 
 theorem stdQro61_5_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -12618,11 +12965,25 @@ theorem stdQro61_5_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
       (outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hdec hks hchk s₀
         hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
         hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+  | pinnedSingle _ _ _ P pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
+    exact avg_measProb_dec_congr
+      (stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
+        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+  | pinnedMixedStrict _ _ _ P _ pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
+    exact avg_measProb_dec_congr
+      (stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
+        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
 
 end ShippedQromHop61_5
 
 /-- A single tightened `64.0b` shipped outer hop in a heterogeneous multi-hop Standard-QRO chain
-backed by `OuterCompact64Shape` (transparent) or `OuterZkCompact64Shape` (hiding `--stark-zk`). -/
+(Finding 18B), backed by:
+- `Ep1V6Tiling2SingleShape` / `Ep1V6Tiling2MixedShape` (`pinnedSingle`, `pinnedMixedStrict`,
+  `stage1Pinning = true`, `k.toPinnedSystem = some sys`, 1-shard pinned multi-arity intermediate hops);
+- `OuterCompact64Shape` (`transparentSingle`, `transparentMixedStrict`, unpinned terminal);
+- `OuterZkCompact64Shape` (`zkSingle`, `zkMixedStrict`, hiding `--stark-zk` terminal). -/
 inductive ShippedQromHop64 where
   | transparentSingle
       (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
@@ -12676,35 +13037,80 @@ inductive ShippedQromHop64 where
       (hfind : prep.find? outerProg.entry = some sel)
       (hres : sel.resolved.name = outerProg.entry)
       (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+  | pinnedSingle
+      (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+      (hm : outerProg.Matches prep)
+      (P : Profile) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest) (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toPinnedSystem = some sys)
+      (hroot : k.preprocessedCommit = some #[d₀]) (hT : fixedTraceOk sys T = true)
+      (hplain : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+      (hshape : Ep1V6Tiling2SingleShape sys P.bounds)
+      (LO : OuterTiling2SingleLink sys T) (hsrc : LO.base.source = prep.environment.source)
+      (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
+      (hfind : prep.find? outerProg.entry = some sel)
+      (hres : sel.resolved.name = outerProg.entry)
+      (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
+  | pinnedMixedStrict
+      (outerProg : ShippedOuterProgram) (prep : Aiur.Modules.Prepared outerProg.prog)
+      (hm : outerProg.Matches prep)
+      (P : Profile) (hrej : P.rejectInactivePreprocessed = true)
+      (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
+      (d₀ : Digest) (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toPinnedSystem = some sys)
+      (hroot : k.preprocessedCommit = some #[d₀]) (hT : fixedTraceOk sys T = true)
+      (hplain : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+      (hshape : Ep1V6Tiling2MixedShape sys P.bounds)
+      (LO : OuterTiling2MixedLink sys T) (hsrc : LO.base.source = prep.environment.source)
+      (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
+      (hfind : prep.find? outerProg.entry = some sel)
+      (hres : sel.resolved.name = outerProg.entry)
+      (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
 
 namespace ShippedQromHop64
 
 def isZk : ShippedQromHop64 → Bool
-  | .transparentSingle .. | .transparentMixedStrict .. => false
+  | .transparentSingle .. | .transparentMixedStrict ..
+  | .pinnedSingle .. | .pinnedMixedStrict .. => false
   | .zkSingle .. | .zkMixedStrict .. => true
+
+def isPinned : ShippedQromHop64 → Bool
+  | .pinnedSingle .. | .pinnedMixedStrict .. => true
+  | .transparentSingle .. | .transparentMixedStrict ..
+  | .zkSingle .. | .zkMixedStrict .. => false
+
+def vkBytes : ShippedQromHop64 → ByteArray
+  | .transparentSingle _ _ _ _ k .. | .transparentMixedStrict _ _ _ _ _ k ..
+  | .pinnedSingle _ _ _ _ k .. | .pinnedMixedStrict _ _ _ _ _ k .. => encodeKey k
+  | .zkSingle _ _ _ _ k .. | .zkMixedStrict _ _ _ _ _ k .. => encodeZkKey k
 
 def outerProg : ShippedQromHop64 → ShippedOuterProgram
   | .transparentSingle p .. | .transparentMixedStrict p ..
-  | .zkSingle p .. | .zkMixedStrict p .. => p
+  | .zkSingle p .. | .zkMixedStrict p ..
+  | .pinnedSingle p .. | .pinnedMixedStrict p .. => p
 
 def entry (h : ShippedQromHop64) : String := h.outerProg.entry
 
 def profile : ShippedQromHop64 → Profile
   | .transparentSingle _ _ _ P .. | .transparentMixedStrict _ _ _ P ..
-  | .zkSingle _ _ _ P .. | .zkMixedStrict _ _ _ P .. => P
+  | .zkSingle _ _ _ P .. | .zkMixedStrict _ _ _ P ..
+  | .pinnedSingle _ _ _ P .. | .pinnedMixedStrict _ _ _ P .. => P
 
 def sys : ShippedQromHop64 → System Goldilocks Digest
   | .transparentSingle _ _ _ _ _ s .. | .transparentMixedStrict _ _ _ _ _ _ s ..
-  | .zkSingle _ _ _ _ _ s .. | .zkMixedStrict _ _ _ _ _ _ s .. => s
+  | .zkSingle _ _ _ _ _ s .. | .zkMixedStrict _ _ _ _ _ _ s ..
+  | .pinnedSingle _ _ _ _ _ s .. | .pinnedMixedStrict _ _ _ _ _ _ s .. => s
 
 def base : ShippedQromHop64 → Tiling2ExportBase
   | .transparentSingle _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
   | .transparentMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
   | .zkSingle _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
-  | .zkMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO .. => LO.base
+  | .zkMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
+  | .pinnedSingle _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO ..
+  | .pinnedMixedStrict _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ LO .. => LO.base
 
-def stepReq (h : ShippedQromHop64) : ℕ :=
-  starkSpongeMaxSteps h.profile.bounds.toBounds 32
+def stepReq : ShippedQromHop64 → ℕ
+  | .pinnedSingle _ _ _ P .. | .pinnedMixedStrict _ _ _ P .. =>
+    pinnedSpongeMaxSteps P.bounds.toBounds 32
+  | h => starkSpongeMaxSteps h.profile.bounds.toBounds 32
 
 def chunkReq : ShippedQromHop64 → ℕ
   | .transparentSingle _ _ _ P _ s ..
@@ -12713,10 +13119,15 @@ def chunkReq : ShippedQromHop64 → ℕ
   | .zkSingle _ _ _ P k s ..
   | .zkMixedStrict _ _ _ P _ k s .. =>
     singleZkSpongeChunkMax s k.hidingParams P.bounds.toBounds 3 32
+  | .pinnedSingle _ _ _ P _ s ..
+  | .pinnedMixedStrict _ _ _ P _ _ s .. =>
+    pinnedSpongeChunkMax s P.bounds.toBounds 3 32
 
 def rowReq : ShippedQromHop64 → ℕ
   | .transparentSingle _ _ _ _ _ s ..
-  | .transparentMixedStrict _ _ _ _ _ _ s .. =>
+  | .transparentMixedStrict _ _ _ _ _ _ s ..
+  | .pinnedSingle _ _ _ _ _ s ..
+  | .pinnedMixedStrict _ _ _ _ _ _ s .. =>
     pinnedSpongeRowMax s 3 3
   | .zkSingle _ _ _ _ k s ..
   | .zkMixedStrict _ _ _ _ _ k s .. =>
@@ -12726,24 +13137,32 @@ def fslotsReq : ShippedQromHop64 → ℕ
   | .transparentSingle _ _ _ _ _ s ..
   | .transparentMixedStrict _ _ _ _ _ _ s .. => fslotsBound s 3
   | .zkSingle .. | .zkMixedStrict .. => defaultTensorChallengeCap
+  | .pinnedSingle .. | .pinnedMixedStrict .. => 32
 
 def slotsReq (h : ShippedQromHop64) : ℕ := h.sys.fri.numQueries + 1
 
 noncomputable def rootQueries : ShippedQromHop64 → ℕ
   | .transparentSingle _ _ _ _ _ s T ..
-  | .transparentMixedStrict _ _ _ _ _ _ s T .. => fixedRootQueries starkModel s T
+  | .transparentMixedStrict _ _ _ _ _ _ s T ..
+  | .pinnedSingle _ _ _ _ _ s T ..
+  | .pinnedMixedStrict _ _ _ _ _ _ s T .. => fixedRootQueries starkModel s T
   | .zkSingle _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ s T .. => fixedRootQueriesZk starkModel s T
 
-def verifierQueries (h : ShippedQromHop64) : ℕ :=
-  shardQueriesPrunedSponge h.sys h.profile.bounds.toBounds 32
+def verifierQueries : ShippedQromHop64 → ℕ
+  | .pinnedSingle _ _ _ P _ s ..
+  | .pinnedMixedStrict _ _ _ P _ _ s .. =>
+    P.bounds.toBounds.shards * shardQueriesPinnedSponge s P.bounds.toBounds 32
+  | h => shardQueriesPrunedSponge h.sys h.profile.bounds.toBounds 32
 
 noncomputable def sharedRootH {fslots slots width : ℕ}
     (s₀ : Digest) (stepMax chunkMax rowMax : ℕ) :
     (h : ShippedQromHop64) →
       (SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width) → Digest
   | .transparentSingle _ _ _ _ _ s T .., H
-  | .transparentMixedStrict _ _ _ _ _ _ s T .., H =>
+  | .transparentMixedStrict _ _ _ _ _ _ s T .., H
+  | .pinnedSingle _ _ _ _ _ s T .., H
+  | .pinnedMixedStrict _ _ _ _ _ _ s T .., H =>
     sharedFixedRootH s₀ s T stepMax chunkMax rowMax H
   | .zkSingle _ _ _ _ _ s T .., H
   | .zkMixedStrict _ _ _ _ _ _ s T .., H =>
@@ -12754,7 +13173,9 @@ noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax
       OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
         PinnedSpongeAns fslots slots width) Digest
   | .transparentSingle _ _ _ _ _ s T ..
-  | .transparentMixedStrict _ _ _ _ _ _ s T .. =>
+  | .transparentMixedStrict _ _ _ _ _ _ s T ..
+  | .pinnedSingle _ _ _ _ _ s T ..
+  | .pinnedMixedStrict _ _ _ _ _ _ s T .. =>
     sharedPlainKeygenComp stepMax chunkMax rowMax s T
   | .zkSingle _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ s T .. =>
@@ -12787,6 +13208,9 @@ def acceptedShared {fslots slots width : ℕ}
   | .zkSingle _ _ _ P k s .., H, d, pub, pf
   | .zkMixedStrict _ _ _ P _ k s .., H, d, pub, pf =>
     QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k s H d pub pf
+  | .pinnedSingle _ _ _ P _ s .., H, d, pub, pf
+  | .pinnedMixedStrict _ _ _ P _ _ s .., H, d, pub, pf =>
+    QromAcceptedPinnedOuterShared64 stepMax chunkMax rowMax s₀ P s H d pub pf
 
 def preamble : ShippedQromHop64 → ByteArray → ByteArray → BatchPreamble Goldilocks Digest
   | .transparentSingle _ _ _ _ k .., pub, pf
@@ -12795,6 +13219,9 @@ def preamble : ShippedQromHop64 → ByteArray → ByteArray → BatchPreamble Go
   | .zkSingle _ _ _ _ k .., pub, pf
   | .zkMixedStrict _ _ _ _ _ k .., pub, pf =>
     outerZkCompactPreamble k pub pf
+  | .pinnedSingle .., _, pf
+  | .pinnedMixedStrict .., _, pf =>
+    (pinnedBatchOf pf).batch.preamble
 
 def statementHolds : ShippedQromHop64 → ByteArray → ByteArray → Prop
   | .transparentSingle _ _ _ P k s T .., pub, pf
@@ -12805,6 +13232,9 @@ def statementHolds : ShippedQromHop64 → ByteArray → ByteArray → Prop
   | .zkMixedStrict _ _ _ P _ k s T .., pub, pf =>
     OneShardStatementHoldsFieldPlainFixedBaseZk starkModel s T Goldilocks.toZMod P.bounds
       (outerZkCompactPreamble k pub pf)
+  | .pinnedSingle _ _ _ P _ s T .., _, pf
+  | .pinnedMixedStrict _ _ _ P _ _ s T .., _, pf =>
+    BatchStatementHoldsFieldBase starkModel s T P.bounds (pinnedBatchOf pf).batch.preamble
 
 theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax : ℕ}
     {s₀ : Digest} (h : ShippedQromHop64)
@@ -12830,6 +13260,12 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
     have ⟨hd, hs⟩ := zkKeyWith_decode_toSystem_of_parts hw hrw hml hck hks hroot d
     exact shippedOuterZkCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom hrej op prep hm LO hsrc
       hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
+  | pinnedSingle op prep hm P _ s T _ _ _ _ _ hT hplain hshape LO hsrc sel hfind hres hret =>
+    exact shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) op prep hm LO hsrc
+      hfind hres hret (CertiFri.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
+  | pinnedMixedStrict op prep hm P hrej _ s T _ _ _ _ _ hT hplain hshape LO hsrc sel hfind hres hret =>
+    exact shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) hrej op prep hm LO hsrc
+      hfind hres hret (CertiFri.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
 
 private theorem stdQro64_shared_transparent_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -12949,6 +13385,122 @@ private theorem stdQro64_shared_zk_aux {fslots slots width stepMax chunkMax rowM
       hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
       hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
 
+private theorem stdQro64_shared_pinnedSingle_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) {s : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hT : fixedTraceOk s T = true) (hshape : Ep1V6Tiling2SingleShape s P.bounds)
+    (hstepMax : pinnedSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : pinnedSpongeChunkMax s P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax s 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel s T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ s T stepMax chunkMax rowMax H)
+    (hfslots : 32 ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ}
+    (hQ : Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux ≤ 2 ^ 64)
+    (hNv : P.bounds.toBounds.shards * shardQueriesPinnedSponge s P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    {inst : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        QromAcceptedPinnedOuterShared64 stepMax chunkMax rowMax s₀ P s H (projD dout)
+          (output dout a).1 (output dout a).2 ∧
+        ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+            (pinnedBatchOf (output dout a).2).batch.preamble)} :
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        @measProb _ _ (fun a =>
+          let dout := keygenComp.run H
+          QromAcceptedPinnedOuterShared64 stepMax chunkMax rowMax s₀ P s H (projD dout)
+            (output dout a).1 (output dout a).2 ∧
+          ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+              (pinnedBatchOf (output dout a).2).batch.preamble)
+          (inst H)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  have hsl59 : 59 ≤ slots := by
+    have : s.fri.numQueries + 1 = 59 := by rw [hshape.hfri]; rfl
+    omega
+  exact avg_measProb_mono_shipped
+    (fun _ _ ⟨⟨⟨⟨hacc, hcov, _, _⟩, _⟩, hdeg⟩, hNot⟩ => ⟨hacc, hcov, hdeg, hNot⟩)
+    (ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ s T P.bounds hshape hT
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hsl59 hwidth hAdvU hψ0 hQ hNv (fun dout a => pinnedBatchOf (output dout a).2))
+
+private theorem stdQro64_shared_pinnedMixed_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
+    {D_out W_aux : Type} [Fintype W_aux]
+    (P : Profile) (s₀ : Digest) {s : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hT : fixedTraceOk s T = true) (hshape : Ep1V6Tiling2MixedShape s P.bounds)
+    (hstepMax : pinnedSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
+    (hchunkMax : pinnedSpongeChunkMax s P.bounds.toBounds 3 32 ≤ chunkMax)
+    (hrowMax : pinnedSpongeRowMax s 3 3 ≤ rowMax)
+    (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
+      PinnedSpongeAns fslots slots width) D_out)
+    (d0 : D_out) (projD : D_out → Digest)
+    (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueries starkModel s T + NT_aux))
+    (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      projD (keygenComp.run H) = sharedFixedRootH s₀ s T stepMax chunkMax rowMax H)
+    (hfslots : 32 ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
+    {advU : D_out → ℕ →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ dout j, IsUnitary (advU dout j))
+    {ψ0 : QState (SharedSpongeQuery stepMax chunkMax rowMax ×
+      (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ}
+    (hQ : Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux ≤ 2 ^ 64)
+    (hNv : P.bounds.toBounds.shards * shardQueriesPinnedSponge s P.bounds.toBounds 32 ≤ Nv)
+    (output : D_out →
+      SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
+      ByteArray × ByteArray)
+    {inst : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let dout := keygenComp.run H
+        QromAcceptedPinnedOuterShared64 stepMax chunkMax rowMax s₀ P s H (projD dout)
+          (output dout a).1 (output dout a).2 ∧
+        ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+            (pinnedBatchOf (output dout a).2).batch.preamble)} :
+    (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
+        @measProb _ _ (fun a =>
+          let dout := keygenComp.run H
+          QromAcceptedPinnedOuterShared64 stepMax chunkMax rowMax s₀ P s H (projD dout)
+            (output dout a).1 (output dout a).2 ∧
+          ¬ BatchStatementHoldsFieldBase starkModel s T P.bounds
+              (pinnedBatchOf (output dout a).2).batch.preamble)
+          (inst H)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  have hsl59 : 59 ≤ slots := by
+    have : s.fri.numQueries + 1 = 59 := by rw [hshape.hfri]; rfl
+    omega
+  exact avg_measProb_mono_shipped
+    (fun _ _ ⟨⟨⟨⟨hacc, hcov, _, _⟩, _⟩, hdeg⟩, hNot⟩ => ⟨hacc, hcov, hdeg, hNot⟩)
+    (ep1Tiling2Mixed_fixedKeygenFieldBase_stdQro64_shared s₀ s T P.bounds hshape hT
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hsl59 hwidth hAdvU hψ0 hQ hNv (fun dout a => pinnedBatchOf (output dout a).2))
+
 theorem stdQro64_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
     (h : ShippedQromHop64) (s₀ : Digest)
@@ -13007,6 +13559,14 @@ theorem stdQro64_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
       hfslots hslots hwidth hAdvU hψ0 hQ hNv output
   | zkMixedStrict _ _ _ P _ _ _ _ _ hw hrw hml hck hks hroot hT hshape _ _ _ _ _ _ =>
     exact stdQro64_shared_zk_aux P s₀ hw hrw hml hck hks hroot hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+  | pinnedSingle _ _ _ P _ _ _ _ _ _ _ _ hT _ hshape _ _ _ _ _ _ =>
+    exact stdQro64_shared_pinnedSingle_aux P s₀ hT hshape
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+  | pinnedMixedStrict _ _ _ P _ _ _ _ _ _ _ _ _ hT _ hshape _ _ _ _ _ _ =>
+    exact stdQro64_shared_pinnedMixed_aux P s₀ hT hshape
       hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
       hfslots hslots hwidth hAdvU hψ0 hQ hNv output
 
@@ -13717,6 +14277,59 @@ theorem compiled_ixvm_multihop_shippedOuter_transparentPrefix_finalZk_qrom64_ixv
       hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
       hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       hshapeV m (Fin.snoc transPrefix finalZk)⟩
+
+/-- **Production Pinned-Intermediate-Prefix (`m` hops, `stage1Pinning = true`, `balanced`/`ultraZk`)
++ Terminal Unpinned/ZK Hop (`m + 1` total hops, full-cap `61.5b`, Finding 18B):**
+explicitly enforces `isPinned = true` on every intermediate hop `0..m-1`, `isPinned = false` on the
+terminal hop `m`, AND explicit BLAKE3 VK-hash chaining
+`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
+theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom61_5_strict_withCap
+    (m : ℕ) (pinnedPrefix : Fin m → ShippedQromHop61_5)
+    (hPin : ∀ i : Fin m, (pinnedPrefix i).isPinned = true)
+    (finalHop : ShippedQromHop61_5) (hFinalUnp : finalHop.isPinned = false)
+    (vkDig : Fin (m + 1) → ByteArray)
+    (hVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
+    let hops : Fin (m + 1) → ShippedQromHop61_5 := Fin.snoc pinnedPrefix finalHop
+    (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
+    (hops (Fin.last m)).isPinned = false ∧
+    (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+    MultiHopShipped61Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
+      certV exV entryIdxV keyV sysV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV m hops :=
+  ⟨fun i => by simp [Fin.snoc_castSucc, hPin i],
+    by simp [Fin.snoc_last, hFinalUnp],
+    fun i => by simp [Fin.snoc_castSucc, hVkBind i],
+    compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom61_5_strict_withCap hΩ
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
+      hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+      m (Fin.snoc pinnedPrefix finalHop)⟩
+
+/-- **Production Pinned-Intermediate-Prefix (`m` hops, `stage1Pinning = true`, `Ep1V6Tiling2*Shape`)
++ Terminal Unpinned/ZK Hop (`m + 1` total hops, tightened `64.0b` `IxVm2p23`, Finding 18B):**
+explicitly enforces `isPinned = true` on intermediate hops `0..m-1`, `isPinned = false` on the
+terminal hop `m`, AND explicit BLAKE3 VK-hash chaining
+`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
+theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ixvm2p23_strict_withCap
+    {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
+    (m : ℕ) (pinnedPrefix : Fin m → ShippedQromHop64)
+    (hPin : ∀ i : Fin m, (pinnedPrefix i).isPinned = true)
+    (finalHop : ShippedQromHop64) (hFinalUnp : finalHop.isPinned = false)
+    (vkDig : Fin (m + 1) → ByteArray)
+    (hVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
+    let hops : Fin (m + 1) → ShippedQromHop64 := Fin.snoc pinnedPrefix finalHop
+    (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
+    (hops (Fin.last m)).isPinned = false ∧
+    (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+    MultiHopShipped64Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
+      certV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV m hops :=
+  ⟨fun i => by simp [Fin.snoc_castSucc, hPin i],
+    by simp [Fin.snoc_last, hFinalUnp],
+    fun i => by simp [Fin.snoc_castSucc, hVkBind i],
+    compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap hΩ
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V hBindFidsV
+      hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+      hshapeV m (Fin.snoc pinnedPrefix finalHop)⟩
 
 /-- **Concrete `compactFourHops = 4` (`3 + 1` hops) Heterogeneous Shipped Outer QRO (`61.5b`).** -/
 theorem compiled_ixvm_4hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap
@@ -14598,13 +15211,19 @@ theorem verifyCompactZkSpongeAcceptsWithCap_rejects_over_cap {fslots slots width
       omega
   simp [hfalse]
 
-/-- **All-4-constructor `Nonempty ShippedQromHop64` lift from `ShippedQromHop61_5`:** any valid
-`61.5b` shipped outer hop (transparent Option C, transparent Option B strict, hiding Option C, or
-hiding Option B strict) whose system satisfies the non-vacuous `OuterCompact64Shape` /
-`OuterZkCompact64Shape` directly inhabits `ShippedQromHop64` (refuting `IsEmpty ShippedQromHop64`). -/
+/-- **All-6-constructor `Nonempty ShippedQromHop64` lift from `ShippedQromHop61_5` (Finding 18B):**
+any valid `61.5b` shipped outer hop (pinned intermediate Option C / Option B strict, transparent
+terminal Option C / Option B strict, or hiding terminal Option C / Option B strict) whose system
+satisfies its `64.0b` shape predicate directly inhabits `ShippedQromHop64`. -/
 theorem nonempty_shippedQromHop64_of_61_5 (h : ShippedQromHop61_5)
-    (hshape : if h.isZk then OuterZkCompact64Shape h.sys h.profile
-      else OuterCompact64Shape h.sys h.profile) :
+    (hshape :
+      match h with
+      | .transparentSingle _ _ _ P _ _ _ _ sys ..
+      | .transparentMixedStrict _ _ _ P _ _ _ _ _ sys .. => OuterCompact64Shape sys P
+      | .zkSingle _ _ _ P _ _ _ sys ..
+      | .zkMixedStrict _ _ _ P _ _ _ _ sys .. => OuterZkCompact64Shape sys P
+      | .pinnedSingle _ _ _ P _ _ _ _ sys .. => Ep1V6Tiling2SingleShape sys P.bounds
+      | .pinnedMixedStrict _ _ _ P _ _ _ _ _ sys .. => Ep1V6Tiling2MixedShape sys P.bounds) :
     Nonempty ShippedQromHop64 := by
   cases h with
   | transparentSingle op prep hm P pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
@@ -14633,6 +15252,370 @@ theorem nonempty_shippedQromHop64_of_61_5 (h : ShippedQromHop61_5)
     exact ⟨ShippedQromHop64.zkMixedStrict op prep hm P hrej k sys T
       (CertiFri.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
       LO hsrc sel hfind hres hret⟩
+  | pinnedSingle op prep hm P pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨hw, hck, hT, hroot, -, -, -, -, -, hplain, -⟩ :=
+      pinnedImported_parts_of_keyChecks hdec hks hchk
+    exact ⟨ShippedQromHop64.pinnedSingle op prep hm P k sys T
+      (FixedKeygen.fixedRoot sys T) hw hck hks hroot hT hplain hshape LO hsrc sel hfind hres hret⟩
+  | pinnedMixedStrict op prep hm P hrej pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
+    obtain ⟨hw, hck, hT, hroot, -, -, -, -, -, hplain, -⟩ :=
+      pinnedImported_parts_of_keyChecks hdec hks hchk
+    exact ⟨ShippedQromHop64.pinnedMixedStrict op prep hm P hrej k sys T
+      (FixedKeygen.fixedRoot sys T) hw hck hks hroot hT hplain hshape LO hsrc sel hfind hres hret⟩
+
+private theorem nonvacuousPinnedSystem_ep1V6Tiling2SingleShape (c : Option Digest) :
+    Ep1V6Tiling2SingleShape (nonvacuousPinnedSystem FriParams.compact400KBBalanced c)
+      (nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8).bounds := by
+  have hz := nonvacuousPinnedSystem_zetaBound_le FriParams.compact400KBBalanced rfl c
+  exact {
+    hfri := rfl
+    hadm := nonvacuousPinnedSystem_admissible FriParams.compact400KBBalanced rfl c
+    hmainOk := nonvacuousPinnedSystem_mainWidthOk FriParams.compact400KBBalanced c
+    hpreH := fun ci => by
+      rcases ci with _ | ci
+      · simp [nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit, KeyCircuit.toCircuit, nat_log2_16_av]
+      · simp [nonvacuousPinnedSystem, Array.getD]; decide
+    hcircs := by simp [nonvacuousPinnedSystem]
+    hmaxWidth := by
+      have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+      simp [maxWidthBound, nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit,
+        KeyCircuit.toCircuit, KeyCircuit.stage2Width, KeyCircuit.lookupGroups,
+        Circuit.quotientDegree, hnp1]
+    hconstraint := by
+      simp [constraintBound, nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit,
+        KeyCircuit.toCircuit, lookupGroups]
+    hzeta := by
+      have hz' : zetaBound (nonvacuousPinnedSystem FriParams.compact400KBBalanced c) ≤ 2 ^ 30 := hz
+      exact hz'.trans (by norm_num)
+    hcoset := by
+      simp [cosetBound, nonvacuousPinnedSystem, FriParams.compact400KBBalanced]
+    hrows := by
+      simp [nonvacuousPinnedOuterProfile, outerBounds, BatchBounds.toBounds]
+    hrowItem := by
+      simp [rowItemBound, nonvacuousPinnedOuterProfile, outerBounds, BatchBounds.toBounds]
+    hlen := by
+      simp [lenBound, nonvacuousPinnedSystem, nonvacuousPinnedOuterProfile,
+        outerBounds, BatchBounds.toBounds, nonvacuousCompactKeyCircuit, KeyCircuit.toCircuit]
+    hNp := by
+      simp [CertiFri.Stark.Admissible.boundsMax, nonvacuousPinnedSystem,
+        nonvacuousPinnedOuterProfile, outerBounds, FriParams.compact400KBBalanced]
+      decide
+  }
+
+private theorem nonvacuousPinnedSystem_ep1V6Tiling2MixedShape (c : Option Digest) :
+    Ep1V6Tiling2MixedShape (nonvacuousPinnedSystem FriParams.compact400KBBalanced c)
+      (nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8).bounds := by
+  have h := nonvacuousPinnedSystem_ep1V6Tiling2SingleShape c
+  exact {
+    hfri := h.hfri
+    hadm := h.hadm
+    hmainOk := h.hmainOk
+    hpreH := h.hpreH
+    hcircs := h.hcircs.trans (by norm_num)
+    hmaxWidth := h.hmaxWidth
+    hconstraint := h.hconstraint
+    hzeta := h.hzeta
+    hcoset := h.hcoset.trans (by norm_num)
+    hrows := h.hrows
+    hrowItem := h.hrowItem
+    hlen := h.hlen
+    hNp := h.hNp
+  }
+
+private theorem keyChecksOneShardImported_of_parts
+    (P : Profile) (pre : Preset) (kb : ByteArray) (k : Key)
+    (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (d : Digest)
+    (hdec : decodeKey kb = some k)
+    (hsys : k.toSystem = some sys)
+    (hwire : k.wireOk = true)
+    (hchk : k.check = true)
+    (hT : KeyChecks.fixedTraceOk sys T = true)
+    (hroot : k.preprocessedCommit = some #[d])
+    (hfr : FixedKeygen.fixedRoot sys T = d)
+    (hfri : pre.friOk P = true)
+    (hsh : P.bounds.shards = 1)
+    (hadm : sys.admissible = true)
+    (hnum : Admissible.numericOk Goldilocks.order 3 pre.listBound P.bounds sys = true)
+    (hplain : Admissible.constraintsPlainOk sys = true)
+    (hzk : P.zk = false)
+    (hpin : P.stage1Pinning = false)
+    (hfriEq : sys.fri = P.fri) :
+    P.keyChecksOneShardImported pre kb T false true = true := by
+  unfold Profile.keyChecksOneShardImported
+  rw [hdec]; dsimp only
+  rw [hsys]; dsimp only
+  have hos : KeyChecks.oneShardSysOk P pre sys false true = true := by
+    unfold KeyChecks.oneShardSysOk
+    simp [hfri, hsh, hadm, hnum, hplain]
+  have hgt : KeyChecks.oneShardGateOk P sys = true := by
+    unfold KeyChecks.oneShardGateOk
+    simp [hzk, hpin, hfriEq]
+  simp only [hwire, hchk, hT, hfr, hroot, hos, hgt, decide_true, Bool.and_self]
+
+private theorem nonvacuousOuterKeyWith_keyChecksOneShard_balanced
+    (d1 : Digest)
+    (hd1 : FixedKeygen.fixedRoot (nonvacuousOuterSystem FriParams.compact400KBBalanced 27)
+      nonvacuousOuterFixedTrace = d1) :
+    let k1 : Key :=
+      { nonvacuousOuterKey FriParams.compact400KBBalanced with
+        preprocessedCommit := some #[d1] }
+    let sys1 : System Goldilocks Digest :=
+      { nonvacuousOuterSystem FriParams.compact400KBBalanced 27 with preprocessedCommit := some d1 }
+    let kb1 := encodeKey k1
+    let P1 := nonvacuousOuterProfile false FriParams.compact400KBBalanced
+    decodeKey kb1 = some k1 ∧
+    k1.toSystem = some sys1 ∧
+    k1.toPinnedSystem = none ∧
+    P1.keyChecksOneShardImported .balanced kb1 nonvacuousOuterFixedTrace false true = true := by
+  intro k1 sys1 kb1 P1
+  have hwire1 : k1.wireOk = true := by
+    have hEq : ∀ (k : Key) (d : Digest),
+        ({ k with preprocessedCommit := some #[d] } : Key).wireOk =
+          ({ k with preprocessedCommit := some #[default] } : Key).wireOk := fun _ _ => by
+      unfold Key.wireOk; rfl
+    rw [show k1.wireOk = (nonvacuousOuterKey FriParams.compact400KBBalanced).wireOk from
+      hEq (nonvacuousOuterKey FriParams.compact400KBBalanced) d1]
+    exact nonvacuousOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  have hchk1 : k1.check = true := by
+    have hEq : ∀ (k : Key) (d : Digest),
+        ({ k with preprocessedCommit := some #[d] } : Key).check =
+          ({ k with preprocessedCommit := some #[default] } : Key).check := fun _ _ => by
+      unfold Key.check Key.trailerOk; rfl
+    rw [show k1.check = (nonvacuousOuterKey FriParams.compact400KBBalanced).check from
+      hEq (nonvacuousOuterKey FriParams.compact400KBBalanced) d1]
+    exact nonvacuousOuterKey_check_aux FriParams.compact400KBBalanced rfl (by decide)
+  have hdec1 : decodeKey kb1 = some k1 :=
+    CertiFri.P3.Wire.decodeKey_encodeKey k1 (CertiFri.P3.Wire.Key.wireOk_spec hwire1) hchk1
+  have hsys1 : k1.toSystem = some sys1 := by
+    simp [k1, sys1, Key.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterKey,
+      nonvacuousOuterKeyParams, nonvacuousOuterSystem, FriParams.compact400KBBalanced,
+      CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+  have hpin1 : k1.toPinnedSystem = none := by
+    simp [k1, Key.toPinnedSystem, nonvacuousOuterKey, nonvacuousOuterKeyParams]
+  have hT1 : KeyChecks.fixedTraceOk sys1 nonvacuousOuterFixedTrace = true := by
+    have hT1' : fixedTraceOk sys1 nonvacuousOuterFixedTrace = true := by
+      simpa [sys1, fixedTraceOk, nonvacuousOuterSystem] using
+        nonvacuousOuterFixedTrace_ok FriParams.compact400KBBalanced 27 rfl
+    exact hT1'
+  have hadm1 : sys1.admissible = true := by
+    have := nonvacuousOuterSystem_admissible FriParams.compact400KBBalanced 27 27 (by decide)
+    simpa [sys1, systemWithMaxLogDegree, System.admissible, Admissible.fixedOk,
+      Admissible.heightOk, Admissible.lookupsPlainOk, nonvacuousOuterSystem] using this
+  have hplain1 : Admissible.constraintsPlainOk sys1 = true := by
+    simpa [sys1, Admissible.constraintsPlainOk, nonvacuousOuterSystem] using
+      nonvacuousOuterSystem_constraintsPlainOk FriParams.compact400KBBalanced 27
+  have hnum1 : Admissible.numericOk Goldilocks.order 3 8 P1.bounds sys1 = true := by
+    have hz : Admissible.zetaBound sys1 ≤ 2 ^ 29 := by
+      have hzb1 : ∀ (sys : System Goldilocks Digest) (c : Option Digest),
+          Admissible.zetaBound { sys with preprocessedCommit := c } =
+            Admissible.zetaBound sys := fun _ _ => by
+        unfold Admissible.zetaBound; rfl
+      have hzb2 : ∀ (sys : System Goldilocks Digest),
+          Admissible.zetaBound (systemWithMaxLogDegree sys sys.maxLogDegree) =
+            Admissible.zetaBound sys := fun _ => by
+        unfold Admissible.zetaBound systemWithMaxLogDegree; rfl
+      rw [show Admissible.zetaBound sys1 =
+            Admissible.zetaBound (nonvacuousOuterSystem FriParams.compact400KBBalanced 27) from
+          hzb1 _ (some d1)]
+      rw [← hzb2 (nonvacuousOuterSystem FriParams.compact400KBBalanced 27)]
+      exact nonvacuousOuterSystem_zetaBound_le FriParams.compact400KBBalanced 27 27
+    have hitem : Admissible.itemBound sys1 P1.bounds = 4 := by
+      simp [Admissible.itemBound, sys1, P1, nonvacuousOuterProfile, nonvacuousOuterSystem,
+        nonvacuousOuterKeyCircuit, KeyCircuit.toCircuit, outerBounds]
+    have hlen : Admissible.lenBound sys1 P1.bounds = 64 := by
+      simp [Admissible.lenBound, sys1, P1, nonvacuousOuterProfile, nonvacuousOuterSystem,
+        nonvacuousOuterKeyCircuit, KeyCircuit.toCircuit, outerBounds]
+    have hcon : Admissible.constraintBound sys1 3 = 4 := by
+      simp [Admissible.constraintBound, sys1, nonvacuousOuterSystem, nonvacuousOuterKeyCircuit,
+        KeyCircuit.toCircuit, KeyCircuit.constraintCount, KeyCircuit.lookupGroups, lookupGroups]
+    have hcos : Admissible.cosetBound sys1 = 8 * 2 ^ 31 := by
+      simp [Admissible.cosetBound, sys1, nonvacuousOuterSystem, FriParams.compact400KBBalanced]
+    have hbmax : Admissible.boundsMax sys1 P1.bounds = 64 := by
+      simp [Admissible.boundsMax, sys1, P1, nonvacuousOuterProfile, nonvacuousOuterSystem,
+        outerBounds]
+    have hsec : ∀ {x : ℕ}, x ≤ 2 ^ 35 →
+        Admissible.securityOk Goldilocks.order 3 x = true := by
+      intro x hx
+      unfold Admissible.securityOk
+      simp only [decide_eq_true_eq]
+      have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
+      rw [hord]
+      exact (Nat.mul_le_mul_left _ hx).trans (by norm_num)
+    unfold Admissible.numericOk
+    rw [hitem, hlen, hcon, hcos, hbmax]
+    simp only [Bool.and_eq_true]
+    refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+    · exact hsec (by norm_num)
+    · exact hsec (by omega)
+    · exact hsec (by norm_num)
+    · exact hsec (by norm_num)
+    · simp only [decide_eq_true_eq]
+      have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
+      rw [hord]
+      norm_num
+  have hfrEq : ∀ (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (c : Option Digest),
+      FixedKeygen.fixedRoot { sys with preprocessedCommit := c } T =
+        FixedKeygen.fixedRoot sys T := fun _ _ _ => by
+    unfold FixedKeygen.fixedRoot FixedKeygen.fixedRootWith FixedKeygen.fixedMats; rfl
+  have hkc1 : P1.keyChecksOneShardImported .balanced kb1 nonvacuousOuterFixedTrace false true = true :=
+    keyChecksOneShardImported_of_parts P1 .balanced kb1 k1 sys1 nonvacuousOuterFixedTrace d1
+      hdec1 hsys1 hwire1 hchk1 hT1 rfl
+      ((hfrEq (nonvacuousOuterSystem FriParams.compact400KBBalanced 27) nonvacuousOuterFixedTrace
+        (some d1)).trans hd1)
+      (by simp [Preset.friOk, P1, nonvacuousOuterProfile]) rfl hadm1 hnum1 hplain1 rfl rfl rfl
+  exact ⟨hdec1, hsys1, hpin1, hkc1⟩
+
+/-- **Unconditional `m = 1` (2-hop) `61.5b` non-vacuity inhabitation witness (Finding 18B):**
+constructs concrete keys, profiles, systems, fixed traces, and BLAKE3 VK digests for a 2-hop
+`61.5b` chain:
+- Hop `0` (pinned intermediate): `stage1Pinning = true`, `toSystem = none`,
+  `toPinnedSystem = some sys0`, `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`,
+  `P0.keyChecksPinnedImported .balanced kb0 T0 false true = true`;
+- Hop `1` (terminal unpinned): `stage1Pinning = false`, `toSystem = some sys1`,
+  `P1.keyChecksOneShardImported .balanced kb1 T1 false true = true`;
+- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+  `(vkDig 1).size = 32`. -/
+theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
+    ∃ (P0 P1 : Profile) (kb0 kb1 : ByteArray) (k0 k1 : Key)
+      (sys0 sys1 : System Goldilocks Digest) (T0 T1 : FixedTrace Goldilocks)
+      (vkDig : Fin 2 → ByteArray),
+      decodeKey kb0 = some k0 ∧
+      k0.toSystem = none ∧
+      k0.toPinnedSystem = some sys0 ∧
+      Pinned.keyHasUnsegmentedRom k0 = true ∧
+      Pinned.keyOk k0 = false ∧
+      P0.keyChecksPinnedImported .balanced kb0 T0 false true = true ∧
+      decodeKey kb1 = some k1 ∧
+      k1.toSystem = some sys1 ∧
+      k1.toPinnedSystem = none ∧
+      P1.keyChecksOneShardImported .balanced kb1 T1 false true = true ∧
+      (_root_.Address.blake3Pure kb0).hash = vkDig 1 ∧
+      (vkDig 1).size = 32 := by
+  let kb0 := encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
+  let d0 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
+    nonvacuousCompactFixedTrace
+  let d1 := FixedKeygen.fixedRoot (nonvacuousOuterSystem FriParams.compact400KBBalanced 27)
+    nonvacuousOuterFixedTrace
+  let k1 : Key :=
+    { nonvacuousOuterKey FriParams.compact400KBBalanced with
+      preprocessedCommit := some #[d1] }
+  let sys1 : System Goldilocks Digest :=
+    { nonvacuousOuterSystem FriParams.compact400KBBalanced 27 with preprocessedCommit := some d1 }
+  let kb1 := encodeKey k1
+  let P1 := nonvacuousOuterProfile false FriParams.compact400KBBalanced
+  let dig1 := (_root_.Address.blake3Pure kb0).hash
+  let vkDig : Fin 2 → ByteArray := ![dig1, dig1]
+  have hwire0 : (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced).wireOk = true :=
+    nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  have hdec0 : decodeKey kb0 = some (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _
+      (CertiFri.P3.Wire.Key.wireOk_spec hwire0)
+      (nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide))
+  obtain ⟨hdec1, hsys1, hpin1, hkc1⟩ := nonvacuousOuterKeyWith_keyChecksOneShard_balanced d1 rfl
+  refine ⟨nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8, P1,
+    kb0, kb1, nonvacuousPinnedOuterKey FriParams.compact400KBBalanced, k1,
+    nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d0), sys1,
+    nonvacuousCompactFixedTrace, nonvacuousOuterFixedTrace, vkDig,
+    hdec0,
+    nonvacuousPinnedOuterKey_toSystem_none FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_toPinnedSystem FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_not_keyOk_balanced,
+    nonvacuousPinnedOuterKey_keyChecksPinnedImported_balanced,
+    hdec1, hsys1, hpin1, hkc1, rfl, Ix.Cert.MultiStarkRefinement.address_blake3Pure_size kb0⟩
+
+/-- **Unconditional `m = 1` (2-hop) `64.0b` non-vacuity inhabitation witness (Finding 18B):**
+constructs concrete keys, profiles, systems, fixed traces, `64.0b` shape witnesses, and BLAKE3 VK
+digests for a 2-hop `64.0b` chain:
+- Hop `0` (pinned intermediate): `stage1Pinning = true`, `toSystem = none`,
+  `toPinnedSystem = some sys0`, `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`,
+  `Ep1V6Tiling2SingleShape sys0 P0.bounds` AND `Ep1V6Tiling2MixedShape sys0 P0.bounds`,
+  `Admissible.constraintsPlainOk sys0 = true`, `fixedTraceOk sys0 T0 = true`;
+- Hop `1` (terminal unpinned): `stage1Pinning = false`, `toSystem = some sys1`,
+  `OuterCompact64Shape sys1 P1`, `fixedTraceOk sys1 T1 = true`;
+- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure (encodeKey k0)).hash = vkDig 1`,
+  `(vkDig 1).size = 32`. -/
+theorem nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain :
+    ∃ (P0 P1 : Profile) (k0 k1 : Key)
+      (sys0 sys1 : System Goldilocks Digest) (T0 T1 : FixedTrace Goldilocks)
+      (d0 d1 : Digest) (vkDig : Fin 2 → ByteArray),
+      k0.wireOk = true ∧ k0.check = true ∧
+      k0.toSystem = none ∧ k0.toPinnedSystem = some sys0 ∧
+      Pinned.keyHasUnsegmentedRom k0 = true ∧ Pinned.keyOk k0 = false ∧
+      k0.preprocessedCommit = some #[d0] ∧ fixedTraceOk sys0 T0 = true ∧
+      CertiFri.Stark.Admissible.constraintsPlainOk sys0 = true ∧
+      Ep1V6Tiling2SingleShape sys0 P0.bounds ∧
+      Ep1V6Tiling2MixedShape sys0 P0.bounds ∧
+      k1.wireOk = true ∧ k1.check = true ∧
+      k1.toSystem = some sys1 ∧ k1.toPinnedSystem = none ∧
+      k1.preprocessedCommit = some #[d1] ∧ fixedTraceOk sys1 T1 = true ∧
+      OuterCompact64Shape sys1 P1 ∧
+      (_root_.Address.blake3Pure (encodeKey k0)).hash = vkDig 1 ∧
+      (vkDig 1).size = 32 := by
+  obtain ⟨P1, k1, sys1, T1, d1, -, -, hw1, hck1, hks1, -, -, hroot1, hT1, hshape1⟩ :=
+    nonvacuous_outerCompact64Shape_balanced_of_toSystem
+  let d0 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
+    nonvacuousCompactFixedTrace
+  let k0 := nonvacuousPinnedOuterKey FriParams.compact400KBBalanced
+  let dig1 := (_root_.Address.blake3Pure (encodeKey k0)).hash
+  let vkDig : Fin 2 → ByteArray := ![dig1, dig1]
+  have htoPin1 : k1.toPinnedSystem = none := by
+    unfold Key.toSystem at hks1
+    cases hflag : k1.params.stage1Pinning with
+    | false => simp [Key.toPinnedSystem, hflag]
+    | true => simp [hflag] at hks1
+  refine ⟨nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8, P1,
+    k0, k1,
+    nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d0), sys1,
+    nonvacuousCompactFixedTrace, T1, d0, d1, vkDig,
+    nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+    nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide),
+    nonvacuousPinnedOuterKey_toSystem_none FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_toPinnedSystem FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_not_keyOk_balanced,
+    rfl,
+    nonvacuousPinnedSystem_fixedTraceOk FriParams.compact400KBBalanced rfl (some d0),
+    nonvacuousPinnedSystem_constraintsPlainOk FriParams.compact400KBBalanced (some d0),
+    nonvacuousPinnedSystem_ep1V6Tiling2SingleShape (some d0),
+    nonvacuousPinnedSystem_ep1V6Tiling2MixedShape (some d0),
+    hw1, hck1, hks1, htoPin1, hroot1, hT1, hshape1, rfl,
+    Ix.Cert.MultiStarkRefinement.address_blake3Pure_size (encodeKey k0)⟩
+
+/-- **`Nonempty` 2-hop `ShippedQromHop61_5` chain inhabitation constructor (Finding 18B):**
+given any pinned intermediate `h0` (`h0.isPinned = true`) and any terminal unpinned/ZK `h1`
+(`h1.isPinned = false`), constructs `hops : Fin 2 → ShippedQromHop61_5` and `vkDig : Fin 2 → ByteArray`
+with `(hops 0).isPinned = true`, `(hops 1).isPinned = false`, and
+`(_root_.Address.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
+theorem nonempty_shippedQrom61_5_2hop_pinnedPrefix_terminalUnpinned
+    (h0 h1 : ShippedQromHop61_5) (hPin0 : h0.isPinned = true) (hUnp1 : h1.isPinned = false)
+    (vk0 : ByteArray) :
+    ∃ (hops : Fin 2 → ShippedQromHop61_5) (vkDig : Fin 2 → ByteArray),
+      (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
+      (hops (Fin.last 1)).isPinned = false ∧
+      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+  let hops : Fin 2 → ShippedQromHop61_5 := ![h0, h1]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  refine ⟨hops, vkDig, ?_, hUnp1, ?_⟩
+  · intro i; fin_cases i; exact hPin0
+  · intro i; fin_cases i; rfl
+
+/-- **`Nonempty` 2-hop `ShippedQromHop64` chain inhabitation constructor (Finding 18B).** -/
+theorem nonempty_shippedQrom64_2hop_pinnedPrefix_terminalUnpinned
+    (h0 h1 : ShippedQromHop64) (hPin0 : h0.isPinned = true) (hUnp1 : h1.isPinned = false)
+    (vk0 : ByteArray) :
+    ∃ (hops : Fin 2 → ShippedQromHop64) (vkDig : Fin 2 → ByteArray),
+      (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
+      (hops (Fin.last 1)).isPinned = false ∧
+      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+  let hops : Fin 2 → ShippedQromHop64 := ![h0, h1]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  refine ⟨hops, vkDig, ?_, hUnp1, ?_⟩
+  · intro i; fin_cases i; exact hPin0
+  · intro i; fin_cases i; rfl
 
 end AntiVacuity64
 
@@ -14890,5 +15873,37 @@ end AntiVacuity64
 /-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonempty_shippedQromHop64_of_61_5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_shippedQromHop64_of_61_5
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom61_5_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom61_5_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ixvm2p23_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ixvm2p23_strict_withCap
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonempty_shippedQrom61_5_2hop_pinnedPrefix_terminalUnpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_shippedQrom61_5_2hop_pinnedPrefix_terminalUnpinned
+
+/-- info: 'Refine.H3.CompiledIxVMShippedOuterQrom.nonempty_shippedQrom64_2hop_pinnedPrefix_terminalUnpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_shippedQrom64_2hop_pinnedPrefix_terminalUnpinned
 
 end Refine.H3.CompiledIxVMShippedOuterQrom

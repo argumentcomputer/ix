@@ -113,7 +113,8 @@ impl OuterFriParams {
     self.cap_height == 0 && self.max_log_arity >= 1 && self.max_log_arity <= 4
   }
 
-  /// Enforce the Protocol `v6` production floor on these exact values
+  /// Enforce the Protocol `v6` production floor on these exact values for a
+  /// terminal **unpinned** outer proof
   /// (`stark_key::security::check_with_shape` with [`OUTER_SHAPE_LIMITS`]):
   /// - `cap_height = 0` (single-root commitments)
   /// - `max_log_arity in 1..=3`, `log_final_poly_len <= 8`
@@ -122,12 +123,29 @@ impl OuterFriParams {
   ///   `>= 80.000b` unique-decoding, `>= 220b` conjectured
   ///
   /// The query-phase estimates are the heuristic part of the check.
-  /// Admitted parameters must also match a proved Protocol v6 preset.
+  /// Admitted parameters must also match a proved Protocol v6 unpinned preset.
+  /// For intermediate hops with `stage_1_pinning = true`, use
+  /// [`Self::check_pinned`] or [`Self::check_for_pinning`].
   pub fn check(self) -> Result<(), String> {
-    stark_key::security::check_with_shape(
+    self.check_for_pinning(false)
+  }
+
+  /// Enforce the Protocol `v6` **pinned** production floor on these exact
+  /// values (`stage_1_pinning = true`): admits only the binary inner preset or
+  /// `EP1_PINNED_PRESETS` (`COMPACT_400KB_BALANCED` `L = 8` and
+  /// `ULTRA_COMPACT_400KB_ZK` `L = 10`), rejecting `COMPACT_400KB_FAST`
+  /// (`CertiFri.Stark.Preset.pinned .fast = false`).
+  pub fn check_pinned(self) -> Result<(), String> {
+    self.check_for_pinning(true)
+  }
+
+  /// Enforce the Protocol `v6` production floor for explicit `stage_1_pinning`.
+  pub fn check_for_pinning(self, stage_1_pinning: bool) -> Result<(), String> {
+    stark_key::security::check_with_shape_for_pinning(
       &self.commitment(),
       &self.fri(),
       OUTER_SHAPE_LIMITS,
+      stage_1_pinning,
     )
     .map_err(|e| format!("outer FRI parameters rejected: {e}"))
   }
@@ -178,6 +196,26 @@ mod tests {
     ] {
       let admitted = p != OuterFriParams::CUDA_COMPACT_128;
       assert_eq!(p.check().is_ok(), admitted, "{name} production floor");
+      let pinned_admitted = matches!(
+        p,
+        OuterFriParams::COMPACT_400KB_BALANCED
+          | OuterFriParams::ULTRA_COMPACT_400KB_ZK
+      );
+      assert_eq!(
+        p.check_pinned().is_ok(),
+        pinned_admitted,
+        "{name} pinned floor"
+      );
+      assert_eq!(
+        p.check_for_pinning(false).is_ok(),
+        admitted,
+        "{name} unpinned floor"
+      );
+      assert_eq!(
+        p.check_for_pinning(true).is_ok(),
+        pinned_admitted,
+        "{name} pinned floor (explicit)"
+      );
       assert!(p.johnson_millibits() >= 128_000, "{name} < 128b Johnson");
       assert!(p.provable_ud_millibits().unwrap() >= 80_000, "{name} < 80b UD");
       assert!(p.conjectured_bits() >= 220, "{name} < 220b conjectured");

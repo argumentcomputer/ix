@@ -1900,7 +1900,7 @@ def CompiledLeafClassical128CapCheck (extensionDegree protocolVersion digestByte
   Aiur.extensionDegreeV6 ≤ extensionDegree ∧
   Aiur.protocolVersionV6 ≤ protocolVersion ∧
   digestBytesBlake3_256 ≤ digestBytes ∧
-  SecurityEnvelopeOk sys.params ∧
+  Shape17SecurityEnvelopeOk sys.params ∧
   (if requireUd then
     minSecurity128Millibits ≤
       udQueryMillibits sys.params.logBlowup sys.params.numQueries sys.params.queryPowBits
@@ -1914,11 +1914,13 @@ def CompiledLeafClassical128CapCheck (extensionDegree protocolVersion digestByte
 /-- **Compiled-Leaf 128-Bit 64-Byte Profile & Static Shape-Cap Kernel Checker
 (`CompiledLeaf128CapCheck`):**
 Mirrors `Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok` (64-byte `BLAKE2b-512` profile)
-combined with full `checkSystem`, static VK tensor-challenge cap (`compiledLeafStaticTensorCapOk`),
+TOGETHER with the CertiFRI proved inner binary preset (`Aiur.meetsInnerProvedPreset`),
+full `checkSystem`, static VK tensor-challenge cap (`compiledLeafStaticTensorCapOk`),
 and `u16` wire-format headroom (`compiledLeafWireU16Ok`). -/
 def CompiledLeaf128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
     (sys : StarkSystem) (requireUd : Bool) : Prop :=
   SecurityEnvelope128Ok extensionDegree protocolVersion digestBytes sys.params requireUd ∧
+  Aiur.meetsInnerProvedPreset (toAiurParams sys.params).1 (toAiurParams sys.params).2 = true ∧
   checkSystem sys = true ∧
   compiledLeafStaticTensorCapOk sys = true ∧
   compiledLeafWireU16Ok sys = true
@@ -1928,20 +1930,21 @@ def CompiledLeaf128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
 theorem compiledLeaf128CapCheck_implies_classical {ext ver dig : Nat} {sys : StarkSystem}
     {reqUd : Bool} (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
     CompiledLeafClassical128CapCheck ext ver dig sys reqUd := by
-  rcases h with ⟨⟨hext, hver, hdig, hv5, h128⟩, hsys, hcap, hu16⟩
+  rcases h with ⟨⟨hext, hver, hdig, hv5, h128⟩, hpreset, hsys, hcap, hu16⟩
   exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ Ix.Cert.MultiStark.Security128.digestBytesBlake2b512) hdig,
-    hv5, h128, hsys, hcap, hu16⟩
+    ⟨hv5, hpreset⟩, h128, hsys, hcap, hu16⟩
 
 /-- **Combined Soundness of `CompiledLeaf128CapCheck` (`compiledLeaf128CapCheck_sound`):**
 Any compiled leaf `StarkSystem` passing `CompiledLeaf128CapCheck` satisfies:
-1. Full 128-bit `SecurityEnvelopeOk` and `Security128Profile`;
+1. Full 128-bit `Shape17SecurityEnvelopeOk` (`SecurityEnvelopeOk ∧ Aiur.meetsInnerProvedPreset`)
+   and `Security128Profile`;
 2. Canonical `vkDigest` + per-circuit `Topological`, `checkLookupsPlain`, `LookupsPlain`, and
    `quotientDegree ≤ 2 ^ sys.params.logBlowup`;
 3. Zero-residual refinement of EVERY accepted `verifyBatch` proof directly to
    `CertiFri.Stark.verifyBatchTensor = true`! -/
 theorem compiledLeaf128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem} {reqUd : Bool}
     (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
-    SecurityEnvelopeOk sys.params ∧
+    Shape17SecurityEnvelopeOk sys.params ∧
     Security128Profile ext ver dig sys.params reqUd ∧
     sys.vkDigest = computeVkDigest sys.circuits ∧
     (∀ c ∈ sys.circuits,
@@ -1952,16 +1955,16 @@ theorem compiledLeaf128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem} {r
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true) := by
-  rcases h with ⟨henv, hsys, hcap, _⟩
+  rcases h with ⟨henv, hpreset, hsys, hcap, _⟩
   obtain ⟨hvk, hcircs⟩ := checkSystem_sound hsys
-  exact ⟨securityEnvelope128Ok_implies_v5 henv, (securityEnvelope128Ok_iff_profile ..).mp henv,
+  exact ⟨⟨securityEnvelope128Ok_implies_v5 henv, hpreset⟩, (securityEnvelope128Ok_iff_profile ..).mp henv,
     hvk, hcircs, fun _ _ _ hv => verifyBatch_refines_verifyBatchTensor_of_staticTensorCap hcap hv⟩
 
 /-- Companion soundness theorem for the 32-byte production classical profile
 (`CompiledLeafClassical128CapCheck`). -/
 theorem compiledLeafClassical128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem}
     {reqUd : Bool} (h : CompiledLeafClassical128CapCheck ext ver dig sys reqUd) :
-    SecurityEnvelopeOk sys.params ∧
+    Shape17SecurityEnvelopeOk sys.params ∧
     sys.vkDigest = computeVkDigest sys.circuits ∧
     (∀ c ∈ sys.circuits,
       c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
@@ -2102,11 +2105,17 @@ theorem posControl_compiledLeaf128CapCheck_ok :
     decide
   have hU16J : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
     compiledLeafWireU16Ok_sample v6Johnson128Params
+  have hPreUd : Aiur.meetsInnerProvedPreset
+      (toAiurParams (mkSampleCompiledLeafSystem v6Ud160Params).params).1
+      (toAiurParams (mkSampleCompiledLeafSystem v6Ud160Params).params).2 = true := by decide
+  have hPreJ : Aiur.meetsInnerProvedPreset
+      (toAiurParams (mkSampleCompiledLeafSystem v6Johnson128Params).params).1
+      (toAiurParams (mkSampleCompiledLeafSystem v6Johnson128Params).params).2 = true := by decide
   refine ⟨⟨hUd, hParUd, hCapUd, hU16Ud⟩, ⟨hJ128, hParJ, hCapJ, hU16J⟩,
-    fun hSysUd => ⟨hUd, hSysUd, hCapUd, hU16Ud⟩,
-    fun hSysJ => ⟨⟨hJ128, hSysJ, hCapJ, hU16J⟩, ?_⟩⟩
+    fun hSysUd => ⟨hUd, hPreUd, hSysUd, hCapUd, hU16Ud⟩,
+    fun hSysJ => ⟨⟨hJ128, hPreJ, hSysJ, hCapJ, hU16J⟩, ?_⟩⟩
   rcases hJ128 with ⟨hext, hver, _, hv5, h128⟩
-  exact ⟨hext, hver, Nat.le_refl _, hv5, h128, hSysJ, hCapJ, hU16J⟩
+  exact ⟨hext, hver, Nat.le_refl _, ⟨hv5, hPreJ⟩, h128, hSysJ, hCapJ, hU16J⟩
 
 /-- **Positive Control (Zero-Residual Tensor Refinement):** Every `verifyBatch` proof accepted
 against `mkSampleCompiledLeafSystem v6Johnson128Params` automatically refines to
@@ -2127,7 +2136,7 @@ theorem negControl_compiledLeaf_rejects_tensorCap_overflow (reqUd : Bool) :
     ¬ CompiledLeaf128CapCheck 3 6 64 oversizedWidthSystem reqUd := by
   have hfalse : compiledLeafStaticTensorCapOk oversizedWidthSystem = false := by decide
   refine ⟨hfalse, fun h => ?_⟩
-  have hcap : compiledLeafStaticTensorCapOk oversizedWidthSystem = true := h.2.2.1
+  have hcap : compiledLeafStaticTensorCapOk oversizedWidthSystem = true := h.2.2.2.1
   rw [hfalse] at hcap
   exact Bool.false_ne_true hcap
 
@@ -2146,7 +2155,27 @@ theorem negControl_compiledLeaf_rejects_degree_overflow (reqUd : Bool) :
     cases hb : checkSystem degreeOverflowSystem with
     | false => rfl
     | true => exact absurd hb hne
-  refine ⟨hfalse, fun h => hne h.2.1⟩
+  refine ⟨hfalse, fun h => hne h.2.2.1⟩
+
+/-- Off-preset `logBlowup = 3, numQueries = 78, queryPowBits = 16` parameters that pass the generic
+`SecurityEnvelopeOk` floor yet violate `Aiur.meetsInnerProvedPreset` (Finding 21 negative control). -/
+def offPresetBlowup3Params : StarkParams :=
+  { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+    numQueries := 78, commitPowBits := 16, queryPowBits := 16 }
+
+/-- **Negative Control 2b (Finding 21):** Off-preset `logBlowup = 3` parameters pass
+`SecurityEnvelopeOk` alone yet are REJECTED by `Shape17SecurityEnvelopeOk`,
+`CompiledLeafClassical128CapCheck`, and `CompiledLeaf128CapCheck`! -/
+theorem negControl_compiledLeaf_rejects_offPreset_blowup3 (reqUd : Bool) :
+    ¬ Shape17SecurityEnvelopeOk offPresetBlowup3Params ∧
+    ¬ CompiledLeafClassical128CapCheck 3 6 32 (mkSampleCompiledLeafSystem offPresetBlowup3Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem offPresetBlowup3Params) reqUd := by
+  have hnot : Aiur.meetsInnerProvedPreset
+      (toAiurParams offPresetBlowup3Params).1 (toAiurParams offPresetBlowup3Params).2 = false := by
+    decide
+  refine ⟨fun h => Bool.false_ne_true (hnot.symm.trans h.2),
+    fun h => Bool.false_ne_true (hnot.symm.trans h.2.2.2.1.2),
+    fun h => Bool.false_ne_true (hnot.symm.trans h.2.1)⟩
 
 /-- **Negative Control 3:** `Fp^2`, `v5` protocol, 32-byte digest (on 64-byte profile), retired
 48-byte `BLAKE3-XOF48`, weak external VK, legacy `(2, 100, 0, 20)`, and deceptive `(4, 55, 0, 0)`

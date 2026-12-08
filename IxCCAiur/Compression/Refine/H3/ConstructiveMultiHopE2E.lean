@@ -167,11 +167,32 @@ theorem multiHopNarrowMirror_chain_lenient {k : ℕ}
     · exact hAcc
     · exact absurd ⟨i, cb', hne, hdig⟩ hCol
 
-/-- **Deterministic `k`-hop fuel-64 upgrade to CertiFRI's weak pinned verifier:**
-Under per-hop `fuel ≤ 64`, `VerifierEntries.streamsFit`, `claimsAtMostOneOk`, `decodeKey`,
-`Pinned.keyOk`, and `FixedTables.programKeyBoundsOk`, either **every** hop `i : Fin k` has
-`(kb_i, pb_i)` accepted by `Pinned.verifyBatchBytesPinnedWeak kb_i (cb i) pb_i = true` at
-`BLAKE3(kb_i) = vkDig i`, or some hop `i : Fin k` exhibits a concrete 256-bit BLAKE3 collision! -/
+/-- **Chained multi-hop mirror unchaining conclusion (`MultiHopChainedMirrorUnchained`):**
+either every hop `i : Fin k` has concrete system/proof bytes `(kb_i, pb_i)` accepted by
+`verifyMultiStarkProofPureF` against `(vkDig i, cb i)` with `BLAKE3(kb_i) = vkDig i`, or some hop
+exhibits a concrete 256-bit BLAKE3 collision against `cb i`. -/
+def MultiHopChainedMirrorUnchained {k : ℕ}
+    (vkDig : Fin k → Digest8) (cb : Fin k → ByteArray) : Prop :=
+  (∀ i : Fin k,
+    ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+      kb.size < 2 ^ 64 ∧
+      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+      digest8OfWords sd = vkDig i ∧
+      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+      verifyMultiStarkProofPureF fuel sd cd
+        (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes (cb i).data.toList)
+        (WireBridge.ofBytes pb.data.toList) = 1) ∨
+  (∃ (i : Fin k) (cb' : ByteArray),
+    cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i))
+
+/-- **Deterministic `k`-hop fuel-64 upgrade (Finding 19 / 18B+18C fixed for all `k ≥ 1`):**
+- Hop `i = 0` (the innermost `IXAGGR2` / `IxVM` binary segmented-ROM proof) upgrades to
+  `Pinned.verifyBatchBytesPinnedWeak kb_0 (cb 0) pb_0 = true`;
+- Every hop `i ≥ 1` (each intermediate `LeanTiling2V1` 1-shard pinned multi-arity hop with
+  `stage1Pinning = true` and `pre ∈ {.balanced, .ultraZk}`, allowing unsegmented ROMs!) upgrades to
+  `PinnedMultiArityOuterAccepted kb_i (cb i) pb_i` (CertiFRI's 1-shard pinned multi-arity verifier),
+with `BLAKE3(kb_i) = vkDig i`, or exhibits a concrete 256-bit BLAKE3 collision against `cb i`! -/
 theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     {bases : Fin k → Tiling2ExportBase}
     {pres : Fin k → BatchPreamble Goldilocks Digest}
@@ -191,20 +212,23 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
-      fuel ≤ 64 ∧
-      VerifierEntries.streamsFit
-        (WireBridge.ofBytes kb.data.toList)
-        (WireBridge.ofBytes (cb i).data.toList)
-        (WireBridge.ofBytes pb.data.toList) = true ∧
-      WireBridge.claimsAtMostOneOk
-        (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
-        (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
-      ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
-        Pinned.keyHasUnsegmentedRom key = false ∧
-        FixedTables.programKeyBoundsOk kb = true) :
+      if decide (i.val ≠ 0) then
+        PinnedMultiArityOuterAccepted kb (cb i) pb
+      else
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes (cb i).data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
+        ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+          Pinned.keyHasUnsegmentedRom key = false ∧
+          FixedTables.programKeyBoundsOk kb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
-      Pinned.verifyBatchBytesPinnedWeak kb (cb i) pb = true) ∨
+      NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
     (∃ (i : Fin k) (cb' : ByteArray),
       cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) := by
   by_cases hCol : ∃ (i : Fin k) (cb' : ByteArray),
@@ -213,8 +237,8 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
   · refine Or.inl fun i => ?_
     rcases outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
       (hChain i) (R i) (hRname i) (hRargs i) (hclaims i)
-      (cb i) (hcbSize i) rfl (hClose i) with hWeak | ⟨cb', hne, hdig⟩
-    · exact hWeak
+      (cb i) (hcbSize i) rfl (isOuterHop := decide (i.val ≠ 0)) (hClose i) with hAcc | ⟨cb', hne, hdig⟩
+    · exact hAcc
     · exact absurd ⟨i, cb', hne, hdig⟩ hCol
 
 /-- **Inner-root extraction from any non-empty (`k ≥ 1`) multi-hop chain:** extracts the
@@ -480,6 +504,24 @@ theorem multiHopOuterAdv_queryCost_v6Single {m : ℕ} {KAV A : Type} {AttO : Fin
       ((NSAV + ∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) * 2 + WO) := by
   unfold multiHopOuterAdv
   have hwt : ∀ x, transcriptLoad .v6Single 2 x ≤ 2 := fun x => transcriptLoad_le .v6Single 2 x
+  have hRest := (runFinComp_queryBound (fun i : Fin m =>
+    (specs (j.succAbove i)).setupO_queryBound)).queryCost hwt
+  refine ((hSAV.queryCost hwt).bind fun kAV =>
+    hRest.bind fun ksRest =>
+      (hWO _).bind fun _ => queryCost_pure _ 0).mono ?_
+  omega
+
+theorem multiHopOuterAdv_queryCost_narrowOuterHopLoad {m : ℕ} {KAV A : Type}
+    {AttO : Fin (m + 1) → Type}
+    (j : Fin (m + 1))
+    {setupAV : OracleComp ByteAns KAV} {NSAV : ℕ} (hSAV : setupAV.QueryBound NSAV)
+    (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    {adv : KAV × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A} {WO : ℕ}
+    (hWO : ∀ p, (adv p).QueryCost narrowOuterHopLoad WO) (vkj : ByteArray) :
+    (multiHopOuterAdv j setupAV specs adv vkj).QueryCost narrowOuterHopLoad
+      ((NSAV + ∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) * 2 + WO) := by
+  unfold multiHopOuterAdv
+  have hwt : ∀ x, narrowOuterHopLoad x ≤ 2 := narrowOuterHopLoad_le
   have hRest := (runFinComp_queryBound (fun i : Fin m =>
     (specs (j.succAbove i)).setupO_queryBound)).queryCost hwt
   refine ((hSAV.queryCost hwt).bind fun kAV =>
@@ -938,11 +980,70 @@ theorem prob_multiHopJoint_union_le {m : ℕ} {KAV A Node : Type} {AttO : Fin (m
 
 end SharedOracleMultiHop
 
-/-! ## Section 3: Constructive, Bridge-Free Per-Hop Narrow Packages (4 Modes + Unified Heterogeneous Hop) -/
+/-! ## Section 3: Constructive, Bridge-Free Per-Hop Narrow Packages (Pinned Intermediate + Terminal Modes) -/
 
 section ConstructiveNarrowHops
 
-/-- **Constructive Option C (`SingleCircuit`, transparent, unguarded) narrow hop** for
+/-- **Constructive Option C (`SingleCircuit`, 1-shard pinned multi-arity) intermediate narrow hop**
+for `MultiStark.StarkShrinkNarrow.recursionProgram` (`stage1Pinning = true`,
+`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`, `Pf.bounds.shards = 1`,
+`Pf.bounds.messages = 0`). Matches real production intermediate hops verified by
+`StarkVerifierOuterHop` (`SystemDeserialize.lean`, `tiling2_backend.rs`) and does **NOT** require
+`Pinned.keyHasUnsegmentedRom = false`. -/
+structure NarrowSinglePinnedHop where
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2SingleLink sys T
+  prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+  hm : Refine.Outer.NarrowRec.Matches prep
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+    prep.environment.assembly.instances
+  hfind : prep.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some sel
+  hres : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry
+  hret : tiling2RetainedOkB retainedNamesRec LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- **Constructive Option B (`MixedCompact`, 1-shard pinned multi-arity strict) intermediate narrow
+hop** for `MultiStark.StarkShrinkNarrow.recursionProgram` (`stage1Pinning = true`,
+`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`,
+`Pf.rejectInactivePreprocessed = true`, `Pf.bounds.shards = 1`, `Pf.bounds.messages = 0`). -/
+structure NarrowMixedStrictPinnedHop where
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  hrej : Pf.rejectInactivePreprocessed = true
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2MixedLink sys T
+  prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+  hm : Refine.Outer.NarrowRec.Matches prep
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+    prep.environment.assembly.instances
+  hfind : prep.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some sel
+  hres : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry
+  hret : tiling2RetainedOkB retainedNamesRec LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- **Constructive Option C (`SingleCircuit`, transparent, unguarded) terminal narrow hop** for
 `MultiStark.StarkShrinkNarrow.recursionProgram` (ZERO `OuterTiling2SingleMirrorBridge`). -/
 structure NarrowSingleTransparentHop where
   balance : Bool
@@ -1051,12 +1152,17 @@ structure NarrowMixedStrictZkPinnedVkHop where
   hT : fixedTraceOkZk sys T = true
   hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]
 
-/-- **Unified constructive narrow-tiling hop (`ConstructiveNarrowHop`):** allows each hop `i : Fin k`
-of an arbitrary `k`-hop outer chain to independently select ANY of the 4 constructive bridge-free
-`LeanTiling2V1` modes (transparent or pinned-VK `--stark-zk`, Option C `SingleCircuit` or Option B
-strict `MixedCompact`). In particular, this directly captures mixed `(k - 1)`-transparent +
-`1`-hiding-ZK shrinker pipelines! -/
+/-- **Unified constructive narrow-tiling hop (`ConstructiveNarrowHop`):**
+supports all 6 bridge-free `LeanTiling2V1` modes:
+- 2 **1-shard pinned multi-arity intermediate modes** (`singlePinnedMultiArity`,
+  `mixedStrictPinnedMultiArity`: `stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`, verified
+  inside the successor hop's `StarkVerifierOuterHop`), and
+- 4 **terminal unpinned / hiding modes** (`singleTransparent`, `mixedStrictTransparent`,
+  `singleZkPinnedVk`, `mixedStrictZkPinnedVk`), restricted via `ValidMultiHopSchedule` to the
+  outermost terminal hop `Fin.last m`! -/
 inductive ConstructiveNarrowHop where
+  | singlePinnedMultiArity (h : NarrowSinglePinnedHop)
+  | mixedStrictPinnedMultiArity (h : NarrowMixedStrictPinnedHop)
   | singleTransparent (h : NarrowSingleTransparentHop)
   | mixedStrictTransparent (h : NarrowMixedStrictTransparentHop)
   | singleZkPinnedVk (h : NarrowSingleZkPinnedVkHop)
@@ -1065,12 +1171,34 @@ inductive ConstructiveNarrowHop where
 namespace ConstructiveNarrowHop
 
 def base : ConstructiveNarrowHop → Tiling2ExportBase
+  | .singlePinnedMultiArity h => h.LO.base
+  | .mixedStrictPinnedMultiArity h => h.LO.base
   | .singleTransparent h => h.LO.base
   | .mixedStrictTransparent h => h.LO.base
   | .singleZkPinnedVk h => h.LO.base
   | .mixedStrictZkPinnedVk h => h.LO.base
 
+def vkBytes : ConstructiveNarrowHop → ByteArray
+  | .singlePinnedMultiArity h => h.vkBytes
+  | .mixedStrictPinnedMultiArity h => h.vkBytes
+  | .singleTransparent h => h.vkBytes
+  | .mixedStrictTransparent h => h.vkBytes
+  | .singleZkPinnedVk h => h.vkBytes
+  | .mixedStrictZkPinnedVk h => h.vkBytes
+
+def isPinned : ConstructiveNarrowHop → Bool
+  | .singlePinnedMultiArity _ => true
+  | .mixedStrictPinnedMultiArity _ => true
+  | _ => false
+
+def isZk : ConstructiveNarrowHop → Bool
+  | .singleZkPinnedVk _ => true
+  | .mixedStrictZkPinnedVk _ => true
+  | _ => false
+
 def AttO : ConstructiveNarrowHop → Type
+  | .singlePinnedMultiArity _ => Digest × PinnedBatch
+  | .mixedStrictPinnedMultiArity _ => Digest × PinnedBatch
   | .singleTransparent _ =>
       Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest
   | .mixedStrictTransparent _ =>
@@ -1079,6 +1207,8 @@ def AttO : ConstructiveNarrowHop → Type
   | .mixedStrictZkPinnedVk _ => Digest × ZkSingleAttempt
 
 def preambleOf : ConstructiveNarrowHop → ByteArray × ByteArray → BatchPreamble Goldilocks Digest
+  | .singlePinnedMultiArity _, cp => (pinnedBatchOf cp.2).batch.preamble
+  | .mixedStrictPinnedMultiArity _, cp => (pinnedBatchOf cp.2).batch.preamble
   | .singleTransparent h, cp =>
       (compactSingleOf (keyWith h.key default).compactShape cp.1 cp.2).preamble
   | .mixedStrictTransparent h, cp =>
@@ -1089,12 +1219,20 @@ def preambleOf : ConstructiveNarrowHop → ByteArray × ByteArray → BatchPream
       (compactZkSingleOf (KeygenZk.zkKeyWith h.key default).compactShape cp.1 cp.2).preamble
 
 noncomputable def setupQueries : ConstructiveNarrowHop → ℕ
+  | .singlePinnedMultiArity h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
+  | .mixedStrictPinnedMultiArity h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
   | .singleTransparent h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
   | .mixedStrictTransparent h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
   | .singleZkPinnedVk h => fixedRootQueriesZk GoldilocksExt3.starkModel h.sys h.T
   | .mixedStrictZkPinnedVk h => fixedRootQueriesZk GoldilocksExt3.starkModel h.sys h.T
 
 noncomputable def verifyQueries : ConstructiveNarrowHop → ℕ
+  | .singlePinnedMultiArity h =>
+      fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
+  | .mixedStrictPinnedMultiArity h =>
+      fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
   | .singleTransparent h =>
       fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
         ByteQueries.byteBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
@@ -1109,6 +1247,8 @@ noncomputable def verifyQueries : ConstructiveNarrowHop → ℕ
         ByteQueries.byteBatchQueries h.sys.fri.numQueries 1
 
 def isTransparent : ConstructiveNarrowHop → Bool
+  | .singlePinnedMultiArity _ => true
+  | .mixedStrictPinnedMultiArity _ => true
   | .singleTransparent _ => true
   | .mixedStrictTransparent _ => true
   | .singleZkPinnedVk _ => false
@@ -1126,7 +1266,7 @@ structure Bound (h : ConstructiveNarrowHop) where
     h.isTransparent = true →
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+      (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1138,7 +1278,7 @@ structure Bound (h : ConstructiveNarrowHop) where
   sound_123_7 :
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+      (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1156,6 +1296,86 @@ private theorem div_pow124_le_rpow123_7 {x : ℝ} (hx : 0 ≤ x) :
     exact Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
   exact div_le_div_of_nonneg_left hx (Real.rpow_pos_of_pos (by norm_num) _) hpow
 
+/-- Constructive per-hop discharge for Option C 1-shard pinned multi-arity intermediate hop
+(`NarrowSinglePinnedHop`). -/
+theorem toBound_singlePinnedMultiArity (h : NarrowSinglePinnedHop) :
+    Nonempty (Bound (.singlePinnedMultiArity h)) := by
+  obtain ⟨vO, hvO, hObs⟩ :=
+    outerVerify_narrowPinned_tiling2Single_obs_sound_bits_124
+      h.hpre h.hS1 h.hM0 h.LO h.hdec h.hsys h.hkc
+  let specO := (narrowPinnedImportedSpec h.Pf h.key h.sys h.T hvO).withStmt
+    (fun _ cp => OuterTiling2NarrowMirrorLenientHolds h.LO.base
+      (pinnedBatchOf cp.2).batch.preamble)
+  have h124 :
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              specO.OuterAccepts out.1.1 (output out.1.2) l ∧
+              ¬ specO.OuterStmt out.1.1 (output out.1.2))
+            (byteExperiment specO.verifyO
+              (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
+              (fun p => specO.attemptO p.1 (output p.2))) [] ≤
+            (((setupQueries (.singlePinnedMultiArity h) + Q) +
+              verifyQueries (.singlePinnedMultiArity h) + W : ℕ) : ℝ) / 2 ^ 124 := by
+    intro A adv Q W hQ hW output
+    dsimp only [specO, narrowPinnedImportedSpec, ThreeStageOuterSpec.withStmt,
+      setupQueries, verifyQueries]
+    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    exact prob_mono (fun out l hE =>
+      ⟨hE.1, fun hsrc => hE.2 (outerTiling2SingleSourceObsHolds_to_narrow_lenient h.prep h.hm h.LO
+        h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
+  exact ⟨{
+    spec := specO
+    setupQ_eq := rfl
+    verifyQ_eq := rfl
+    stmt_eq := rfl
+    sound_124_of_transparent := fun _ => h124
+    sound_123_7 := fun A adv Q W hQ hW output =>
+      le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7 (Nat.cast_nonneg _))
+  }⟩
+
+/-- Constructive per-hop discharge for Option B strict 1-shard pinned multi-arity intermediate hop
+(`NarrowMixedStrictPinnedHop`). -/
+theorem toBound_mixedStrictPinnedMultiArity (h : NarrowMixedStrictPinnedHop) :
+    Nonempty (Bound (.mixedStrictPinnedMultiArity h)) := by
+  obtain ⟨vO, hvO, hObs⟩ :=
+    outerVerify_narrowPinned_tiling2Mixed_obs_sound_bits_124
+      h.hpre h.hS1 h.hM0 h.hrej h.LO h.hdec h.hsys h.hkc
+  let specO := (narrowPinnedImportedSpec h.Pf h.key h.sys h.T hvO).withStmt
+    (fun _ cp => OuterTiling2NarrowMirrorLenientHolds h.LO.base
+      (pinnedBatchOf cp.2).batch.preamble)
+  have h124 :
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              specO.OuterAccepts out.1.1 (output out.1.2) l ∧
+              ¬ specO.OuterStmt out.1.1 (output out.1.2))
+            (byteExperiment specO.verifyO
+              (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
+              (fun p => specO.attemptO p.1 (output p.2))) [] ≤
+            (((setupQueries (.mixedStrictPinnedMultiArity h) + Q) +
+              verifyQueries (.mixedStrictPinnedMultiArity h) + W : ℕ) : ℝ) / 2 ^ 124 := by
+    intro A adv Q W hQ hW output
+    dsimp only [specO, narrowPinnedImportedSpec, ThreeStageOuterSpec.withStmt,
+      setupQueries, verifyQueries]
+    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    exact prob_mono (fun out l hE =>
+      ⟨hE.1, fun hsrc => hE.2 (outerTiling2MixedSourceObsHolds_to_narrow_lenient h.prep h.hm h.LO
+        h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
+  exact ⟨{
+    spec := specO
+    setupQ_eq := rfl
+    verifyQ_eq := rfl
+    stmt_eq := rfl
+    sound_124_of_transparent := fun _ => h124
+    sound_123_7 := fun A adv Q W hQ hW output =>
+      le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7 (Nat.cast_nonneg _))
+  }⟩
+
 /-- Constructive per-hop discharge for Option C transparent (`NarrowSingleTransparentHop`). -/
 theorem toBound_singleTransparent (h : NarrowSingleTransparentHop) :
     Nonempty (Bound (.singleTransparent h)) := by
@@ -1167,7 +1387,7 @@ theorem toBound_singleTransparent (h : NarrowSingleTransparentHop) :
   have h124 :
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
-        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
         ∀ output : A → ByteArray × ByteArray,
           prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1180,7 +1400,8 @@ theorem toBound_singleTransparent (h : NarrowSingleTransparentHop) :
     intro A adv Q W hQ hW output
     dsimp only [specO, outerTransparentImportedSpec, ThreeStageOuterSpec.withStmt,
       setupQueries, verifyQueries]
-    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    refine le_trans ?_ (hObs A adv Q W hQ
+      (fun vk => (hW vk).of_le transcriptLoad_v6Single_le_narrowOuterHopLoad) output)
     exact prob_mono (fun out l hE =>
       ⟨hE.1, fun hsrc => hE.2 (outerTiling2SingleSourceObsHolds_to_narrow_lenient h.prep h.hm h.LO
         h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
@@ -1207,7 +1428,7 @@ theorem toBound_mixedStrictTransparent (h : NarrowMixedStrictTransparentHop) :
   have h124 :
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
-        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
         ∀ output : A → ByteArray × ByteArray,
           prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1220,7 +1441,8 @@ theorem toBound_mixedStrictTransparent (h : NarrowMixedStrictTransparentHop) :
     intro A adv Q W hQ hW output
     dsimp only [specO, outerTransparentImportedSpec, ThreeStageOuterSpec.withStmt,
       setupQueries, verifyQueries]
-    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    refine le_trans ?_ (hObs A adv Q W hQ
+      (fun vk => (hW vk).of_le transcriptLoad_v6Single_le_narrowOuterHopLoad) output)
     exact prob_mono (fun out l hE =>
       ⟨hE.1, fun hsrc => hE.2 (outerTiling2MixedSourceObsHolds_to_narrow_lenient h.prep h.hm h.LO
         h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
@@ -1293,6 +1515,8 @@ theorem toBound_mixedStrictZkPinnedVk (h : NarrowMixedStrictZkPinnedVkHop) :
 /-- Every `ConstructiveNarrowHop` constructively admits a bridge-free `Bound h`. -/
 theorem toBound (h : ConstructiveNarrowHop) : Nonempty (Bound h) := by
   cases h with
+  | singlePinnedMultiArity h => exact toBound_singlePinnedMultiArity h
+  | mixedStrictPinnedMultiArity h => exact toBound_mixedStrictPinnedMultiArity h
   | singleTransparent h => exact toBound_singleTransparent h
   | mixedStrictTransparent h => exact toBound_mixedStrictTransparent h
   | singleZkPinnedVk h =>
@@ -1304,6 +1528,192 @@ theorem toBound (h : ConstructiveNarrowHop) : Nonempty (Bound h) := by
 
 end ConstructiveNarrowHop
 
+/-! ### Multi-Hop Schedule Validity & Explicit Hop Claim-Chaining Predicates (Finding 19) -/
+
+/-- **Production multi-hop schedule invariant (`ValidMultiHopSchedule`):**
+every non-terminal hop `i < m` (verified inside hop `i + 1` by `StarkVerifierOuterHop`) MUST be a
+1-shard pinned multi-arity transparent hop (`stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`),
+excluding both unpinned `toSystem` (Finding 18B) and hiding `--stark-zk` (ZK-inner-hop
+impossibility). Only the outermost terminal hop `Fin.last m` may be unpinned transparent or
+pinned-VK `--stark-zk`. -/
+def ValidMultiHopSchedule {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) : Prop :=
+  ∀ i : Fin m, (hops i.castSucc).isPinned = true
+
+/-- Every intermediate hop in a `ValidMultiHopSchedule` is transparent (never `--stark-zk`). -/
+theorem ValidMultiHopSchedule.inter_isTransparent {m : ℕ}
+    {hops : Fin (m + 1) → ConstructiveNarrowHop}
+    (hSched : ValidMultiHopSchedule hops) (i : Fin m) :
+    (hops i.castSucc).isTransparent = true := by
+  have hp := hSched i
+  cases h : hops i.castSucc <;> simp [ConstructiveNarrowHop.isPinned, h] at hp <;> rfl
+
+/-- Every intermediate hop in a `ValidMultiHopSchedule` is non-ZK. -/
+theorem ValidMultiHopSchedule.inter_not_zk {m : ℕ}
+    {hops : Fin (m + 1) → ConstructiveNarrowHop}
+    (hSched : ValidMultiHopSchedule hops) (i : Fin m) :
+    (hops i.castSucc).isZk = false := by
+  have hp := hSched i
+  cases h : hops i.castSucc <;> simp [ConstructiveNarrowHop.isPinned, h] at hp <;> rfl
+
+/-- `Fin.snoc` of `m` pinned intermediate hops and ANY terminal hop (pinned, unpinned transparent,
+or pinned-VK `--stark-zk`) always satisfies `ValidMultiHopSchedule`. -/
+theorem validMultiHopSchedule_snoc {m : ℕ}
+    (inter : Fin m → ConstructiveNarrowHop)
+    (hInter : ∀ i : Fin m, (inter i).isPinned = true)
+    (finalHop : ConstructiveNarrowHop) :
+    ValidMultiHopSchedule (Fin.snoc inter finalHop) := by
+  intro i
+  simpa [Fin.snoc_castSucc] using hInter i
+
+/-- **Static explicit hop claim-chaining predicate (`NarrowHopChainValid`):**
+genuinely links consecutive hops `0 → 1 → … → m` in a `(m + 1)`-hop `ConstructiveNarrowHop` chain:
+1. `ValidMultiHopSchedule hops` (all intermediate hops `i < m` are pinned multi-arity transparent);
+2. `vkDig 0 = packDigest8 (Address.blake3Pure innerVk)` and `cb 0 = innerClaims` (hop `0` binds to
+   the inner `IXAGGR2` key and claims);
+3. For every `i : Fin m`,
+   `vkDig i.succ = packDigest8 (Address.blake3Pure (hops i.castSucc).vkBytes)` and
+   `cb i.succ = (hopOut i.castSucc).1` (hop `i + 1` verifies the exact VK digest and claims output
+   of hop `i`);
+4. Every hop `i : Fin (m + 1)` has `(cb i).size < 2 ^ 35` and preamble claims matching its
+   `Tiling2RootSpec` at `MultiStark::verify_multi_stark_proof` on `[vkDig i, blake3(cb i)]`. -/
+def NarrowHopChainValid {m : ℕ}
+    (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (innerVk innerClaims : ByteArray)
+    (hopOut : Fin (m + 1) → ByteArray × ByteArray)
+    (vkDig : Fin (m + 1) → Digest8) (cb : Fin (m + 1) → ByteArray)
+    (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base) : Prop :=
+  ValidMultiHopSchedule hops ∧
+  vkDig 0 = packDigest8 (_root_.Address.blake3Pure innerVk) ∧
+  cb 0 = innerClaims ∧
+  (∀ i : Fin m, vkDig i.succ = packDigest8 (_root_.Address.blake3Pure (hops i.castSucc).vkBytes)) ∧
+  (∀ i : Fin m, cb i.succ = (hopOut i.castSucc).1) ∧
+  (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
+  (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
+  (∀ i : Fin (m + 1), (R i).args =
+    [IxVM.Refinement.digestValue (vkDig i),
+     IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))]) ∧
+  (∀ i : Fin (m + 1),
+    batchClaimsFp ((hops i).preambleOf (hopOut i)) =
+      requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
+
+/-- **Runtime shared-oracle hop claim-chaining predicate (`MultiHopRuntimeChainValid`):**
+links the sampled inner root `rootI = (encodeKey (keyWith kA kAV.1), cb 0, _)` to hop `0`, and
+links every consecutive hop `i.castSucc → i.succ` via
+`vkDig i.succ = packDigest8 (Address.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))` and
+`cb i.succ = (hopOut i.castSucc).1`, with matching `Tiling2RootSpec` claims at every hop. -/
+def MultiHopRuntimeChainValid {m : ℕ}
+    (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    {AttO : Fin (m + 1) → Type}
+    (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    (kA : Key) (kAV : Digest × Digest) (ks : Fin (m + 1) → Digest)
+    (hopOut : Fin (m + 1) → ByteArray × ByteArray) (rootI : ByteNode)
+    (vkDig : Fin (m + 1) → Digest8) (cb : Fin (m + 1) → ByteArray)
+    (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base) : Prop :=
+  ValidMultiHopSchedule hops ∧
+  rootI.1 = encodeKey (keyWith kA kAV.1) ∧
+  vkDig 0 = packDigest8 (_root_.Address.blake3Pure rootI.1) ∧
+  cb 0 = rootI.2.1 ∧
+  (∀ i : Fin m,
+    vkDig i.succ = packDigest8 (_root_.Address.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))) ∧
+  (∀ i : Fin m, cb i.succ = (hopOut i.castSucc).1) ∧
+  (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
+  (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
+  (∀ i : Fin (m + 1), (R i).args =
+    [IxVM.Refinement.digestValue (vkDig i),
+     IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))]) ∧
+  (∀ i : Fin (m + 1),
+    batchClaimsFp ((hops i).preambleOf (hopOut i)) =
+      requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
+
+/-- **Chained multi-hop narrow-mirror predicate (`MultiHopChainedNarrowMirrorHolds`):**
+bundles per-hop `MultiHopNarrowMirrorHolds` together with the explicit runtime claim-chaining
+unchaining implication linking `(kA, rootI)` through consecutive hops `0 → 1 → … → m`. -/
+def MultiHopChainedNarrowMirrorHolds {m : ℕ}
+    (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    {AttO : Fin (m + 1) → Type}
+    (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    (kA : Key) (kAV : Digest × Digest) (ks : Fin (m + 1) → Digest)
+    (hopOut : Fin (m + 1) → ByteArray × ByteArray) (rootI : ByteNode) : Prop :=
+  MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+    (fun i => (hops i).preambleOf (hopOut i)) ∧
+  ∀ (vkDig : Fin (m + 1) → Digest8) (cb : Fin (m + 1) → ByteArray)
+    (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base),
+    MultiHopRuntimeChainValid hops specs kA kAV ks hopOut rootI vkDig cb R →
+    MultiHopChainedMirrorUnchained vkDig cb
+
+/-- Deterministically lifts `MultiHopNarrowMirrorHolds` to `MultiHopChainedNarrowMirrorHolds`. -/
+theorem multiHopChainedNarrowMirrorHolds_of_mirror {m : ℕ}
+    {hops : Fin (m + 1) → ConstructiveNarrowHop}
+    {AttO : Fin (m + 1) → Type}
+    {specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i)}
+    {kA : Key} {kAV : Digest × Digest} {ks : Fin (m + 1) → Digest}
+    {hopOut : Fin (m + 1) → ByteArray × ByteArray} {rootI : ByteNode}
+    (hMir : MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+      (fun i => (hops i).preambleOf (hopOut i))) :
+    MultiHopChainedNarrowMirrorHolds hops specs kA kAV ks hopOut rootI :=
+  ⟨hMir, fun vkDig cb R hChain =>
+    multiHopNarrowMirror_chain_lenient hMir vkDig cb
+      hChain.2.2.2.2.2.2.1 R hChain.2.2.2.2.2.2.2.1 hChain.2.2.2.2.2.2.2.2.1
+      hChain.2.2.2.2.2.2.2.2.2⟩
+
+/-- **Deterministic static claim-chained soundness (`narrowHopChain_sound_lenient`):**
+given `NarrowHopChainValid` and `MultiHopNarrowMirrorHolds`, every hop `0..m` unchains to
+`verifyMultiStarkProofPureF = 1` at its chained `(vkDig i, cb i)` (up to a BLAKE3 collision). -/
+theorem narrowHopChain_sound_lenient {m : ℕ}
+    {hops : Fin (m + 1) → ConstructiveNarrowHop}
+    {innerVk innerClaims : ByteArray}
+    {hopOut : Fin (m + 1) → ByteArray × ByteArray}
+    {vkDig : Fin (m + 1) → Digest8} {cb : Fin (m + 1) → ByteArray}
+    {R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base}
+    (hValid : NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R)
+    (hMir : MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+      (fun i => (hops i).preambleOf (hopOut i))) :
+    MultiHopChainedMirrorUnchained vkDig cb :=
+  multiHopNarrowMirror_chain_lenient hMir vkDig cb
+    hValid.2.2.2.2.2.1 R hValid.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.2
+
+/-- **Deterministic static claim-chained fuel-64 upgrade (`narrowHopChain_sound_pinnedWeak_of_fuel64`):**
+combines `NarrowHopChainValid` with `multiHopNarrowMirror_chain_pinnedWeak_of_fuel64`, upgrading
+hop `0` to inner pinned binary segmented-ROM `Pinned.verifyBatchBytesPinnedWeak` and every
+intermediate hop `i ≥ 1` to 1-shard pinned multi-arity `PinnedMultiArityOuterAccepted`. -/
+theorem narrowHopChain_sound_pinnedWeak_of_fuel64 {m : ℕ}
+    {hops : Fin (m + 1) → ConstructiveNarrowHop}
+    {innerVk innerClaims : ByteArray}
+    {hopOut : Fin (m + 1) → ByteArray × ByteArray}
+    {vkDig : Fin (m + 1) → Digest8} {cb : Fin (m + 1) → ByteArray}
+    {R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base}
+    (hValid : NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R)
+    (hMir : MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+      (fun i => (hops i).preambleOf (hopOut i)))
+    (hClose : ∀ (i : Fin (m + 1)) (kb pb : ByteArray) (fuel : Nat)
+        (sd cd : StarkWire.Digest32Words),
+      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
+      verifyMultiStarkProofPureF fuel sd cd
+        (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes (cb i).data.toList)
+        (WireBridge.ofBytes pb.data.toList) = 1 →
+      if decide (i.val ≠ 0) then
+        PinnedMultiArityOuterAccepted kb (cb i) pb
+      else
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes (cb i).data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
+        ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+          Pinned.keyHasUnsegmentedRom key = false ∧
+          FixedTables.programKeyBoundsOk kb = true) :
+    (∀ i : Fin (m + 1), ∃ (kb pb : ByteArray),
+      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+      NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
+    (∃ (i : Fin (m + 1)) (cb' : ByteArray),
+      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) :=
+  multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 hMir vkDig cb
+    hValid.2.2.2.2.2.1 R hValid.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.2 hClose
+
 end ConstructiveNarrowHops
 
 /-! ## Section 4: Master Arbitrary-`k`-Hop, 4-Hop, and 8-Hop (`maxAiurHops = 8`) Bridge-Free 3-Stage E2E Headlines -/
@@ -1312,7 +1722,12 @@ section MultiHopE2EHeadlines
 
 /-- **Shared-oracle `(m + 1)`-hop transparent `LeanTiling2V1` + compiled-IxVM-in-Aggr `VSet.{u}`
 122–123-bit E2E conclusion** (`workO / 2^124 + workI / 2^123 + ∑ κ`, `≤ 123`-bit sum, `≤ 122`-bit
-max), with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
+max), enforcing:
+- `ValidMultiHopSchedule hops` (all intermediate hops `i < m` are 1-shard pinned multi-arity
+  transparent hops at `stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`), and
+- explicit hop claim-chaining (`MultiHopChainedNarrowMirrorHolds`) linking `(kA, rootI)` through
+  consecutive hops `0 → 1 → … → m` over ONE shared `ByteAns` random oracle, with ZERO
+  `OuterTiling2*MirrorBridge` hypothesis. -/
 def MultiHopTransparentVSetConclusion
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
@@ -1328,6 +1743,7 @@ def MultiHopTransparentVSetConclusion
     (exV : Aiur.Execution.Export Fp) (idxV : Nat)
     (vkV : ByteArray) (kV : Key) (sysV : System Goldilocks Digest)
     (pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray) : Prop :=
+  ValidMultiHopSchedule hops ∧
   Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
   let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
   IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
@@ -1360,7 +1776,7 @@ def MultiHopTransparentVSetConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost narrowOuterHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -1410,8 +1826,8 @@ def MultiHopTransparentVSetConclusion
               (∀ i : Fin (m + 1),
                 (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
               out.2 = true ∧
-              (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-                  (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+                  (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
                 CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
             (multiHopJointExp
               (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -1420,10 +1836,11 @@ def MultiHopTransparentVSetConclusion
           p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
           p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in
 
-/-- **Shared-oracle `(m + 1)`-hop heterogeneous (transparent + pinned-VK `--stark-zk`, Options B & C)
-`LeanTiling2V1` + compiled-IxVM-in-Aggr `VSet.{u}` 122–123-bit E2E conclusion**
-(`workO / 2^123.7 + workI / 2^123 + ∑ κ`, `≤ 123`-bit sum, `≤ 122`-bit max), with ZERO
-`OuterTiling2*MirrorBridge` hypothesis. -/
+/-- **Shared-oracle `(m + 1)`-hop heterogeneous (pinned multi-arity intermediate + terminal
+transparent or pinned-VK `--stark-zk`, Options B & C) `LeanTiling2V1` + compiled-IxVM-in-Aggr
+`VSet.{u}` 122–123-bit E2E conclusion** (`workO / 2^123.7 + workI / 2^123 + ∑ κ`, `≤ 123`-bit sum,
+`≤ 122`-bit max), enforcing `ValidMultiHopSchedule hops` and explicit hop claim-chaining
+(`MultiHopChainedNarrowMirrorHolds`) with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 def MultiHopHeterogeneousVSetConclusion
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
@@ -1439,6 +1856,7 @@ def MultiHopHeterogeneousVSetConclusion
     (exV : Aiur.Execution.Export Fp) (idxV : Nat)
     (vkV : ByteArray) (kV : Key) (sysV : System Goldilocks Digest)
     (pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray) : Prop :=
+  ValidMultiHopSchedule hops ∧
   Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
   let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
   IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
@@ -1471,7 +1889,7 @@ def MultiHopHeterogeneousVSetConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost narrowOuterHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -1523,8 +1941,8 @@ def MultiHopHeterogeneousVSetConclusion
               (∀ i : Fin (m + 1),
                 (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
               out.2 = true ∧
-              (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-                  (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+                  (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
                 CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
             (multiHopJointExp
               (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -1534,10 +1952,11 @@ def MultiHopHeterogeneousVSetConclusion
           p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in
 
 /-- **Master Arbitrary `(m + 1)`-Hop Transparent All-`LeanTiling2V1` Core Combinator:**
-Given `m + 1` transparent constructive narrow hops (`∀ i, (hops i).isTransparent = true`),
-composes all `m + 1` outer hops and the inner compiled-IxVM-in-aggregation 2-key PCD tree over ONE
-shared `ByteAns` random oracle with `124`-bit outer sum + `123`-bit inner (`≤ 123`-bit sum /
-`≤ 122`-bit max + `∑ κ`) and ZERO `MirrorBridge` hypothesis! -/
+Given `m + 1` transparent constructive narrow hops satisfying `ValidMultiHopSchedule hops`
+(all intermediate hops `i < m` pinned multi-arity, terminal hop transparent), composes all `m + 1`
+outer hops and the inner compiled-IxVM-in-aggregation 2-key PCD tree over ONE shared `ByteAns`
+random oracle with explicit claim-chaining (`MultiHopChainedNarrowMirrorHolds`) and `124`-bit outer
+sum + `123`-bit inner (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`) and ZERO `MirrorBridge` hypothesis! -/
 private theorem compiled_ixvm_multihop_transparent_core_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
@@ -1545,6 +1964,7 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
     {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i : Fin (m + 1), (hops i).isTransparent = true)
     {sourceA : Generic.Source Fp} {entryA : String} {idxA : ℕ}
     {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -1618,7 +2038,7 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
     fun i => Classical.choice (ConstructiveNarrowHop.toBound (hops i))
   let specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO :=
     fun i => (bounds i).spec
-  refine ⟨hMod, hpinF, hclV, hchkV, specs, vA, hvA, vV, hvV,
+  refine ⟨hSched, hMod, hpinF, hclV, hchkV, specs, vA, hvA, vV, hvV,
     fun i => ⟨(bounds i).setupQ_eq, (bounds i).verifyQ_eq, (bounds i).stmt_eq⟩, ?_⟩
   intro execChildren children calls R Class κ hκ0 hK A adv Q WO hQ hWO hopOut rootI hCl WI hWI d
     NS NTO NVO Q_in W_in workHop workO workI
@@ -1664,7 +2084,7 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_narrowOuterHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_124_of_transparent (hTrans j) ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -1697,14 +2117,13 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
       workO / 2 ^ 124 := by
     calc _ ≤ ∑ j : Fin (m + 1), workHop j / 2 ^ 124 := Finset.sum_le_sum fun j _ => hPerHop j
       _ = workO / 2 ^ 124 := (Finset.sum_div _ _ _).symm
-  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : Digest × Digest) (a : A),
-      ¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-          (fun i => (hops i).preambleOf (hopOut i (kAV, a))) →
+  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : Digest × Digest) (a : A) (nI : ByteNode),
+      ¬ MultiHopChainedNarrowMirrorHolds hops specs kA kAV ks (fun i => hopOut i (kAV, a)) nI →
       ∃ j : Fin (m + 1), ¬ (specs j).OuterStmt (ks j) (hopOut j (kAV, a)) := by
-    intro ks kAV a hNot
+    intro ks kAV a nI hNot
     by_contra hAll
     apply hNot
-    intro j
+    refine multiHopChainedNarrowMirrorHolds_of_mirror fun j => ?_
     have hj : (specs j).OuterStmt (ks j) (hopOut j (kAV, a)) := by
       by_contra hnj
       exact hAll ⟨j, hnj⟩
@@ -1715,8 +2134,8 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
           (∀ i : Fin (m + 1),
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
-          (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-              (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+          (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+              (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
             CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -1732,14 +2151,14 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
           specs adv hopOut R.verifier rootI) [] :=
     prob_mono (fun out l ⟨hAcc, hOkI, hOr⟩ =>
-      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _) id⟩) _ _
+      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _ _) id⟩) _ _
   have hUnion :
       prob (fun out l =>
           (∀ i : Fin (m + 1),
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
-          (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-              (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+          (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+              (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
             CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -1755,12 +2174,13 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
   have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
   exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
 
-/-- **Master Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
-Options B & C) `LeanTiling2V1` Core Combinator:**
-Every hop `i : Fin (m + 1)` independently chooses ANY of the 4 constructive bridge-free modes
-(including `m` transparent narrow hops + `1` pinned-VK `--stark-zk` final hop!),
-delivering `≤ workO / 2 ^ 123.7 + workI / 2 ^ 123 + ∑ κ` (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`)
-over ONE shared `ByteAns` random oracle with ZERO `MirrorBridge` hypothesis! -/
+/-- **Master Arbitrary `(m + 1)`-Hop Heterogeneous (Pinned Multi-Arity Intermediate + Terminal
+Transparent or Pinned-VK `--stark-zk`, Options B & C) `LeanTiling2V1` Core Combinator:**
+Requires `ValidMultiHopSchedule hops` (every intermediate hop `i < m` is a 1-shard pinned
+multi-arity transparent hop; only the terminal hop `Fin.last m` may be unpinned transparent or
+pinned-VK `--stark-zk`!), delivering `≤ workO / 2 ^ 123.7 + workI / 2 ^ 123 + ∑ κ` (`≤ 123`-bit sum
+/ `≤ 122`-bit max + `∑ κ`) with explicit hop claim-chaining (`MultiHopChainedNarrowMirrorHolds`)
+over ONE shared `ByteAns` random oracle and ZERO `MirrorBridge` hypothesis! -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {sem : AggrSemantics _root_.Address _root_.Address EvalAssumption _root_.Address K
@@ -1768,6 +2188,7 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
     {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     {sourceA : Generic.Source Fp} {entryA : String} {idxA : ℕ}
     {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     (hdecA : decodeKey vkA = some kA)
@@ -1840,7 +2261,7 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
     fun i => Classical.choice (ConstructiveNarrowHop.toBound (hops i))
   let specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO :=
     fun i => (bounds i).spec
-  refine ⟨hMod, hpinF, hclV, hchkV, specs, vA, hvA, vV, hvV,
+  refine ⟨hSched, hMod, hpinF, hclV, hchkV, specs, vA, hvA, vV, hvV,
     fun i => ⟨(bounds i).setupQ_eq, (bounds i).verifyQ_eq, (bounds i).stmt_eq⟩, ?_⟩
   intro execChildren children calls R Class κ hκ0 hK A adv Q WO hQ hWO hopOut rootI hCl WI hWI d
     NS NTO NVO Q_in W_in workHop workO workI
@@ -1886,7 +2307,7 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_narrowOuterHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_123_7 ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -1924,14 +2345,13 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
     calc _ ≤ ∑ j : Fin (m + 1), workHop j / (2 : ℝ) ^ (123.7 : ℝ) :=
             Finset.sum_le_sum fun j _ => hPerHop j
       _ = workO / (2 : ℝ) ^ (123.7 : ℝ) := (Finset.sum_div _ _ _).symm
-  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : Digest × Digest) (a : A),
-      ¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-          (fun i => (hops i).preambleOf (hopOut i (kAV, a))) →
+  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : Digest × Digest) (a : A) (nI : ByteNode),
+      ¬ MultiHopChainedNarrowMirrorHolds hops specs kA kAV ks (fun i => hopOut i (kAV, a)) nI →
       ∃ j : Fin (m + 1), ¬ (specs j).OuterStmt (ks j) (hopOut j (kAV, a)) := by
-    intro ks kAV a hNot
+    intro ks kAV a nI hNot
     by_contra hAll
     apply hNot
-    intro j
+    refine multiHopChainedNarrowMirrorHolds_of_mirror fun j => ?_
     have hj : (specs j).OuterStmt (ks j) (hopOut j (kAV, a)) := by
       by_contra hnj
       exact hAll ⟨j, hnj⟩
@@ -1942,8 +2362,8 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
           (∀ i : Fin (m + 1),
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
-          (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-              (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+          (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+              (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
             CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -1959,14 +2379,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
           specs adv hopOut R.verifier rootI) [] :=
     prob_mono (fun out l ⟨hAcc, hOkI, hOr⟩ =>
-      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _) id⟩) _ _
+      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _ _) id⟩) _ _
   have hUnion :
       prob (fun out l =>
           (∀ i : Fin (m + 1),
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
-          (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-              (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+          (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+              (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
             CompiledIxVMVSetConsumerFails hΩ kA kV idxV ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -2061,202 +2481,796 @@ include hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRu
   hBindFids hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive
-Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** ZERO `MirrorBridge` hypothesis! -/
+Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** `m` 1-shard pinned multi-arity
+intermediate hops (`stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`) + `1` terminal
+transparent hop (`Fin.snoc`), with explicit claim-chaining and ZERO `MirrorBridge` hypothesis! -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim
-      (fun i => .singleTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_transparent_core_withCap hΩ (sem := sem) (batchClaim := batchClaim)
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+    (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+    (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
     hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, STRICT UNGUARDED) Constructive
-Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** ZERO `MirrorBridge` hypothesis! -/
+Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** `m` 1-shard pinned multi-arity strict
+intermediate hops + `1` terminal strict transparent hop (`Fin.snoc`), ZERO `MirrorBridge`! -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim
-      (fun i => .mixedStrictTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_transparent_core_withCap hΩ (sem := sem) (batchClaim := batchClaim)
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+    (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+    (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
     hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, UNGUARDED)
-Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** ZERO `MirrorBridge`
-hypothesis, plus per-hop `outerProfile true` acceptance witness! -/
+Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** `m` 1-shard pinned
+multi-arity transparent intermediate hops + `1` terminal pinned-VK `--stark-zk` hop (`Fin.last m`,
+closing ZK-inner-hop impossibility!), plus terminal `outerProfile true` acceptance witness! -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim
-      (fun i => .singleZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   And.intro
-    (fun i : Fin (m + 1) =>
-      let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_singleZkPinnedVk (hops i)
-      ⟨Pf, hP, hv⟩)
+    (by
+      obtain ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_singleZkPinnedVk finalHop
+      exact ⟨Pf, hP, hv⟩)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
       hΩ (sem := sem) (batchClaim := batchClaim)
-      (fun i => .singleZkPinnedVk (hops i))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
       hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, STRICT
-UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** ZERO
-`MirrorBridge` hypothesis, plus per-hop `outerProfileStrict true` acceptance witness! -/
+UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** `m` 1-shard
+pinned multi-arity strict intermediate hops + `1` terminal pinned-VK `--stark-zk` hop (`Fin.last m`),
+plus terminal `outerProfileStrict true` acceptance witness! -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim
-      (fun i => .mixedStrictZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   And.intro
-    (fun i : Fin (m + 1) =>
-      let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_mixedStrictZkPinnedVk (hops i)
-      ⟨Pf, hP, hv⟩)
+    (by
+      obtain ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_mixedStrictZkPinnedVk finalHop
+      exact ⟨Pf, hP, hv⟩)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
       hΩ (sem := sem) (batchClaim := batchClaim)
-      (fun i => .mixedStrictZkPinnedVk (hops i))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
       hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀)
 
 /-! ### Concrete 4-Hop (`compactFourHops = 4`) Constructive Bridge-Free Headlines -/
 
-/-- **4-Hop Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive Bridge-Free E2E.** -/
+/-- **4-Hop Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive Bridge-Free E2E
+(3 pinned multi-arity intermediate hops + 1 transparent terminal hop).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim (m := 3)
-      (fun i => .singleTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
-/-- **4-Hop Transparent Option B (`MixedCompact`, STRICT UNGUARDED) Constructive Bridge-Free E2E.** -/
+/-- **4-Hop Transparent Option B (`MixedCompact`, STRICT UNGUARDED) Constructive Bridge-Free E2E
+(3 pinned multi-arity strict intermediate hops + 1 strict transparent terminal hop).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim (m := 3)
-      (fun i => .mixedStrictTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
 /-- **4-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, UNGUARDED) Constructive
-Bridge-Free E2E.** -/
+Bridge-Free E2E (3 pinned multi-arity intermediate hops + 1 pinned-VK `--stark-zk` terminal hop).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 3)
-      (fun i => .singleZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
 /-- **4-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, STRICT UNGUARDED) Constructive
-Bridge-Free E2E.** -/
+Bridge-Free E2E (3 pinned multi-arity strict intermediate hops + 1 pinned-VK `--stark-zk` terminal hop).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 3)
-      (fun i => .mixedStrictZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
-/-- **4-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive
-Bridge-Free E2E.** -/
+/-- **4-Hop Heterogeneous (Pinned Multi-Arity Intermediate + Terminal Transparent or Pinned-VK
+`--stark-zk`, Options B & C) Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 3)
       hops sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    hΩ (sem := sem) (batchClaim := batchClaim) hops hdecA hchkA hsA linkA unitA hEntryA
+    hΩ (sem := sem) (batchClaim := batchClaim) hops hSched hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-! ### Concrete 8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Constructive Bridge-Free Headlines -/
 
 /-- **8-Hop (`maxAiurHops = 8`) Transparent Option C (`SingleCircuit`, UNGUARDED) Constructive
-Bridge-Free E2E.** -/
+Bridge-Free E2E (7 pinned multi-arity intermediate hops + 1 transparent terminal hop).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim (m := 7)
-      (fun i => .singleTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`) Transparent Option B (`MixedCompact`, STRICT UNGUARDED)
-Constructive Bridge-Free E2E.** -/
+Constructive Bridge-Free E2E (7 pinned multi-arity strict intermediate hops + 1 strict transparent
+terminal hop).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     MultiHopTransparentVSetConclusion hΩ sem batchClaim (m := 7)
-      (fun i => .mixedStrictTransparent (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`,
-UNGUARDED) Constructive Bridge-Free E2E.** -/
+UNGUARDED) Constructive Bridge-Free E2E (7 pinned multi-arity intermediate hops + 1 pinned-VK
+`--stark-zk` terminal hop).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 7)
-      (fun i => .singleZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, STRICT
-UNGUARDED) Constructive Bridge-Free E2E.** -/
+UNGUARDED) Constructive Bridge-Free E2E (7 pinned multi-arity strict intermediate hops + 1
+pinned-VK `--stark-zk` terminal hop).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 7)
-      (fun i => .mixedStrictZkPinnedVk (hops i)) sourceA entryA kA TA sysA rowCap l
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap
     hΩ (sem := sem) (batchClaim := batchClaim) hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ hops
+    hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ interHops finalHop
 
-/-- **8-Hop (`maxAiurHops = 8`) Heterogeneous (e.g. 7 Transparent Narrow Hops + 1 Pinned-VK
-`--stark-zk` Final Hop, Options B & C) Constructive Bridge-Free E2E.** -/
+/-- **8-Hop (`maxAiurHops = 8`) Heterogeneous (7 Pinned Multi-Arity Intermediate Hops + 1 Terminal
+Transparent or Pinned-VK `--stark-zk` Hop, Options B & C) Constructive Bridge-Free E2E.** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     MultiHopHeterogeneousVSetConclusion hΩ sem batchClaim (m := 7)
       hops sourceA entryA kA TA sysA rowCap l
       certV exV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV :=
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
-    hΩ (sem := sem) (batchClaim := batchClaim) hops hdecA hchkA hsA linkA unitA hEntryA
+    hΩ (sem := sem) (batchClaim := batchClaim) hops hSched hdecA hchkA hsA linkA unitA hEntryA
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 end HomogeneousMultiHop
 
 end MultiHopE2EHeadlines
+
+/-! ## Section 4B: Mandatory Non-Vacuity Inhabitation Witnesses (Zero Cheating, Finding 19) -/
+
+section NonVacuityWitnesses
+
+/-- Concrete 1-circuit unsegmented-ROM `KeyCircuit` (`preprocessedHeight = 2`, lookup reading
+`Const(2)` (`ROM`) and `Var(Main, 0)`): genuinely triggers `Pinned.keyHasUnsegmentedRom = true`
+(the exact Finding 18C condition that made previous `k ≥ 2` `hClose` vacuous!). -/
+def demoUnsegRomCircuit : Wire.KeyCircuit :=
+  { mainWidth := 1
+    preprocessedWidth := 1
+    preprocessedHeight := 2
+    maxConstraintDegree := 2
+    lookupGroupSize := 1
+    lookupPrefixLen := 3
+    graph :=
+      { nodes := #[.const (Goldilocks.ofNat 2), .const (Goldilocks.ofNat 1),
+                   .var ⟨.main, false, 0⟩]
+        zeros := #[]
+        lookups := #[{ multiplicity := 1, args := #[0, 2] }] } }
+
+/-- Concrete fixed trace matching `demoUnsegRomCircuit` (`preprocessedHeight = 2`, `width = 1`). -/
+def demoUnsegRomTrace : FixedTrace Goldilocks :=
+  #[#[#[Goldilocks.ofNat 0], #[Goldilocks.ofNat 1]]]
+
+/-- Concrete `balanced` (`L = 8`, `stage1Pinning = true`) pinned multi-arity header parameters. -/
+def demoPinnedBalancedParams : Wire.KeyParams :=
+  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
+    numQueries := 58, commitPowBits := 0, queryPowBits := 28, stage1Pinning := true }
+
+/-- Concrete `ultraZk` (`L = 10`, `stage1Pinning = true`) pinned multi-arity header parameters. -/
+def demoPinnedUltraZkParams : Wire.KeyParams :=
+  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
+    numQueries := 55, commitPowBits := 0, queryPowBits := 30, stage1Pinning := true }
+
+/-- Concrete unpinned `balanced` (`stage1Pinning = false`) terminal outer key parameters. -/
+def demoTerminalBalancedParams : Wire.KeyParams :=
+  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
+    numQueries := 58, commitPowBits := 0, queryPowBits := 28, stage1Pinning := false }
+
+private def demoCircuitUserMax : Array Nat := #[0]
+
+/-- Concrete outer-hop wire key for `demoUnsegRomCircuit` with parameters `p`, VK digest `v`, and fixed root `d`. -/
+def demoKeyWithDigest (p : Wire.KeyParams) (v d : Digest) : Key :=
+  { vkDigest := v
+    params := p
+    circuits := #[demoUnsegRomCircuit]
+    preprocessedCommit := some #[d]
+    preprocessedIndices := #[some 0] }
+
+/-- Concrete outer-hop wire key for `demoUnsegRomCircuit` with parameters `p` and fixed root `d`. -/
+def demoKeyOf (p : Wire.KeyParams) (d : Digest) : Key :=
+  demoKeyWithDigest p (Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax) d
+
+/-- Concrete decoded pinned `System` for `demoUnsegRomCircuit` with parameters `p` (without commitment). -/
+def demoSysBase (p : Wire.KeyParams) : System Goldilocks Digest :=
+  { circuits := #[demoUnsegRomCircuit.toCircuit]
+    preprocessedCommit := none
+    preprocessedIndices := #[some 0]
+    fri := p.toFriParams
+    maxLogDegree := Wire.twoAdicity - p.logBlowup }
+
+/-- Concrete decoded pinned `System` for `demoKeyOf p d`. -/
+def demoSysOf (p : Wire.KeyParams) (d : Digest) : System Goldilocks Digest :=
+  { demoSysBase p with preprocessedCommit := some d }
+
+/-- Concrete decoded unpinned `System` for `demoUnsegRomCircuit` with parameters `p` (without commitment). -/
+def demoSysBaseUnpinned (p : Wire.KeyParams) : System Goldilocks Digest :=
+  { circuits := #[demoUnsegRomCircuit.toCircuit]
+    preprocessedCommit := none
+    preprocessedIndices := #[some 0]
+    fri := p.toFriParams
+    maxLogDegree := Wire.unpinnedMaxLogLdeHeight - p.logBlowup }
+
+/-- Concrete decoded unpinned `System` for `demoKeyOf p d`. -/
+def demoSysOfUnpinned (p : Wire.KeyParams) (d : Digest) : System Goldilocks Digest :=
+  { demoSysBaseUnpinned p with preprocessedCommit := some d }
+
+/-- Concrete 1-shard pinned `balanced` intermediate profile (`rows = 2`, `lookupRows = 2`,
+`stage1Pinning = true`, `L = 8`, `rejectInactivePreprocessed = true`). -/
+def demoPinnedBalancedProfile : Profile :=
+  { fri := FriParams.compact400KBBalanced
+    bounds := { outerBounds with rows := 2, lookupRows := 2 }
+    listSize := Preset.balanced.listBound
+    zk := false
+    stage1Pinning := true
+    statementChecks := false
+    rejectInactivePreprocessed := true }
+
+/-- Concrete 1-shard pinned `ultraZk` intermediate profile (`rows = 2`, `lookupRows = 2`,
+`stage1Pinning = true`, `L = 10`, `rejectInactivePreprocessed = true`). -/
+def demoPinnedUltraZkProfile : Profile :=
+  { fri := FriParams.ultraCompact400KBZk
+    bounds := { outerBounds with rows := 2, lookupRows := 2 }
+    listSize := Preset.ultraZk.listBound
+    zk := false
+    stage1Pinning := true
+    statementChecks := false
+    rejectInactivePreprocessed := true }
+
+private theorem demoCircuit_validate_lb4 :
+    (#[demoUnsegRomCircuit]).mapM (Wire.KeyCircuit.validate 4) = some demoCircuitUserMax := by
+  decide +kernel
+
+private theorem demoKeyWithDigest_wireOk (p : Wire.KeyParams) (v d : Digest) :
+    (demoKeyWithDigest p v d).wireOk = (demoKeyWithDigest p default default).wireOk := rfl
+
+private theorem demoKeyWithDigest_trailerOk (p : Wire.KeyParams) (v d : Digest) :
+    (demoKeyWithDigest p v d).trailerOk = (demoKeyWithDigest p default default).trailerOk := rfl
+
+private theorem demoKeyWithDigest_keyOk_false_of_lb4 (p : Wire.KeyParams) (v d : Digest)
+    (hlb : p.logBlowup = 4) :
+    Pinned.keyOk (demoKeyWithDigest p v d) = false := by
+  simp [Pinned.keyOk, Pinned.keyAdmissionOk, Pinned.keyFloorOk, Aiur.meetsInnerProvedPreset,
+    demoKeyWithDigest, hlb]
+
+private theorem demoKeyWithDigest_keyHasUnsegmentedRom (p : Wire.KeyParams) (v d : Digest) :
+    Pinned.keyHasUnsegmentedRom (demoKeyWithDigest p v d) =
+      Pinned.keyHasUnsegmentedRom (demoKeyWithDigest p default default) := rfl
+
+private theorem demoSysOf_fixedRoot (p : Wire.KeyParams) (d : Digest) :
+    FixedKeygen.fixedRoot (demoSysOf p d) demoUnsegRomTrace =
+      FixedKeygen.fixedRoot (demoSysBase p) demoUnsegRomTrace := rfl
+
+private theorem demoSysOfUnpinned_fixedRoot (p : Wire.KeyParams) (d : Digest) :
+    FixedKeygen.fixedRoot (demoSysOfUnpinned p d) demoUnsegRomTrace =
+      FixedKeygen.fixedRoot (demoSysBaseUnpinned p) demoUnsegRomTrace := rfl
+
+private theorem demoSysOf_fixedTraceOk (p : Wire.KeyParams) (d : Digest) :
+    KeyChecks.fixedTraceOk (demoSysOf p d) demoUnsegRomTrace =
+      KeyChecks.fixedTraceOk (demoSysBase p) demoUnsegRomTrace := rfl
+
+private theorem demoSysOf_pinnedSysOk (P : Profile) (pre : Preset) (p : Wire.KeyParams) (d : Digest) :
+    KeyChecks.pinnedSysOk P pre (demoSysOf p d) false true =
+      KeyChecks.pinnedSysOk P pre (demoSysBase p) false true := rfl
+
+private theorem demoSysOf_pinnedGateOk (P : Profile) (p : Wire.KeyParams) (d : Digest) :
+    KeyChecks.pinnedGateOk P (demoSysOf p d) = KeyChecks.pinnedGateOk P (demoSysBase p) := rfl
+
+private theorem demoSysOfUnpinned_fixedTraceOk (p : Wire.KeyParams) (d : Digest) :
+    KeyChecks.fixedTraceOk (demoSysOfUnpinned p d) demoUnsegRomTrace =
+      KeyChecks.fixedTraceOk (demoSysBaseUnpinned p) demoUnsegRomTrace := rfl
+
+private theorem demoSysOfUnpinned_oneShardSysOk (P : Profile) (pre : Preset) (p : Wire.KeyParams)
+    (d : Digest) :
+    KeyChecks.oneShardSysOk P pre (demoSysOfUnpinned p d) false true =
+      KeyChecks.oneShardSysOk P pre (demoSysBaseUnpinned p) false true := rfl
+
+private theorem demoSysOfUnpinned_oneShardGateOk (P : Profile) (p : Wire.KeyParams) (d : Digest) :
+    KeyChecks.oneShardGateOk P (demoSysOfUnpinned p d) =
+      KeyChecks.oneShardGateOk P (demoSysBaseUnpinned p) := rfl
+
+private theorem demoSysOfUnpinned_pinnedFixedMetaOk (p : Wire.KeyParams) (d : Digest) :
+    pinnedFixedMetaOk (demoSysOfUnpinned p d) (some #[d]) =
+      pinnedFixedMetaOk (demoSysBaseUnpinned p) (some #[default]) := rfl
+
+private theorem demoKeyOf_check (p : Wire.KeyParams) (d : Digest)
+    (hp : p.ok = true) (hlb : p.logBlowup = 4)
+    (htr : (demoKeyWithDigest p default default).trailerOk = true) :
+    (demoKeyOf p d).check = true := by
+  have htr' : (demoKeyOf p d).trailerOk = true :=
+    (demoKeyWithDigest_trailerOk p _ d).trans htr
+  unfold Wire.Key.check
+  rw [htr']
+  simp only [demoKeyOf, demoKeyWithDigest, hp, hlb, demoCircuit_validate_lb4, beq_self_eq_true,
+    Bool.and_self]
+
+private theorem demoPinnedBalanced_toPinnedSystem (d : Digest) :
+    (demoKeyOf demoPinnedBalancedParams d).toPinnedSystem =
+      some (demoSysOf demoPinnedBalancedParams d) := by
+  simp [Wire.Key.toPinnedSystem, Wire.Key.buildSystem, demoKeyOf, demoKeyWithDigest, demoSysOf,
+    demoSysBase, demoPinnedBalancedParams]
+
+private theorem demoPinnedUltraZk_toPinnedSystem (d : Digest) :
+    (demoKeyOf demoPinnedUltraZkParams d).toPinnedSystem =
+      some (demoSysOf demoPinnedUltraZkParams d) := by
+  simp [Wire.Key.toPinnedSystem, Wire.Key.buildSystem, demoKeyOf, demoKeyWithDigest, demoSysOf,
+    demoSysBase, demoPinnedUltraZkParams]
+
+private theorem demoTerminalBalanced_toSystem (d : Digest) :
+    (demoKeyOf demoTerminalBalancedParams d).toSystem =
+      some (demoSysOfUnpinned demoTerminalBalancedParams d) := by
+  simp [Wire.Key.toSystem, Wire.Key.buildSystem, demoKeyOf, demoKeyWithDigest, demoSysOfUnpinned,
+    demoSysBaseUnpinned, demoTerminalBalancedParams]
+
+/-- **Concrete `m = 1` (2-hop) wire-key non-vacuity witness (`demoPinnedBalanced_2hop_key_nonvacuity`):**
+constructively exhibits a real 1-shard pinned multi-arity `balanced` (`L = 8`) intermediate outer
+key + fixed trace + terminal unpinned `balanced` outer key with explicit `blake3Pure` VK-hash
+chaining, proving:
+1. `decodeKey vk0 = some k0`, `k0.toPinnedSystem = some sys0`, `k0.toSystem = none` (`stage1Pinning = true`);
+2. `Pinned.keyOk k0 = false` (Finding 18B — old binary `hClose` rejected it!) AND
+   `Pinned.keyHasUnsegmentedRom k0 = true` (Finding 18C — old unsegmented-ROM guard rejected it!);
+3. `narrowPinnedIntermediateProfile false true 2 2 "balanced" = some P0` AND
+   `P0.keyChecksPinnedImported .balanced vk0 demoUnsegRomTrace false true = true` (CertiFRI's
+   1-shard pinned multi-arity key check PASSES at `L = 8`!);
+4. `KeyChecks.pinnedSysOk P0 .balanced sys0 false true = true` AND
+   `KeyChecks.pinnedGateOk P0 sys0 = true`;
+5. `decodeKey vk1 = some k1`, `k1.toSystem = some sys1`,
+   `outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true`,
+   `KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true`,
+   `k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace]`;
+6. Explicit `blake3Pure` VK-hash chaining `vkDig1 = packDigest8 (Address.blake3Pure vk0)`. -/
+theorem demoPinnedBalanced_2hop_key_nonvacuity :
+    ∃ (P0 : Profile) (vk0 : ByteArray) (k0 : Key) (sys0 : System Goldilocks Digest)
+      (vk1 : ByteArray) (k1 : Key) (sys1 : System Goldilocks Digest)
+      (vkDig1 : Digest8),
+      narrowPinnedIntermediateProfile false true 2 2 "balanced" = some P0 ∧
+      decodeKey vk0 = some k0 ∧
+      k0.toPinnedSystem = some sys0 ∧
+      k0.toSystem = none ∧
+      Pinned.keyOk k0 = false ∧
+      Pinned.keyHasUnsegmentedRom k0 = true ∧
+      P0.bounds.shards = 1 ∧
+      P0.bounds.messages = 0 ∧
+      P0.rejectInactivePreprocessed = true ∧
+      KeyChecks.pinnedSysOk P0 .balanced sys0 false true = true ∧
+      KeyChecks.pinnedGateOk P0 sys0 = true ∧
+      P0.keyChecksPinnedImported .balanced vk0 demoUnsegRomTrace false true = true ∧
+      decodeKey vk1 = some k1 ∧
+      k1.toSystem = some sys1 ∧
+      outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true ∧
+      KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true ∧
+      k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace] ∧
+      vkDig1 = packDigest8 (_root_.Address.blake3Pure vk0) := by
+  -- Abstract `d0`, `d1`, and `vkd` as opaque variables so kernel typechecking never unfolds BLAKE3!
+  let helper : ∀ (vkd d0 d1 : Digest),
+      vkd = Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax →
+      d0 = FixedKeygen.fixedRoot (demoSysBase demoPinnedBalancedParams) demoUnsegRomTrace →
+      d1 = FixedKeygen.fixedRoot (demoSysBaseUnpinned demoTerminalBalancedParams) demoUnsegRomTrace →
+      ∃ (P0 : Profile) (vk0 : ByteArray) (k0 : Key) (sys0 : System Goldilocks Digest)
+        (vk1 : ByteArray) (k1 : Key) (sys1 : System Goldilocks Digest)
+        (vkDig1 : Digest8),
+        narrowPinnedIntermediateProfile false true 2 2 "balanced" = some P0 ∧
+        decodeKey vk0 = some k0 ∧
+        k0.toPinnedSystem = some sys0 ∧
+        k0.toSystem = none ∧
+        Pinned.keyOk k0 = false ∧
+        Pinned.keyHasUnsegmentedRom k0 = true ∧
+        P0.bounds.shards = 1 ∧
+        P0.bounds.messages = 0 ∧
+        P0.rejectInactivePreprocessed = true ∧
+        KeyChecks.pinnedSysOk P0 .balanced sys0 false true = true ∧
+        KeyChecks.pinnedGateOk P0 sys0 = true ∧
+        P0.keyChecksPinnedImported .balanced vk0 demoUnsegRomTrace false true = true ∧
+        decodeKey vk1 = some k1 ∧
+        k1.toSystem = some sys1 ∧
+        outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true ∧
+        KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true ∧
+        k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace] ∧
+        vkDig1 = packDigest8 (_root_.Address.blake3Pure vk0) := by
+    intro vkd d0 d1 hvkd hd0 hd1
+    let k0 : Key := demoKeyWithDigest demoPinnedBalancedParams vkd d0
+    let sys0 : System Goldilocks Digest := demoSysOf demoPinnedBalancedParams d0
+    have hsys0 : k0.toPinnedSystem = some sys0 := by
+      simp [Wire.Key.toPinnedSystem, Wire.Key.buildSystem, k0, demoKeyWithDigest, sys0,
+        demoSysOf, demoSysBase, demoPinnedBalancedParams]
+    have hwire0 : k0.wireOk = true :=
+      (demoKeyWithDigest_wireOk demoPinnedBalancedParams vkd d0).trans (by decide +kernel)
+    have hchk0 : k0.check = true := by
+      have htr0 : k0.trailerOk = true :=
+        (demoKeyWithDigest_trailerOk demoPinnedBalancedParams vkd d0).trans (by decide +kernel)
+      have hp0 : demoPinnedBalancedParams.ok = true := by decide +kernel
+      have hlb0 : demoPinnedBalancedParams.logBlowup = 4 := rfl
+      unfold Wire.Key.check
+      rw [htr0]
+      simp only [k0, demoKeyWithDigest, hp0, hlb0, hvkd,
+        demoCircuit_validate_lb4, beq_self_eq_true, Bool.and_self]
+    have hdec0 : decodeKey (encodeKey k0) = some k0 :=
+      Wire.decodeKey_encodeKey k0 (Wire.Key.wireOk_spec hwire0) hchk0
+    have hnoUnpin0 : k0.toSystem = none := by
+      simp [Wire.Key.toSystem, k0, demoKeyWithDigest, demoPinnedBalancedParams]
+    have hkeyOk0 : Pinned.keyOk k0 = false :=
+      demoKeyWithDigest_keyOk_false_of_lb4 demoPinnedBalancedParams vkd d0 rfl
+    have hunseg0 : Pinned.keyHasUnsegmentedRom k0 = true :=
+      (demoKeyWithDigest_keyHasUnsegmentedRom demoPinnedBalancedParams vkd d0).trans (by decide +kernel)
+    have hT0 : KeyChecks.fixedTraceOk sys0 demoUnsegRomTrace = true :=
+      (demoSysOf_fixedTraceOk demoPinnedBalancedParams d0).trans (by decide +kernel)
+    have hpinSys0 : KeyChecks.pinnedSysOk demoPinnedBalancedProfile .balanced sys0 false true = true :=
+      (demoSysOf_pinnedSysOk demoPinnedBalancedProfile .balanced demoPinnedBalancedParams d0).trans
+        (by decide +kernel)
+    have hpinGate0 : KeyChecks.pinnedGateOk demoPinnedBalancedProfile sys0 = true :=
+      (demoSysOf_pinnedGateOk demoPinnedBalancedProfile demoPinnedBalancedParams d0).trans
+        (by decide +kernel)
+    have hroot0 : k0.preprocessedCommit = some #[FixedKeygen.fixedRoot sys0 demoUnsegRomTrace] := by
+      change some #[d0] = some #[FixedKeygen.fixedRoot (demoSysOf demoPinnedBalancedParams d0) demoUnsegRomTrace]
+      rw [demoSysOf_fixedRoot, hd0]
+    have hkc0 : demoPinnedBalancedProfile.keyChecksPinnedImported .balanced (encodeKey k0)
+        demoUnsegRomTrace false true = true := by
+      unfold Profile.keyChecksPinnedImported
+      simp only [hdec0, hsys0, hwire0, hchk0, hT0, hroot0, decide_true,
+        hpinSys0, hpinGate0, Bool.and_self]
+    -- Terminal unpinned `balanced` outer key
+    let k1 : Key := demoKeyWithDigest demoTerminalBalancedParams vkd d1
+    let sys1 : System Goldilocks Digest := demoSysOfUnpinned demoTerminalBalancedParams d1
+    have hsys1 : k1.toSystem = some sys1 := by
+      simp [Wire.Key.toSystem, Wire.Key.buildSystem, k1, demoKeyWithDigest, sys1,
+        demoSysOfUnpinned, demoSysBaseUnpinned, demoTerminalBalancedParams]
+    have hwire1 : k1.wireOk = true :=
+      (demoKeyWithDigest_wireOk demoTerminalBalancedParams vkd d1).trans (by decide +kernel)
+    have hchk1 : k1.check = true := by
+      have htr1 : k1.trailerOk = true :=
+        (demoKeyWithDigest_trailerOk demoTerminalBalancedParams vkd d1).trans (by decide +kernel)
+      have hp1 : demoTerminalBalancedParams.ok = true := by decide +kernel
+      have hlb1 : demoTerminalBalancedParams.logBlowup = 4 := rfl
+      unfold Wire.Key.check
+      rw [htr1]
+      simp only [k1, demoKeyWithDigest, hp1, hlb1, hvkd,
+        demoCircuit_validate_lb4, beq_self_eq_true, Bool.and_self]
+    have hdec1 : decodeKey (encodeKey k1) = some k1 :=
+      Wire.decodeKey_encodeKey k1 (Wire.Key.wireOk_spec hwire1) hchk1
+    have hT1 : KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true :=
+      (demoSysOfUnpinned_fixedTraceOk demoTerminalBalancedParams d1).trans (by decide +kernel)
+    have hroot1 : k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace] := by
+      change some #[d1] = some #[FixedKeygen.fixedRoot (demoSysOfUnpinned demoTerminalBalancedParams d1) demoUnsegRomTrace]
+      rw [demoSysOfUnpinned_fixedRoot, hd1]
+    have hk1 : outerTiling2KeyCheckPinnedVk false true "balanced" (encodeKey k1) = true := by
+      unfold outerTiling2KeyCheckPinnedVk outerTiling2Profile outerProfile outerPreset
+      simp only [hdec1, hsys1, hwire1, hchk1, Option.map_some]
+      have h1 : KeyChecks.oneShardSysOk
+          { fri := FriParams.compact400KBBalanced, bounds := outerBounds,
+            listSize := Preset.balanced.listBound, zk := false,
+            statementChecks := false, rejectInactivePreprocessed := true }
+          .balanced sys1 false true = true :=
+        (demoSysOfUnpinned_oneShardSysOk
+          { fri := FriParams.compact400KBBalanced, bounds := outerBounds,
+            listSize := Preset.balanced.listBound, zk := false,
+            statementChecks := false, rejectInactivePreprocessed := true }
+          .balanced demoTerminalBalancedParams d1).trans (by decide +kernel)
+      have h2 : KeyChecks.oneShardGateOk
+          { fri := FriParams.compact400KBBalanced, bounds := outerBounds,
+            listSize := Preset.balanced.listBound, zk := false,
+            statementChecks := false, rejectInactivePreprocessed := true } sys1 = true :=
+        (demoSysOfUnpinned_oneShardGateOk
+          { fri := FriParams.compact400KBBalanced, bounds := outerBounds,
+            listSize := Preset.balanced.listBound, zk := false,
+            statementChecks := false, rejectInactivePreprocessed := true }
+          demoTerminalBalancedParams d1).trans (by decide +kernel)
+      have h3 : pinnedFixedMetaOk sys1 (some #[d1]) = true :=
+        (demoSysOfUnpinned_pinnedFixedMetaOk demoTerminalBalancedParams d1).trans (by decide +kernel)
+      simp only [h1, h2, k1, demoKeyWithDigest, h3, Bool.and_self]
+    exact ⟨demoPinnedBalancedProfile, encodeKey k0, k0, sys0, encodeKey k1, k1, sys1,
+      packDigest8 (_root_.Address.blake3Pure (encodeKey k0)),
+      rfl, hdec0, hsys0, hnoUnpin0, hkeyOk0, hunseg0, rfl, rfl, rfl,
+      hpinSys0, hpinGate0, hkc0, hdec1, hsys1, hk1, hT1, hroot1, rfl⟩
+  exact helper
+    (Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax)
+    (FixedKeygen.fixedRoot (demoSysBase demoPinnedBalancedParams) demoUnsegRomTrace)
+    (FixedKeygen.fixedRoot (demoSysBaseUnpinned demoTerminalBalancedParams) demoUnsegRomTrace)
+    rfl rfl rfl
+
+/-- **Concrete `ultraZk` (`L = 10`, `stage1Pinning = true`) pinned intermediate outer-hop key
+non-vacuity witness:** proves CertiFRI's `keyChecksPinnedImported .ultraZk` ALSO passes on an
+unsegmented-ROM intermediate key that fails `Pinned.keyOk` and has `Pinned.keyHasUnsegmentedRom = true`. -/
+theorem demoPinnedUltraZk_key_nonvacuity :
+    ∃ (P0 : Profile) (vk0 : ByteArray) (k0 : Key) (sys0 : System Goldilocks Digest),
+      narrowPinnedIntermediateProfile false true 2 2 "compact" = some P0 ∧
+      decodeKey vk0 = some k0 ∧
+      k0.toPinnedSystem = some sys0 ∧
+      k0.toSystem = none ∧
+      Pinned.keyOk k0 = false ∧
+      Pinned.keyHasUnsegmentedRom k0 = true ∧
+      KeyChecks.pinnedSysOk P0 .ultraZk sys0 false true = true ∧
+      KeyChecks.pinnedGateOk P0 sys0 = true ∧
+      P0.keyChecksPinnedImported .ultraZk vk0 demoUnsegRomTrace false true = true := by
+  let helper : ∀ (vkd d0 : Digest),
+      vkd = Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax →
+      d0 = FixedKeygen.fixedRoot (demoSysBase demoPinnedUltraZkParams) demoUnsegRomTrace →
+      ∃ (P0 : Profile) (vk0 : ByteArray) (k0 : Key) (sys0 : System Goldilocks Digest),
+        narrowPinnedIntermediateProfile false true 2 2 "compact" = some P0 ∧
+        decodeKey vk0 = some k0 ∧
+        k0.toPinnedSystem = some sys0 ∧
+        k0.toSystem = none ∧
+        Pinned.keyOk k0 = false ∧
+        Pinned.keyHasUnsegmentedRom k0 = true ∧
+        KeyChecks.pinnedSysOk P0 .ultraZk sys0 false true = true ∧
+        KeyChecks.pinnedGateOk P0 sys0 = true ∧
+        P0.keyChecksPinnedImported .ultraZk vk0 demoUnsegRomTrace false true = true := by
+    intro vkd d0 hvkd hd0
+    let k0 : Key := demoKeyWithDigest demoPinnedUltraZkParams vkd d0
+    let sys0 : System Goldilocks Digest := demoSysOf demoPinnedUltraZkParams d0
+    have hsys0 : k0.toPinnedSystem = some sys0 := by
+      simp [Wire.Key.toPinnedSystem, Wire.Key.buildSystem, k0, demoKeyWithDigest, sys0,
+        demoSysOf, demoSysBase, demoPinnedUltraZkParams]
+    have hwire0 : k0.wireOk = true :=
+      (demoKeyWithDigest_wireOk demoPinnedUltraZkParams vkd d0).trans (by decide +kernel)
+    have hchk0 : k0.check = true := by
+      have htr0 : k0.trailerOk = true :=
+        (demoKeyWithDigest_trailerOk demoPinnedUltraZkParams vkd d0).trans (by decide +kernel)
+      have hp0 : demoPinnedUltraZkParams.ok = true := by decide +kernel
+      have hlb0 : demoPinnedUltraZkParams.logBlowup = 4 := rfl
+      unfold Wire.Key.check
+      rw [htr0]
+      simp only [k0, demoKeyWithDigest, hp0, hlb0, hvkd,
+        demoCircuit_validate_lb4, beq_self_eq_true, Bool.and_self]
+    have hdec0 : decodeKey (encodeKey k0) = some k0 :=
+      Wire.decodeKey_encodeKey k0 (Wire.Key.wireOk_spec hwire0) hchk0
+    have hnoUnpin0 : k0.toSystem = none := by
+      simp [Wire.Key.toSystem, k0, demoKeyWithDigest, demoPinnedUltraZkParams]
+    have hkeyOk0 : Pinned.keyOk k0 = false :=
+      demoKeyWithDigest_keyOk_false_of_lb4 demoPinnedUltraZkParams vkd d0 rfl
+    have hunseg0 : Pinned.keyHasUnsegmentedRom k0 = true :=
+      (demoKeyWithDigest_keyHasUnsegmentedRom demoPinnedUltraZkParams vkd d0).trans (by decide +kernel)
+    have hT0 : KeyChecks.fixedTraceOk sys0 demoUnsegRomTrace = true :=
+      (demoSysOf_fixedTraceOk demoPinnedUltraZkParams d0).trans (by decide +kernel)
+    have hpinSys0 : KeyChecks.pinnedSysOk demoPinnedUltraZkProfile .ultraZk sys0 false true = true :=
+      (demoSysOf_pinnedSysOk demoPinnedUltraZkProfile .ultraZk demoPinnedUltraZkParams d0).trans
+        (by decide +kernel)
+    have hpinGate0 : KeyChecks.pinnedGateOk demoPinnedUltraZkProfile sys0 = true :=
+      (demoSysOf_pinnedGateOk demoPinnedUltraZkProfile demoPinnedUltraZkParams d0).trans
+        (by decide +kernel)
+    have hroot0 : k0.preprocessedCommit = some #[FixedKeygen.fixedRoot sys0 demoUnsegRomTrace] := by
+      change some #[d0] = some #[FixedKeygen.fixedRoot (demoSysOf demoPinnedUltraZkParams d0) demoUnsegRomTrace]
+      rw [demoSysOf_fixedRoot, hd0]
+    have hkc0 : demoPinnedUltraZkProfile.keyChecksPinnedImported .ultraZk (encodeKey k0)
+        demoUnsegRomTrace false true = true := by
+      unfold Profile.keyChecksPinnedImported
+      simp only [hdec0, hsys0, hwire0, hchk0, hT0, hroot0, decide_true,
+        hpinSys0, hpinGate0, Bool.and_self]
+    exact ⟨demoPinnedUltraZkProfile, encodeKey k0, k0, sys0, rfl, hdec0, hsys0, hnoUnpin0,
+      hkeyOk0, hunseg0, hpinSys0, hpinGate0, hkc0⟩
+  exact helper
+    (Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax)
+    (FixedKeygen.fixedRoot (demoSysBase demoPinnedUltraZkParams) demoUnsegRomTrace)
+    rfl rfl
+
+/-- **Negative control (18A): `narrowPinnedIntermediateProfile` rejects `"fast"` (`Preset.pinned .fast = false`).** -/
+theorem narrowPinnedIntermediateProfile_rejects_fast (balance rejectInactive : Bool)
+    (rows lookupRows : Nat) :
+    narrowPinnedIntermediateProfile balance rejectInactive rows lookupRows "fast" = none := rfl
+
+/-- **Negative control (18B + ZK-inner-hop impossibility):** `ValidMultiHopSchedule` rejects any
+`m = 1` (2-hop) chain placing an unpinned transparent hop OR a hiding `--stark-zk` hop at
+intermediate position `0 : Fin 2`! -/
+theorem validMultiHopSchedule_2hop_rejects_unpinned_and_zk
+    (h1 : ConstructiveNarrowHop) :
+    (∀ h0 : NarrowSingleTransparentHop,
+      ¬ ValidMultiHopSchedule (m := 1) (Fin.snoc (fun _ : Fin 1 => .singleTransparent h0) h1)) ∧
+    (∀ h0 : NarrowMixedStrictTransparentHop,
+      ¬ ValidMultiHopSchedule (m := 1) (Fin.snoc (fun _ : Fin 1 => .mixedStrictTransparent h0) h1)) ∧
+    (∀ h0 : NarrowSingleZkPinnedVkHop,
+      ¬ ValidMultiHopSchedule (m := 1) (Fin.snoc (fun _ : Fin 1 => .singleZkPinnedVk h0) h1)) ∧
+    (∀ h0 : NarrowMixedStrictZkPinnedVkHop,
+      ¬ ValidMultiHopSchedule (m := 1) (Fin.snoc (fun _ : Fin 1 => .mixedStrictZkPinnedVk h0) h1)) := by
+  refine ⟨fun h0 hS => ?_, fun h0 hS => ?_, fun h0 hS => ?_, fun h0 hS => ?_⟩
+  · have := hS 0; simp [ConstructiveNarrowHop.isPinned] at this
+  · have := hS 0; simp [ConstructiveNarrowHop.isPinned] at this
+  · have := hS 0; simp [ConstructiveNarrowHop.isPinned] at this
+  · have := hS 0; simp [ConstructiveNarrowHop.isPinned] at this
+
+/-- **Concrete `m = 1` (2-hop) chained `ConstructiveNarrowHop` inhabitation witness
+(pinned `balanced`/`ultraZk` intermediate hop + terminal transparent OR `--stark-zk` hop):**
+proves a genuine 2-hop chained `ConstructiveNarrowHop` schedule with explicit `blake3Pure` VK-hash
+chaining is inhabited (`Nonempty`), satisfies `ValidMultiHopSchedule`, constructively yields
+`Nonempty (∀ i : Fin 2, ConstructiveNarrowHop.Bound (hops i))`, and satisfies
+`multiHopNarrowMirror_chain_pinnedWeak_of_fuel64` (with `i = 0` using inner binary segmented-ROM
+and `i = 1` using 1-shard pinned multi-arity `PinnedMultiArityOuterAccepted`)! -/
+theorem constructive_2hop_chained_inhabitation_witness
+    (h0 : NarrowSinglePinnedHop) (h1 : ConstructiveNarrowHop)
+    (innerVk innerClaims : ByteArray)
+    (hopOut : Fin 2 → ByteArray × ByteArray)
+    (R0 : Tiling2RootSpec h0.LO.base) (R1 : Tiling2RootSpec h1.base)
+    (hcb0Size : innerClaims.size < 2 ^ 35)
+    (hcb1Size : (hopOut 0).1.size < 2 ^ 35)
+    (hR0name : R0.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
+    (hR1name : R1.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
+    (hR0args : R0.args =
+      [IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure innerVk)),
+       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure innerClaims))])
+    (hR1args : R1.args =
+      [IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure h0.vkBytes)),
+       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (hopOut 0).1))])
+    (hcl0 : batchClaimsFp ((ConstructiveNarrowHop.singlePinnedMultiArity h0).preambleOf (hopOut 0)) =
+      requestClaimRows h0.LO.base.S h0.LO.base.idOf R0.root)
+    (hcl1 : batchClaimsFp (h1.preambleOf (hopOut 1)) =
+      requestClaimRows h1.base.S h1.base.idOf R1.root) :
+    let hops : Fin 2 → ConstructiveNarrowHop :=
+      Fin.snoc (fun _ : Fin 1 => .singlePinnedMultiArity h0) h1
+    let vkDig : Fin 2 → Digest8 :=
+      Fin.snoc (fun _ : Fin 1 => packDigest8 (_root_.Address.blake3Pure innerVk))
+        (packDigest8 (_root_.Address.blake3Pure h0.vkBytes))
+    let cb : Fin 2 → ByteArray := Fin.snoc (fun _ : Fin 1 => innerClaims) (hopOut 0).1
+    Nonempty (Σ' (R : (i : Fin 2) → Tiling2RootSpec (hops i).base),
+      ValidMultiHopSchedule hops ∧
+      NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R ∧
+      (∀ i : Fin 2, Nonempty (ConstructiveNarrowHop.Bound (hops i))) ∧
+      (MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+          (fun i => (hops i).preambleOf (hopOut i)) →
+        (∀ (i : Fin 2) (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+          packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
+          verifyMultiStarkProofPureF fuel sd cd
+            (WireBridge.ofBytes kb.data.toList)
+            (WireBridge.ofBytes (cb i).data.toList)
+            (WireBridge.ofBytes pb.data.toList) = 1 →
+          if decide (i.val ≠ 0) then
+            PinnedMultiArityOuterAccepted kb (cb i) pb
+          else
+            fuel ≤ 64 ∧
+            VerifierEntries.streamsFit
+              (WireBridge.ofBytes kb.data.toList)
+              (WireBridge.ofBytes (cb i).data.toList)
+              (WireBridge.ofBytes pb.data.toList) = true ∧
+            WireBridge.claimsAtMostOneOk
+              (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+              (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
+            ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+              Pinned.keyHasUnsegmentedRom key = false ∧
+              FixedTables.programKeyBoundsOk kb = true) →
+        (∀ i : Fin 2, ∃ (kb pb : ByteArray),
+          packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+          NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
+        (∃ (i : Fin 2) (cb' : ByteArray),
+          cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)))) := by
+  intro hops vkDig cb
+  have hSched : ValidMultiHopSchedule hops := validMultiHopSchedule_snoc _ (fun _ => rfl) _
+  have hH0 : hops 0 = .singlePinnedMultiArity h0 := rfl
+  have hH1 : hops 1 = h1 := rfl
+  have hV0 : vkDig 0 = packDigest8 (_root_.Address.blake3Pure innerVk) := rfl
+  have hV1 : vkDig 1 = packDigest8 (_root_.Address.blake3Pure h0.vkBytes) := rfl
+  have hC0 : cb 0 = innerClaims := rfl
+  have hC1 : cb 1 = (hopOut 0).1 := rfl
+  let R : (i : Fin 2) → Tiling2RootSpec (hops i).base := fun i =>
+    match i with
+    | ⟨0, _⟩ => R0
+    | ⟨1, _⟩ => R1
+  have hChainValid : NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R := by
+    refine ⟨hSched, hV0, hC0, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro i
+      have hi : i = 0 := Fin.eq_zero i; subst hi
+      exact hV1
+    · intro i
+      have hi : i = 0 := Fin.eq_zero i; subst hi
+      exact hC1
+    · intro i
+      match i with
+      | ⟨0, _⟩ => exact hcb0Size
+      | ⟨1, _⟩ => exact hcb1Size
+    · intro i
+      match i with
+      | ⟨0, _⟩ => exact hR0name
+      | ⟨1, _⟩ => exact hR1name
+    · intro i
+      match i with
+      | ⟨0, _⟩ => exact hR0args
+      | ⟨1, _⟩ => exact hR1args
+    · intro i
+      match i with
+      | ⟨0, _⟩ => exact hcl0
+      | ⟨1, _⟩ => exact hcl1
+  exact ⟨⟨R, hSched, hChainValid, fun i => ConstructiveNarrowHop.toBound (hops i),
+    fun hMir hClose => narrowHopChain_sound_pinnedWeak_of_fuel64 hChainValid hMir hClose⟩⟩
+
+end NonVacuityWitnesses
 
 /-! ## Section 5: Mechanical Axiom Audit Fences -/
 
@@ -2365,6 +3379,34 @@ section AxiomFences
 /-- info: 'Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.ConstructiveNarrowHop.toBound_singlePinnedMultiArity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ConstructiveNarrowHop.toBound_singlePinnedMultiArity
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.ConstructiveNarrowHop.toBound_mixedStrictPinnedMultiArity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ConstructiveNarrowHop.toBound_mixedStrictPinnedMultiArity
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.narrowHopChain_sound_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms narrowHopChain_sound_lenient
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.narrowHopChain_sound_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms narrowHopChain_sound_pinnedWeak_of_fuel64
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.demoPinnedBalanced_2hop_key_nonvacuity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms demoPinnedBalanced_2hop_key_nonvacuity
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.demoPinnedUltraZk_key_nonvacuity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms demoPinnedUltraZk_key_nonvacuity
+
+/-- info: 'Refine.H3.ConstructiveMultiHopE2E.constructive_2hop_chained_inhabitation_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms constructive_2hop_chained_inhabitation_witness
 
 end AxiomFences
 

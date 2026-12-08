@@ -1914,15 +1914,15 @@ private theorem readSysCircuit_sound (s : ByteList) (hok : (readSysCircuit s).ok
   set prepZeroMatch := (rpw.val == 0) == (rph.val == 0)
   set phPop := bytePopcount rph.limb.b0 + bytePopcount rph.limb.b1 +
                bytePopcount rph.limb.b2 + bytePopcount rph.limb.b3
-  by_cases hbad1 : ((hdrOk == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
+  by_cases hbad1 : ((hdrOk == 0) || (rmw.val == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
       decide (rlp.val > rnc.val) || !prepZeroMatch || decide (phPop > 1)) = true
   · simp only [hbad1, ↓reduceIte] at hok; cases hok
-  · have hbad1F : ((hdrOk == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
+  · have hbad1F : ((hdrOk == 0) || (rmw.val == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
         decide (rlp.val > rnc.val) || !prepZeroMatch || decide (phPop > 1)) = false :=
       Bool.eq_false_iff.mpr hbad1
     simp only [hbad1F, Bool.false_eq_true, ↓reduceIte] at hok ⊢
     simp only [Bool.or_eq_false_iff, Bool.not_eq_false', beq_eq_false_iff_ne, decide_eq_false_iff_not] at hbad1F
-    obtain ⟨⟨⟨⟨⟨hhdr, hrk0⟩, hrk9⟩, _⟩, hprepM⟩, hpop⟩ := hbad1F
+    obtain ⟨⟨⟨⟨⟨⟨hhdr, _⟩, hrk0⟩, hrk9⟩, _⟩, hprepM⟩, hpop⟩ := hbad1F
     have h6 := prod_ne_zero hhdr
     have h5 := prod_ne_zero h6.1
     have h4 := prod_ne_zero h5.1
@@ -1942,11 +1942,13 @@ private theorem readSysCircuit_sound (s : ByteList) (hok : (readSysCircuit s).ok
     set rlc := readU16LE rzeros.rest
     set rlks := readSysLookupsN rlc.rest rlc.val
     set bodyOk := rnodes.ok * rzc.ok * rzeros.ok * rlc.ok * rlks.ok
-    by_cases hbad2 : bodyOk = 0
-    · simp [hbad2] at hok
-    · have hbad2b : (bodyOk == 0) = false := beq_false_of_ne hbad2
-      simp only [hbad2b, Bool.false_eq_true, ↓reduceIte]
-      have hb4 := prod_ne_zero hbad2
+    by_cases hbad2 : ((bodyOk == 0) || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0) = true
+    · simp only [hbad2, ↓reduceIte] at hok; cases hok
+    · have hbad2F : ((bodyOk == 0) || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0) = false :=
+        Bool.eq_false_iff.mpr hbad2
+      simp only [hbad2F, Bool.false_eq_true, ↓reduceIte] at hok ⊢
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hbad2F
+      have hb4 := prod_ne_zero hbad2F.1
       have hb3 := prod_ne_zero hb4.1
       have hb2 := prod_ne_zero hb3.1
       have hb1 := prod_ne_zero hb2.1
@@ -2025,15 +2027,15 @@ private theorem readSysCircuit_append (s extra : ByteList) (hok : (readSysCircui
   set prepZeroMatch := (rpw.val == 0) == (rph.val == 0)
   set phPop := bytePopcount rph.limb.b0 + bytePopcount rph.limb.b1 +
                bytePopcount rph.limb.b2 + bytePopcount rph.limb.b3
-  by_cases hbad1 : ((hdrOk == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
+  by_cases hbad1 : ((hdrOk == 0) || (rmw.val == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
       decide (rlp.val > rnc.val) || !prepZeroMatch || decide (phPop > 1)) = true
   · simp only [hbad1, ↓reduceIte] at hok; cases hok
-  · have hbad1F : ((hdrOk == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
+  · have hbad1F : ((hdrOk == 0) || (rmw.val == 0) || (rk.val == 0) || decide (rk.val ≥ 9) ||
         decide (rlp.val > rnc.val) || !prepZeroMatch || decide (phPop > 1)) = false :=
       Bool.eq_false_iff.mpr hbad1
     have hbad1F' := hbad1F
     simp only [Bool.or_eq_false_iff, Bool.not_eq_false', beq_eq_false_iff_ne, decide_eq_false_iff_not] at hbad1F'
-    have hhdr := hbad1F'.1.1.1.1.1
+    have hhdr := hbad1F'.1.1.1.1.1.1
     have h6 := prod_ne_zero hhdr
     have h5 := prod_ne_zero h6.1
     have h4 := prod_ne_zero h5.1
@@ -2064,9 +2066,13 @@ private theorem readSysCircuit_append (s extra : ByteList) (hok : (readSysCircui
     set rlc := readU16LE rzeros.rest
     set rlks := readSysLookupsN rlc.rest rlc.val
     set bodyOk := rnodes.ok * rzc.ok * rzeros.ok * rlc.ok * rlks.ok
-    by_cases hbad2 : bodyOk = 0
-    · rw [ite_eq_left (beq_iff_eq.mpr hbad2)] at hok; cases hok
-    · have hb4 := prod_ne_zero hbad2
+    by_cases hbad2 : ((bodyOk == 0) || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0) = true
+    · rw [ite_eq_left hbad2] at hok; cases hok
+    · have hbad2F : ((bodyOk == 0) || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0) = false :=
+        Bool.eq_false_iff.mpr hbad2
+      have hbad2F' := hbad2F
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hbad2F'
+      have hb4 := prod_ne_zero hbad2F'.1
       have hb3 := prod_ne_zero hb4.1
       have hb2 := prod_ne_zero hb3.1
       have hb1 := prod_ne_zero hb2.1
@@ -2081,9 +2087,8 @@ private theorem readSysCircuit_append (s extra : ByteList) (hok : (readSysCircui
           readU16LE_append rzeros.rest extra hlc1,
           readSysLookupsN_append rlc.rest extra rlc.val hlk1]
       dsimp only
-      have hb2ne : ¬((bodyOk == 0) = true) := by rw [beq_iff_eq]; exact hbad2
-      rw [ite_eq_right hb2ne]
-      rw [ite_eq_right hb2ne]
+      rw [ite_eq_right hbad2]
+      rw [ite_eq_right hbad2]
 
 private theorem readSysCircuitsN_ok_zero_or_one (s : ByteList) (n : Nat) :
     (readSysCircuitsN s n).ok = 0 ∨ (readSysCircuitsN s n).ok = 1 := by
@@ -2462,9 +2467,13 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
         rw [hEq] at hok; cases hok
       | nil =>
         have hbad3 : (trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
-              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0) = false := by
+              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 ||
+              decide (rParams.val.logBlowup < 1) || decide (rParams.val.logBlowup > 4) ||
+              assertCircuitsQdOk rCircs.val (pow2Lb rParams.val.logBlowup) == 0) = false := by
           cases hb : (trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
-              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0)
+              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 ||
+              decide (rParams.val.logBlowup < 1) || decide (rParams.val.logBlowup > 4) ||
+              assertCircuitsQdOk rCircs.val (pow2Lb rParams.val.logBlowup) == 0)
           · rfl
           · have hEq : (readSystem s).ok = 0 := by
               unfold readSystem; dsimp only
@@ -2537,7 +2546,7 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
             have guards := hbad3
             simp only [Bool.or_eq_false_iff] at guards
             apply beq_eq_false_iff_ne.mp
-            exact guards.1.1
+            exact guards.1.1.1.1.1
         refine ⟨by rw [hSysEq], hvS, hProto6, hExt3, hBatch1, hwfKey, hlenS, ?_⟩
         intro extra hextra
         unfold readSystem; dsimp only
@@ -7956,7 +7965,10 @@ theorem checkSecurityFloor_zero_or_one (p : SysParams) :
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
-  exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
+  apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+  exact ite_nat_zero_or_one _ _ _
+    (ite_nat_zero_or_one _ _ _ (Or.inr rfl) (Or.inl rfl))
+    (ite_nat_zero_or_one _ _ _ (Or.inr rfl) (Or.inl rfl))
 
 theorem shardFiatShamir_ok_zero_or_one (input : ByteList) (shard : Nat) (s2 q : DigestBytesList)
     (accs : ExtGlList) :
@@ -8219,16 +8231,14 @@ theorem checkPinningRule_zero_or_one (p : SysParams) :
 
 theorem rowBudgetOk_zero_or_one (sys : SysKey) (headers : ShardHeaderList) :
     rowBudgetOk sys headers = 0 ∨ rowBudgetOk sys headers = 1 := by
-  unfold rowBudgetOk
-  dsimp only
-  split
+  unfold rowBudgetOk rowBudgetOkWithFloor
+  dsimp +zetaHave only
+  apply ite_nat_zero_or_one _ _ _
   · exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
-  · split
-    · exact Or.inr rfl
-    · split
-      · exact Or.inl rfl
-      · apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
-        exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
+  · apply ite_nat_zero_or_one _ _ _ (Or.inr rfl)
+    apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+    apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+    exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
 
 theorem pinnedOpenings_ok_zero_or_one (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList)
     (logBlowup : Nat) (acirc : SysCircuitList) (aprep : OptIdxList) (pins : ExtGlListList)
@@ -8465,11 +8475,13 @@ theorem verifyBatch_claims_eq {sys : SysKey} {batch : BatchProof}
   obtain ⟨hns, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hplen, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hlk, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hcpulls, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hbr, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hadm, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hcp, hok⟩ := ite_verifyBatch_ok hok
   generalize hcw : assertClosureWidthsLoop batch.messages (systemRomWidths sys.circuits) 0 = cw at hok
   obtain ⟨hcwRaw, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hunseg, hok⟩ := ite_verifyBatch_ok hok
   generalize hbfs : batchChallenges sys batch.headers batch.messages batch.pinned = bfs at hok
   obtain ⟨hbfsOk, hok⟩ := ite_verifyBatch_ok hok
   generalize hmAcc : messagesAcc extZero batch.messages bfs.lch bfs.fch = mAcc at hok
@@ -8479,8 +8491,9 @@ theorem verifyBatch_claims_eq {sys : SysKey} {batch : BatchProof}
   obtain ⟨htotRaw, _⟩ := ite_verifyBatch_ok hok
   unfold verifyBatch verifyBatchWithFloor
   dsimp only
-  rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hbr, ite_eq_right hadm,
-      ite_eq_right hcp, hcw, ite_eq_right hcwRaw, hbfs, ite_eq_right hbfsOk,
+  rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hcpulls,
+      ite_eq_right hbr, ite_eq_right hadm, ite_eq_right hcp, hcw, ite_eq_right hcwRaw,
+      ite_eq_right hunseg, hbfs, ite_eq_right hbfsOk,
       hmAcc, ite_eq_right hmAccOk, htot, ite_eq_right htotRaw]
 
 

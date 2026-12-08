@@ -900,31 +900,49 @@ def isPinDigestAuthenticated (pinPath actualPinDigest : String)
   return false
 
 /-- Parse and authenticate the embedded `tools/ixvm-c.pin.json` in memory against a
-committed `ixvm-c` pin `cp` (`package_blake3`, `vk_blake3`, and `entry_index` must all
-match `cp`). Returns `none` when the embedded pin does not correspond to `cp` (e.g.,
-before `tools/ixvm-c.pin.json` matches a synthetic pin override), so callers preserve
+committed `ixvm-c` pin `cp` (`package_blake3`, `entry_index`, and `vk_blake3` must match
+`cp`; raw `ixcc-aiur` pins that omit `vk_blake3` are accepted ONLY for the real embedded
+`tools/ixvm-c.pin.json` when `tools/formal-aiur.keys` pins `ixvm-c-pin` to its exact BLAKE3
+digest, in which case `tools/formal-aiur.keys` cryptographically binds `(cp.identity, cp.key,
+cp.entry, ixvm-c-pin)` and populates `vkBlake3? := cp.key`). Returns `none` when the embedded
+pin does not correspond to `cp` (e.g., synthetic pin overrides), so callers preserve
 fail-closed `--ixvm-compiled-pin` enforcement. When it matches `cp`, enforces full
 certified-build policy (`allowUncertified`) and marks `pinAuthenticated := true`. -/
 def loadEmbeddedCompiledIxvmPin (cp : FormalKeys.Pin) (allowUncertified : Bool := false)
     (embeddedPinTextOverride? : Option String := none) : IO (Option CompiledIxvmPin) := do
   let pinText := embeddedPinTextOverride?.getD FormalKeys.compiledIxvmPinText
+  let committedPinDigest? ←
+    if embeddedPinTextOverride?.isNone then FormalKeys.pinnedCompiledPinDigest?
+    else pure none
+  let committedPinBound :=
+    embeddedPinTextOverride?.isNone &&
+    committedPinDigest? == some FormalKeys.compiledIxvmPinDigest
+  let vkMatches (vk? : Option Address) : Bool :=
+    match vk? with
+    | some vk => toString vk == cp.key
+    | none => committedPinBound
   let matchesCp :=
     match parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" pinText true with
     | .ok probe =>
       toString probe.packageBlake3 == cp.identity &&
-      probe.vkBlake3?.map toString == some cp.key &&
+      vkMatches probe.vkBlake3? &&
       probe.entryIndex? == cp.entry
     | .error _ => false
   unless matchesCp do
     return none
   if embeddedPinTextOverride?.isNone then
-    if let some committedPinDigest ← FormalKeys.pinnedCompiledPinDigest? then
+    if let some committedPinDigest := committedPinDigest? then
       unless FormalKeys.compiledIxvmPinDigest == committedPinDigest do
         throw (IO.userError s!"embedded tools/ixvm-c.pin.json hashes to \
           {FormalKeys.compiledIxvmPinDigest}, but tools/formal-aiur.keys pins \
           ixvm-c-pin {committedPinDigest}")
   let pin ← IO.ofExcept (parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" pinText allowUncertified)
-  return some { pin with pinAuthenticated := true }
+  let boundVk? :=
+    if committedPinBound then
+      pin.vkBlake3?.orElse (fun _ => Address.fromString cp.key)
+    else
+      pin.vkBlake3?
+  return some { pin with pinAuthenticated := true, vkBlake3? := boundVk? }
 
 /-- Resolve an explicit CLI/env compiled-IxVM package digest pin from `--ixvm-compiled-digest`
 or `IX_IXVM_COMPILED_DIGEST` (or `--aiur-artifact-digest` / `IX_AIUR_ARTIFACT_DIGEST` when
@@ -2521,10 +2539,13 @@ is active, authenticates the embedded `tools/ixvm-c.pin.json` in memory (`pinAut
 when it matches the committed `ixvm-c` pin. Otherwise fails closed on missing `--ixvm-compiled-pin`
 (unless `--allow-uncertified-ixvm` is passed, in which case `certified = false`), authenticates
 external pin files against `--ixvm-compiled-pin-digest` or the embedded `tools/ixvm-c.pin.json`
-digest (failing closed on unauthenticated external pins), rejects IxVM-A `ixvm` verifying keys
-with an explicit `--ixvm-a` diagnostic, requires an authoritative VK + entry-index pin
-(or `--dev-keys`), refuses omitted `entryIndex`, and enforces `StarkKey.validateV6`. Loads no `.ixa`
-and runs no Rust code. -/
+digest (failing closed on unauthenticated external pins), requires a non-null `vk_blake3` inside
+`.ixa.pin.json` matching `FormalKeys.keyDigest vkBytes` (failing closed unless
+`--allow-uncertified-ixvm` is explicitly set, in which case `certified = false`), enforces
+`pin.packageBlake3 == cp.identity` and `pin.entryIndex? == entryIndex` against any committed
+`ixvm-c` pin, rejects IxVM-A `ixvm` verifying keys with an explicit `--ixvm-a` diagnostic,
+requires an authoritative VK + entry-index pin (or `--dev-keys`), refuses omitted `entryIndex`,
+and enforces `StarkKey.validateV6`. Loads no `.ixa` and runs no Rust code. -/
 def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
     (committedPinOverride? : Option (Option FormalKeys.Pin) := none)
     (embeddedPinTextOverride? : Option String := none) :
@@ -2569,16 +2590,33 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
       let some pinText := String.fromUTF8? pinBytes
         | throw (IO.userError s!"compiled IxVM pin {pinPath} is not valid UTF-8")
       let pin ← IO.ofExcept (parseCompiledIxvmPinJson pinPath pinText allowUncertified)
-      let pin := { pin with pinAuthenticated }
+      let committedPinDigest? ← FormalKeys.pinnedCompiledPinDigest?
+      let committedBoundVk? :=
+        if !allowDevKeys && pinAuthenticated &&
+            actualPinDigest == FormalKeys.compiledIxvmPinDigest &&
+            committedPinDigest? == some actualPinDigest then
+          match committedPin? with
+          | some cp =>
+            if toString pin.packageBlake3 == cp.identity && pin.entryIndex? == cp.entry then
+              Address.fromString cp.key
+            else none
+          | none => none
+        else none
+      let pin := { pin with
+        pinAuthenticated
+        vkBlake3? := pin.vkBlake3?.orElse (fun _ => committedBoundVk?)
+      }
       unless pin.certifiedOk do
         IO.eprintln s!"[aiur] WARNING: verifying with UNCERTIFIED compiled IxVM pin {pinPath} \
           (--allow-uncertified-ixvm); no compiled-IxVM soundness theorem covers it"
       pure (some pin)
   let explicitVk? ← resolveExplicitCompiledVkDigest p
   let pinVk? := pin?.bind (·.vkBlake3?)
+  let pinEntry? := pin?.bind (·.entryIndex?)
+  let pinPkg? := pin?.map (fun pin => toString pin.packageBlake3)
   checkCompiledVkConsistency explicitVk? pinVk?
   let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
-  if let (some c, some j) := (cliEntry?, pin?.bind (·.entryIndex?)) then
+  if let (some c, some j) := (cliEntry?, pinEntry?) then
     unless c == j do
       throw (IO.userError s!"--ixvm-compiled-entry {c} disagrees with pin entry_index {j}")
   let committedEntry? := if allowDevKeys then none else committedPin?.bind (·.entry)
@@ -2597,12 +2635,20 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
         (--allow-uncertified-ixvm); certified provenance and row_cap not checked; no \
         compiled-IxVM soundness theorem covers it"
   let some entryIndex :=
-      (cliEntry?.orElse (fun _ => committedEntry?)).orElse (fun _ => pin?.bind (·.entryIndex?))
+      (cliEntry?.orElse (fun _ => committedEntry?)).orElse (fun _ => pinEntry?)
     | throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires an explicit \
         entry function index: tools/formal-aiur.keys pins no `ixvm-c` entry index, the pin JSON \
         omits `entry_index`, and --ixvm-compiled-entry was not supplied (refusing to default to 0)")
+  -- Wave 17 Finding 22: check pin `entry_index` against resolved `entryIndex` (including `cp.entry`
+  -- even when `--ixvm-compiled-entry` is omitted).
+  if let some j := pinEntry? then
+    unless entryIndex == j do
+      throw (IO.userError s!"compiled IxVM entry function index {entryIndex} disagrees with \
+        pin entry_index {j}")
+  let derivedVk := derived
   let authoritativePin ← FormalKeys.checkCompiledIxvmVk vkBytes entryIndex explicitVk?
     (pinVk?.map toString) cliEntry? allowDevKeys allowUncertified committedPinOverride?
+    pinEntry? pinPkg?
   unless authoritativePin do
     IO.eprintln s!"[aiur] WARNING: verifying compiled IxVM key without a committed ixvm-c pin \
       or explicit --ixvm-compiled-vk-digest + --ixvm-compiled-entry (--dev-keys / \
@@ -2617,6 +2663,24 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
       IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} has no \
         --ixvm-compiled-pin-digest (--allow-uncertified-ixvm / --dev-keys); pin metadata is \
         unauthenticated and treated as UNCERTIFIED"
+    -- Wave 17 Finding 22: fail closed on missing/mismatched `vk_blake3` in `--ixvm-vk` mode
+    -- (no `.ixa` is loaded, so `pin.vkBlake3? == some derivedVk` is the sole binding between
+    -- the authenticated pin's S8-04 metadata and the supplied verifying key).
+    match pin.vkBlake3? with
+    | some pinVk =>
+      unless toString pinVk == derivedVk do
+        throw (IO.userError s!"compiled IxVM verifying key digest {derivedVk} does not match \
+          pin vk_blake3 {pinVk}")
+    | none =>
+      unless allowUncertified do
+        throw (IO.userError s!"pure-Lean compiled IxVM verification (--ixvm-vk) refused: pin file \
+          {pin.pinPath} omits required 'vk_blake3' field (without loading the .ixa artifact, \
+          S8-04 pin metadata is not cryptographically bound to verifying key {derivedVk}; stamp \
+          \"vk_blake3\": \"{derivedVk}\" into the pin and re-pin --ixvm-compiled-pin-digest, or \
+          pass --allow-uncertified-ixvm to explicitly opt in as uncertified)")
+      IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} omits 'vk_blake3' \
+        (--allow-uncertified-ixvm); S8-04 metadata is NOT bound to verifying key {derivedVk} and \
+        is treated as UNCERTIFIED"
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
   let certified :=
@@ -2624,7 +2688,10 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
     !allowDevKeys &&
     authoritativePin &&
     (match pin? with
-     | some pin => pin.certifiedOk && pin.pinAuthenticated
+     | some pin =>
+       pin.certifiedOk &&
+       pin.pinAuthenticated &&
+       (pin.vkBlake3?.map toString == some derivedVk)
      | none => false)
   return (vkBytes, entryIndex, Aiur.functionChannel.n, certified, pin?)
 

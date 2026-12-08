@@ -348,7 +348,7 @@ theorem ixvm_pipeline_consumer_sound_bls12381_by_kind {Ω : Type} [Fintype Ω]
     {key : Bls.AiurScsTerminalKeyBls sha256} {arg : Bls.TerminalArgumentBls Ω}
     (P : Bls.ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (hbind : ClaimsBindingPinned P.claimsBindStmt)

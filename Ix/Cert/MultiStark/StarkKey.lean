@@ -66,11 +66,26 @@ def TWO_ADICITY : Nat := 32
 is within `(3/4) / 2^128` iff `x ≤ ROUND_BUDGET` (`PinnedVerifier.roundBudget`). -/
 def ROUND_BUDGET : Nat := 13835058045618487300
 
-/-- Pinned Johnson list size (`L = 5`) and pair count `C(5, 2) = 10`. -/
+/-- Pinned Johnson list size (`L = 5`) and pair count `C(5, 2) = 10` (inner binary preset). -/
 def PINNED_LIST_SIZE : Nat := 5
 def PINNED_PAIRS : Nat := 10
 
-/-- Row budget of every pinned key: `⌊ROUND_BUDGET / C(5, 2)⌋`. -/
+/-- Endpoint 1 `balanced` (`4, 8, 3, 58, 0, 28`) pinned Johnson list size (`L = 8`, `C(8,2) = 28`). -/
+def EP1_BALANCED_LIST_SIZE : Nat := 8
+
+/-- Endpoint 1 `compact`/`ultraZk` (`4, 8, 3, 55, 0, 30`) pinned Johnson list size (`L = 10`, `C(10,2) = 45`). -/
+def EP1_ULTRA_ZK_LIST_SIZE : Nat := 10
+
+/-- Pair count `C(L, 2) = L * (L - 1) / 2` for a pinned Johnson list size `L ≥ 2` (`0` if `L < 2`). -/
+def listPairs (listSize : Nat) : Nat :=
+  if listSize < 2 then 0 else listSize * (listSize - 1) / 2
+
+/-- Row budget `⌊ROUND_BUDGET / C(L, 2)⌋` for a pinned Johnson list size `L ≥ 2` (`0` if `L < 2`). -/
+def rowsBudgetFor (listSize : Nat) : Nat :=
+  let pairs := listPairs listSize
+  if pairs == 0 then 0 else ROUND_BUDGET / pairs
+
+/-- Row budget of every binary (`log_blowup = 2`) pinned key: `⌊ROUND_BUDGET / C(5, 2)⌋`. -/
 def ROWS_BUDGET : Nat := ROUND_BUDGET / PINNED_PAIRS
 
 /-- Aiur batch size bounds matching `PinnedVerifier.aiurSizeBounds` and
@@ -890,6 +905,41 @@ def zetaBound (sys : StarkSystem) : Nat := Id.run do
     best := max best (zetaDegree c n n)
   return best
 
+/-- `Admissible.constraintsPlainOk`: every zero root of every circuit lies in `plainPrefixLen`
+(reads neither a `Stage2` column nor a `publicInput`). -/
+def constraintsPlainOk (sys : StarkSystem) : Bool :=
+  sys.circuits.all fun c =>
+    let k := plainPrefixLen c.nodes
+    c.zeros.all fun z => decide (z < k)
+
+/-- `Admissible.pinningOk` at `p = GOLDILOCKS_P`, `d = 3`, exact preset Johnson list size
+`listSize ≥ 2` (`L ∈ {5, 8, 10}`), and key-derived row budgets (`rowsBudgetFor listSize`,
+`lookupRowsBudget`), matching `crates/stark-key/src/admission.rs::pinning_ok`. -/
+def pinningOkWithListSize (listSize : Nat) (sys : StarkSystem) : Bool :=
+  let pairs := listPairs listSize
+  if listSize < 2 || pairs == 0 then false
+  else
+    let maxLogDeg := TWO_ADICITY - sys.params.logBlowup
+    let maxLookupLen := sys.circuits.foldl (fun acc c =>
+      c.lookups.foldl (fun a l => max a l.args.size) acc) 0
+    let lenBound := max MIN_MESSAGE_LEN maxLookupLen
+    let rowsBudget := rowsBudgetFor listSize
+    let lookupRowsBudget := (ROUND_BUDGET / (2 * lenBound)) - FIXED_ITEMS
+    let rowItemBound := FIXED_ITEMS + lookupRowsBudget
+    let constraintBound := sys.circuits.foldl (fun acc c =>
+      max acc (c.zeros.size + max c.logupGroupCount 1 * 3)) 0
+    let zb := zetaBound sys
+    let cosetBound := 8 * sys.circuits.size * 2 ^ (maxLogDeg + sys.params.logBlowup)
+    let boundsMax :=
+      max (max (max sys.circuits.size maxLogDeg) (max MAX_BATCH_SHARDS SHARD_CLAIMS))
+        (max BATCH_MESSAGES lenBound)
+    decide (listSize * (constraintBound - 1) ≤ ROUND_BUDGET) &&
+    decide (listSize * zb + cosetBound ≤ ROUND_BUDGET) &&
+    decide (pairs * rowsBudget ≤ ROUND_BUDGET) &&
+    decide (2 * rowItemBound ≤ ROUND_BUDGET) &&
+    decide (2 * rowItemBound * lenBound ≤ ROUND_BUDGET) &&
+    decide (boundsMax < GOLDILOCKS_P.toNat)
+
 /-- `Admissible.pinningOk` at `p = GOLDILOCKS_P`, `d = 3`, `L = 5`, and `Pinned.aiurBoundsOf`,
 matching `Ix.Cert.MultiStark.Pinned.keyAdmissionOk` and `crates/stark-key/src/admission.rs`. -/
 def pinningOk (sys : StarkSystem) : Bool :=
@@ -913,10 +963,24 @@ def pinningOk (sys : StarkSystem) : Bool :=
   decide (2 * rowItemBound * lenBound ≤ ROUND_BUDGET) &&
   decide (boundsMax < GOLDILOCKS_P.toNat)
 
+/-- Full pinned key-admission predicate at an explicit Johnson list size `listSize ∈ {5, 8, 10}`. -/
+def keyAdmissionOkWithListSize (listSize : Nat) (sys : StarkSystem) : Bool :=
+  systemAdmissible sys && pinningOkWithListSize listSize sys && mainWidthOk sys
+
 /-- Full pinned key-admission predicate matching `Ix.Cert.MultiStark.Pinned.keyAdmissionOk` and
 `stark_key::admission::admitted_budget`: `System.admissible && Admissible.pinningOk && Admissible.mainWidthOk`. -/
 def keyAdmissionOk (sys : StarkSystem) : Bool :=
   systemAdmissible sys && pinningOk sys && mainWidthOk sys
+
+def checkKeyAdmissionWithListSize (listSize : Nat) (sys : StarkSystem) : Except String Unit := do
+  unless mainWidthOk sys do
+    throw "vk: key admission refused: circuit has main_width == 0 (violates Admissible.mainWidthOk)"
+  unless admissibleHeightOk sys do
+    throw s!"vk: key admission refused: preprocessed_height exceeds 2^{TWO_ADICITY - sys.params.logBlowup} (violates System.admissible heightOk)"
+  unless systemAdmissible sys do
+    throw "vk: key admission refused: system fails System.admissible (fixedOk / heightOk / lookupsPlainOk)"
+  unless pinningOkWithListSize listSize sys do
+    throw s!"vk: key admission refused: system fails Admissible.pinningOk at L={listSize} (exceeds Protocol v6 ROUND_BUDGET)"
 
 def checkKeyAdmission (sys : StarkSystem) : Except String Unit := do
   unless mainWidthOk sys do
@@ -1011,7 +1075,60 @@ def validateSystem (sys : StarkSystem) : Except String Unit := do
   unless sys.vkDigest == computed do
     throw "vk: vk_digest mismatch: serialized header digest does not match decoded circuits"
   checkPreprocessedTrailer sys
+  unless constraintsPlainOk sys do
+    throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
   checkKeyAdmission sys
+
+/-- Validate the **pinned Endpoint 1** Protocol `v6` security floor and return its exact CertiFRI
+Johnson list size `L ∈ {8, 10}` (`balanced` → `8`, `compact`/`ultraZk` → `10`). Explicitly rejects
+pinned `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`CertiFri.Stark.Preset.pinned .fast = false`), matching
+Rust `stark_key::security::check_with_shape_pinned`. -/
+def checkEp1PinnedSecurityFloor (p : StarkParams) : Except String Nat := do
+  unless Aiur.meetsEp1SecurityFloor p.toCommitment p.toFri &&
+      Aiur.meetsEp1PinnedProvedPreset p.toCommitment p.toFri do
+    throw s!"vk: FRI/commitment parameters fail pinned Endpoint 1 Protocol v6 preset \
+      (log_blowup={p.logBlowup}, cap_height={p.capHeight}, \
+       log_final_poly_len={p.logFinalPolyLen}, max_log_arity={p.maxLogArity}, \
+       num_queries={p.numQueries}, commit_pow={p.commitPowBits}, query_pow={p.queryPowBits}; \
+       only pinned balanced L=8 and compact/ultraZk L=10 are admitted, ep1Fast is unpinned-only)"
+  match Aiur.pinnedListSize? p.toCommitment p.toFri with
+  | some listSize => pure listSize
+  | none =>
+    throw "vk: pinned Endpoint 1 key has no admitted CertiFRI Johnson list size"
+
+/-- Validate all structural, pinned-EP1 preset (`L ∈ {8, 10}`), `vk_digest`, trailer,
+`constraintsPlainOk`, and `keyAdmissionOkWithListSize L` invariants of a decoded `StarkSystem`. -/
+def validateSystemPinnedEp1 (sys : StarkSystem) : Except String Unit := do
+  unless sys.params.stage1Pinning == 1 do
+    throw s!"vk: unsupported stage_1_pinning={sys.params.stage1Pinning}: production Protocol v6 keys require stage_1_pinning=1"
+  let listSize ← checkEp1PinnedSecurityFloor sys.params
+  unless sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS do
+    throw s!"vk: commit proof of work of {sys.params.commitPowBits} bits exceeds {MAX_PROOF_OF_WORK_BITS}"
+  unless sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS do
+    throw s!"vk: query proof of work of {sys.params.queryPowBits} bits exceeds {MAX_PROOF_OF_WORK_BITS}"
+  sys.circuits.toList.forM (validateCircuit sys.params.logBlowup)
+  let computed := computeVkDigest sys.circuits
+  unless sys.vkDigest == computed do
+    throw "vk: vk_digest mismatch: serialized header digest does not match decoded circuits"
+  checkPreprocessedTrailer sys
+  unless constraintsPlainOk sys do
+    throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
+  checkKeyAdmissionWithListSize listSize sys
+
+/-- Pure-Lean, zero-FFI **pinned Endpoint 1** Protocol `v6` verifying-key validator returning the
+decoded `StarkSystem` and its 32-byte raw BLAKE3 content digest (`hashBytes bytes`). Enforces
+`stage_1_pinning = 1`, `Aiur.meetsEp1PinnedProvedPreset` (`balanced` `L=8` / `ultraZk` `L=10`,
+rejecting pinned `ep1Fast`), `constraintsPlainOk`, and `keyAdmissionOkWithListSize L`. -/
+def validateV6PinnedEp1WithSystem (bytes : ByteArray) : Except String (StarkSystem × ByteArray) := do
+  let sys ← decodeRaw bytes
+  validateSystemPinnedEp1 sys
+  pure (sys, hashBytes bytes)
+
+/-- Pure-Lean, zero-FFI **pinned Endpoint 1** Protocol `v6` verifying-key validator, returning
+the 32-byte raw BLAKE3 content digest (`hashBytes bytes`). -/
+def validateV6PinnedEp1 (bytes : ByteArray) : Except String ByteArray := do
+  let (_, digest) ← validateV6PinnedEp1WithSystem bytes
+  pure digest
 
 /-- Pure-Lean, zero-FFI Protocol `v6` verifying-key validator returning the decoded
 `StarkSystem` and its 32-byte raw BLAKE3 content digest (`hashBytes bytes`). -/
@@ -1196,6 +1313,151 @@ theorem validateCircuit_sound {logBlowup : Nat} {c : SysCircuit}
   exact ⟨checkTopological_sound htopo, checkLookupsPlain_sound hlp,
     (respectsBlowupBudget_iff logBlowup c).mp hbb, hqf⟩
 
+private theorem checkKeyAdmissionWithListSize_sound {listSize : Nat} {sys : StarkSystem}
+    (h : checkKeyAdmissionWithListSize listSize sys = .ok ()) :
+    keyAdmissionOkWithListSize listSize sys = true := by
+  unfold checkKeyAdmissionWithListSize at h
+  have hmw : mainWidthOk sys = true := by
+    cases hm : mainWidthOk sys with
+    | true => rfl
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hmw, ↓reduceIte] at h
+  have hht : admissibleHeightOk sys = true := by
+    cases hh : admissibleHeightOk sys with
+    | true => rfl
+    | false =>
+      simp only [hh, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hht, ↓reduceIte] at h
+  have hadm : systemAdmissible sys = true := by
+    cases ha : systemAdmissible sys with
+    | true => rfl
+    | false =>
+      simp only [ha, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hadm, ↓reduceIte] at h
+  have hpin : pinningOkWithListSize listSize sys = true := by
+    cases hp : pinningOkWithListSize listSize sys with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+      cases h
+  simp [keyAdmissionOkWithListSize, hadm, hpin, hmw]
+
+/-- Every `StarkSystem` accepted by `validateSystemPinnedEp1` has `stage1Pinning = 1`, meets the
+pinned Endpoint 1 security floor and proved preset (`balanced` `L=8` or `ultraZk` `L=10`,
+explicitly rejecting pinned `ep1Fast`), has a verified canonical `vk_digest`, satisfies
+`constraintsPlainOk` and `keyAdmissionOkWithListSize listSize` at its exact preset `listSize`,
+and every circuit in it satisfies `Topological`, `LookupsPlain`, `quotientDegree ≤ 2^logBlowup`,
+and `quotientFits`. -/
+theorem validateSystemPinnedEp1_sound {sys : StarkSystem}
+    (h : validateSystemPinnedEp1 sys = .ok ()) :
+    sys.params.stage1Pinning = 1 ∧
+    Aiur.meetsEp1SecurityFloor sys.params.toCommitment sys.params.toFri = true ∧
+    Aiur.meetsEp1PinnedProvedPreset sys.params.toCommitment sys.params.toFri = true ∧
+    sys.vkDigest = computeVkDigest sys.circuits ∧
+    constraintsPlainOk sys = true ∧
+    (∃ listSize, Aiur.pinnedListSize? sys.params.toCommitment sys.params.toFri = some listSize ∧
+      keyAdmissionOkWithListSize listSize sys = true) ∧
+    ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+      c.quotientDegree ≤ 2 ^ sys.params.logBlowup ∧ quotientFits c = true := by
+  unfold validateSystemPinnedEp1 at h
+  have hpin : (sys.params.stage1Pinning == 1) = true := by
+    cases hp : (sys.params.stage1Pinning == 1) with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hpin, ↓reduceIte] at h
+  obtain ⟨listSize, hfloor, h1⟩ := except_bind_ok h
+  have hfl : Aiur.meetsEp1SecurityFloor sys.params.toCommitment sys.params.toFri = true ∧
+      Aiur.meetsEp1PinnedProvedPreset sys.params.toCommitment sys.params.toFri = true ∧
+      Aiur.pinnedListSize? sys.params.toCommitment sys.params.toFri = some listSize := by
+    unfold checkEp1PinnedSecurityFloor at hfloor
+    cases hf : (Aiur.meetsEp1SecurityFloor sys.params.toCommitment sys.params.toFri &&
+        Aiur.meetsEp1PinnedProvedPreset sys.params.toCommitment sys.params.toFri) with
+    | false =>
+      simp only [hf, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at hfloor
+      cases hfloor
+    | true =>
+      simp only [hf, ↓reduceIte] at hfloor
+      simp only [Bool.and_eq_true] at hf
+      cases hl : Aiur.pinnedListSize? sys.params.toCommitment sys.params.toFri with
+      | none =>
+        simp only [hl, throw, throwThe, MonadExceptOf.throw] at hfloor
+        cases hfloor
+      | some l =>
+        simp only [hl, pure, Except.pure, Except.ok.injEq] at hfloor
+        subst hfloor
+        exact ⟨hf.1, hf.2, rfl⟩
+  have hcp : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hc : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hc
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hcp, ↓reduceIte] at h1
+  have hqp : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hq : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hq
+    · simp only [hq, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hqp, ↓reduceIte] at h1
+  obtain ⟨_, hcs, h2⟩ := except_bind_ok h1
+  have hvk : (sys.vkDigest == computeVkDigest sys.circuits) = true := by
+    cases hv : (sys.vkDigest == computeVkDigest sys.circuits) with
+    | true => rfl
+    | false =>
+      simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h2
+      cases h2
+  simp only [hvk, ↓reduceIte] at h2
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  have hplain : constraintsPlainOk sys = true := by
+    cases hpl : constraintsPlainOk sys with
+    | true => rfl
+    | false =>
+      simp only [hpl, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h3
+      cases h3
+  simp only [hplain, ↓reduceIte] at h3
+  refine ⟨beq_iff_eq.mp hpin, hfl.1, hfl.2.1, byteArray_eq_of_beq hvk, hplain,
+    ⟨listSize, hfl.2.2, checkKeyAdmissionWithListSize_sound h3⟩, fun c hc => ?_⟩
+  have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
+  exact validateCircuit_sound (forM_except_ok_forall hcs c hmem)
+
+/-- **End-to-end soundness of `StarkKey.validateV6PinnedEp1`.** -/
+theorem validateV6PinnedEp1_sound {bytes digest : ByteArray}
+    (h : validateV6PinnedEp1 bytes = .ok digest) :
+    digest.size = 32 ∧
+    digest = hashBytes bytes ∧
+    ∃ sys, decodeRaw bytes = .ok sys ∧
+      sys.params.stage1Pinning = 1 ∧
+      Aiur.meetsEp1SecurityFloor sys.params.toCommitment sys.params.toFri = true ∧
+      Aiur.meetsEp1PinnedProvedPreset sys.params.toCommitment sys.params.toFri = true ∧
+      sys.vkDigest = computeVkDigest sys.circuits ∧
+      constraintsPlainOk sys = true ∧
+      (∃ listSize, Aiur.pinnedListSize? sys.params.toCommitment sys.params.toFri = some listSize ∧
+        keyAdmissionOkWithListSize listSize sys = true) ∧
+      ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+        c.quotientDegree ≤ 2 ^ sys.params.logBlowup ∧ quotientFits c = true := by
+  unfold validateV6PinnedEp1 validateV6PinnedEp1WithSystem at h
+  obtain ⟨⟨sys, d⟩, hsysd, hret⟩ := except_bind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq] at hret
+  subst hret
+  obtain ⟨s, hdec, h1⟩ := except_bind_ok hsysd
+  obtain ⟨_, hval, h2⟩ := except_bind_ok h1
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨hpin, hfl, hpre, hvk, hpl, hka, hcircs⟩ := validateSystemPinnedEp1_sound hval
+  exact ⟨hashBytes_size bytes, rfl, s, hdec, hpin, hfl, hpre, hvk, hpl, hka, hcircs⟩
+
 private theorem checkKeyAdmission_sound {sys : StarkSystem} (h : checkKeyAdmission sys = .ok ()) :
     keyAdmissionOk sys = true := by
   unfold checkKeyAdmission at h
@@ -1280,10 +1542,71 @@ theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok (
         bind, Except.bind] at h2
       cases h2
   simp only [hvk, ↓reduceIte] at h2
-  obtain ⟨_, _, hka⟩ := except_bind_ok h2
-  refine ⟨hfl, byteArray_eq_of_beq hvk, checkKeyAdmission_sound hka, fun c hc => ?_⟩
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  have hplain : constraintsPlainOk sys = true := by
+    cases hpl : constraintsPlainOk sys with
+    | true => rfl
+    | false =>
+      simp only [hpl, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h3
+      cases h3
+  simp only [hplain, ↓reduceIte] at h3
+  refine ⟨hfl, byteArray_eq_of_beq hvk, checkKeyAdmission_sound h3, fun c hc => ?_⟩
   have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
   exact validateCircuit_sound (forM_except_ok_forall hcs c hmem)
+
+/-- Every `StarkSystem` accepted by `validateSystem` satisfies exact
+`Admissible.constraintsPlainOk` (`∀ c ∈ sys.circuits, ∀ z ∈ c.zeros, z < plainPrefixLen c.nodes`). -/
+theorem validateSystem_constraintsPlainOk {sys : StarkSystem} (h : validateSystem sys = .ok ()) :
+    constraintsPlainOk sys = true := by
+  unfold validateSystem at h
+  have hpin : (sys.params.stage1Pinning == 1) = true := by
+    cases hp : (sys.params.stage1Pinning == 1) with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hpin, ↓reduceIte] at h
+  obtain ⟨_, _, h1⟩ := except_bind_ok h
+  have hcp : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hc : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hc
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hcp, ↓reduceIte] at h1
+  have hqp : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hq : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hq
+    · simp only [hq, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hqp, ↓reduceIte] at h1
+  obtain ⟨_, _, h2⟩ := except_bind_ok h1
+  have hvk : (sys.vkDigest == computeVkDigest sys.circuits) = true := by
+    cases hv : (sys.vkDigest == computeVkDigest sys.circuits) with
+    | true => rfl
+    | false =>
+      simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h2
+      cases h2
+  simp only [hvk, ↓reduceIte] at h2
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  cases hpl : constraintsPlainOk sys with
+  | true => rfl
+  | false =>
+    simp only [hpl, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+      bind, Except.bind] at h3
+    cases h3
+
+/-- Every verifying key accepted by `validateV6` decodes to a `StarkSystem` satisfying exact
+`Admissible.constraintsPlainOk`. -/
+theorem validateV6_constraintsPlainOk {bytes digest : ByteArray} (h : validateV6 bytes = .ok digest) :
+    ∃ sys, decodeRaw bytes = .ok sys ∧ constraintsPlainOk sys = true := by
+  unfold validateV6 validateV6WithSystem at h
+  obtain ⟨⟨sys, d⟩, hsysd, _⟩ := except_bind_ok h
+  obtain ⟨s, hdec, h1⟩ := except_bind_ok hsysd
+  obtain ⟨_, hval, _⟩ := except_bind_ok h1
+  exact ⟨s, hdec, validateSystem_constraintsPlainOk hval⟩
 
 /-- **End-to-end soundness of `StarkKey.validateV6`:**
 whenever `validateV6 bytes = .ok digest`, `digest` is the exact 32-byte pure-Lean BLAKE3
@@ -1335,6 +1658,73 @@ theorem validateV6_rejects_horner_header :
 
 def pushU16LE (buf : ByteArray) (n : Nat) : ByteArray :=
   (buf.push (n &&& 0xFF).toUInt8).push ((n >>> 8) &&& 0xFF).toUInt8
+
+/-- Serialize a single-circuit **Endpoint 1** (`lb=4, lfp=8, mla=3, cpow=0`) Protocol `v6`
+verifying key with canonical `vk_digest` for unit & adversarial negative testing. -/
+def encodeSingleCircuitV6Ep1Vk (c : SysCircuit) (numQueries queryPowBits : Nat)
+    (stage1Pinning : Nat := 1) : ByteArray := Id.run do
+  let vkDigest := computeVkDigest #[c]
+  let mut buf := ByteArray.empty
+  buf := pushU16LE buf 7
+  buf := pushU16LE buf 3
+  buf := pushU16LE buf 1
+  buf := buf ++ vkDigest
+  buf := pushU16LE buf 4
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 8
+  buf := pushU16LE buf 3
+  buf := pushU16LE buf numQueries
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf queryPowBits
+  buf := pushU16LE buf stage1Pinning
+  buf := pushU16LE buf 1
+  buf := pushU16LE buf c.mainWidth
+  buf := pushU16LE buf c.preprocessedWidth
+  buf := pushU32LE buf c.preprocessedHeight
+  buf := pushU16LE buf c.maxConstraintDegree
+  buf := buf.push c.lookupGroupSize.toUInt8
+  buf := pushU16LE buf c.nodes.size
+  buf := pushU16LE buf c.lookupPrefixLen
+  for node in c.nodes do
+    match node with
+    | .const v =>
+      if v.toNat ≤ 0xFFFF then
+        buf := pushU16LE (buf.push 0) v.toNat
+      else
+        buf := pushU64LE (buf.push 1) v.toNat
+    | .publicInput idx =>
+      buf := (buf.push 2).push idx.toUInt8
+    | .isFirstRow => buf := buf.push 3
+    | .isLastRow => buf := buf.push 4
+    | .isTransition => buf := buf.push 5
+    | .add a b => buf := pushU16LE (pushU16LE (buf.push 6) a) b
+    | .sub a b => buf := pushU16LE (pushU16LE (buf.push 7) a) b
+    | .mul a b => buf := pushU16LE (pushU16LE (buf.push 8) a) b
+    | .neg a => buf := pushU16LE (buf.push 9) a
+    | .var .preprocessed .current col => buf := pushU16LE (buf.push 10) col
+    | .var .preprocessed .next col => buf := pushU16LE (buf.push 11) col
+    | .var .main .current col => buf := pushU16LE (buf.push 12) col
+    | .var .main .next col => buf := pushU16LE (buf.push 13) col
+    | .var .stage2 .current col => buf := pushU16LE (buf.push 14) col
+    | .var .stage2 .next col => buf := pushU16LE (buf.push 15) col
+  buf := pushU16LE buf c.zeros.size
+  for z in c.zeros do
+    buf := pushU16LE buf z
+  buf := pushU16LE buf c.lookups.size
+  for l in c.lookups do
+    buf := pushU16LE buf l.multiplicity
+    buf := pushU16LE buf l.args.size
+    for a in l.args do
+      buf := pushU16LE buf a
+  if c.preprocessedHeight > 0 then
+    buf := buf.push 1
+    buf := pushU16LE buf 1
+    buf := buf ++ ⟨Array.replicate 32 0x11⟩
+    buf := pushU16LE buf 0
+  else
+    buf := buf.push 0
+    buf := pushU16LE buf NO_PREP_INDEX
+  return buf
 
 /-- Serialize a single-circuit Protocol `v6` verifying key with canonical `vk_digest`
 and default 128-bit floor parameters (`log_blowup`, `cap_height = 0`, `num_queries = 128`,
@@ -1634,6 +2024,96 @@ def runSelfTests : Except String Unit := do
   }
   unless (validateExternalDynamicVkV6 okFixedTable).isOk do
     throw "validateExternalDynamicVkV6 rejected read-only fixed-table external VK"
+  -- 11. Wave 17 Finding 20 / 18A: pinned EP1 validation (`balanced` L=8, `ultraZk` L=10,
+  -- rejecting pinned `ep1Fast`, unpinned keys, `mainWidth=0`, `prepHeight=2^29`, `Stage2`-in-zeros,
+  -- and exact L=5/L=8/L=10 `zetaBound` drift controls).
+  let ep1Simple : SysCircuit := {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    nodes := #[.var .main .current 0], zeros := #[], lookups := #[]
+  }
+  unless (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk ep1Simple 58 28 1)).isOk do
+    throw "validateV6PinnedEp1 rejected valid pinned balanced (L=8) VK"
+  unless (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk ep1Simple 55 30 1)).isOk do
+    throw "validateV6PinnedEp1 rejected valid pinned compact/ultraZk (L=10) VK"
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk ep1Simple 62 24 1)).isOk then
+    throw "validateV6PinnedEp1 accepted pinned ep1Fast (Preset.pinned .fast = false)"
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk ep1Simple 58 28 0)).isOk then
+    throw "validateV6PinnedEp1 accepted unpinned balanced (stage_1_pinning = 0)"
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk { ep1Simple with mainWidth := 0, nodes := #[], lookupPrefixLen := 0 } 58 28 1)).isOk then
+    throw "validateV6PinnedEp1 accepted mainWidth = 0"
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk { ep1Simple with preprocessedWidth := 1, preprocessedHeight := 2 ^ 29 } 58 28 1)).isOk then
+    throw "validateV6PinnedEp1 accepted preprocessedHeight = 2^29 > 2^(32 - 4)"
+  -- Exact L=8 vs L=10 `zetaBound` drift control: degree `11 * 2^28` passes L=8 (`balanced`),
+  -- fails L=10 (`ultraZk`); degree `15 * 2^28` passes L=5 (wrongly) and fails L=8 (`balanced`).
+  let mut driftNodes : Array GraphNode := #[.var .main .current 0]
+  for i in [0:28] do
+    driftNodes := driftNodes.push (.mul i i) -- node 28: deg 2^28
+  driftNodes := driftNodes.push (.mul 28 28) -- node 29: 2 * 2^28
+  driftNodes := driftNodes.push (.mul 29 29) -- node 30: 4 * 2^28
+  driftNodes := driftNodes.push (.mul 30 30) -- node 31: 8 * 2^28
+  driftNodes := driftNodes.push (.mul 31 29) -- node 32: 10 * 2^28
+  let deg11Nodes := driftNodes.push (.mul 32 28) -- node 33: 11 * 2^28
+  let cDeg11 : SysCircuit := {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := deg11Nodes, zeros := #[], lookups := #[]
+  }
+  unless (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk cDeg11 58 28 1)).isOk do
+    throw "validateV6PinnedEp1 rejected degree 11*2^28 key valid at L=8 (balanced)"
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk cDeg11 55 30 1)).isOk then
+    throw "validateV6PinnedEp1 accepted degree 11*2^28 key exceeding L=10 (ultraZk) budget"
+  let deg15Nodes := driftNodes.push (.mul 31 30) |>.push (.mul 33 29) |>.push (.mul 34 28) -- 15 * 2^28
+  let cDeg15 : SysCircuit := {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := deg15Nodes, zeros := #[], lookups := #[]
+  }
+  if (validateV6PinnedEp1 (encodeSingleCircuitV6Ep1Vk cDeg15 58 28 1)).isOk then
+    throw "validateV6PinnedEp1 accepted degree 15*2^28 key exceeding L=8 (balanced) budget"
+  -- 12. Wave 17 Finding 30: exact `Admissible.constraintsPlainOk` on `validateV6` and
+  -- `validateExternalDynamicVkV6` (rejecting BOTH `Public(_)` in `zeros` AND unused
+  -- `Public`/`Stage2` nodes placed before a plain zero root).
+  let f30PublicInZerosVk := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
+    zeros := #[2], lookups := #[]
+  }
+  if (validateV6 f30PublicInZerosVk).isOk then
+    throw "validateV6 accepted Public(6) in zeros (Finding 30 regression)"
+  if (validateExternalDynamicVkV6 f30PublicInZerosVk).isOk then
+    throw "validateExternalDynamicVkV6 accepted Public(6) in zeros (Finding 30 regression)"
+  let f30UnusedPublicBeforeZeroVk := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.publicInput 0, .var .main .current 0],
+    zeros := #[1], lookups := #[]
+  }
+  if (validateV6 f30UnusedPublicBeforeZeroVk).isOk then
+    throw "validateV6 accepted unused Public(0) before plain zero root (Finding 30 regression)"
+  if (validateExternalDynamicVkV6 f30UnusedPublicBeforeZeroVk).isOk then
+    throw "validateExternalDynamicVkV6 accepted unused Public(0) before plain zero root (Finding 30 regression)"
+  let f30UnusedStage2BeforeZeroVk := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .stage2 .current 0, .var .main .current 0],
+    zeros := #[1], lookups := #[]
+  }
+  if (validateV6 f30UnusedStage2BeforeZeroVk).isOk then
+    throw "validateV6 accepted unused Stage2(0) before plain zero root (Finding 30 regression)"
+  if (validateExternalDynamicVkV6 f30UnusedStage2BeforeZeroVk).isOk then
+    throw "validateExternalDynamicVkV6 accepted unused Stage2(0) before plain zero root (Finding 30 regression)"
+  let f30PlainZeroTrailingPublicVk := encodeSingleCircuitV6Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    nodes := #[.var .main .current 0, .publicInput 0],
+    zeros := #[0], lookups := #[]
+  }
+  unless (validateV6 f30PlainZeroTrailingPublicVk).isOk do
+    throw "validateV6 rejected valid plain zero root followed by trailing unused Public(0)"
+  unless (validateExternalDynamicVkV6 f30PlainZeroTrailingPublicVk).isOk do
+    throw "validateExternalDynamicVkV6 rejected valid plain zero root followed by trailing unused Public(0)"
   pure ()
 
 /-- Soundness of `validateExternalDynamicVkV6`: any accepted external dynamic VK passes
@@ -1690,6 +2170,49 @@ theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
     ],
     zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
   } == false
+
+-- Finding 30 executable `#guard` controls: exact `Admissible.constraintsPlainOk` on
+-- `validateV6` and `validateExternalDynamicVkV6` (rejecting BOTH `Public(6)` in `zeros`
+-- AND unused `Public(0)`/`Stage2(0)` placed before a plain zero root).
+private def f30PublicInZerosSys : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
+    zeros := #[2], lookups := #[] }
+
+private def f30UnusedPublicBeforeZeroSys : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.publicInput 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30UnusedStage2BeforeZeroSys : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .stage2 .current 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30PlainZeroTrailingPublicSys : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    nodes := #[.var .main .current 0, .publicInput 0],
+    zeros := #[0], lookups := #[] }
+
+private def f30MkSys (c : SysCircuit) : StarkSystem :=
+  { vkDigest := default
+    params :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
+        numQueries := 128, commitPowBits := 0, queryPowBits := 20, stage1Pinning := 1 }
+    circuits := #[c]
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+-- Pure-AST `#guard` controls (byte-level `validateV6` / `validateExternalDynamicVkV6`
+-- `#guard`s live in non-`module` `Tests/Ix/PureVerifyCli.lean` + `runSelfTests` above).
+#guard constraintsPlainOk (f30MkSys f30PublicInZerosSys) == false
+#guard constraintsPlainOk (f30MkSys f30UnusedPublicBeforeZeroSys) == false
+#guard constraintsPlainOk (f30MkSys f30UnusedStage2BeforeZeroSys) == false
+#guard constraintsPlainOk (f30MkSys f30PlainZeroTrailingPublicSys) == true
 
 end Ix.Cert.MultiStark.StarkKey
 

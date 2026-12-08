@@ -1123,16 +1123,20 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   })
 }
 
-/// Reject graphs multi-stark's compiler cannot produce for an Aiur key:
+/// Reject graphs multi-stark's compiler cannot produce for an Aiur key or
+/// that violate `CertiFri.Stark.Admissible.constraintsPlainOk`:
 /// - lookup expressions are compiled in a context that reads the preprocessed
 ///   and main traces only (`multi_stark::graph`, `Context::Lookup`): a public
 ///   value, a row selector or a stage-2 column there is a compile error. Every
 ///   node a lookup reaches lies in the prefix (lookup roots are inside it,
 ///   checked by the caller, and children precede parents), and the compiler
 ///   interns nothing else there, so the whole prefix is checked;
-/// - a base constraint that reads stage 2 is a compile error
-///   (`Stage2InBaseContext`), and Aiur keys carry no extension constraints,
-///   so no constraint root may reach a stage-2 column.
+/// - every constraint root in `zeros` must lie strictly inside the plain
+///   prefix (`z < plain_prefix_len(nodes)`), where `plain_prefix_len` stops at
+///   the first `Node::Var(Stage2)` or `Node::Public(_)`. Because children
+///   precede parents (checked by `recompute_degrees`), this enforces both that
+///   no constraint root reaches a stage-2 column or public value and that no
+///   unused stage-2/public node precedes a constraint root.
 fn check_compiler_contexts(
   nodes: &[Node<Val>],
   zeros: &[NodeId],
@@ -1155,29 +1159,23 @@ fn check_compiler_contexts(
       ));
     }
   }
-  // Mark the nodes reachable from a constraint root; children precede parents
-  // (checked by `recompute_degrees`), so one descending sweep suffices.
-  let mut reached = vec![false; nodes.len()];
+  let plain_len = admission::plain_prefix_len(nodes);
   for z in zeros {
-    reached[z.0 as usize] = true;
-  }
-  for id in (0..nodes.len()).rev() {
-    if !reached[id] {
-      continue;
-    }
-    match nodes[id] {
-      Node::Var(col) if col.source == Source::Stage2 => {
-        return Err(format!(
-          "constraint node {id} reads stage-2 column {}, which an Aiur constraint may not read",
-          col.index
-        ));
-      },
-      Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
-        reached[a.0 as usize] = true;
-        reached[b.0 as usize] = true;
-      },
-      Node::Neg(a) => reached[a.0 as usize] = true,
-      _ => {},
+    if z.index() >= plain_len {
+      let blocker = match nodes.get(plain_len) {
+        Some(Node::Var(col)) if col.source == Source::Stage2 => {
+          format!("stage-2 column {} at node {plain_len}", col.index)
+        },
+        Some(Node::Public(idx)) => {
+          format!("public value {idx} at node {plain_len}")
+        },
+        _ => format!("non-plain node {plain_len}"),
+      };
+      return Err(format!(
+        "constraint zero root {} lies at or after plain prefix length {plain_len} \
+         (blocked by {blocker}), violating Admissible.constraintsPlainOk",
+        z.0
+      ));
     }
   }
   Ok(())
@@ -1208,9 +1206,10 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Decoded, String> {
 }
 
 /// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, enforcing the
-/// Protocol v6 128-bit security floor under an explicit FRI shape limit
-/// ([`security::check_with_shape`]), such as compact 8-ary normalized roots
-/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+/// Protocol v6 128-bit security floor for pinned keys under an explicit FRI
+/// shape limit ([`security::check_with_shape_pinned`]), such as compact 8-ary
+/// pinned intermediate hops (`max_log_arity <= 3`, `log_final_poly_len <= 8`,
+/// `cap_height == 0`; admits `balanced` and `ultraZk`, rejects `fast`).
 pub fn from_bytes_with_shape(
   bytes: &[u8],
   shape: security::ShapeLimits,
@@ -1266,7 +1265,11 @@ fn decode(
     return Err(format!("bad stage-1 pinning flag {pinning_flag}: expected 1"));
   }
   if let Some(shape) = floor {
-    security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
+    security::check_with_shape_pinned(
+      &commitment_parameters,
+      &fri_parameters,
+      shape,
+    )?;
   } else {
     // The waiver lifts the security floor only. Proof-of-work counts above
     // the cap would abort the verifier's grinding check (`sample_bits`), and
@@ -1407,7 +1410,11 @@ fn decode(
     },
   }
   r.done("vk")?;
-  let budget = admission::row_budget(&circuits);
+  let budget = admission::row_budget_for_params(
+    &circuits,
+    commitment_parameters,
+    fri_parameters,
+  );
   let system = System {
     config: AiurConfig::new(commitment_parameters, fri_parameters)
       .with_stage_1_pinning(true)
@@ -1993,7 +2000,49 @@ mod tests {
       raw_single_circuit_vk(1, 2, &[(14, &idx0), (8, &mul), (9, &neg)], &[2]);
     let err = from_bytes(&bytes).err().expect("accepted reachable stage 2");
     assert!(err.contains("stage-2"), "{err}");
-    // An honest key, and selectors and publics in constraints, still decode.
+    // Finding 30: `Public(_)` inside `zeros` (directly or reached through an op)
+    // and any unused `Public(_)` or `Stage2` node placed before a `zeros` root
+    // MUST be rejected under `Admissible.constraintsPlainOk`.
+    let pub0 = [0u8];
+    let bytes = raw_single_circuit_vk(1, 0, &[(2, &pub0)], &[0]);
+    let err =
+      from_bytes(&bytes).err().expect("accepted Public(0) directly in zeros");
+    assert!(err.contains("public value 0"), "{err}");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+    assert!(from_bytes_below_floor(&bytes).is_err());
+
+    let bytes = raw_single_circuit_vk(
+      1,
+      1,
+      &[(12, &idx0), (2, &pub0), (8, &[0, 0, 1, 0])],
+      &[2],
+    );
+    let err = from_bytes(&bytes)
+      .err()
+      .expect("accepted Public(0) reached through Mul in zeros");
+    assert!(err.contains("public value 0"), "{err}");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // Unused `Public(0)` placed at node 0 before a plain zero root at node 1.
+    let bytes =
+      raw_single_circuit_vk(1, 1, &[(2, &pub0), (12, &idx0)], &[1]);
+    let err = from_bytes(&bytes)
+      .err()
+      .expect("accepted unused Public(0) before plain zero root");
+    assert!(err.contains("public value 0"), "{err}");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // Unused `Stage2(0)` placed at node 0 before a plain zero root at node 1.
+    let bytes =
+      raw_single_circuit_vk(1, 1, &[(14, &idx0), (12, &idx0)], &[1]);
+    let err = from_bytes(&bytes)
+      .err()
+      .expect("accepted unused Stage2(0) before plain zero root");
+    assert!(err.contains("stage-2"), "{err}");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // An honest key, selectors in constraints, and plain zero roots placed
+    // strictly before any unused trailing non-plain node still decode.
     from_bytes(&encoded()).unwrap();
     let bytes = raw_single_circuit_vk(
       1,
@@ -2001,6 +2050,9 @@ mod tests {
       &[(12, &idx0), (3, &[]), (8, &[0, 0, 1, 0])],
       &[2],
     );
+    from_bytes(&bytes).unwrap();
+    let bytes =
+      raw_single_circuit_vk(1, 1, &[(12, &idx0), (2, &pub0)], &[0]);
     from_bytes(&bytes).unwrap();
   }
 
@@ -2131,5 +2183,81 @@ mod tests {
     );
     from_bytes(&bytes_d5)
       .expect("quotient_degree 4 <= 2^2 must pass from_bytes");
+  }
+
+  /// Finding 18A regression: `from_bytes_with_shape` decodes pinned (`stage_1_pinning = 1`)
+  /// keys, so it MUST reject `COMPACT_400KB_FAST` `(4, 8, 3, 62, 0, 24)` while accepting
+  /// `COMPACT_400KB_BALANCED` `(4, 8, 3, 58, 0, 28)` (setting `L = 8`, `C(8,2) = 28` row
+  /// budget) and `ULTRA_COMPACT_400KB_ZK` `(4, 8, 3, 55, 0, 30)` (setting `L = 10`,
+  /// `C(10,2) = 45` row budget).
+  #[test]
+  fn from_bytes_with_shape_rejects_pinned_fast_and_enforces_preset_row_budgets()
+  {
+    let wide = security::ShapeLimits {
+      max_log_arity: 3,
+      max_log_final_poly_len: 8,
+    };
+    let encode_pinned_preset =
+      |(lb, lfp, mla, q, cpow, qpow): (usize, usize, usize, usize, usize, usize)| {
+        let cp = CommitmentParameters { log_blowup: lb, cap_height: 0 };
+        let fp = FriParameters {
+          log_final_poly_len: lfp,
+          max_log_arity: mla,
+          num_queries: q,
+          commit_proof_of_work_bits: cpow,
+          query_proof_of_work_bits: qpow,
+        };
+        let system = System::new(
+          AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+          [CircuitInputs {
+            main_width: 3,
+            constraints: vec![Expr::main(0) * Expr::main(1) - Expr::main(2)],
+            ..Default::default()
+          }],
+        )
+        .0;
+        to_bytes(&system, cp, fp)
+      };
+
+    // Pinned COMPACT_400KB_FAST MUST be rejected by from_bytes_with_shape.
+    let fast_bytes = encode_pinned_preset(security::EP1_FAST_PRESET);
+    let err = from_bytes_with_shape(&fast_bytes, wide)
+      .err()
+      .expect("from_bytes_with_shape accepted pinned COMPACT_400KB_FAST");
+    assert!(err.contains("compact400KBFast"), "{err}");
+
+    // Pinned COMPACT_400KB_BALANCED MUST be accepted with L = 8 (C(8,2) = 28).
+    let balanced_bytes = encode_pinned_preset(security::EP1_BALANCED_PRESET);
+    let (balanced_sys, _, _) =
+      from_bytes_with_shape(&balanced_bytes, wide).expect("balanced pinned");
+    let balanced_budget = balanced_sys
+      .config
+      .batch_row_budget()
+      .expect("balanced pinned budget");
+    assert_eq!(balanced_budget.rows, admission::ROUND_BUDGET / 28);
+    assert_eq!(
+      balanced_budget.rows,
+      admission::rows_budget_for_list_size(admission::EP1_BALANCED_LIST_SIZE)
+    );
+
+    // Pinned ULTRA_COMPACT_400KB_ZK MUST be accepted with L = 10 (C(10,2) = 45).
+    let ultra_bytes = encode_pinned_preset(security::EP1_ULTRA_ZK_PRESET);
+    let (ultra_sys, _, _) =
+      from_bytes_with_shape(&ultra_bytes, wide).expect("ultraZk pinned");
+    let ultra_budget =
+      ultra_sys.config.batch_row_budget().expect("ultraZk pinned budget");
+    assert_eq!(ultra_budget.rows, admission::ROUND_BUDGET / 45);
+    assert_eq!(
+      ultra_budget.rows,
+      admission::rows_budget_for_list_size(admission::EP1_ULTRA_ZK_LIST_SIZE)
+    );
+
+    // Binary inner preset keeps L = 5 (C(5,2) = 10).
+    let binary_bytes = encode_pinned_preset((2, 0, 1, 128, 0, 20));
+    let (binary_sys, _, _) = from_bytes(&binary_bytes).expect("binary pinned");
+    assert_eq!(
+      binary_sys.config.batch_row_budget().unwrap().rows,
+      admission::ROWS_BUDGET
+    );
   }
 }

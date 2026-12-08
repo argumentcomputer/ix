@@ -353,12 +353,17 @@ theorems are stated for, and every runtime key floor requires one of them as wel
   `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_*`, hypotheses `hbl`, `hqn`,
   `hqpow`) and of `verifyBytesPinned_soundness_v6_553_keyed_133` (`Ix.Cert.Release05`,
   `InnerV6ShapeBounds.{hlogBlowup, hnumQueries, hqueryPow}`).
-* Endpoint 1 8-ary keys: exactly one of the three shipped profiles above, the
-  `CertiFri.FriParams.{compact400KBBalanced, compact400KBFast, ultraCompact400KBZk}` of
-  `verifyBytesPinned_soundness_ep1{Balanced,Fast,Compact}_keyed_133_bounded`
-  (`Ix.Cert.Release05.ParamBridge.ep1*_toCertiFriParams_eq`). -/
+* Endpoint 1 8-ary keys:
+  - **Terminal unpinned one-shard hops (`meetsEp1UnpinnedProvedPreset` / `meetsEp1ProvedPreset`):**
+    all three shipped profiles (`compact400KBBalanced` `L = 8`, `compact400KBFast` `L = 8`,
+    `ultraCompact400KBZk` `L = 10`; `Ix.Cert.Release05.ParamBridge.ep1*_toCertiFriParams_eq`).
+  - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `CertiFri.Stark.Preset.pinned = true`):**
+    ONLY `compact400KBBalanced` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
+    `ultraCompact400KBZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`). Explicitly
+    excludes `compact400KBFast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`),
+    matching Rust `stark_key::security::EP1_PINNED_PRESETS`. -/
 
-/-- The inner binary preset of the pinned soundness theorems. -/
+/-- The inner binary preset of the pinned soundness theorems (`L = 5`, `C(5,2) = 10`). -/
 def meetsInnerProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   commitment.capHeight == 0 &&
     fri.logFinalPolyLen == 0 &&
@@ -377,13 +382,51 @@ def isEp1Profile (pc : CommitmentParameters) (pf : FriParameters)
     fri.commitProofOfWorkBits == pf.commitProofOfWorkBits &&
     fri.queryProofOfWorkBits == pf.queryProofOfWorkBits
 
-/-- The Endpoint 1 presets of the pinned soundness theorems: one of the three shipped profiles. -/
+/-- The Endpoint 1 presets for **terminal unpinned** one-shard outer hops: all three shipped
+profiles (`balanced` `L=8`, `fast` `L=8`, `compact`/`ultraZk` `L=10`), matching Rust
+`stark_key::security::EP1_UNPINNED_PRESETS`. -/
+def meetsEp1UnpinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
+    isEp1Profile ep1FastCommitmentParameters ep1FastFriParameters commitment fri ||
+    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
+
+/-- The Endpoint 1 presets for **stage-1 pinned** keys (`CertiFri.Stark.Preset.pinned = true`),
+matching Rust `stark_key::security::EP1_PINNED_PRESETS`: ONLY `balanced` `(4, 8, 3, 58, 0, 28)`
+(`L = 8`) and `compact`/`ultraZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`). Explicitly rejects
+`ep1Fast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`). -/
+def meetsEp1PinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
+    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
+
+/-- The Endpoint 1 presets for unpinned terminal hops (alias of `meetsEp1UnpinnedProvedPreset`,
+preserved for `OuterCompact` compatibility). For stage-1 pinned keys use
+`meetsEp1PinnedProvedPreset`. -/
 def meetsEp1ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
     isEp1Profile ep1FastCommitmentParameters ep1FastFriParameters commitment fri ||
     isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
 
-/-- A parameter set some pinned soundness theorem covers. -/
+/-- A parameter set covered by a CertiFRI **stage-1 pinned** soundness theorem
+(`CertiFri.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
+(`balanced` `L = 8`, `compact`/`ultraZk` `L = 10`). Explicitly rejects pinned `ep1Fast`. -/
+def meetsPinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  meetsInnerProvedPreset commitment fri || meetsEp1PinnedProvedPreset commitment fri
+
+/-- Exact CertiFRI Johnson list bound `L` (`CertiFri.Stark.Preset.listBound`) for a **stage-1
+pinned** Protocol `v6` parameter set (`stage_1_pinning = 1`), matching Rust
+`stark_key::admission::list_size_for_params(..., true)`:
+- inner binary proved preset (`lb = 2, lfp = 0, mla = 1, q ≥ 128, cpow ≤ 32, qpow = 20`) → `some 5`;
+- Endpoint 1 `balanced` `(4, 8, 3, 58, 0, 28)` → `some 8`;
+- Endpoint 1 `compact`/`ultraZk` `(4, 8, 3, 55, 0, 30)` → `some 10`;
+- everything else (including `ep1Fast` `(4, 8, 3, 62, 0, 24)`) → `none`. -/
+def pinnedListSize? (commitment : CommitmentParameters) (fri : FriParameters) : Option Nat :=
+  if meetsInnerProvedPreset commitment fri then some 5
+  else if isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri then some 8
+  else if isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri then some 10
+  else none
+
+/-- A parameter set some proved preset (inner pinned or unpinned Endpoint 1) covers. For
+stage-1 pinned keys, use `meetsPinnedProvedPreset` (which rejects `ep1Fast`). -/
 def meetsProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   meetsInnerProvedPreset commitment fri || meetsEp1ProvedPreset commitment fri
 
@@ -395,6 +438,20 @@ theorem ep1_profiles_meet_proved_preset :
     meetsEp1ProvedPreset ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
     meetsEp1ProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true ∧
     meetsEp1ProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
+  decide
+
+theorem ep1_pinned_preset_split :
+    meetsEp1PinnedProvedPreset ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
+    meetsEp1PinnedProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true ∧
+    meetsEp1PinnedProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = false ∧
+    meetsEp1UnpinnedProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true := by
+  decide
+
+theorem pinned_list_size_presets :
+    pinnedListSize? defaultCommitmentParameters defaultFriParameters = some 5 ∧
+    pinnedListSize? ep1BalancedCommitmentParameters ep1BalancedFriParameters = some 8 ∧
+    pinnedListSize? ep1CompactCommitmentParameters ep1CompactFriParameters = some 10 ∧
+    pinnedListSize? ep1FastCommitmentParameters ep1FastFriParameters = none := by
   decide
 
 /-- The review's example (M-2): `(2, 114, 0, 20)` passes the heuristic floor, not the preset. -/

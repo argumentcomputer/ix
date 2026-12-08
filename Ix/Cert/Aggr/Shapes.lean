@@ -183,7 +183,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "7890cda668709d94c67bb8c5a5095112a4ec931ccc344a2c8c9a24a10e3aa4fa"
+  "f04a13a897e0de72095ba6112a8bcf7fbd812e9c1045aac7d62e10ee78389267"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
@@ -209,7 +209,8 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
      "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 11 &&
+     "StarkVerifier::assert_unsegmented_rom_shards_ok",
+     "StarkVerifier::ext_is_zero"] 12 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
     ["UInt32::less_than_fields"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
@@ -226,8 +227,10 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
      "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18 &&
   !hasModuleFunction prog "Aggregation" "aggr_parse_eval" &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 7 &&
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_system" ["assert_circuits_qd_ok"] 7 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 9 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 29
 
 /-- Kernel-checked AST pin of the deployed `MultiStark.aggregateSource`. -/
 theorem aggregateSource_ast_pinned :
@@ -281,6 +284,8 @@ theorem aggregateProgram_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
   have hsrc := aggregateSource_ast_pinned
@@ -294,7 +299,8 @@ theorem aggregateProgram_ast_pinned :
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
      "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 11
+     "StarkVerifier::assert_unsegmented_rom_shards_ok",
+     "StarkVerifier::ext_is_zero"] 12
   have h4 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_assert_security_envelope" ["UInt32::less_than_fields"] 11
   have h5 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
@@ -315,14 +321,18 @@ theorem aggregateProgram_ast_pinned :
      "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18
   have h10 := hasModuleFunction_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_parse_eval"
+  have h10a := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 7
+  have h10b := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "SystemDeserialize" "read_system" ["assert_circuits_qd_ok"] 7
   have h11 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6
+    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 9
   have h12 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
-  unfold fnHasCallsAndAsserts at h1 h2 h3 h4 h5 h6 h7 h8 h9 h11 h12
+    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 29
+  unfold fnHasCallsAndAsserts at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10a h10b h11 h12
   unfold hasModuleFunction at h10
   unfold Modules.Program.toField
-  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12]
+  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h10a, h10b, h11, h12]
   exact hsrc
 
 /-! ## 2. Concrete Goldilocks-Extension Range Telescoping (Shapes `10–12`) -/
@@ -480,6 +490,27 @@ theorem checkParams_iff_securityEnvelopeOk_and_preset (p : StarkParams) :
         (rw [hlb] at hj ⊢; omega)
   · rintro ⟨⟨hs, hf, _, _⟩, hp⟩
     exact ⟨hs, hf, hp⟩
+
+/-- Exact Shape `17` security envelope predicate enforced by `Aggregation::aggr_assert_security_envelope`
+(`MultiStark/Modules/Aggregation.lean:1353-1357`) and `Ix.Cert.MultiStark.checkParams`:
+the generic multi-blowup floor `SecurityEnvelopeOk` TOGETHER with the CertiFRI proved inner binary
+preset (`Aiur.meetsInnerProvedPreset`: `logBlowup = 2 ∧ numQueries ≥ 128 ∧ queryPowBits = 20`). -/
+def Shape17SecurityEnvelopeOk (p : StarkParams) : Prop :=
+  SecurityEnvelopeOk p ∧
+    Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true
+
+theorem shape17SecurityEnvelopeOk_iff_checkParams (p : StarkParams) :
+    Shape17SecurityEnvelopeOk p ↔ Ix.Cert.MultiStark.checkParams p = true :=
+  (checkParams_iff_securityEnvelopeOk_and_preset p).symm
+
+theorem shape17SecurityEnvelopeOk_implies_envelope {p : StarkParams}
+    (h : Shape17SecurityEnvelopeOk p) : SecurityEnvelopeOk p :=
+  h.1
+
+theorem shape17SecurityEnvelopeOk_implies_innerPreset {p : StarkParams}
+    (h : Shape17SecurityEnvelopeOk p) :
+    Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true :=
+  h.2
 
 /-! ## 4. Sum of a List of Per-Node Bounds -/
 
@@ -646,12 +677,14 @@ inductive AcceptedAggrTree
       (∀ m, membersOut m ↔ membersL m ∨ membersR m) →
       AcceptedAggrTree sem batchClaim (.catalogStmt membersOut)
   /-- Shape `17` (`aggr_dynamic_link`, `0xE8 0x0D`): verifies external Multi-STARK proof under
-  `SecurityEnvelopeOk` (and optional bridge cert proof on slot 1 binding `(spec, binding)`). -/
+  `Shape17SecurityEnvelopeOk` (`SecurityEnvelopeOk ∧ Aiur.meetsInnerProvedPreset`, matching
+  `Aggregation::aggr_assert_security_envelope` and `Ix.Cert.MultiStark.checkParams`) and optional
+  bridge cert proof on slot 1 binding `(spec, binding)`. -/
   | dynamicLink {stmt : DynamicLinkStatement} :
       (extProof : VerifiedChildProof) →
       (extSys : StarkSystem) →
       StarkSystem.fromBytes extProof.vkBytes = .ok extSys →
-      SecurityEnvelopeOk extSys.params →
+      Shape17SecurityEnvelopeOk extSys.params →
       Address.blake3Pure extProof.vkBytes = stmt.circuit.vkDigest →
       (bridgeCert? : Option VerifiedChildProof) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →

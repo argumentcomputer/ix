@@ -168,16 +168,48 @@ theorem messageLenMax_ge (circuits : SysCircuitList) (acc : Nat) :
     unfold messageLenMax
     exact Nat.le_trans (lookupArgsMax_ge _ _) (ih _)
 
-/-- **The mirror agrees with the program's checked `u64` arithmetic**: under pinning,
-`rowBudgetOk` accepts exactly when `StarkVerifier::assert_row_budget`, computed with checked `u64`
-sums and products, does. -/
-theorem rowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
+/-- Every proved preset's row budget (`rowsBudgetOfPreset lb nq`) is bounded above by the binary
+`L = 5` row budget `rowsBudgetNat` (`rowsBudgetNat10 < rowsBudgetNat8 < rowsBudgetNat`). -/
+theorem rowsBudgetOfPreset_le_rowsBudgetNat (lb nq : Nat) :
+    rowsBudgetOfPreset lb nq ≤ rowsBudgetNat := by
+  unfold rowsBudgetOfPreset
+  by_cases h2 : (lb == 2) = true
+  · simp [h2]
+  · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+    by_cases h4 : (lb == 4) = true
+    · simp only [h4, ↓reduceIte]
+      by_cases h58 : (nq == 58) = true
+      · simp only [h58, ↓reduceIte]; decide
+      · simp only [h58, Bool.false_eq_true, ↓reduceIte]
+        by_cases h55 : (nq == 55) = true
+        · simp only [h55, ↓reduceIte]; decide
+        · simp only [h55, Bool.false_eq_true, ↓reduceIte]; exact Nat.zero_le _
+    · simp only [h4, Bool.false_eq_true, ↓reduceIte]; exact Nat.zero_le _
+
+/-- For the binary inner preset (`logBlowup = 2`), `rowsBudgetOfPreset 2 nq = rowsBudgetNat`. -/
+theorem rowsBudgetOfPreset_lb2 (nq : Nat) :
+    rowsBudgetOfPreset 2 nq = rowsBudgetNat := rfl
+
+/-- When `sys.params.logBlowup = 2`, `rowBudgetOk sys headers` equals `rowBudgetOkWithFloor 0 sys headers`. -/
+theorem rowBudgetOk_eq_floor0_of_lb2 (sys : SysKey) (headers : ShardHeaderList)
+    (hlb : sys.params.logBlowup = 2) :
+    rowBudgetOk sys headers = rowBudgetOkWithFloor 0 sys headers := by
+  unfold rowBudgetOk rowBudgetOkWithFloor
+  simp [hlb, rowsBudgetOfPreset]
+
+private theorem rowsBudgetNat_beq_zero : (rowsBudgetNat == 0) = false := by decide
+
+/-- **The mirror agrees with the program's checked `u64` arithmetic** for the binary `L = 5` budget
+(`rowBudgetOkWithFloor 0`, matching `StarkVerifier::assert_row_budget`). -/
+theorem rowBudgetOkWithFloor_0_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) :
-    rowBudgetOk sys headers =
+    rowBudgetOkWithFloor 0 sys headers =
       rowBudgetU64Pinned (messageLenMax sys.circuits 3) (batchBudgetTerms sys.circuits headers) := by
-  unfold rowBudgetOk rowBudgetU64Pinned
-  simp only [hp, beq_self_eq_true, ↓reduceIte, batchBudgetRows_eq, rowsBudgetNat_eq,
-    shardRoundBudget_eq, fixedItemsNat]
+  unfold rowBudgetOkWithFloor rowBudgetU64Pinned
+  dsimp +zetaHave only
+  simp only [hp, beq_self_eq_true, ↓reduceIte, batchBudgetRows_eq]
+  rw [rowsBudgetNat_beq_zero, Bool.false_or]
+  simp only [rowsBudgetNat_eq, shardRoundBudget_eq, fixedItemsNat]
   have hlen : 3 ≤ messageLenMax sys.circuits 3 := messageLenMax_ge _ _
   generalize messageLenMax sys.circuits 3 = len at hlen ⊢
   generalize batchBudgetTerms sys.circuits headers = ts
@@ -208,6 +240,16 @@ theorem rowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
       simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt, not_or, Nat.not_lt] at h
       omega
 
+/-- **The mirror agrees with the program's checked `u64` arithmetic** at `logBlowup = 2`:
+under pinning, `rowBudgetOk` accepts exactly when `StarkVerifier::assert_row_budget`, computed
+with checked `u64` sums and products, does. -/
+theorem rowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
+    (hp : sys.params.pinning = 1) (hlb : sys.params.logBlowup = 2) :
+    rowBudgetOk sys headers =
+      rowBudgetU64Pinned (messageLenMax sys.circuits 3) (batchBudgetTerms sys.circuits headers) := by
+  rw [rowBudgetOk_eq_floor0_of_lb2 sys headers hlb]
+  exact rowBudgetOkWithFloor_0_eq_u64 sys headers hp
+
 /-- The mirror's constants are the wrapper's: `rowsBudgetNat` is `Ix.Cert.MultiStark.Pinned.rowsBudget`,
 `shardRoundBudget` is `Ix.Cert.MultiStark.Pinned.roundBudget`, and `fixedItemsNat` is the fixed messages
 of the Aiur size bounds of any key. -/
@@ -221,11 +263,37 @@ theorem constants_eq (k : CertiFri.P3.Wire.Key) :
     + 2 * Ix.Cert.MultiStark.MAX_CLOSURE_PAIRS
   decide
 
-/-- **The mirror is the wrapper's in-circuit budget check**: under pinning, for a key whose
-longest message (at least `3`) is the mirror's, `rowBudgetOk` accepts exactly when
+/-- **The mirror implies the wrapper's in-circuit budget check** for every proved preset:
+because `rowsBudgetOfPreset lb nq ≤ rowsBudgetNat`, acceptance by `rowBudgetOk` always implies
+`Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's row sums. -/
+theorem rowBudgetOk_implies_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
+    (hp : sys.params.pinning = 1) (k : CertiFri.P3.Wire.Key)
+    (s : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
+    (hlen : CertiFri.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
+      = messageLenMax sys.circuits 3)
+    (hok : rowBudgetOk sys headers = 1) :
+    Ix.Cert.MultiStark.Pinned.circuitBudgetOk k s (batchBudgetRows sys.circuits headers).fst
+      (batchBudgetRows sys.circuits headers).snd = true := by
+  obtain ⟨hR, hB, hF⟩ := constants_eq k
+  have hcap : rowsBudgetOfPreset sys.params.logBlowup sys.params.numQueries ≤ rowsBudgetNat :=
+    rowsBudgetOfPreset_le_rowsBudgetNat _ _
+  unfold rowBudgetOk rowBudgetOkWithFloor at hok
+  dsimp +zetaHave only at hok
+  unfold Ix.Cert.MultiStark.Pinned.circuitBudgetOk
+  simp only [hp, beq_self_eq_true, Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte, hlen, ← hR,
+    ← hB, ← hF, Bool.and_eq_true, decide_eq_true_eq] at hok ⊢
+  split at hok
+  · cases hok
+  · next h =>
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt] at h
+    exact ⟨Nat.le_trans h.1.2 hcap, h.2⟩
+
+/-- **The mirror is the wrapper's in-circuit budget check** at `logBlowup = 2`: under pinning, for
+a key whose longest message (at least `3`) is the mirror's, `rowBudgetOk` accepts exactly when
 `Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's row sums. -/
 theorem rowBudgetOk_iff_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
-    (hp : sys.params.pinning = 1) (k : CertiFri.P3.Wire.Key)
+    (hp : sys.params.pinning = 1) (hlb : sys.params.logBlowup = 2)
+    (k : CertiFri.P3.Wire.Key)
     (s : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
     (hlen : CertiFri.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
       = messageLenMax sys.circuits 3) :
@@ -233,9 +301,10 @@ theorem rowBudgetOk_iff_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderLis
       Ix.Cert.MultiStark.Pinned.circuitBudgetOk k s (batchBudgetRows sys.circuits headers).fst
         (batchBudgetRows sys.circuits headers).snd = true := by
   obtain ⟨hR, hB, hF⟩ := constants_eq k
-  unfold rowBudgetOk Ix.Cert.MultiStark.Pinned.circuitBudgetOk
-  simp only [hp, beq_self_eq_true, ↓reduceIte, hlen, ← hR, ← hB, ← hF, Bool.and_eq_true,
-    decide_eq_true_eq]
+  rw [rowBudgetOk_eq_floor0_of_lb2 sys headers hlb]
+  unfold rowBudgetOkWithFloor Ix.Cert.MultiStark.Pinned.circuitBudgetOk
+  simp only [hp, beq_self_eq_true, ↓reduceIte, rowsBudgetNat_beq_zero, Bool.false_or, hlen,
+    ← hR, ← hB, ← hF, Bool.and_eq_true, decide_eq_true_eq]
   split
   · next h =>
     simp only [Bool.or_eq_true, decide_eq_true_eq] at h

@@ -12,11 +12,17 @@
 //!   `max(3, longest lookup message)`;
 //! * the largest log trace height `maxLogDegree = 32 − log_blowup` (the
 //!   system CertiFRI builds from a key);
-//! * Johnson list size `L = 5` for a key with stage-1 pinning.
+//! * Johnson list size `L` matching CertiFRI's `CertiFri.Stark.Preset.listBound`:
+//!   `L = 5` (`C(5,2) = 10`) for binary (`log_blowup = 2`) keys, `L = 8`
+//!   (`C(8,2) = 28`) for Endpoint 1 `balanced` (`4, 8, 3, 58, 0, 28`), `L = 10`
+//!   (`C(10,2) = 45`) for Endpoint 1 `ultraZk` (`4, 8, 3, 55, 0, 30`), and
+//!   `L = 8` for terminal unpinned Endpoint 1 `fast` (`4, 8, 3, 62, 0, 24`,
+//!   which is rejected under `stage_1_pinning = true` because CertiFRI sets
+//!   `Preset.pinned .fast = false`).
 //!
 //! A key without pinning is verified without row budgets, on batches of one
 //! shard ([`crate::security::check_unpinned_batch`]): its numeric check is
-//! `numericOk` at `L = 5` and the bounds of one shard without messages
+//! `numericOk` at the preset's `L` and the bounds of one shard without messages
 //! (CertiFRI `Profile.oneShard`, the hypotheses of
 //! `soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`), or, when its
 //! parameters reach 128 unique-decoding query bits and admit batches of any
@@ -30,12 +36,12 @@
 //! (`Admissible.rowBudgetOk`): over the pairs (shard, active circuit),
 //! `Σ 2^log_degree ≤ rows` and `Σ 2^log_degree · lookups(circuit) ≤
 //! lookup_rows`. The budgets enter three rounds of `Admissible.pinningOk`:
-//! the pinning point with `C(5,2) · rows` points, and the lookup rounds with
+//! the pinning point with `C(L,2) · rows` points, and the lookup rounds with
 //! `2 · items` and `2 · items · λ` points, `items = S·C + lookup_rows + M`
 //! (`λ` the longest message). The largest budgets are therefore
 //!
 //! ```text
-//! rows        = ⌊ROUND_BUDGET / C(5,2)⌋
+//! rows        = ⌊ROUND_BUDGET / C(L,2)⌋
 //! lookup_rows = ⌊ROUND_BUDGET / (2 · λ)⌋ − (S·C + M)
 //! ```
 //!
@@ -50,7 +56,7 @@ use multi_stark::{
   config::{BatchRowBudget, ProofConfig},
   graph::Node,
   system::{Circuit, System},
-  types::{CommitmentParameters, GoldilocksBlake3V6Config},
+  types::{CommitmentParameters, FriParameters, GoldilocksBlake3V6Config},
 };
 
 /// `⌊3 p³ / 2^130⌋` for the Goldilocks prime `p`: a round of `x` points out of
@@ -80,14 +86,80 @@ pub const FIXED_ITEMS: u128 = MAX_BATCH_SHARDS * SHARD_CLAIMS + BATCH_MESSAGES;
 /// The shortest message length the bounds allow (a closure message).
 pub const MIN_MESSAGE_LEN: u128 = 3;
 
-/// The pinned Johnson list size.
-const PINNED_LIST_SIZE: u128 = 5;
+/// The binary (`log_blowup = 2`) Johnson list size (`CertiFri.Stark.Preset.binary.listBound`).
+pub const BINARY_LIST_SIZE: u128 = 5;
 
-/// `C(5, 2)`, the pairs of the pinned Johnson list.
-const PINNED_PAIRS: u128 = PINNED_LIST_SIZE * (PINNED_LIST_SIZE - 1) / 2;
+/// The Endpoint 1 `balanced` (`4, 8, 3, 58, 0, 28`) Johnson list size
+/// (`CertiFri.Stark.Preset.balanced.listBound`).
+pub const EP1_BALANCED_LIST_SIZE: u128 = 8;
 
-/// The row budget of every pinned key, `⌊ROUND_BUDGET / C(5,2)⌋`.
+/// The Endpoint 1 `ultraZk` (`4, 8, 3, 55, 0, 30`) Johnson list size
+/// (`CertiFri.Stark.Preset.ultraZk.listBound`).
+pub const EP1_ULTRA_ZK_LIST_SIZE: u128 = 10;
+
+/// The Endpoint 1 unpinned `fast` (`4, 8, 3, 62, 0, 24`) Johnson list size
+/// (`CertiFri.Stark.Preset.fast.listBound`; unpinned terminal hops only).
+pub const EP1_FAST_LIST_SIZE: u128 = 8;
+
+/// `C(L, 2) = L · (L - 1) / 2`, the pairs of a Johnson list of size `L >= 2`.
+pub const fn list_pairs(list_size: u128) -> Option<u128> {
+  if list_size < 2 {
+    return None;
+  }
+  Some(list_size * (list_size - 1) / 2)
+}
+
+/// The row budget for a pinned Johnson list size `L >= 2`: `⌊ROUND_BUDGET / C(L,2)⌋`.
+pub const fn rows_budget_for_list_size(list_size: u128) -> u128 {
+  match list_pairs(list_size) {
+    Some(pairs) => ROUND_BUDGET / pairs,
+    None => 0,
+  }
+}
+
+/// `C(5, 2) = 10`, the pairs of the binary (`log_blowup = 2`) pinned Johnson list.
+const PINNED_PAIRS: u128 = BINARY_LIST_SIZE * (BINARY_LIST_SIZE - 1) / 2;
+
+/// The row budget of every binary (`log_blowup = 2`) pinned key,
+/// `⌊ROUND_BUDGET / C(5,2)⌋`. For Endpoint 1 multi-arity pinned keys, use
+/// [`rows_budget_for_list_size`] (`L = 8`, `C(8,2) = 28` for `balanced`;
+/// `L = 10`, `C(10,2) = 45` for `ultraZk`) or [`row_budget_for_params`].
 pub const ROWS_BUDGET: u128 = ROUND_BUDGET / PINNED_PAIRS;
+
+/// Resolve the CertiFRI Johnson list size `L` (`CertiFri.Stark.Preset.listBound`)
+/// for `(commitment, fri, pinned)`:
+/// - `ProvedPreset::Binary` (`lb = 2`, `lfp = 0`, `mla = 1`, `q >= 128`, `qpow = 20`, `cpow <= 32`) -> `Some(5)`
+/// - `ProvedPreset::Ep1Balanced` (`4, 8, 3, 58, 0, 28`) -> `Some(8)`
+/// - `ProvedPreset::Ep1UltraZk` (`4, 8, 3, 55, 0, 30`) -> `Some(10)`
+/// - `ProvedPreset::Ep1Fast` (`4, 8, 3, 62, 0, 24`) -> `Some(8)` when `!pinned`,
+///   `None` when `pinned` (`CertiFri.Stark.Preset.pinned .fast = false`)
+/// - Unrecognized `log_blowup == 4` tuples -> `None` when `pinned` (fail closed
+///   on unproved pinned EP1 tuples), or conservative `Some(10)` (`EP1_ULTRA_ZK_LIST_SIZE`)
+///   when `!pinned` (so below-floor dev unpinned outer tests still check `numeric_ok`
+///   at the tightest EP1 bound while production decoders enforce `EP1_UNPINNED_PRESETS`)
+/// - Below-floor synthetic test keys with `log_blowup != 4` -> `Some(5)`
+pub const fn list_size_for_params(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  pinned: bool,
+) -> Option<u128> {
+  match crate::security::match_proved_preset(commitment, fri) {
+    Some(preset) => {
+      if pinned && !preset.supports_pinning() {
+        None
+      } else {
+        Some(preset.list_size())
+      }
+    },
+    None => {
+      if commitment.log_blowup == 4 {
+        if pinned { None } else { Some(EP1_ULTRA_ZK_LIST_SIZE) }
+      } else {
+        Some(BINARY_LIST_SIZE)
+      }
+    },
+  }
+}
 
 /// What key acceptance found for a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,14 +169,17 @@ pub struct Admission {
   /// `System.admissible`: `fixedOk`, `heightOk` and `lookupsPlainOk`.
   pub admissible: bool,
   /// `Admissible.numericOk` of a key without pinning: at `L = 1` and the
-  /// full bounds when `unique_decoding_128`, otherwise at `L = 5` and the
-  /// bounds of one shard without messages.
+  /// full bounds when `unique_decoding_128`, otherwise at the preset's
+  /// Johnson list size (`L = 5` binary, `L = 8` balanced/fast, `L = 10`
+  /// ultraZk) and the bounds of one shard without messages.
   pub numeric_ok: bool,
   /// Whether the parameters reach 128 unique-decoding query bits, so that a
   /// key without pinning whose lookup rounds hold admits batches of more than
   /// one shard ([`crate::security::check_unpinned_batch`]).
   pub unique_decoding_128: bool,
-  /// `Admissible.pinningOk` at `L = 5` and the budgets (pinned keys).
+  /// `Admissible.pinningOk` at the preset's Johnson list size (`L = 5` binary,
+  /// `L = 8` balanced, `L = 10` ultraZk; `false` for pinned `fast` or
+  /// off-preset `lb = 4`) and the budgets (pinned keys).
   pub pinning_ok: bool,
   /// `Admissible.mainWidthOk`.
   pub main_width_ok: bool,
@@ -329,26 +404,30 @@ fn bounds_max(circuits: usize, max_log_degree: usize, b: Bounds) -> u128 {
     .max(b.len)
 }
 
-/// `Admissible.pinningOk p 3 5 B sys` at the row budgets `budget`.
+/// `Admissible.pinningOk p 3 L B sys` at the preset list size `list_size` and
+/// row budgets `budget`.
 fn pinning_ok<F: multi_stark::traits::Field>(
   circuits: &[Circuit<F>],
   max_log_degree: usize,
   log_blowup: usize,
+  list_size: u128,
   b: Bounds,
   budget: BatchRowBudget,
 ) -> bool {
-  let l = PINNED_LIST_SIZE;
+  let Some(pairs) = list_pairs(list_size) else {
+    return false;
+  };
   let row_items = sat_add(
     sat_add(sat_mul(b.shards, b.claims), budget.lookup_rows),
     b.messages,
   );
   let len = b.len.max(max_lookup_len(circuits));
-  security_ok(sat_mul(l, constraint_bound(circuits).saturating_sub(1)))
+  security_ok(sat_mul(list_size, constraint_bound(circuits).saturating_sub(1)))
     && security_ok(sat_add(
-      sat_mul(l, zeta_bound(circuits, max_log_degree)),
+      sat_mul(list_size, zeta_bound(circuits, max_log_degree)),
       coset_bound(circuits.len(), max_log_degree, log_blowup),
     ))
-    && security_ok(sat_mul(PINNED_PAIRS, budget.rows))
+    && security_ok(sat_mul(pairs, budget.rows))
     && security_ok(sat_mul(2, row_items))
     && security_ok(sat_mul(sat_mul(2, row_items), len))
     && bounds_max(circuits.len(), max_log_degree, b) < GOLDILOCKS_ORDER
@@ -356,7 +435,7 @@ fn pinning_ok<F: multi_stark::traits::Field>(
 
 /// `plainPrefixLen`: the longest prefix of nodes reading neither a stage-2
 /// column nor a public value.
-fn plain_prefix_len<F>(nodes: &[Node<F>]) -> usize {
+pub(crate) fn plain_prefix_len<F>(nodes: &[Node<F>]) -> usize {
   nodes
     .iter()
     .position(|n| match n {
@@ -367,7 +446,8 @@ fn plain_prefix_len<F>(nodes: &[Node<F>]) -> usize {
     .unwrap_or(nodes.len())
 }
 
-/// `System.admissible`: `fixedOk`, `heightOk` and `lookupsPlainOk`.
+/// `System.admissible`: `fixedOk`, `heightOk`, `lookupsPlainOk`, and
+/// `constraintsPlainOk` (`CertiFri.Stark.Admissible.constraintsPlainOk`).
 fn admissible<SC: ProofConfig>(
   sys: &System<SC>,
   max_log_degree: usize,
@@ -386,21 +466,51 @@ fn admissible<SC: ProofConfig>(
       l.multiplicity.index() < k && l.args.iter().all(|a| a.index() < k)
     })
   });
-  fixed_ok && height_ok && lookups_plain_ok
+  let constraints_plain_ok = sys.circuits.iter().all(|c| {
+    let k = plain_prefix_len(&c.graph.nodes);
+    c.graph.zeros.iter().all(|z| z.index() < k)
+  });
+  fixed_ok && height_ok && lookups_plain_ok && constraints_plain_ok
 }
 
-/// The largest admissible row budgets of a key with these circuits
-/// (`aiurBoundsOf`): `ROWS_BUDGET`, and `lookup_rows_budget` at the longest
-/// message `max(3, longest lookup message)`. They do not depend on whether
-/// the key is accepted.
+/// The largest admissible row budgets of a binary (`L = 5`) key with these
+/// circuits (`aiurBoundsOf`): `ROWS_BUDGET`, and `lookup_rows_budget` at the
+/// longest message `max(3, longest lookup message)`. For preset-aware budgets
+/// (`L = 5` binary, `L = 8` balanced, `L = 10` ultraZk), use
+/// [`row_budget_for_params`].
 pub fn row_budget<F: multi_stark::traits::Field>(
   circuits: &[Circuit<F>],
 ) -> BatchRowBudget {
+  row_budget_for_list_size(circuits, BINARY_LIST_SIZE)
+}
+
+/// The largest admissible row budgets of a pinned key at Johnson list size
+/// `list_size` (`⌊ROUND_BUDGET / C(list_size, 2)⌋` rows, and
+/// `lookup_rows_budget` at the longest message).
+pub fn row_budget_for_list_size<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  list_size: u128,
+) -> BatchRowBudget {
   BatchRowBudget {
-    rows: ROWS_BUDGET,
+    rows: rows_budget_for_list_size(list_size),
     lookup_rows: lookup_rows_budget(
       MIN_MESSAGE_LEN.max(max_lookup_len(circuits)),
     ),
+  }
+}
+
+/// The largest admissible row budgets of a pinned key at `(commitment, fri)`:
+/// uses the exact CertiFRI preset Johnson list size (`L = 5` binary, `L = 8`
+/// `balanced`, `L = 10` `ultraZk`), and fails closed (`rows = 0, lookup_rows = 0`)
+/// for unproved pinned parameter sets such as `compact400KBFast`.
+pub fn row_budget_for_params<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  commitment: CommitmentParameters,
+  fri: FriParameters,
+) -> BatchRowBudget {
+  match list_size_for_params(&commitment, &fri, true) {
+    Some(l) => row_budget_for_list_size(circuits, l),
+    None => BatchRowBudget { rows: 0, lookup_rows: 0 },
   }
 }
 
@@ -410,13 +520,11 @@ pub fn admission(sys: &System<GoldilocksBlake3V6Config>) -> Admission {
   let log_blowup = sys.config.log_blowup();
   let commitment =
     CommitmentParameters { log_blowup, cap_height: sys.config.cap_height() };
-  let unique_decoding_128 = crate::security::provable_ud_millibits(
-    &commitment,
-    &sys.config.fri_parameters(),
-  )
-  .is_some_and(|mb| {
-    mb >= crate::security::MIN_PROVABLE_SECURITY_BITS_128 * 1000
-  });
+  let fri = sys.config.fri_parameters();
+  let unique_decoding_128 =
+    crate::security::provable_ud_millibits(&commitment, &fri).is_some_and(
+      |mb| mb >= crate::security::MIN_PROVABLE_SECURITY_BITS_128 * 1000,
+    );
   let max_log_degree = TWO_ADICITY.saturating_sub(log_blowup);
   let pinned = sys.config.stage_1_pinning();
   let circuits = &sys.circuits;
@@ -426,30 +534,29 @@ pub fn admission(sys: &System<GoldilocksBlake3V6Config>) -> Admission {
     messages: BATCH_MESSAGES,
     len: MIN_MESSAGE_LEN.max(max_lookup_len(circuits)),
   };
-  let budget = row_budget(circuits);
+  let pinned_list_size = list_size_for_params(&commitment, &fri, true);
+  let unpinned_list_size = list_size_for_params(&commitment, &fri, false);
+  let budget = match pinned_list_size {
+    Some(l) => row_budget_for_list_size(circuits, l),
+    None => BatchRowBudget { rows: 0, lookup_rows: 0 },
+  };
+  let numeric_ok = if unique_decoding_128 {
+    numeric_ok(circuits, max_log_degree, log_blowup, 1, bounds)
+  } else {
+    let one_shard = Bounds { shards: 1, messages: 0, ..bounds };
+    unpinned_list_size.is_some_and(|l| {
+      numeric_ok(circuits, max_log_degree, log_blowup, l, one_shard)
+    })
+  };
+  let pinning_ok = pinned_list_size.is_some_and(|l| {
+    pinning_ok(circuits, max_log_degree, log_blowup, l, bounds, budget)
+  });
   Admission {
     budget,
     admissible: admissible(sys, max_log_degree),
-    numeric_ok: if unique_decoding_128 {
-      numeric_ok(circuits, max_log_degree, log_blowup, 1, bounds)
-    } else {
-      let one_shard = Bounds { shards: 1, messages: 0, ..bounds };
-      numeric_ok(
-        circuits,
-        max_log_degree,
-        log_blowup,
-        PINNED_LIST_SIZE,
-        one_shard,
-      )
-    },
+    numeric_ok,
     unique_decoding_128,
-    pinning_ok: pinning_ok(
-      circuits,
-      max_log_degree,
-      log_blowup,
-      bounds,
-      budget,
-    ),
+    pinning_ok,
     main_width_ok: circuits.iter().all(|c| c.main_width > 0),
     pinned,
   }
@@ -807,5 +914,324 @@ mod tests {
       ROWS_BUDGET / (247u128 << 23),
       (1u128 << 39) / rows
     );
+  }
+
+  /// Build a minimal valid `Circuit<Val>` whose `max_node_deg(n, n - 1, nodes)`
+  /// equals `degree_mult * n` via a `O(log degree_mult)` binary-addition DAG
+  /// (`zeros` is empty, so `quotient_degree = 1` and `zeta_degree(c, n, n) = 2 * degree_mult * n`).
+  fn circuit_with_node_degree_mult(degree_mult: u64) -> Circuit<Val> {
+    use multi_stark::{
+      expr::{ColRef, RowOffset, Source},
+      graph::{ConstraintGraph, NodeId},
+    };
+    assert!(degree_mult >= 1);
+    let mut nodes: Vec<Node<Val>> = Vec::new();
+    let mut degrees: Vec<u32> = Vec::new();
+    let x0 = NodeId(0);
+    nodes.push(Node::Var(ColRef {
+      source: Source::Main,
+      offset: RowOffset::Current,
+      index: 0,
+    }));
+    degrees.push(1);
+    let mut pows = vec![x0];
+    let bits = 64 - degree_mult.leading_zeros();
+    for _ in 1..bits {
+      let prev = *pows.last().unwrap();
+      let id = NodeId(u32::try_from(nodes.len()).unwrap());
+      nodes.push(Node::Mul(prev, prev));
+      degrees.push(degrees[prev.index()].saturating_mul(2));
+      pows.push(id);
+    }
+    let mut acc: Option<NodeId> = None;
+    for (b, &pid) in pows.iter().enumerate() {
+      if (degree_mult >> b) & 1 == 1 {
+        acc = Some(match acc {
+          None => pid,
+          Some(cur) => {
+            let id = NodeId(u32::try_from(nodes.len()).unwrap());
+            nodes.push(Node::Mul(cur, pid));
+            degrees.push(
+              degrees[cur.index()].saturating_add(degrees[pid.index()]),
+            );
+            id
+          },
+        });
+      }
+    }
+    let _ = acc.unwrap();
+    let graph = ConstraintGraph {
+      nodes,
+      degrees,
+      zeros: vec![],
+      lookups: vec![],
+      lookup_prefix_len: 0,
+      max_constraint_degree: 0,
+    };
+    Circuit {
+      graph,
+      main_width: 1,
+      preprocessed: None,
+      preprocessed_width: 0,
+      preprocessed_height: 0,
+      num_lookups: 0,
+      stage_2_width: 3,
+      num_publics: 12,
+      lookup_group_size: 1,
+      constraint_count: 3,
+      max_constraint_degree: 1,
+    }
+  }
+
+  fn ep1_system_with_circuit(
+    (lb, lfp, mla, q, cpow, qpow): (usize, usize, usize, usize, usize, usize),
+    pinned: bool,
+    circuit: Circuit<Val>,
+  ) -> System<GoldilocksBlake3V6Config> {
+    let cp = CommitmentParameters { log_blowup: lb, cap_height: 0 };
+    let fp = FriParameters {
+      log_final_poly_len: lfp,
+      max_log_arity: mla,
+      num_queries: q,
+      commit_proof_of_work_bits: cpow,
+      query_proof_of_work_bits: qpow,
+    };
+    let circuits = vec![circuit];
+    let vk_digest =
+      multi_stark::system::compute_vk_digest::<Val, multi_stark::types::ExtVal3>(
+        &circuits,
+      );
+    System {
+      config: GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
+      circuits,
+      preprocessed_commit: None,
+      preprocessed_indices: vec![None],
+      vk_digest,
+      vk_digest_64: [0u8; 64],
+    }
+  }
+
+  /// Finding 18A regression: enforce exact CertiFRI preset Johnson list sizes
+  /// (`L = 5` binary, `L = 8` `balanced` / unpinned `fast`, `L = 10` `ultraZk`)
+  /// and reject pinned `fast` (`Preset.pinned .fast = false`), plus reject keys
+  /// whose `pinning_ok` only passed under hardcoded `L = 5` but fail under
+  /// `L = 8` or `L = 10`.
+  #[test]
+  fn ep1_preset_list_sizes_and_pinning_ok_drift_regression() {
+    use crate::security::{
+      EP1_BALANCED_PRESET, EP1_FAST_PRESET, EP1_ULTRA_ZK_PRESET,
+    };
+
+    // Exact row budgets for L=5 (C(5,2)=10), L=8 (C(8,2)=28), L=10 (C(10,2)=45).
+    assert_eq!(list_pairs(BINARY_LIST_SIZE), Some(10));
+    assert_eq!(list_pairs(EP1_BALANCED_LIST_SIZE), Some(28));
+    assert_eq!(list_pairs(EP1_ULTRA_ZK_LIST_SIZE), Some(45));
+    assert_eq!(rows_budget_for_list_size(8), ROUND_BUDGET / 28);
+    assert_eq!(rows_budget_for_list_size(10), ROUND_BUDGET / 45);
+    assert!(rows_budget_for_list_size(10) < rows_budget_for_list_size(8));
+    assert!(rows_budget_for_list_size(8) < ROWS_BUDGET);
+
+    // 1. Small valid circuit: balanced (L=8) and ultraZk (L=10) pass pinned & unpinned;
+    //    fast fails pinned (Preset.pinned .fast = false) and passes unpinned (L=8).
+    let bal_pin = ep1_system_with_circuit(
+      EP1_BALANCED_PRESET,
+      true,
+      circuit_with_node_degree_mult(2),
+    );
+    let bal_adm = admission(&bal_pin);
+    assert!(bal_adm.accepted());
+    assert_eq!(bal_adm.budget.rows, ROUND_BUDGET / 28);
+    assert_eq!(admitted_budget(&bal_pin).unwrap().rows, ROUND_BUDGET / 28);
+
+    let ult_pin = ep1_system_with_circuit(
+      EP1_ULTRA_ZK_PRESET,
+      true,
+      circuit_with_node_degree_mult(2),
+    );
+    let ult_adm = admission(&ult_pin);
+    assert!(ult_adm.accepted());
+    assert_eq!(ult_adm.budget.rows, ROUND_BUDGET / 45);
+    assert_eq!(admitted_budget(&ult_pin).unwrap().rows, ROUND_BUDGET / 45);
+
+    let fast_pin = ep1_system_with_circuit(
+      EP1_FAST_PRESET,
+      true,
+      circuit_with_node_degree_mult(2),
+    );
+    let fast_pin_adm = admission(&fast_pin);
+    assert!(!fast_pin_adm.pinning_ok, "pinned fast must fail pinning_ok");
+    assert!(!fast_pin_adm.accepted(), "pinned fast must not be accepted");
+    assert!(admitted_budget(&fast_pin).is_err());
+
+    let fast_unpin = ep1_system_with_circuit(
+      EP1_FAST_PRESET,
+      false,
+      circuit_with_node_degree_mult(2),
+    );
+    let fast_unpin_adm = admission(&fast_unpin);
+    assert!(fast_unpin_adm.numeric_ok, "unpinned fast must pass numeric_ok at L=8");
+    assert!(fast_unpin_adm.accepted(), "unpinned fast must be accepted");
+    assert!(admitted_budget(&fast_unpin).is_ok());
+
+    // 2. Drift negative control: M = 4_000_000_000 at lb = 4 (n = 2^28) has
+    //    zeta_bound = 2 * 4e9 * 2^28 = 2_147_483_648_000_000_000.
+    //    5 * zeta + coset <= ROUND_BUDGET (would pass hardcoded L = 5!),
+    //    but 8 * zeta + coset > ROUND_BUDGET (MUST fail L = 8 and L = 10!).
+    let zb_4e9 = zeta_bound(&[circuit_with_node_degree_mult(4_000_000_000)], 28);
+    let cb = coset_bound(1, 28, 4);
+    assert!(5 * zb_4e9 + cb <= ROUND_BUDGET, "must pass under L=5");
+    assert!(8 * zb_4e9 + cb > ROUND_BUDGET, "must fail under L=8");
+
+    let bal_drift = ep1_system_with_circuit(
+      EP1_BALANCED_PRESET,
+      true,
+      circuit_with_node_degree_mult(4_000_000_000),
+    );
+    assert!(
+      !admission(&bal_drift).pinning_ok,
+      "balanced pinned must reject L=5-only key at L=8"
+    );
+    assert!(admitted_budget(&bal_drift).is_err());
+
+    let ult_drift = ep1_system_with_circuit(
+      EP1_ULTRA_ZK_PRESET,
+      true,
+      circuit_with_node_degree_mult(4_000_000_000),
+    );
+    assert!(
+      !admission(&ult_drift).pinning_ok,
+      "ultraZk pinned must reject L=5-only key at L=10"
+    );
+    assert!(admitted_budget(&ult_drift).is_err());
+
+    let fast_unpin_drift = ep1_system_with_circuit(
+      EP1_FAST_PRESET,
+      false,
+      circuit_with_node_degree_mult(4_000_000_000),
+    );
+    assert!(
+      !admission(&fast_unpin_drift).numeric_ok,
+      "unpinned fast must reject L=5-only key at L=8"
+    );
+
+    // 3. Sharp L = 8 vs L = 10 separation: M = 3_000_000_000 has
+    //    8 * zeta + coset <= ROUND_BUDGET < 10 * zeta + coset.
+    //    Passes balanced (L = 8) & unpinned fast (L = 8), FAILS ultraZk (L = 10)!
+    let zb_3e9 = zeta_bound(&[circuit_with_node_degree_mult(3_000_000_000)], 28);
+    assert!(8 * zb_3e9 + cb <= ROUND_BUDGET, "must pass under L=8");
+    assert!(10 * zb_3e9 + cb > ROUND_BUDGET, "must fail under L=10");
+
+    let bal_ok = ep1_system_with_circuit(
+      EP1_BALANCED_PRESET,
+      true,
+      circuit_with_node_degree_mult(3_000_000_000),
+    );
+    assert!(admission(&bal_ok).accepted(), "balanced (L=8) must accept M=3e9");
+
+    let fast_unpin_ok = ep1_system_with_circuit(
+      EP1_FAST_PRESET,
+      false,
+      circuit_with_node_degree_mult(3_000_000_000),
+    );
+    assert!(
+      admission(&fast_unpin_ok).accepted(),
+      "unpinned fast (L=8) must accept M=3e9"
+    );
+
+    let ult_fail = ep1_system_with_circuit(
+      EP1_ULTRA_ZK_PRESET,
+      true,
+      circuit_with_node_degree_mult(3_000_000_000),
+    );
+    assert!(
+      !admission(&ult_fail).pinning_ok,
+      "ultraZk (L=10) must reject L=8-only key"
+    );
+    assert!(admitted_budget(&ult_fail).is_err());
+  }
+
+  /// Finding 30 regression: `admissible` / `admitted_budget` MUST enforce exact
+  /// `CertiFri.Stark.Admissible.constraintsPlainOk` (`∀ z ∈ zeros, z < plain_prefix_len`),
+  /// rejecting BOTH a `Public(_)` node inside `zeros` AND an unused `Public(_)` or
+  /// `Stage2` node placed before a plain `zeros` root, while still accepting a plain
+  /// zero root placed strictly before any unused trailing non-plain node.
+  #[test]
+  fn admission_enforces_exact_constraints_plain_ok() {
+    use multi_stark::{
+      expr::{ColRef, RowOffset, Source},
+      graph::{ConstraintGraph, NodeId},
+    };
+    let make_sys = |nodes: Vec<Node<Val>>,
+                    degrees: Vec<u32>,
+                    zeros: Vec<NodeId>|
+     -> System<GoldilocksBlake3V6Config> {
+      let user_max =
+        zeros.iter().map(|z| degrees[z.index()]).max().unwrap_or(0);
+      let circuit = Circuit {
+        graph: ConstraintGraph {
+          nodes,
+          degrees,
+          zeros: zeros.clone(),
+          lookups: vec![],
+          lookup_prefix_len: 0,
+          max_constraint_degree: user_max,
+        },
+        main_width: 1,
+        preprocessed: None,
+        preprocessed_width: 0,
+        preprocessed_height: 0,
+        num_lookups: 0,
+        stage_2_width: 3,
+        num_publics: 12,
+        lookup_group_size: 1,
+        constraint_count: zeros.len() + 3,
+        max_constraint_degree: usize::try_from(user_max).unwrap().max(1),
+      };
+      ep1_system_with_circuit((2, 0, 1, 128, 0, 20), true, circuit)
+    };
+    let main0 = Node::Var(ColRef {
+      source: Source::Main,
+      offset: RowOffset::Current,
+      index: 0,
+    });
+    let stage2_0 = Node::Var(ColRef {
+      source: Source::Stage2,
+      offset: RowOffset::Current,
+      index: 0,
+    });
+
+    // 1. `Public(0)` directly in `zeros`: rejected (`plain_prefix_len == 0`).
+    let sys_pub_zero = make_sys(vec![Node::Public(0)], vec![0], vec![NodeId(0)]);
+    assert!(!admission(&sys_pub_zero).admissible);
+    assert!(admitted_budget(&sys_pub_zero).is_err());
+
+    // 2. `Public(0)` reached via `Mul(Main(0), Public(0))` in `zeros`: rejected.
+    let sys_pub_reach = make_sys(
+      vec![main0, Node::Public(0), Node::Mul(NodeId(0), NodeId(1))],
+      vec![1, 0, 1],
+      vec![NodeId(2)],
+    );
+    assert!(!admission(&sys_pub_reach).admissible);
+    assert!(admitted_budget(&sys_pub_reach).is_err());
+
+    // 3. Unused `Public(0)` placed BEFORE a plain `zeros` root (`zeros = [1]`):
+    //    `plain_prefix_len == 0 <= 1` -> MUST be rejected!
+    let sys_unused_pub_before =
+      make_sys(vec![Node::Public(0), main0], vec![0, 1], vec![NodeId(1)]);
+    assert!(!admission(&sys_unused_pub_before).admissible);
+    assert!(admitted_budget(&sys_unused_pub_before).is_err());
+
+    // 4. Unused `Stage2(0)` placed BEFORE a plain `zeros` root (`zeros = [1]`):
+    //    `plain_prefix_len == 0 <= 1` -> MUST be rejected!
+    let sys_unused_s2_before =
+      make_sys(vec![stage2_0, main0], vec![1, 1], vec![NodeId(1)]);
+    assert!(!admission(&sys_unused_s2_before).admissible);
+    assert!(admitted_budget(&sys_unused_s2_before).is_err());
+
+    // 5. Positive control: plain `zeros = [0]` strictly before trailing `Public(0)`.
+    let sys_plain_ok =
+      make_sys(vec![main0, Node::Public(0)], vec![1, 0], vec![NodeId(0)]);
+    assert!(admission(&sys_plain_ok).admissible);
+    assert!(admitted_budget(&sys_plain_ok).is_ok());
   }
 }

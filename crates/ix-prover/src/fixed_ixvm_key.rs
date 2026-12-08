@@ -49,7 +49,7 @@ pub struct FixedIxvmKeyInfo {
   /// decoded from `FixedIxvmKey::assert_vk_digest` (`DIGEST_0..7`).
   pub vk_digest: [u8; 32],
   /// 32-byte internal Multi-STARK `system.vk_digest` baked into
-  /// `FixedIxvmKey::tlimb_values[13..17]`.
+  /// `FixedIxvmKey::tlimb_values[14..18]`.
   pub system_vk_digest: [u8; 32],
   /// Baked-in Protocol v6 parameters:
   /// `[log_blowup, cap_height, log_final_poly_len, max_log_arity, num_queries,
@@ -100,12 +100,12 @@ impl FixedIxvmKeyInfo {
     let (_, prep_cap_vals) = find_indexed_map(program, MAP_PREP_CAP, Some(8))?;
 
     let circuit_count = circuit_vals.rows.len();
-    let expected_tlimbs = 18usize
+    let expected_tlimbs = 19usize
       .checked_add(circuit_count.saturating_mul(7))
       .ok_or("fixed ixvm vk: tlimb count overflow")?;
     if tlimb_vals.rows.len() != expected_tlimbs {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values has {} rows, expected 18 + 7 * {circuit_count} = {expected_tlimbs}",
+        "fixed ixvm vk: tlimb_values has {} rows, expected 19 + 7 * {circuit_count} = {expected_tlimbs}",
         tlimb_vals.rows.len()
       ));
     }
@@ -136,17 +136,25 @@ impl FixedIxvmKeyInfo {
       })?;
     }
 
+    let stage_1_pinning =
+      decode_u64_limb(&tlimb_vals.rows[11], "stage_1_pinning")?;
+    if stage_1_pinning != 1 {
+      return Err(format!(
+        "fixed ixvm vk: tlimb_values[11] stage_1_pinning={stage_1_pinning}, expected 1"
+      ));
+    }
+
     let mut system_vk_digest = [0u8; 32];
-    for (limb_idx, row) in tlimb_vals.rows[13..17].iter().enumerate() {
+    for (limb_idx, row) in tlimb_vals.rows[14..18].iter().enumerate() {
       let limb = decode_u64_limb(row, "system_vk_digest")?;
       system_vk_digest[limb_idx * 8..(limb_idx + 1) * 8]
         .copy_from_slice(&limb.to_le_bytes());
     }
 
-    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[17], "circuits")?;
+    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[18], "circuits")?;
     if baked_circuits != circuit_count as u64 {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values[17] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
+        "fixed ixvm vk: tlimb_values[18] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
       ));
     }
 
@@ -248,6 +256,16 @@ impl FixedIxvmKeyInfo {
       return Err(format!(
         "fixed-IxVM-VK aggregation artifact has {} circuits, but IxVM VK has {}",
         self.circuit_count,
+        system.circuits.len()
+      ));
+    }
+    let expected_tlimbs = 19usize
+      .checked_add(system.circuits.len().saturating_mul(7))
+      .ok_or("fixed-IxVM-VK check: tlimb count overflow")?;
+    if self.tlimb_count != expected_tlimbs {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact has {} tlimbs, expected 19 + 7 * {} = {expected_tlimbs}",
+        self.tlimb_count,
         system.circuits.len()
       ));
     }
@@ -630,6 +648,7 @@ mod tests {
       u64_limb(fp.num_queries as u64),
       u64_limb(fp.commit_proof_of_work_bits as u64),
       u64_limb(fp.query_proof_of_work_bits as u64),
+      u64_limb(1), // stage_1_pinning = 1 (layout 7)
       u64_limb(3),
       u64_limb(2),
     ];
@@ -875,13 +894,16 @@ mod tests {
     let grouping = load_system(GROUPING_FIXTURE);
     let memory = load_system(MEMORY_FIXTURE);
 
+    let (grouping_sys, _, _) = stark_key::from_bytes(grouping.key()).unwrap();
     let program = synthetic_fixed_program(grouping.key());
     let info = FixedIxvmKeyInfo::detect(&program).unwrap().unwrap();
     let expected_digest = *blake3::hash(grouping.key()).as_bytes();
     assert_eq!(info.vk_digest, expected_digest);
+    assert_eq!(info.system_vk_digest, grouping_sys.vk_digest);
+    assert_eq!(info.circuit_count, grouping_sys.circuits.len());
     assert!(info.circuit_count > 0);
     assert!(info.node_count > 0);
-    assert_eq!(info.tlimb_count, 18 + 7 * info.circuit_count);
+    assert_eq!(info.tlimb_count, 19 + 7 * info.circuit_count);
 
     // Honest VK & digest checks pass.
     info.verify_digest(&expected_digest).unwrap();
@@ -990,11 +1012,38 @@ mod tests {
     bad_prep.tables[11].rows = vec![vec![0; 8], vec![0; 8]];
     assert!(FixedIxvmKeyInfo::detect(&bad_prep).is_err());
 
-    // 7. Tampered `tlimb_values` circuit count or `system_vk_digest` rejected.
-    let mut bad_tlimb = base;
-    bad_tlimb.tables[9].rows[13][0] ^= 1;
+    // 7. Tampered `tlimb_values[14..18]` (`system_vk_digest`) rejected.
+    let mut bad_tlimb = base.clone();
+    bad_tlimb.tables[9].rows[14][0] ^= 1;
     let info = FixedIxvmKeyInfo::detect(&bad_tlimb).unwrap().unwrap();
     let err = info.verify_against_vk(grouping.key()).unwrap_err();
     assert!(err.contains("system vk_digest"), "{err}");
+
+    let mut bad_tlimb_hi = base.clone();
+    bad_tlimb_hi.tables[9].rows[17][7] ^= 1;
+    let info_hi = FixedIxvmKeyInfo::detect(&bad_tlimb_hi).unwrap().unwrap();
+    let err = info_hi.verify_against_vk(grouping.key()).unwrap_err();
+    assert!(err.contains("system vk_digest"), "{err}");
+
+    // 8. Tampered `tlimb_values[18]` (`baked_circuits`) rejected fail-closed.
+    let mut bad_circuits = base.clone();
+    bad_circuits.tables[9].rows[18][0] ^= 1;
+    let err = FixedIxvmKeyInfo::detect(&bad_circuits).unwrap_err();
+    assert!(err.contains("tlimb_values[18]"), "{err}");
+
+    // 9. Stale layout-6 (`18 + 7 * n`, missing `rows[11]` stage_1_pinning) rejected.
+    let mut stale_layout6 = base.clone();
+    stale_layout6.tables[9].rows.remove(11);
+    stale_layout6.tables[8].rows.pop();
+    let err = FixedIxvmKeyInfo::detect(&stale_layout6).unwrap_err();
+    assert!(err.contains("expected 19 + 7 *"), "{err}");
+
+    // 10. Layout-7 with `rows[11] != 1` (unpinned `0` or bogus `2`) rejected.
+    for bad_pin in [0u64, 2u64] {
+      let mut unpinned = base.clone();
+      unpinned.tables[9].rows[11] = u64_limb(bad_pin);
+      let err = FixedIxvmKeyInfo::detect(&unpinned).unwrap_err();
+      assert!(err.contains("stage_1_pinning"), "{err}");
+    }
   }
 }

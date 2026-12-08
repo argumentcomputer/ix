@@ -2169,10 +2169,10 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
     cases hinfoBlk : lc.c.info with
     | muts ms =>
       rw [hinfoBlk] at hres; dsimp only at hres
-      cases hmod : blockIsModeled blake3PureWords st blockAddr lc.c ms with
-      | false => rw [hmod] at hres; cases hres; exact hfail
-      | true =>
-        rw [hmod] at hres; dsimp only at hres
+      rcases hmod : blockIsModeled blake3PureWords st blockAddr lc.c ms with _ | (_ | _)
+      · rw [hmod] at hres; cases hres; exact hfail
+      · rw [hmod] at hres; cases hres; exact hfail
+      · rw [hmod] at hres; dsimp only at hres
         cases hreadAdv : s.readAdvice blockAddr with
         | none => rw [hreadAdv] at hres; cases hres; exact hfail
         | some payloadBytes =>
@@ -3489,10 +3489,10 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
     | muts ms =>
       rw [hinfo] at h; dsimp only at h
       cases ms with
-      | nil => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
+      | nil => exact nomatch h
       | cons m more =>
         cases more with
-        | cons _ _ => cases m <;> exact collectStandaloneRecs_origin hsubRest h c₀ hm
+        | cons _ _ => cases m <;> exact nomatch h
         | nil =>
           cases m with
           | recr r =>
@@ -3510,10 +3510,10 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
                   Or.inr (convertWRec_name hrInfo)⟩))
               | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
             · exact nomatch h
-          | indc _ | defn _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
+          | indc _ | defn _ => exact nomatch h
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h
-      exact collectStandaloneRecs_origin hsubRest h c₀ hm
+      exact nomatch h
 
 private theorem basisRecFallback?_reserved {k : Key .anon} {ci : ConstantInfo .anon}
     (h : basisRecFallback? k = some ci) : reservedBasisNames.contains ci.name = true := by
@@ -3671,6 +3671,10 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
     ∃ block nP, d = .indDecl block nP ∧ ∀ c₀ ∈ block, IndBlockMemberOrigin rt st c₀ := by
   unfold convertMutsIndBlock at h
   dsimp only at h
+  cases hnd : wMutConstsNoDefn ms with
+  | false => rw [hnd] at h; exact nomatch h
+  | true =>
+  rw [hnd] at h; dsimp only at h
   set refsTree := buildIdxDigestTree c.refs
   set refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
   set recurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords blockAddr 0 ms)
@@ -3721,12 +3725,18 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
         · rcases mem_listAppendConstInfo.mp hm with h1 | h2
           · exact convertWCtors_origin hBlkLk hBlkInfo hAt (fun _ hct => hct) hctors c₀ h1
           · exact hC c₀ h2
-      | defn _ | recr _ =>
+      | recr _ =>
         dsimp only at hInds
         exact ih _ _ _ _ _ _ _ _ hShiftNext hInds
+      | defn _ =>
+        exact nomatch hInds
   cases hmod : addrDigestLookup st.modelRecBlocks blockAddr with
   | some recBlock =>
     rw [hmod] at h; dsimp only at h
+    cases hallm : allIndOwnedRecsMatchBlock blake3PureWords st blockAddr recBlock 0 ms with
+    | false => rw [hallm] at h; exact nomatch h
+    | true =>
+    rw [hallm] at h; dsimp only at h
     cases hmrec : convertModelRecBlock rt blake3PureWords st recBlock indLvls ctorKeys with
     | none => rw [hmrec] at h; exact nomatch h
     | some _ =>
@@ -3775,9 +3785,11 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
                 Or.inl (convertWRec_name hrInfo)⟩))
             | tail _ htl => exact ih _ _ hShiftNext hrest c₀ htl
           · exact nomatch hBRecs
-        | indc _ | defn _ =>
+        | indc _ =>
           dsimp only at hBRecs
           exact ih _ _ hShiftNext hBRecs
+        | defn _ =>
+          exact nomatch hBRecs
     try dsimp only at h
     split at h; · exact nomatch h
     rename_i extRecs hExtRecs
@@ -4041,7 +4053,12 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             cases hx with
             | head => exact Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, by rw [hinfo]; trivial, hsing, Or.inl rfl⟩)
             | tail _ ht => exact hrevInv x ht
-        | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+        | recr r =>
+          rw [hinfo] at hbl; dsimp only at hbl
+          split at hbl
+          · exact ih _ _ _ _ hbl hrevInv
+          · exact nomatch hbl
+        | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
           rw [hinfo] at hbl; exact ih _ _ _ _ hbl hrevInv
         | muts ms =>
           rw [hinfo] at hbl; dsimp only at hbl
@@ -4052,8 +4069,11 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             cases hindc : mutsHasIndc ms with
             | true =>
               rw [hindc] at hbl; dsimp only at hbl
+              split at hbl; · exact nomatch hbl
               split at hbl
-              · exact ih _ _ _ _ hbl hrevInv
+              · split at hbl
+                · exact ih _ _ _ _ hbl hrevInv
+                · exact nomatch hbl
               · cases h1 : convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
                 | some dInd =>
                   rw [h1] at hbl; dsimp only at hbl
@@ -4084,7 +4104,11 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             | false =>
               rw [hindc] at hbl; dsimp only at hbl
               cases hallR : mutsAllRecr ms with
-              | true => rw [hallR] at hbl; exact ih _ _ _ _ hbl hrevInv
+              | true =>
+                rw [hallR] at hbl; dsimp only at hbl
+                split at hbl
+                · exact ih _ _ _ _ hbl hrevInv
+                · exact nomatch hbl
               | false =>
                 rw [hallR] at hbl; dsimp only at hbl
                 cases hdef : convertMutsDefnBlock rt blake3PureWords st addr lc.c ms with

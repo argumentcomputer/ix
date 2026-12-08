@@ -110,7 +110,8 @@ universe u
 /-- **Inner-Agnostic Shared-Oracle `(m + 1)`-Hop Transparent `LeanTiling2V1` × Production
 Aggregator × Compiled IxVM Conclusion:**
 polymorphic in the production aggregator program `progA`, witness relation `AggrRel`, and depth-`d`
-inner PCD failure event `InnerFails`, delivering `workO / 2^124 + workI / 2^123 + ∑ κ`
+inner PCD failure event `InnerFails`, enforcing `ValidMultiHopSchedule hops` and explicit hop
+claim-chaining (`MultiHopChainedNarrowMirrorHolds`), delivering `workO / 2^124 + workI / 2^123 + ∑ κ`
 (`≤ 123`-bit combined work / `≤ 122`-bit max work + `∑ κ`) over ONE shared `ByteAns` random oracle
 with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 def MultiHopTransparentOuterPcdConclusion
@@ -124,6 +125,7 @@ def MultiHopTransparentOuterPcdConclusion
       ByteNode → List ByteNode → Prop)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop) :
     Prop :=
+  ValidMultiHopSchedule hops ∧
   ∃ (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO)
     (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvA : ComputesByteVerifier
@@ -152,7 +154,7 @@ def MultiHopTransparentOuterPcdConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost narrowOuterHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -185,8 +187,8 @@ def MultiHopTransparentOuterPcdConclusion
               (∀ i : Fin (m + 1),
                 (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
               out.2 = true ∧
-              (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-                  (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+                  (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
                 InnerFails ch (rootI out.1) d l))
             (multiHopJointExp
               (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -195,11 +197,13 @@ def MultiHopTransparentOuterPcdConclusion
           p ≤ (workO + workI) / 2 ^ 123 + ∑ k : Fin d, κ k Q_in ∧
           p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in
 
-/-- **Inner-Agnostic Shared-Oracle `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK
-`--stark-zk`, Options B & C) `LeanTiling2V1` × Production Aggregator × Compiled IxVM Conclusion:**
-polymorphic in `progA`, `AggrRel`, and `InnerFails`, delivering
-`workO / 2^123.7 + workI / 2^123 + ∑ κ` (`≤ 123`-bit combined work / `≤ 122`-bit max work + `∑ κ`)
-over ONE shared `ByteAns` random oracle with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
+/-- **Inner-Agnostic Shared-Oracle `(m + 1)`-Hop Heterogeneous (Pinned Multi-Arity Intermediate +
+Terminal Transparent or Pinned-VK `--stark-zk`, Options B & C) `LeanTiling2V1` × Production
+Aggregator × Compiled IxVM Conclusion:**
+enforces `ValidMultiHopSchedule hops` and explicit hop claim-chaining
+(`MultiHopChainedNarrowMirrorHolds`), delivering `workO / 2^123.7 + workI / 2^123 + ∑ κ`
+(`≤ 123`-bit combined work / `≤ 122`-bit max work + `∑ κ`) over ONE shared `ByteAns` random oracle
+with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 def MultiHopHeterogeneousOuterPcdConclusion
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
     {progA : Aiur.Modules.Program Fp}
@@ -211,6 +215,7 @@ def MultiHopHeterogeneousOuterPcdConclusion
       ByteNode → List ByteNode → Prop)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop) :
     Prop :=
+  ValidMultiHopSchedule hops ∧
   ∃ (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO)
     (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvA : ComputesByteVerifier
@@ -239,7 +244,7 @@ def MultiHopHeterogeneousOuterPcdConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost narrowOuterHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -274,8 +279,8 @@ def MultiHopHeterogeneousOuterPcdConclusion
               (∀ i : Fin (m + 1),
                 (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
               out.2 = true ∧
-              (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-                  (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (¬ MultiHopChainedNarrowMirrorHolds hops specs kA out.1.1 out.1.2.1.1
+                  (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
                 InnerFails ch (rootI out.1) d l))
             (multiHopJointExp
               (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -287,13 +292,13 @@ def MultiHopHeterogeneousOuterPcdConclusion
 private theorem multiHop_prob_union_of_perHop
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
     (bounds : (i : Fin (m + 1)) → ConstructiveNarrowHop.Bound (hops i))
-    {KAV A Node : Type}
-    (setupAV : OracleComp ByteAns KAV)
-    (adv : KAV × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
-    (hopOut : (i : Fin (m + 1)) → KAV × A → ByteArray × ByteArray)
-    (verI : RomVerifier ByteAns Node)
-    (rootI : KAV × (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → Node)
-    (BadI : Node → Log ByteAns → Prop)
+    (kA : Key) {A : Type}
+    (setupAV : OracleComp ByteAns (Digest × Digest))
+    (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
+    (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
+    (verI : RomVerifier ByteAns ByteNode)
+    (rootI : (Digest × Digest) × (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode)
+    (BadI : ByteNode → Log ByteAns → Prop)
     {denom innerBound : ℝ} {workHop : Fin (m + 1) → ℝ}
     (hPerHop : ∀ j : Fin (m + 1),
       prob (fun out l =>
@@ -314,8 +319,8 @@ private theorem multiHop_prob_union_of_perHop
         (∀ i : Fin (m + 1),
           (bounds i).spec.OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
         out.2 = true ∧
-        (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-            (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+        (¬ MultiHopChainedNarrowMirrorHolds hops (fun i => (bounds i).spec) kA
+            out.1.1 out.1.2.1.1 (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
           BadI (rootI out.1) l))
       (multiHopJointExp setupAV (fun i => (bounds i).spec) adv hopOut verI rootI) [] ≤
     (∑ j : Fin (m + 1), workHop j) / denom + innerBound := by
@@ -332,14 +337,14 @@ private theorem multiHop_prob_union_of_perHop
       (∑ j : Fin (m + 1), workHop j) / denom := by
     calc _ ≤ ∑ j : Fin (m + 1), workHop j / denom := Finset.sum_le_sum fun j _ => hPerHop j
       _ = (∑ j : Fin (m + 1), workHop j) / denom := (Finset.sum_div _ _ _).symm
-  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : KAV) (a : A),
-      ¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-          (fun i => (hops i).preambleOf (hopOut i (kAV, a))) →
+  have hNotChain : ∀ (ks : Fin (m + 1) → Digest) (kAV : Digest × Digest) (a : A) (nI : ByteNode),
+      ¬ MultiHopChainedNarrowMirrorHolds hops (fun i => (bounds i).spec) kA kAV ks
+          (fun i => hopOut i (kAV, a)) nI →
       ∃ j : Fin (m + 1), ¬ (bounds j).spec.OuterStmt (ks j) (hopOut j (kAV, a)) := by
-    intro ks kAV a hNot
+    intro ks kAV a nI hNot
     by_contra hAll
     apply hNot
-    intro j
+    refine multiHopChainedNarrowMirrorHolds_of_mirror fun j => ?_
     have hj : (bounds j).spec.OuterStmt (ks j) (hopOut j (kAV, a)) := by
       by_contra hnj
       exact hAll ⟨j, hnj⟩
@@ -350,8 +355,8 @@ private theorem multiHop_prob_union_of_perHop
           (∀ i : Fin (m + 1),
             (bounds i).spec.OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
-          (¬ MultiHopNarrowMirrorHolds (fun i => (hops i).base)
-              (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+          (¬ MultiHopChainedNarrowMirrorHolds hops (fun i => (bounds i).spec) kA
+              out.1.1 out.1.2.1.1 (fun i => hopOut i (out.1.1, out.1.2.1.2)) (rootI out.1) ∨
             BadI (rootI out.1) l))
         (multiHopJointExp setupAV (fun i => (bounds i).spec) adv hopOut verI rootI) [] ≤
       prob (fun out l =>
@@ -363,18 +368,20 @@ private theorem multiHop_prob_union_of_perHop
             BadI (rootI out.1) l))
         (multiHopJointExp setupAV (fun i => (bounds i).spec) adv hopOut verI rootI) [] :=
     prob_mono (fun out l ⟨hAcc, hOkI, hOr⟩ =>
-      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _) id⟩) _ _
+      ⟨hAcc, hOkI, hOr.imp (hNotChain _ _ _ _) id⟩) _ _
   have hU := prob_multiHopJoint_union_le
     setupAV (fun i => (bounds i).spec) adv hopOut verI rootI BadI
   exact (hMono.trans hU).trans (add_le_add hOuterSum hInnerProb)
 
 /-- **Master Inner-Agnostic Arbitrary `(m + 1)`-Hop Transparent Composition Combinator:**
-composes any `m + 1` transparent constructive narrow hops (`∀ i, (hops i).isTransparent = true`)
+composes any `m + 1` transparent constructive narrow hops satisfying `ValidMultiHopSchedule hops`
 with any 123-bit inner two-key PCD bound (`InnerPcd123Bound`) over ONE shared `ByteAns` random
-oracle, delivering `workO / 2^124 + workI / 2^123 + ∑ κ` (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`)
-with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
+oracle, enforcing explicit hop claim-chaining (`MultiHopChainedNarrowMirrorHolds`) and delivering
+`workO / 2^124 + workI / 2^123 + ∑ κ` (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`) with ZERO
+`OuterTiling2*MirrorBridge` hypothesis. -/
 theorem multiHop_transparent_outer_pcd_compose
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -391,7 +398,7 @@ theorem multiHop_transparent_outer_pcd_compose
     fun i => Classical.choice (ConstructiveNarrowHop.toBound (hops i))
   let specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO :=
     fun i => (bounds i).spec
-  refine ⟨specs, vA, hvA, vV, hvV,
+  refine ⟨hSched, specs, vA, hvA, vV, hvV,
     fun i => ⟨(bounds i).setupQ_eq, (bounds i).verifyQ_eq, (bounds i).stmt_eq⟩, ?_⟩
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q WO hQ hWO hopOut rootI
     hCl WI hWI d NS NTO NVO Q_in W_in workHop workO workI
@@ -436,7 +443,7 @@ theorem multiHop_transparent_outer_pcd_compose
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_narrowOuterHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_124_of_transparent (hTrans j) ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -455,7 +462,7 @@ theorem multiHop_transparent_outer_pcd_compose
           ((NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO) := by
       omega
     simpa only [workHop, hWorkEq] using hB
-  have hUnion := (multiHop_prob_union_of_perHop hops bounds
+  have hUnion := (multiHop_prob_union_of_perHop hops bounds kA
     (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
     adv hopOut R.verifier rootI (InnerFails ch · d ·) hPerHop hInnerProb).trans_eq
     (add_assoc _ _ _).symm
@@ -465,13 +472,15 @@ theorem multiHop_transparent_outer_pcd_compose
   exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
 
 /-- **Master Inner-Agnostic Arbitrary `(m + 1)`-Hop Heterogeneous Composition Combinator:**
-composes ANY `m + 1` constructive narrow hops (independently choosing transparent or pinned-VK
-`--stark-zk`, Option B strict or Option C — e.g. `m` transparent narrow hops + `1` pinned-VK
-`--stark-zk` final hop) with any 123-bit inner two-key PCD bound (`InnerPcd123Bound`) over ONE
-shared `ByteAns` random oracle, delivering `workO / 2^123.7 + workI / 2^123 + ∑ κ` (`≤ 123`-bit
-sum / `≤ 122`-bit max + `∑ κ`) with ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
+composes ANY `m + 1` constructive narrow hops satisfying `ValidMultiHopSchedule hops` (pinned
+multi-arity intermediate hops + terminal transparent or pinned-VK `--stark-zk` hop) with any
+123-bit inner two-key PCD bound (`InnerPcd123Bound`) over ONE shared `ByteAns` random oracle,
+enforcing explicit hop claim-chaining (`MultiHopChainedNarrowMirrorHolds`) and delivering
+`workO / 2^123.7 + workI / 2^123 + ∑ κ` (`≤ 123`-bit sum / `≤ 122`-bit max + `∑ κ`) with ZERO
+`OuterTiling2*MirrorBridge` hypothesis. -/
 theorem multiHop_heterogeneous_outer_pcd_compose
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
@@ -488,7 +497,7 @@ theorem multiHop_heterogeneous_outer_pcd_compose
     fun i => Classical.choice (ConstructiveNarrowHop.toBound (hops i))
   let specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).AttO :=
     fun i => (bounds i).spec
-  refine ⟨specs, vA, hvA, vV, hvV,
+  refine ⟨hSched, specs, vA, hvA, vV, hvV,
     fun i => ⟨(bounds i).setupQ_eq, (bounds i).verifyQ_eq, (bounds i).stmt_eq⟩, ?_⟩
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q WO hQ hWO hopOut rootI
     hCl WI hWI d NS NTO NVO Q_in W_in workHop workO workI
@@ -533,7 +542,7 @@ theorem multiHop_heterogeneous_outer_pcd_compose
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_narrowOuterHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_123_7 ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -556,7 +565,7 @@ theorem multiHop_heterogeneous_outer_pcd_compose
           else 0) := by
       omega
     simpa only [workHop, hWorkEq] using hB
-  have hUnion := (multiHop_prob_union_of_perHop hops bounds
+  have hUnion := (multiHop_prob_union_of_perHop hops bounds kA
     (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
     adv hopOut R.verifier rootI (InnerFails ch · d ·) hPerHop hInnerProb).trans_eq
     (add_assoc _ _ _).symm
@@ -568,21 +577,19 @@ theorem multiHop_heterogeneous_outer_pcd_compose
   have hSum123 := hUnion.trans (add_le_add h123 le_rfl)
   exact ⟨hUnion, hSum123, hSum123.trans (add_le_add h122 le_rfl)⟩
 
-private theorem multiHop_singleZkPinnedVk_accepts
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    ∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true :=
-  fun i =>
-    let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_singleZkPinnedVk (hops i)
-    ⟨Pf, hP, hv⟩
+private theorem finalHop_singleZkPinnedVk_accepts
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    ∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true :=
+  let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_singleZkPinnedVk finalHop
+  ⟨Pf, hP, hv⟩
 
-private theorem multiHop_mixedStrictZkPinnedVk_accepts
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    ∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true :=
-  fun i =>
-    let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_mixedStrictZkPinnedVk (hops i)
-    ⟨Pf, hP, hv⟩
+private theorem finalHop_mixedStrictZkPinnedVk_accepts
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    ∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true :=
+  let ⟨Pf, hP, hv, _⟩ := ConstructiveNarrowHop.toBound_mixedStrictZkPinnedVk finalHop
+  ⟨Pf, hP, hv⟩
 
 section MultiHopAllShapes
 
@@ -671,6 +678,7 @@ include hWf hStep
 
 private theorem multihop_transparent_core_handwritten_aggr_catalog
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -689,13 +697,14 @@ private theorem multihop_transparent_core_handwritten_aggr_catalog
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) ×
 Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -713,13 +722,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_agg
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -727,7 +737,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
@@ -735,13 +745,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -749,7 +762,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
@@ -757,15 +770,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -773,24 +789,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_ha
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -798,21 +816,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -820,19 +840,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_c
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -840,21 +861,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -862,21 +884,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -884,19 +907,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -911,12 +935,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_ca
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -924,19 +949,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_c
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -944,21 +970,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -966,21 +993,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -988,19 +1016,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1015,7 +1044,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_ca
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hops hSched
 
 /-! ### Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -1027,6 +1056,7 @@ include hprog
 
 private theorem multihop_transparent_core_fixed_ixvm_aggr_catalog
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -1045,13 +1075,14 @@ private theorem multihop_transparent_core_fixed_ixvm_aggr_catalog
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) ×
 Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1069,13 +1100,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1083,7 +1115,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
@@ -1091,13 +1123,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1105,7 +1140,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
@@ -1113,15 +1148,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1129,24 +1167,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1154,21 +1194,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1176,19 +1218,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_ca
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1196,21 +1239,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1218,21 +1262,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1240,19 +1285,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1267,12 +1313,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_cat
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1280,19 +1327,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_ca
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1300,21 +1348,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1322,21 +1371,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1344,19 +1394,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-16 `Catalog` (`.ixc`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1371,7 +1422,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_cat
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog hops hSched
 
 end FixedIxvm
 
@@ -1400,6 +1451,7 @@ include hDLTrace
 
 private theorem multihop_transparent_core_handwritten_aggr_dynamicLink
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1418,13 +1470,14 @@ private theorem multihop_transparent_core_handwritten_aggr_dynamicLink
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) ×
 Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1442,13 +1495,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_agg
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1456,7 +1510,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
@@ -1464,13 +1518,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1478,7 +1535,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
@@ -1486,15 +1543,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1502,24 +1562,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_ha
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1527,21 +1589,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1549,19 +1613,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_d
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1569,21 +1634,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1591,21 +1657,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1613,19 +1680,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1640,12 +1708,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_dy
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1653,19 +1722,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_d
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1673,21 +1743,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1695,21 +1766,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1717,19 +1789,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1744,7 +1817,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dy
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hops hSched
 
 /-! ### Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -1756,6 +1829,7 @@ include hprog
 
 private theorem multihop_transparent_core_fixed_ixvm_aggr_dynamicLink
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -1774,13 +1848,14 @@ private theorem multihop_transparent_core_fixed_ixvm_aggr_dynamicLink
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) ×
 Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1798,13 +1873,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1812,7 +1888,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
@@ -1820,13 +1896,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1834,7 +1913,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
@@ -1842,15 +1921,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1858,24 +1940,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1883,21 +1967,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1905,19 +1991,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dy
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1925,21 +2012,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1947,21 +2035,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1969,19 +2058,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1996,12 +2086,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dyn
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2009,19 +2100,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dy
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2029,21 +2121,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2051,21 +2144,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2073,19 +2167,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-17 `DynamicLink` (DLCs: `EvalSound → R x y` & `PropSound → P x`) × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2100,7 +2195,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dyn
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops
+    (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog hops hSched
 
 end FixedIxvm
 
@@ -2130,6 +2225,7 @@ include hWf hStep
 
 private theorem multihop_transparent_core_handwritten_aggr_linkedCheckEnv
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -2148,13 +2244,14 @@ private theorem multihop_transparent_core_handwritten_aggr_linkedCheckEnv
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` ×
 Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2172,13 +2269,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_agg
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2186,7 +2284,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
@@ -2194,13 +2292,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2208,7 +2309,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
@@ -2216,15 +2317,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2232,24 +2336,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_ha
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2257,21 +2363,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2279,19 +2387,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_l
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2299,21 +2408,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2321,21 +2431,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2343,19 +2454,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2370,12 +2482,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_li
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2383,19 +2496,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_l
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2403,21 +2517,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2425,21 +2540,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2447,19 +2563,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2474,7 +2591,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_li
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hops hSched
 
 /-! ### Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -2486,6 +2603,7 @@ include hprog
 
 private theorem multihop_transparent_core_fixed_ixvm_aggr_linkedCheckEnv
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -2504,13 +2622,14 @@ private theorem multihop_transparent_core_fixed_ixvm_aggr_linkedCheckEnv
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` ×
 Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2528,13 +2647,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2542,7 +2662,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
@@ -2550,13 +2670,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2564,7 +2687,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
@@ -2572,15 +2695,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2588,24 +2714,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2613,21 +2741,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2635,19 +2765,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_li
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2655,21 +2786,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2677,21 +2809,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2699,19 +2832,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2726,12 +2860,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_lin
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2739,19 +2874,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_li
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2759,21 +2895,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2781,21 +2918,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2803,19 +2941,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (Shape-18 Mode 1 / Mode 3a `LinkedCheckEnv` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2830,7 +2969,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_lin
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops
+    (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog hops hSched
 
 end FixedIxvm
 
@@ -2851,6 +2990,7 @@ variable
 
 private theorem multihop_transparent_core_handwritten_aggr_sharded_topoOrdered
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -2869,13 +3009,14 @@ private theorem multihop_transparent_core_handwritten_aggr_sharded_topoOrdered
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` ×
 Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2893,13 +3034,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_agg
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2907,7 +3049,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
@@ -2915,13 +3057,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_ag
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2929,7 +3074,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
@@ -2937,15 +3082,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwrit
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2953,24 +3101,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_ha
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -2978,21 +3128,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3000,19 +3152,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_handwritten_aggr_s
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3020,21 +3173,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3042,21 +3196,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3064,19 +3219,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3091,12 +3247,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_handwritten_aggr_sh
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3104,19 +3261,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_handwritten_aggr_s
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3124,21 +3282,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_handwritten_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3146,21 +3305,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_handwr
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3168,19 +3328,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_h
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun preparedA argsOf execChildren =>
         Ix.Cert.Aggr.RecursionPcdKinds.AggrWitnessedRel preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3195,7 +3356,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sh
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hops
+    cfg view hashedBlobs refs b₀ entries Dep hops hSched
 
 /-! ### `TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) -/
 
@@ -3207,6 +3368,7 @@ include hprog
 
 private theorem multihop_transparent_core_fixed_ixvm_aggr_sharded_topoOrdered
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops)
     (hTrans : ∀ i, (hops i).isTransparent = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -3225,13 +3387,14 @@ private theorem multihop_transparent_core_fixed_ixvm_aggr_sharded_topoOrdered
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_transparent_outer_pcd_compose hops hTrans hInner⟩
+    multiHop_transparent_outer_pcd_compose hops hSched hTrans hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Heterogeneous (Transparent + Pinned-VK `--stark-zk`,
 Options B & C) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` ×
 Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
+    {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3249,13 +3412,14 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr
       hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
       hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV,
-    multiHop_heterogeneous_outer_pcd_compose hops hInner⟩
+    multiHop_heterogeneous_outer_pcd_compose hops hSched hInner⟩
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3263,7 +3427,7 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
@@ -3271,13 +3435,16 @@ theorem compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_agg
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (fun i => .singleTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictTransparentHop) :
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3285,7 +3452,7 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
@@ -3293,15 +3460,18 @@ theorem compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ix
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (fun i => .mixedStrictTransparent (hops i)) (fun _ => rfl)
+    (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _)
+      (fun i => Fin.lastCases (by simp [Fin.snoc_last]; rfl) (fun j => by simp [Fin.snoc_castSucc]; rfl) i)
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3309,24 +3479,26 @@ theorem compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
-  And.intro (multiHop_singleZkPinnedVk_accepts hops)
+  And.intro (finalHop_singleZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-      (fun i => .singleZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **Arbitrary `(m + 1)`-Hop Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits):** ZERO
 `OuterTiling2*MirrorBridge` hypothesis. -/
 theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    {m : ℕ} (hops : Fin (m + 1) → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin (m + 1), ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    {m : ℕ} (interHops : Fin m → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3334,21 +3506,23 @@ theorem compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
-  And.intro (multiHop_mixedStrictZkPinnedVk_accepts hops)
+  And.intro (finalHop_mixedStrictZkPinnedVk_accepts finalHop)
     (compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
       hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-      (fun i => .mixedStrictZkPinnedVk (hops i)))
+      (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop))
+      (validMultiHopSchedule_snoc _ (fun _ => rfl) _))
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3356,19 +3530,20 @@ theorem compiled_ixvm_4hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sh
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3376,21 +3551,22 @@ theorem compiled_ixvm_4hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 3) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3398,21 +3574,22 @@ theorem compiled_ixvm_4hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin compactFourHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 3 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3420,19 +3597,20 @@ theorem compiled_ixvm_4hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 3) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **4-Hop (`compactFourHops = 4`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin compactFourHops → ConstructiveNarrowHop) :
+    (hops : Fin compactFourHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 3) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3447,12 +3625,13 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sha
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog hops hSched
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3460,19 +3639,20 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sh
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .singleTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Transparent Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictTransparentHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3480,21 +3660,22 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_a
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopTransparentOuterPcdConclusion (m := 7) (fun i => .mixedStrictTransparent (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopTransparentOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictTransparent finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option C (`SingleCircuit`, unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfile true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowSinglePinnedHop)
+    (finalHop : NarrowSingleZkPinnedVkHop) :
+    (∃ Pf, outerProfile true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3502,21 +3683,22 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .singleZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .singlePinnedMultiArity (interHops i)) (.singleZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Pinned-VK Hiding `--stark-zk` Option B (`MixedCompact`, strict unguarded) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
-    (∀ i : Fin maxAiurHops, ∃ Pf, outerProfileStrict true (hops i).profile = some Pf ∧
-      Pf.verifyCompactZkBytes (hops i).vkBytes (hops i).claims (hops i).proof = true) ∧
+    (interHops : Fin 7 → NarrowMixedStrictPinnedHop)
+    (finalHop : NarrowMixedStrictZkPinnedVkHop) :
+    (∃ Pf, outerProfileStrict true finalHop.profile = some Pf ∧
+      Pf.verifyCompactZkBytes finalHop.vkBytes finalHop.claims finalHop.proof = true) ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3524,19 +3706,20 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_f
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (fun i => .mixedStrictZkPinnedVk (hops i)) kA TA sysA kV TV sysV idxV rowCap
+    MultiHopHeterogeneousOuterPcdConclusion (m := 7) (Fin.snoc (fun i => .mixedStrictPinnedMultiArity (interHops i)) (.mixedStrictZkPinnedVk finalHop)) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_multihop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog interHops finalHop
 
 /-- **8-Hop (`maxAiurHops = 8`, `MAX_AIUR_HOPS`) Heterogeneous (Transparent + Pinned-VK `--stark-zk`, Options B & C) Constructive Bridge-Free `LeanTiling2V1`
 3-Stage E2E (`TopoShardOrdered` Sharded `CheckEnv` / `CompiledLeaf` × Production Fixed-Leaf-VK Handwritten Aggregator (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`), `122` to `123` bits).** -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-    (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
+    (hops : Fin maxAiurHops → ConstructiveNarrowHop)
+    (hSched : ValidMultiHopSchedule (m := 7) hops) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -3551,7 +3734,7 @@ theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sha
   compiled_ixvm_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
-    cfg view hashedBlobs refs b₀ entries Dep hprog hops
+    cfg view hashedBlobs refs b₀ entries Dep hprog hops hSched
 
 end FixedIxvm
 

@@ -73,14 +73,33 @@ theorem checkSecurityFloor_of {P : SysParams} (h1 : 0 < P.logBlowup) (h4 : P.log
     (h220 : 219 < P.logBlowup * P.numQueries + P.queryPowBits)
     (hud : 79999 < (match P.logBlowup with
         | 1 => 415 | 2 => 678 | 3 => 830 | _ => 912) * P.numQueries + 1000 * P.queryPowBits)
-    (hj : 127999 < (500 * P.logBlowup - 45) * P.numQueries + 1000 * P.queryPowBits) :
+    (hj : 127999 < (500 * P.logBlowup - 45) * P.numQueries + 1000 * P.queryPowBits)
+    (hPreset : (if P.pinning == 1 then (isInnerProvedPreset P || isOuterPinnedProvedPreset P)
+        else (isInnerProvedPreset P || isOuterUnpinnedProvedPreset P)) = true) :
     checkSecurityFloor P = 1 := by
-  obtain ⟨lb, ch, lf, la, nq, cp, qp, pin⟩ := P
-  simp only at h1 h4 hnq hcp hqp h220 hud hj ⊢
   unfold checkSecurityFloor
-  interval_cases lb <;>
-    (simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq] at hud hj ⊢
-     split_ifs <;> first | rfl | omega)
+  dsimp +zetaHave only
+  have ha : (decide (P.logBlowup < 1) || decide (P.logBlowup > 4)) = false := by
+    simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
+  have hb : ¬ (P.numQueries < 1) := by omega
+  have hc : (decide (P.commitPowBits > 32) || decide (P.queryPowBits > 32)) = false := by
+    simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
+  have hd : ¬ (P.logBlowup * P.numQueries + P.queryPowBits < 220) := by omega
+  have he : ¬ ((if P.logBlowup == 1 then 415 else if P.logBlowup == 2 then 678
+      else if P.logBlowup == 3 then 830 else 912) * P.numQueries + 1000 * P.queryPowBits < 80000) := by
+    have hlb : P.logBlowup = 1 ∨ P.logBlowup = 2 ∨ P.logBlowup = 3 ∨ P.logBlowup = 4 := by omega
+    rcases hlb with h | h | h | h
+    · rw [h] at hud ⊢; simp only [beq_self_eq_true, ↓reduceIte] at hud ⊢; omega
+    · rw [h] at hud ⊢; simp only [Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte] at hud ⊢; omega
+    · rw [h] at hud ⊢; simp only [Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte] at hud ⊢; omega
+    · rw [h] at hud ⊢; simp only [Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte] at hud ⊢; omega
+  have hf : ¬ ((500 * P.logBlowup - 45) * P.numQueries + 1000 * P.queryPowBits < 128000) := by omega
+  simp only [ha, hb, hc, hd, he, hf, Bool.false_eq_true, ↓reduceIte]
+  by_cases hpin : (P.pinning == 1) = true
+  · simp only [hpin, ↓reduceIte] at hPreset ⊢
+    simp [hPreset]
+  · simp only [hpin, Bool.false_eq_true, ↓reduceIte] at hPreset ⊢
+    simp [hPreset]
 
 /-! ## The rounds the PCS opens -/
 

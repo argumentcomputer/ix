@@ -449,8 +449,9 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
     match lc.c.info with
     | .muts ms =>
       match blockIsModeled blake3PureWords st blockAddr lc.c ms with
-      | false => { ok := true, st := st, nextWork := [] }
-      | true =>
+      | none => fail
+      | some false => { ok := true, st := st, nextWork := [] }
+      | some true =>
         match s.readAdvice blockAddr with
         | none => fail
         | some .nil => fail
@@ -684,6 +685,17 @@ def loadBlockCachedStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) 
           recordLoadedConst
             { addr := blockAddr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact } st)
 
+/-- Fail-closed preload of candidate nested-container refs into `st.consts` from `s : Store`. -/
+def preloadBlockRefsStore (s : Store) (st : LoadedEnv) : List DigestWords → Option LoadedEnv
+  | [] => some st
+  | a :: rest =>
+    match constTrieLookup st.consts a with
+    | some _ => preloadBlockRefsStore s st rest
+    | none =>
+      match loadBlockCachedStore s st a with
+      | some p => preloadBlockRefsStore s p.2 rest
+      | none => none
+
 def finishAssumedRefsStore (s : Store) (rt : WRoleTable) (addr : DigestWords) (c : WConstant)
     (alreadyCached : Bool) (refInfo : WConstRefs) (refs : List DigestWords)
     (ownerDeps : List DigestWords) (st : LoadedEnv) (todo : List WorkItem)
@@ -742,16 +754,41 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
         | false => usedRefIdxsOfAssumedWConst c
       finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
   | .iPrj _ blockAddr =>
-    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
-      nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
-  | .cPrj _ _ blockAddr =>
-    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
-      nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
-  | .rPrj idx blockAddr =>
     match basisKindOfRoleAddr? rt addr with
-    | some _ =>
+    | some bk =>
+      match loadBlockCachedStore s st blockAddr with
+      | none => fail
+      | some (blkC, st0) =>
+        if wConstIsUnsafe blkC || !basisBlockMatchesKind rt blake3PureWords bk blockAddr blkC false then fail
+        else
+          { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
+            nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
+    | none =>
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
         nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
+  | .cPrj _ _ blockAddr =>
+    match basisKindOfRoleAddr? rt addr with
+    | some bk =>
+      match loadBlockCachedStore s st blockAddr with
+      | none => fail
+      | some (blkC, st0) =>
+        if wConstIsUnsafe blkC || !basisBlockMatchesKind rt blake3PureWords bk blockAddr blkC false then fail
+        else
+          { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
+            nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
+    | none =>
+      { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+        nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
+  | .rPrj idx blockAddr =>
+    match basisKindOfRoleAddr? rt addr with
+    | some bk =>
+      match loadBlockCachedStore s st blockAddr with
+      | none => fail
+      | some (blkC, st0) =>
+        if wConstIsUnsafe blkC || !basisBlockMatchesKind rt blake3PureWords bk blockAddr blkC true then fail
+        else
+          { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
+            nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
     | none =>
       match loadBlockCachedStore s st blockAddr with
       | none => fail
@@ -761,6 +798,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
         | false =>
         match blkC.info with
         | .muts ms =>
+          if !wMutConstsNoDefn ms then fail else
           match mutsHasIndc ms with
           | false =>
             { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
@@ -778,6 +816,9 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
             nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
   | .dPrj idx blockAddr =>
+    if (basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames (keyOfAddr rt addr) then
+      fail
+    else
     match addrSetContains ownedSet blockAddr || addrSetContains st.adviceSet blockAddr with
     | true =>
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
@@ -791,6 +832,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
         | false =>
         match blkC.info with
         | .muts ms =>
+          if mutsHasIndc ms || !wMutConstsAllDefn ms then fail else
           match nthMutConst? idx ms with
           | some (.defn d) =>
             let rawTree := buildRawWExprTree blkC.sharing
@@ -842,6 +884,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
           | false => usedRefIdxsOfWConst c
       finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
     | true =>
+      if !wMutConstsNoDefn ms then fail else
       match findFirstIndc 0 ms with
       | none => fail
       | some (firstPos, firstInd) =>
@@ -850,10 +893,20 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
         | some _ =>
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
         | none =>
-          let rawTree := buildRawWExprTree c.sharing
-          let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
-          let fs := collectWIndMutsOnlyRefs rawTree fs0 ms
-          finishAssumedRefsStore s rt addr c alreadyCached fs.refs c.refs [] st todo (some fs.visitedShare)
+          let stPreOpt : Option LoadedEnv :=
+            match Nat.beq (mutsIndcCount ms) 1 with
+            | false => some st
+            | true =>
+              match collectNestedContainerRefs blake3PureWords addr c ms with
+              | none => none
+              | some candRefs => preloadBlockRefsStore s st candRefs
+          match stPreOpt with
+          | none => fail
+          | some stPre =>
+            let rawTree := buildRawWExprTree c.sharing
+            let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
+            let fs := collectWIndMutsOnlyRefs rawTree fs0 ms
+            finishAssumedRefsStore s rt addr c alreadyCached fs.refs c.refs [] stPre todo (some fs.visitedShare)
   | .defn d =>
     match d.kind with
     | .thm | .opaq =>
@@ -1054,143 +1107,146 @@ def loadConstForWitStore (s : Store) (consts : ConstTrie) (addr : DigestWords) :
           { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
         some (lc, constTrieInsert consts addr lc)
 
-def preloadBlockRefsStore (s : Store) (st : LoadedEnv) : List DigestWords → LoadedEnv
-  | [] => st
-  | a :: rest =>
-    match constTrieLookup st.consts a with
-    | some _ => preloadBlockRefsStore s st rest
-    | none =>
-      match loadBlockCachedStore s st a with
-      | some p => preloadBlockRefsStore s p.2 rest
-      | none => preloadBlockRefsStore s st rest
-
 def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
-    Bool × LoadedEnv :=
+    Option (Bool × LoadedEnv) :=
   match constTrieLookup st.consts blockAddr with
-  | none => (false, st)
+  | none => none
   | some lc =>
     match lc.c.info with
     | .muts ms =>
       match mutsHasIndc ms with
-      | false => (false, st)
+      | false => some (false, st)
       | true =>
         match Nat.ble 2 (mutsIndcCount ms) with
-        | true => (true, st)
+        | true => some (true, st)
         | false =>
-          let refInfo := match lc.refsExact with
-            | true => lc.usedRefs
-            | false => usedRefIdxsOfWConst lc.c
-          let refsTree := buildIdxDigestTree lc.c.refs
-          match resolveRefAddrsTree refsTree refInfo.constRefs with
-          | none => (false, st)
-          | some cDeps =>
-            let st1 := preloadBlockRefsStore s st cDeps
-            (blockIsModeled blake3PureWords st1 blockAddr lc.c ms, st1)
+          match Nat.beq (mutsIndcCount ms) 1 with
+          | false => some (false, st)
+          | true =>
+            match collectNestedContainerRefs blake3PureWords blockAddr lc.c ms with
+            | none => none
+            | some candRefs =>
+              match preloadBlockRefsStore s st candRefs with
+              | none => none
+              | some st1 =>
+                match blockIsModeled blake3PureWords st1 blockAddr lc.c ms with
+                | none => none
+                | some b => some (b, st1)
     | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-      (false, st)
+      some (false, st)
 
 def checkProjTargetAssumedModeledStore (s : Store) (st : LoadedEnv) (tAddr : DigestWords)
-    (fidx dLvls : Nat) (acc : AddrNatTrie) : Option DigestWords × LoadedEnv :=
+    (fidx dLvls : Nat) (acc : AddrNatTrie) : Option (Option DigestWords × LoadedEnv) :=
   match loadBlockCachedStore s st tAddr with
-  | none => (none, st)
+  | none => some (none, st)
   | some pT =>
     let st1 := pT.2
     match pT.1.info with
     | .iPrj pos blk =>
       match addrSetContains st1.assumedSet blk && !addrSetContains acc blk with
-      | false => (none, st1)
+      | false => some (none, st1)
       | true =>
         match constTrieLookup st1.consts blk with
-        | none => (none, st1)
+        | none => some (none, st1)
         | some blkLC =>
           match wProjDefnEligibleInBlock blkLC.c pos fidx dLvls with
-          | false => (none, st1)
+          | false => some (none, st1)
           | true =>
-            let bm := blockIsModeledWithPreloadStore s st1 blk
-            match bm.1 with
-            | true => (some blk, bm.2)
-            | false => (none, bm.2)
+            match blockIsModeledWithPreloadStore s st1 blk with
+            | none => none
+            | some bm =>
+              match bm.1 with
+              | true => some (some blk, bm.2)
+              | false => some (none, bm.2)
     | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ =>
-      (none, st1)
+      some (none, st1)
 
 def scanMutsDefnProjMajorsStore (s : Store) (c : WConstant) :
     List WMutConst → LoadedEnv → AddrNatTrie → List DigestWords → Bool →
-    LoadedEnv × AddrNatTrie × List DigestWords × Bool
-  | [], st, acc, accList, found => (st, acc, accList, found)
+    Option (LoadedEnv × AddrNatTrie × List DigestWords × Bool)
+  | [], st, acc, accList, found => some (st, acc, accList, found)
   | m :: rest, st, acc, accList, found =>
     match m with
     | .defn d =>
       match wProjDefnTarget? c d with
       | none => scanMutsDefnProjMajorsStore s c rest st acc accList found
       | some pTgt =>
-        let r := checkProjTargetAssumedModeledStore s st pTgt.1 pTgt.2 d.lvls acc
-        match r.1 with
-        | some blk =>
-          scanMutsDefnProjMajorsStore s c rest r.2 (addrSetInsert acc blk) (blk :: accList) true
-        | none =>
-          scanMutsDefnProjMajorsStore s c rest r.2 acc accList found
+        match checkProjTargetAssumedModeledStore s st pTgt.1 pTgt.2 d.lvls acc with
+        | none => none
+        | some r =>
+          match r.1 with
+          | some blk =>
+            scanMutsDefnProjMajorsStore s c rest r.2 (addrSetInsert acc blk) (blk :: accList) true
+          | none =>
+            scanMutsDefnProjMajorsStore s c rest r.2 acc accList found
     | .indc _ | .recr _ => scanMutsDefnProjMajorsStore s c rest st acc accList found
 
-def findAssumedModeledMajorsStore (s : Store) (rt : WRoleTable) :
+def findAssumedModeledMajorsStore (s : Store) (_rt : WRoleTable) :
     LoadedEnv → List DigestWords → AddrNatTrie → List DigestWords → Bool →
-    AddrNatTrie × List DigestWords × Bool
-  | _, [], acc, accList, found => (acc, accList, found)
+    Option (AddrNatTrie × List DigestWords × Bool)
+  | _, [], acc, accList, found => some (acc, accList, found)
   | st, addr :: rest, acc, accList, found =>
     match addrSetContains st.assumedSet addr with
-    | true => findAssumedModeledMajorsStore s rt st rest acc accList found
+    | true => findAssumedModeledMajorsStore s _rt st rest acc accList found
     | false =>
       match constTrieLookup st.consts addr with
-      | none => findAssumedModeledMajorsStore s rt st rest acc accList found
+      | none => findAssumedModeledMajorsStore s _rt st rest acc accList found
       | some lc =>
         match lc.c.info with
         | .recr r =>
-          match majorIndInfo rt blake3PureWords st lc.c r with
-          | none => findAssumedModeledMajorsStore s rt st rest acc accList found
-          | some mInfo =>
-            let blk := mInfo.blockAddr
+          match wRecMajorIndBlockAddr? st lc.c r with
+          | none => findAssumedModeledMajorsStore s _rt st rest acc accList found
+          | some blk =>
             match addrSetContains st.assumedSet blk && !addrSetContains acc blk with
-            | false => findAssumedModeledMajorsStore s rt st rest acc accList found
+            | false => findAssumedModeledMajorsStore s _rt st rest acc accList found
             | true =>
-              let bm := blockIsModeledWithPreloadStore s st blk
-              match bm.1 with
-              | true =>
-                findAssumedModeledMajorsStore s rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
-              | false =>
-                findAssumedModeledMajorsStore s rt bm.2 rest acc accList found
+              match blockIsModeledWithPreloadStore s st blk with
+              | none => none
+              | some bm =>
+                match bm.1 with
+                | true =>
+                  findAssumedModeledMajorsStore s _rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
+                | false =>
+                  findAssumedModeledMajorsStore s _rt bm.2 rest acc accList found
         | .defn d =>
           match wProjDefnTarget? lc.c d with
-          | none => findAssumedModeledMajorsStore s rt st rest acc accList found
+          | none => findAssumedModeledMajorsStore s _rt st rest acc accList found
           | some pTgt =>
-            let r := checkProjTargetAssumedModeledStore s st pTgt.1 pTgt.2 d.lvls acc
-            match r.1 with
-            | some blk =>
-              findAssumedModeledMajorsStore s rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
-            | none =>
-              findAssumedModeledMajorsStore s rt r.2 rest acc accList found
+            match checkProjTargetAssumedModeledStore s st pTgt.1 pTgt.2 d.lvls acc with
+            | none => none
+            | some r =>
+              match r.1 with
+              | some blk =>
+                findAssumedModeledMajorsStore s _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
+              | none =>
+                findAssumedModeledMajorsStore s _rt r.2 rest acc accList found
         | .muts ms =>
           match mutsAllRecr ms with
           | true =>
-            match findFirstMutsRecInfo rt blake3PureWords st lc.c ms with
-            | none => findAssumedModeledMajorsStore s rt st rest acc accList found
-            | some mInfo =>
-              let blk := mInfo.blockAddr
+            match findFirstMutsRecBlockAddr? st lc.c ms with
+            | none => findAssumedModeledMajorsStore s _rt st rest acc accList found
+            | some blk =>
               match addrSetContains st.assumedSet blk && !addrSetContains acc blk with
-              | false => findAssumedModeledMajorsStore s rt st rest acc accList found
+              | false => findAssumedModeledMajorsStore s _rt st rest acc accList found
               | true =>
-                let bm := blockIsModeledWithPreloadStore s st blk
-                match bm.1 with
-                | true =>
-                  findAssumedModeledMajorsStore s rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
-                | false =>
-                  findAssumedModeledMajorsStore s rt bm.2 rest acc accList found
+                match blockIsModeledWithPreloadStore s st blk with
+                | none => none
+                | some bm =>
+                  match bm.1 with
+                  | true =>
+                    findAssumedModeledMajorsStore s _rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
+                  | false =>
+                    findAssumedModeledMajorsStore s _rt bm.2 rest acc accList found
           | false =>
             match mutsHasIndc ms with
-            | true => findAssumedModeledMajorsStore s rt st rest acc accList found
+            | true => findAssumedModeledMajorsStore s _rt st rest acc accList found
             | false =>
-              let sr := scanMutsDefnProjMajorsStore s lc.c ms st acc accList found
-              findAssumedModeledMajorsStore s rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
+              match scanMutsDefnProjMajorsStore s lc.c ms st acc accList found with
+              | none => none
+              | some sr =>
+                findAssumedModeledMajorsStore s _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
         | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-          findAssumedModeledMajorsStore s rt st rest acc accList found
+          findAssumedModeledMajorsStore s _rt st rest acc accList found
 
 def walkModelDepPathAuxStore (s : Store) (consts : ConstTrie) (cur : DigestWords) :
     List Nat → Option (DigestWords × ConstTrie)
@@ -1409,44 +1465,48 @@ def promoteAssumedModeledLoopStore (s : Store) (rt : WRoleTable) (strictOwned : 
     (origOwnedSet : AddrNatTrie) (roots : List DigestWords) :
     Nat → AddrNatTrie → AddrNatTrie → AddrNatTrie → LoadedEnv → LoadedEnv → Option LoadedEnv
   | 0, _, _, extraAdvCur, _, stCur =>
-    let scan := findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false
-    match scan.2.2 with
-    | false => some stCur
-    | true => none
+    match findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false with
+    | none => none
+    | some scan =>
+      match scan.2.2 with
+      | false => some stCur
+      | true => none
   | rem + 1, asmCur, ownedCur, extraAdvCur, stPreCur, stCur =>
-    let scan := findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false
-    match scan.2.2 with
-    | false => some stCur
-    | true =>
-      let newAdv := scan.1
-      let newList := scan.2.1
-      match verifyPromotedBlocksStore s rt asmCur stPreCur.consts newList with
-      | none => none
-      | some asmNext =>
-        let stPreAdv0 : LoadedEnv :=
-          { (default : LoadedEnv) with
-            consts := stPreCur.consts
-            blobs := stPreCur.blobs
-            recsByMajor := stPreCur.recsByMajor
-            adviceSet := addrSetInsertList stPreCur.adviceSet newList }
-        match collectOwnedSetEnvStoreFuel s rt false asmNext origOwnedSet claimWalkFuel
-                (mkOwnedSetItems false newList) ownedCur stPreAdv0 with
+    match findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false with
+    | none => none
+    | some scan =>
+      match scan.2.2 with
+      | false => some stCur
+      | true =>
+        let newAdv := scan.1
+        let newList := scan.2.1
+        match verifyPromotedBlocksStore s rt asmCur stPreCur.consts newList with
         | none => none
-        | some pOwned =>
-          let ownedNext := pOwned.1
-          let stPreNext := pOwned.2
-          let stInitNext : LoadedEnv :=
+        | some asmNext =>
+          let stPreAdv0 : LoadedEnv :=
             { (default : LoadedEnv) with
-              consts := stPreNext.consts
-              blobs := stPreNext.blobs
-              recsByMajor := stPreNext.recsByMajor
-              adviceSet := stPreNext.adviceSet }
-          match collectStoreFuel s rt true strictOwned asmNext ownedNext claimWalkFuel
-                  (mkWorkItems strictOwned roots) .empty stInitNext with
+              consts := stPreCur.consts
+              blobs := stPreCur.blobs
+              recsByMajor := stPreCur.recsByMajor
+              adviceSet := addrSetInsertList stPreCur.adviceSet newList }
+          match collectOwnedSetEnvStoreFuel s rt false asmNext origOwnedSet claimWalkFuel
+                  (mkOwnedSetItems false newList) ownedCur stPreAdv0 with
           | none => none
-          | some stNext =>
-            promoteAssumedModeledLoopStore s rt strictOwned origOwnedSet roots
-              rem asmNext ownedNext newAdv stPreNext stNext
+          | some pOwned =>
+            let ownedNext := pOwned.1
+            let stPreNext := pOwned.2
+            let stInitNext : LoadedEnv :=
+              { (default : LoadedEnv) with
+                consts := stPreNext.consts
+                blobs := stPreNext.blobs
+                recsByMajor := stPreNext.recsByMajor
+                adviceSet := stPreNext.adviceSet }
+            match collectStoreFuel s rt true strictOwned asmNext ownedNext claimWalkFuel
+                    (mkWorkItems strictOwned roots) .empty stInitNext with
+            | none => none
+            | some stNext =>
+              promoteAssumedModeledLoopStore s rt strictOwned origOwnedSet roots
+                rem asmNext ownedNext newAdv stPreNext stNext
 
 def prepareCheckStore (s : Store) (validator : Nat) (payload : ByteList) :
     Option PreparedKernelClaim :=
@@ -1818,8 +1878,11 @@ def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat 
                         | false => 0
                         | true =>
                           match seedsStored rt blake3PureWords st res.1.trie (nonInertBindingAddrs rt.bound) with
-                          | true => 1
                           | false => 0
+                          | true =>
+                            match checkRoleBindingKinds rt blake3PureWords st rt.bound with
+                            | true => 1
+                            | false => 0
 
 /-- Deterministic assumption-frontier extractor over pure `Store`. -/
 def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
@@ -2185,6 +2248,79 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   let root := hashLeaf33Pure leaf
   let p : VerifyParams := { claim := .nil, trees := [(root, treeBytes)] }
   checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == true
+
+-- Finding 23 (Beta-12) & Finding 24 (Beta-13) Layer 3 Store regression controls:
+-- collectAssumedNodeStore rejects assumed .dPrj into B_EMPTY (both basis-role & non-basis)
+-- AND rejects assumed .rPrj 0 MR bound to basis role 15 (.emptyRec).
+#guard
+  let mkProjWC (info : WConstInfo) : WConstant :=
+    { info, sharing := [], refs := [], univs := [], binders := [] }
+  let falseAddr : DigestWords := { w0 := 101, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let bEmptyAddr : DigestWords := { w0 := 201, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let punitAddr : DigestWords := { w0 := 202, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let mrAddr : DigestWords := { w0 := 203, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let emptyInd : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  let evilThm : WDef := { kind := .thm, safety := .safe, assertsCode := 0, lvls := 0, typ := .ref 0 .nil, value := .sort 0 }
+  let bEmptyC : WConstant := { info := .muts [.indc emptyInd, .defn evilThm], sharing := [], refs := [falseAddr], univs := [.succ .zero], binders := [] }
+  let evilDPrjAddr := mutMemberProjAddr blake3PureWords bEmptyAddr 1 (.defn evilThm)
+  let evilDPrjPC : ParsedWConst := { c := mkProjWC (.dPrj 1 bEmptyAddr), usedRefs := emptyWConstRefs, refsExact := false }
+  let rEvil : WRec := {
+    k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0, motives := 0, minors := 0,
+    typ := .all (.ref 0 (.cons 0 .nil)) (.ref 1 .nil),
+    rules := [{ fields := 0, rhs := .sort 0 }]
+  }
+  let mrC : WConstant := { info := .muts [.recr rEvil, .recr rEvil], sharing := [], refs := [punitAddr, falseAddr], univs := [.zero], binders := [] }
+  let mrEvilAddr := mutMemberProjAddr blake3PureWords mrAddr 0 (.recr rEvil)
+  let mrEvilPC : ParsedWConst := { c := mkProjWC (.rPrj 0 mrAddr), usedRefs := emptyWConstRefs, refsExact := false }
+  let rtF23 : WRoleTable := { version := 4, bound := [], evidence := [], byAddr := addrNatInsert .empty evilDPrjAddr 16 }
+  let rtF24 : WRoleTable := { version := 4, bound := [], evidence := [], byAddr := addrNatInsert (addrNatInsert .empty punitAddr 12) mrEvilAddr 16 }
+  let stSeed : LoadedEnv :=
+    recordLoadedConst { addr := bEmptyAddr, c := bEmptyC, hintTag := 0 }
+      (recordLoadedConst { addr := mrAddr, c := mrC, hintTag := 0 } default)
+  lookupRoleByAddr rtF23 evilDPrjAddr == some .emptyRec &&
+  lookupRoleByAddr rtF24 mrEvilAddr == some .emptyRec &&
+  !(collectAssumedNodeStore default rtF23 .empty evilDPrjAddr evilDPrjPC false stSeed []).ok &&
+  !(collectAssumedNodeStore default default .empty evilDPrjAddr evilDPrjPC false stSeed []).ok &&
+  !(collectAssumedNodeStore default rtF24 .empty mrEvilAddr mrEvilPC false stSeed []).ok
+
+-- Finding 39 (Alpha-20, P0) Store regression controls:
+-- `collectAssumedNodeStore`, `preloadBlockRefsStore`, and `blockIsModeledWithPreloadStore` MUST fail closed
+-- when `listAddr` (nested container in `B_FAKE` ctor `let _ : Type 0 := List.{0} Fake in Fake`) is omitted
+-- from `Store` (`VerifyParams.consts`), and MUST succeed with `blockIsModeled = some true` & `{}` caps
+-- when `listAddr` is present in `st.consts` as `.iPrj`!
+#guard
+  let listBlkAddr : DigestWords := { w0 := 311, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let listAddr : DigestWords := { w0 := 312, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let bFakeAddr : DigestWords := { w0 := 313, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let fakeCtorTyp : WExpr :=
+    .letE 0 (.letTail (.sort 1) (.letTail (.app (.ref 0 (.cons 0 .nil)) (.recur 0 .nil)) (.recur 0 .nil)))
+  let fakeCtor : WCtor :=
+    { isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
+      listedModes := false, fieldModes := .nil, typ := fakeCtorTyp }
+  let fakeInd : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 1, ctors := [fakeCtor] }
+  let bFakeMs : List WMutConst := [.indc fakeInd]
+  let bFakeC : WConstant :=
+    { info := .muts bFakeMs, sharing := [], refs := [listAddr], univs := [.zero, .succ .zero], binders := [] }
+  let bFakePC : ParsedWConst := { c := bFakeC, usedRefs := emptyWConstRefs, refsExact := false }
+  let stEmpty : LoadedEnv := recordLoadedConst { addr := bFakeAddr, c := bFakeC, hintTag := 0 } default
+  let mkProjWC (info : WConstInfo) : WConstant :=
+    { info, sharing := [], refs := [], univs := [], binders := [] }
+  let stWithList : LoadedEnv :=
+    recordLoadedConst { addr := listAddr, c := mkProjWC (.iPrj 0 listBlkAddr), hintTag := 0 } stEmpty
+  -- 1. Empty store (`listAddr` omitted from `VerifyParams.consts`): ALL Store helpers fail closed!
+  !(collectAssumedNodeStore default default .empty bFakeAddr bFakePC false default []).ok &&
+  (preloadBlockRefsStore default stEmpty [listAddr]).isNone &&
+  (blockIsModeledWithPreloadStore default stEmpty bFakeAddr).isNone &&
+  (buildAssumedMutsIndCis default blake3PureWords stEmpty bFakeAddr bFakeC bFakeMs .empty).isNone &&
+  -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsModeledWithPreloadStore` classify modeled (`true`) with `{}` caps!
+  (collectAssumedNodeStore default default .empty bFakeAddr bFakePC false stWithList []).ok &&
+  (match blockIsModeledWithPreloadStore default stWithList bFakeAddr with
+   | some (true, _) => true
+   | _ => false) &&
+  (match buildAssumedMutsIndCis default blake3PureWords stWithList bFakeAddr bFakeC bFakeMs .empty with
+   | some (.indInfo _ caps :: [.ctorInfo ..]) => Ix.Kernel.indCapsEqFO caps {} && !caps.unitlike && !caps.eta
+   | _ => false)
 
 /-! ## Section 4: Unconditional `Blake3Linear` ↔ `Blake3.Pure.digest` Bridge Lemmas (`P0-2`) -/
 

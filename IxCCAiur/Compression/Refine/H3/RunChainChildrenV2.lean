@@ -405,7 +405,7 @@ theorem l3_run_chain_children_by_kind_sound_bls12381 {Ω : Type} [Fintype Ω]
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (hbind : ClaimsBindingPinned P.claimsBindStmt)

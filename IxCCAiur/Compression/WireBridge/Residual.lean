@@ -17,6 +17,13 @@ namespace WireBridge
 open StarkWire CompressWrapPure CompressWrapSpec
 open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 
+private theorem ite_batch_ne_zero' {c : Prop} [Decidable c] {a : VerifyBatchOut}
+    (h : (if c then ({ ok := 0, claims := .nil } : VerifyBatchOut) else a).ok ≠ 0) :
+    ¬ c ∧ a.ok ≠ 0 := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
 /-- An accepted mirror batch ends its shard loop with a zero lookup sum. -/
 theorem verifyBatchWithFloor_total {ef : Nat} {sys : SysKey} {batch : StarkWire.BatchProof}
     (h : (verifyBatchWithFloor ef sys batch).ok ≠ 0) :
@@ -30,12 +37,19 @@ theorem verifyBatchWithFloor_total {ef : Nat} {sys : SysKey} {batch : StarkWire.
           (batchChallenges sys batch.headers batch.messages batch.pinned).fch).lastAcc).lastAcc
       = 1 := by
   unfold verifyBatchWithFloor at h
-  dsimp only at h
-  split_ifs at h
-  all_goals first
-    | exact absurd rfl h
-    | skip
-  rename_i ht
+  dsimp +zetaHave only at h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨ht, _⟩ := ite_batch_ne_zero' h
   simp only [Bool.or_eq_true, beq_iff_eq, not_or] at ht
   exact (WireBridge.extIsZero_zero_or_one _).resolve_left ht.2
 

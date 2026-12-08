@@ -1,6 +1,9 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchShards
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchPins
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchClaims
+import IxCCAiur.Compression.Refine.StarkVerifier.BoundsBatch
+import IxCCAiur.Compression.RowBudgetSpec
+import Ix.Cert.MultiStarkSource.Obs.Sv4Shard
 
 /-! # The batch verifier (`Refine.StarkVerifier.BatchMain`)
 
@@ -52,6 +55,44 @@ theorem extIsZero_bit (e : ExtGl) : extIsZero e = 0 ∨ extIsZero e = 1 := by
 theorem natV_eq_one' {n : Nat} (hn : Canon n) (e : (natV n : SourceValue F) = .field 1) :
     n = 1 :=
   natCast_inj hn (by simp [Canon, p]) (by simpa using Value.field.inj e)
+
+/-- Any non-empty `StarkVerifier::verify_shards` derivation forces `S.params.logBlowup = 2`
+via shard 0's `StarkVerifier::verify_shard` inner-preset check. -/
+theorem verify_shards_obs_lb2 {S : SysKey} {H : ShardHeaderList}
+    {sv hv pv nv shv iv lv fv zv av r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hS : RepSys h S sv) (hSok : SysOk S) (hH : RepHeaders h H hv) (hne : H ≠ .nil)
+    (ob : ObsFn W "StarkVerifier::verify_shards" [sv, hv, pv, nv, shv, iv, lv, fv, zv, av] h r h' cs) :
+    S.params.logBlowup = 2 := by
+  rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_shards».obs ob with
+    ⟨ldH, -, -, -, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ldH, _, _, eVS, _, _, _, _⟩
+  · cases hdrL_nil hH ldH; exact (hne rfl).elim
+  · obtain ⟨_, _, _, _, xLb, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _,
+      _, _, _, _, _,
+      _, _, _, _, _, _,
+      hsysEq, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      hlb2, _⟩ :=
+      MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_shard».obs eVS
+    obtain ⟨pv0, _, _, _, _, hSv, ⟨hpv0, _⟩, -⟩ := hS
+    rw [hSv, hpv0] at hsysEq
+    simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hsysEq
+    obtain ⟨⟨rfl, -⟩, -⟩ := hsysEq
+    have clb : Canon S.params.logBlowup := by
+      have := hSok.1; have hp : p = 18446744069414584321 := rfl; unfold Canon; omega
+    exact natCast_inj clb (canon_of_lt (by omega)) (by simpa using Value.field.inj hlb2)
 
 /-! ## The batch challenges -/
 
@@ -166,10 +207,11 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
   obtain ⟨wfH, wfM, wfP, wfN⟩ := hBok
   rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vCap, m9,
-      csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13, csZ, csCl,
-      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW, eCap,
-      seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vU, mU, csU,
+      vCap, m9, csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13,
+      csZ, csCl,
+      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW,
+      eU, hU, eCap, seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
   have sub : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → Bounded l := fun hl => hb.mono hl
   rw [hbv] at hbat
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hbat
@@ -210,8 +252,12 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
   obtain ⟨x8, hw⟩ := L.closureWidths (repSysCircuits_mono x27 hC) hSok (repHeaders_mono x27 hH)
     wfH (repMessages_mono x27 hM) wfM eW (sub fun c hc => by rw [hcalls]; simp [hc])
   have hw1 := hw hW
-  obtain ⟨x9, hcap⟩ := Lcap (repOptCommit_mono (x27.trans x8) hCom) eCap
-  have x29 := (x27.trans x8).trans x9
+  have x28 := x27.trans x8
+  obtain ⟨-, -, hunseg⟩ := assert_unsegmented_rom_shards_ok_refines
+    (repSysCircuits_mono x28 hC) (repHeaders_mono x28 hH) wfH.1 hSok.lookupArgCounts eU
+  have xU := eU.heap_extends
+  obtain ⟨x9, hcap⟩ := Lcap (repOptCommit_mono (x28.trans xU) hCom) eCap
+  have x29 := (x28.trans xU).trans x9
   -- the batch challenges
   obtain ⟨x10, hch, hz, hl, hf, hi⟩ := batch_challenges_seg L Lpin Llen3 (repSys_mono x29 hS) hSok
     (repU64List_mono x29 hTl) (repSysCircuits_mono x29 hC) (repOptIdxs_mono x29 hIdx) hcap
@@ -276,12 +322,23 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     split at hcnt1
     · simp at hcnt1
     · assumption
-  obtain ⟨hlk, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+  obtain ⟨hlk, hcpulls, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+      ¬ (circuitCallPullsOk S.circuits == 0) = true ∧
       batchRowsOk (circuitRowWeights S.circuits) B.headers 0 = 1 := by
     unfold batchBoundsOk at hbnd1
     split at hbnd1
     · simp at hbnd1
-    · exact ⟨by assumption, hbnd1⟩
+    · split at hbnd1
+      · simp at hbnd1
+      · exact ⟨by assumption, by assumption, hbnd1⟩
+  have hHne : B.headers ≠ .nil := by
+    intro h0; rw [h0] at hcnt2; simp [shardHeaderListLen] at hcnt2
+  have hlb2 : S.params.logBlowup = 2 :=
+    verify_shards_obs_lb2 (repSys_mono x211 hS) hSok (repHeaders_mono x211 hH) hHne eSh
+  have hbud1' : rowBudgetOkWithFloor 1 S B.headers = 1 := by
+    change rowBudgetOk S B.headers = 1
+    rw [RowBudgetSpec.rowBudgetOk_eq_floor0_of_lb2 S B.headers hlb2]
+    exact hbud1
   have hcw : ¬ (((assertClosureWidthsLoop B.messages (systemRomWidths S.circuits) 0).fst == 0 ||
       (assertClosureWidthsLoop B.messages (systemRomWidths S.circuits) 0).snd >
         shardHeaderListLen B.headers * natListLen (systemRomWidths S.circuits)) = true) := by
@@ -294,7 +351,7 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     rw [shardProofListLen_eq, shardHeaderListLen_eq, hpl]
   have hmir : verifyBatchWithFloor 1 S B = { ok := 1, claims := batchClaims B.headers } := by
     unfold verifyBatchWithFloor
-    simp [hcnt2, hpl', hlk, hrows, hbud1, hpr1, hcw, hch, hmok, hsok, hz1]
+    simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hcw, hunseg, hch, hmok, hsok, hz1]
   refine ⟨x211.trans (x12.trans (x13.trans x14)), by rw [hmir], by rw [hmir]; exact hcl⟩
 
 end Refine.StarkVerifier

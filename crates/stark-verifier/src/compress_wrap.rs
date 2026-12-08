@@ -17,8 +17,8 @@ use aiur::{
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, LookupGroupPolicy, Parameters, RomLayout,
-      VerifyingKey, rom_lanes,
+      Backend, BatchProof, LookupGroupPolicy, MAX_BATCH_ROWS, Parameters,
+      RomLayout, VerifyingKey, rom_lanes,
       wide::{CrossCheck, Export, WideBackend},
     },
   },
@@ -114,6 +114,171 @@ impl Statement {
   }
 }
 
+const STARK_CALL_CHANNEL: u64 = 1;
+const STARK_ROM_CHANNEL: u64 = 2;
+
+fn circuit_rom_width(circuit: &multi_stark::system::Circuit<Val>) -> Option<u64> {
+  if let Some(w) = aiur::trace::stark::batch::circuit_memseg_width(circuit) {
+    return Some(w);
+  }
+  use multi_stark::graph::Node;
+  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
+    return None;
+  }
+  let mut rom_width: Option<u64> = None;
+  for lookup in &circuit.graph.lookups {
+    let Some(Node::Neg(_)) =
+      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
+    else {
+      return None;
+    };
+    if lookup.args.len() < 3 {
+      return None;
+    }
+    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
+    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
+    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
+      return None;
+    };
+    if *c != Val::from_u64(STARK_ROM_CHANNEL) {
+      return None;
+    }
+    let w_val = width.as_canonical_u64();
+    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
+      != Some(lookup.args.len())
+    {
+      return None;
+    }
+    match rom_width {
+      None => rom_width = Some(w_val),
+      Some(prev) if prev != w_val => return None,
+      Some(_) => {},
+    }
+  }
+  rom_width
+}
+
+fn circuit_row_weight(circuit: &multi_stark::system::Circuit<Val>) -> u64 {
+  if circuit.preprocessed_height != 0 {
+    return 1;
+  }
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+  };
+  let lane_pulls = circuit
+    .graph
+    .lookups
+    .iter()
+    .filter(|lookup| {
+      matches!(
+        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
+        Some(Node::Neg(inner))
+          if matches!(
+            circuit.graph.nodes.get(inner.0 as usize),
+            Some(Node::Var(col))
+              if col.source == Column::Main && col.offset == RowOffset::Current
+          )
+      ) && matches!(
+        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
+        Some(Node::Const(tag))
+          if *tag == Val::from_u64(STARK_CALL_CHANNEL)
+            || *tag == Val::from_u64(STARK_ROM_CHANNEL)
+      )
+    })
+    .count() as u64;
+  let w_fn = lane_pulls.max(1);
+  if let Some(w) = circuit_rom_width(circuit) {
+    let Ok(w_usize) = usize::try_from(w) else {
+      return w_fn;
+    };
+    let k = rom_lanes(w_usize);
+    let expected_lookups =
+      if aiur::trace::stark::batch::circuit_memseg_width(circuit).is_some() {
+        k + 2
+      } else {
+        k
+      };
+    if k > 1
+      && circuit.graph.lookups.len() == expected_lookups
+      && w_usize
+        .checked_add(2)
+        .and_then(|s| s.checked_mul(k))
+        .and_then(|n| n.checked_add(1))
+        == Some(circuit.main_width)
+    {
+      return (k as u64).max(w_fn);
+    }
+  }
+  w_fn
+}
+
+/// Enforce `row_cap` (defaulting to [`MAX_BATCH_ROWS`] = `2^39` when `None`)
+/// against `C6`-weighted logical trace rows `∑ 2^ld * weight(c)` across every
+/// shard header of `proof`.
+pub fn check_proof_row_cap(
+  verifying_key: &VerifyingKey,
+  proof: &BatchProof,
+  row_cap: Option<u64>,
+) -> Result<u128, String> {
+  let cap = row_cap.unwrap_or(MAX_BATCH_ROWS);
+  if cap == 0 || cap > MAX_BATCH_ROWS {
+    return Err(format!(
+      "S8-04 row_cap {cap} out of valid Goldilocks range 1..={MAX_BATCH_ROWS}"
+    ));
+  }
+  if proof.preamble.headers.is_empty() {
+    return Err("batch proof has no shard headers".into());
+  }
+  let weights: Vec<u64> =
+    verifying_key.system().circuits.iter().map(circuit_row_weight).collect();
+  let mut total: u128 = 0;
+  for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
+    if header.active.len() != weights.len() {
+      return Err(format!(
+        "shard {shard_idx}: active circuit count {} != key circuit count {}",
+        header.active.len(),
+        weights.len(),
+      ));
+    }
+    let active_count = header.active.iter().filter(|&&on| on).count();
+    if active_count != header.log_degrees.len() {
+      return Err(format!(
+        "shard {shard_idx}: active circuit count {active_count} != log_degrees count {}",
+        header.log_degrees.len(),
+      ));
+    }
+    let mut deg_idx = 0usize;
+    for (circuit_idx, &on) in header.active.iter().enumerate() {
+      if !on {
+        continue;
+      }
+      let &log = header
+        .log_degrees
+        .get(deg_idx)
+        .ok_or_else(|| format!("shard {shard_idx}: missing trace height"))?;
+      deg_idx += 1;
+      if u32::from(log) > 39 {
+        return Err(format!(
+          "shard {shard_idx}: circuit {circuit_idx}: trace log_degree {log} exceeds Goldilocks ceiling 39"
+        ));
+      }
+      let weighted_rows = (1u128 << u32::from(log))
+        .checked_mul(u128::from(weights[circuit_idx]))
+        .ok_or_else(|| "shard trace row weight overflow".to_owned())?;
+      total = total
+        .checked_add(weighted_rows)
+        .ok_or_else(|| "shard trace row sum overflow".to_owned())?;
+    }
+  }
+  if total > u128::from(cap) {
+    return Err(format!(
+      "S8-04 row_cap refused: proof shard trace row sum {total} exceeds pinned row_cap {cap}"
+    ));
+  }
+  Ok(total)
+}
+
 /// A natively verified proof whose key is checked against a caller-supplied pin.
 /// The original claims remain available as the digest preimage of the wrapper
 /// statement; they must not be confused with the original Ix claim bytes.
@@ -123,6 +288,7 @@ pub struct Input {
   claims: Vec<Vec<Val>>,
   claims_bytes: Vec<u8>,
   proof: Vec<u8>,
+  trace_rows: u128,
 }
 
 impl Input {
@@ -132,12 +298,13 @@ impl Input {
     expected_claims: &[Vec<Val>],
     proof: &[u8],
   ) -> Result<Self, String> {
-    Self::new_with_shape(
+    Self::new_with_shape_and_row_cap(
       key,
       expected_key_digest,
       expected_claims,
       proof,
       stark_key::security::ShapeLimits::BINARY,
+      None,
     )
   }
 
@@ -150,6 +317,27 @@ impl Input {
     expected_claims: &[Vec<Val>],
     proof: &[u8],
     shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::new_with_shape_and_row_cap(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      shape,
+      None,
+    )
+  }
+
+  /// Like [`Self::new_with_shape`], enforcing an optional `S8-04` compiled-IxVM
+  /// weighted trace row cap (`row_cap`, defaulting to `MAX_BATCH_ROWS = 2^39`)
+  /// before accepting `proof`.
+  pub fn new_with_shape_and_row_cap(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[Vec<Val>],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+    row_cap: Option<u64>,
   ) -> Result<Self, String> {
     if blake3::hash(key).as_bytes() != &expected_key_digest {
       return Err(
@@ -165,6 +353,7 @@ impl Input {
     if decoded.to_bytes().map_err(|error| error.to_string())? != proof {
       return Err("noncanonical or trailing root proof bytes".into());
     }
+    let trace_rows = check_proof_row_cap(&verifying_key, &decoded, row_cap)?;
     verifying_key
       .verify(expected_claims, &decoded)
       .map_err(|error| format!("compression wrapper root proof: {error}"))?;
@@ -174,6 +363,7 @@ impl Input {
       claims: expected_claims.to_vec(),
       claims_bytes: crate::claims_bytes(expected_claims),
       proof: proof.to_vec(),
+      trace_rows,
     })
   }
 
@@ -183,7 +373,30 @@ impl Input {
     expected_claims: &[u8],
     proof: &[u8],
   ) -> Result<Self, String> {
-    Self::new(key, expected_key_digest, &decode_claims(expected_claims)?, proof)
+    Self::from_bytes_with_row_cap(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      None,
+    )
+  }
+
+  pub fn from_bytes_with_row_cap(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[u8],
+    proof: &[u8],
+    row_cap: Option<u64>,
+  ) -> Result<Self, String> {
+    Self::new_with_shape_and_row_cap(
+      key,
+      expected_key_digest,
+      &decode_claims(expected_claims)?,
+      proof,
+      stark_key::security::ShapeLimits::BINARY,
+      row_cap,
+    )
   }
 
   pub fn from_bytes_with_shape(
@@ -193,17 +406,40 @@ impl Input {
     proof: &[u8],
     shape: stark_key::security::ShapeLimits,
   ) -> Result<Self, String> {
-    Self::new_with_shape(
+    Self::from_bytes_with_shape_and_row_cap(
+      key,
+      expected_key_digest,
+      expected_claims,
+      proof,
+      shape,
+      None,
+    )
+  }
+
+  pub fn from_bytes_with_shape_and_row_cap(
+    key: &[u8],
+    expected_key_digest: [u8; 32],
+    expected_claims: &[u8],
+    proof: &[u8],
+    shape: stark_key::security::ShapeLimits,
+    row_cap: Option<u64>,
+  ) -> Result<Self, String> {
+    Self::new_with_shape_and_row_cap(
       key,
       expected_key_digest,
       &decode_claims(expected_claims)?,
       proof,
       shape,
+      row_cap,
     )
   }
 
   pub const fn statement(&self) -> &Statement {
     &self.statement
+  }
+
+  pub const fn trace_rows(&self) -> u128 {
+    self.trace_rows
   }
 
   pub fn key_bytes(&self) -> &[u8] {
@@ -1156,7 +1392,8 @@ impl Wrapper {
   /// Build a `CompressWrap` wrapper under explicit multi-arity FRI parameters
   /// (e.g. an intermediate multi-arity hop of a multi-hop `LeanTiling2V1`
   /// pipeline using 8-ary FRI `lb=4, mla=3, lfp=8`), enforcing
-  /// `stark_key::security::check_with_shape` and using
+  /// `stark_key::security::check_with_shape_pinned` (admitting `balanced` and
+  /// `ultraZk`, rejecting `compact400KBFast`) and using
   /// [`LookupGroupPolicy::FriAware`] to minimize opened stage-2 columns.
   pub fn new_with_fri(
     package: Package,
@@ -1177,6 +1414,7 @@ impl Wrapper {
     device: Option<i32>,
     entry: impl Into<String>,
   ) -> Result<Self, String> {
+    stark_key::security::check_with_shape_pinned(&commitment, &fri, shape)?;
     let entry = entry.into();
     let (artifact_digest, program, plan) = Self::program(package, &entry)?;
     let backend = Backend::for_batch_on_device_with_fri_and_policy(
@@ -2441,6 +2679,123 @@ mod tests {
     assert_eq!(
       parse_spill_dir_env(Some(" /tmp/ix-spill ")),
       Some(Some(PathBuf::from("/tmp/ix-spill")))
+    );
+  }
+
+  #[test]
+  fn wrapper_new_with_fri_rejects_pinned_compact_400kb_fast() {
+    let (lb, lfp, mla, q, cpow, qpow) = stark_key::security::EP1_FAST_PRESET;
+    let cp = CommitmentParameters { log_blowup: lb, cap_height: 0 };
+    let fp = FriParameters {
+      log_final_poly_len: lfp,
+      max_log_arity: mla,
+      num_queries: q,
+      commit_proof_of_work_bits: cpow,
+      query_proof_of_work_bits: qpow,
+    };
+    let wide = stark_key::security::ShapeLimits {
+      max_log_arity: 3,
+      max_log_final_poly_len: 8,
+    };
+    let (pkg, _) = compiled_wrapper_fixture(0);
+    let err = Wrapper::new_with_fri(pkg, cp, fp, wide, None)
+      .err()
+      .expect("Wrapper::new_with_fri must reject COMPACT_400KB_FAST");
+    assert!(err.contains("compact400KBFast"), "{err}");
+  }
+
+  #[test]
+  fn input_from_bytes_with_row_cap_enforces_weighted_row_cap() {
+    let parameters = Parameters::default();
+    let cp = parameters.commitment();
+    let fp = parameters.fri();
+    let one = Expr::constant(Val::ONE);
+    let mut message = vec![one.clone(), Expr::constant(Val::ZERO)];
+    message.extend((0..16).map(Expr::main));
+    let inputs = vec![CircuitInputs {
+      main_width: 16,
+      constraints: vec![Expr::main(0) * Expr::main(0) - Expr::main(1)],
+      lookups: vec![Lookup::pull(one, message)],
+      ..Default::default()
+    }];
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
+    let mut row0 = (0..16).map(Val::from_u64).collect::<Vec<_>>();
+    row0[0] = Val::from_u64(3);
+    row0[1] = Val::from_u64(9);
+    let mut row1 = (0..16).map(Val::from_u64).collect::<Vec<_>>();
+    row1[0] = Val::from_u64(4);
+    row1[1] = Val::from_u64(16);
+    let mut claim0 = vec![Val::ONE, Val::ZERO];
+    claim0.extend_from_slice(&row0);
+    let mut claim1 = vec![Val::ONE, Val::ZERO];
+    claim1.extend_from_slice(&row1);
+    let claims = vec![claim0, claim1];
+    let mut flat = row0;
+    flat.extend_from_slice(&row1);
+    let witness =
+      SystemWitness::from_stage_1(vec![RowMajorMatrix::new(flat, 16)], &system);
+    let proof = system.prove_batch(
+      &pk,
+      vec![ShardInput { claims: claims.clone(), witness }],
+      vec![],
+    );
+    let key = stark_key::to_bytes(&system, cp, fp);
+    let key_digest = *blake3::hash(&key).as_bytes();
+    let claims_bytes = crate::claims_bytes(&claims);
+    let proof_bytes = proof.to_bytes().unwrap();
+
+    // 2 rows (log_degree = 1, weight = 1): accepted at cap = None and cap = Some(2),
+    // rejected at cap = Some(1) and out-of-range caps (0, 2^39 + 1).
+    let ok_default =
+      Input::from_bytes(&key, key_digest, &claims_bytes, &proof_bytes).unwrap();
+    assert_eq!(ok_default.trace_rows(), 2);
+    let ok_exact = Input::from_bytes_with_row_cap(
+      &key,
+      key_digest,
+      &claims_bytes,
+      &proof_bytes,
+      Some(2),
+    )
+    .unwrap();
+    assert_eq!(ok_exact.trace_rows(), 2);
+
+    let err_tight = Input::from_bytes_with_row_cap(
+      &key,
+      key_digest,
+      &claims_bytes,
+      &proof_bytes,
+      Some(1),
+    )
+    .err()
+    .expect("row_cap = 1 must reject 2-row proof");
+    assert!(err_tight.contains("S8-04 row_cap refused"), "{err_tight}");
+
+    let err_zero = Input::from_bytes_with_row_cap(
+      &key,
+      key_digest,
+      &claims_bytes,
+      &proof_bytes,
+      Some(0),
+    )
+    .err()
+    .expect("row_cap = 0 must be rejected");
+    assert!(err_zero.contains("out of valid Goldilocks range"), "{err_zero}");
+
+    let err_over_max = Input::from_bytes_with_row_cap(
+      &key,
+      key_digest,
+      &claims_bytes,
+      &proof_bytes,
+      Some(MAX_BATCH_ROWS + 1),
+    )
+    .err()
+    .expect("row_cap > 2^39 must be rejected");
+    assert!(
+      err_over_max.contains("out of valid Goldilocks range"),
+      "{err_over_max}"
     );
   }
 }

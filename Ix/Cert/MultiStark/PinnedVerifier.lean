@@ -338,15 +338,45 @@ def aiurProfile (k : Key) : Profile where
   stage1Pinning := true
 
 /-- **Key acceptance**: the key has a system that passes `System.admissible`, and at the key's
-bounds (`aiurBoundsOf`) `Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk`, the
-checks the pinned soundness theorems take on the key and the bounds. -/
+bounds (`aiurBoundsOf`) `Admissible.pinningOk` at `L = 5`, `Admissible.mainWidthOk`, and
+exact `Admissible.constraintsPlainOk` (`∀ c, ∀ z ∈ c.graph.zeros, z < plainPrefixLen c.graph.nodes`),
+the checks the pinned soundness theorems take on the key and the bounds. -/
 def keyAdmissionOk (k : Key) : Bool :=
   match Pinned.pinnedBuild k with
   | none => false
   | some sys =>
     sys.admissible &&
       Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurBoundsOf k sys) sys &&
-      Stark.Admissible.mainWidthOk sys
+      (Stark.Admissible.mainWidthOk sys && Stark.Admissible.constraintsPlainOk sys)
+
+/-- A single-circuit system whose sole graph node is a constant and whose sole zero is node `0`
+trivially satisfies `Admissible.constraintsPlainOk`. -/
+@[simp] theorem constraintsPlainOk_singleton_const {F D : Type} {c : F}
+    {mw pw ph s2w lg cc md : Nat} {ls : Array Stark.Lookup}
+    {pc : Option D} {pi : Array (Option Nat)} {fri : FriParams} {mld : Nat} :
+    Stark.Admissible.constraintsPlainOk
+      ({ circuits := #[({
+           graph := { nodes := #[.const c], zeros := #[0], lookups := ls }
+           mainWidth := mw
+           preprocessedWidth := pw
+           preprocessedHeight := ph
+           stage2Width := s2w
+           lookupGroupSize := lg
+           constraintCount := cc
+           maxConstraintDegree := md } : Stark.Circuit F)]
+         preprocessedCommit := pc
+         preprocessedIndices := pi
+         fri := fri
+         maxLogDegree := mld } : System F D) = true := by
+  have hgo : Stark.Admissible.plainPrefixLen (#[Stark.Node.const c] : Array (Stark.Node F)) = 1 := by
+    unfold Stark.Admissible.plainPrefixLen
+    rw [Stark.Admissible.plainPrefixLen.go]
+    simp only [Stark.Admissible.nodeIsPlain, List.size_toArray, List.length_cons, List.length_nil,
+      Nat.zero_add, Nat.zero_lt_one, ↓reduceDIte, List.getElem_toArray, List.getElem_cons_zero,
+      ↓reduceIte]
+    rw [Stark.Admissible.plainPrefixLen.go]
+    simp
+  simp [Stark.Admissible.constraintsPlainOk, Stark.Admissible.circuitZerosPlainOk, hgo]
 
 /-- `Admissible.pinningOk` at `L = 5` over the cubic extension, round by round, as comparisons
 with `roundBudget`. -/
@@ -1109,10 +1139,25 @@ theorem keyOk_checks {key : Key} (h : keyOk key = true) :
   | none => simp [hs] at hadm
   | some sys =>
     simp only [hs, Bool.and_eq_true] at hadm
-    obtain ⟨⟨hadm', hpinok⟩, hmw⟩ := hadm
+    obtain ⟨⟨hadm', hpinok⟩, hmw, _⟩ := hadm
     refine ⟨sys, by simp [Key.toPinnedSystem, hpin, hs], rfl, buildSystem_fri hs, hadm', ?_, hmw⟩
     rw [aiurProfile_bounds hs]
     exact hpinok
+
+/-- Every key accepted by `keyAdmissionOk` satisfies exact `Admissible.constraintsPlainOk`. -/
+theorem keyAdmissionOk_constraintsPlainOk {k : Key} {sys : System Goldilocks Digest}
+    (hs : Pinned.pinnedBuild k = some sys) (h : keyAdmissionOk k = true) :
+    Stark.Admissible.constraintsPlainOk sys = true := by
+  simp only [keyAdmissionOk, hs, Bool.and_eq_true] at h
+  exact h.2.2
+
+/-- Every key accepted by `keyOk` has a pinned system satisfying exact
+`Admissible.constraintsPlainOk`. -/
+theorem keyOk_constraintsPlainOk {k : Key} {sys : System Goldilocks Digest}
+    (hs : Pinned.pinnedBuild k = some sys) (h : keyOk k = true) :
+    Stark.Admissible.constraintsPlainOk sys = true := by
+  simp only [keyOk, Bool.and_eq_true] at h
+  exact keyAdmissionOk_constraintsPlainOk hs h.1.2
 
 /-- The key of an accepted batch passes the key checks. -/
 theorem verifyBatchBytesPinned_keyOk {vkBytes claimsBytes proofBytes : ByteArray}
@@ -1374,6 +1419,49 @@ private def testReadOnlyFixedTableCircuit : KeyCircuit :=
 
 #guard keyCircuitHasUnsegmentedRomPull testReadOnlyFixedTableCircuit == false
 #guard messagesOk (mkTestKey testReadOnlyFixedTableCircuit) 2 #[] == true
+
+-- Wave 17 Finding 30: exact `Admissible.constraintsPlainOk` on `Pinned.keyAdmissionOk` and `Pinned.keyOk`
+-- (rejecting BOTH `Public(6)` in `zeros` AND unused `Public(0)`/`Stage2(0)` placed before a plain zero root).
+private def testF30PublicInZerosCircuit : KeyCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    graph :=
+      { nodes := #[mkTestMainVar 0, .pub 6, .sub 0 1]
+        zeros := #[2]
+        lookups := #[] } }
+
+private def testF30UnusedPublicBeforeZeroCircuit : KeyCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    graph :=
+      { nodes := #[.pub 0, mkTestMainVar 0]
+        zeros := #[1]
+        lookups := #[] } }
+
+private def testF30UnusedStage2BeforeZeroCircuit : KeyCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    graph :=
+      { nodes := #[.var ⟨.stage2, false, 0⟩, mkTestMainVar 0]
+        zeros := #[1]
+        lookups := #[] } }
+
+private def testF30PlainZeroTrailingPublicCircuit : KeyCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    graph :=
+      { nodes := #[mkTestMainVar 0, .pub 0]
+        zeros := #[0]
+        lookups := #[] } }
+
+#guard keyAdmissionOk (mkTestKey testF30PublicInZerosCircuit) == false
+#guard keyOk (mkTestKey testF30PublicInZerosCircuit) == false
+#guard keyAdmissionOk (mkTestKey testF30UnusedPublicBeforeZeroCircuit) == false
+#guard keyOk (mkTestKey testF30UnusedPublicBeforeZeroCircuit) == false
+#guard keyAdmissionOk (mkTestKey testF30UnusedStage2BeforeZeroCircuit) == false
+#guard keyOk (mkTestKey testF30UnusedStage2BeforeZeroCircuit) == false
+#guard keyAdmissionOk (mkTestKey testF30PlainZeroTrailingPublicCircuit) == true
+#guard keyOk (mkTestKey testF30PlainZeroTrailingPublicCircuit) == true
 
 end RegressionControls
 

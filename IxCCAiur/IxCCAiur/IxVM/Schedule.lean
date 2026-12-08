@@ -112,6 +112,10 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.ClaimVerify.checkOptAddrEq
   IxCCAiur.IxVM.ClaimVerify.isCheckValidator
   IxCCAiur.IxVM.ClaimVerify.checkTrailingRest
+  IxCCAiur.IxVM.ClaimVerify.checkTrailingEvalRootCircuit
+  IxCCAiur.IxVM.ClaimVerify.basisKindTag
+  IxCCAiur.IxVM.ClaimVerify.basisKindEq
+  IxCCAiur.IxVM.IxonWire.wMutConstsHomogeneous
   IxCCAiur.IxVM.ClaimVerify.prepareCheckCircuit
   IxCCAiur.IxVM.ClaimVerify.prepareCheckEnvCircuit
   IxCCAiur.IxVM.ClaimVerify.prepareEvalCircuit
@@ -256,6 +260,9 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.parseWInd
   IxCCAiur.IxVM.IxonWire.parseWCtor
   IxCCAiur.IxVM.IxonWire.parseWCtors
+  IxCCAiur.IxVM.IxonWire.wMutConstsAllDefn
+  IxCCAiur.IxVM.IxonWire.wMutConstsNoDefn
+  IxCCAiur.IxVM.IxonWire.parseWMutConstsAux
   IxCCAiur.IxVM.IxonWire.parseWMutConsts
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockList
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
@@ -313,6 +320,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsPure
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsStrictFO
   IxCCAiur.IxVM.ClaimVerify.checkBindingRoleShapesFO
+  IxCCAiur.IxVM.ClaimVerify.roleBindingKindOkCircuit
+  IxCCAiur.IxVM.ClaimVerify.checkRoleBindingKindsCircuit
+  IxCCAiur.IxVM.ClaimVerify.roleBindingKindOk
+  IxCCAiur.IxVM.ClaimVerify.checkRoleBindingKinds
   IxCCAiur.IxVM.ClaimVerify.checkOneRoleEqPure
   IxCCAiur.IxVM.ClaimVerify.checkOneRoleEqDefeq
   IxCCAiur.IxVM.ClaimVerify.checkOneRoleEqProof
@@ -336,6 +347,19 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
   IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
   IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
+  IxCCAiur.IxVM.ClaimVerify.ownedStandaloneRecsMatchBlock
+  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlockCircuit
+  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlock
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlockCircuit
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlock
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkCircuitAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkCircuit
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsmAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsm
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
+  IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKindCircuit
+  IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKind
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertWRec
@@ -388,6 +412,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
   IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel
   IxCCAiur.IxVM.ClaimVerify.buildModelScanTablesAux
+  IxCCAiur.IxVM.ClaimVerify.buildNestedCandTablesAux
+  IxCCAiur.IxVM.ClaimVerify.collectNestedRefsStackFuel
+  IxCCAiur.IxVM.ClaimVerify.collectCtorsNestedRefs
+  IxCCAiur.IxVM.ClaimVerify.collectNestedContainerRefsCircuit
+  IxCCAiur.IxVM.ClaimVerify.collectNestedContainerRefs
   IxCCAiur.IxVM.ClaimVerify.usedRefIdxsOfAssumedWConst
   IxCCAiur.IxVM.ClaimVerify.evItemsContainAddr
   IxCCAiur.IxVM.ClaimVerify.evEntriesContainAddr
@@ -409,6 +438,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.inferStructFieldSortsAssumed
   IxCCAiur.IxVM.ClaimVerify.structProjGuardsPure
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
+  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
+  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfoCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
@@ -488,6 +519,9 @@ attribute [circuit_noinline]
   Ix.Kernel.mkFinalTrie
   Ix.Kernel.mkTrieOfEnv
   Ix.Kernel.FinalTrie.overlayList
+  Ix.Kernel.constantInfoListContainsEqFO
+  Ix.Kernel.assumedReservedBasisOkFO
+  Ix.Kernel.assumedReservedBasisListOkFO
   Ix.Kernel.advanceAssumedIdempLoop
   Ix.Kernel.advanceAssumedListFinal
   Ix.Kernel.checkDeclsTrieFinalWithFinal
@@ -1018,6 +1052,9 @@ attribute [circuit_group "ixvm_ixon_dec"]
   IxCCAiur.IxVM.IxonWire.parseWQuot
   IxCCAiur.IxVM.IxonWire.parseWInd
   IxCCAiur.IxVM.IxonWire.parseWCtor
+  IxCCAiur.IxVM.IxonWire.wMutConstsAllDefn
+  IxCCAiur.IxVM.IxonWire.wMutConstsNoDefn
+  IxCCAiur.IxVM.IxonWire.parseWMutConstsAux
   IxCCAiur.IxVM.IxonWire.parseWMutConsts
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockList
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
@@ -1097,6 +1134,10 @@ attribute [circuit_group "ixvm_roles"]
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsPure
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsStrictFO
   IxCCAiur.IxVM.ClaimVerify.checkBindingRoleShapesFO
+  IxCCAiur.IxVM.ClaimVerify.roleBindingKindOkCircuit
+  IxCCAiur.IxVM.ClaimVerify.checkRoleBindingKindsCircuit
+  IxCCAiur.IxVM.ClaimVerify.roleBindingKindOk
+  IxCCAiur.IxVM.ClaimVerify.checkRoleBindingKinds
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsAux
   IxCCAiur.IxVM.ClaimVerify.checkEqEvPairs
   IxCCAiur.IxVM.ClaimVerify.checkOneRoleEqPure
@@ -1125,6 +1166,19 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
   IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
   IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
+  IxCCAiur.IxVM.ClaimVerify.ownedStandaloneRecsMatchBlock
+  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlockCircuit
+  IxCCAiur.IxVM.ClaimVerify.allIndOwnedRecsMatchBlock
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlockCircuit
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalPUnitMutsBlock
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkCircuitAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkCircuit
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsmAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorNoAsm
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkAux
+  IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
+  IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKindCircuit
+  IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKind
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.listAppendConstInfo
@@ -1236,6 +1290,10 @@ attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.peelForallsWExprFuel
   IxCCAiur.IxVM.ClaimVerify.buildModelScanTablesAux
   IxCCAiur.IxVM.ClaimVerify.ctorsHaveNested
+  IxCCAiur.IxVM.ClaimVerify.buildNestedCandTablesAux
+  IxCCAiur.IxVM.ClaimVerify.collectNestedRefsStackFuel
+  IxCCAiur.IxVM.ClaimVerify.collectCtorsNestedRefs
+  IxCCAiur.IxVM.ClaimVerify.collectNestedContainerRefsCircuit
 
 attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.collectAssumedNodeCircuit
@@ -1273,6 +1331,8 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.structProjGuardJoin
   IxCCAiur.IxVM.ClaimVerify.listGetDLevel
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
+  IxCCAiur.IxVM.ClaimVerify.wRecMajorIndBlockAddr?
+  IxCCAiur.IxVM.ClaimVerify.findFirstMutsRecBlockAddr?
   IxCCAiur.IxVM.ClaimVerify.majorIndInfoCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
   IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
@@ -1786,6 +1846,9 @@ attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.allRecRulesCtorsResolveIdx
   Ix.Kernel.addedRecCtorsOkIdx
   Ix.Kernel.allNatOpEqsResolveIdx
+  Ix.Kernel.constantInfoListContainsEqFO
+  Ix.Kernel.assumedReservedBasisOkFO
+  Ix.Kernel.assumedReservedBasisListOkFO
   Ix.Kernel.advanceAssumedIdempLoop
   Ix.Kernel.advanceAssumedListFinal
   Ix.Kernel.checkDeclsTrieFinalWithFinal

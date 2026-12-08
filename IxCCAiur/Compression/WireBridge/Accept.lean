@@ -64,6 +64,13 @@ theorem verifyBatchWithFloor_claims {sys : SysKey} {batch : StarkWire.BatchProof
   CompressWrapSpec.verifyBatch_claims_eq
     ((CompressWrapSpec.verifyBatchWithFloor_ok_zero_or_one 1 sys batch).resolve_left h)
 
+private theorem ite_batch_ne_zero {c : Prop} [Decidable c] {a : VerifyBatchOut}
+    (h : (if c then ({ ok := 0, claims := .nil } : VerifyBatchOut) else a).ok ≠ 0) :
+    ¬ c ∧ a.ok ≠ 0 := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
 /-- **An accepted mirror batch**: between `1` and `65536` shards, one proof per header, its
 challenges drawn, its messages' lookup sum defined, and every shard accepted from them. -/
 theorem verifyBatchWithFloor_parts {ef : Nat} {sys : SysKey} {batch : StarkWire.BatchProof}
@@ -83,12 +90,19 @@ theorem verifyBatchWithFloor_parts {ef : Nat} {sys : SysKey} {batch : StarkWire.
           (batchChallenges sys batch.headers batch.messages batch.pinned).lch
           (batchChallenges sys batch.headers batch.messages batch.pinned).fch).lastAcc).ok = 1 := by
   unfold verifyBatchWithFloor at h
-  dsimp only at h
-  split_ifs at h
-  all_goals first
-    | exact absurd rfl h
-    | skip
-  rename_i hn hp _ _ _ _ _ hb hm ht
+  dsimp +zetaHave only at h
+  obtain ⟨hn, h⟩ := ite_batch_ne_zero h
+  obtain ⟨hp, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero h
+  obtain ⟨hb, h⟩ := ite_batch_ne_zero h
+  obtain ⟨hm, h⟩ := ite_batch_ne_zero h
+  obtain ⟨ht, _⟩ := ite_batch_ne_zero h
   simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, not_not,
     decide_eq_true_eq, Nat.not_lt] at hn hp hb hm ht
   exact ⟨hn.1, hn.2, hp,

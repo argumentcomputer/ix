@@ -283,24 +283,124 @@ pub const INNER_PRESET_MIN_QUERIES: usize = 128;
 /// The inner preset of the pinned soundness theorems: query proof of work `20`.
 pub const INNER_PRESET_QUERY_POW_BITS: usize = 20;
 
-/// The Endpoint 1 presets of the pinned soundness theorems, as
+/// Endpoint 1 `balanced` multi-arity FRI preset
+/// (`CertiFri.FriParams.compact400KBBalanced`, `L = 8`, `C(8,2) = 28`,
+/// `Preset.pinned = true`): `(lb=4, lfp=8, mla=3, q=58, cpow=0, qpow=28)`.
+pub const EP1_BALANCED_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (4, 8, 3, 58, 0, 28);
+
+/// Endpoint 1 `fast` multi-arity FRI preset
+/// (`CertiFri.FriParams.compact400KBFast`, `L = 8`, `Preset.pinned = false`):
+/// `(lb=4, lfp=8, mla=3, q=62, cpow=0, qpow=24)`. Proved ONLY for terminal
+/// unpinned one-shard hops, never with `stage_1_pinning = true`.
+pub const EP1_FAST_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (4, 8, 3, 62, 0, 24);
+
+/// Endpoint 1 `ultraZk` multi-arity FRI preset
+/// (`CertiFri.FriParams.ultraCompact400KBZk`, `L = 10`, `C(10,2) = 45`,
+/// `Preset.pinned = true`): `(lb=4, lfp=8, mla=3, q=55, cpow=0, qpow=30)`.
+pub const EP1_ULTRA_ZK_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (4, 8, 3, 55, 0, 30);
+
+/// Endpoint 1 presets covered by CertiFRI's **pinned** multi-arity soundness
+/// theorems (`CertiFriP3/KeyChecks.lean`, `Preset.pinned = true`), as
 /// `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
 /// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
-/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`
-/// (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`).
-pub const EP1_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] =
-  [(4, 8, 3, 58, 0, 28), (4, 8, 3, 62, 0, 24), (4, 8, 3, 55, 0, 30)];
+/// `compact400KBBalanced` (`L = 8`) and `ultraCompact400KBZk` (`L = 10`).
+///
+/// Explicitly excludes `compact400KBFast` (`Preset.pinned .fast = false`).
+pub const EP1_PINNED_PRESETS: [(usize, usize, usize, usize, usize, usize); 2] =
+  [EP1_BALANCED_PRESET, EP1_ULTRA_ZK_PRESET];
 
-/// Accept exactly the parameter sets a pinned soundness theorem covers
-/// (`Aiur.meetsProvedPreset`): binary folding at the inner preset
-/// (`log_blowup = 2`, at least 128 queries, query proof of work 20; CertiFRI
-/// `friOk .binary`, the preset of `verifyBytesPinned_soundness_v6_569_keyed_checked`
-/// and `_553_keyed_133`), or exactly one of the three Endpoint 1 profiles
-/// ([`EP1_PRESETS`]). The heuristic floor ([`check_floor_with_shape`]) admits
-/// sets no theorem covers, for example `(2, 114, 0, 20)` or `(3, 78, 0, 20)`.
-pub fn check_proved_preset(
+/// Endpoint 1 presets covered by CertiFRI's **terminal unpinned** one-shard
+/// multi-arity soundness theorems (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`),
+/// as `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
+/// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
+/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`.
+pub const EP1_UNPINNED_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] =
+  [EP1_BALANCED_PRESET, EP1_FAST_PRESET, EP1_ULTRA_ZK_PRESET];
+
+/// CertiFRI proved Protocol `v6` parameter preset (`CertiFri.Stark.Preset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProvedPreset {
+  /// Binary folding inner preset (`lb=2, lfp=0, mla=1, q>=128, cpow<=32, qpow=20`),
+  /// `L = 5`, `Preset.pinned = true`.
+  Binary,
+  /// Endpoint 1 `balanced` (`4, 8, 3, 58, 0, 28`), `L = 8`, `Preset.pinned = true`.
+  Ep1Balanced,
+  /// Endpoint 1 `ultraZk` (`4, 8, 3, 55, 0, 30`), `L = 10`, `Preset.pinned = true`.
+  Ep1UltraZk,
+  /// Endpoint 1 `fast` (`4, 8, 3, 62, 0, 24`), `L = 8`, `Preset.pinned = false`
+  /// (terminal unpinned hops only).
+  Ep1Fast,
+}
+
+impl ProvedPreset {
+  /// Johnson list size `L` proved in CertiFRI (`CertiFri.Stark.Preset.listBound`).
+  pub const fn list_size(self) -> u128 {
+    match self {
+      Self::Binary => 5,
+      Self::Ep1Balanced => 8,
+      Self::Ep1UltraZk => 10,
+      Self::Ep1Fast => 8,
+    }
+  }
+
+  /// Whether CertiFRI proves pinned soundness for this preset
+  /// (`CertiFri.Stark.Preset.pinned`).
+  pub const fn supports_pinning(self) -> bool {
+    !matches!(self, Self::Ep1Fast)
+  }
+}
+
+/// Match `(commitment, fri)` against CertiFRI's proved Protocol `v6` presets
+/// (`CertiFri.Stark.Preset.friOk`, requiring `cap_height = 0`).
+pub const fn match_proved_preset(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
+) -> Option<ProvedPreset> {
+  if commitment.cap_height != 0 {
+    return None;
+  }
+  if fri.max_log_arity == 1 && fri.log_final_poly_len == 0 {
+    if commitment.log_blowup == INNER_PRESET_LOG_BLOWUP
+      && fri.num_queries >= INNER_PRESET_MIN_QUERIES
+      && fri.query_proof_of_work_bits == INNER_PRESET_QUERY_POW_BITS
+      && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+    {
+      return Some(ProvedPreset::Binary);
+    }
+    return None;
+  }
+  match (
+    commitment.log_blowup,
+    fri.log_final_poly_len,
+    fri.max_log_arity,
+    fri.num_queries,
+    fri.commit_proof_of_work_bits,
+    fri.query_proof_of_work_bits,
+  ) {
+    EP1_BALANCED_PRESET => Some(ProvedPreset::Ep1Balanced),
+    EP1_ULTRA_ZK_PRESET => Some(ProvedPreset::Ep1UltraZk),
+    EP1_FAST_PRESET => Some(ProvedPreset::Ep1Fast),
+    _ => None,
+  }
+}
+
+/// Accept exactly the parameter sets a soundness theorem covers for the given
+/// `stage_1_pinning` mode:
+/// - Binary folding inner preset (`log_blowup = 2`, at least 128 queries,
+///   query proof of work 20, commit proof of work <= 32; CertiFRI `friOk .binary`,
+///   `L = 5`, pinned and unpinned).
+/// - When `stage_1_pinning == true`: ONLY [`EP1_PINNED_PRESETS`]
+///   (`balanced` `L = 8` and `ultraZk` `L = 10`; rejects `compact400KBFast`
+///   because CertiFRI sets `Preset.pinned .fast = false`).
+/// - When `stage_1_pinning == false`: [`EP1_UNPINNED_PRESETS`]
+///   (`balanced`, `fast`, `ultraZk`, for terminal unpinned one-shard hops).
+pub fn check_proved_preset_for_pinning(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  stage_1_pinning: bool,
 ) -> Result<(), String> {
   if commitment.cap_height != 0 {
     return Err(format!(
@@ -333,26 +433,82 @@ pub fn check_proved_preset(
     fri.commit_proof_of_work_bits,
     fri.query_proof_of_work_bits,
   );
-  if EP1_PRESETS.contains(&actual) {
+  if stage_1_pinning {
+    if EP1_PINNED_PRESETS.contains(&actual) {
+      return Ok(());
+    }
+    return Err(format!(
+      "parameters below the proved floor, outside the proved pinned Endpoint 1 \
+       presets (stage_1_pinning = true rejects compact400KBFast): {actual:?} \
+       is none of {EP1_PINNED_PRESETS:?}"
+    ));
+  }
+  if EP1_UNPINNED_PRESETS.contains(&actual) {
     return Ok(());
   }
   Err(format!(
     "parameters below the proved floor, outside the proved Endpoint 1 \
      presets: {actual:?} is none of \
-     {EP1_PRESETS:?}"
+     {EP1_UNPINNED_PRESETS:?}"
   ))
 }
 
-/// [`check`] for a caller that admits the FRI shapes of `shape`: the
-/// heuristic floor ([`check_floor_with_shape`]) and the proved presets
-/// ([`check_proved_preset`]).
+/// Accept parameter sets covered by CertiFRI's **pinned** soundness theorems
+/// (`stage_1_pinning = true`: binary inner preset or [`EP1_PINNED_PRESETS`],
+/// rejecting `compact400KBFast`).
+pub fn check_proved_preset_pinned(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  check_proved_preset_for_pinning(commitment, fri, true)
+}
+
+/// Accept parameter sets covered by CertiFRI's **unpinned** soundness theorems
+/// (`stage_1_pinning = false`: binary inner preset or [`EP1_UNPINNED_PRESETS`],
+/// for terminal unpinned one-shard hops). Callers with `stage_1_pinning = true`
+/// MUST use [`check_proved_preset_pinned`] or [`check_proved_preset_for_pinning`].
+pub fn check_proved_preset(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  check_proved_preset_for_pinning(commitment, fri, false)
+}
+
+/// [`check`] for a caller that admits the FRI shapes of `shape` under explicit
+/// `stage_1_pinning`: the heuristic floor ([`check_floor_with_shape`]) and the
+/// proved presets for that pinning mode ([`check_proved_preset_for_pinning`]).
+pub fn check_with_shape_for_pinning(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+  stage_1_pinning: bool,
+) -> Result<(), String> {
+  check_floor_with_shape(commitment, fri, shape)?;
+  check_proved_preset_for_pinning(commitment, fri, stage_1_pinning)
+}
+
+/// [`check_with_shape_for_pinning`] with `stage_1_pinning = true`
+/// (rejecting `compact400KBFast` and admitting only [`EP1_PINNED_PRESETS`] for
+/// multi-arity keys).
+pub fn check_with_shape_pinned(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  check_with_shape_for_pinning(commitment, fri, shape, true)
+}
+
+/// [`check`] for a terminal **unpinned** caller (`stage_1_pinning = false`)
+/// that admits the FRI shapes of `shape`: the heuristic floor
+/// ([`check_floor_with_shape`]) and the unpinned proved presets
+/// ([`check_proved_preset`]). Callers with `stage_1_pinning = true` MUST use
+/// [`check_with_shape_pinned`] or [`check_with_shape_for_pinning`].
 pub fn check_with_shape(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
   shape: ShapeLimits,
 ) -> Result<(), String> {
-  check_floor_with_shape(commitment, fri, shape)?;
-  check_proved_preset(commitment, fri)
+  check_with_shape_for_pinning(commitment, fri, shape, false)
 }
 
 /// The heuristic floor of [`check`] alone, the mirror of Lean's
@@ -1282,18 +1438,100 @@ mod tests {
       assert!(check(&cp, &fp).is_err(), "accepted {b} {q} {c} {p}");
     }
     let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
-    for &(b, lfp, mla, q, c, p) in &EP1_PRESETS {
+    for &(b, lfp, mla, q, c, p) in &EP1_UNPINNED_PRESETS {
       let (cp, fp) = parameters(b, q, c, p);
       let shaped =
         FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
       check_with_shape(&cp, &shaped, wide).unwrap();
+      if EP1_PINNED_PRESETS.contains(&(b, lfp, mla, q, c, p)) {
+        check_with_shape_pinned(&cp, &shaped, wide).unwrap();
+      } else {
+        let err = check_with_shape_pinned(&cp, &shaped, wide)
+          .expect_err("pinned preset check must reject compact400KBFast");
+        assert!(err.contains("pinned Endpoint 1 presets"), "{err}");
+      }
       for (dq, dp) in [(1, 0), (0, 1)] {
         let (cp, fp) = parameters(b, q + dq, c, p + dp);
         let off =
           FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
         let err = check_with_shape(&cp, &off, wide).unwrap_err();
         assert!(err.contains("Endpoint 1 presets"), "{err}");
+        let err_pinned = check_with_shape_pinned(&cp, &off, wide).unwrap_err();
+        assert!(err_pinned.contains("pinned Endpoint 1 presets"), "{err_pinned}");
       }
+    }
+  }
+
+  /// Finding 18A regression: CertiFRI sets `Preset.pinned .fast = false`, so
+  /// `(4, 8, 3, 62, 0, 24)` (`compact400KBFast`) must be ACCEPTED for terminal
+  /// unpinned hops (`stage_1_pinning = false`) and REJECTED whenever
+  /// `stage_1_pinning = true`, while `balanced` (`L = 8`) and `ultraZk`
+  /// (`L = 10`) are accepted in both modes.
+  #[test]
+  fn ep1_pinned_vs_unpinned_preset_split() {
+    let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    let mk = |(b, lfp, mla, q, c, p)| {
+      (
+        CommitmentParameters { log_blowup: b, cap_height: 0 },
+        FriParameters {
+          log_final_poly_len: lfp,
+          max_log_arity: mla,
+          num_queries: q,
+          commit_proof_of_work_bits: c,
+          query_proof_of_work_bits: p,
+        },
+      )
+    };
+
+    let (fast_cp, fast_fp) = mk(EP1_FAST_PRESET);
+    assert_eq!(
+      match_proved_preset(&fast_cp, &fast_fp),
+      Some(ProvedPreset::Ep1Fast)
+    );
+    assert_eq!(ProvedPreset::Ep1Fast.list_size(), 8);
+    assert!(!ProvedPreset::Ep1Fast.supports_pinning());
+    // Unpinned terminal hop: ACCEPTED.
+    check_proved_preset(&fast_cp, &fast_fp).unwrap();
+    check_with_shape(&fast_cp, &fast_fp, wide).unwrap();
+    check_with_shape_for_pinning(&fast_cp, &fast_fp, wide, false).unwrap();
+    // Pinned intermediate/batch hop: REJECTED.
+    let err = check_proved_preset_pinned(&fast_cp, &fast_fp)
+      .expect_err("pinned fast preset must be rejected");
+    assert!(err.contains("compact400KBFast"), "{err}");
+    assert!(
+      check_with_shape_pinned(&fast_cp, &fast_fp, wide).is_err(),
+      "check_with_shape_pinned accepted fast preset"
+    );
+    assert!(
+      check_with_shape_for_pinning(&fast_cp, &fast_fp, wide, true).is_err(),
+      "check_with_shape_for_pinning(..., true) accepted fast preset"
+    );
+
+    // Balanced (L=8) and UltraZk (L=10): ACCEPTED both pinned and unpinned.
+    for (tuple, expected_preset, expected_l) in [
+      (EP1_BALANCED_PRESET, ProvedPreset::Ep1Balanced, 8u128),
+      (EP1_ULTRA_ZK_PRESET, ProvedPreset::Ep1UltraZk, 10u128),
+    ] {
+      let (cp, fp) = mk(tuple);
+      assert_eq!(match_proved_preset(&cp, &fp), Some(expected_preset));
+      assert_eq!(expected_preset.list_size(), expected_l);
+      assert!(expected_preset.supports_pinning());
+      check_with_shape_for_pinning(&cp, &fp, wide, false).unwrap();
+      check_with_shape_for_pinning(&cp, &fp, wide, true).unwrap();
+    }
+
+    // Off-preset lb=4 shapes (lfp=0, mla=1/2, cpow>0) rejected in both modes.
+    for bad in [
+      (4, 0, 3, 58, 0, 28),
+      (4, 8, 2, 58, 0, 28),
+      (4, 8, 1, 58, 0, 28),
+      (4, 8, 3, 58, 1, 28),
+      (4, 8, 3, 59, 0, 28),
+    ] {
+      let (cp, fp) = mk(bad);
+      assert_eq!(match_proved_preset(&cp, &fp), None);
+      assert!(check_with_shape_for_pinning(&cp, &fp, wide, false).is_err());
+      assert!(check_with_shape_for_pinning(&cp, &fp, wide, true).is_err());
     }
   }
 

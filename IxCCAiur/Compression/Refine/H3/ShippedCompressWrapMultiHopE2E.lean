@@ -387,8 +387,22 @@ def isTransparent : ShippedNarrowHop → Bool
   | .singleTransparent _ | .mixedStrictTransparent _ => true
   | .singleZkPinnedVk _ | .mixedStrictZkPinnedVk _ => false
 
+def vkBytes : ShippedNarrowHop → ByteArray
+  | .singleTransparent h => h.vkBytes
+  | .mixedStrictTransparent h => h.vkBytes
+  | .singleZkPinnedVk h => h.vkBytes
+  | .mixedStrictZkPinnedVk h => h.vkBytes
+
 theorem toCompressWrapNarrowHop_isTransparent (h : ShippedNarrowHop) :
     h.toCompressWrapNarrowHop.isTransparent = h.isTransparent := by
+  cases h <;> rfl
+
+theorem toCompressWrapNarrowHop_vkBytes (h : ShippedNarrowHop) :
+    h.toCompressWrapNarrowHop.vkBytes = h.vkBytes := by
+  cases h <;> rfl
+
+theorem toCompressWrapNarrowHop_isPinned (h : ShippedNarrowHop) :
+    h.toCompressWrapNarrowHop.isPinned = false := by
   cases h <;> rfl
 
 theorem toBound (h : ShippedNarrowHop) :
@@ -399,6 +413,171 @@ def liftHops {k : ℕ} (hops : Fin k → ShippedNarrowHop) : Fin k → CompressW
   fun i => (hops i).toCompressWrapNarrowHop
 
 end ShippedNarrowHop
+
+/-- Concrete shipped (`CompressWrap` or `FixedHop`) **pinned multi-arity 1-shard intermediate hop**
+(Option C `SingleCircuit`, `stage1Pinning = true`, `key.toPinnedSystem = some sys`,
+`pre ∈ {.balanced, .ultraZk}` with `pre.pinned = true`, rejecting pinned `fast`).
+Supports `Periodic.Compact` / `SingleCircuit.pack` unsegmented ROMs via CertiFRI's 1-shard pinned
+multi-arity soundness (Finding 18B). -/
+structure ShippedSinglePinnedHop where
+  outerProg : ShippedOuterProgram
+  prep : Aiur.Modules.Prepared outerProg.prog
+  hm : outerProg.Matches prep
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2SingleLink sys T
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances
+  hfind : prep.find? outerProg.entry = some sel
+  hres : sel.resolved.name = outerProg.entry
+  hret : tiling2RetainedOkB outerProg.retained LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- Concrete shipped (`CompressWrap` or `FixedHop`) **pinned multi-arity 1-shard intermediate hop**
+(Option B `MixedStrict`, `stage1Pinning = true`, `key.toPinnedSystem = some sys`,
+`pre ∈ {.balanced, .ultraZk}` with `pre.pinned = true`). -/
+structure ShippedMixedStrictPinnedHop where
+  outerProg : ShippedOuterProgram
+  prep : Aiur.Modules.Prepared outerProg.prog
+  hm : outerProg.Matches prep
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  hrej : Pf.rejectInactivePreprocessed = true
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2MixedLink sys T
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances
+  hfind : prep.find? outerProg.entry = some sel
+  hres : sel.resolved.name = outerProg.entry
+  hret : tiling2RetainedOkB outerProg.retained LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- **Concrete shipped pinned intermediate hop (`ShippedPinnedHop`):**
+Option C (`SingleCircuit`) or Option B (`MixedStrict`), always `stage1Pinning = true`,
+`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}` (`Preset.pinned = true`),
+1-shard multi-arity (`headers.len == 1`). -/
+inductive ShippedPinnedHop where
+  | singlePinned (h : ShippedSinglePinnedHop)
+  | mixedStrictPinned (h : ShippedMixedStrictPinnedHop)
+
+namespace ShippedPinnedHop
+
+def vkBytes : ShippedPinnedHop → ByteArray
+  | .singlePinned h => h.vkBytes
+  | .mixedStrictPinned h => h.vkBytes
+
+def toCompressWrapNarrowHop : ShippedPinnedHop → CompressWrapNarrowHop
+  | .singlePinned h =>
+    .singlePinnedMultiArity {
+      prog := h.outerProg.prog, prep := h.prep, extName := h.outerProg.entry
+      retained := h.outerProg.retained
+      prov := h.outerProg.provider h.hm (fun e hf => by rw [h.hfind] at hf; cases hf; exact h.hres)
+      balance := h.balance, Pf := h.Pf, pre := h.pre, hpre := h.hpre, hS1 := h.hS1, hM0 := h.hM0
+      vkBytes := h.vkBytes, key := h.key, sys := h.sys, T := h.T
+      LO := h.LO, hsrc := h.hsrc, sel := h.sel, hfind := h.hfind, hres := h.hres
+      hret := h.hret, hdec := h.hdec, hsys := h.hsys, hkc := h.hkc
+    }
+  | .mixedStrictPinned h =>
+    .mixedStrictPinnedMultiArity {
+      prog := h.outerProg.prog, prep := h.prep, extName := h.outerProg.entry
+      retained := h.outerProg.retained
+      prov := h.outerProg.provider h.hm (fun e hf => by rw [h.hfind] at hf; cases hf; exact h.hres)
+      balance := h.balance, Pf := h.Pf, pre := h.pre, hpre := h.hpre, hS1 := h.hS1, hM0 := h.hM0
+      hrej := h.hrej
+      vkBytes := h.vkBytes, key := h.key, sys := h.sys, T := h.T
+      LO := h.LO, hsrc := h.hsrc, sel := h.sel, hfind := h.hfind, hres := h.hres
+      hret := h.hret, hdec := h.hdec, hsys := h.hsys, hkc := h.hkc
+    }
+
+theorem toCompressWrapNarrowHop_isTransparent (h : ShippedPinnedHop) :
+    h.toCompressWrapNarrowHop.isTransparent = true := by
+  cases h <;> rfl
+
+theorem toCompressWrapNarrowHop_isPinned (h : ShippedPinnedHop) :
+    h.toCompressWrapNarrowHop.isPinned = true := by
+  cases h <;> rfl
+
+theorem toCompressWrapNarrowHop_vkBytes (h : ShippedPinnedHop) :
+    h.toCompressWrapNarrowHop.vkBytes = h.vkBytes := by
+  cases h <;> rfl
+
+end ShippedPinnedHop
+
+/-- **Production-faithful shipped multi-hop outer hop (`ShippedMultiHop`, Finding 18B):**
+explicitly separates:
+- `.pinnedIntermediate (h : ShippedPinnedHop)` (`stage1Pinning = true`, `key.toPinnedSystem = some sys`,
+  `pre ∈ {.balanced, .ultraZk}`, 1-shard pinned multi-arity) for intermediate hops `0..m-1` verified
+  in-circuit by `StarkVerifierOuterHop`;
+- `.terminalUnpinned (h : ShippedNarrowHop)` (`stage1Pinning = false` transparent or pinned-VK
+  `--stark-zk`) for the terminal hop `m` verified by the host `OuterCompact` / `OuterZkCompact`
+  verifier. -/
+inductive ShippedMultiHop where
+  | pinnedIntermediate (h : ShippedPinnedHop)
+  | terminalUnpinned (h : ShippedNarrowHop)
+
+namespace ShippedMultiHop
+
+def toCompressWrapNarrowHop : ShippedMultiHop → CompressWrapNarrowHop
+  | .pinnedIntermediate h => h.toCompressWrapNarrowHop
+  | .terminalUnpinned h => h.toCompressWrapNarrowHop
+
+def vkBytes : ShippedMultiHop → ByteArray
+  | .pinnedIntermediate h => h.vkBytes
+  | .terminalUnpinned h => h.vkBytes
+
+def isPinned : ShippedMultiHop → Bool
+  | .pinnedIntermediate _ => true
+  | .terminalUnpinned _ => false
+
+def isTransparent : ShippedMultiHop → Bool
+  | .pinnedIntermediate _ => true
+  | .terminalUnpinned h => h.isTransparent
+
+theorem toCompressWrapNarrowHop_isTransparent (h : ShippedMultiHop) :
+    h.toCompressWrapNarrowHop.isTransparent = h.isTransparent := by
+  cases h with
+  | pinnedIntermediate p => exact p.toCompressWrapNarrowHop_isTransparent
+  | terminalUnpinned u => exact u.toCompressWrapNarrowHop_isTransparent
+
+theorem toCompressWrapNarrowHop_isPinned (h : ShippedMultiHop) :
+    h.toCompressWrapNarrowHop.isPinned = h.isPinned := by
+  cases h with
+  | pinnedIntermediate p => exact p.toCompressWrapNarrowHop_isPinned
+  | terminalUnpinned u => exact u.toCompressWrapNarrowHop_isPinned
+
+theorem toCompressWrapNarrowHop_vkBytes (h : ShippedMultiHop) :
+    h.toCompressWrapNarrowHop.vkBytes = h.vkBytes := by
+  cases h with
+  | pinnedIntermediate p => exact p.toCompressWrapNarrowHop_vkBytes
+  | terminalUnpinned u => exact u.toCompressWrapNarrowHop_vkBytes
+
+theorem toBound (h : ShippedMultiHop) :
+    Nonempty (CompressWrapNarrowHop.Bound h.toCompressWrapNarrowHop) :=
+  h.toCompressWrapNarrowHop.toBound
+
+def liftHops {k : ℕ} (hops : Fin k → ShippedMultiHop) : Fin k → CompressWrapNarrowHop :=
+  fun i => (hops i).toCompressWrapNarrowHop
+
+end ShippedMultiHop
 
 end ShippedProviders
 
@@ -579,11 +758,105 @@ theorem shipped_outerClaimOkTiling2Checked_zk_ofFn_to_compressWrapMirrorLenient
   have hcr := hclaims hpay
   exact ⟨hchain, hcr, hMir zeroDigest8 _ R hRname hRargs hcr⟩
 
-/-- **Live per-hop `outerClaimOkTiling2Checked` + `verifyCompact{Single,Zk}BytesOf` witness**
-for a concrete `ShippedNarrowHop`, discharging `batchClaimsFp (h.toCompressWrapNarrowHop.preambleOf cp) =
+/-- **Pinned intermediate-hop end-to-end claim bridge (`outerClaimOkTiling2Checked` →
+`requestClaimRows`, Finding 18B):** connects `outerClaimOkTiling2Checked = true`, accepting
+CertiFRI 1-shard pinned multi-arity `Profile.verifyBytesPinnedOf`, and static
+`Tiling2ClaimSpecMatches` directly to `HopChainValid` and
+`batchClaimsFp (pinnedBatchOf proofBytes).batch.preamble = requestClaimRows S idOf root`. -/
+private theorem foldl_append_claims_toList
+    (hs : List (ShardHeader Goldilocks Digest)) (init : Array (Array Goldilocks)) :
+    (hs.foldl (fun acc h => acc ++ h.claims) init).toList =
+      init.toList ++ hs.flatMap (fun h => h.claims.toList) := by
+  induction hs generalizing init with
+  | nil => simp
+  | cons h tl ih =>
+    simp only [List.foldl_cons, List.flatMap_cons, ih, Array.toList_append, List.append_assoc]
+
+theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+    {S : Aiur.Tiling.Periodic.Sharded Fp} {idOf : String → Nat} {root : Aiur.Circuit.Message Fp}
+    {spec : Tiling2ClaimSpec} {statementRoot : Bool} {hopPins : List OuterHopPin}
+    {claimsBytes proofBytes innerVk stmt : ByteArray}
+    (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
+      (CertiFri.P3.Wire.encodeMessages #[]) proofBytes = true)
+    (hclaim : outerClaimOkTiling2Checked spec statementRoot hopPins claimsBytes innerVk stmt = true)
+    (hmatch : Tiling2ClaimSpecMatches S idOf root.channel 16 spec) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧
+    (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    (hopPins ≠ [] → statementRoot = true) ∧
+    ∃ effVk effStmt expectedArgs,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      expectedArgs = (if statementRoot then compressWrapStatementArgs effVk effStmt
+        else digestWords effVk ++ digestWords effStmt) ∧
+      expectedArgs.length = 16 ∧
+      (∀ w ∈ expectedArgs, w < Goldilocks.order) ∧
+      (root.args.flatMap WireValue.words ++ root.result.words = expectedArgs.map (Nat.cast : Nat → Fp) →
+        batchClaimsFp (pinnedBatchOf proofBytes).batch.preamble =
+          requestClaimRows S idOf root) := by
+  obtain ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, expectedRows, decoded,
+    hchain, hargsEq, hlen, hlt, henc, hdecC, hrowsEq⟩ := outerClaimOkTiling2Checked_spec hclaim
+  obtain ⟨-, -, _, _, expected, _, pb, -, -, -, hdecC', -, hdecP, -, -, hclEq, -, -⟩ :=
+    Profile.verifyBytesPinnedOf_accepts hacc
+  rw [hdecC] at hdecC'
+  cases hdecC'
+  refine ⟨hvk, hst, hpins, hmulti, effVk, effStmt, expectedArgs, hchain, hargsEq, hlen, hlt,
+    fun hpayload => ?_⟩
+  have hpb : pinnedBatchOf proofBytes = pb := by
+    simp [pinnedBatchOf, hdecP]
+  have hclaimsEq : batchClaimsFp (pinnedBatchOf proofBytes).batch.preamble =
+      decoded.toList.map fun r => r.toList.map Goldilocks.toZMod := by
+    rw [hpb, ← hclEq]
+    unfold batchClaimsFp batchClaims
+    rw [← Array.foldl_toList, foldl_append_claims_toList]
+    simp only [List.nil_append, List.map_flatMap]
+    rfl
+  have htoZMod : decoded.toList.map (fun r => r.toList.map Goldilocks.toZMod) =
+      expectedRows.toList.map (fun r => r.toList.map (Nat.cast : Nat → Fp)) := by
+    rw [← hrowsEq]
+    simp only [Array.toList_map, List.map_map]
+    apply List.map_congr_left
+    intro r _
+    simp only [Function.comp_apply, Array.toList_map, List.map_map]
+    rfl
+  rw [hclaimsEq, htoZMod]
+  exact tiling2EncodeClaims_eq_requestClaimRows henc (hlen ▸ hmatch) hpayload
+
+/-- **Live pinned intermediate `outerClaimOkTiling2Checked` → `CompressWrapMirrorLenient` bridge
+(Finding 18B).** -/
+theorem outerClaimOkTiling2Checked_pinned_to_compressWrapMirrorLenient
+    {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+    {extName : String} {base : Tiling2ExportBase}
+    {R : Tiling2RootSpec base}
+    {spec : Tiling2ClaimSpec} {hopPins : List OuterHopPin}
+    {claimsBytes proofBytes innerVk stmt : ByteArray}
+    (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
+      (CertiFri.P3.Wire.encodeMessages #[]) proofBytes = true)
+    (hclaim : outerClaimOkTiling2Checked spec true hopPins claimsBytes innerVk stmt = true)
+    (hmatch : Tiling2ClaimSpecMatches base.S base.idOf R.root.channel 16 spec)
+    (hRname : R.name = extName)
+    (hMir : OuterTiling2CompressWrapMirrorLenientHolds extName base
+      (pinnedBatchOf proofBytes).batch.preamble) :
+    innerVk.size = 32 ∧ stmt.size = 32 ∧ (∀ p ∈ hopPins, p.vkDigest.size = 32) ∧
+    ∃ effVk effStmt,
+      HopChainValid hopPins innerVk stmt effVk effStmt ∧
+      (R.root.args.flatMap WireValue.words ++ R.root.result.words =
+          (compressWrapStatementArgs effVk effStmt).map (Nat.cast : Nat → Fp) →
+        R.args =
+          [IxVM.Refinement.digestValue zeroDigest8,
+           IxVM.Refinement.digestValue (compressWrapStmtDigestOfHash effVk effStmt)] →
+        CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigestOfHash effVk effStmt)) := by
+  obtain ⟨hvk, hst, hpins, -, effVk, effStmt, expectedArgs, hchain, hargsEq, -, -, hclaims⟩ :=
+    batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned hacc hclaim hmatch
+  simp only [↓reduceIte] at hargsEq
+  subst hargsEq
+  refine ⟨hvk, hst, hpins, effVk, effStmt, hchain, fun hpay hRargs => ?_⟩
+  exact hMir zeroDigest8 (compressWrapStmtDigestOfHash effVk effStmt) R hRname hRargs (hclaims hpay)
+
+/-- **Live per-hop `outerClaimOkTiling2Checked` + verifier witness (`single`, `zk`, or `pinned`)**
+for a concrete `ShippedMultiHop`, discharging `batchClaimsFp (h.toCompressWrapNarrowHop.preambleOf cp) =
 requestClaimRows h.toCompressWrapNarrowHop.base.S h.toCompressWrapNarrowHop.base.idOf R.root`
-directly from Root Track A's checked claim validators. -/
-inductive ShippedHopOuterClaimWitness (h : ShippedNarrowHop) (cp : ByteArray × ByteArray)
+directly from Root Track A's checked claim validators (Finding 18B). -/
+inductive ShippedHopOuterClaimWitness (h : ShippedMultiHop) (cp : ByteArray × ByteArray)
     (R : Tiling2RootSpec h.toCompressWrapNarrowHop.base) (targetVk targetCb : ByteArray) : Prop where
   | single
       {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
@@ -614,11 +887,25 @@ inductive ShippedHopOuterClaimWitness (h : ShippedNarrowHop) (cp : ByteArray × 
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
         (compressWrapStatementArgs targetVk (CertiFri.P3.blake3 targetCb)).map
           (Nat.cast : Nat → Fp))
+  | pinned
+      {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
+      {spec : Tiling2ClaimSpec}
+      (hpreEq : h.toCompressWrapNarrowHop.preambleOf cp =
+        (pinnedBatchOf cp.2).batch.preamble)
+      (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) cp.1
+        (CertiFri.P3.Wire.encodeMessages #[]) cp.2 = true)
+      (hclaim : outerClaimOkTiling2Checked spec true [] cp.1
+        targetVk (CertiFri.P3.blake3 targetCb) = true)
+      (hmatch : Tiling2ClaimSpecMatches h.toCompressWrapNarrowHop.base.S
+        h.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
+      (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
+        (compressWrapStatementArgs targetVk (CertiFri.P3.blake3 targetCb)).map
+          (Nat.cast : Nat → Fp))
 
 /-- Every `ShippedHopOuterClaimWitness` constructively discharges
 `batchClaimsFp (h.toCompressWrapNarrowHop.preambleOf cp) = requestClaimRows ... R.root`. -/
 theorem ShippedHopOuterClaimWitness.batchClaimsFp_eq_requestClaimRows
-    {h : ShippedNarrowHop} {cp : ByteArray × ByteArray}
+    {h : ShippedMultiHop} {cp : ByteArray × ByteArray}
     {R : Tiling2RootSpec h.toCompressWrapNarrowHop.base} {targetVk targetCb : ByteArray}
     (w : ShippedHopOuterClaimWitness h cp R targetVk targetCb) :
     batchClaimsFp (h.toCompressWrapNarrowHop.preambleOf cp) =
@@ -643,15 +930,28 @@ theorem ShippedHopOuterClaimWitness.batchClaimsFp_eq_requestClaimRows
     subst hargsEq
     rw [hpreEq]
     exact hclaims hpay
+  | pinned hpreEq hacc hclaim hmatch hpay =>
+    obtain ⟨-, -, -, -, effVk, effStmt, expectedArgs, hchain, hargsEq, -, -, hclaims⟩ :=
+      batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned hacc hclaim hmatch
+    cases hchain
+    simp only [↓reduceIte] at hargsEq
+    subst hargsEq
+    rw [hpreEq]
+    exact hclaims hpay
 
-/-- Bundled live per-hop `outerClaimOkTiling2Checked_{single,zk}` + `OuterHopPin` chaining
-predicate across all `m + 1` shipped hops. -/
+/-- Bundled live per-hop `outerClaimOkTiling2Checked_{pinned,single,zk}` + `OuterHopPin` chaining
++ **production pinned-intermediate / terminal-unpinned discipline** + **explicit `Address.blake3Pure`
+hop VK-hash binding (`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`)**
+across all `m + 1` shipped hops (Finding 18B). -/
 def ShippedLiveOuterClaimHolds {m : ℕ}
-    (hops : Fin (m + 1) → ShippedNarrowHop)
+    (hops : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1) → ByteArray × ByteArray)
     (pins : Fin m → OuterHopPin)
     (vkDig cb : Fin (m + 1) → ByteArray)
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).toCompressWrapNarrowHop.base) : Prop :=
+  (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
+  (hops (Fin.last m)).isPinned = false ∧
+  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
   (vkDig 0).size = 32 ∧
   (∀ i : Fin m, (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin m, vkDig i.succ = (pins i).vkDigest) ∧
@@ -666,12 +966,18 @@ def ShippedLiveOuterClaimHolds {m : ℕ}
   (∀ i : Fin (m + 1),
     ShippedHopOuterClaimWitness (hops i) (cps i) (R i) (vkDig i) (cb i))
 
-/-- Complete multi-hop unchaining conclusion: `HopChainValid`, `chainHopStatementsChecked`,
-`tiling2ExpectedArgs true`, and concrete per-hop `verifyMultiStarkProofPureF = 1` witness bytes
-with exact BLAKE3 digests down to `(vkDig 0, cb 0)` (up to a concrete 256-bit BLAKE3 collision). -/
+/-- Complete multi-hop unchaining conclusion (Finding 18B): production pinned intermediate prefix +
+terminal unpinned/ZK hop + explicit `Address.blake3Pure (hops i.castSucc).vkBytes = vkDig i.succ`
+VK-hash binding + `HopChainValid` + `chainHopStatementsChecked` + `tiling2ExpectedArgs true` +
+concrete per-hop `verifyMultiStarkProofPureF = 1` witness bytes with exact BLAKE3 digests down to
+`(vkDig 0, cb 0)` (up to a concrete 256-bit BLAKE3 collision). -/
 def ShippedLiveOuterClaimUnchained {m : ℕ}
+    (hops : Fin (m + 1) → ShippedMultiHop)
     (pins : Fin m → OuterHopPin)
     (vkDig cb : Fin (m + 1) → ByteArray) : Prop :=
+  (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
+  (hops (Fin.last m)).isPinned = false ∧
+  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
     (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
@@ -690,9 +996,11 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
   (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y))
 
-/-- **Complete live `outerClaimOkTiling2Checked` → shipped multi-hop unchaining soundness.** -/
+/-- **Complete live `outerClaimOkTiling2Checked` → shipped multi-hop unchaining soundness
+(Finding 18B: pinned intermediate hops `0..m-1` + terminal unpinned/ZK hop `m` + explicit
+`Address.blake3Pure` VK-hash chaining).** -/
 theorem shipped_outerClaimOkTiling2Checked_multihop_chain_sound {m : ℕ}
-    (hops : Fin (m + 1) → ShippedNarrowHop)
+    (hops : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1) → ByteArray × ByteArray)
     (hChain : CompressWrapMultiHopMirrorHolds
       (fun i => (hops i).toCompressWrapNarrowHop.extName)
@@ -702,16 +1010,18 @@ theorem shipped_outerClaimOkTiling2Checked_multihop_chain_sound {m : ℕ}
     (vkDig cb : Fin (m + 1) → ByteArray)
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).toCompressWrapNarrowHop.base)
     (hLive : ShippedLiveOuterClaimHolds hops cps pins vkDig cb R) :
-    ShippedLiveOuterClaimUnchained pins vkDig cb := by
-  obtain ⟨hvk0, hpinSizes, hvkStep, hcbStep, hcbSize, hRname, hRargs, hwit⟩ := hLive
+    ShippedLiveOuterClaimUnchained hops pins vkDig cb := by
+  obtain ⟨hPinPre, hLastUnp, hVkBind, hvk0, hpinSizes, hvkStep, hcbStep, hcbSize,
+    hRname, hRargs, hwit⟩ := hLive
   obtain ⟨hchk, hexp, hlen⟩ := compressWrapMultiHopMirror_chain_of_hopPins hChain pins vkDig cb
     hvk0 hpinSizes hvkStep hcbStep hcbSize R hRname hRargs
     (fun i => (hwit i).batchClaimsFp_eq_requestClaimRows)
-  exact ⟨(chainHopStatementsChecked_eq_some_iff _ _ _ _ _).mp hchk, hchk, hexp, hlen⟩
+  exact ⟨hPinPre, hLastUnp, hVkBind,
+    (chainHopStatementsChecked_eq_some_iff _ _ _ _ _).mp hchk, hchk, hexp, hlen⟩
 
 /-- **Innermost-root extraction directly from a live `outerClaimOkTiling2Checked` witness at hop `0`.** -/
 theorem shipped_outerClaimOkTiling2Checked_multihop_innerRoot {m : ℕ}
-    (hops : Fin (m + 1) → ShippedNarrowHop)
+    (hops : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1) → ByteArray × ByteArray)
     (hChain : CompressWrapMultiHopMirrorHolds
       (fun i => (hops i).toCompressWrapNarrowHop.extName)
@@ -729,12 +1039,12 @@ theorem shipped_outerClaimOkTiling2Checked_multihop_innerRoot {m : ℕ}
     hwit₀.batchClaimsFp_eq_requestClaimRows
 
 /-- **Single-Event 3-Stage Live-`outerClaimOkTiling2Checked` + Shipped Multi-Hop Outer + `VSet.{u}`
-Soundness Lifter:** composes ANY `CompressWrapMultiHopHeterogeneousPcdConclusion` over
-`ShippedNarrowHop.liftHops hops` (including all 4 shapes in Section 4, 4-hop & RC2 8-hop) with
-`shipped_outerClaimOkTiling2Checked_multihop_chain_sound` inside ONE joint-experiment probability
-event via `prob_mono`. -/
+Soundness Lifter (Finding 18B):** composes ANY `CompressWrapMultiHopHeterogeneousPcdConclusion` over
+`ShippedMultiHop.liftHops hops` (pinned intermediate hops `0..m-1` + terminal unpinned/ZK hop `m` +
+explicit `Address.blake3Pure` VK-hash chaining) with `shipped_outerClaimOkTiling2Checked_multihop_chain_sound`
+inside ONE joint-experiment probability event via `prob_mono`. -/
 theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
@@ -743,7 +1053,7 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
       (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
       ByteNode → List ByteNode → Prop}
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
-    (hConc : CompressWrapMultiHopHeterogeneousPcdConclusion (ShippedNarrowHop.liftHops hops)
+    (hConc : CompressWrapMultiHopHeterogeneousPcdConclusion (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
     ∃ (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (hops i).toCompressWrapNarrowHop.AttO)
       (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
@@ -775,7 +1085,7 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
         ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
           (Q WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
-          (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+          (∀ p, (adv p).QueryCost outerHopLoad WO) →
           ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
             (rootI : (Digest × Digest) ×
               (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -816,7 +1126,7 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
                   (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i x) l) ∧
                 out.2 = true ∧
                 ShippedLiveOuterClaimHolds hops (fun i => hopOut i x) (pins x) (vkDig x) (cb x) (rootSpec x) ∧
-                (¬ ShippedLiveOuterClaimUnchained (pins x) (vkDig x) (cb x) ∨
+                (¬ ShippedLiveOuterClaimUnchained hops (pins x) (vkDig x) (cb x) ∨
                   InnerFails ch (rootI out.1) d l))
               (multiHopJointExp
                 (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -838,7 +1148,7 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i x) l) ∧
           out.2 = true ∧
           ShippedLiveOuterClaimHolds hops (fun i => hopOut i x) (pins x) (vkDig x) (cb x) (rootSpec x) ∧
-          (¬ ShippedLiveOuterClaimUnchained (pins x) (vkDig x) (cb x) ∨
+          (¬ ShippedLiveOuterClaimUnchained hops (pins x) (vkDig x) (cb x) ∨
             InnerFails ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -850,9 +1160,9 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
             (specs i).OuterAccepts (out.1.2.1.1 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds
-              (fun i => (ShippedNarrowHop.liftHops hops i).extName)
-              (fun i => (ShippedNarrowHop.liftHops hops i).base)
-              (fun i => (ShippedNarrowHop.liftHops hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (fun i => (ShippedMultiHop.liftHops hops i).extName)
+              (fun i => (ShippedMultiHop.liftHops hops i).base)
+              (fun i => (ShippedMultiHop.liftHops hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
             InnerFails ch (rootI out.1) d l))
         (multiHopJointExp
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -867,12 +1177,12 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
   exact ⟨Valid, ch, hValid, hChGood, hChVm, hMono.trans hp1, hMono.trans hp2, hMono.trans hp3⟩
 
 /-- **Single-Event 4-Stage Live-`outerClaimOkTiling2Checked` + Frontend + Shipped Multi-Hop Outer +
-`VSet.{u}` Soundness Lifter:** 4-stage counterpart of
+`VSet.{u}` Soundness Lifter (Finding 18B):** 4-stage counterpart of
 `shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion`. -/
 theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
     {rowCapF entryIdxF : Nat} {keyF : Key}
     {sysF : System Goldilocks Digest} {TF : FixedTrace Goldilocks}
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
@@ -883,7 +1193,7 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
     {JointFails : ByteArray → (Log ByteAns → ByteNode → List ByteNode) →
       ByteNode → ℕ → Log ByteAns → Prop}
     (hConc : CompressWrapFourStageMultiHopHeterogeneousPcdConclusion
-      rowCapF entryIdxF keyF sysF TF (ShippedNarrowHop.liftHops hops)
+      rowCapF entryIdxF keyF sysF TF (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel JointFails) :
     let profF := aiurProfile keyF
     let NF := ByteQueries.pinnedBatchQueries sysF.fri.numQueries profF.bounds.shards
@@ -922,7 +1232,7 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
           (Q WF WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
           (∀ p, (adv p).QueryCost (transcriptLoad .v6Batch (profF.bounds.shards + 1)) WF) →
-          (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+          (∀ p, (adv p).QueryCost outerHopLoad WO) →
           ∀ (outF : (Digest × Digest) × A → ByteArray × ByteArray × ByteArray)
             (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
             (rootI : (Digest × Digest) ×
@@ -968,7 +1278,7 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
                   (specs i).OuterAccepts (out.1.2.1.1.2 i) (hopOut i x) l) ∧
                 out.2 = true ∧
                 ShippedLiveOuterClaimHolds hops (fun i => hopOut i x) (pins x) (vkDig x) (cb x) (rootSpec x) ∧
-                (¬ ShippedLiveOuterClaimUnchained (pins x) (vkDig x) (cb x) ∨
+                (¬ ShippedLiveOuterClaimUnchained hops (pins x) (vkDig x) (cb x) ∨
                   (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF x).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   JointFails (outF x).1 ch (rootI out.1) d l))
@@ -994,7 +1304,7 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
             (specs i).OuterAccepts (out.1.2.1.1.2 i) (hopOut i x) l) ∧
           out.2 = true ∧
           ShippedLiveOuterClaimHolds hops (fun i => hopOut i x) (pins x) (vkDig x) (cb x) (rootSpec x) ∧
-          (¬ ShippedLiveOuterClaimUnchained (pins x) (vkDig x) (cb x) ∨
+          (¬ ShippedLiveOuterClaimUnchained hops (pins x) (vkDig x) (cb x) ∨
             (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF x).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             JointFails (outF x).1 ch (rootI out.1) d l))
@@ -1010,9 +1320,9 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
             (specs i).OuterAccepts (out.1.2.1.1.2 i) (hopOut i (out.1.1, out.1.2.1.2)) l) ∧
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds
-              (fun i => (ShippedNarrowHop.liftHops hops i).extName)
-              (fun i => (ShippedNarrowHop.liftHops hops i).base)
-              (fun i => (ShippedNarrowHop.liftHops hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
+              (fun i => (ShippedMultiHop.liftHops hops i).extName)
+              (fun i => (ShippedMultiHop.liftHops hops i).base)
+              (fun i => (ShippedMultiHop.liftHops hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
             (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             JointFails (outF (out.1.1, out.1.2.1.2)).1 ch (rootI out.1) d l))
@@ -1035,10 +1345,10 @@ end LiveOuterClaimBridges
 
 section ShippedMasterCombinators
 
-/-- **Master 3-Stage Shipped Transparent `(m + 1)`-Hop Combinator** (`ShippedNarrowHop`, ZERO
-abstract `StatementRootMirrorProvider`, ZERO `MirrorBridge`). -/
+/-- **Master 3-Stage Shipped Transparent `(m + 1)`-Hop Combinator** (`ShippedMultiHop`, supporting
+pinned multi-arity intermediate hops + unpinned transparent terminal hop). -/
 theorem shipped_compressWrap_threeStage_multihop_transparent_pcd_compose
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     (hTrans : ∀ i : Fin (m + 1), (hops i).isTransparent = true)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -1049,16 +1359,16 @@ theorem shipped_compressWrap_threeStage_multihop_transparent_pcd_compose
       ByteNode → List ByteNode → Prop}
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
     (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
-    CompressWrapMultiHopTransparentPcdConclusion (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopTransparentPcdConclusion (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails :=
   compressWrap_threeStage_multihop_transparent_pcd_compose
-    (ShippedNarrowHop.liftHops hops)
-    (fun i => (ShippedNarrowHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hTrans i))
+    (ShippedMultiHop.liftHops hops)
+    (fun i => (ShippedMultiHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hTrans i))
     hInner
 
 /-- **Master 3-Stage Shipped Pure Pinned-VK `--stark-zk` `(m + 1)`-Hop Combinator** (`WO`-free). -/
 theorem shipped_compressWrap_threeStage_multihop_zk_pinnedVk_pcd_compose
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     (hZk : ∀ i : Fin (m + 1), (hops i).isTransparent = false)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -1069,18 +1379,19 @@ theorem shipped_compressWrap_threeStage_multihop_zk_pinnedVk_pcd_compose
       ByteNode → List ByteNode → Prop}
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
     (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
-    CompressWrapMultiHopZkPcdConclusion (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopZkPcdConclusion (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails :=
   compressWrap_threeStage_multihop_zk_pcd_compose
-    (ShippedNarrowHop.liftHops hops)
-    (fun i => (ShippedNarrowHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hZk i))
+    (ShippedMultiHop.liftHops hops)
+    (fun i => (ShippedMultiHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hZk i))
     hInner
 
-/-- **Master 3-Stage Shipped Heterogeneous `(m + 1)`-Hop Combinator:** freely mixes shipped
-`CompressWrap::verify_root` + `FixedHop::verify_root` × transparent + pinned-VK `--stark-zk` ×
-Option B + Option C across all `m + 1` hops. -/
+/-- **Master 3-Stage Shipped Heterogeneous `(m + 1)`-Hop Combinator (Finding 18B):** freely mixes
+shipped pinned multi-arity intermediate hops (`stage1Pinning = true`, `balanced`/`ultraZk`) and
+terminal unpinned transparent or pinned-VK `--stark-zk` hops across `CompressWrap::verify_root` +
+`FixedHop::verify_root` × Option B + Option C. -/
 theorem shipped_compressWrap_threeStage_multihop_heterogeneous_pcd_compose
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
@@ -1090,9 +1401,9 @@ theorem shipped_compressWrap_threeStage_multihop_heterogeneous_pcd_compose
       ByteNode → List ByteNode → Prop}
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
     (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
-    CompressWrapMultiHopHeterogeneousPcdConclusion (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails :=
-  compressWrap_threeStage_multihop_heterogeneous_pcd_compose (ShippedNarrowHop.liftHops hops) hInner
+  compressWrap_threeStage_multihop_heterogeneous_pcd_compose (ShippedMultiHop.liftHops hops) hInner
 
 /-- **Master 4-Stage Shipped Transparent `(m + 1)`-Hop Combinator.** -/
 theorem shipped_compressWrap_fourStage_multihop_transparent_pcd_compose
@@ -1100,7 +1411,7 @@ theorem shipped_compressWrap_fourStage_multihop_transparent_pcd_compose
     {rowCapF entryIdxF : Nat} {keyF : Key}
     {sysF : System Goldilocks Digest} {TF : FixedTrace Goldilocks}
     (hFront : Frontend124Bound rowCapF entryIdxF keyF sysF TF)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     (hTrans : ∀ i : Fin (m + 1), (hops i).isTransparent = true)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -1114,12 +1425,12 @@ theorem shipped_compressWrap_fourStage_multihop_transparent_pcd_compose
     (hFullImp : ∀ ch n₀ d l,
       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l → InnerFails ch n₀ d l) :
     CompressWrapFourStageMultiHopTransparentPcdConclusion
-      rowCapF entryIdxF keyF sysF TF (ShippedNarrowHop.liftHops hops)
+      rowCapF entryIdxF keyF sysF TF (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel
       (fun claimsF => FrontendComposeFails hΩ InnerFails entryIdxF claimsF kA kV idxV) :=
   compressWrap_fourStage_multihop_transparent_pcd_compose hΩ hFront
-    (ShippedNarrowHop.liftHops hops)
-    (fun i => (ShippedNarrowHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hTrans i))
+    (ShippedMultiHop.liftHops hops)
+    (fun i => (ShippedMultiHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hTrans i))
     hInner hFullImp
 
 /-- **Master 4-Stage Shipped Pure Pinned-VK `--stark-zk` `(m + 1)`-Hop Combinator** (`WO`-free). -/
@@ -1128,7 +1439,7 @@ theorem shipped_compressWrap_fourStage_multihop_zk_pinnedVk_pcd_compose
     {rowCapF entryIdxF : Nat} {keyF : Key}
     {sysF : System Goldilocks Digest} {TF : FixedTrace Goldilocks}
     (hFront : Frontend124Bound rowCapF entryIdxF keyF sysF TF)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     (hZk : ∀ i : Fin (m + 1), (hops i).isTransparent = false)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -1142,21 +1453,21 @@ theorem shipped_compressWrap_fourStage_multihop_zk_pinnedVk_pcd_compose
     (hFullImp : ∀ ch n₀ d l,
       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l → InnerFails ch n₀ d l) :
     CompressWrapFourStageMultiHopZkPcdConclusion
-      rowCapF entryIdxF keyF sysF TF (ShippedNarrowHop.liftHops hops)
+      rowCapF entryIdxF keyF sysF TF (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel
       (fun claimsF => FrontendComposeFails hΩ InnerFails entryIdxF claimsF kA kV idxV) :=
   compressWrap_fourStage_multihop_zk_pcd_compose hΩ hFront
-    (ShippedNarrowHop.liftHops hops)
-    (fun i => (ShippedNarrowHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hZk i))
+    (ShippedMultiHop.liftHops hops)
+    (fun i => (ShippedMultiHop.toCompressWrapNarrowHop_isTransparent (hops i)).trans (hZk i))
     hInner hFullImp
 
-/-- **Master 4-Stage Shipped Heterogeneous `(m + 1)`-Hop Combinator.** -/
+/-- **Master 4-Stage Shipped Heterogeneous `(m + 1)`-Hop Combinator (Finding 18B).** -/
 theorem shipped_compressWrap_fourStage_multihop_heterogeneous_pcd_compose
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCapF entryIdxF : Nat} {keyF : Key}
     {sysF : System Goldilocks Digest} {TF : FixedTrace Goldilocks}
     (hFront : Frontend124Bound rowCapF entryIdxF keyF sysF TF)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
     {progA : Aiur.Modules.Program Fp}
     {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
     {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
@@ -1169,11 +1480,11 @@ theorem shipped_compressWrap_fourStage_multihop_heterogeneous_pcd_compose
     (hFullImp : ∀ ch n₀ d l,
       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l → InnerFails ch n₀ d l) :
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion
-      rowCapF entryIdxF keyF sysF TF (ShippedNarrowHop.liftHops hops)
+      rowCapF entryIdxF keyF sysF TF (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap AggrRel
       (fun claimsF => FrontendComposeFails hΩ InnerFails entryIdxF claimsF kA kV idxV) :=
   compressWrap_fourStage_multihop_heterogeneous_pcd_compose hΩ hFront
-    (ShippedNarrowHop.liftHops hops) hInner hFullImp
+    (ShippedMultiHop.liftHops hops) hInner hFullImp
 
 end ShippedMasterCombinators
 
@@ -1264,7 +1575,7 @@ variable
 include hWf hStep
 
 theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1272,7 +1583,7 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1281,10 +1592,10 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1292,7 +1603,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1301,7 +1612,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end Catalog3
 
@@ -1324,7 +1635,7 @@ variable
 include hDLTrace
 
 theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1332,7 +1643,7 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vse
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1341,10 +1652,10 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vse
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1352,7 +1663,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vse
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1361,7 +1672,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vse
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end DynamicLink3
 
@@ -1385,7 +1696,7 @@ variable
 include hWf hStep
 
 theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1393,7 +1704,7 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1402,10 +1713,10 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1413,7 +1724,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1422,7 +1733,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end LinkedCheckEnv3
 
@@ -1437,7 +1748,7 @@ variable
   (Dep : _root_.Address → _root_.Address → Prop)
 
 theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1445,7 +1756,7 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrd
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1454,10 +1765,10 @@ theorem shipped_compiled_ixvm_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrd
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1465,7 +1776,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrd
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedNarrowHop.liftHops hops)
+    CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (ShippedMultiHop.liftHops hops)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
@@ -1474,7 +1785,7 @@ theorem shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrd
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
     hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end ShardedTopo3
 
@@ -1608,7 +1919,7 @@ variable
 include hWf hStep
 
 theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1617,7 +1928,7 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vse
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
@@ -1627,10 +1938,10 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vse
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1639,7 +1950,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vse
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
@@ -1649,7 +1960,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vse
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end Catalog4
 
@@ -1672,7 +1983,7 @@ variable
 include hDLTrace
 
 theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1681,7 +1992,7 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
@@ -1691,10 +2002,10 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1703,7 +2014,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
@@ -1713,7 +2024,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (accepts := accepts) (sem := sem) (batchClaim := batchClaim) hDLTrace hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end DynamicLink4
 
@@ -1737,7 +2048,7 @@ variable
 include hWf hStep
 
 theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1746,7 +2057,7 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheck
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
@@ -1756,10 +2067,10 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheck
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1768,7 +2079,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheck
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
@@ -1778,7 +2089,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheck
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked) hWf hStep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end LinkedCheckEnv4
 
@@ -1793,7 +2104,7 @@ variable
   (Dep : _root_.Address → _root_.Address → Prop)
 
 theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-    (hops : Fin compactFourHops → ShippedNarrowHop) :
+    (hops : Fin compactFourHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1802,7 +2113,7 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_sharded_top
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
@@ -1812,10 +2123,10 @@ theorem shipped_compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_sharded_top
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-    (hops : Fin maxAiurHops → ShippedNarrowHop) :
+    (hops : Fin maxAiurHops → ShippedMultiHop) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
@@ -1824,7 +2135,7 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_top
     IxVMKeyPinFacts certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF ∧
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7)
-      (ShippedNarrowHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
+      (ShippedMultiHop.liftHops hops) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
         Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
@@ -1834,15 +2145,380 @@ theorem shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_top
     cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
     hDepthCapF hHfuelF hblF hqnF hqpowF s₀
     cfg view hashedBlobs refs b₀ entries Dep hprog
-    (ShippedNarrowHop.liftHops hops)
+    (ShippedMultiHop.liftHops hops)
 
 end ShardedTopo4
 
 end ShippedFourStageCapstones
 
-/-! ## Section 6: Mechanical `#guard_msgs` Axiom Audit Fences (38 / 38) -/
+/-! ## Section 5B: Kernel-Checked Non-Vacuity Inhabitation Witnesses (2-Hop Pinned Intermediate → Terminal Unpinned + Explicit BLAKE3 VK-Hash Chaining)
+
+Proves unconditionally (zero hypotheses) that a genuine `m = 1` (2-hop) production chain is
+inhabited:
+- Hop `0` (intermediate, verified by `StarkVerifierOuterHop`): concrete pinned multi-arity
+  `Periodic.Compact`-like unsegmented-ROM key (`stage1Pinning = true`, `toSystem = none`,
+  `toPinnedSystem = some sys0`, `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`,
+  `outerPinnedIntermediateProfile "balanced" = some P0`, `P0.bounds.shards = 1`,
+  `P0.bounds.messages = 0`, `P0.keyChecksPinnedImported .balanced kb0 T0 false true = true`);
+- Hop `1` (terminal, verified by `OuterCompact`): concrete unpinned compact key
+  (`stage1Pinning = false`, `toSystem = some sys1`, `toPinnedSystem = none`,
+  `outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true`);
+- Explicit BLAKE3 VK-hash binding: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+  `(vkDig 1).size = 32`, and `(pins 0).vkDigest = vkDig 1`. -/
+
+section NonVacuityShippedMultiHop
+
+/-- Concrete unpinned (`stage1Pinning = false`) terminal system for `nonvacuousCompactKeyCircuit`. -/
+def nonvacuousTerminalSystem (fri : FriParams) (c : Option Digest := some default) :
+    System Goldilocks Digest where
+  circuits := #[nonvacuousCompactKeyCircuit.toCircuit]
+  preprocessedCommit := c
+  preprocessedIndices := #[some 0]
+  fri := fri
+  maxLogDegree := 31 - fri.logBlowup
+
+/-- Concrete unpinned (`stage1Pinning = false`) terminal wire key (`toSystem = some sys`,
+`toPinnedSystem = none`, exact recomputed fixed root). -/
+def nonvacuousTerminalKey (fri : FriParams) : Key where
+  vkDigest := CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]
+  params := { nonvacuousPinnedParams fri with stage1Pinning := false }
+  circuits := #[nonvacuousCompactKeyCircuit]
+  preprocessedCommit :=
+    some #[FixedKeygen.fixedRoot (nonvacuousTerminalSystem fri) nonvacuousCompactFixedTrace]
+  preprocessedIndices := #[some 0]
+
+private theorem nonvacuousTerminalKey_toSystem (fri : FriParams) :
+    (nonvacuousTerminalKey fri).toSystem =
+      some (nonvacuousTerminalSystem fri
+        (some (FixedKeygen.fixedRoot (nonvacuousTerminalSystem fri) nonvacuousCompactFixedTrace))) := by
+  simp [Key.toSystem, Key.buildSystem, CertiFri.P3.Wire.KeyParams.toFriParams,
+    nonvacuousTerminalKey, nonvacuousPinnedParams, nonvacuousTerminalSystem,
+    CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+
+private theorem nonvacuousTerminalKey_toPinnedSystem_none (fri : FriParams) :
+    (nonvacuousTerminalKey fri).toPinnedSystem = none := by
+  simp [Key.toPinnedSystem, nonvacuousTerminalKey, nonvacuousPinnedParams]
+
+private theorem nonvacuousTerminalKey_wireOk_balanced :
+    (nonvacuousTerminalKey FriParams.compact400KBBalanced).wireOk = true := by
+  simp [Key.wireOk, CertiFri.P3.Wire.KeyParams.wireOk, nonvacuousTerminalKey,
+    nonvacuousPinnedParams, FriParams.compact400KBBalanced, nonvacuousCompactKeyCircuit_wireOk]
+
+private theorem nonvacuousTerminalKey_check_balanced :
+    (nonvacuousTerminalKey FriParams.compact400KBBalanced).check = true := by
+  unfold Key.check
+  have hmap : (nonvacuousTerminalKey FriParams.compact400KBBalanced).circuits.mapM
+      (CertiFri.P3.Wire.KeyCircuit.validate
+        (nonvacuousTerminalKey FriParams.compact400KBBalanced).params.logBlowup) = some #[0] := by
+    simp [nonvacuousTerminalKey, nonvacuousPinnedParams, FriParams.compact400KBBalanced,
+      nonvacuousCompactKeyCircuit_validate]
+  rw [hmap]
+  simp only [Bool.and_eq_true]
+  refine ⟨by decide, ?_, ?_⟩
+  · change (CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0] ==
+      CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]) = true
+    exact beq_self_eq_true _
+  · unfold Key.trailerOk
+    have hlog16 : Nat.log2 16 = 4 := by decide
+    simp [nonvacuousTerminalKey, nonvacuousPinnedParams, FriParams.compact400KBBalanced,
+      nonvacuousCompactKeyCircuit, hlog16]
+
+private theorem nonvacuousTerminalSystem_admissible_balanced (c : Option Digest) :
+    (nonvacuousTerminalSystem FriParams.compact400KBBalanced c).admissible = true := by
+  have hpref : CertiFri.Stark.Admissible.plainPrefixLen
+      #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
+        CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = 2 := by
+    unfold CertiFri.Stark.Admissible.plainPrefixLen
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp [CertiFri.Stark.Admissible.nodeIsPlain]
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp [CertiFri.Stark.Admissible.nodeIsPlain]
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp
+  have hlog16 : Nat.log2 16 = 4 := by decide
+  unfold System.admissible CertiFri.Stark.Admissible.fixedOk CertiFri.Stark.Admissible.heightOk
+    CertiFri.Stark.Admissible.lookupsPlainOk CertiFri.Stark.Admissible.circuitLookupsPlainOk
+  simp [nonvacuousTerminalSystem, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16, hpref]
+
+private theorem nonvacuousTerminalSystem_fixedTraceOk_balanced (c : Option Digest) :
+    KeyChecks.fixedTraceOk (nonvacuousTerminalSystem FriParams.compact400KBBalanced c)
+      nonvacuousCompactFixedTrace = true := by
+  have hlog16 : Nat.log2 16 = 4 := by decide
+  unfold KeyChecks.fixedTraceOk
+  simp [nonvacuousTerminalSystem, nonvacuousCompactFixedTrace, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16,
+    FixedKeygen.fixedRows]
+  refine ⟨by decide, ?_⟩
+  change (Array.replicate 16 #[Goldilocks.ofNat 0]).all (fun a => a.size == 1) = true
+  rw [Array.all_eq_true]
+  intro i _
+  simp
+
+private theorem nonvacuousTerminalSystem_numericOk_balanced (c : Option Digest) :
+    CertiFri.Stark.Admissible.numericOk Goldilocks.order 3 8 outerBounds
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) = true := by
+  have hfold : ∀ {l : List ℕ} {M : ℕ}, (∀ x ∈ l, x ≤ M) → l.foldr max 0 ≤ M := by
+    intro l M h
+    induction l with
+    | nil => exact Nat.zero_le M
+    | cons a t ih =>
+      simp only [List.foldr_cons]
+      exact max_le (h a List.mem_cons_self) (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
+  have hz : CertiFri.Stark.Admissible.zetaBound
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) ≤ 2 ^ 29 := by
+    unfold CertiFri.Stark.Admissible.zetaBound
+    simp only [nonvacuousTerminalSystem, FriParams.compact400KBBalanced, List.map_cons,
+      List.map_nil, List.foldr_cons, List.foldr_nil, Nat.max_zero]
+    refine hfold fun x hx => ?_
+    rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
+    have hkle : k ≤ 27 := by have := List.mem_range.mp hk; omega
+    have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+    have hmax : ∀ d1 d2, CertiFri.Stark.Admissible.maxNodeDeg d1 d2
+        #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
+          CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = d1 := by
+      intro d1 d2
+      unfold CertiFri.Stark.Admissible.maxNodeDeg CertiFri.Stark.Admissible.sweepDeg
+      rw [← Array.foldl_toList]
+      simp [CertiFri.Stark.Admissible.nodeDeg]
+    simp [CertiFri.Stark.Admissible.zetaDegree, nonvacuousCompactKeyCircuit,
+      CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.Stark.Circuit.quotientDegree, hmax, hnp1]
+    have hpow : 2 ^ k ≤ 2 ^ 27 := Nat.pow_le_pow_right (by omega) hkle
+    have : 2 ^ 29 = 4 * 2 ^ 27 := by ring
+    omega
+  have hitem : CertiFri.Stark.Admissible.itemBound
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 4 + 2 ^ 27 := by
+    simp [CertiFri.Stark.Admissible.itemBound, nonvacuousTerminalSystem, outerBounds,
+      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      FriParams.compact400KBBalanced]
+  have hlen : CertiFri.Stark.Admissible.lenBound
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 64 := by
+    simp [CertiFri.Stark.Admissible.lenBound, nonvacuousTerminalSystem, outerBounds,
+      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
+  have hcon : CertiFri.Stark.Admissible.constraintBound
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) 3 = 3 := by
+    simp [CertiFri.Stark.Admissible.constraintBound, nonvacuousTerminalSystem,
+      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      CertiFri.P3.Wire.KeyCircuit.constraintCount, CertiFri.P3.Wire.KeyCircuit.lookupGroups,
+      CertiFri.Stark.lookupGroups]
+  have hcos : CertiFri.Stark.Admissible.cosetBound
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) = 8 * 2 ^ 31 := by
+    simp [CertiFri.Stark.Admissible.cosetBound, nonvacuousTerminalSystem,
+      FriParams.compact400KBBalanced]
+  have hbmax : CertiFri.Stark.Admissible.boundsMax
+      (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 64 := by
+    simp [CertiFri.Stark.Admissible.boundsMax, nonvacuousTerminalSystem, outerBounds,
+      FriParams.compact400KBBalanced]
+  have hsec : ∀ {x : ℕ}, x ≤ Pinned.roundBudget →
+      CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 x = true := by
+    intro x hx
+    unfold CertiFri.Stark.Admissible.securityOk
+    simp only [decide_eq_true_eq]
+    exact (Nat.mul_le_mul_left _ hx).trans (by decide)
+  unfold CertiFri.Stark.Admissible.numericOk
+  rw [hitem, hlen, hcon, hcos, hbmax]
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, by decide⟩
+  · exact hsec (by decide)
+  · exact hsec (by
+      have h1 : 8 * CertiFri.Stark.Admissible.zetaBound
+          (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) + 8 * 2 ^ 31 ≤
+          8 * 2 ^ 29 + 8 * 2 ^ 31 := by omega
+      exact h1.trans (show 8 * 2 ^ 29 + 8 * 2 ^ 31 ≤ Pinned.roundBudget by decide))
+  · exact hsec (by decide)
+  · exact hsec (by decide)
+
+private theorem nonvacuousTerminalKey_outerKeyCheck_balanced :
+    outerTiling2KeyCheckPinnedVk false true "balanced"
+      (encodeKey (nonvacuousTerminalKey FriParams.compact400KBBalanced)) = true := by
+  have hwire := nonvacuousTerminalKey_wireOk_balanced
+  have hchk := nonvacuousTerminalKey_check_balanced
+  have hdec : decodeKey (encodeKey (nonvacuousTerminalKey FriParams.compact400KBBalanced)) =
+      some (nonvacuousTerminalKey FriParams.compact400KBBalanced) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _ (CertiFri.P3.Wire.Key.wireOk_spec hwire) hchk
+  have hsys := nonvacuousTerminalKey_toSystem FriParams.compact400KBBalanced
+  unfold outerTiling2KeyCheckPinnedVk
+  rw [show outerTiling2Profile false true "balanced" =
+        some { fri := FriParams.compact400KBBalanced, bounds := outerBounds, listSize := 8,
+               zk := false, stage1Pinning := false, statementChecks := false,
+               rejectInactivePreprocessed := true } by
+        simp [outerTiling2Profile, outerProfile, Preset.listBound],
+      show outerPreset "balanced" = some .balanced from rfl, hdec]
+  dsimp only
+  rw [hsys]
+  dsimp only
+  simp only [hwire, hchk, Bool.true_and, Bool.and_eq_true]
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · simp [pinnedFixedMetaOk, ZkKeyChecks.hasFixed, nonvacuousTerminalSystem,
+      nonvacuousTerminalKey, nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      FriParams.compact400KBBalanced]
+    decide
+  · unfold KeyChecks.oneShardSysOk
+    rw [show Preset.friOk .balanced
+          { fri := FriParams.compact400KBBalanced, bounds := outerBounds, listSize := 8,
+            zk := false, stage1Pinning := false, statementChecks := false,
+            rejectInactivePreprocessed := true } = true by simp [Preset.friOk],
+        nonvacuousTerminalSystem_admissible_balanced,
+        show Preset.listBound .balanced = 8 from rfl,
+        nonvacuousTerminalSystem_numericOk_balanced]
+    simp [outerBounds, CertiFri.Stark.Admissible.constraintsPlainOk, nonvacuousTerminalSystem,
+      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      CertiFri.Stark.Admissible.circuitZerosPlainOk]
+  · simp [KeyChecks.oneShardGateOk, nonvacuousTerminalSystem]
+
+/-- **Unconditional `m = 1` (2-hop) non-vacuity inhabitation witness for Finding 18B:**
+explicitly constructs concrete keys, profiles, systems, fixed traces, and BLAKE3 VK digests for
+a 2-hop chain consisting of:
+- Hop `0` (intermediate): pinned multi-arity 1-shard `balanced` key (`stage1Pinning = true`,
+  `toSystem = none`, `toPinnedSystem = some sys0`, `Pinned.keyHasUnsegmentedRom = true`,
+  `Pinned.keyOk = false`, `outerPinnedIntermediateProfile "balanced" = some P0`,
+  `P0.keyChecksPinnedImported .balanced kb0 T0 false true = true`);
+- Hop `1` (terminal): unpinned transparent `balanced` key (`stage1Pinning = false`,
+  `toSystem = some sys1`, `toPinnedSystem = none`,
+  `outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true`);
+- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+  `(vkDig 1).size = 32`, and `(pins 0).vkDigest = vkDig 1`. -/
+theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
+    ∃ (P0 P1 : Profile) (pre0 pre1 : Preset)
+      (kb0 kb1 : ByteArray) (k0 k1 : Key)
+      (sys0 sys1 : System Goldilocks Digest) (T0 T1 : FixedTrace Goldilocks)
+      (pins : Fin 1 → OuterHopPin) (vkDig : Fin 2 → ByteArray),
+      outerPinnedIntermediateProfile false true 256 256 "balanced" = some P0 ∧
+      outerPinnedIntermediatePreset "balanced" = some pre0 ∧
+      pre0.pinned = true ∧
+      P0.bounds.shards = 1 ∧
+      P0.bounds.messages = 0 ∧
+      decodeKey kb0 = some k0 ∧
+      k0.toSystem = none ∧
+      k0.toPinnedSystem = some sys0 ∧
+      Pinned.keyHasUnsegmentedRom k0 = true ∧
+      Pinned.keyOk k0 = false ∧
+      P0.keyChecksPinnedImported pre0 kb0 T0 false true = true ∧
+      KeyChecks.fixedTraceOk sys0 T0 = true ∧
+      k0.preprocessedCommit = some #[FixedKeygen.fixedRoot sys0 T0] ∧
+      outerTiling2Profile false true "balanced" = some P1 ∧
+      outerPreset "balanced" = some pre1 ∧
+      decodeKey kb1 = some k1 ∧
+      k1.toSystem = some sys1 ∧
+      k1.toPinnedSystem = none ∧
+      outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true ∧
+      KeyChecks.fixedTraceOk sys1 T1 = true ∧
+      k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 T1] ∧
+      (_root_.Address.blake3Pure kb0).hash = vkDig 1 ∧
+      (vkDig 1).size = 32 ∧
+      (pins 0).vkDigest = vkDig 1 := by
+  let kb0 := encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
+  let kb1 := encodeKey (nonvacuousTerminalKey FriParams.compact400KBBalanced)
+  let d0 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
+    nonvacuousCompactFixedTrace
+  let d1 := FixedKeygen.fixedRoot (nonvacuousTerminalSystem FriParams.compact400KBBalanced)
+    nonvacuousCompactFixedTrace
+  let dig1 := (_root_.Address.blake3Pure kb0).hash
+  let pin0 : OuterHopPin :=
+    { vkDigest := dig1, entryCallChannel := 0, entryFnIndex := 0 }
+  let pins : Fin 1 → OuterHopPin := ![pin0]
+  let vkDig : Fin 2 → ByteArray := ![dig1, dig1]
+  have hwire0 : (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced).wireOk = true :=
+    nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  have hdec0 : decodeKey kb0 = some (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _
+      (CertiFri.P3.Wire.Key.wireOk_spec hwire0)
+      (nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide))
+  have hdec1 : decodeKey kb1 = some (nonvacuousTerminalKey FriParams.compact400KBBalanced) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _
+      (CertiFri.P3.Wire.Key.wireOk_spec nonvacuousTerminalKey_wireOk_balanced)
+      nonvacuousTerminalKey_check_balanced
+  have hrootEq : ∀ (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (c₁ c₂ : Option Digest),
+      FixedKeygen.fixedRoot { sys with preprocessedCommit := c₁ } T =
+        FixedKeygen.fixedRoot { sys with preprocessedCommit := c₂ } T := fun _ _ _ _ => by
+    unfold FixedKeygen.fixedRoot FixedKeygen.fixedRootWith FixedKeygen.fixedMats; rfl
+  have hroot0 : FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d0))
+      nonvacuousCompactFixedTrace = d0 :=
+    hrootEq (nonvacuousPinnedSystem FriParams.compact400KBBalanced) nonvacuousCompactFixedTrace
+      (some d0) (some default)
+  have hroot1 : FixedKeygen.fixedRoot (nonvacuousTerminalSystem FriParams.compact400KBBalanced (some d1))
+      nonvacuousCompactFixedTrace = d1 :=
+    hrootEq (nonvacuousTerminalSystem FriParams.compact400KBBalanced) nonvacuousCompactFixedTrace
+      (some d1) (some default)
+  refine ⟨nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8,
+    { fri := FriParams.compact400KBBalanced, bounds := outerBounds, listSize := 8,
+      zk := false, stage1Pinning := false, statementChecks := false,
+      rejectInactivePreprocessed := true },
+    .balanced, .balanced, kb0, kb1,
+    nonvacuousPinnedOuterKey FriParams.compact400KBBalanced,
+    nonvacuousTerminalKey FriParams.compact400KBBalanced,
+    nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d0),
+    nonvacuousTerminalSystem FriParams.compact400KBBalanced (some d1),
+    nonvacuousCompactFixedTrace, nonvacuousCompactFixedTrace,
+    pins, vkDig,
+    ?_, rfl, rfl, rfl, rfl, hdec0,
+    nonvacuousPinnedOuterKey_toSystem_none FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_toPinnedSystem FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_not_keyOk_balanced,
+    nonvacuousPinnedOuterKey_keyChecksPinnedImported_balanced,
+    nonvacuousPinnedSystem_fixedTraceOk FriParams.compact400KBBalanced rfl (some d0),
+    by rw [hroot0]; rfl,
+    by simp [outerTiling2Profile, outerProfile, Preset.listBound],
+    rfl, hdec1,
+    nonvacuousTerminalKey_toSystem FriParams.compact400KBBalanced,
+    nonvacuousTerminalKey_toPinnedSystem_none FriParams.compact400KBBalanced,
+    nonvacuousTerminalKey_outerKeyCheck_balanced,
+    nonvacuousTerminalSystem_fixedTraceOk_balanced (some d1),
+    by rw [hroot1]; rfl, rfl, address_blake3Pure_size kb0, rfl⟩
+  simp [outerPinnedIntermediateProfile, nonvacuousPinnedOuterProfile, Preset.listBound]
+
+/-- **`Nonempty` 2-hop `ShippedMultiHop` chain inhabitation constructor (Finding 18B):**
+given any pinned intermediate `ShippedPinnedHop` and any terminal `ShippedNarrowHop`, produces a
+concrete `hops : Fin 2 → ShippedMultiHop` and `vkDig : Fin 2 → ByteArray` satisfying
+`(hops 0).isPinned = true`, `(hops 1).isPinned = false`, and
+`(_root_.Address.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
+theorem nonempty_shippedMultiHop_2hop_pinnedPrefix_terminalUnpinned
+    (h0 : ShippedPinnedHop) (h1 : ShippedNarrowHop) (vk0 : ByteArray) :
+    ∃ (hops : Fin 2 → ShippedMultiHop) (vkDig : Fin 2 → ByteArray),
+      (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
+      (hops (Fin.last 1)).isPinned = false ∧
+      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+  let hops : Fin 2 → ShippedMultiHop := ![.pinnedIntermediate h0, .terminalUnpinned h1]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  refine ⟨hops, vkDig, ?_, rfl, ?_⟩
+  · intro i; fin_cases i; rfl
+  · intro i; fin_cases i; rfl
+
+end NonVacuityShippedMultiHop
+
+/-! ## Section 6: Mechanical `#guard_msgs` Axiom Audit Fences -/
 
 section AxiomFences
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.ShippedMultiHop.toCompressWrapNarrowHop_isTransparent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ShippedMultiHop.toCompressWrapNarrowHop_isTransparent
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.ShippedMultiHop.toCompressWrapNarrowHop_isPinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ShippedMultiHop.toCompressWrapNarrowHop_isPinned
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.ShippedMultiHop.toBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ShippedMultiHop.toBound
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.outerClaimOkTiling2Checked_pinned_to_compressWrapMirrorLenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerClaimOkTiling2Checked_pinned_to_compressWrapMirrorLenient
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain
+
+/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.nonempty_shippedMultiHop_2hop_pinnedPrefix_terminalUnpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_shippedMultiHop_2hop_pinnedPrefix_terminalUnpinned
 
 /-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shippedCompressWrapProvider' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

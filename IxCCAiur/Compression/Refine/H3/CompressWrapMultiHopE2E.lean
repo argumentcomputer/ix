@@ -3,6 +3,10 @@ import IxCCAiur.Compression.Refine.H3.FrontendMultiHopE2E
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowCompressWrapRefines
 import IxCCAiur.Compression.Refine.Outer.StarkShrinkNarrowFixedHopRefines
 import Ix.Cert.MultiStarkRefinement.WireDeserialize
+import CertiFriProofs.P3.VerifyBytesPinnedMultiBaseTight
+import CertiFriProofs.P3.KeyChecks
+import CertiFriProofs.P3.TightBoundBits
+import CertiFriProofs.P3.BitsDischarge
 
 /-!
 # Shipped `"ix/compress-wrap/v1\0"` Statement-Root Multi-Hop `LeanTiling2V1` 3-Stage & 4-Stage E2E (`Refine.H3.CompressWrapMultiHopE2E`)
@@ -756,9 +760,38 @@ theorem compressWrapMultiHopMirror_chain_of_hopPins {m : ℕ}
     tiling2ExpectedArgs_ofFn_eq pins vkDig cb hvk0 hpinSizes hvkStep hcbStep,
     compressWrapMultiHopMirror_chain_lenient hChain vkDig cb hvkAll hcbSize R hRname hRargs hclaims⟩
 
-/-- **Deterministic `k`-hop fuel-64 upgrade to CertiFRI's weak pinned verifier:**
-upgrades every hop `i : Fin k` in a `CompressWrapMultiHopMirrorHolds` chain to
-`Pinned.verifyBatchBytesPinnedWeak kb_i (cb i) pb_i = true` with exact 32-byte VK digest
+/-- **Per-hop verifier acceptance in a `k`-hop `"ix/compress-wrap/v1\0"` chain (Finding 18C):**
+- Hop `i = 0` (the innermost `IXAGGR2` / `IxVM` binary segmented-ROM proof): accepted by
+  `Pinned.verifyBatchBytesPinnedWeak kb cb pb = true`;
+- Hop `i ≥ 1` (each intermediate `LeanTiling2V1` multi-arity hop verified by `StarkVerifierOuterHop`):
+  accepted by CertiFRI's 1-shard pinned multi-arity byte verifier
+  `P.verifyBytesPinned kb cb (Wire.encodeMessages #[]) pb = true` at a CertiFRI-proved pinned
+  multi-arity preset (`pre = .balanced` at `L = 8` or `pre = .ultraZk` at `L = 10`,
+  `Preset.pinned pre = true`, `P.stage1Pinning = true`, `P.bounds.shards = 1`, `P.bounds.messages = 0`).
+  Crucially, 1-shard pinned outer hops do **NOT** require binary-only `Pinned.keyOk` or
+  `Pinned.keyHasUnsegmentedRom = false`, because 1-shard batches cannot ROM-equivocate across
+  shards, making `k ≥ 2` chains genuinely satisfiable for real `LeanTiling2V1` intermediate hops! -/
+def CompressWrapHopVerifierAccepted (k : ℕ) (i : Fin k) (kb cb pb : ByteArray) : Prop :=
+  if i.val = 0 then
+    Pinned.verifyBatchBytesPinnedWeak kb cb pb = true
+  else
+    ∃ (P : Profile) (pre : Preset) (key : Key) (sys : System Goldilocks Digest),
+      (pre = .balanced ∨ pre = .ultraZk) ∧
+      pre.pinned = true ∧
+      P.bounds.shards = 1 ∧
+      P.bounds.messages = 0 ∧
+      decodeKey kb = some key ∧
+      key.toPinnedSystem = some sys ∧
+      KeyChecks.pinnedSysOk P pre sys false true = true ∧
+      KeyChecks.pinnedGateOk P sys = true ∧
+      P.verifyBytesPinned kb cb (Wire.encodeMessages #[]) pb = true
+
+/-- **Deterministic `k`-hop fuel-64 upgrade (Finding 18C fixed for all `k ≥ 1`):**
+upgrades hop `i = 0` (inner binary segmented-ROM `IXAGGR2`/`IxVM` proof) to
+`Pinned.verifyBatchBytesPinnedWeak kb_0 (cb 0) pb_0 = true`, and every hop `i ≥ 1` (intermediate
+`LeanTiling2V1` multi-arity 1-shard pinned hop with `stage1Pinning = true` and `pre ∈ {.balanced, .ultraZk}`,
+allowing `Periodic.Compact` / `SingleCircuit.pack` unsegmented ROMs!) to CertiFRI's 1-shard pinned
+multi-arity byte verifier `P.verifyBytesPinned`, with exact 32-byte VK digest
 `(Address.blake3Pure kb_i).hash = vkDig i`, or exhibits a concrete 256-bit BLAKE3 collision. -/
 theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     {extNames : Fin k → String}
@@ -781,29 +814,50 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
-      fuel ≤ 64 ∧
-      VerifierEntries.streamsFit
-        (WireBridge.ofBytes kb.data.toList)
-        (WireBridge.ofBytes (cb i).data.toList)
-        (WireBridge.ofBytes pb.data.toList) = true ∧
-      WireBridge.claimsAtMostOneOk
-        (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
-        (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
-      ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
-        Pinned.keyHasUnsegmentedRom key = false ∧
-        FixedTables.programKeyBoundsOk kb = true) :
+      if i.val = 0 then
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes (cb i).data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
+        ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
+          Pinned.keyHasUnsegmentedRom key = false ∧
+          FixedTables.programKeyBoundsOk kb = true
+      else
+        ∃ (P : Profile) (pre : Preset) (key : Key) (sys : System Goldilocks Digest),
+          (pre = .balanced ∨ pre = .ultraZk) ∧
+          pre.pinned = true ∧
+          P.bounds.shards = 1 ∧
+          P.bounds.messages = 0 ∧
+          decodeKey kb = some key ∧
+          key.toPinnedSystem = some sys ∧
+          KeyChecks.pinnedSysOk P pre sys false true = true ∧
+          KeyChecks.pinnedGateOk P sys = true ∧
+          P.verifyBytesPinned kb (cb i) (Wire.encodeMessages #[]) pb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
       (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-      Pinned.verifyBatchBytesPinnedWeak kb (cb i) pb = true) ∨
+      CompressWrapHopVerifierAccepted k i kb (cb i) pb) ∨
     (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) := by
   rcases compressWrapMultiHopMirror_chain_lenient hChain vkDig cb hvkSize hcbSize R hRname hRargs
     hclaims with hAll | hCol
   · refine Or.inl fun i => ?_
     obtain ⟨kb, pb, fuel, sd, cd, -, hkbDig, -, -, hPureF⟩ := hAll i
-    obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hbounds⟩ := hClose i kb pb fuel sd cd hkbDig hPureF
-    obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
-    exact ⟨kb, pb, hkbDig, hweak⟩
+    have hCi := hClose i kb pb fuel sd cd hkbDig hPureF
+    by_cases hi0 : i.val = 0
+    · simp only [hi0, ↓reduceIte] at hCi
+      obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hbounds⟩ := hCi
+      obtain ⟨hweak, _, _⟩ :=
+        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
+      refine ⟨kb, pb, hkbDig, ?_⟩
+      simp only [CompressWrapHopVerifierAccepted, hi0, ↓reduceIte]
+      exact hweak
+    · simp only [hi0, ↓reduceIte] at hCi
+      refine ⟨kb, pb, hkbDig, ?_⟩
+      simp only [CompressWrapHopVerifierAccepted, hi0, ↓reduceIte]
+      exact hCi
   · exact Or.inr hCol
 
 /-- **Innermost-root extraction from any non-empty (`k ≥ 1`) `CompressWrap` multi-hop chain:**
@@ -827,9 +881,511 @@ theorem compressWrapMultiHopMirror_chain_innerRoot {k : ℕ} (hk : 0 < k)
 
 end StatementRootChaining
 
-/-! ## Section 2: Constructive Statement-Root Per-Hop Packages (4 Modes + Unified Heterogeneous Hop) -/
+/-! ## Section 2: Constructive Statement-Root Per-Hop Packages (Pinned Intermediate + Terminal Modes) -/
 
 section ConstructiveCompressWrapHops
+
+/-- **Unified per-query transcript load for heterogeneous outer hops (`outerHopLoad`):**
+takes the pointwise maximum of `.v6Single` load (unpinned compact terminal hops) and `.v6Batch`
+load (1-shard pinned multi-arity intermediate hops), capped at `2` per query. -/
+def outerHopLoad (x : DomainSep.KeyedInput) : ℕ :=
+  max (transcriptLoad .v6Single 2 x) (transcriptLoad .v6Batch 2 x)
+
+theorem outerHopLoad_le (x : DomainSep.KeyedInput) : outerHopLoad x ≤ 2 :=
+  max_le (transcriptLoad_le .v6Single 2 x) (transcriptLoad_le .v6Batch 2 x)
+
+theorem transcriptLoad_v6Single_le_outerHopLoad (x : DomainSep.KeyedInput) :
+    transcriptLoad .v6Single 2 x ≤ outerHopLoad x := le_max_left _ _
+
+theorem transcriptLoad_v6Batch_le_outerHopLoad (x : DomainSep.KeyedInput) :
+    transcriptLoad .v6Batch 2 x ≤ outerHopLoad x := le_max_right _ _
+
+/-- **1-shard pinned multi-arity intermediate-hop profile** (`stage1Pinning = true`, `zk = false`,
+`shards = 1`, `messages = 0`, `claims = 4`, `len = 64`), admitting ONLY the two CertiFRI-proved
+pinned multi-arity presets (`balanced` at `L = 8` and `compact` = `.ultraZk` at `L = 10`,
+`Preset.pinned = true`; explicitly rejecting `fast`). -/
+def outerPinnedIntermediateProfile (balance rejectInactive : Bool) (rows lookupRows : Nat)
+    (profile : String) : Option Profile :=
+  match profile with
+  | "balanced" => some {
+      fri := FriParams.compact400KBBalanced
+      bounds := { outerBounds with rows := rows, lookupRows := lookupRows }
+      listSize := Preset.balanced.listBound
+      zk := false
+      stage1Pinning := true
+      statementChecks := balance
+      rejectInactivePreprocessed := rejectInactive }
+  | "compact" => some {
+      fri := FriParams.ultraCompact400KBZk
+      bounds := { outerBounds with rows := rows, lookupRows := lookupRows }
+      listSize := Preset.ultraZk.listBound
+      zk := false
+      stage1Pinning := true
+      statementChecks := balance
+      rejectInactivePreprocessed := rejectInactive }
+  | _ => none
+
+/-- CertiFRI preset corresponding to `outerPinnedIntermediateProfile` (only `Preset.pinned = true`
+multi-arity presets `.balanced` and `.ultraZk`). -/
+def outerPinnedIntermediatePreset : String → Option Preset
+  | "balanced" => some .balanced
+  | "compact" => some .ultraZk
+  | _ => none
+
+/-- Constructive `ThreeStageOuterSpec` for a **1-shard pinned multi-arity intermediate hop**
+(`stage1Pinning = true`, `P.bounds.shards = 1`, `P.bounds.messages = 0`, `key.toPinnedSystem = some sysO`). -/
+noncomputable def outerPinnedImportedSpec (P : Profile) (kO : Key)
+    (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvO : ComputesByteVerifier (fixedCheckOf P kO sysO TO)
+      (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+        ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards) verifyM) :
+    ThreeStageOuterSpec Digest (Digest × PinnedBatch) where
+  setupO := keygenRoot sysO TO
+  queryBoundSetupO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+  setupO_queryBound := queryBound_keygenRootComp .v6Batch sysO TO
+  vkBytesO := fun dO => encodeKey (keyWith kO dO)
+  attemptO := fun dO cp => (dO, pinnedBatchOf cp.2)
+  verifyO := verifyM
+  queryBoundVerifyO :=
+    fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+      ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards
+  verifyO_queryBound := hvO.queryBound
+  OuterAccepts := fun dO cp l =>
+    ∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+      P.verifyBytesPinnedOf G (encodeKey (keyWith kO dO)) cp.1 (Wire.encodeMessages #[]) cp.2 = true
+  outerAccepts_dlookup := fun dO cp _ l₁ l₂ hl => by
+    constructor <;> rintro ⟨G, hG, hacc⟩
+    · exact ⟨G, fun x y hxy => hG x y ((hl x).trans hxy), hacc⟩
+    · exact ⟨G, fun x y hxy => hG x y ((hl x).symm.trans hxy), hacc⟩
+  outerAccepts_prefix_anti := fun {dO cp l₁ l₂} hpre ⟨G, hG, hacc⟩ =>
+    ⟨G, fun x y hxy => hG x y (dlookup_of_prefix hxy hpre), hacc⟩
+  OuterStmt := fun _ cp =>
+    BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysO TO Goldilocks.toZMod
+      P.bounds (pinnedBatchOf cp.2).batch.preamble
+
+private theorem outerPinnedAccept_facts_with_fixedActive {P : Profile}
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    {k : Key} {sys : System Goldilocks Digest} {d : Digest}
+    (hdec : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
+    (hsys : (keyWith k d).toPinnedSystem = some (sys.withFixedCommit d))
+    {G : DomainSep.KeyedInput → Digest} {claimsBytes proofBytes : ByteArray}
+    (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
+      (Wire.encodeMessages #[]) proofBytes = true) :
+    let pb := pinnedBatchOf proofBytes
+    ∃ hdr : ShardHeader Goldilocks Digest, pb.batch.preamble.headers = #[hdr] ∧
+      pb.batch.preamble.messages = #[] ∧ hdr.active.size = sys.circuits.size ∧
+      (∀ q ∈ shardPairs pb.batch.preamble,
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+          2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+            (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+      (∀ q ∈ shardPairs pb.batch.preamble, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree) ∧
+      (P.rejectInactivePreprocessed = true →
+        Admissible.fixedActiveOk sys pb.batch.preamble = true) := by
+  intro pb
+  obtain ⟨-, -, key', sys', expected, msgs, pb', hk', hs', -, -, -, hbp, -, hchk, -, -, -⟩ :=
+    Profile.verifyBytesPinnedOf_accepts hacc
+  rw [hdec] at hk'; cases hk'
+  rw [hsys] at hs'; cases hs'
+  have hpbEq : pb = pb' := by simp [pb, pinnedBatchOf, hbp]
+  simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
+  obtain ⟨⟨hpreChk, -⟩, hvb⟩ := hchk
+  unfold ByteOracle.verifyBatchPinnedOf at hvb
+  have hheights' : ∀ q ∈ shardPairs pb'.batch.preamble,
+      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight := by
+    simpa [System.withFixedCommit] using
+      CertiFri.Exec.Stark.heights_of_verifyBatchPinned (sys := sys.withFixedCommit d) hvb
+  obtain ⟨hcov, hfa, -⟩ := Profile.preambleChecks_spec hpreChk
+  have hcov' := Admissible.batchCoveredOk_sound hcov
+  have hshLe : pb'.batch.preamble.headers.size ≤ 1 := by
+    have h1 : pb'.batch.preamble.headers.size ≤ P.bounds.toBounds.shards := hcov'.shards
+    have h2 : P.bounds.toBounds.shards = 1 := hS1
+    omega
+  have hmsgLe : pb'.batch.preamble.messages.size ≤ 0 := by
+    have h1 : pb'.batch.preamble.messages.size ≤ P.bounds.toBounds.messages := hcov'.messages
+    have h2 : P.bounds.toBounds.messages = 0 := hM0
+    omega
+  have hmsgsEmpty : pb'.batch.preamble.messages = #[] := by
+    rcases hm : pb'.batch.preamble.messages with ⟨ml⟩
+    rw [hm] at hmsgLe
+    cases ml with
+    | nil => rfl
+    | cons _ _ => simp at hmsgLe
+  simp only [Stark.verifyBatchPinned, Bool.and_eq_true] at hvb
+  have hne0 : pb'.batch.preamble.headers.size ≠ 0 := by
+    have h := hvb.1.1.1
+    simpa [bne_iff_ne] using h
+  have hszEq : pb'.batch.preamble.headers.size = pb'.batch.proofs.size :=
+    beq_iff_eq.mp hvb.1.1.2
+  have hhdr1 : ∃ hdr : ShardHeader Goldilocks Digest, pb'.batch.preamble.headers = #[hdr] := by
+    rcases hh : pb'.batch.preamble.headers with ⟨hl⟩
+    rw [hh] at hshLe hne0
+    cases hl with
+    | nil => simp at hne0
+    | cons hdr tl =>
+      cases tl with
+      | nil => exact ⟨hdr, rfl⟩
+      | cons _ _ => simp at hshLe
+  obtain ⟨hdr, hhdrEq⟩ := hhdr1
+  have hprf1 : ∃ prf : Wire.ShardProof, pb'.batch.proofs = #[prf] := by
+    rcases hp : pb'.batch.proofs with ⟨pl⟩
+    rw [hhdrEq, hp] at hszEq
+    cases pl with
+    | nil => simp at hszEq
+    | cons prf tl =>
+      cases tl with
+      | nil => exact ⟨prf, rfl⟩
+      | cons _ _ => simp at hszEq
+  obtain ⟨prf, hprfEq⟩ := hprf1
+  have hall0 := List.all_eq_true.mp hvb.2.1.2 ((hdr, prf), 0) (by
+    rw [hhdrEq, hprfEq]; exact List.Mem.head _)
+  simp only [Stark.shardOkPinned, Bool.and_eq_true] at hall0
+  have hshape : Stark.shapeOk (sys.withFixedCommit d) prf = true := hall0.1.1.1.1
+  have hactEq : hdr.active = prf.active := beq_iff_eq.mp hall0.1.1.1.2
+  have hdegEq : hdr.logDegrees = prf.logDegrees := beq_iff_eq.mp hall0.1.2
+  have hactSz : hdr.active.size = sys.circuits.size := by
+    rw [hactEq]
+    have h0 := hshape
+    simp only [Stark.shapeOk, Bool.and_eq_true] at h0
+    exact beq_iff_eq.mp h0.1.1.1.1.1.1.1.1.1.1.2
+  have hdegLe : ∀ q ∈ shardPairs pb'.batch.preamble,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree := by
+    intro q hq
+    obtain ⟨hhdrMem, hpair⟩ := header_mem_of_mem_shardPairs hq
+    rw [hhdrEq] at hhdrMem
+    have hqHdr : q.2.1 = hdr := by simpa using hhdrMem
+    rw [hqHdr, hdegEq]
+    have h0 := hshape
+    simp only [Stark.shapeOk, Bool.and_eq_true] at h0
+    have hpair' : q.2.2 ∈ (activeIndices prf.active).zipIdx := by
+      rwa [← hactEq, ← hqHdr]
+    have hcheck := List.all_eq_true.mp h0.2 q.2.2 hpair'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcheck
+    exact hcheck.1.1.1.1.1.1
+  rw [hpbEq]
+  refine ⟨hdr, hhdrEq, hmsgsEmpty, hactSz, hheights', hdegLe, fun hrej => ?_⟩
+  simpa [Admissible.fixedActiveOk, Admissible.hasFixed, System.withFixedCommit] using hfa hrej
+
+/-- **124-bit classical ROM soundness for a 1-shard pinned multi-arity Option C (`SingleCircuit`)
+intermediate hop (`stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`, `shards = 1`, `messages = 0`):**
+backed directly by CertiFRI's `verifyBytesPinned_soundness_ep1{Balanced,UltraZk}_keyed_plain_field_base_tight`.
+Does NOT require `keyHasUnsegmentedRom = false` (1-shard batches cannot ROM-equivocate across shards). -/
+theorem outerVerify_pinned_tiling2Single_obs_sound_bits_124
+    {P : Profile} {pre : Preset} {balance : Bool}
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (LO : OuterTiling2SingleLink sys T)
+    (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+    (hkc : P.keyChecksPinnedImported pre vkBytes T balance true = true) :
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+                  (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceObsHolds LO
+                (pinnedBatchOf (output out.1.2).2).batch.preamble)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
+  intro N NT
+  obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
+    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+  rw [hdec] at hdec'; cases hdec'
+  rw [hsys] at hsys'; cases hsys'
+  have hgate : KeyChecks.pinnedGateOk P sys = true := by
+    unfold Profile.keyChecksPinnedImported at hkc
+    rw [hdec] at hkc; dsimp only at hkc
+    rw [hsys] at hkc; dsimp only at hkc
+    simp only [Bool.and_eq_true] at hkc
+    exact hkc.2
+  obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
+    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  have hplainC := hpl rfl
+  have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
+    VerifyBytesPinnedImported.keyWith_eq_self hroot
+  have hsysW := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hroot
+  have hck' : (keyWith key default).check = true := by
+    rw [VerifyBytesPinnedKeyed.keyWith_check key default (FixedKeygen.fixedRoot sys T), hkd]
+    exact hck
+  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
+    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck'
+  have hcore :
+      ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key (sys.withFixedCommit default) T)
+          (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1)) (output out.1.2).1
+                    (output out.1.2).2.1 (output out.1.2).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel (sys.withFixedCommit default) T
+                    Goldilocks.toZMod P.bounds
+                    (pinnedBatchOf (output out.1.2).2.2).batch.preamble)
+              (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+                fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
+              tightBound P.bounds.shards NT N
+                (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default)
+                  P.bounds.toBounds 32) Q W := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (CertiFri.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (CertiFri.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
+  obtain ⟨verifyM, hvM, hbound⟩ := hcore
+  have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM := by
+    have hfeq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
+      funext G p; rfl
+    rwa [← hfeq]
+  refine ⟨verifyM, hvM', fun A adv Q W hQ hW output => ?_⟩
+  have hW' : ∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W := fun vk =>
+    (hW vk).of_le fun x => by
+      rw [hS1]; exact transcriptLoad_v6Batch_le_outerHopLoad x
+  have hB := hbound A adv Q W hQ hW' (fun a => ((output a).1, Wire.encodeMessages #[], (output a).2))
+  have hS16 : P.bounds.shards ≤ 2 ^ 16 := by omega
+  have hqLt : sys.fri.numQueries < 2 ^ 16 := by
+    have hfr : sys.fri = P.fri := of_decide_eq_true
+      ((Bool.and_eq_true _ _).mp hgate).2
+    rw [hfr]
+    rcases hpre with rfl | rfl
+    · rw [CertiFri.Stark.Preset.friOk_balanced hfri]; decide
+    · rw [CertiFri.Stark.Preset.friOk_ultraZk hfri]; decide
+  have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS16 hqLt
+  have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16
+  have h124 := tightBound_bits_124 P.bounds.shards NT N
+    (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default) P.bounds.toBounds 32)
+    Q W (by omega) hN48 hSQ
+  have hMono :
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ OuterTiling2SingleSourceObsHolds LO (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel (sys.withFixedCommit default) T
+              Goldilocks.toZMod P.bounds (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] := by
+    have hKeyEq : keyedAdversary key (sys.withFixedCommit default) T adv =
+        keyedAdversary key sys T adv := rfl
+    rw [hKeyEq]
+    refine prob_mono (fun out l ⟨⟨G, hG, hacc⟩, hnot⟩ => ⟨⟨G, hG, hacc⟩, fun hFPB => hnot ?_⟩) _ _
+    obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, -⟩ :=
+      outerPinnedAccept_facts_with_fixedActive hS1 hM0 (hdecK out.1.1) (hsysW out.1.1) hacc
+    intro R hclaims
+    obtain ⟨w, t, hW', hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW'
+    exact outerTiling2Single_obsFn_of_tables LO R hhdrEq hmsgs hact hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact (le_min (prob_le_one _ _ _) (hMono.trans hB)).trans (by simpa [NT, N] using h124)
+
+/-- **124-bit classical ROM soundness for a 1-shard pinned multi-arity Option B strict
+(`MixedCompact`, `P.rejectInactivePreprocessed = true`) intermediate hop (`stage1Pinning = true`,
+`pre ∈ {.balanced, .ultraZk}`, `shards = 1`, `messages = 0`).** -/
+theorem outerVerify_pinned_tiling2Mixed_obs_sound_bits_124
+    {P : Profile} {pre : Preset} {balance : Bool}
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    (hrej : P.rejectInactivePreprocessed = true)
+    {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (LO : OuterTiling2MixedLink sys T)
+    (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+    (hkc : P.keyChecksPinnedImported pre vkBytes T balance true = true) :
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+                  (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceObsHolds LO
+                (pinnedBatchOf (output out.1.2).2).batch.preamble)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
+  intro N NT
+  obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
+    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+  rw [hdec] at hdec'; cases hdec'
+  rw [hsys] at hsys'; cases hsys'
+  have hgate : KeyChecks.pinnedGateOk P sys = true := by
+    unfold Profile.keyChecksPinnedImported at hkc
+    rw [hdec] at hkc; dsimp only at hkc
+    rw [hsys] at hkc; dsimp only at hkc
+    simp only [Bool.and_eq_true] at hkc
+    exact hkc.2
+  obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
+    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  have hplainC := hpl rfl
+  have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
+    VerifyBytesPinnedImported.keyWith_eq_self hroot
+  have hsysW := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hroot
+  have hck' : (keyWith key default).check = true := by
+    rw [VerifyBytesPinnedKeyed.keyWith_check key default (FixedKeygen.fixedRoot sys T), hkd]
+    exact hck
+  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
+    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck'
+  have hcore :
+      ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key (sys.withFixedCommit default) T)
+          (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1)) (output out.1.2).1
+                    (output out.1.2).2.1 (output out.1.2).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel (sys.withFixedCommit default) T
+                    Goldilocks.toZMod P.bounds
+                    (pinnedBatchOf (output out.1.2).2.2).batch.preamble)
+              (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+                fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
+              tightBound P.bounds.shards NT N
+                (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default)
+                  P.bounds.toBounds 32) Q W := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (CertiFri.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (CertiFri.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
+  obtain ⟨verifyM, hvM, hbound⟩ := hcore
+  have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM := by
+    have hfeq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
+      funext G p; rfl
+    rwa [← hfeq]
+  refine ⟨verifyM, hvM', fun A adv Q W hQ hW output => ?_⟩
+  have hW' : ∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W := fun vk =>
+    (hW vk).of_le fun x => by
+      rw [hS1]; exact transcriptLoad_v6Batch_le_outerHopLoad x
+  have hB := hbound A adv Q W hQ hW' (fun a => ((output a).1, Wire.encodeMessages #[], (output a).2))
+  have hS16 : P.bounds.shards ≤ 2 ^ 16 := by omega
+  have hqLt : sys.fri.numQueries < 2 ^ 16 := by
+    have hfr : sys.fri = P.fri := of_decide_eq_true
+      ((Bool.and_eq_true _ _).mp hgate).2
+    rw [hfr]
+    rcases hpre with rfl | rfl
+    · rw [CertiFri.Stark.Preset.friOk_balanced hfri]; decide
+    · rw [CertiFri.Stark.Preset.friOk_ultraZk hfri]; decide
+  have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS16 hqLt
+  have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16
+  have h124 := tightBound_bits_124 P.bounds.shards NT N
+    (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default) P.bounds.toBounds 32)
+    Q W (by omega) hN48 hSQ
+  have hMono :
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ OuterTiling2MixedSourceObsHolds LO (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel (sys.withFixedCommit default) T
+              Goldilocks.toZMod P.bounds (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] := by
+    have hKeyEq : keyedAdversary key (sys.withFixedCommit default) T adv =
+        keyedAdversary key sys T adv := rfl
+    rw [hKeyEq]
+    refine prob_mono (fun out l ⟨⟨G, hG, hacc⟩, hnot⟩ => ⟨⟨G, hG, hacc⟩, fun hFPB => hnot ?_⟩) _ _
+    obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hfa⟩ :=
+      outerPinnedAccept_facts_with_fixedActive hS1 hM0 (hdecK out.1.1) (hsysW out.1.1) hacc
+    intro R hclaims
+    obtain ⟨w, t, hW', hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW'
+    exact outerTiling2Mixed_obsFn_of_tables LO R hhdrEq hmsgs hact (hfa hrej) hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact (le_min (prob_le_one _ _ _) (hMono.trans hB)).trans (by simpa [NT, N] using h124)
+
+/-- **Constructive Option C (`SingleCircuit`, 1-shard pinned multi-arity) intermediate statement-root hop**
+(`stage1Pinning = true`, `key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`,
+`P.bounds.shards = 1`, `P.bounds.messages = 0`). Matches production intermediate hops verified by
+`StarkVerifierOuterHop` (`SystemDeserialize.lean:350-355`, `tiling2_backend.rs:3774-3776`). -/
+structure CompressWrapSinglePinnedHop where
+  prog : Aiur.Modules.Program Fp
+  prep : Aiur.Modules.Prepared prog
+  extName : String
+  retained : List String
+  prov : StatementRootMirrorProvider prog prep extName retained
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2SingleLink sys T
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection prog prep.environment.assembly.instances
+  hfind : prep.find? extName = some sel
+  hres : sel.resolved.name = extName
+  hret : tiling2RetainedOkB retained LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- **Constructive Option B (`MixedCompact`, 1-shard pinned multi-arity strict) intermediate
+statement-root hop** (`stage1Pinning = true`, `key.toPinnedSystem = some sys`,
+`pre ∈ {.balanced, .ultraZk}`, `P.rejectInactivePreprocessed = true`, `P.bounds.shards = 1`,
+`P.bounds.messages = 0`). -/
+structure CompressWrapMixedStrictPinnedHop where
+  prog : Aiur.Modules.Program Fp
+  prep : Aiur.Modules.Prepared prog
+  extName : String
+  retained : List String
+  prov : StatementRootMirrorProvider prog prep extName retained
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS1 : Pf.bounds.shards = 1
+  hM0 : Pf.bounds.messages = 0
+  hrej : Pf.rejectInactivePreprocessed = true
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : OuterTiling2MixedLink sys T
+  hsrc : LO.base.source = prep.environment.source
+  sel : Aiur.Modules.Selection prog prep.environment.assembly.instances
+  hfind : prep.find? extName = some sel
+  hres : sel.resolved.name = extName
+  hret : tiling2RetainedOkB retained LO.base = true
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
 
 /-- **Constructive Option C (`SingleCircuit`, transparent, unguarded) statement-root hop** for any
 `StatementRootMirrorProvider` (`CompressWrap::verify_root` or `FixedHop::verify_root`). -/
@@ -950,14 +1506,18 @@ structure CompressWrapMixedStrictZkPinnedVkHop where
   hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]
 
 /-- **Unified constructive statement-root narrow hop (`CompressWrapNarrowHop`):**
-each hop `i : Fin k` independently chooses ANY of the 4 bridge-free `LeanTiling2V1` modes AND ANY
-`StatementRootMirrorProvider` (e.g. Hop `0` = `CompressWrap::verify_root` transparent, Hops `1..6` =
-`FixedHop::verify_root` transparent, Hop `7` = `FixedHop::verify_root` pinned-VK `--stark-zk`!). -/
+each hop `i : Fin k` independently chooses ANY of the 6 bridge-free `LeanTiling2V1` modes
+(2 pinned multi-arity 1-shard intermediate modes with `stage1Pinning = true` and `pre ∈ {.balanced, .ultraZk}`,
+or 4 terminal unpinned transparent / pinned-VK `--stark-zk` modes × Option B strict / Option C)
+AND ANY `StatementRootMirrorProvider` (e.g. Hop `0` = `CompressWrap::verify_root` pinned,
+Hops `1..6` = `FixedHop::verify_root` pinned, Hop `7` = `FixedHop::verify_root` unpinned/ZK!). -/
 inductive CompressWrapNarrowHop where
   | singleTransparent (h : CompressWrapSingleTransparentHop)
   | mixedStrictTransparent (h : CompressWrapMixedStrictTransparentHop)
   | singleZkPinnedVk (h : CompressWrapSingleZkPinnedVkHop)
   | mixedStrictZkPinnedVk (h : CompressWrapMixedStrictZkPinnedVkHop)
+  | singlePinnedMultiArity (h : CompressWrapSinglePinnedHop)
+  | mixedStrictPinnedMultiArity (h : CompressWrapMixedStrictPinnedHop)
 
 namespace CompressWrapNarrowHop
 
@@ -966,12 +1526,29 @@ def extName : CompressWrapNarrowHop → String
   | .mixedStrictTransparent h => h.extName
   | .singleZkPinnedVk h => h.extName
   | .mixedStrictZkPinnedVk h => h.extName
+  | .singlePinnedMultiArity h => h.extName
+  | .mixedStrictPinnedMultiArity h => h.extName
 
 def base : CompressWrapNarrowHop → Tiling2ExportBase
   | .singleTransparent h => h.LO.base
   | .mixedStrictTransparent h => h.LO.base
   | .singleZkPinnedVk h => h.LO.base
   | .mixedStrictZkPinnedVk h => h.LO.base
+  | .singlePinnedMultiArity h => h.LO.base
+  | .mixedStrictPinnedMultiArity h => h.LO.base
+
+def vkBytes : CompressWrapNarrowHop → ByteArray
+  | .singleTransparent h => h.vkBytes
+  | .mixedStrictTransparent h => h.vkBytes
+  | .singleZkPinnedVk h => h.vkBytes
+  | .mixedStrictZkPinnedVk h => h.vkBytes
+  | .singlePinnedMultiArity h => h.vkBytes
+  | .mixedStrictPinnedMultiArity h => h.vkBytes
+
+def isPinned : CompressWrapNarrowHop → Bool
+  | .singlePinnedMultiArity _ => true
+  | .mixedStrictPinnedMultiArity _ => true
+  | _ => false
 
 def AttO : CompressWrapNarrowHop → Type
   | .singleTransparent _ =>
@@ -980,6 +1557,8 @@ def AttO : CompressWrapNarrowHop → Type
       Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest
   | .singleZkPinnedVk _ => Digest × ZkSingleAttempt
   | .mixedStrictZkPinnedVk _ => Digest × ZkSingleAttempt
+  | .singlePinnedMultiArity _ => Digest × PinnedBatch
+  | .mixedStrictPinnedMultiArity _ => Digest × PinnedBatch
 
 def preambleOf : CompressWrapNarrowHop → ByteArray × ByteArray → BatchPreamble Goldilocks Digest
   | .singleTransparent h, cp =>
@@ -990,12 +1569,18 @@ def preambleOf : CompressWrapNarrowHop → ByteArray × ByteArray → BatchPream
       (compactZkSingleOf (KeygenZk.zkKeyWith h.key default).compactShape cp.1 cp.2).preamble
   | .mixedStrictZkPinnedVk h, cp =>
       (compactZkSingleOf (KeygenZk.zkKeyWith h.key default).compactShape cp.1 cp.2).preamble
+  | .singlePinnedMultiArity _, cp =>
+      (pinnedBatchOf cp.2).batch.preamble
+  | .mixedStrictPinnedMultiArity _, cp =>
+      (pinnedBatchOf cp.2).batch.preamble
 
 noncomputable def setupQueries : CompressWrapNarrowHop → ℕ
   | .singleTransparent h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
   | .mixedStrictTransparent h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
   | .singleZkPinnedVk h => fixedRootQueriesZk GoldilocksExt3.starkModel h.sys h.T
   | .mixedStrictZkPinnedVk h => fixedRootQueriesZk GoldilocksExt3.starkModel h.sys h.T
+  | .singlePinnedMultiArity h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
+  | .mixedStrictPinnedMultiArity h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
 
 noncomputable def verifyQueries : CompressWrapNarrowHop → ℕ
   | .singleTransparent h =>
@@ -1010,12 +1595,20 @@ noncomputable def verifyQueries : CompressWrapNarrowHop → ℕ
   | .mixedStrictZkPinnedVk h =>
       fixedRootQueriesZk GoldilocksExt3.starkModel h.sys h.T +
         ByteQueries.byteBatchQueries h.sys.fri.numQueries 1
+  | .singlePinnedMultiArity h =>
+      fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
+  | .mixedStrictPinnedMultiArity h =>
+      fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
 
 def isTransparent : CompressWrapNarrowHop → Bool
   | .singleTransparent _ => true
   | .mixedStrictTransparent _ => true
   | .singleZkPinnedVk _ => false
   | .mixedStrictZkPinnedVk _ => false
+  | .singlePinnedMultiArity _ => true
+  | .mixedStrictPinnedMultiArity _ => true
 
 /-- Verified `ThreeStageOuterSpec` + per-hop soundness package extracted constructively from any
 `CompressWrapNarrowHop` (ZERO `OuterTiling2*MirrorBridge`!). -/
@@ -1029,7 +1622,7 @@ structure Bound (h : CompressWrapNarrowHop) where
     h.isTransparent = true →
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+      (∀ vk, (adv vk).QueryCost outerHopLoad W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1041,7 +1634,7 @@ structure Bound (h : CompressWrapNarrowHop) where
   sound_123_7 :
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+      (∀ vk, (adv vk).QueryCost outerHopLoad W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1070,7 +1663,7 @@ theorem toBound_singleTransparent (h : CompressWrapSingleTransparentHop) :
   have h124 :
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
-        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
         ∀ output : A → ByteArray × ByteArray,
           prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1083,7 +1676,8 @@ theorem toBound_singleTransparent (h : CompressWrapSingleTransparentHop) :
     intro A adv Q W hQ hW output
     dsimp only [specO, outerTransparentImportedSpec, ThreeStageOuterSpec.withStmt,
       setupQueries, verifyQueries]
-    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    refine le_trans ?_ (hObs A adv Q W hQ
+      (fun vk => (hW vk).of_le transcriptLoad_v6Single_le_outerHopLoad) output)
     exact prob_mono (fun out l hE =>
       ⟨hE.1, fun hsrc => hE.2 (outerTiling2SingleSourceObsHolds_to_compressWrap_lenient
         h.prep h.prov h.LO h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
@@ -1109,7 +1703,7 @@ theorem toBound_mixedStrictTransparent (h : CompressWrapMixedStrictTransparentHo
   have h124 :
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
-        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
         ∀ output : A → ByteArray × ByteArray,
           prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -1121,6 +1715,84 @@ theorem toBound_mixedStrictTransparent (h : CompressWrapMixedStrictTransparentHo
               verifyQueries (.mixedStrictTransparent h) + W : ℕ) : ℝ) / 2 ^ 124 := by
     intro A adv Q W hQ hW output
     dsimp only [specO, outerTransparentImportedSpec, ThreeStageOuterSpec.withStmt,
+      setupQueries, verifyQueries]
+    refine le_trans ?_ (hObs A adv Q W hQ
+      (fun vk => (hW vk).of_le transcriptLoad_v6Single_le_outerHopLoad) output)
+    exact prob_mono (fun out l hE =>
+      ⟨hE.1, fun hsrc => hE.2 (outerTiling2MixedSourceObsHolds_to_compressWrap_lenient
+        h.prep h.prov h.LO h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
+  exact ⟨{
+    spec := specO
+    setupQ_eq := rfl
+    verifyQ_eq := rfl
+    stmt_eq := rfl
+    sound_124_of_transparent := fun _ => h124
+    sound_123_7 := fun A adv Q W hQ hW output =>
+      le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7 (Nat.cast_nonneg _))
+  }⟩
+
+/-- Constructive per-hop discharge for Option C 1-shard pinned multi-arity intermediate hop. -/
+theorem toBound_singlePinnedMultiArity (h : CompressWrapSinglePinnedHop) :
+    Nonempty (Bound (.singlePinnedMultiArity h)) := by
+  obtain ⟨vO, hvO, hObs⟩ :=
+    outerVerify_pinned_tiling2Single_obs_sound_bits_124 h.hpre h.hS1 h.hM0 h.LO h.hdec h.hsys h.hkc
+  let specO := (outerPinnedImportedSpec h.Pf h.key h.sys h.T hvO).withStmt
+    (fun _ cp => OuterTiling2CompressWrapMirrorLenientHolds h.extName h.LO.base
+      (pinnedBatchOf cp.2).batch.preamble)
+  have h124 :
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              specO.OuterAccepts out.1.1 (output out.1.2) l ∧
+              ¬ specO.OuterStmt out.1.1 (output out.1.2))
+            (byteExperiment specO.verifyO
+              (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
+              (fun p => specO.attemptO p.1 (output p.2))) [] ≤
+            (((setupQueries (.singlePinnedMultiArity h) + Q) +
+              verifyQueries (.singlePinnedMultiArity h) + W : ℕ) : ℝ) / 2 ^ 124 := by
+    intro A adv Q W hQ hW output
+    dsimp only [specO, outerPinnedImportedSpec, ThreeStageOuterSpec.withStmt,
+      setupQueries, verifyQueries]
+    refine le_trans ?_ (hObs A adv Q W hQ hW output)
+    exact prob_mono (fun out l hE =>
+      ⟨hE.1, fun hsrc => hE.2 (outerTiling2SingleSourceObsHolds_to_compressWrap_lenient
+        h.prep h.prov h.LO h.hsrc h.hfind h.hres h.hret hsrc)⟩) _ _
+  exact ⟨{
+    spec := specO
+    setupQ_eq := rfl
+    verifyQ_eq := rfl
+    stmt_eq := rfl
+    sound_124_of_transparent := fun _ => h124
+    sound_123_7 := fun A adv Q W hQ hW output =>
+      le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7 (Nat.cast_nonneg _))
+  }⟩
+
+/-- Constructive per-hop discharge for Option B strict 1-shard pinned multi-arity intermediate hop. -/
+theorem toBound_mixedStrictPinnedMultiArity (h : CompressWrapMixedStrictPinnedHop) :
+    Nonempty (Bound (.mixedStrictPinnedMultiArity h)) := by
+  obtain ⟨vO, hvO, hObs⟩ :=
+    outerVerify_pinned_tiling2Mixed_obs_sound_bits_124
+      h.hpre h.hS1 h.hM0 h.hrej h.LO h.hdec h.hsys h.hkc
+  let specO := (outerPinnedImportedSpec h.Pf h.key h.sys h.T hvO).withStmt
+    (fun _ cp => OuterTiling2CompressWrapMirrorLenientHolds h.extName h.LO.base
+      (pinnedBatchOf cp.2).batch.preamble)
+  have h124 :
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              specO.OuterAccepts out.1.1 (output out.1.2) l ∧
+              ¬ specO.OuterStmt out.1.1 (output out.1.2))
+            (byteExperiment specO.verifyO
+              (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
+              (fun p => specO.attemptO p.1 (output p.2))) [] ≤
+            (((setupQueries (.mixedStrictPinnedMultiArity h) + Q) +
+              verifyQueries (.mixedStrictPinnedMultiArity h) + W : ℕ) : ℝ) / 2 ^ 124 := by
+    intro A adv Q W hQ hW output
+    dsimp only [specO, outerPinnedImportedSpec, ThreeStageOuterSpec.withStmt,
       setupQueries, verifyQueries]
     refine le_trans ?_ (hObs A adv Q W hQ hW output)
     exact prob_mono (fun out l hE =>
@@ -1201,6 +1873,8 @@ theorem toBound (h : CompressWrapNarrowHop) : Nonempty (Bound h) := by
   | mixedStrictZkPinnedVk h =>
     obtain ⟨_, _, _, hb⟩ := toBound_mixedStrictZkPinnedVk h
     exact hb
+  | singlePinnedMultiArity h => exact toBound_singlePinnedMultiArity h
+  | mixedStrictPinnedMultiArity h => exact toBound_mixedStrictPinnedMultiArity h
 
 end CompressWrapNarrowHop
 
@@ -1324,6 +1998,27 @@ inductive ShippedCompressWrapHop where
       (hdec : decodeZkKey vkBytes = some key) (hsys : key.toSystem = some sys)
       (hT : fixedTraceOkZk sys T = true)
       (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T])
+  | singlePinnedMultiArity (shipped : ShippedOuterProgram)
+      (balance : Bool) (Pf : Profile) (pre : Preset)
+      (hpre : pre = .balanced ∨ pre = .ultraZk)
+      (hS1 : Pf.bounds.shards = 1) (hM0 : Pf.bounds.messages = 0)
+      (vkBytes : ByteArray) (key : Key) (sys : System Goldilocks Digest)
+      (T : FixedTrace Goldilocks) (LO : OuterTiling2SingleLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+      (hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true)
+  | mixedStrictPinnedMultiArity (shipped : ShippedOuterProgram)
+      (balance : Bool) (Pf : Profile) (pre : Preset)
+      (hpre : pre = .balanced ∨ pre = .ultraZk)
+      (hS1 : Pf.bounds.shards = 1) (hM0 : Pf.bounds.messages = 0)
+      (hrej : Pf.rejectInactivePreprocessed = true)
+      (vkBytes : ByteArray) (key : Key) (sys : System Goldilocks Digest)
+      (T : FixedTrace Goldilocks) (LO : OuterTiling2MixedLink sys T)
+      (hsrc : LO.base.source = shipped.prep.environment.source)
+      (hret : tiling2RetainedOkB shipped.retained LO.base = true)
+      (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+      (hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true)
 
 namespace ShippedCompressWrapHop
 
@@ -1332,6 +2027,21 @@ def isTransparent : ShippedCompressWrapHop → Bool
   | .mixedStrictTransparent .. => true
   | .singleZkPinnedVk .. => false
   | .mixedStrictZkPinnedVk .. => false
+  | .singlePinnedMultiArity .. => true
+  | .mixedStrictPinnedMultiArity .. => true
+
+def isPinned : ShippedCompressWrapHop → Bool
+  | .singlePinnedMultiArity .. => true
+  | .mixedStrictPinnedMultiArity .. => true
+  | _ => false
+
+def vkBytes : ShippedCompressWrapHop → ByteArray
+  | .singleTransparent _ _ _ _ _ _ _ _ vk .. => vk
+  | .mixedStrictTransparent _ _ _ _ _ _ vk .. => vk
+  | .singleZkPinnedVk _ _ vk .. => vk
+  | .mixedStrictZkPinnedVk _ _ vk .. => vk
+  | .singlePinnedMultiArity _ _ _ _ _ _ _ vk .. => vk
+  | .mixedStrictPinnedMultiArity _ _ _ _ _ _ _ _ vk .. => vk
 
 /-- Wire any concrete `ShippedCompressWrapHop` (`NarrowCW` or `NarrowFixedHop`) into
 `CompressWrapNarrowHop` by plugging `shipped.provider`. -/
@@ -1364,6 +2074,20 @@ def toNarrowHop : ShippedCompressWrapHop → CompressWrapNarrowHop
       retained := shipped.retained, prov := shipped.provider, profile, vkBytes, claims, proof,
       key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind, hres := shipped.hres,
       hret, hacc, hk, hdec, hsys, hT, hRoot }
+  | .singlePinnedMultiArity shipped balance Pf pre hpre hS1 hM0 vkBytes key sys T LO
+      hsrc hret hdec hsys hkc =>
+    .singlePinnedMultiArity {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, balance, Pf, pre, hpre, hS1, hM0,
+      vkBytes, key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind,
+      hres := shipped.hres, hret, hdec, hsys, hkc }
+  | .mixedStrictPinnedMultiArity shipped balance Pf pre hpre hS1 hM0 hrej vkBytes key sys T LO
+      hsrc hret hdec hsys hkc =>
+    .mixedStrictPinnedMultiArity {
+      prog := shipped.prog, prep := shipped.prep, extName := shipped.extName,
+      retained := shipped.retained, prov := shipped.provider, balance, Pf, pre, hpre, hS1, hM0, hrej,
+      vkBytes, key, sys, T, LO, hsrc, sel := shipped.sel, hfind := shipped.hfind,
+      hres := shipped.hres, hret, hdec, hsys, hkc }
 
 theorem toNarrowHop_isTransparent (h : ShippedCompressWrapHop) :
     h.toNarrowHop.isTransparent = h.isTransparent := by
@@ -1381,6 +2105,49 @@ end ConstructiveCompressWrapHops
 /-! ## Section 3: Inner-Agnostic 3-Stage & 4-Stage Shared-Oracle `CompressWrap` Multi-Hop Master Combinators -/
 
 section CompressWrapMasterCombinators
+
+private theorem multiHopOuterAdv_queryCost_outerHopLoad {m : ℕ} {KAV A : Type}
+    {AttO : Fin (m + 1) → Type} (j : Fin (m + 1))
+    {setupAV : OracleComp ByteAns KAV} {NSAV : ℕ} (hSAV : setupAV.QueryBound NSAV)
+    (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    {adv : KAV × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A} {WO : ℕ}
+    (hWO : ∀ p, (adv p).QueryCost outerHopLoad WO) (vkj : ByteArray) :
+    (multiHopOuterAdv j setupAV specs adv vkj).QueryCost outerHopLoad
+      ((NSAV + ∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) * 2 + WO) := by
+  unfold multiHopOuterAdv
+  have hRest := (runFinComp_queryBound (fun i : Fin m =>
+    (specs (j.succAbove i)).setupO_queryBound)).queryCost outerHopLoad_le
+  refine ((hSAV.queryCost outerHopLoad_le).bind fun kAV =>
+    hRest.bind fun ksRest =>
+      (hWO _).bind fun _ => queryCost_pure _ 0).mono ?_
+  omega
+
+private theorem frontendMultiHopOuterAdv_queryCost_outerHopLoad {m : ℕ} {KAV A : Type}
+    {AttO : Fin (m + 1) → Type} (j : Fin (m + 1))
+    {setupAV : OracleComp ByteAns KAV} {NSAV : ℕ} (hSAV : setupAV.QueryBound NSAV)
+    {setupF : OracleComp ByteAns Digest} {NTF : ℕ} (hSF : setupF.QueryBound NTF)
+    (vkBytesF : Digest → ByteArray)
+    {verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool} {NDF : ℕ}
+    (hVF : ∀ x, (verifyMF x).QueryBound NDF)
+    (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    {adv : (KAV × ByteArray) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A} {WO : ℕ}
+    (hWO : ∀ p, (adv p).QueryCost outerHopLoad WO)
+    (outF : KAV × A → ByteArray × ByteArray × ByteArray) (vkj : ByteArray) :
+    (frontendMultiHopOuterAdv j setupAV setupF vkBytesF verifyMF specs adv outF vkj).QueryCost
+      outerHopLoad
+      ((NSAV + NTF + (∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) + NDF) * 2 + WO) := by
+  unfold frontendMultiHopOuterAdv
+  have h1 := hSAV.queryCost outerHopLoad_le
+  have h2 := hSF.queryCost outerHopLoad_le
+  have h3 := (runFinComp_queryBound (fun i : Fin m => (specs (j.succAbove i)).setupO_queryBound)).queryCost
+    outerHopLoad_le
+  have h4 := fun x => (hVF x).queryCost outerHopLoad_le
+  refine (h1.bind fun kAV =>
+    h2.bind fun rF =>
+      h3.bind fun ksRest =>
+        (hWO _).bind fun a =>
+          (h4 _).bind fun okF => queryCost_pure _ 0).mono ?_
+  omega
 
 /-- **3-Stage Shared-Oracle Transparent `(m + 1)`-Hop `CompressWrap`/`FixedHop` × Production
 Aggregator × Compiled IxVM Conclusion:** `workO / 2^124 + workI / 2^123 + ∑ κ` (`≤ 123`-bit sum /
@@ -1425,7 +2192,7 @@ def CompressWrapMultiHopTransparentPcdConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost outerHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -1511,7 +2278,7 @@ def CompressWrapMultiHopHeterogeneousPcdConclusion
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
         (Q WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost outerHopLoad WO) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -1786,7 +2553,7 @@ theorem compressWrap_threeStage_multihop_transparent_pcd_compose
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_outerHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_124_of_transparent (hTrans j) ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -1879,7 +2646,7 @@ theorem compressWrap_threeStage_multihop_heterogeneous_pcd_compose
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_v6Single j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_outerHopLoad j hNS_QB specs hWO
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_123_7 ((Digest × Digest) × A)
       (multiHopOuterAdv j
@@ -1935,8 +2702,8 @@ theorem compressWrap_threeStage_multihop_zk_pcd_compose
   refine ⟨specs, vA, hvA, vV, hvV, hSpecs, ?_⟩
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ hopOut rootI
     hCl WI hWI d
-  have hWO : ∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) (Q * 2) :=
-    fun p => (hQ p).queryCost (fun x => transcriptLoad_le .v6Single 2 x)
+  have hWO : ∀ p, (adv p).QueryCost outerHopLoad (Q * 2) :=
+    fun p => (hQ p).queryCost outerHopLoad_le
   have hRes := hHet preparedA argsOf execChildren children calls Class κ hK A adv Q (Q * 2)
     hQ hWO hopOut rootI hCl WI hWI d
   simpa only [hZk, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] using hRes
@@ -1993,7 +2760,7 @@ def CompressWrapFourStageMultiHopTransparentPcdConclusion
         (Q WF WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
         (∀ p, (adv p).QueryCost (transcriptLoad .v6Batch (profF.bounds.shards + 1)) WF) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost outerHopLoad WO) →
         ∀ (outF : (Digest × Digest) × A → ByteArray × ByteArray × ByteArray)
           (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
@@ -2095,7 +2862,7 @@ def CompressWrapFourStageMultiHopHeterogeneousPcdConclusion
         (Q WF WO : ℕ),
         (∀ p, (adv p).QueryBound Q) →
         (∀ p, (adv p).QueryCost (transcriptLoad .v6Batch (profF.bounds.shards + 1)) WF) →
-        (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
+        (∀ p, (adv p).QueryCost outerHopLoad WO) →
         ∀ (outF : (Digest × Digest) × A → ByteArray × ByteArray × ByteArray)
           (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
@@ -2368,12 +3135,12 @@ theorem compressWrap_fourStage_multihop_transparent_pcd_compose
         (frontendMultiHopOuterAdv j
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
           (keygenRoot sysF TF) (fun r => encodeKey (keyWith keyF r)) verifyMF specs adv outF vkj).QueryCost
-          (transcriptLoad .v6Single 2)
+          outerHopLoad
           ((NS + fixedRootQueries GoldilocksExt3.starkModel sysF TF +
             (∑ i : Fin m, (hops (j.succAbove i)).setupQueries) + NDF) * 2 + WO) := by
       intro vkj
       simpa only [hRestEq] using
-        frontendMultiHopOuterAdv_queryCost_v6Single j hNS_QB hSF
+        frontendMultiHopOuterAdv_queryCost_outerHopLoad j hNS_QB hSF
           (fun r => encodeKey (keyWith keyF r)) hVF specs hWO outF vkj
     have hBnd := (bounds j).sound_124_of_transparent (hTrans j)
       (((Digest × Digest) × Digest) × (A × Bool))
@@ -2595,12 +3362,12 @@ theorem compressWrap_fourStage_multihop_heterogeneous_pcd_compose
         (frontendMultiHopOuterAdv j
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
           (keygenRoot sysF TF) (fun r => encodeKey (keyWith keyF r)) verifyMF specs adv outF vkj).QueryCost
-          (transcriptLoad .v6Single 2)
+          outerHopLoad
           ((NS + fixedRootQueries GoldilocksExt3.starkModel sysF TF +
             (∑ i : Fin m, (hops (j.succAbove i)).setupQueries) + NDF) * 2 + WO) := by
       intro vkj
       simpa only [hRestEq] using
-        frontendMultiHopOuterAdv_queryCost_v6Single j hNS_QB hSF
+        frontendMultiHopOuterAdv_queryCost_outerHopLoad j hNS_QB hSF
           (fun r => encodeKey (keyWith keyF r)) hVF specs hWO outF vkj
     have hBnd := (bounds j).sound_123_7
       (((Digest × Digest) × Digest) × (A × Bool))
@@ -2736,8 +3503,8 @@ theorem compressWrap_fourStage_multihop_zk_pcd_compose
   refine ⟨verifyMF, hvF, specs, vA, hvA, vV, hvV, hSpecs, ?_⟩
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q WF hQ hWF
     outF hopOut rootI hCl WI hWI d
-  have hWO : ∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) (Q * 2) :=
-    fun p => (hQ p).queryCost (fun x => transcriptLoad_le .v6Single 2 x)
+  have hWO : ∀ p, (adv p).QueryCost outerHopLoad (Q * 2) :=
+    fun p => (hQ p).queryCost outerHopLoad_le
   have hRes := hHet preparedA argsOf execChildren children calls Class κ hK A adv Q WF (Q * 2)
     hQ hWF hWO outF hopOut rootI hCl WI hWI d
   simpa only [hZk, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] using hRes
@@ -6622,9 +7389,731 @@ end ShardedTopo4
 end FourStageCompressWrapMatrix
 
 
+/-! ## Section 5B: Kernel-Checked Non-Vacuity Inhabitation Witnesses (`k = 2` `hClose` & Pinned Multi-Arity Unsegmented-ROM Keys)
+
+Proves unconditionally (zero hypotheses) that a concrete `k = 2` chain satisfies BOTH branches of
+`compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64`'s `hClose` key hypotheses:
+- Hop `0` (`i.val = 0`): a concrete inner binary segmented-ROM key (`nonvacuousInnerBinaryKey`)
+  passing `Pinned.keyOk = true`, `Pinned.keyHasUnsegmentedRom = false`, and
+  `FixedTables.programKeyBoundsOk = true`;
+- Hop `1` (`0 < i.val`): a concrete `Periodic.Compact`-like unsegmented-ROM pinned multi-arity
+  intermediate key (`nonvacuousPinnedOuterKey`, for BOTH `.balanced` at `L = 8` and `.ultraZk` at
+  `L = 10`) with `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`, `toSystem = none`
+  (`stage1Pinning = true`), `toPinnedSystem = some sys`, `P.bounds.shards = 1`,
+  `P.bounds.messages = 0`, `KeyChecks.pinnedSysOk = true`, `KeyChecks.pinnedGateOk = true`, and
+  `P.keyChecksPinnedImported = true`, plus explicit BLAKE3 VK-hash chaining
+  `(_root_.Address.blake3Pure (kb i)).hash = vkDig i`. -/
+
+section NonVacuityK2
+
+private theorem nat_log2_two_pow_cw (k : ℕ) : Nat.log2 (2 ^ k) = k := by
+  induction k with
+  | zero => rw [Nat.log2_def]; simp
+  | succ k ih =>
+    rw [Nat.log2_def]
+    have hge : 2 ^ (k + 1) ≥ 2 := by
+      have := Nat.one_le_two_pow (n := k)
+      rw [Nat.pow_succ]; omega
+    simp only [hge, ↓reduceIte]
+    have hdiv : 2 ^ (k + 1) / 2 = 2 ^ k := by rw [Nat.pow_succ]; omega
+    rw [hdiv, ih]
+
+private theorem nat_log2_16_cw : Nat.log2 16 = 4 := by
+  simpa using nat_log2_two_pow_cw 4
+
+private theorem securityOk_of_le_roundBudget_cw {x : ℕ} (hx : x ≤ Pinned.roundBudget) :
+    CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 x = true := by
+  unfold CertiFri.Stark.Admissible.securityOk
+  have h1 : 4 * 2 ^ 128 * x ≤ 4 * 2 ^ 128 * Pinned.roundBudget := Nat.mul_le_mul_left _ hx
+  have h2 : 4 * 2 ^ 128 * Pinned.roundBudget ≤ 3 * Goldilocks.order ^ 3 := by decide
+  simp only [decide_eq_true_eq]
+  exact h1.trans h2
+
+private theorem foldr_max_le_of_forall_cw {l : List ℕ} {M : ℕ} (h : ∀ x ∈ l, x ≤ M) :
+    l.foldr max 0 ≤ M := by
+  induction l with
+  | nil => exact Nat.zero_le M
+  | cons a t ih =>
+    simp only [List.foldr_cons]
+    exact max_le (h a List.mem_cons_self) (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+/-- Concrete `Periodic.Compact`-like unsegmented-ROM circuit (`preprocessedHeight = 16`,
+`mainWidth = 2`, and a lookup whose `args` reference a `Main` column), so
+`Pinned.keyHasUnsegmentedRom = true`. -/
+def nonvacuousCompactKeyCircuit : CertiFri.P3.Wire.KeyCircuit where
+  mainWidth := 2
+  preprocessedWidth := 1
+  preprocessedHeight := 16
+  maxConstraintDegree := 2
+  lookupGroupSize := 1
+  lookupPrefixLen := 2
+  graph := {
+    nodes := #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
+      CertiFri.Stark.Node.var ⟨.main, false, 0⟩]
+    zeros := #[]
+    lookups := #[{ multiplicity := 0, args := #[0, 1] }]
+  }
+
+/-- Concrete fixed trace for `nonvacuousCompactKeyCircuit` (`16` rows × `1` preprocessed column). -/
+def nonvacuousCompactFixedTrace : FixedTrace Goldilocks :=
+  #[Array.replicate 16 #[Goldilocks.ofNat 0]]
+
+/-- Concrete pinned (`stage1Pinning = true`) header parameters for any EP1 `FriParams`. -/
+def nonvacuousPinnedParams (fri : FriParams) : CertiFri.P3.Wire.KeyParams where
+  logBlowup := fri.logBlowup
+  capHeight := 0
+  logFinalPolyLen := fri.logFinalPolyLen
+  maxLogArity := fri.maxLogArity
+  numQueries := fri.numQueries
+  commitPowBits := fri.commitPowBits
+  queryPowBits := fri.queryPowBits
+  stage1Pinning := true
+
+/-- Concrete pinned system for `nonvacuousCompactKeyCircuit`. -/
+def nonvacuousPinnedSystem (fri : FriParams) (c : Option Digest := some default) :
+    System Goldilocks Digest where
+  circuits := #[nonvacuousCompactKeyCircuit.toCircuit]
+  preprocessedCommit := c
+  preprocessedIndices := #[some 0]
+  fri := fri
+  maxLogDegree := 32 - fri.logBlowup
+
+/-- Concrete pinned multi-arity intermediate-hop wire key (`stage1Pinning = true`,
+unsegmented-ROM circuit, exact recomputed fixed root). -/
+def nonvacuousPinnedOuterKey (fri : FriParams) : Key where
+  vkDigest := CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]
+  params := nonvacuousPinnedParams fri
+  circuits := #[nonvacuousCompactKeyCircuit]
+  preprocessedCommit := some #[FixedKeygen.fixedRoot (nonvacuousPinnedSystem fri) nonvacuousCompactFixedTrace]
+  preprocessedIndices := #[some 0]
+
+/-- Concrete 1-shard pinned intermediate-hop `Profile` (`shards = 1`, `messages = 0`,
+`stage1Pinning = true`, `zk = false`, `rejectInactivePreprocessed = true`). -/
+def nonvacuousPinnedOuterProfile (fri : FriParams) (listSize : ℕ) : Profile where
+  fri := fri
+  bounds := { outerBounds with rows := 256, lookupRows := 256 }
+  listSize := listSize
+  zk := false
+  stage1Pinning := true
+  statementChecks := false
+  rejectInactivePreprocessed := true
+
+theorem nonvacuousCompactKeyCircuit_hasUnsegmentedRom :
+    Pinned.keyCircuitHasUnsegmentedRomPull nonvacuousCompactKeyCircuit = true := by
+  have hmem : Pinned.keyCircuitMemsegWidth? nonvacuousCompactKeyCircuit = none := by
+    simp [Pinned.keyCircuitMemsegWidth?, nonvacuousCompactKeyCircuit]
+  have hrefs : Pinned.keyNodesRefMain nonvacuousCompactKeyCircuit.graph.nodes = #[false, true] := rfl
+  have hprep : Pinned.keyCircuitHasPrepMainArgLookup nonvacuousCompactKeyCircuit = true := by
+    unfold Pinned.keyCircuitHasPrepMainArgLookup
+    rw [hrefs]
+    simp [nonvacuousCompactKeyCircuit]
+  simp [Pinned.keyCircuitHasUnsegmentedRomPull, hmem, hprep]
+
+theorem nonvacuousPinnedOuterKey_hasUnsegmentedRom (fri : FriParams) :
+    Pinned.keyHasUnsegmentedRom (nonvacuousPinnedOuterKey fri) = true := by
+  simp [Pinned.keyHasUnsegmentedRom, nonvacuousPinnedOuterKey,
+    nonvacuousCompactKeyCircuit_hasUnsegmentedRom]
+
+theorem nonvacuousPinnedOuterKey_not_keyOk_balanced :
+    Pinned.keyOk (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) = false := by
+  simp [Pinned.keyOk, Pinned.keyFloorOk, Aiur.meetsInnerProvedPreset, nonvacuousPinnedOuterKey,
+    nonvacuousPinnedParams, FriParams.compact400KBBalanced]
+
+theorem nonvacuousPinnedOuterKey_not_keyOk_ultraZk :
+    Pinned.keyOk (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk) = false := by
+  simp [Pinned.keyOk, Pinned.keyFloorOk, Aiur.meetsInnerProvedPreset, nonvacuousPinnedOuterKey,
+    nonvacuousPinnedParams, FriParams.ultraCompact400KBZk]
+
+theorem nonvacuousPinnedOuterKey_toSystem_none (fri : FriParams) :
+    (nonvacuousPinnedOuterKey fri).toSystem = none := by
+  simp [Key.toSystem, nonvacuousPinnedOuterKey, nonvacuousPinnedParams]
+
+theorem nonvacuousPinnedOuterKey_toPinnedSystem (fri : FriParams) :
+    (nonvacuousPinnedOuterKey fri).toPinnedSystem =
+      some (nonvacuousPinnedSystem fri
+        (some (FixedKeygen.fixedRoot (nonvacuousPinnedSystem fri) nonvacuousCompactFixedTrace))) := by
+  simp [Key.toPinnedSystem, Key.buildSystem, CertiFri.P3.Wire.KeyParams.toFriParams,
+    nonvacuousPinnedOuterKey, nonvacuousPinnedParams, nonvacuousPinnedSystem,
+    CertiFri.P3.Wire.twoAdicity]
+
+theorem nonvacuousCompactKeyCircuit_wireOk : nonvacuousCompactKeyCircuit.wireOk = true := by
+  simp [CertiFri.P3.Wire.KeyCircuit.wireOk, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.nodeWireOk, CertiFri.P3.Wire.lookupWireOk]
+
+theorem nonvacuousCompactKeyCircuit_validate :
+    CertiFri.P3.Wire.KeyCircuit.validate 4 nonvacuousCompactKeyCircuit = some 0 := by
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hqf : ∀ k, nonvacuousCompactKeyCircuit.graph.quotientFitsAt 1 1 k = true := by
+    intro k
+    have hsweep : CertiFri.Stark.Admissible.sweepDeg (2 ^ k - 1) (2 ^ k - 1)
+        nonvacuousCompactKeyCircuit.graph.nodes = #[0, 2 ^ k - 1] := by
+      unfold CertiFri.Stark.Admissible.sweepDeg
+      rw [← Array.foldl_toList]
+      simp [nonvacuousCompactKeyCircuit, CertiFri.Stark.Admissible.nodeDeg]
+    have harg : CertiFri.Stark.Model.lookupArgDeg #[0, 2 ^ k - 1]
+        { multiplicity := 0, args := #[0, 1] } = 2 ^ k - 1 := by
+      unfold CertiFri.Stark.Model.lookupArgDeg
+      rw [← Array.foldl_toList]
+      simp
+    unfold CertiFri.Stark.Graph.quotientFitsAt
+    dsimp only
+    rw [hsweep]
+    simp [nonvacuousCompactKeyCircuit, CertiFri.Stark.lookupGroups,
+      CertiFri.Stark.Model.lookupGroupFits, harg]
+    have := Nat.two_pow_pos k; omega
+  have hrec : CertiFri.P3.Wire.recomputeDegrees? nonvacuousCompactKeyCircuit.graph.nodes =
+      some #[0, 1] := rfl
+  have hctx : nonvacuousCompactKeyCircuit.contextsOk = true := by
+    simp [CertiFri.P3.Wire.KeyCircuit.contextsOk, nonvacuousCompactKeyCircuit, List.range']
+  have hld : nonvacuousCompactKeyCircuit.lookupDegree #[0, 1] = 2 := by
+    simp [CertiFri.P3.Wire.KeyCircuit.lookupDegree, nonvacuousCompactKeyCircuit]
+  unfold CertiFri.P3.Wire.KeyCircuit.validate
+  rw [hrec, hctx]
+  simp [nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.nodeBoundsOk,
+    CertiFri.P3.Wire.KeyCircuit.quotientDegree, CertiFri.Stark.Graph.quotientFits,
+    CertiFri.P3.Wire.maxLookupGroup, CertiFri.P3.Wire.twoAdicity, hnp1]
+  refine ⟨by decide, hld, fun k _ => ?_⟩
+  simpa [nonvacuousCompactKeyCircuit] using hqf k
+
+theorem nonvacuousPinnedOuterKey_wireOk (fri : FriParams)
+    (h1 : fri.logBlowup < 65536) (h2 : fri.logFinalPolyLen < 65536)
+    (h3 : fri.maxLogArity < 65536) (h4 : fri.numQueries < 65536)
+    (h5 : fri.commitPowBits < 65536) (h6 : fri.queryPowBits < 65536) :
+    (nonvacuousPinnedOuterKey fri).wireOk = true := by
+  simp [Key.wireOk, CertiFri.P3.Wire.KeyParams.wireOk, nonvacuousPinnedOuterKey,
+    nonvacuousPinnedParams, nonvacuousCompactKeyCircuit_wireOk, h1, h2, h3, h4, h5, h6]
+
+theorem nonvacuousPinnedOuterKey_check (fri : FriParams) (hlb : fri.logBlowup = 4)
+    (hok : (nonvacuousPinnedParams fri).ok = true) :
+    (nonvacuousPinnedOuterKey fri).check = true := by
+  unfold Key.check
+  have hmap : (nonvacuousPinnedOuterKey fri).circuits.mapM
+      (CertiFri.P3.Wire.KeyCircuit.validate (nonvacuousPinnedOuterKey fri).params.logBlowup) =
+      some #[0] := by
+    simp [nonvacuousPinnedOuterKey, nonvacuousPinnedParams, hlb, nonvacuousCompactKeyCircuit_validate]
+  rw [hmap]
+  simp only [Bool.and_eq_true]
+  refine ⟨hok, ?_, ?_⟩
+  · change (CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0] ==
+      CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]) = true
+    exact beq_self_eq_true _
+  · unfold Key.trailerOk
+    simp [nonvacuousPinnedOuterKey, nonvacuousPinnedParams, nonvacuousCompactKeyCircuit, hlb,
+      nat_log2_16_cw]
+
+theorem nonvacuousPinnedSystem_fixedTraceOk (fri : FriParams) (hlb : fri.logBlowup = 4)
+    (c : Option Digest) :
+    KeyChecks.fixedTraceOk (nonvacuousPinnedSystem fri c) nonvacuousCompactFixedTrace = true := by
+  unfold KeyChecks.fixedTraceOk
+  simp [nonvacuousPinnedSystem, nonvacuousCompactFixedTrace, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, hlb, nat_log2_16_cw, FixedKeygen.fixedRows]
+  refine ⟨by decide, ?_⟩
+  change (Array.replicate 16 #[Goldilocks.ofNat 0]).all (fun a => a.size == 1) = true
+  rw [Array.all_eq_true]
+  intro i _
+  simp
+
+theorem nonvacuousPinnedSystem_admissible (fri : FriParams) (hlb : fri.logBlowup = 4)
+    (c : Option Digest) :
+    (nonvacuousPinnedSystem fri c).admissible = true := by
+  have hpref : CertiFri.Stark.Admissible.plainPrefixLen
+      #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
+        CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = 2 := by
+    unfold CertiFri.Stark.Admissible.plainPrefixLen
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp [CertiFri.Stark.Admissible.nodeIsPlain]
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp [CertiFri.Stark.Admissible.nodeIsPlain]
+    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+    simp
+  unfold System.admissible CertiFri.Stark.Admissible.fixedOk CertiFri.Stark.Admissible.heightOk
+    CertiFri.Stark.Admissible.lookupsPlainOk CertiFri.Stark.Admissible.circuitLookupsPlainOk
+  simp [nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, hlb, nat_log2_16_cw, hpref]
+
+theorem nonvacuousPinnedSystem_constraintsPlainOk (fri : FriParams) (c : Option Digest) :
+    CertiFri.Stark.Admissible.constraintsPlainOk (nonvacuousPinnedSystem fri c) = true := by
+  unfold CertiFri.Stark.Admissible.constraintsPlainOk
+  simp [nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.Stark.Admissible.circuitZerosPlainOk]
+
+theorem nonvacuousPinnedSystem_mainWidthOk (fri : FriParams) (c : Option Digest) :
+    CertiFri.Stark.Admissible.mainWidthOk (nonvacuousPinnedSystem fri c) = true := by
+  unfold CertiFri.Stark.Admissible.mainWidthOk
+  simp [nonvacuousPinnedSystem, nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
+
+theorem nonvacuousPinnedSystem_zetaBound_le (fri : FriParams) (hlb : fri.logBlowup = 4)
+    (c : Option Digest) :
+    CertiFri.Stark.Admissible.zetaBound (nonvacuousPinnedSystem fri c) ≤ 2 ^ 30 := by
+  unfold CertiFri.Stark.Admissible.zetaBound
+  simp only [nonvacuousPinnedSystem, hlb, List.map_cons, List.map_nil, List.foldr_cons,
+    List.foldr_nil, Nat.max_zero]
+  refine foldr_max_le_of_forall_cw fun x hx => ?_
+  rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
+  have hkle : k ≤ 28 := by
+    have := List.mem_range.mp hk; omega
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hmax : ∀ d1 d2, CertiFri.Stark.Admissible.maxNodeDeg d1 d2
+      #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
+        CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = d1 := by
+    intro d1 d2
+    unfold CertiFri.Stark.Admissible.maxNodeDeg CertiFri.Stark.Admissible.sweepDeg
+    rw [← Array.foldl_toList]
+    simp [CertiFri.Stark.Admissible.nodeDeg]
+  simp [CertiFri.Stark.Admissible.zetaDegree, nonvacuousCompactKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.Stark.Circuit.quotientDegree, hmax, hnp1]
+  have hpow : 2 ^ k ≤ 2 ^ 28 := Nat.pow_le_pow_right (by omega) hkle
+  have : 2 ^ 30 = 4 * 2 ^ 28 := by ring
+  omega
+
+theorem nonvacuousPinnedSystem_pinningOk (fri : FriParams) (hlb : fri.logBlowup = 4)
+    (L : ℕ) (hL : L ≤ 10) (c : Option Digest) :
+    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 L
+      (nonvacuousPinnedOuterProfile fri L).bounds (nonvacuousPinnedSystem fri c) = true := by
+  have hz : CertiFri.Stark.Admissible.zetaBound (nonvacuousPinnedSystem fri c) ≤ 2 ^ 30 :=
+    nonvacuousPinnedSystem_zetaBound_le fri hlb c
+  have hitem : CertiFri.Stark.Admissible.rowItemBound
+      (nonvacuousPinnedOuterProfile fri L).bounds = 260 := by
+    simp [CertiFri.Stark.Admissible.rowItemBound, nonvacuousPinnedOuterProfile, outerBounds]
+  have hlen : CertiFri.Stark.Admissible.lenBound (nonvacuousPinnedSystem fri c)
+      (nonvacuousPinnedOuterProfile fri L).bounds = 64 := by
+    simp [CertiFri.Stark.Admissible.lenBound, nonvacuousPinnedSystem, nonvacuousPinnedOuterProfile,
+      outerBounds, nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
+  have hcon : CertiFri.Stark.Admissible.constraintBound (nonvacuousPinnedSystem fri c) 3 = 3 := by
+    simp [CertiFri.Stark.Admissible.constraintBound, nonvacuousPinnedSystem,
+      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      CertiFri.P3.Wire.KeyCircuit.constraintCount, CertiFri.P3.Wire.KeyCircuit.lookupGroups,
+      CertiFri.Stark.lookupGroups]
+  have hcos : CertiFri.Stark.Admissible.cosetBound (nonvacuousPinnedSystem fri c) = 8 * 2 ^ 32 := by
+    simp [CertiFri.Stark.Admissible.cosetBound, nonvacuousPinnedSystem, hlb]
+  have hbmax : CertiFri.Stark.Admissible.boundsMax (nonvacuousPinnedSystem fri c)
+      (nonvacuousPinnedOuterProfile fri L).bounds = 64 := by
+    simp [CertiFri.Stark.Admissible.boundsMax, nonvacuousPinnedSystem, nonvacuousPinnedOuterProfile,
+      outerBounds, hlb]
+  have hch : L * (L - 1) / 2 ≤ 45 := by
+    have : L = 0 ∨ L = 1 ∨ L = 2 ∨ L = 3 ∨ L = 4 ∨ L = 5 ∨
+           L = 6 ∨ L = 7 ∨ L = 8 ∨ L = 9 ∨ L = 10 := by omega
+    rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  unfold CertiFri.Stark.Admissible.pinningOk
+  rw [hitem, hlen, hcon, hcos, hbmax]
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, by decide⟩
+  · exact securityOk_of_le_roundBudget_cw (by
+      have h1 : L * (3 - 1) ≤ 10 * 2 := by nlinarith
+      exact h1.trans (show 10 * 2 ≤ Pinned.roundBudget by decide))
+  · exact securityOk_of_le_roundBudget_cw (by
+      have h1 : L * CertiFri.Stark.Admissible.zetaBound (nonvacuousPinnedSystem fri c) +
+          8 * 2 ^ 32 ≤ 10 * 2 ^ 30 + 8 * 2 ^ 32 := by nlinarith
+      exact h1.trans (show 10 * 2 ^ 30 + 8 * 2 ^ 32 ≤ Pinned.roundBudget by decide))
+  · exact securityOk_of_le_roundBudget_cw (by
+      have hrows : (nonvacuousPinnedOuterProfile fri L).bounds.rows = 256 := rfl
+      rw [hrows]
+      have h1 : L * (L - 1) / 2 * 256 ≤ 45 * 256 := by nlinarith
+      exact h1.trans (show 45 * 256 ≤ Pinned.roundBudget by decide))
+  · exact securityOk_of_le_roundBudget_cw (by decide)
+  · exact securityOk_of_le_roundBudget_cw (by decide)
+
+theorem nonvacuousPinnedOuterKey_keyChecksPinnedImported (fri : FriParams) (pre : Preset) (L : ℕ)
+    (hlb : fri.logBlowup = 4) (hok : (nonvacuousPinnedParams fri).ok = true)
+    (h1 : fri.logBlowup < 65536) (h2 : fri.logFinalPolyLen < 65536)
+    (h3 : fri.maxLogArity < 65536) (h4 : fri.numQueries < 65536)
+    (h5 : fri.commitPowBits < 65536) (h6 : fri.queryPowBits < 65536)
+    (hpin : pre.pinned = true) (hfri : pre.friOk (nonvacuousPinnedOuterProfile fri L) = true)
+    (hL : pre.listBound = L) (hLle : L ≤ 10) :
+    (nonvacuousPinnedOuterProfile fri L).keyChecksPinnedImported
+      pre (CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey fri))
+      nonvacuousCompactFixedTrace false true = true := by
+  have hwire : (nonvacuousPinnedOuterKey fri).wireOk = true :=
+    nonvacuousPinnedOuterKey_wireOk fri h1 h2 h3 h4 h5 h6
+  have hchk : (nonvacuousPinnedOuterKey fri).check = true :=
+    nonvacuousPinnedOuterKey_check fri hlb hok
+  have hdec : decodeKey (CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey fri)) =
+      some (nonvacuousPinnedOuterKey fri) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey (nonvacuousPinnedOuterKey fri)
+      (CertiFri.P3.Wire.Key.wireOk_spec hwire) hchk
+  have hsys := nonvacuousPinnedOuterKey_toPinnedSystem fri
+  set d := FixedKeygen.fixedRoot (nonvacuousPinnedSystem fri) nonvacuousCompactFixedTrace
+  have hfr : FixedKeygen.fixedRoot (nonvacuousPinnedSystem fri (some d))
+      nonvacuousCompactFixedTrace = d := rfl
+  unfold Profile.keyChecksPinnedImported
+  rw [hdec]
+  dsimp only
+  rw [hsys]
+  dsimp only
+  simp only [hwire, hchk, nonvacuousPinnedSystem_fixedTraceOk fri hlb (some d),
+    Bool.true_and, Bool.and_eq_true]
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · simp [nonvacuousPinnedOuterKey, hfr, d]
+  · unfold KeyChecks.pinnedSysOk
+    rw [hpin, hfri, hL, nonvacuousPinnedSystem_admissible fri hlb (some d),
+      nonvacuousPinnedSystem_pinningOk fri hlb L hLle (some d),
+      nonvacuousPinnedSystem_mainWidthOk fri (some d),
+      nonvacuousPinnedSystem_constraintsPlainOk fri (some d)]
+    rfl
+  · simp [KeyChecks.pinnedGateOk, nonvacuousPinnedOuterProfile, nonvacuousPinnedSystem]
+
+theorem nonvacuousPinnedOuterKey_keyChecksPinnedImported_balanced :
+    (nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8).keyChecksPinnedImported
+      .balanced (CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced))
+      nonvacuousCompactFixedTrace false true = true :=
+  nonvacuousPinnedOuterKey_keyChecksPinnedImported FriParams.compact400KBBalanced .balanced 8
+    rfl (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    rfl (by simp [Preset.friOk, nonvacuousPinnedOuterProfile]) rfl (by omega)
+
+theorem nonvacuousPinnedOuterKey_keyChecksPinnedImported_ultraZk :
+    (nonvacuousPinnedOuterProfile FriParams.ultraCompact400KBZk 10).keyChecksPinnedImported
+      .ultraZk (CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk))
+      nonvacuousCompactFixedTrace false true = true :=
+  nonvacuousPinnedOuterKey_keyChecksPinnedImported FriParams.ultraCompact400KBZk .ultraZk 10
+    rfl (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    rfl (by simp [Preset.friOk, nonvacuousPinnedOuterProfile]) rfl (by omega)
+
+/-- Concrete inner binary segmented-ROM circuit (`Pinned.keyOk = true`,
+`Pinned.keyHasUnsegmentedRom = false`, `FixedTables.programKeyBoundsOk = true`). -/
+def nonvacuousInnerBinaryKeyCircuit : CertiFri.P3.Wire.KeyCircuit where
+  mainWidth := 1
+  preprocessedWidth := 1
+  preprocessedHeight := 16
+  maxConstraintDegree := 1
+  lookupGroupSize := 1
+  lookupPrefixLen := 1
+  graph := {
+    nodes := #[CertiFri.Stark.Node.const (Goldilocks.ofNat 0)]
+    zeros := #[0]
+    lookups := #[]
+  }
+
+def nonvacuousInnerBinaryParams : CertiFri.P3.Wire.KeyParams where
+  logBlowup := 2
+  capHeight := 0
+  logFinalPolyLen := 0
+  maxLogArity := 1
+  numQueries := 128
+  commitPowBits := 0
+  queryPowBits := 20
+  stage1Pinning := true
+
+def nonvacuousInnerBinaryKey : Key where
+  vkDigest := CertiFri.P3.Wire.vkDigestOf #[nonvacuousInnerBinaryKeyCircuit] #[0]
+  params := nonvacuousInnerBinaryParams
+  circuits := #[nonvacuousInnerBinaryKeyCircuit]
+  preprocessedCommit := some #[default]
+  preprocessedIndices := #[some 0]
+
+theorem nonvacuousInnerBinaryKey_hasNoUnsegmentedRom :
+    Pinned.keyHasUnsegmentedRom nonvacuousInnerBinaryKey = false := by
+  simp [Pinned.keyHasUnsegmentedRom, Pinned.keyCircuitHasUnsegmentedRomPull,
+    Pinned.keyCircuitHasPrepMainArgLookup, nonvacuousInnerBinaryKey, nonvacuousInnerBinaryKeyCircuit]
+
+theorem nonvacuousInnerBinaryKey_wireOk : nonvacuousInnerBinaryKey.wireOk = true := by
+  simp [Key.wireOk, CertiFri.P3.Wire.KeyParams.wireOk, CertiFri.P3.Wire.KeyCircuit.wireOk,
+    CertiFri.P3.Wire.nodeWireOk, nonvacuousInnerBinaryKey, nonvacuousInnerBinaryParams,
+    nonvacuousInnerBinaryKeyCircuit]
+
+theorem nonvacuousInnerBinaryKey_check : nonvacuousInnerBinaryKey.check = true := by
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  have hqf : ∀ k, nonvacuousInnerBinaryKeyCircuit.graph.quotientFitsAt 1 1 k = true := by
+    intro k
+    simp [nonvacuousInnerBinaryKeyCircuit, CertiFri.Stark.Graph.quotientFitsAt,
+      CertiFri.Stark.Admissible.sweepDeg, CertiFri.Stark.Admissible.nodeDeg,
+      CertiFri.Stark.lookupGroups, CertiFri.Stark.Model.lookupGroupFits]
+    have := Nat.two_pow_pos k; omega
+  have hval : CertiFri.P3.Wire.KeyCircuit.validate 2 nonvacuousInnerBinaryKeyCircuit = some 0 := by
+    unfold CertiFri.P3.Wire.KeyCircuit.validate
+    simp [nonvacuousInnerBinaryKeyCircuit, CertiFri.P3.Wire.recomputeDegrees?,
+      CertiFri.P3.Wire.KeyCircuit.nodeBoundsOk, CertiFri.P3.Wire.KeyCircuit.contextsOk,
+      CertiFri.P3.Wire.KeyCircuit.lookupDegree, CertiFri.P3.Wire.KeyCircuit.quotientDegree,
+      CertiFri.Stark.Graph.quotientFits, CertiFri.P3.Wire.maxLookupGroup,
+      CertiFri.P3.Wire.twoAdicity, hnp1]
+    intro k _
+    simpa [nonvacuousInnerBinaryKeyCircuit] using hqf k
+  unfold Key.check
+  have hmap : nonvacuousInnerBinaryKey.circuits.mapM
+      (CertiFri.P3.Wire.KeyCircuit.validate nonvacuousInnerBinaryKey.params.logBlowup) =
+      some #[0] := by
+    simp [nonvacuousInnerBinaryKey, nonvacuousInnerBinaryParams, hval]
+  rw [hmap]
+  simp only [Bool.and_eq_true]
+  refine ⟨by decide, ?_, ?_⟩
+  · change (CertiFri.P3.Wire.vkDigestOf #[nonvacuousInnerBinaryKeyCircuit] #[0] ==
+      CertiFri.P3.Wire.vkDigestOf #[nonvacuousInnerBinaryKeyCircuit] #[0]) = true
+    exact beq_self_eq_true _
+  · unfold Key.trailerOk
+    simp [nonvacuousInnerBinaryKey, nonvacuousInnerBinaryParams, nonvacuousInnerBinaryKeyCircuit,
+      nat_log2_16_cw]
+
+theorem nonvacuousInnerBinaryKey_keyOk : Pinned.keyOk nonvacuousInnerBinaryKey = true := by
+  have hfloor : Pinned.keyFloorOk nonvacuousInnerBinaryKey.params = true := by decide
+  have hadm : Pinned.keyAdmissionOk nonvacuousInnerBinaryKey = true := by
+    let sys0 : System Goldilocks Digest :=
+      { circuits := #[nonvacuousInnerBinaryKeyCircuit.toCircuit]
+        preprocessedCommit := some default
+        preprocessedIndices := #[some 0]
+        fri := nonvacuousInnerBinaryParams.toFriParams
+        maxLogDegree := 30 }
+    have hbuild : Pinned.pinnedBuild nonvacuousInnerBinaryKey = some sys0 := by
+      simp [Pinned.pinnedBuild, Key.buildSystem, CertiFri.P3.Wire.KeyParams.toFriParams,
+        nonvacuousInnerBinaryKey, nonvacuousInnerBinaryParams, CertiFri.P3.Wire.twoAdicity, sys0]
+    unfold Pinned.keyAdmissionOk
+    rw [hbuild]
+    simp only [Bool.and_eq_true]
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    · unfold System.admissible CertiFri.Stark.Admissible.fixedOk
+        CertiFri.Stark.Admissible.heightOk CertiFri.Stark.Admissible.lookupsPlainOk
+      simp [sys0, nonvacuousInnerBinaryKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+        CertiFri.Stark.Admissible.circuitLookupsPlainOk, nat_log2_16_cw,
+        nonvacuousInnerBinaryParams, CertiFri.P3.Wire.KeyParams.toFriParams]
+    · have hcon : CertiFri.Stark.Admissible.constraintBound sys0 3 = 4 := by
+        simp [CertiFri.Stark.Admissible.constraintBound, sys0, nonvacuousInnerBinaryKeyCircuit,
+          CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.P3.Wire.KeyCircuit.constraintCount,
+          CertiFri.P3.Wire.KeyCircuit.lookupGroups, CertiFri.Stark.lookupGroups]
+      have hcos : CertiFri.Stark.Admissible.cosetBound sys0 = 8 * 2 ^ 32 := by
+        simp [CertiFri.Stark.Admissible.cosetBound, sys0, nonvacuousInnerBinaryParams,
+          CertiFri.P3.Wire.KeyParams.toFriParams]
+      have hz : CertiFri.Stark.Admissible.zetaBound sys0 ≤ 2 ^ 32 := by
+        unfold CertiFri.Stark.Admissible.zetaBound
+        simp only [sys0, List.map_cons, List.map_nil, List.foldr_cons, List.foldr_nil, Nat.max_zero]
+        refine foldr_max_le_of_forall_cw fun x hx => ?_
+        rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
+        have hkle : k ≤ 30 := by have := List.mem_range.mp hk; omega
+        have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+        have hmax : ∀ d1 d2, CertiFri.Stark.Admissible.maxNodeDeg d1 d2
+            #[CertiFri.Stark.Node.const (Goldilocks.ofNat 0)] = 0 := by
+          intro d1 d2
+          unfold CertiFri.Stark.Admissible.maxNodeDeg CertiFri.Stark.Admissible.sweepDeg
+          rw [← Array.foldl_toList]
+          simp [CertiFri.Stark.Admissible.nodeDeg]
+        simp [CertiFri.Stark.Admissible.zetaDegree, nonvacuousInnerBinaryKeyCircuit,
+          CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.Stark.Circuit.quotientDegree, hmax, hnp1]
+        have hpow : 2 ^ k ≤ 2 ^ 30 := Nat.pow_le_pow_right (by omega) hkle
+        have : 2 ^ 32 = 4 * 2 ^ 30 := by ring
+        omega
+      have hfix0 : Pinned.fixedItems (Pinned.aiurSizeBounds nonvacuousInnerBinaryKey) ≤
+          Pinned.itemsBudget sys0 (Pinned.aiurSizeBounds nonvacuousInnerBinaryKey) := by
+        have hl : CertiFri.Stark.Admissible.lenBound sys0
+            (Pinned.aiurSizeBounds nonvacuousInnerBinaryKey) = 3 := by
+          simp [CertiFri.Stark.Admissible.lenBound, Pinned.aiurSizeBounds, Pinned.maxLookupLen,
+            sys0, nonvacuousInnerBinaryKey, nonvacuousInnerBinaryKeyCircuit,
+            CertiFri.P3.Wire.KeyCircuit.toCircuit]
+        rw [Pinned.itemsBudget, hl]
+        unfold Pinned.fixedItems Pinned.aiurSizeBounds
+        decide
+      have hrows := Pinned.rowRounds_aiurBoundsOf hfix0
+      have hbmax : CertiFri.Stark.Admissible.boundsMax sys0
+          (Pinned.aiurBoundsOf nonvacuousInnerBinaryKey sys0) < Goldilocks.order := by
+        have : CertiFri.Stark.Admissible.boundsMax sys0
+            (Pinned.aiurBoundsOf nonvacuousInnerBinaryKey sys0) =
+            max 30 (max MAX_BATCH_SHARDS (max Pinned.MAX_SHARD_CLAIMS
+              (max (2 * MAX_CLOSURE_PAIRS) 3))) := by
+          simp [CertiFri.Stark.Admissible.boundsMax, Pinned.aiurBoundsOf, Pinned.aiurSizeBounds,
+            Pinned.maxLookupLen, sys0, nonvacuousInnerBinaryKey, nonvacuousInnerBinaryKeyCircuit]
+        rw [this]
+        decide
+      unfold CertiFri.Stark.Admissible.pinningOk
+      simp only [Bool.and_eq_true]
+      refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, decide_eq_true hbmax⟩
+      · rw [hcon]; exact securityOk_of_le_roundBudget_cw (by decide)
+      · rw [hcos]
+        exact securityOk_of_le_roundBudget_cw
+          ((show 5 * CertiFri.Stark.Admissible.zetaBound sys0 + 8 * 2 ^ 32 ≤
+              5 * 2 ^ 32 + 8 * 2 ^ 32 by omega).trans (by decide))
+      · exact securityOk_of_le_roundBudget_cw hrows.1
+      · exact securityOk_of_le_roundBudget_cw hrows.2.1
+      · exact securityOk_of_le_roundBudget_cw hrows.2.2
+    · unfold CertiFri.Stark.Admissible.mainWidthOk
+      simp [sys0, nonvacuousInnerBinaryKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
+  unfold Pinned.keyOk
+  rw [show nonvacuousInnerBinaryKey.params.stage1Pinning = true from rfl,
+    hfloor, hadm, nonvacuousInnerBinaryKey_wireOk]
+  rfl
+
+theorem nonvacuousInnerBinaryKey_programKeyBoundsOk :
+    FixedTables.programKeyBoundsOk (CertiFri.P3.Wire.encodeKey nonvacuousInnerBinaryKey) = true := by
+  have hdec : decodeKey (CertiFri.P3.Wire.encodeKey nonvacuousInnerBinaryKey) =
+      some nonvacuousInnerBinaryKey :=
+    CertiFri.P3.Wire.decodeKey_encodeKey nonvacuousInnerBinaryKey
+      (CertiFri.P3.Wire.Key.wireOk_spec nonvacuousInnerBinaryKey_wireOk)
+      nonvacuousInnerBinaryKey_check
+  have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
+  unfold FixedTables.programKeyBoundsOk
+  rw [hdec]
+  simp [Key.toPinnedSystem, Key.buildSystem, CertiFri.P3.Wire.KeyParams.toFriParams,
+    nonvacuousInnerBinaryKey, nonvacuousInnerBinaryParams, nonvacuousInnerBinaryKeyCircuit,
+    CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.P3.Wire.KeyCircuit.stage2Width,
+    CertiFri.P3.Wire.KeyCircuit.lookupGroups, CertiFri.P3.Wire.KeyCircuit.constraintCount,
+    CertiFri.Stark.Circuit.quotientDegree, KeyBounds.tensorKeyOk,
+    CertiFri.Stark.Admissible.maxWidthBound, CertiFri.P3.Wire.twoAdicity, hnp1]
+  decide
+
+/-- **Unconditional `k = 2` non-vacuity inhabitation witness for Finding 18C (`balanced`, `L = 8`):**
+explicitly constructs concrete `(kb0, key0)` for hop `i = 0` (`Pinned.keyOk = true`,
+`Pinned.keyHasUnsegmentedRom = false`, `FixedTables.programKeyBoundsOk = true`) AND concrete
+`(P1, .balanced, kb1, key1, sys1, T1)` for hop `i = 1` (`stage1Pinning = true`, `toSystem = none`,
+`toPinnedSystem = some sys1`, `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`,
+`P1.bounds.shards = 1`, `P1.bounds.messages = 0`, `KeyChecks.pinnedSysOk = true`,
+`KeyChecks.pinnedGateOk = true`, `P1.keyChecksPinnedImported .balanced = true`), plus explicit
+BLAKE3 VK-hash chaining `(_root_.Address.blake3Pure (kb i)).hash = vkDig i`. -/
+theorem nonvacuous_compressWrap_k2_hClose_keys_balanced :
+    ∃ (kb : Fin 2 → ByteArray) (vkDig : Fin 2 → ByteArray)
+      (key0 : Key)
+      (P1 : Profile) (pre1 : Preset) (key1 : Key) (sys1 : System Goldilocks Digest)
+      (T1 : FixedTrace Goldilocks),
+      (∀ i : Fin 2, (_root_.Address.blake3Pure (kb i)).hash = vkDig i) ∧
+      decodeKey (kb 0) = some key0 ∧
+      Pinned.keyOk key0 = true ∧
+      Pinned.keyHasUnsegmentedRom key0 = false ∧
+      FixedTables.programKeyBoundsOk (kb 0) = true ∧
+      pre1 = .balanced ∧
+      pre1.pinned = true ∧
+      P1.bounds.shards = 1 ∧
+      P1.bounds.messages = 0 ∧
+      decodeKey (kb 1) = some key1 ∧
+      key1.toSystem = none ∧
+      key1.toPinnedSystem = some sys1 ∧
+      Pinned.keyOk key1 = false ∧
+      Pinned.keyHasUnsegmentedRom key1 = true ∧
+      KeyChecks.pinnedSysOk P1 pre1 sys1 false true = true ∧
+      KeyChecks.pinnedGateOk P1 sys1 = true ∧
+      P1.keyChecksPinnedImported pre1 (kb 1) T1 false true = true := by
+  let kb0 := CertiFri.P3.Wire.encodeKey nonvacuousInnerBinaryKey
+  let kb1 := CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
+  let kb : Fin 2 → ByteArray := ![kb0, kb1]
+  let vkDig : Fin 2 → ByteArray := fun i => (_root_.Address.blake3Pure (kb i)).hash
+  have hdec0 : decodeKey kb0 = some nonvacuousInnerBinaryKey :=
+    CertiFri.P3.Wire.decodeKey_encodeKey nonvacuousInnerBinaryKey
+      (CertiFri.P3.Wire.Key.wireOk_spec nonvacuousInnerBinaryKey_wireOk)
+      nonvacuousInnerBinaryKey_check
+  have hchk1 := nonvacuousPinnedOuterKey_keyChecksPinnedImported_balanced
+  have hwire1 : (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced).wireOk = true :=
+    nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  have hdec1 : decodeKey kb1 = some (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _
+      (CertiFri.P3.Wire.Key.wireOk_spec hwire1)
+      (nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide))
+  set d1 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
+    nonvacuousCompactFixedTrace
+  refine ⟨kb, vkDig, nonvacuousInnerBinaryKey,
+    nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8,
+    .balanced,
+    nonvacuousPinnedOuterKey FriParams.compact400KBBalanced,
+    nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d1),
+    nonvacuousCompactFixedTrace,
+    fun _ => rfl, hdec0, nonvacuousInnerBinaryKey_keyOk,
+    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom, nonvacuousInnerBinaryKey_programKeyBoundsOk,
+    rfl, rfl, rfl, rfl, hdec1,
+    nonvacuousPinnedOuterKey_toSystem_none FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_toPinnedSystem FriParams.compact400KBBalanced,
+    nonvacuousPinnedOuterKey_not_keyOk_balanced,
+    nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.compact400KBBalanced, ?_, ?_, hchk1⟩
+  · unfold KeyChecks.pinnedSysOk
+    rw [show Preset.pinned .balanced = true from rfl,
+      show Preset.friOk .balanced (nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8) = true by
+        simp [Preset.friOk, nonvacuousPinnedOuterProfile],
+      show Preset.listBound .balanced = 8 from rfl,
+      nonvacuousPinnedSystem_admissible FriParams.compact400KBBalanced rfl (some d1),
+      nonvacuousPinnedSystem_pinningOk FriParams.compact400KBBalanced rfl 8 (by omega) (some d1),
+      nonvacuousPinnedSystem_mainWidthOk FriParams.compact400KBBalanced (some d1),
+      nonvacuousPinnedSystem_constraintsPlainOk FriParams.compact400KBBalanced (some d1)]
+    rfl
+  · simp [KeyChecks.pinnedGateOk, nonvacuousPinnedOuterProfile, nonvacuousPinnedSystem]
+
+/-- **Unconditional `k = 2` non-vacuity inhabitation witness for Finding 18C (`ultraZk`, `L = 10`).** -/
+theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
+    ∃ (kb : Fin 2 → ByteArray) (vkDig : Fin 2 → ByteArray)
+      (key0 : Key)
+      (P1 : Profile) (pre1 : Preset) (key1 : Key) (sys1 : System Goldilocks Digest)
+      (T1 : FixedTrace Goldilocks),
+      (∀ i : Fin 2, (_root_.Address.blake3Pure (kb i)).hash = vkDig i) ∧
+      decodeKey (kb 0) = some key0 ∧
+      Pinned.keyOk key0 = true ∧
+      Pinned.keyHasUnsegmentedRom key0 = false ∧
+      FixedTables.programKeyBoundsOk (kb 0) = true ∧
+      pre1 = .ultraZk ∧
+      pre1.pinned = true ∧
+      P1.bounds.shards = 1 ∧
+      P1.bounds.messages = 0 ∧
+      decodeKey (kb 1) = some key1 ∧
+      key1.toSystem = none ∧
+      key1.toPinnedSystem = some sys1 ∧
+      Pinned.keyOk key1 = false ∧
+      Pinned.keyHasUnsegmentedRom key1 = true ∧
+      KeyChecks.pinnedSysOk P1 pre1 sys1 false true = true ∧
+      KeyChecks.pinnedGateOk P1 sys1 = true ∧
+      P1.keyChecksPinnedImported pre1 (kb 1) T1 false true = true := by
+  let kb0 := CertiFri.P3.Wire.encodeKey nonvacuousInnerBinaryKey
+  let kb1 := CertiFri.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk)
+  let kb : Fin 2 → ByteArray := ![kb0, kb1]
+  let vkDig : Fin 2 → ByteArray := fun i => (_root_.Address.blake3Pure (kb i)).hash
+  have hdec0 : decodeKey kb0 = some nonvacuousInnerBinaryKey :=
+    CertiFri.P3.Wire.decodeKey_encodeKey nonvacuousInnerBinaryKey
+      (CertiFri.P3.Wire.Key.wireOk_spec nonvacuousInnerBinaryKey_wireOk)
+      nonvacuousInnerBinaryKey_check
+  have hchk1 := nonvacuousPinnedOuterKey_keyChecksPinnedImported_ultraZk
+  have hwire1 : (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk).wireOk = true :=
+    nonvacuousPinnedOuterKey_wireOk FriParams.ultraCompact400KBZk
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  have hdec1 : decodeKey kb1 = some (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk) :=
+    CertiFri.P3.Wire.decodeKey_encodeKey _
+      (CertiFri.P3.Wire.Key.wireOk_spec hwire1)
+      (nonvacuousPinnedOuterKey_check FriParams.ultraCompact400KBZk rfl (by decide))
+  set d1 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.ultraCompact400KBZk)
+    nonvacuousCompactFixedTrace
+  refine ⟨kb, vkDig, nonvacuousInnerBinaryKey,
+    nonvacuousPinnedOuterProfile FriParams.ultraCompact400KBZk 10,
+    .ultraZk,
+    nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk,
+    nonvacuousPinnedSystem FriParams.ultraCompact400KBZk (some d1),
+    nonvacuousCompactFixedTrace,
+    fun _ => rfl, hdec0, nonvacuousInnerBinaryKey_keyOk,
+    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom, nonvacuousInnerBinaryKey_programKeyBoundsOk,
+    rfl, rfl, rfl, rfl, hdec1,
+    nonvacuousPinnedOuterKey_toSystem_none FriParams.ultraCompact400KBZk,
+    nonvacuousPinnedOuterKey_toPinnedSystem FriParams.ultraCompact400KBZk,
+    nonvacuousPinnedOuterKey_not_keyOk_ultraZk,
+    nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.ultraCompact400KBZk, ?_, ?_, hchk1⟩
+  · unfold KeyChecks.pinnedSysOk
+    rw [show Preset.pinned .ultraZk = true from rfl,
+      show Preset.friOk .ultraZk (nonvacuousPinnedOuterProfile FriParams.ultraCompact400KBZk 10) = true by
+        simp [Preset.friOk, nonvacuousPinnedOuterProfile],
+      show Preset.listBound .ultraZk = 10 from rfl,
+      nonvacuousPinnedSystem_admissible FriParams.ultraCompact400KBZk rfl (some d1),
+      nonvacuousPinnedSystem_pinningOk FriParams.ultraCompact400KBZk rfl 10 (by omega) (some d1),
+      nonvacuousPinnedSystem_mainWidthOk FriParams.ultraCompact400KBZk (some d1),
+      nonvacuousPinnedSystem_constraintsPlainOk FriParams.ultraCompact400KBZk (some d1)]
+    rfl
+  · simp [KeyChecks.pinnedGateOk, nonvacuousPinnedOuterProfile, nonvacuousPinnedSystem]
+
+end NonVacuityK2
+
+
 /-! ## Section 6: Mechanical Axiom Audit Fences -/
 
 section AxiomFences
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.outerVerify_pinned_tiling2Single_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_pinned_tiling2Single_obs_sound_bits_124
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.outerVerify_pinned_tiling2Mixed_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_pinned_tiling2Mixed_obs_sound_bits_124
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.CompressWrapNarrowHop.toBound_singlePinnedMultiArity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapNarrowHop.toBound_singlePinnedMultiArity
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.CompressWrapNarrowHop.toBound_mixedStrictPinnedMultiArity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapNarrowHop.toBound_mixedStrictPinnedMultiArity
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.nonvacuous_compressWrap_k2_hClose_keys_balanced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_compressWrap_k2_hClose_keys_balanced
+
+/-- info: 'Refine.H3.CompressWrapMultiHopE2E.nonvacuous_compressWrap_k2_hClose_keys_ultraZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonvacuous_compressWrap_k2_hClose_keys_ultraZk
 
 /-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrapStatementDomain_toList' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in

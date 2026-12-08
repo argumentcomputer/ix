@@ -42,7 +42,8 @@ set_option maxRecDepth 100000
 namespace Refine.Outer
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library.List
-open StarkWire CompressWrapPure RecursionEntryPure WireBridge Refine.Lenient
+open StarkWire RecursionEntryPure WireBridge Refine.Lenient
+open CompressWrapPure hiding rowsBudgetNat8 rowsBudgetNat10 sysHasUnsegmentedRom
 open Refine.Pcs
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8)
@@ -2600,6 +2601,453 @@ private theorem nRestPins_small {N : OpenedRound}
   | nil => intro _ h; simp [restPins, OpenedRound.toL] at h
   | cons _ rest => exact fun p hp => hN p (by simp [restPins] at hp; simp [OpenedRound.toL, hp])
 
+/-- `floor(ROUND_BUDGET / C(8, 2)) = 494109215914945975` (`Preset.balanced`, `L = 8`). -/
+def rowsBudgetNat8 : Nat := 494109215914945975
+
+/-- `floor(ROUND_BUDGET / C(10, 2)) = 307445734347077495` (`Preset.ultraZk`, `L = 10`). -/
+def rowsBudgetNat10 : Nat := 307445734347077495
+
+theorem rowsBudgetNat8_eq_div :
+    rowsBudgetNat8 = Ix.Cert.MultiStark.Pinned.roundBudget / (8 * (8 - 1) / 2) := by decide
+
+theorem rowsBudgetNat10_eq_div :
+    rowsBudgetNat10 = Ix.Cert.MultiStark.Pinned.roundBudget / (10 * (10 - 1) / 2) := by decide
+
+/-- Preset-specific pinned row budget `floor(ROUND_BUDGET / C(L, 2))`:
+* `lb = 2` (`Preset.binary`, `L = 5`, `C(5, 2) = 10`),
+* `lb = 4, nq = 58` (`Preset.balanced`, `L = 8`, `C(8, 2) = 28`),
+* `lb = 4, nq = 55` (`Preset.ultraZk`, `L = 10`, `C(10, 2) = 45`),
+* `0` (fail-closed) for all other `(lb, nq)`. -/
+def outerHopRowsBudgetNat (lb nq : Nat) : Nat :=
+  if lb == 2 then rowsBudgetNat
+  else if lb == 4 then
+    if nq == 58 then rowsBudgetNat8
+    else if nq == 55 then rowsBudgetNat10
+    else 0
+  else 0
+
+theorem outerHopRowsBudgetNat_le (lb nq : Nat) : outerHopRowsBudgetNat lb nq ≤ rowsBudgetNat := by
+  unfold outerHopRowsBudgetNat
+  split_ifs <;> decide
+
+/-- Exact preset-aware row-budget check (`StarkVerifierOuterHop::assert_row_budget`). -/
+def outerHopRowBudgetOk (sys : SysKey) (headers : ShardHeaderList) : Nat :=
+  let p := sys.params
+  let len := messageLenMax sys.circuits 3
+  if p.pinning == 1 then
+    let s := batchBudgetRows sys.circuits headers
+    let budget := outerHopRowsBudgetNat p.logBlowup p.numQueries
+    if budget == 0 || s.fst > budget || (s.snd + fixedItemsNat) * (2 * len) > shardRoundBudget then 0
+    else 1
+  else rowBudgetOk sys headers
+
+theorem outerHopRowBudgetOk_implies_rowBudgetOk {sys : SysKey} {headers : ShardHeaderList}
+    (h : outerHopRowBudgetOk sys headers = 1) : rowBudgetOk sys headers = 1 := by
+  unfold outerHopRowBudgetOk at h
+  by_cases hp : sys.params.pinning = 1
+  · have hp' : (sys.params.pinning == 1) = true := by simpa using hp
+    simp only [hp', ↓reduceIte] at h
+    have hEq : outerHopRowsBudgetNat sys.params.logBlowup sys.params.numQueries =
+        rowsBudgetOfPreset sys.params.logBlowup sys.params.numQueries := by
+      unfold outerHopRowsBudgetNat rowsBudgetOfPreset
+      split_ifs <;> rfl
+    unfold rowBudgetOk rowBudgetOkWithFloor
+    dsimp +zetaHave only
+    simpa only [hp', Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte, ← hEq] using h
+  · have hp' : (sys.params.pinning == 1) = false := by simpa using hp
+    simp only [hp', Bool.false_eq_true, ↓reduceIte] at h
+    exact h
+
+/-- Checked-`u64` form of `StarkVerifierOuterHop::assert_row_budget` under pinning. -/
+def outerHopRowBudgetU64Pinned (budget len : Nat) (terms : List (Nat × Nat)) : Nat :=
+  let f := RowBudgetSpec.u64BudgetFold terms 0 0
+  let items := RowBudgetSpec.u64AddChecked f.2.1 fixedItemsNat
+  let gamma := RowBudgetSpec.u64MulChecked items.1 (2 * len)
+  f.2.2 * items.2 * gamma.2 * (if budget ≠ 0 ∧ f.1 ≤ budget then 1 else 0)
+    * (if gamma.1 ≤ shardRoundBudget then 1 else 0)
+
+private theorem outerHopRowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
+    (hp : sys.params.pinning = 1) :
+    outerHopRowBudgetOk sys headers =
+      outerHopRowBudgetU64Pinned (outerHopRowsBudgetNat sys.params.logBlowup sys.params.numQueries)
+        (messageLenMax sys.circuits 3) (RowBudgetSpec.batchBudgetTerms sys.circuits headers) := by
+  have hp' : (sys.params.pinning == 1) = true := by simpa using hp
+  unfold outerHopRowBudgetOk outerHopRowBudgetU64Pinned
+  simp only [hp', ↓reduceIte, RowBudgetSpec.batchBudgetRows_eq]
+  set ts := RowBudgetSpec.batchBudgetTerms sys.circuits headers
+  set len := messageLenMax sys.circuits 3
+  set budget := outerHopRowsBudgetNat sys.params.logBlowup sys.params.numQueries
+  set R := (ts.map Prod.fst).sum
+  set L := (ts.map Prod.snd).sum
+  have hbud_lt : budget < 2 ^ 64 := lt_of_le_of_lt (outerHopRowsBudgetNat_le _ _) (by decide)
+  have hrb_lt : shardRoundBudget < 2 ^ 64 := by decide
+  have hlen_ge : 3 ≤ len := by
+    have hge : ∀ (C : SysCircuitList) (acc : Nat), acc ≤ messageLenMax C acc := by
+      intro C
+      induction C with
+      | nil => intro acc; simp [messageLenMax]
+      | cons c rest ih =>
+        intro acc
+        unfold messageLenMax
+        refine Nat.le_trans ?_ (ih _)
+        have hlk : ∀ (lks : SysLookupList) (a : Nat), a ≤ lookupArgsMax lks a := by
+          intro lks
+          induction lks with
+          | nil => intro a; simp [lookupArgsMax]
+          | cons lk r ihr =>
+            intro a; unfold lookupArgsMax
+            refine Nat.le_trans ?_ (ihr _)
+            split <;> omega
+        exact hlk c.lookups acc
+    exact hge sys.circuits 3
+  obtain ⟨hf_flag, hf_val⟩ := RowBudgetSpec.u64BudgetFold_spec ts 0 0 (by decide) (by decide)
+  simp only [Nat.zero_add] at hf_flag hf_val
+  change (RowBudgetSpec.u64BudgetFold ts 0 0).2.2 = if R < 2 ^ 64 ∧ L < 2 ^ 64 then 1 else 0 at hf_flag
+  change (RowBudgetSpec.u64BudgetFold ts 0 0).2.2 = 1 →
+    (RowBudgetSpec.u64BudgetFold ts 0 0).1 = R ∧ (RowBudgetSpec.u64BudgetFold ts 0 0).2.1 = L at hf_val
+  by_cases hfit : R < 2 ^ 64 ∧ L < 2 ^ 64
+  · have hf1 : (RowBudgetSpec.u64BudgetFold ts 0 0).2.2 = 1 := by
+      simp only [hf_flag, hfit, and_self, ↓reduceIte]
+    obtain ⟨hfr, hfl⟩ := hf_val hf1
+    rw [hf1, hfr, hfl, Nat.one_mul]
+    by_cases hitems : L + fixedItemsNat < 2 ^ 64
+    · have hadd : RowBudgetSpec.u64AddChecked L fixedItemsNat = (L + fixedItemsNat, 1) := by
+        simp only [RowBudgetSpec.u64AddChecked, hitems, ↓reduceIte]
+      rw [hadd]
+      dsimp only
+      rw [Nat.one_mul]
+      by_cases hgam : (L + fixedItemsNat) * (2 * len) < 2 ^ 64
+      · have hmul : RowBudgetSpec.u64MulChecked (L + fixedItemsNat) (2 * len) =
+            ((L + fixedItemsNat) * (2 * len), 1) := by
+          simp only [RowBudgetSpec.u64MulChecked, hgam, ↓reduceIte]
+        rw [hmul]
+        dsimp only
+        rw [Nat.one_mul]
+        by_cases hb0 : budget = 0
+        · simp [hb0]
+        · by_cases hR : R ≤ budget
+          · by_cases hG : (L + fixedItemsNat) * (2 * len) ≤ shardRoundBudget
+            · have hnR : ¬ R > budget := Nat.not_lt.mpr hR
+              have hnG : ¬ (L + fixedItemsNat) * (2 * len) > shardRoundBudget := Nat.not_lt.mpr hG
+              simp [hb0, hR, hG, hnR, hnG]
+            · have hG' : (L + fixedItemsNat) * (2 * len) > shardRoundBudget := Nat.lt_of_not_ge hG
+              simp [hb0, hG, hG']
+          · have hR' : R > budget := Nat.lt_of_not_ge hR
+            simp [hb0, hR, hR']
+      · have hmul2 : (RowBudgetSpec.u64MulChecked (L + fixedItemsNat) (2 * len)).2 = 0 := by
+          simp only [RowBudgetSpec.u64MulChecked, hgam, ↓reduceIte]
+        rw [hmul2]
+        simp only [Nat.zero_mul]
+        have hgt : (L + fixedItemsNat) * (2 * len) > shardRoundBudget := by omega
+        simp [hgt]
+    · have hadd2 : (RowBudgetSpec.u64AddChecked L fixedItemsNat).2 = 0 := by
+        simp only [RowBudgetSpec.u64AddChecked, hitems, ↓reduceIte]
+      rw [hadd2]
+      simp only [Nat.zero_mul]
+      have hgt : (L + fixedItemsNat) * (2 * len) > shardRoundBudget := by
+        have hmul : L + fixedItemsNat ≤ (L + fixedItemsNat) * (2 * len) :=
+          Nat.le_mul_of_pos_right _ (by omega)
+        omega
+      simp [hgt]
+  · have hf0 : (RowBudgetSpec.u64BudgetFold ts 0 0).2.2 = 0 := by
+      simp only [hf_flag, hfit, ↓reduceIte]
+    rw [hf0]
+    simp only [Nat.zero_mul]
+    have hor : R > budget ∨ (L + fixedItemsNat) * (2 * len) > shardRoundBudget := by
+      by_cases hRlt : R < 2 ^ 64
+      · right
+        have hLge : 2 ^ 64 ≤ L := by omega
+        have hmul : L + fixedItemsNat ≤ (L + fixedItemsNat) * (2 * len) :=
+          Nat.le_mul_of_pos_right _ (by omega)
+        omega
+      · left; omega
+    rcases hor with hRgt | hGgt
+    · simp [hRgt]
+    · simp [hGgt]
+
+/-- Strict outer-hop parameter preset gate matching `StarkVerifierOuterHop::verify_shard` and
+`CertiFri.Stark.Preset.pinned`:
+* `Preset.binary` (`L = 5`): `lb = 2, lfp = 0, mla = 1, 128 ≤ q, cpow ≤ 32, qpow = 20`,
+* `Preset.balanced` (`L = 8`): `lb = 4, lfp = 8, mla = 3, q = 58, cpow = 0, qpow = 28`,
+* `Preset.ultraZk` (`L = 10`): `lb = 4, lfp = 8, mla = 3, q = 55, cpow = 0, qpow = 30`.
+Explicitly rejects `Preset.fast` `(4, 8, 3, 62, 0, 24)` and all off-preset tuples. -/
+def outerHopPresetOk (p : SysParams) : Bool :=
+  let isInner :=
+    p.logBlowup == 2 && p.logFinalPolyLen == 0 && p.maxLogArity == 1 &&
+    decide (128 ≤ p.numQueries) && decide (p.commitPowBits ≤ 32) && p.queryPowBits == 20
+  let isBalanced :=
+    p.logBlowup == 4 && p.logFinalPolyLen == 8 && p.maxLogArity == 3 &&
+    p.numQueries == 58 && p.commitPowBits == 0 && p.queryPowBits == 28
+  let isUltraZk :=
+    p.logBlowup == 4 && p.logFinalPolyLen == 8 && p.maxLogArity == 3 &&
+    p.numQueries == 55 && p.commitPowBits == 0 && p.queryPowBits == 30
+  isInner || isBalanced || isUltraZk
+
+theorem outerHopPresetOk_bounds {p : SysParams} (h : outerHopPresetOk p = true) :
+    p.logFinalPolyLen ≤ 8 ∧ 1 ≤ p.maxLogArity ∧ p.maxLogArity ≤ 3 := by
+  unfold outerHopPresetOk at h
+  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with (⟨⟨⟨⟨⟨_, hlf⟩, hmla⟩, _⟩, _⟩, _⟩ | ⟨⟨⟨⟨⟨_, hlf⟩, hmla⟩, _⟩, _⟩, _⟩) |
+    ⟨⟨⟨⟨⟨_, hlf⟩, hmla⟩, _⟩, _⟩, _⟩ <;> omega
+
+/-- Pure mirror of `StarkVerifierOuterHop::node_is_neg_mult` (`Neg _` or `Sub (Const 0) _`). -/
+def sysNodeIsNegMult (nodes : SysNodeList) (id : Nat) : Bool :=
+  match sysNodeLookup nodes id with
+  | .neg _ => true
+  | .sub z _ =>
+    match sysNodeLookup nodes z with
+    | .const c => c == 0
+    | _ => false
+  | _ => false
+
+/-- Pure mirror of `StarkVerifierOuterHop::lookup_is_rom_pull`. -/
+def sysLookupIsRomPull (nodes : SysNodeList) (lk : SysLookup) : Bool :=
+  if !sysNodeIsNegMult nodes lk.multNode then false
+  else
+    match lk.args with
+    | .cons a0 (.cons a1 (.cons _ r3)) =>
+      match sysNodeLookup nodes a0, sysNodeLookup nodes a1 with
+      | .const c0, .const w => c0 == 2 && w + 3 == 3 + natListLen r3
+      | _, _ => false
+    | _ => false
+
+/-- Pure mirror of `StarkVerifierOuterHop::circuit_has_rom_pull`. -/
+def sysCircuitHasRomPull (nodes : SysNodeList) : SysLookupList → Bool
+  | .nil => false
+  | .cons lk rest => sysLookupIsRomPull nodes lk || sysCircuitHasRomPull nodes rest
+
+/-- Bounded-fuel transitive `Main` (`src == 1`) reference check on `SysNodeList`. -/
+def sysNodeRefsMainFuel (nodes : SysNodeList) : Nat → Nat → Bool
+  | 0, _ => false
+  | fuel + 1, id =>
+    match sysNodeLookup nodes id with
+    | .var src _ _ => src == 1
+    | .add a b | .sub a b | .mul a b =>
+      sysNodeRefsMainFuel nodes fuel a || sysNodeRefsMainFuel nodes fuel b
+    | .neg a => sysNodeRefsMainFuel nodes fuel a
+    | _ => false
+
+/-- Exact transitive `Main` (`src == 1`) reference check on an acyclic `SysNodeList` DAG. -/
+def sysNodeRefsMain (nodes : SysNodeList) (id : Nat) : Bool :=
+  sysNodeRefsMainFuel nodes (id + 1) id
+
+private theorem sysNodeRefsMainFuel_eq_of_ge {nodes : SysNodeList} (hOk : NodesOk nodes) :
+    ∀ (id : Nat) {fuel : Nat}, id < sysNodeListLen nodes → id < fuel →
+      sysNodeRefsMainFuel nodes fuel id = sysNodeRefsMain nodes id := by
+  intro id
+  induction id using Nat.strong_induction_on with
+  | _ id ih =>
+    intro fuel hid hf
+    cases fuel with
+    | zero => omega
+    | succ fuel' =>
+      unfold sysNodeRefsMain
+      simp only [sysNodeRefsMainFuel]
+      have hnd := hOk id hid
+      cases hlu : sysNodeLookup nodes id with
+      | const _ => rfl
+      | var _ _ _ => rfl
+      | pub _ => rfl
+      | isFirstRow => rfl
+      | isLastRow => rfl
+      | isTransition => rfl
+      | add a b =>
+        dsimp only
+        rw [hlu] at hnd
+        have ha : a < id := hnd.1; have hb : b < id := hnd.2
+        have h1 := ih a ha (by omega) (by omega : a < fuel')
+        have h2 := ih b hb (by omega) (by omega : b < fuel')
+        have h3 := ih a ha (by omega) ha
+        have h4 := ih b hb (by omega) hb
+        rw [h1, h2, h3, h4]
+      | sub a b =>
+        dsimp only
+        rw [hlu] at hnd
+        have ha : a < id := hnd.1; have hb : b < id := hnd.2
+        have h1 := ih a ha (by omega) (by omega : a < fuel')
+        have h2 := ih b hb (by omega) (by omega : b < fuel')
+        have h3 := ih a ha (by omega) ha
+        have h4 := ih b hb (by omega) hb
+        rw [h1, h2, h3, h4]
+      | mul a b =>
+        dsimp only
+        rw [hlu] at hnd
+        have ha : a < id := hnd.1; have hb : b < id := hnd.2
+        have h1 := ih a ha (by omega) (by omega : a < fuel')
+        have h2 := ih b hb (by omega) (by omega : b < fuel')
+        have h3 := ih a ha (by omega) ha
+        have h4 := ih b hb (by omega) hb
+        rw [h1, h2, h3, h4]
+      | neg a =>
+        dsimp only
+        rw [hlu] at hnd
+        have ha : a < id := hnd
+        have h1 := ih a ha (by omega) (by omega : a < fuel')
+        have h3 := ih a ha (by omega) ha
+        rw [h1, h3]
+
+/-- Pure mirror of `StarkVerifierOuterHop::args_ref_main`. -/
+def sysArgsRefMain (nodes : SysNodeList) : NatList → Bool
+  | .nil => false
+  | .cons a rest => sysNodeRefsMain nodes a || sysArgsRefMain nodes rest
+
+/-- Pure mirror of `StarkVerifierOuterHop::lookups_ref_main_arg`. -/
+def sysLookupsRefMainArg (nodes : SysNodeList) : SysLookupList → Bool
+  | .nil => false
+  | .cons lk rest => sysArgsRefMain nodes lk.args || sysLookupsRefMainArg nodes rest
+
+/-- Pure mirror of `StarkVerifierOuterHop::circuit_has_unsegmented_rom`, matching
+`Ix.Cert.MultiStark.Pinned.keyCircuitHasUnsegmentedRomPull`: no `MEMSEG = 16` boundary lookup,
+and EITHER a `ROM = 2` receive pull OR `prepHeight ≠ 0` with a lookup arg referencing a `Main` column. -/
+def sysCircuitHasUnsegmentedRom (c : SysCircuit) : Bool :=
+  (circuitMemsegWidth c.nodes c.lookups).fst == 0 &&
+    (sysCircuitHasRomPull c.nodes c.lookups ||
+      (c.prepHeight != 0 && sysLookupsRefMainArg c.nodes c.lookups))
+
+/-- Pure mirror of `StarkVerifierOuterHop::sys_has_unsegmented_rom`. -/
+def sysHasUnsegmentedRom : SysCircuitList → Bool
+  | .nil => false
+  | .cons c rest => sysCircuitHasUnsegmentedRom c || sysHasUnsegmentedRom rest
+
+/-- Pure mirror of `StarkVerifierOuterHop::assert_unsegmented_rom_shards_ok`:
+if any circuit in `circuits` is an unsegmented ROM, the batch must have exactly 1 shard. -/
+def outerHopUnsegmentedRomOk (circuits : SysCircuitList) (headers : ShardHeaderList) : Bool :=
+  shardHeaderListLen headers == 1 || !sysHasUnsegmentedRom circuits
+
+/-- Strengthened outer-hop batch invariants enforced by `StarkVerifierOuterHop`:
+1. Strict pinned presets (`Preset.binary`, `Preset.balanced`, `Preset.ultraZk`; rejects `Preset.fast`),
+2. Exact preset pinned row budget `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
+3. Unified unsegmented-ROM 1-shard gate (`sysHasUnsegmentedRom → shards = 1`). -/
+def OuterHopBatchOk (S : SysKey) (B : BatchProof) : Prop :=
+  outerHopPresetOk S.params = true ∧
+  outerHopRowBudgetOk S B.headers = 1 ∧
+  outerHopUnsegmentedRomOk S.circuits B.headers = true
+
+/-- Strengthened outer-hop batch verifier mirror (`StarkVerifierOuterHop::verify_batch`). -/
+def verifyBatchOuterHopF (fuel : Nat) (S : SysKey) (B : BatchProof) : VerifyBatchOut :=
+  if !outerHopPresetOk S.params || outerHopRowBudgetOk S B.headers == 0 ||
+      !outerHopUnsegmentedRomOk S.circuits B.headers then
+    { ok := 0, claims := .nil }
+  else
+    verifyBatchWithFloorF fuel 1 S B
+
+/-- Strengthened outer-hop byte-core verifier mirror (`StarkVerifierOuterHop::verify_batch_at`). -/
+def verifyBatchBytesOuterHopCoreF (fuel : Nat) (kb cb pb : ByteList) : Nat :=
+  let pSys := readSystem kb
+  if pSys.ok == 0 then 0
+  else
+    let pClaims := readClaims cb
+    if pClaims.ok == 0 then 0
+    else
+      let pBatch := readBatchProof pSys.val.params.pinning pb
+      if pBatch.ok == 0 then 0
+      else
+        let vb := verifyBatchOuterHopF fuel pSys.val pBatch.val
+        if vb.ok == 0 then 0
+        else assertSameClaims vb.claims pClaims.val
+
+/-- Strengthened outer-hop recursion-entry mirror (`MultiStark.StarkShrinkNarrow.recursionProgram`). -/
+def verifyMultiStarkProofOuterHopPureF (fuel : Nat) (sd cd : Digest32Words)
+    (kb cb pb : ByteList) : Nat :=
+  if digestWordsEqNat (packDigest (blake3HashBytes kb)) sd == 0 then 0
+  else if digestWordsEqNat (packDigest (blake3HashBytes cb)) cd == 0 then 0
+  else verifyBatchBytesOuterHopCoreF fuel kb cb pb
+
+theorem verifyBatchOuterHopF_ne_zero {fuel : Nat} {S : SysKey} {B : BatchProof}
+    (h : (verifyBatchOuterHopF fuel S B).ok ≠ 0) :
+    OuterHopBatchOk S B ∧ verifyBatchOuterHopF fuel S B = verifyBatchWithFloorF fuel 1 S B := by
+  unfold verifyBatchOuterHopF at h ⊢
+  split_ifs at h ⊢ with hc
+  · exact absurd rfl h
+  · simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq, not_or] at hc
+    have hpre : outerHopPresetOk S.params = true := by
+      cases hp : outerHopPresetOk S.params <;> simp [hp] at hc ⊢
+    have hbud : outerHopRowBudgetOk S B.headers = 1 := by
+      have h01 : outerHopRowBudgetOk S B.headers = 0 ∨ outerHopRowBudgetOk S B.headers = 1 := by
+        unfold outerHopRowBudgetOk
+        dsimp only
+        split_ifs
+        · exact .inl rfl
+        · exact .inr rfl
+        · unfold rowBudgetOk rowBudgetOkWithFloor
+          dsimp only
+          split_ifs <;> simp
+      rcases h01 with h0 | h1
+      · exact absurd h0 hc.1.2
+      · exact h1
+    have hur : outerHopUnsegmentedRomOk S.circuits B.headers = true := by
+      cases hu : outerHopUnsegmentedRomOk S.circuits B.headers <;> simp [hu] at hc ⊢
+    exact ⟨⟨hpre, hbud, hur⟩, rfl⟩
+
+theorem verifyBatchOuterHopF_implies_withFloorF {fuel : Nat} {S : SysKey} {B : BatchProof}
+    (h : (verifyBatchOuterHopF fuel S B).ok = 1) :
+    OuterHopBatchOk S B ∧ (verifyBatchWithFloorF fuel 1 S B).ok = 1 ∧
+      (verifyBatchOuterHopF fuel S B).claims = (verifyBatchWithFloorF fuel 1 S B).claims := by
+  obtain ⟨hok, heq⟩ := verifyBatchOuterHopF_ne_zero (by rw [h]; decide)
+  exact ⟨hok, by rw [← heq]; exact h, congrArg VerifyBatchOut.claims heq⟩
+
+theorem verifyBatchBytesOuterHopCoreF_implies_coreF {fuel : Nat} {kb cb pb : ByteList}
+    (h : verifyBatchBytesOuterHopCoreF fuel kb cb pb = 1) :
+    verifyBatchBytesCoreF fuel 1 kb cb pb = 1 := by
+  unfold verifyBatchBytesOuterHopCoreF at h
+  unfold verifyBatchBytesCoreF
+  dsimp only at h ⊢
+  by_cases h1 : (readSystem kb).ok = 0
+  · simp [h1] at h
+  · simp only [h1, beq_iff_eq, ↓reduceIte] at h ⊢
+    by_cases h2 : (readClaims cb).ok = 0
+    · simp [h2] at h
+    · simp only [h2, ↓reduceIte] at h ⊢
+      by_cases h3 : (readBatchProof (readSystem kb).val.params.pinning pb).ok = 0
+      · simp [h3] at h
+      · simp only [h3, ↓reduceIte] at h ⊢
+        by_cases h4 : (verifyBatchOuterHopF fuel (readSystem kb).val
+            (readBatchProof (readSystem kb).val.params.pinning pb).val).ok = 0
+        · simp [h4] at h
+        · simp only [h4, ↓reduceIte] at h
+          obtain ⟨-, heq⟩ := verifyBatchOuterHopF_ne_zero h4
+          rw [← heq]
+          simp only [h4, ↓reduceIte]
+          exact h
+
+theorem verifyMultiStarkProofOuterHopPureF_implies_pureF {fuel : Nat} {sd cd : Digest32Words}
+    {kb cb pb : ByteList} (h : verifyMultiStarkProofOuterHopPureF fuel sd cd kb cb pb = 1) :
+    verifyMultiStarkProofPureF fuel sd cd kb cb pb = 1 := by
+  unfold verifyMultiStarkProofOuterHopPureF at h
+  unfold verifyMultiStarkProofPureF verifyMultiStarkProofWithFloorF
+  by_cases h1 : digestWordsEqNat (packDigest (blake3HashBytes kb)) sd = 0
+  · simp [h1] at h
+  · simp only [h1, beq_iff_eq, ↓reduceIte] at h ⊢
+    by_cases h2 : digestWordsEqNat (packDigest (blake3HashBytes cb)) cd = 0
+    · simp [h2] at h
+    · simp only [h2, ↓reduceIte] at h ⊢
+      exact verifyBatchBytesOuterHopCoreF_implies_coreF h
+
+/-- Strengthened lenient recursion-entry mirror for `MultiStark.StarkShrinkNarrow.recursionProgram`,
+witnessing `verifyMultiStarkProofOuterHopPureF = 1` (strict pinned presets, `L ∈ {5, 8, 10}` row
+budget, and unified unsegmented-ROM 1-shard gate). -/
+def RecursionEntryMirrorOuterHopLenient (a b : Digest8) : Prop :=
+  ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
+    kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
+    packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+    packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+    packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+    (cb.size < 2 ^ 35 →
+      ∃ (fuel : Nat) (pb : ByteArray),
+        verifyMultiStarkProofOuterHopPureF fuel sd cd
+          (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+
+theorem RecursionEntryMirrorOuterHopLenient.to_lenient {a b : Digest8}
+    (h : RecursionEntryMirrorOuterHopLenient a b) : RecursionEntryMirrorLenient a b := by
+  obtain ⟨kb, cb, sd, cd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  exact ⟨kb, cb, sd, cd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, fun h35 =>
+    let ⟨fuel, pb, hp⟩ := h12 h35
+    ⟨fuel, pb, verifyMultiStarkProofOuterHopPureF_implies_pureF hp⟩⟩
+
 private theorem nIsZeroBit {x : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn NarrowRec.W "Fields::is_zero" [.field x] h r h' cs) :
     r = .field (if x = 0 then 1 else 0) ∧ h' = h :=
@@ -2650,18 +3098,19 @@ private theorem nVsk_seg_ud {lb : Nat} (hlb : Refine.Canon lb)
     have := arm 4 (by omega) (by simpa using e); subst this
     exact ⟨by omega, by simp [hr, vsUd, natV], hh, hc⟩
 
-/-- Unpacks the `StarkVerifierOuterHop` inner/outer preset gate (`is_inner + is_outer = 1`):
-leaves the heap unchanged and proves `logFinalPolyLen ≤ 8 ∧ 1 ≤ maxLogArity ∧ maxLogArity ≤ 3`. -/
-private theorem narrow_preset_gate_ok {lb lfp mla nq qpb : Nat}
-    (hlb1 : 0 < lb) (hlb5 : lb < 5)
+/-- Unpacks the tightened `StarkVerifierOuterHop` inner/outer pinned preset gate
+(`is_inner + is_outer = 1`): leaves the heap unchanged and proves `outerHopPresetOk = true`
+(strictly `Preset.binary`, `Preset.balanced`, or `Preset.ultraZk`; rejects `Preset.fast` and all
+off-preset tuples). -/
+private theorem narrow_preset_gate_ok {lb ch lfp mla nq cpb qpb pin : Nat}
+    (hlb1 : 0 < lb) (hlb5 : lb < 5) (hcp32 : cpb ≤ 32)
     (clfp : Refine.Canon lfp) (cmla : Refine.Canon mla)
-    (cnq : Refine.Canon nq)
-    {vLb2 xT1 yI1 xT2 yI2 xT3 yI3 xT4 yI4 vIsInner vMla1 vQpb20
-      xL0 yL8 vLfp8 vLfpOk xM0 yM4 vMlaOk
-      vN55 vQ30 xQ1a yQ1b xQ1 vN58 vQ28 xQ2a yQ2b yQ2 xQ12 vN62 vQ24 xQ3a yQ3b yQ3 vOuterQ
-      vLb4 xLb4 xO2 xO3 vIsOuter vSum : SourceValue F}
-    {h0 mI1 mI2 mI3 mI4 mI5 mO1 mO2 mO3 mO4 mO5 mO6 mO7 mO8 mO9 mO10 mO11 : Heap F}
-    {c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 : List (Call F)}
+    (cnq : Refine.Canon nq) (ccpb : Refine.Canon cpb) (cqpb : Refine.Canon qpb)
+    {vIsInner xT1 yI1 xT2 yI2 xT3 yI3 xT4 yI4 vLb2 vMla1 vQpb20
+      vOuterQ xQ1 yQ2 xQ1a yQ1b vN55 vQ30 xQ2a yQ2b vN58 vQ28
+      vIsOuter xO4 xO3 yO4 xO2 yO3 xLb4 yO2 vLb4 vLfp8 vMla3 vSum : SourceValue F}
+    {h0 mI1 mI2 mI3 mI4 mI5 mO1 mO2 mO3 mO4 mO5 mO6 mO7 mO8 : Heap F}
+    {c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 : List (Call F)}
     (opLb2 : evalBinOp .sub (natV lb) (.field 2) = .ok vLb2)
     (ezLb2 : ObsFn NarrowRec.W "Fields::is_zero" [vLb2] h0 xT4 mI5 c1)
     (ezLfp0 : ObsFn NarrowRec.W "Fields::is_zero" [natV lfp] mI5 yI4 mI4 c2)
@@ -2674,38 +3123,31 @@ private theorem narrow_preset_gate_ok {lb lfp mla nq qpb : Nat}
     (opQpb20 : evalBinOp .sub (natV qpb) (.field 20) = .ok vQpb20)
     (ezQpb20 : ObsFn NarrowRec.W "Fields::is_zero" [vQpb20] mI2 yI1 mI1 c5)
     (opI4 : evalBinOp .mul xT1 yI1 = .ok vIsInner)
-    (ezLfp0' : ObsFn NarrowRec.W "Fields::is_zero" [natV lfp] mI1 xL0 mO2 c6)
-    (opLfp8 : evalBinOp .sub (natV lfp) (.field 8) = .ok vLfp8)
-    (ezLfp8 : ObsFn NarrowRec.W "Fields::is_zero" [vLfp8] mO2 yL8 mO1 c7)
-    (opLfpOk : evalBinOp .add xL0 yL8 = .ok vLfpOk)
-    (eltMla0 : ObsFn NarrowRec.W "UInt32::less_than_fields" [.field 0, natV mla] mO1 xM0 mO4 c8)
-    (eltMla4 : ObsFn NarrowRec.W "UInt32::less_than_fields" [natV mla, .field 4] mO4 yM4 mO3 c9)
-    (opMlaOk : evalBinOp .mul xM0 yM4 = .ok vMlaOk)
     (opN55 : evalBinOp .sub (natV nq) (.field 55) = .ok vN55)
-    (ezN55 : ObsFn NarrowRec.W "Fields::is_zero" [vN55] mO3 xQ1a mO8 c10)
+    (ezN55 : ObsFn NarrowRec.W "Fields::is_zero" [vN55] mI1 xQ1a mO4 c6)
     (opQ30 : evalBinOp .sub (natV qpb) (.field 30) = .ok vQ30)
-    (ezQ30 : ObsFn NarrowRec.W "Fields::is_zero" [vQ30] mO8 yQ1b mO7 c11)
+    (ezQ30 : ObsFn NarrowRec.W "Fields::is_zero" [vQ30] mO4 yQ1b mO3 c7)
     (opQ1 : evalBinOp .mul xQ1a yQ1b = .ok xQ1)
     (opN58 : evalBinOp .sub (natV nq) (.field 58) = .ok vN58)
-    (ezN58 : ObsFn NarrowRec.W "Fields::is_zero" [vN58] mO7 xQ2a mO9 c12)
+    (ezN58 : ObsFn NarrowRec.W "Fields::is_zero" [vN58] mO3 xQ2a mO5 c8)
     (opQ28 : evalBinOp .sub (natV qpb) (.field 28) = .ok vQ28)
-    (ezQ28 : ObsFn NarrowRec.W "Fields::is_zero" [vQ28] mO9 yQ2b mO6 c13)
+    (ezQ28 : ObsFn NarrowRec.W "Fields::is_zero" [vQ28] mO5 yQ2b mO2 c9)
     (opQ2 : evalBinOp .mul xQ2a yQ2b = .ok yQ2)
-    (opQ12 : evalBinOp .add xQ1 yQ2 = .ok xQ12)
-    (opN62 : evalBinOp .sub (natV nq) (.field 62) = .ok vN62)
-    (ezN62 : ObsFn NarrowRec.W "Fields::is_zero" [vN62] mO6 xQ3a mO10 c14)
-    (opQ24 : evalBinOp .sub (natV qpb) (.field 24) = .ok vQ24)
-    (ezQ24 : ObsFn NarrowRec.W "Fields::is_zero" [vQ24] mO10 yQ3b mO5 c15)
-    (opQ3 : evalBinOp .mul xQ3a yQ3b = .ok yQ3)
-    (opOuterQ : evalBinOp .add xQ12 yQ3 = .ok vOuterQ)
+    (opOuterQ : evalBinOp .add xQ1 yQ2 = .ok vOuterQ)
     (opLb4 : evalBinOp .sub (natV lb) (.field 4) = .ok vLb4)
-    (ezLb4 : ObsFn NarrowRec.W "Fields::is_zero" [vLb4] mO5 xLb4 mO11 c16)
-    (opO1 : evalBinOp .mul xLb4 vLfpOk = .ok xO2)
-    (opO2 : evalBinOp .mul xO2 vMlaOk = .ok xO3)
-    (opO3 : evalBinOp .mul xO3 vOuterQ = .ok vIsOuter)
+    (ezLb4 : ObsFn NarrowRec.W "Fields::is_zero" [vLb4] mO2 xLb4 mO8 c10)
+    (opLfp8 : evalBinOp .sub (natV lfp) (.field 8) = .ok vLfp8)
+    (ezLfp8 : ObsFn NarrowRec.W "Fields::is_zero" [vLfp8] mO8 yO2 mO7 c11)
+    (opO1 : evalBinOp .mul xLb4 yO2 = .ok xO2)
+    (opMla3 : evalBinOp .sub (natV mla) (.field 3) = .ok vMla3)
+    (ezMla3 : ObsFn NarrowRec.W "Fields::is_zero" [vMla3] mO7 yO3 mO6 c12)
+    (opO2 : evalBinOp .mul xO2 yO3 = .ok xO3)
+    (ezCpb0 : ObsFn NarrowRec.W "Fields::is_zero" [natV cpb] mO6 yO4 mO1 c13)
+    (opO3 : evalBinOp .mul xO3 yO4 = .ok xO4)
+    (opO4 : evalBinOp .mul xO4 vOuterQ = .ok vIsOuter)
     (opSum : evalBinOp .add vIsInner vIsOuter = .ok vSum)
     (hSum1 : vSum = .field 1) :
-    mO11 = h0 ∧ lfp ≤ 8 ∧ 1 ≤ mla ∧ mla ≤ 3 := by
+    mO1 = h0 ∧ outerHopPresetOk ⟨lb, ch, lfp, mla, nq, cpb, qpb, pin⟩ = true := by
   obtain ⟨rfl, rfl⟩ := nEqConstBit opLb2 ezLb2
   obtain ⟨rfl, rfl⟩ := nIsZeroBit ezLfp0
   obtain rfl := mul_eval opI1
@@ -2716,29 +3158,21 @@ private theorem narrow_preset_gate_ok {lb lfp mla nq qpb : Nat}
   obtain rfl := mul_eval opI3
   obtain ⟨rfl, rfl⟩ := nEqConstBit opQpb20 ezQpb20
   obtain rfl := mul_eval opI4
-  obtain ⟨rfl, rfl⟩ := nIsZeroBit ezLfp0'
-  obtain ⟨rfl, rfl⟩ := nEqConstBit opLfp8 ezLfp8
-  obtain rfl := add_eval opLfpOk
-  rw [vsk_natV_zero] at eltMla0
-  rw [vsk_natV_lit 4] at eltMla4
-  obtain ⟨rfl, rfl⟩ := nLtBit (canon_of_lt (by omega)) cmla eltMla0
-  obtain ⟨rfl, rfl⟩ := nLtBit cmla (canon_of_lt (by omega)) eltMla4
-  obtain rfl := mul_eval opMlaOk
   obtain ⟨rfl, rfl⟩ := nEqConstBit opN55 ezN55
   obtain ⟨rfl, rfl⟩ := nEqConstBit opQ30 ezQ30
   obtain rfl := mul_eval opQ1
   obtain ⟨rfl, rfl⟩ := nEqConstBit opN58 ezN58
   obtain ⟨rfl, rfl⟩ := nEqConstBit opQ28 ezQ28
   obtain rfl := mul_eval opQ2
-  obtain rfl := add_eval opQ12
-  obtain ⟨rfl, rfl⟩ := nEqConstBit opN62 ezN62
-  obtain ⟨rfl, rfl⟩ := nEqConstBit opQ24 ezQ24
-  obtain rfl := mul_eval opQ3
   obtain rfl := add_eval opOuterQ
   obtain ⟨rfl, rfl⟩ := nEqConstBit opLb4 ezLb4
+  obtain ⟨rfl, rfl⟩ := nEqConstBit opLfp8 ezLfp8
   obtain rfl := mul_eval opO1
+  obtain ⟨rfl, rfl⟩ := nEqConstBit opMla3 ezMla3
   obtain rfl := mul_eval opO2
+  obtain ⟨rfl, rfl⟩ := nIsZeroBit ezCpb0
   obtain rfl := mul_eval opO3
+  obtain rfl := mul_eval opO4
   obtain rfl := add_eval opSum
   have hF := Value.field.inj hSum1
   refine ⟨rfl, ?_⟩
@@ -2751,37 +3185,1049 @@ private theorem narrow_preset_gate_ok {lb lfp mla nq qpb : Nat}
   · have h22 : ((2 : Nat) : F) - 2 = 0 := by decide
     have h24 : ((2 : Nat) : F) - 4 ≠ 0 := by decide
     simp only [h22, h24, ↓reduceIte, zero_mul, add_zero, one_mul] at hF
-    have hlfp0 : (lfp : F) = 0 := by
-      by_contra hne
-      simp [hne] at hF
-    have hmla1 : (mla : F) - 1 = 0 := by
-      by_contra hne
-      simp [hne] at hF
+    have hlfp0 : (lfp : F) = 0 := by by_contra hne; simp [hne] at hF
+    have hmla1 : (mla : F) - 1 = 0 := by by_contra hne; simp [hne] at hF
+    have hnq127 : 127 < nq := by by_contra hne; simp [hne] at hF
+    have hqpb20 : (qpb : F) - 20 = 0 := by by_contra hne; simp [hne] at hF
     have hl0 : lfp = 0 := Refine.natCast_inj clfp (canon_of_lt (n := 0) (by omega)) (by simpa using hlfp0)
     have hm1 : mla = 1 :=
       Refine.natCast_inj cmla (canon_of_lt (n := 1) (by omega)) (by simpa using sub_eq_zero.mp hmla1)
-    omega
+    have hq20 : qpb = 20 :=
+      Refine.natCast_inj cqpb (canon_of_lt (n := 20) (by omega)) (by simpa using sub_eq_zero.mp hqpb20)
+    subst hl0 hm1 hq20
+    unfold outerHopPresetOk
+    simp [show 128 ≤ nq by omega, hcp32]
   · exact absurd (hne24 (by decide) (by decide)) id
   · have h42 : ((4 : Nat) : F) - 2 ≠ 0 := by decide
     have h44 : ((4 : Nat) : F) - 4 = 0 := by decide
     simp only [h42, h44, ↓reduceIte, zero_mul, zero_add, one_mul] at hF
-    have hlfp08 : (lfp : F) = 0 ∨ (lfp : F) - 8 = 0 := by
+    have hlfp8 : (lfp : F) - 8 = 0 := by by_contra hne; simp [hne] at hF
+    have hmla3 : (mla : F) - 3 = 0 := by by_contra hne; simp [hne] at hF
+    have hcpb0 : (cpb : F) = 0 := by by_contra hne; simp [hne] at hF
+    have hl8 : lfp = 8 :=
+      Refine.natCast_inj clfp (canon_of_lt (n := 8) (by omega)) (by simpa using sub_eq_zero.mp hlfp8)
+    have hm3 : mla = 3 :=
+      Refine.natCast_inj cmla (canon_of_lt (n := 3) (by omega)) (by simpa using sub_eq_zero.mp hmla3)
+    have hc0 : cpb = 0 :=
+      Refine.natCast_inj ccpb (canon_of_lt (n := 0) (by omega)) (by simpa using hcpb0)
+    subst hl8 hm3 hc0
+    simp only [hlfp8, hmla3, hcpb0, ↓reduceIte, one_mul] at hF
+    have hq55or58 : ((nq : F) - 55 = 0 ∧ (qpb : F) - 30 = 0) ∨
+        ((nq : F) - 58 = 0 ∧ (qpb : F) - 28 = 0) := by
+      by_cases h55 : (nq : F) - 55 = 0
+      · by_cases h30 : (qpb : F) - 30 = 0
+        · exact .inl ⟨h55, h30⟩
+        · simp only [h55, h30, ↓reduceIte, mul_zero, zero_add] at hF
+          have h58 : (nq : F) - 58 = 0 := by by_contra hne; simp [hne] at hF
+          have h28 : (qpb : F) - 28 = 0 := by by_contra hne; simp [hne] at hF
+          exact .inr ⟨h58, h28⟩
+      · simp only [h55, ↓reduceIte, zero_mul, zero_add] at hF
+        have h58 : (nq : F) - 58 = 0 := by by_contra hne; simp [hne] at hF
+        have h28 : (qpb : F) - 28 = 0 := by by_contra hne; simp [hne] at hF
+        exact .inr ⟨h58, h28⟩
+    rcases hq55or58 with ⟨h55, h30⟩ | ⟨h58, h28⟩
+    · have hnq55 : nq = 55 :=
+        Refine.natCast_inj cnq (canon_of_lt (n := 55) (by omega)) (by simpa using sub_eq_zero.mp h55)
+      have hq30 : qpb = 30 :=
+        Refine.natCast_inj cqpb (canon_of_lt (n := 30) (by omega)) (by simpa using sub_eq_zero.mp h30)
+      subst hnq55 hq30
+      simp [outerHopPresetOk]
+    · have hnq58 : nq = 58 :=
+        Refine.natCast_inj cnq (canon_of_lt (n := 58) (by omega)) (by simpa using sub_eq_zero.mp h58)
+      have hq28 : qpb = 28 :=
+        Refine.natCast_inj cqpb (canon_of_lt (n := 28) (by omega)) (by simpa using sub_eq_zero.mp h28)
+      subst hnq58 hq28
+      simp [outerHopPresetOk]
+
+/-! ### Refinement of preset-specific row budget & unified unsegmented-ROM 1-shard gate -/
+
+private def rowsBudgetBytes8 : U64Bytes := ⟨183, 109, 219, 198, 182, 109, 219, 6⟩
+private def rowsBudgetBytes10 : U64Bytes := ⟨119, 119, 119, 55, 68, 68, 68, 4⟩
+
+private theorem rowsBudgetBytes8_ok : U64Ok rowsBudgetBytes8 := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+
+private theorem rowsBudgetBytes10_ok : U64Ok rowsBudgetBytes10 := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+
+private theorem rowsBudgetBytes8_val : u64Nat rowsBudgetBytes8 = rowsBudgetNat8 := by decide
+private theorem rowsBudgetBytes10_val : u64Nat rowsBudgetBytes10 = rowsBudgetNat10 := by decide
+
+private theorem rowsBudgetBytes8_v :
+    (Value.tuple [.field 183, .field 109, .field 219, .field 198,
+                  .field 182, .field 109, .field 219, .field 6] : SourceValue F) =
+      u64V rowsBudgetBytes8 := by
+  simp [u64V, rowsBudgetBytes8, natV]
+
+private theorem rowsBudgetBytes10_v :
+    (Value.tuple [.field 119, .field 119, .field 119, .field 55,
+                  .field 68, .field 68, .field 68, .field 4] : SourceValue F) =
+      u64V rowsBudgetBytes10 := by
+  simp [u64V, rowsBudgetBytes10, natV]
+
+private theorem rows_budget_le_8_narrow_refines {x : U64Bytes} (hx : U64Ok x)
+    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "StarkVerifier::rows_budget_le_8" [u64V x] h r h' cs) :
+    h' = h ∧ r = natV (if u64Nat x ≤ rowsBudgetNat8 then 1 else 0) := by
+  obtain ⟨m, cs1, d, br, esub, hh, hop, -⟩ :=
+    NarrowRec.Obs.«StarkVerifier::rows_budget_le_8».obs ob
+  rw [rowsBudgetBytes8_v] at esub
+  obtain ⟨hr, rfl⟩ := u64_sub_with_borrow rowsBudgetBytes8_ok hx (transfer_aggr (ob := esub)).erase
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+  obtain ⟨-, rfl⟩ := hr
+  rw [Refine.StarkVerifier.sub_field] at hop
+  cases hop
+  refine ⟨hh, ?_⟩
+  rw [Refine.StarkVerifier.le_flag, rowsBudgetBytes8_val]
+
+private theorem rows_budget_le_10_narrow_refines {x : U64Bytes} (hx : U64Ok x)
+    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "StarkVerifier::rows_budget_le_10" [u64V x] h r h' cs) :
+    h' = h ∧ r = natV (if u64Nat x ≤ rowsBudgetNat10 then 1 else 0) := by
+  obtain ⟨m, cs1, d, br, esub, hh, hop, -⟩ :=
+    NarrowRec.Obs.«StarkVerifier::rows_budget_le_10».obs ob
+  rw [rowsBudgetBytes10_v] at esub
+  obtain ⟨hr, rfl⟩ := u64_sub_with_borrow rowsBudgetBytes10_ok hx (transfer_aggr (ob := esub)).erase
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+  obtain ⟨-, rfl⟩ := hr
+  rw [Refine.StarkVerifier.sub_field] at hop
+  cases hop
+  refine ⟨hh, ?_⟩
+  rw [Refine.StarkVerifier.le_flag, rowsBudgetBytes10_val]
+
+private theorem rows_budget_le_preset_narrow_refines {x : U64Bytes} {lb nq : Nat}
+    (hx : U64Ok x) (hlb : Refine.Canon lb) (hnq : Refine.Canon nq)
+    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "StarkVerifier::rows_budget_le_preset" [u64V x, natV lb, natV nq] h r h' cs) :
+    h' = h ∧ r = natV (if outerHopRowsBudgetNat lb nq ≠ 0 ∧ u64Nat x ≤ outerHopRowsBudgetNat lb nq then 1 else 0) := by
+  rcases NarrowRec.Obs.«StarkVerifier::rows_budget_le_preset».obs ob with
+    ⟨_, hlb2, erbl, -⟩ | ⟨_, _, hlb4, hnq58, erbl8, -⟩ |
+    ⟨_, _, hlb4, _, hnq55, erbl10, -⟩ | ⟨_, hlb4, hne58, hne55, hr, hh, -⟩ |
+    ⟨hne2, hne4, hr, hh, -⟩
+  · have h2 : lb = 2 := Refine.natCast_inj hlb (canon_of_lt (n := 2) (by omega)) (by simpa using Value.field.inj hlb2)
+    subst h2
+    obtain ⟨hh, hr⟩ := rows_budget_le_refines hx (transfer_aggr (ob := erbl)).erase
+    refine ⟨hh, ?_⟩
+    rw [hr]
+    have hnz : rowsBudgetNat ≠ 0 := by decide
+    simp [outerHopRowsBudgetNat, hnz]
+  · have h4 : lb = 4 := Refine.natCast_inj hlb (canon_of_lt (n := 4) (by omega)) (by simpa using Value.field.inj hlb4)
+    have h58 : nq = 58 := Refine.natCast_inj hnq (canon_of_lt (n := 58) (by omega)) (by simpa using Value.field.inj hnq58)
+    subst h4 h58
+    obtain ⟨hh, hr⟩ := rows_budget_le_8_narrow_refines hx erbl8
+    refine ⟨hh, ?_⟩
+    rw [hr]
+    have hnz : rowsBudgetNat8 ≠ 0 := by decide
+    simp [outerHopRowsBudgetNat, hnz]
+  · have h4 : lb = 4 := Refine.natCast_inj hlb (canon_of_lt (n := 4) (by omega)) (by simpa using Value.field.inj hlb4)
+    have h55 : nq = 55 := Refine.natCast_inj hnq (canon_of_lt (n := 55) (by omega)) (by simpa using Value.field.inj hnq55)
+    subst h4 h55
+    obtain ⟨hh, hr⟩ := rows_budget_le_10_narrow_refines hx erbl10
+    refine ⟨hh, ?_⟩
+    rw [hr]
+    have hnz : rowsBudgetNat10 ≠ 0 := by decide
+    simp [outerHopRowsBudgetNat, hnz]
+  · have h4 : lb = 4 := Refine.natCast_inj hlb (canon_of_lt (n := 4) (by omega)) (by simpa using Value.field.inj hlb4)
+    subst h4
+    have hne58' : nq ≠ 58 := fun e => hne58 (by subst e; rfl)
+    have hne55' : nq ≠ 55 := fun e => hne55 (by subst e; rfl)
+    have h0 : outerHopRowsBudgetNat 4 nq = 0 := by
+      unfold outerHopRowsBudgetNat; simp [hne58', hne55']
+    exact ⟨hh, by simp [hr, h0, natV]⟩
+  · have hne2' : lb ≠ 2 := fun e => hne2 (by subst e; rfl)
+    have hne4' : lb ≠ 4 := fun e => hne4 (by subst e; rfl)
+    have h0 : outerHopRowsBudgetNat lb nq = 0 := by
+      unfold outerHopRowsBudgetNat; simp [hne2', hne4']
+    exact ⟨hh, by simp [hr, h0, natV]⟩
+
+private theorem nFlagOne {x : Nat} (hx : x ≤ 1) (e : (natV x : SourceValue F) = .field 1) : x = 1 :=
+  Refine.natCast_inj (canon_of_lt (by omega)) (canon_of_lt (by omega)) (by simpa using Value.field.inj e)
+
+private theorem assert_row_budget_narrow_refines {S : SysKey} {H : ShardHeaderList}
+    {sv hv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hs : Refine.StarkVerifier.RepSys h S sv) (hok : SysOk S)
+    (hh : RepHeaders h H hv) (hlen : (headersL H).length < 2 ^ 56)
+    (hbb : batchBoundsOk S H = 1)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs) :
+    r = .field 1 ∧ h' = h ∧ outerHopRowBudgetOk S H = 1 ∧ rowBudgetOk S H = 1 := by
+  obtain ⟨pv, tv, cv, ov, iv, hsv, hpv, -, hc, -, -⟩ := hs
+  have hp := hpv
+  obtain ⟨hpv', clb, -, -, -, cnq, -, cqp, cpin⟩ := hpv
+  have hlc1 := (batchBoundsOk_one hbb).1
+  have hbr := (batchBoundsOk_one hbb).2
+  have eLenH : NarrowRec.Obs.Names.«Lists::length<ProofDeserialize::ShardHeader>» =
+      (Instance.mk "Lists::length" [.named "ProofDeserialize::ShardHeader" []]).symbol := by
+    decide +kernel
+  rcases NarrowRec.Obs.«StarkVerifier::assert_row_budget».obs ob with
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hsys, len, sub, isz, hr, hh', -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hsys, len, sub, isz, hne, unp, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _,
+      hsys, mlm, bbr, ff196, ca, mul2, fflen, cm, p1, p2, rbl, p3, bl, p4, hfin, hr, hh', -⟩
+  · -- no pinning, one shard
+    rw [hsv, hpv'] at hsys
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsys
+    obtain ⟨⟨-, -, -, -, -, -, -, hp0⟩, -, rfl, -, -⟩ := hsys
+    have hpin : S.params.pinning = 0 :=
+      Refine.natCast_inj cpin (canon_of_lt (by omega)) (by simpa using Value.field.inj hp0)
+    rw [eLenH] at len
+    obtain ⟨rfl, rfl⟩ := listLength_obs _ hh (transfer_aggr_sym (name := "Lists::length")
+      (targs := [.named "ProofDeserialize::ShardHeader" []]) (ob := len))
+    rw [Refine.StarkVerifier.sub_field] at sub; cases sub
+    obtain ⟨hv', rfl⟩ := Refine.StarkVerifier.fields_is_zero (transfer_aggr (ob := isz)).erase
+    have h1 : ((headersL H).length : F) = 1 := by
+      by_contra hne'
+      have : ((headersL H).length : F) - 1 ≠ 0 := sub_ne_zero.mpr hne'
+      simp [this] at hv'
+    have hn1 : (headersL H).length = 1 :=
+      Refine.natCast_inj (canon_of_lt (by omega)) (canon_of_lt (by omega)) (by simpa using h1)
+    have hrb : rowBudgetOk S H = 1 := by
+      unfold rowBudgetOk rowBudgetOkWithFloor; simp [hpin, Refine.StarkVerifier.shardHeaderListLen_eq, hn1]
+    exact ⟨hr, hh', by unfold outerHopRowBudgetOk; simp [hpin, hrb], hrb⟩
+  · -- no pinning, several shards
+    rw [hsv, hpv'] at hsys
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsys
+    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hp0⟩, -, rfl, -, -⟩ := hsys
+    have hpin : S.params.pinning = 0 :=
+      Refine.natCast_inj cpin (canon_of_lt (by omega)) (by simpa using Value.field.inj hp0)
+    rw [eLenH] at len
+    obtain ⟨rfl, rfl⟩ := listLength_obs _ hh (transfer_aggr_sym (name := "Lists::length")
+      (targs := [.named "ProofDeserialize::ShardHeader" []]) (ob := len))
+    rw [Refine.StarkVerifier.sub_field] at sub; cases sub
+    obtain ⟨rfl, rfl⟩ := Refine.StarkVerifier.fields_is_zero (transfer_aggr (ob := isz)).erase
+    have hn1 : (headersL H).length ≠ 1 := fun e => hne (by simp [e])
+    rw [← hp0, ← hpv'] at unp
+    obtain ⟨rfl, rfl, hu⟩ := assert_unpinned_shards_refines hp hc hok.2.2.2.2.1
+      hok.2.2.2.2.2.2.1 hok.2.2.2.2.2.2.2.2.1 hok.lookupCounts hok.lookupArgCounts
+      (transfer_aggr (ob := unp))
+    have hrb : rowBudgetOk S H = 1 := by
+      rw [rowBudgetOk_unpinned (by omega) (by rw [Refine.StarkVerifier.shardHeaderListLen_eq]; exact hn1)]
+      exact hu
+    exact ⟨rfl, rfl, by unfold outerHopRowBudgetOk; simp [hpin, hrb], hrb⟩
+  · -- pinning (preset-aware `L ∈ {5, 8, 10}`)
+    rw [hsv, hpv'] at hsys
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsys
+    obtain ⟨⟨rfl, -, -, -, rfl, -, -, hp1⟩, -, rfl, -, -⟩ := hsys
+    have hpin : S.params.pinning = 1 :=
+      Refine.natCast_inj cpin (canon_of_lt (by omega)) (by simpa using Value.field.inj hp1)
+    rw [show (Value.field 3 : SourceValue F) = natV 3 by simp [natV]] at mlm
+    obtain ⟨rfl, rfl, hlenm⟩ := message_len_max_refines S.circuits (by omega) hc
+      hok.lookupArgCounts (transfer_aggr (ob := mlm))
+    rw [u64_zero_V] at bbr
+    obtain ⟨rfl, hb⟩ := batch_budget_rows_refines H hc hh
+      (Refine.StarkVerifier.u64Ok_ofNat 0) (Refine.StarkVerifier.u64Ok_ofNat 0) hlc1
+      hbr (transfer_aggr (ob := bbr))
+    rw [u64Nat_ofNat (by omega)] at hb
+    simp only [budgetV, Value.tuple.injEq, List.cons.injEq, and_true] at hb
+    obtain ⟨rfl, rfl, rfl⟩ := hb
+    obtain ⟨f1, f2, f3⟩ := u64BudgetFold_lt (RowBudgetSpec.batchBudgetTerms S.circuits H) 0 0
+      (by omega) (by omega)
+    obtain ⟨rfl, rfl⟩ := from_field_lit 196608 (by rw [p_eq]; omega) (transfer_aggr (ob := ff196)).erase
+    obtain ⟨rfl, e1⟩ := checked_add_nat f2 (by omega) (transfer_aggr (ob := ca)).erase
+    obtain ⟨rfl, rfl⟩ := tuple2_inj e1
+    rw [show (Value.field 2 : SourceValue F) = natV 2 by simp [natV], natV_mul] at mul2
+    cases mul2
+    unfold natV at fflen
+    obtain ⟨-, rfl, rfl⟩ := from_field_nat (by rw [p_eq]; omega) (transfer_aggr (ob := fflen)).erase
+    obtain ⟨rfl, e2⟩ := checked_mul_nat (u64AddChecked_fst_lt _ _) (by omega) (transfer_aggr (ob := cm)).erase
+    obtain ⟨rfl, rfl⟩ := tuple2_inj e2
+    obtain ⟨rfl, rfl⟩ := rows_budget_le_preset_narrow_refines (Refine.StarkVerifier.u64Ok_ofNat _) clb cnq rbl
+    obtain ⟨rfl, rfl⟩ := budget_le_refines (Refine.StarkVerifier.u64Ok_ofNat _) (transfer_aggr (ob := bl)).erase
+    rw [natV_mul] at p1; cases p1
+    rw [natV_mul] at p2; cases p2
+    rw [natV_mul] at p3; cases p3
+    rw [natV_mul] at p4; cases p4
+    rw [u64Nat_ofNat f1, u64Nat_ofNat (u64MulChecked_fst_lt _ _)] at hfin
+    have hoh : outerHopRowBudgetOk S H = 1 := by
+      rw [outerHopRowBudgetOk_eq_u64 S H hpin]
+      refine nFlagOne ?_ hfin
+      have hf : ∀ a b : Nat, a ≤ 1 → b ≤ 1 → a * b ≤ 1 := fun a b ha hb => by
+        simpa using Nat.mul_le_mul ha hb
+      have hi : ∀ (c : Prop) [Decidable c], (if c then 1 else 0 : Nat) ≤ 1 := fun c _ => by
+        split <;> omega
+      exact hf _ _ (hf _ _ (hf _ _ (hf _ _ f3 (u64AddChecked_snd_le _ _))
+        (u64MulChecked_snd_le _ _)) (hi _)) (hi _)
+    exact ⟨hr, hh', hoh, outerHopRowBudgetOk_implies_rowBudgetOk hoh⟩
+
+private theorem nLookupNode_name :
+    NarrowRec.Obs.Names.«Lists::lookup<SystemDeserialize::SysNode>» =
+      (Instance.mk "Lists::lookup" [.named "SystemDeserialize::SysNode" []]).symbol := by
+  decide +kernel
+
+private theorem nFieldLength_name :
+    NarrowRec.Obs.Names.«Lists::length<Field>» =
+      (Instance.mk "Lists::length" [.field]).symbol := by
+  decide +kernel
+
+private theorem nHeadersLength_name :
+    NarrowRec.Obs.Names.«Lists::length<ProofDeserialize::ShardHeader>» =
+      (Instance.mk "Lists::length" [.named "ProofDeserialize::ShardHeader" []]).symbol := by
+  decide +kernel
+
+private theorem nNode_is_neg_mult_refines {ns : SysNodeList} {i : Nat}
+    {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hns : RepSysNodes h ns v) (hi : Refine.Canon i)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::node_is_neg_mult" [v, natV i] h r h' cs) :
+    h' = h ∧ i < (sysNodesL ns).length ∧ r = natV (if sysNodeIsNegMult ns i then 1 else 0) := by
+  have hns' : RepList (nodeEnumName (.named "SystemDeserialize::SysNode" [])) Refine.StarkVerifier.RepSysNode h
+      (sysNodesL ns) v := hns
+  rcases NarrowRec.Obs.«StarkVerifier::node_is_neg_mult».obs ob with
+    ⟨_, _, _, elu, hr, hh, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, elu, enc, ez, hmul, -⟩ |
+    ⟨_, _, _, elu, hneNeg, hneSub, hr, hh, -⟩
+  · rw [nLookupNode_name] at elu
+    obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+      (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+    rw [← sysNodeLookup_get ns i hlt] at hn
+    cases hnd : sysNodeLookup ns i with
+    | neg a =>
+      refine ⟨hh, hlt, ?_⟩
+      simp [hr, sysNodeIsNegMult, hnd, natV]
+    | _ =>
+      rw [hnd] at hn
+      simp only [Refine.StarkVerifier.RepSysNode] at hn
+      try (obtain ⟨hn, -⟩ := hn)
+      simp at hn
+  · rw [nLookupNode_name] at elu
+    obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+      (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+    rw [← sysNodeLookup_get ns i hlt] at hn
+    cases hnd : sysNodeLookup ns i with
+    | sub z b =>
+      rw [hnd] at hn
+      obtain ⟨heq, hz, -⟩ := hn
+      simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      obtain ⟨rfl, _, hnc, hcc⟩ := node_const_opt_refines hns hz (transfer_aggr (ob := enc))
+      simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hnc
+      obtain ⟨rfl, rfl⟩ := hnc
+      obtain ⟨rfl, hh⟩ := nIsZeroBit ez
+      rw [natV, Refine.StarkVerifier.mul_field] at hmul
+      cases hmul
+      refine ⟨hh, hlt, ?_⟩
+      unfold sysNodeIsNegMult
+      rw [hnd]
+      cases hnz : sysNodeLookup ns z with
+      | const c =>
+        simp only [nodeConst, hnz] at hcc ⊢
+        by_cases hc0 : c = 0
+        · subst hc0; simp [natV]
+        · have hc0F : (c : F) ≠ 0 := fun e => hc0
+            (Refine.natCast_inj hcc (canon_of_lt (n := 0) (by omega)) (by simpa using e))
+          simp [hc0, hc0F, natV]
+      | _ =>
+        simp [nodeConst, hnz, natV]
+    | _ =>
+      rw [hnd] at hn
+      simp only [Refine.StarkVerifier.RepSysNode] at hn
+      try (obtain ⟨hn, -⟩ := hn)
+      simp at hn
+  · rw [nLookupNode_name] at elu
+    obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+      (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+    rw [← sysNodeLookup_get ns i hlt] at hn
+    refine ⟨hh, hlt, ?_⟩
+    cases hnd : sysNodeLookup ns i with
+    | neg a =>
+      rw [hnd] at hn
+      exact absurd hn.1 (hneNeg _ rfl)
+    | sub a b =>
+      rw [hnd] at hn
+      exact absurd hn.1 (hneSub _ rfl)
+    | _ =>
+      simp [hr, sysNodeIsNegMult, hnd, natV]
+
+private theorem nLookup_is_rom_pull_refines {ns : SysNodeList} {lk : SysLookup}
+    {vn vl r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hns : RepSysNodes h ns vn) (hlk : Refine.StarkVerifier.RepSysLookup h lk vl)
+    (hargLen : lk.args.toL.length < 2 ^ 16)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::lookup_is_rom_pull" [vn, vl] h r h' cs) :
+    h' = h ∧ r = natV (if sysLookupIsRomPull ns lk then 1 else 0) := by
+  obtain ⟨av, hlv, hm, ha⟩ := hlk
+  have eF : NarrowRec.Obs.Names.«Lists::Node<Field>» =
+      MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» := by decide +kernel
+  have eFRep : MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» =
+      nodeEnumName .field := by decide +kernel
+  rcases NarrowRec.Obs.«StarkVerifier::lookup_is_rom_pull».obs ob with
+    ⟨_, _, _, _, hmk, eneg, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      hmk, eneg, hne0, ld0, ld1, ld2, enc0, enc1, elen3, hadd3, hmul01, hsub2, ez2, hmul2, haddw, hsubl, ezl, hmul3, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, hmk, eneg, hne0, ld0, ld1, ld2, hneCons, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, hmk, eneg, hne0, ld0, ld1, hneCons, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, hmk, eneg, hne0, ld0, hneCons, hr, hh, -⟩
+  · rw [hlv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl⟩ := hmk
+    obtain ⟨rfl, -, hres⟩ := nNode_is_neg_mult_refines hns hm eneg
+    have hnm : sysNodeIsNegMult ns lk.multNode = false := by
+      cases hb : sysNodeIsNegMult ns lk.multNode
+      · rfl
+      · rw [hb] at hres; simp [natV] at hres
+    exact ⟨hh, by simp [hr, sysLookupIsRomPull, hnm, natV]⟩
+  · rw [hlv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl⟩ := hmk
+    obtain ⟨rfl, -, hres⟩ := nNode_is_neg_mult_refines hns hm eneg
+    have hnm : sysNodeIsNegMult ns lk.multNode = true := by
+      cases hb : sysNodeIsNegMult ns lk.multNode
+      · rw [hb] at hres; simp [natV] at hres; exact absurd hres hne0
+      · rfl
+    rw [eF] at ld0 ld1 ld2
+    obtain ⟨a0, r1, hargs0, rfl, ha0c, hr1⟩ := natL_cons ha ld0
+    obtain ⟨a1, r2, rfl, rfl, ha1c, hr2⟩ := natL_cons hr1 ld1
+    obtain ⟨a2, r3, rfl, rfl, _, hr3⟩ := natL_cons hr2 ld2
+    obtain ⟨rfl, _, hnc0, hc0⟩ := node_const_opt_refines hns ha0c (transfer_aggr (ob := enc0))
+    obtain ⟨rfl, _, hnc1, hc1⟩ := node_const_opt_refines hns ha1c (transfer_aggr (ob := enc1))
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hnc0 hnc1
+    obtain ⟨rfl, rfl⟩ := hnc0
+    obtain ⟨rfl, rfl⟩ := hnc1
+    rw [nFieldLength_name] at elen3
+    obtain ⟨rfl, rfl⟩ := listLength_obs _ hr3 (transfer_aggr_sym (name := "Lists::length")
+      (targs := [.field]) (ob := elen3))
+    rw [Refine.StarkVerifier.add_field] at hadd3; cases hadd3
+    rw [natV_mul] at hmul01; cases hmul01
+    obtain ⟨rfl, rfl⟩ := nEqConstBit hsub2 ez2
+    rw [natV, Refine.StarkVerifier.mul_field] at hmul2; cases hmul2
+    rw [natV, Refine.StarkVerifier.add_field] at haddw; cases haddw
+    obtain ⟨rfl, hh⟩ := nEqConstBit hsubl ezl
+    rw [Refine.StarkVerifier.mul_field] at hmul3; cases hmul3
+    refine ⟨hh, ?_⟩
+    have hr3len : natListLen r3 = r3.toL.length := by
+      have aux : ∀ l : NatList, natListLen l = l.toL.length := fun l => by
+        induction l with
+        | nil => rfl
+        | cons _ t ih => simp [natListLen, NatList.toL, ih]; omega
+      exact aux r3
+    have hr3lt : r3.toL.length < 2 ^ 16 := by rw [hargs0] at hargLen; simp [NatList.toL] at hargLen; omega
+    unfold sysLookupIsRomPull
+    simp only [hnm, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hargs0, hr3len]
+    cases hn0 : sysNodeLookup ns a0 <;> cases hn1 : sysNodeLookup ns a1 <;>
+      simp only [nodeConst, hn0, hn1, Nat.cast_zero, Nat.cast_one, zero_mul, one_mul, mul_zero] at hc0 hc1 ⊢
+    case const.const c0 w =>
+      have h2eq : ((c0 : F) - 2 = 0) ↔ c0 = 2 := by
+        constructor
+        · intro h0
+          exact Refine.natCast_inj hc0 (canon_of_lt (n := 2) (by omega)) (by simpa using sub_eq_zero.mp h0)
+        · rintro rfl; simp
+      have hweq : ((w : F) + 3 - (3 + (r3.toL.length : F)) = 0) ↔ w + 3 = 3 + r3.toL.length := by
+        have heq1 : (w : F) + 3 - (3 + (r3.toL.length : F)) = (w : F) - (r3.toL.length : F) := by ring
+        rw [heq1]
+        constructor
+        · intro h0
+          have hw := Refine.natCast_inj hc1 (canon_of_lt (by omega)) (sub_eq_zero.mp h0)
+          omega
+        · intro hw
+          have : w = r3.toL.length := by omega
+          subst this; simp
+      by_cases h2 : c0 = 2 <;> by_cases hw : w + 3 = 3 + r3.toL.length
+      · simp [h2, hw, hweq.2 hw, natV]
+      · simp [h2, hw, mt hweq.1 hw, natV]
+      · simp [h2, hw, mt h2eq.1 h2, natV]
+      · simp [h2, hw, mt h2eq.1 h2, natV]
+    all_goals simp [natV]
+  · rw [hlv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl⟩ := hmk
+    obtain ⟨rfl, -, -⟩ := nNode_is_neg_mult_refines hns hm eneg
+    rw [eF] at ld0 ld1 hneCons
+    obtain ⟨a0, r1, hargs0, -, -, hr1⟩ := natL_cons ha ld0
+    obtain ⟨a1, r2, rfl, -, -, hr2⟩ := natL_cons hr1 ld1
+    cases r2 with
+    | nil => exact ⟨hh, by simp [hr, sysLookupIsRomPull, hargs0, natV]⟩
+    | cons _ _ =>
+      rw [eFRep] at hneCons
+      rcases Refine.StarkVerifier.repList_load hr2 ld2 with ⟨hnil, _⟩ | ⟨_, _, _, _, _, heq, _, _⟩
+      · simp [NatList.toL] at hnil
+      · exact absurd heq (hneCons _ rfl)
+  · rw [hlv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl⟩ := hmk
+    obtain ⟨rfl, -, -⟩ := nNode_is_neg_mult_refines hns hm eneg
+    rw [eF] at ld0 hneCons
+    obtain ⟨a0, r1, hargs0, -, -, hr1⟩ := natL_cons ha ld0
+    cases r1 with
+    | nil => exact ⟨hh, by simp [hr, sysLookupIsRomPull, hargs0, natV]⟩
+    | cons _ _ =>
+      rw [eFRep] at hneCons
+      rcases Refine.StarkVerifier.repList_load hr1 ld1 with ⟨hnil, _⟩ | ⟨_, _, _, _, _, heq, _, _⟩
+      · simp [NatList.toL] at hnil
+      · exact absurd heq (hneCons _ rfl)
+  · rw [hlv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl⟩ := hmk
+    obtain ⟨rfl, -, -⟩ := nNode_is_neg_mult_refines hns hm eneg
+    rw [eF] at hneCons
+    cases hargs : lk.args with
+    | nil => exact ⟨hh, by simp [hr, sysLookupIsRomPull, hargs, natV]⟩
+    | cons _ _ =>
+      rw [hargs] at ha
+      rw [eFRep] at hneCons
+      rcases Refine.StarkVerifier.repList_load ha ld0 with ⟨hnil, _⟩ | ⟨_, _, _, _, _, heq, _, _⟩
+      · simp [NatList.toL] at hnil
+      · exact absurd heq (hneCons _ rfl)
+
+private theorem nCircuit_has_rom_pull_refines (lks : SysLookupList) :
+    ∀ {ns : SysNodeList} {vn vl r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      RepSysNodes h ns vn → RepSysLookups h lks vl →
+      (∀ lk ∈ lookupsL lks, lk.args.toL.length < 2 ^ 16) →
+      ObsFn NarrowRec.W "StarkVerifier::circuit_has_rom_pull" [vn, vl] h r h' cs →
+      h' = h ∧ r = natV (if sysCircuitHasRomPull ns lks then 1 else 0) := by
+  have eL : NarrowRec.Obs.Names.«Lists::Node<SystemDeserialize::SysLookup>» =
+      MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<SystemDeserialize::SysLookup>» := by
+    decide +kernel
+  induction lks with
+  | nil =>
+    intro ns vn vl r h h' cs hns hl _ ob
+    rcases NarrowRec.Obs.«StarkVerifier::circuit_has_rom_pull».obs ob with
+      ⟨ld, hr, hh, -⟩ | ⟨_, _, _, _, ld, -⟩ | ⟨_, _, _, _, _, _, ld, -⟩
+    · exact ⟨hh, by simp [hr, sysCircuitHasRomPull, natV]⟩
+    · rw [eL] at ld; obtain ⟨_, _, he, -⟩ := lkL_cons hl ld; cases he
+    · rw [eL] at ld; obtain ⟨_, _, he, -⟩ := lkL_cons hl ld; cases he
+  | cons lk0 rest0 ih =>
+    intro ns vn vl r h h' cs hns hl hlen ob
+    rcases NarrowRec.Obs.«StarkVerifier::circuit_has_rom_pull».obs ob with
+      ⟨ld, -⟩ | ⟨_, _, _, _, ld, e1, hr, hh, -⟩ | ⟨_, _, _, _, _, _, ld, e1, hne1, erec, -⟩
+    · rw [eL] at ld; cases lkL_nil hl ld
+    · rw [eL] at ld
+      obtain ⟨lk, rest, he, hlk, -⟩ := lkL_cons hl ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nLookup_is_rom_pull_refines hns hlk (hlen lk0 (by simp [lookupsL])) e1
+      have htrue : sysLookupIsRomPull ns lk0 = true := by
+        cases hb : sysLookupIsRomPull ns lk0
+        · rw [hb] at hres; simp [natV] at hres
+        · rfl
+      exact ⟨hh, by simp [hr, sysCircuitHasRomPull, htrue, natV]⟩
+    · rw [eL] at ld
+      obtain ⟨lk, rest, he, hlk, hrest⟩ := lkL_cons hl ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nLookup_is_rom_pull_refines hns hlk (hlen lk0 (by simp [lookupsL])) e1
+      have hfalse : sysLookupIsRomPull ns lk0 = false := by
+        cases hb : sysLookupIsRomPull ns lk0
+        · rfl
+        · rw [hb] at hres; simp [natV] at hres; exact absurd hres hne1
+      obtain ⟨hh, hr⟩ := ih hns hrest (fun lk' hm => hlen lk' (by simp [lookupsL, hm])) erec
+      exact ⟨hh, by simp [hr, sysCircuitHasRomPull, hfalse]⟩
+
+private theorem nNode_refs_main_refines {ns : SysNodeList} (hOk : NodesOk ns) :
+    ∀ (i : Nat) {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      RepSysNodes h ns v → Refine.Canon i →
+      ObsFn NarrowRec.W "StarkVerifier::node_refs_main" [v, natV i] h r h' cs →
+      h' = h ∧ r = natV (if sysNodeRefsMain ns i then 1 else 0) := by
+  intro i
+  induction i using Nat.strong_induction_on with
+  | _ i ih =>
+    intro v r h h' cs hns hi ob
+    have hns' : RepList (nodeEnumName (.named "SystemDeserialize::SysNode" [])) Refine.StarkVerifier.RepSysNode h
+        (sysNodesL ns) v := hns
+    have hlenEq : (sysNodesL ns).length = sysNodeListLen ns := by
+      have aux : ∀ l : SysNodeList, (sysNodesL l).length = sysNodeListLen l := fun l => by
+        induction l with
+        | nil => rfl
+        | cons _ t iht => simp [sysNodesL, sysNodeListLen, iht]; omega
+      exact aux ns
+    rcases NarrowRec.Obs.«StarkVerifier::node_refs_main».obs ob with
+      ⟨_, _, _, _, _, _, _, elu, hsub1, ez1, -⟩ |
+      ⟨_, _, _, _, _, _, elu, ea, hr, hh, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, elu, ea, hne1, eb, -⟩ |
+      ⟨_, _, _, _, _, _, elu, ea, hr, hh, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, elu, ea, hne1, eb, -⟩ |
+      ⟨_, _, _, _, _, _, elu, ea, hr, hh, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, elu, ea, hne1, eb, -⟩ |
+      ⟨_, _, _, _, elu, ea, -⟩ |
+      ⟨_, _, _, elu, hneV, hneA, hneS, hneM, hneN, hr, hh, -⟩
+    · -- Var
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      cases hnd : sysNodeLookup ns i with
+      | var src off idx =>
+        rw [hnd] at hn
+        obtain ⟨heq, hsrc, -, -⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl, rfl⟩ := heq
+        obtain ⟨rfl, hh⟩ := nEqConstBit hsub1 ez1
+        refine ⟨hh, ?_⟩
+        unfold sysNodeRefsMain sysNodeRefsMainFuel
+        rw [hnd]
+        by_cases h1 : src = 1
+        · subst h1; simp [natV]
+        · have h1F : (src : F) - 1 ≠ 0 := fun e => h1
+            (Refine.natCast_inj hsrc (canon_of_lt (n := 1) (by omega)) (by simpa using sub_eq_zero.mp e))
+          simp [h1, h1F, natV]
+      | _ =>
+        rw [hnd] at hn
+        simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Add_n1
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | add a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1
+        obtain ⟨heq, ha, -⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hres⟩ := ih a ha_lt hns ha ea
+        have htrue : sysNodeRefsMain ns a = true := by
+          cases hb' : sysNodeRefsMain ns a
+          · rw [hb'] at hres; simp [natV] at hres
+          · rfl
+        refine ⟨hh, ?_⟩
+        rw [hr]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt, htrue]
+        simp [natV]
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Add_other
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | add a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1; have hb_lt : b < i := hndOk.2
+        obtain ⟨heq, ha, hb⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hresa⟩ := ih a ha_lt hns ha ea
+        have hfa : sysNodeRefsMain ns a = false := by
+          cases hb' : sysNodeRefsMain ns a
+          · rfl
+          · rw [hb'] at hresa; simp [natV] at hresa; exact absurd hresa hne1
+        obtain ⟨hh, hresb⟩ := ih b hb_lt hns hb eb
+        refine ⟨hh, ?_⟩
+        rw [hresb]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt,
+            sysNodeRefsMainFuel_eq_of_ge hOk b (by omega) hb_lt, hfa]
+        rfl
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Sub_n1
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | sub a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1
+        obtain ⟨heq, ha, -⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hres⟩ := ih a ha_lt hns ha ea
+        have htrue : sysNodeRefsMain ns a = true := by
+          cases hb' : sysNodeRefsMain ns a
+          · rw [hb'] at hres; simp [natV] at hres
+          · rfl
+        refine ⟨hh, ?_⟩
+        rw [hr]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt, htrue]
+        simp [natV]
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Sub_other
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | sub a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1; have hb_lt : b < i := hndOk.2
+        obtain ⟨heq, ha, hb⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hresa⟩ := ih a ha_lt hns ha ea
+        have hfa : sysNodeRefsMain ns a = false := by
+          cases hb' : sysNodeRefsMain ns a
+          · rfl
+          · rw [hb'] at hresa; simp [natV] at hresa; exact absurd hresa hne1
+        obtain ⟨hh, hresb⟩ := ih b hb_lt hns hb eb
+        refine ⟨hh, ?_⟩
+        rw [hresb]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt,
+            sysNodeRefsMainFuel_eq_of_ge hOk b (by omega) hb_lt, hfa]
+        rfl
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Mul_n1
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | mul a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1
+        obtain ⟨heq, ha, -⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hres⟩ := ih a ha_lt hns ha ea
+        have htrue : sysNodeRefsMain ns a = true := by
+          cases hb' : sysNodeRefsMain ns a
+          · rw [hb'] at hres; simp [natV] at hres
+          · rfl
+        refine ⟨hh, ?_⟩
+        rw [hr]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt, htrue]
+        simp [natV]
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Mul_other
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | mul a b =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk.1; have hb_lt : b < i := hndOk.2
+        obtain ⟨heq, ha, hb⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        obtain ⟨rfl, hresa⟩ := ih a ha_lt hns ha ea
+        have hfa : sysNodeRefsMain ns a = false := by
+          cases hb' : sysNodeRefsMain ns a
+          · rfl
+          · rw [hb'] at hresa; simp [natV] at hresa; exact absurd hresa hne1
+        obtain ⟨hh, hresb⟩ := ih b hb_lt hns hb eb
+        refine ⟨hh, ?_⟩
+        rw [hresb]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt,
+            sysNodeRefsMainFuel_eq_of_ge hOk b (by omega) hb_lt, hfa]
+        rfl
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- Neg
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      have hid : i < sysNodeListLen ns := hlenEq ▸ hlt
+      have hndOk := hOk i hid
+      cases hnd : sysNodeLookup ns i with
+      | neg a =>
+        rw [hnd] at hn hndOk
+        have ha_lt : a < i := hndOk
+        obtain ⟨heq, ha⟩ := hn
+        simp only [sysNodeE, Value.construct.injEq, List.cons.injEq, and_true, true_and] at heq
+        obtain ⟨rfl⟩ := heq
+        obtain ⟨hh, hres⟩ := ih a ha_lt hns ha ea
+        refine ⟨hh, ?_⟩
+        rw [hres]
+        simp only [sysNodeRefsMain, sysNodeRefsMainFuel, hnd]
+        rw [sysNodeRefsMainFuel_eq_of_ge hOk a (by omega) ha_lt]
+        rfl
+      | _ =>
+        rw [hnd] at hn; simp only [Refine.StarkVerifier.RepSysNode] at hn
+        try (obtain ⟨hn, -⟩ := hn)
+        simp at hn
+    · -- other
+      rw [nLookupNode_name] at elu
+      obtain ⟨rfl, hlt, hn⟩ := listLookup_obs _ hi hns' (transfer_aggr_sym (name := "Lists::lookup")
+        (targs := [.named "SystemDeserialize::SysNode" []]) (ob := elu))
+      rw [← sysNodeLookup_get ns i hlt] at hn
+      refine ⟨hh, ?_⟩
+      cases hnd : sysNodeLookup ns i with
+      | var _ _ _ => rw [hnd] at hn; exact absurd hn.1 (hneV _ rfl)
+      | add _ _ => rw [hnd] at hn; exact absurd hn.1 (hneA _ rfl)
+      | sub _ _ => rw [hnd] at hn; exact absurd hn.1 (hneS _ rfl)
+      | mul _ _ => rw [hnd] at hn; exact absurd hn.1 (hneM _ rfl)
+      | neg _ => rw [hnd] at hn; exact absurd hn.1 (hneN _ rfl)
+      | _ => simp [hr, sysNodeRefsMain, sysNodeRefsMainFuel, hnd, natV]
+
+private theorem nArgs_ref_main_refines (args : NatList) :
+    ∀ {ns : SysNodeList} {vn va r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      NodesOk ns → RepSysNodes h ns vn → RepNatList h args va →
+      ObsFn NarrowRec.W "StarkVerifier::args_ref_main" [vn, va] h r h' cs →
+      h' = h ∧ r = natV (if sysArgsRefMain ns args then 1 else 0) := by
+  have eF : NarrowRec.Obs.Names.«Lists::Node<Field>» =
+      MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» := by decide +kernel
+  induction args with
+  | nil =>
+    intro ns vn va r h h' cs _ _ ha ob
+    rcases NarrowRec.Obs.«StarkVerifier::args_ref_main».obs ob with
+      ⟨ld, hr, hh, -⟩ | ⟨_, _, _, _, ld, -⟩ | ⟨_, _, _, _, _, _, ld, -⟩
+    · exact ⟨hh, by simp [hr, sysArgsRefMain, natV]⟩
+    · rw [eF] at ld; obtain ⟨_, _, he, -⟩ := natL_cons ha ld; cases he
+    · rw [eF] at ld; obtain ⟨_, _, he, -⟩ := natL_cons ha ld; cases he
+  | cons a0 rest0 ih =>
+    intro ns vn va r h h' cs hOk hns ha ob
+    rcases NarrowRec.Obs.«StarkVerifier::args_ref_main».obs ob with
+      ⟨ld, -⟩ | ⟨_, _, _, _, ld, e1, hr, hh, -⟩ | ⟨_, _, _, _, _, _, ld, e1, hne1, erec, -⟩
+    · rw [eF] at ld; cases natL_nil ha ld
+    · rw [eF] at ld
+      obtain ⟨a, rest, he, rfl, hac, -⟩ := natL_cons ha ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nNode_refs_main_refines hOk a0 hns hac e1
+      have htrue : sysNodeRefsMain ns a0 = true := by
+        cases hb : sysNodeRefsMain ns a0
+        · rw [hb] at hres; simp [natV] at hres
+        · rfl
+      exact ⟨hh, by simp [hr, sysArgsRefMain, htrue, natV]⟩
+    · rw [eF] at ld
+      obtain ⟨a, rest, he, rfl, hac, hrest⟩ := natL_cons ha ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nNode_refs_main_refines hOk a0 hns hac e1
+      have hfalse : sysNodeRefsMain ns a0 = false := by
+        cases hb : sysNodeRefsMain ns a0
+        · rfl
+        · rw [hb] at hres; simp [natV] at hres; exact absurd hres hne1
+      obtain ⟨hh, hr⟩ := ih hOk hns hrest erec
+      exact ⟨hh, by simp [hr, sysArgsRefMain, hfalse]⟩
+
+private theorem nLookups_ref_main_arg_refines (lks : SysLookupList) :
+    ∀ {ns : SysNodeList} {vn vl r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      NodesOk ns → RepSysNodes h ns vn → RepSysLookups h lks vl →
+      ObsFn NarrowRec.W "StarkVerifier::lookups_ref_main_arg" [vn, vl] h r h' cs →
+      h' = h ∧ r = natV (if sysLookupsRefMainArg ns lks then 1 else 0) := by
+  have eL : NarrowRec.Obs.Names.«Lists::Node<SystemDeserialize::SysLookup>» =
+      MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<SystemDeserialize::SysLookup>» := by
+    decide +kernel
+  induction lks with
+  | nil =>
+    intro ns vn vl r h h' cs _ _ hl ob
+    rcases NarrowRec.Obs.«StarkVerifier::lookups_ref_main_arg».obs ob with
+      ⟨ld, hr, hh, -⟩ | ⟨_, _, _, _, _, ld, -⟩ | ⟨_, _, _, _, _, _, _, ld, -⟩
+    · exact ⟨hh, by simp [hr, sysLookupsRefMainArg, natV]⟩
+    · rw [eL] at ld; obtain ⟨_, _, he, -⟩ := lkL_cons hl ld; cases he
+    · rw [eL] at ld; obtain ⟨_, _, he, -⟩ := lkL_cons hl ld; cases he
+  | cons lk0 rest0 ih =>
+    intro ns vn vl r h h' cs hOk hns hl ob
+    rcases NarrowRec.Obs.«StarkVerifier::lookups_ref_main_arg».obs ob with
+      ⟨ld, -⟩ | ⟨_, _, _, _, _, ld, e1, hr, hh, -⟩ | ⟨_, _, _, _, _, _, _, ld, e1, hne1, erec, -⟩
+    · rw [eL] at ld; cases lkL_nil hl ld
+    · rw [eL] at ld
+      obtain ⟨lk, rest, he, ⟨av, hlv, -, ha⟩, -⟩ := lkL_cons hl ld
+      cases he
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
+      obtain ⟨-, rfl⟩ := hlv
+      obtain ⟨rfl, hres⟩ := nArgs_ref_main_refines lk0.args hOk hns ha e1
+      have htrue : sysArgsRefMain ns lk0.args = true := by
+        cases hb : sysArgsRefMain ns lk0.args
+        · rw [hb] at hres; simp [natV] at hres
+        · rfl
+      exact ⟨hh, by simp [hr, sysLookupsRefMainArg, htrue, natV]⟩
+    · rw [eL] at ld
+      obtain ⟨lk, rest, he, ⟨av, hlv, -, ha⟩, hrest⟩ := lkL_cons hl ld
+      cases he
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
+      obtain ⟨-, rfl⟩ := hlv
+      obtain ⟨rfl, hres⟩ := nArgs_ref_main_refines lk0.args hOk hns ha e1
+      have hfalse : sysArgsRefMain ns lk0.args = false := by
+        cases hb : sysArgsRefMain ns lk0.args
+        · rfl
+        · rw [hb] at hres; simp [natV] at hres; exact absurd hres hne1
+      obtain ⟨hh, hr⟩ := ih hOk hns hrest erec
+      exact ⟨hh, by simp [hr, sysLookupsRefMainArg, hfalse]⟩
+
+private theorem nCircuitMemsegWidth_bit (ns : SysNodeList) :
+    ∀ (lks : SysLookupList), (circuitMemsegWidth ns lks).fst = 0 ∨ (circuitMemsegWidth ns lks).fst = 1
+  | .nil => .inl rfl
+  | .cons lk rest => by
+    unfold circuitMemsegWidth
+    dsimp only
+    split_ifs with h
+    · exact .inr (by simpa using h)
+    · exact nCircuitMemsegWidth_bit ns rest
+
+private theorem nCircuit_has_unsegmented_rom_refines {c : SysCircuit}
+    {vc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hc : Refine.StarkVerifier.RepSysCircuit h c vc) (hOk : NodesOk c.nodes)
+    (hargLen : ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::circuit_has_unsegmented_rom" [vc] h r h' cs) :
+    h' = h ∧ r = natV (if sysCircuitHasUnsegmentedRom c then 1 else 0) := by
+  obtain ⟨nv, zv, lv, hcv, -, -, -, -, -, cph, -, hns, -, hlks⟩ := hc
+  rcases NarrowRec.Obs.«StarkVerifier::circuit_has_unsegmented_rom».obs ob with
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hmk, emem, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hmk, emem, hne1, erom, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hmk, emem, hne1, erom, hneR, hr, hh, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hmk, emem, hne1, erom, hneR, hnePh, emain, -⟩
+  · rw [hcv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, -, -, -, rfl, -, -, -, -, -⟩ := hmk
+    obtain ⟨rfl, hmw, -⟩ := circuit_memseg_width_refines c.nodes c.lookups hns hlks (transfer_aggr (ob := emem))
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hmw
+    have h1 : (circuitMemsegWidth c.nodes c.lookups).fst = 1 := by
+      rcases nCircuitMemsegWidth_bit c.nodes c.lookups with h0 | h1
+      · rw [h0] at hmw; simp [natV] at hmw
+      · exact h1
+    exact ⟨hh, by simp [hr, sysCircuitHasUnsegmentedRom, h1, natV]⟩
+  · rw [hcv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, -, -, -, rfl, -, -, -, -, -⟩ := hmk
+    obtain ⟨rfl, hmw, -⟩ := circuit_memseg_width_refines c.nodes c.lookups hns hlks (transfer_aggr (ob := emem))
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hmw
+    have h0 : (circuitMemsegWidth c.nodes c.lookups).fst = 0 := by
+      rcases nCircuitMemsegWidth_bit c.nodes c.lookups with h0 | h1
+      · exact h0
+      · rw [h1] at hmw; simp [natV] at hmw; exact absurd hmw.1 hne1
+    obtain ⟨rfl, hrom⟩ := nCircuit_has_rom_pull_refines c.lookups hns hlks hargLen erom
+    have hrt : sysCircuitHasRomPull c.nodes c.lookups = true := by
+      cases hb : sysCircuitHasRomPull c.nodes c.lookups
+      · rw [hb] at hrom; simp [natV] at hrom
+      · rfl
+    exact ⟨hh, by simp [hr, sysCircuitHasUnsegmentedRom, h0, hrt, natV]⟩
+  · rw [hcv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, -, -, -, rfl, -, -, -, hph0, -⟩ := hmk
+    have hph : c.prepHeight = 0 :=
+      Refine.natCast_inj cph (canon_of_lt (n := 0) (by omega)) (by simpa using Value.field.inj hph0)
+    obtain ⟨rfl, hmw, -⟩ := circuit_memseg_width_refines c.nodes c.lookups hns hlks (transfer_aggr (ob := emem))
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hmw
+    have h0 : (circuitMemsegWidth c.nodes c.lookups).fst = 0 := by
+      rcases nCircuitMemsegWidth_bit c.nodes c.lookups with h0 | h1
+      · exact h0
+      · rw [h1] at hmw; simp [natV] at hmw; exact absurd hmw.1 hne1
+    obtain ⟨rfl, hrom⟩ := nCircuit_has_rom_pull_refines c.lookups hns hlks hargLen erom
+    have hrf : sysCircuitHasRomPull c.nodes c.lookups = false := by
+      cases hb : sysCircuitHasRomPull c.nodes c.lookups
+      · rfl
+      · rw [hb] at hrom; simp [natV] at hrom; exact absurd hrom hneR
+    exact ⟨hh, by simp [hr, sysCircuitHasUnsegmentedRom, h0, hrf, hph, natV]⟩
+  · rw [hcv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, -, -, -, rfl, -, -, -, rfl, -⟩ := hmk
+    have hph : c.prepHeight ≠ 0 := fun e => hnePh (by rw [e]; simp [natV])
+    obtain ⟨rfl, hmw, -⟩ := circuit_memseg_width_refines c.nodes c.lookups hns hlks (transfer_aggr (ob := emem))
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hmw
+    have h0 : (circuitMemsegWidth c.nodes c.lookups).fst = 0 := by
+      rcases nCircuitMemsegWidth_bit c.nodes c.lookups with h0 | h1
+      · exact h0
+      · rw [h1] at hmw; simp [natV] at hmw; exact absurd hmw.1 hne1
+    obtain ⟨rfl, hrom⟩ := nCircuit_has_rom_pull_refines c.lookups hns hlks hargLen erom
+    have hrf : sysCircuitHasRomPull c.nodes c.lookups = false := by
+      cases hb : sysCircuitHasRomPull c.nodes c.lookups
+      · rfl
+      · rw [hb] at hrom; simp [natV] at hrom; exact absurd hrom hneR
+    obtain ⟨hh, hmain⟩ := nLookups_ref_main_arg_refines c.lookups hOk hns hlks emain
+    exact ⟨hh, by simp [hmain, sysCircuitHasUnsegmentedRom, h0, hrf, hph]⟩
+
+private theorem nSys_has_unsegmented_rom_refines (C : SysCircuitList) :
+    ∀ {vc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      RepSysCircuits h C vc →
+      (∀ c ∈ circuitsL C, NodesOk c.nodes) → LookupArgCountsOk C →
+      ObsFn NarrowRec.W "StarkVerifier::sys_has_unsegmented_rom" [vc] h r h' cs →
+      h' = h ∧ r = natV (if sysHasUnsegmentedRom C then 1 else 0) := by
+  have eC : NarrowRec.Obs.Names.«Lists::Node<SystemDeserialize::SysCircuit>» =
+      MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<SystemDeserialize::SysCircuit>» := by
+    decide +kernel
+  induction C with
+  | nil =>
+    intro vc r h h' cs hc _ _ ob
+    rcases NarrowRec.Obs.«StarkVerifier::sys_has_unsegmented_rom».obs ob with
+      ⟨ld, hr, hh, -⟩ | ⟨_, _, _, _, ld, -⟩ | ⟨_, _, _, _, _, _, ld, -⟩
+    · exact ⟨hh, by simp [hr, sysHasUnsegmentedRom, natV]⟩
+    · rw [eC] at ld; obtain ⟨_, _, he, -⟩ := circL_cons hc ld; cases he
+    · rw [eC] at ld; obtain ⟨_, _, he, -⟩ := circL_cons hc ld; cases he
+  | cons c0 rest0 ih =>
+    intro vc r h h' cs hc hNodes hArgs ob
+    rcases NarrowRec.Obs.«StarkVerifier::sys_has_unsegmented_rom».obs ob with
+      ⟨ld, -⟩ | ⟨_, _, _, _, ld, e1, hr, hh, -⟩ | ⟨_, _, _, _, _, _, ld, e1, hne1, erec, -⟩
+    · rw [eC] at ld; cases circL_nil hc ld
+    · rw [eC] at ld
+      obtain ⟨c, rest, he, hcc, -⟩ := circL_cons hc ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nCircuit_has_unsegmented_rom_refines hcc
+        (hNodes c0 (by simp [circuitsL])) (hArgs c0 (by simp [circuitsL])) e1
+      have htrue : sysCircuitHasUnsegmentedRom c0 = true := by
+        cases hb : sysCircuitHasUnsegmentedRom c0
+        · rw [hb] at hres; simp [natV] at hres
+        · rfl
+      exact ⟨hh, by simp [hr, sysHasUnsegmentedRom, htrue, natV]⟩
+    · rw [eC] at ld
+      obtain ⟨c, rest, he, hcc, hrest⟩ := circL_cons hc ld
+      cases he
+      obtain ⟨rfl, hres⟩ := nCircuit_has_unsegmented_rom_refines hcc
+        (hNodes c0 (by simp [circuitsL])) (hArgs c0 (by simp [circuitsL])) e1
+      have hfalse : sysCircuitHasUnsegmentedRom c0 = false := by
+        cases hb : sysCircuitHasUnsegmentedRom c0
+        · rfl
+        · rw [hb] at hres; simp [natV] at hres; exact absurd hres hne1
+      obtain ⟨hh, hr⟩ := ih hrest (fun c' hm => hNodes c' (by simp [circuitsL, hm]))
+        (fun c' hm => hArgs c' (by simp [circuitsL, hm])) erec
+      exact ⟨hh, by simp [hr, sysHasUnsegmentedRom, hfalse]⟩
+
+private theorem oodKeyOk_nodesOk : ∀ (C : SysCircuitList) (I : OptIdxList),
+    OodKeyOk C I → (circuitsL C).length = (optIdxsL I).length →
+    ∀ c ∈ circuitsL C, NodesOk c.nodes
+  | .nil, _, _, _, c, hc => by simp [circuitsL] at hc
+  | .cons c0 rest0, .nil, _, hlen, _, _ => by simp [circuitsL, optIdxsL] at hlen
+  | .cons c0 rest0, .cons _ irest, ⟨hcwf, _, hrest⟩, hlen, c, hc => by
+    simp only [circuitsL, List.mem_cons] at hc
+    rcases hc with rfl | hc'
+    · exact hcwf.2.1
+    · exact oodKeyOk_nodesOk rest0 irest hrest (by simp [circuitsL, optIdxsL] at hlen; omega) c hc'
+
+private theorem assert_unsegmented_rom_shards_ok_narrow_refines
+    {C : SysCircuitList} {H : ShardHeaderList}
+    {vc vh r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hc : RepSysCircuits h C vc) (hh : RepHeaders h H vh)
+    (hlen : (headersL H).length < 2 ^ 56)
+    (hNodes : ∀ c ∈ circuitsL C, NodesOk c.nodes) (hArgs : LookupArgCountsOk C)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::assert_unsegmented_rom_shards_ok" [vc, vh] h r h' cs) :
+    r = .field 1 ∧ h' = h ∧ outerHopUnsegmentedRomOk C H = true := by
+  rcases NarrowRec.Obs.«StarkVerifier::assert_unsegmented_rom_shards_ok».obs ob with
+    ⟨_, _, _, _, _, _, elen, hsub, ez, hr, hh', -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, elen, hsub, ez, _, esys, h0, hr, hh', -⟩
+  · rw [nHeadersLength_name] at elen
+    obtain ⟨rfl, rfl⟩ := listLength_obs _ hh (transfer_aggr_sym (name := "Lists::length")
+      (targs := [.named "ProofDeserialize::ShardHeader" []]) (ob := elen))
+    rw [Refine.StarkVerifier.sub_field] at hsub; cases hsub
+    obtain ⟨hv, rfl⟩ := Refine.StarkVerifier.fields_is_zero (transfer_aggr (ob := ez)).erase
+    have h1 : ((headersL H).length : F) = 1 := by
       by_contra hne
-      push Not at hne
-      simp [hne.1, hne.2] at hF
-    have hmla0 : 0 < mla := by
-      by_contra hne
-      simp [hne] at hF
-    have hmla4 : mla < 4 := by
-      by_contra hne
-      simp [hne] at hF
-    have hl8 : lfp ≤ 8 := by
-      rcases hlfp08 with h0 | h8
-      · have := Refine.natCast_inj clfp (canon_of_lt (n := 0) (by omega)) (by simpa using h0)
-        omega
-      · have := Refine.natCast_inj clfp (canon_of_lt (n := 8) (by omega)) (by simpa using sub_eq_zero.mp h8)
-        omega
-    omega
+      have : ((headersL H).length : F) - 1 ≠ 0 := sub_ne_zero.mpr hne
+      simp [this] at hv
+    have hn1 : (headersL H).length = 1 :=
+      Refine.natCast_inj (canon_of_lt (by omega)) (canon_of_lt (by omega)) (by simpa using h1)
+    exact ⟨hr, hh', by unfold outerHopUnsegmentedRomOk; simp [Refine.StarkVerifier.shardHeaderListLen_eq, hn1]⟩
+  · rw [nHeadersLength_name] at elen
+    obtain ⟨rfl, rfl⟩ := listLength_obs _ hh (transfer_aggr_sym (name := "Lists::length")
+      (targs := [.named "ProofDeserialize::ShardHeader" []]) (ob := elen))
+    rw [Refine.StarkVerifier.sub_field] at hsub; cases hsub
+    obtain ⟨rfl, rfl⟩ := Refine.StarkVerifier.fields_is_zero (transfer_aggr (ob := ez)).erase
+    obtain ⟨rfl, hres⟩ := nSys_has_unsegmented_rom_refines C hc hNodes hArgs esys
+    have hfalse : sysHasUnsegmentedRom C = false := by
+      cases hb : sysHasUnsegmentedRom C
+      · rfl
+      · rw [hb] at hres; rw [h0] at hres; simp [natV] at hres
+    exact ⟨hr, hh', by unfold outerHopUnsegmentedRomOk; simp [hfalse]⟩
 
 private theorem nOpenedRoundLen_eq {rd : OpenedRound} {accs : ExtGlList} {sym : String}
     {rv vlen : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -2802,10 +4248,11 @@ private theorem nOpenedRoundLen_eq {rd : OpenedRound} {accs : ExtGlList} {sym : 
     (lt_trans hAccLt hpB) (Value.field.inj (hv.symm.trans heq))
 
 set_option maxHeartbeats 1600000 in
-/-- **Lenient, self-contained refinement of `StarkVerifier::verify_shard` in `NarrowRec.W`**
-(supporting both inner `lb = 2, lfp = 0, mla = 1` AND outer `lb = 4, lfp ∈ {0, 8}, mla ∈ {1, 2, 3}`
-presets) against `Refine.Lenient.verifyShardWithFloorF fuel 1`. -/
-theorem verify_shard_narrow_refinesF {fuel : Nat}
+/-- **Strengthened lenient refinement of `StarkVerifier::verify_shard` in `NarrowRec.W`**:
+proves both `verifyShardWithFloorF fuel 1 = 1` AND the tightened pinned preset predicate
+`outerHopPresetOk S.params = true` (strictly `Preset.binary`, `Preset.balanced`, or
+`Preset.ultraZk`; rejecting `Preset.fast` and all off-preset tuples). -/
+theorem verify_shard_narrow_refinesF_outerHop {fuel : Nat}
     {S : SysKey} {hd : ShardHeader} {shard : Nat} {q : ShardProof} {inp : ByteList}
     {lch fch z0 : ExtGl} {pins : ExtGlListList}
     {sv hv qv iv lv fv zv nv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -2825,6 +4272,7 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
       [sv, hv, natV shard, qv, iv, lv, fv, zv, nv] h r h' cs)
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
     Heap.Extends h h' ∧
+      outerHopPresetOk S.params = true ∧
       (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).ok = 1 ∧
       Refine.RepExt h' (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).lastAcc r := by
   have extAll := ob.heap_extends
@@ -2834,11 +4282,10 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
     vxha, xnbb, ydau,
     vIsInner, mI1, xT1, yI1, mI2, xT2, yI2, mI3, xT3, yI3, mI4, xT4, yI4, mI5, csI1,
     vLb2, csI2, csI3, vMla1, csI4, csI5, vQpb20,
-    vLfpOk, mO1, xL0, yL8, mO2, csO1, csO2, vLfp8,
-    vMlaOk, mO3, xM0, yM4, mO4, csO3, csO4,
-    vOuterQ, mO5, xQ12, yQ3, mO6, xQ1, yQ2, mO7, xQ1a, yQ1b, mO8, csQ1,
-    vN55, csQ2, vQ30, xQ2a, yQ2b, mO9, csQ3, vN58, csQ4, vQ28, xQ3a, yQ3b, mO10, csQ5, vN62, csQ6, vQ24,
-    vIsOuter, xO3, xO2, xLb4, mO11, csO11, vLb4, vSum,
+    vOuterQ, mO2, xQ1, yQ2, mO3, xQ1a, yQ1b, mO4, csQ1, vN55, csQ2, vQ30,
+    xQ2a, yQ2b, mO5, csQ3, vN58, csQ4, vQ28,
+    vIsOuter, xO4, mO1, xO3, yO4, mO6, xO2, yO3, mO7, xLb4, yO2, mO8,
+    csO1, vLb4, csO2, vLfp8, csO3, vMla3, csO4, vSum,
     xHact, xHcap, xHlds, xHcl, xAct, xAccs, xLds, xQop, xPop, xS1, xS2,
     xFc, xCpw, xFio, xFcpo, xFfp, xQpw, vrxb, m11, cs11, vszk, m12, cs12,
     vNc, m13, cs13, vNc0, m14, cs14, vLs1, m15, cs15, vLs2, m16, cs16, vLq, m17, cs17,
@@ -2851,10 +4298,8 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
     hsysEq, hch0, l1, e1, l2, e2, l3, e3, l4, e4, l5, e5,
     m1op, m2op, l6, e6, segUd, m3op, m4op, m5op, l7, e7, m6op, m7op, m8op, m9op, m10op, l8, e8,
     opLb2, ezLb2, ezLfp0, opI1, opMla1, ezMla1, opI2, eltNq, opI3, opQpb20, ezQpb20, opI4,
-    ezLfp0', opLfp8, ezLfp8, opLfpOk, eltMla0, eltMla4, opMlaOk,
-    opN55, ezN55, opQ30, ezQ30, opQ1, opN58, ezN58, opQ28, ezQ28, opQ2, opQ12,
-    opN62, ezN62, opQ24, ezQ24, opQ3, opOuterQ,
-    opLb4, ezLb4, opO1, opO2, opO3, opSum, hSum1,
+    opN55, ezN55, opQ30, ezQ30, opQ1, opN58, ezN58, opQ28, ezQ28, opQ2, opOuterQ,
+    opLb4, ezLb4, opLfp8, ezLfp8, opO1, opMla3, ezMla3, opO2, ezCpb0, opO3, opO4, opSum, hSum1,
     hhdEq, hprEq, segCpw, segQpw,
     evLacc, evNc0, hNc0, evLs1, hLs1, evLs2, hLs2, evLq, hLq, evAb, hAb,
     evLa, evLc, opSub1, evZ1, hZ1, evAc, evAp, evLac, evLacc2, opSub2, evZ2, hZ2,
@@ -2880,7 +4325,7 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
   rw [hComPv] at hcPeq
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hcPeq
   obtain ⟨rfl, rfl, rfl⟩ := hcPeq
-  -- 2. Unpack security-floor checks + inner/outer preset gate!
+  -- 2. Unpack security-floor checks + strict pinned inner/outer preset gate!
   have clb : Refine.Canon S.params.logBlowup := canon_of_lt (by have := hSok.1; omega)
   have cch : Refine.Canon S.params.capHeight := canon_of_lt (by have := hSok.2.1; omega)
   have clf : Refine.Canon S.params.logFinalPolyLen := canon_of_lt (by have := hSok.2.2.1; omega)
@@ -2900,16 +4345,35 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
     m3op m4op m5op (transfer_aggr (ob := l7)) e7 m6op m7op m8op m9op m10op
     (transfer_aggr (ob := l8)) e8
   subst m9
-  obtain ⟨hmO11, hLfLe8, hMlaGe1, hMlaLe3⟩ := narrow_preset_gate_ok hKf.lb_pos hKf.lb_lt
-    clf cmla cnq opLb2 ezLb2 ezLfp0 opI1 opMla1 ezMla1 opI2 eltNq opI3 opQpb20 ezQpb20 opI4
-    ezLfp0' opLfp8 ezLfp8 opLfpOk eltMla0 eltMla4 opMlaOk
-    opN55 ezN55 opQ30 ezQ30 opQ1 opN58 ezN58 opQ28 ezQ28 opQ2 opQ12
-    opN62 ezN62 opQ24 ezQ24 opQ3 opOuterQ
-    opLb4 ezLb4 opO1 opO2 opO3 opSum hSum1
-  subst mO11
+  obtain ⟨hmO1, hPresetOk⟩ := narrow_preset_gate_ok (ch := S.params.capHeight)
+    (pin := S.params.pinning) hKf.lb_pos hKf.lb_lt (by have := hKf.cp_le; omega)
+    clf cmla cnq ccp cqp opLb2 ezLb2 ezLfp0 opI1 opMla1 ezMla1 opI2 eltNq opI3 opQpb20 ezQpb20 opI4
+    opN55 ezN55 opQ30 ezQ30 opQ1 opN58 ezN58 opQ28 ezQ28 opQ2 opOuterQ
+    opLb4 ezLb4 opLfp8 ezLfp8 opO1 opMla3 ezMla3 opO2 ezCpb0 opO3 opO4 opSum hSum1
+  subst mO1
+  have hPresetOk' : outerHopPresetOk S.params = true := by
+    cases hpS : S.params with | mk _ _ _ _ _ _ _ _ => simpa [hpS] using hPresetOk
+  obtain ⟨hLfLe8, hMlaGe1, hMlaLe3⟩ := outerHopPresetOk_bounds hPresetOk'
+  have hPresetFloor : (if S.params.pinning == 1 then
+      (isInnerProvedPreset S.params || isOuterPinnedProvedPreset S.params)
+      else (isInnerProvedPreset S.params || isOuterUnpinnedProvedPreset S.params)) = true := by
+    unfold outerHopPresetOk at hPresetOk'
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hPresetOk'
+    rcases hPresetOk' with (⟨⟨⟨⟨⟨hlb, hlf⟩, hmla⟩, hnq⟩, hcp⟩, hqp⟩ |
+      ⟨⟨⟨⟨⟨hlb, hlf⟩, hmla⟩, hnq⟩, hcp⟩, hqp⟩) |
+      ⟨⟨⟨⟨⟨hlb, hlf⟩, hmla⟩, hnq⟩, hcp⟩, hqp⟩
+    · have hi : isInnerProvedPreset S.params = true := by
+        simp [isInnerProvedPreset, hChEq, hlb, hlf, hmla, hnq, hcp, hqp]
+      split_ifs <;> simp [hi]
+    · have ho : isOuterPinnedProvedPreset S.params = true := by
+        simp [isOuterPinnedProvedPreset, hChEq, hlb, hlf, hmla, hnq, hcp, hqp]
+      split_ifs <;> simp [isOuterUnpinnedProvedPreset, ho]
+    · have ho : isOuterPinnedProvedPreset S.params = true := by
+        simp [isOuterPinnedProvedPreset, hChEq, hlb, hlf, hmla, hnq, hcp, hqp]
+      split_ifs <;> simp [isOuterUnpinnedProvedPreset, ho]
   have hFloor : checkSecurityFloor S.params = 1 :=
     checkSecurityFloor_of hKf.lb_pos hKf.lb_lt hKf.nq_pos hKf.cp_le hKf.qp_le
-      hKf.floor hKf.ud hKf.johnson
+      hKf.floor hKf.ud hKf.johnson hPresetFloor
   have x11 : Heap.Extends h m11 := by
     cases segCpw with
     | n0 _ _ _ _ ob' _ _ hh _ => rw [hh]; exact ob'.heap_extends
@@ -3270,7 +4734,36 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
       bne_self_eq_false, Nat.one_ne_zero, Bool.false_eq_true, Bool.or_self, ↓reduceIte, beq_iff_eq]
     rcases hPrepMatch with ⟨h1, h2⟩ | ⟨_, _, h1, h2⟩ <;> simp [h1, h2, hMlaNe0]
   rw [hShardEq]
-  exact ⟨extAll, rfl, by rw [hm41]; exact repExt_iff_rep.1 hLastR⟩
+  exact ⟨extAll, hPresetOk', rfl, by rw [hm41]; exact repExt_iff_rep.1 hLastR⟩
+
+/-- **Lenient, self-contained refinement of `StarkVerifier::verify_shard` in `NarrowRec.W`**
+against `Refine.Lenient.verifyShardWithFloorF fuel 1` (backward-compatible projection of
+`verify_shard_narrow_refinesF_outerHop`). -/
+theorem verify_shard_narrow_refinesF {fuel : Nat}
+    {S : SysKey} {hd : ShardHeader} {shard : Nat} {q : ShardProof} {inp : ByteList}
+    {lch fch z0 : ExtGl} {pins : ExtGlListList}
+    {sv hv qv iv lv fv zv nv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hS : Refine.RepSys h S sv) (hSok : SysOk S)
+    (hOod : OodKeyOk S.circuits S.prepIndices)
+    (hS2w : ∀ c ∈ S.circuits.toL, c.stage2Width < 2 ^ 18)
+    (hHd : Refine.RepShardHeader h hd hv) (wfHd : ProofDes.ShardHeaderWf countBound hd)
+    (hShard : shard < 2 ^ 32)
+    (hQ : Refine.RepProof h q qv) (wfQ : ProofDes.ShardProofWf countBound q)
+    (hInp : RepBytes h inp iv) (hInpLen : byteListLen inp < 2 ^ 58)
+    (hLch : Refine.RepExt h lch lv) (hFch : Refine.RepExt h fch fv)
+    (hZ0 : Refine.RepExt h z0 zv)
+    (hPins : Refine.RepExtListList h pins nv) (wfPins : ProofDes.ExtListListWf countBound pins)
+    (hPinsSmall : S.params.pinning = 1 → pins.toL.length < 2 ^ 16 ∧
+      ∀ row ∈ pins.toL, extGlListLen row < 2 ^ 17)
+    (ob : ObsFn NarrowRec.W "StarkVerifier::verify_shard"
+      [sv, hv, natV shard, qv, iv, lv, fv, zv, nv] h r h' cs)
+    (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
+    Heap.Extends h h' ∧
+      (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).ok = 1 ∧
+      Refine.RepExt h' (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).lastAcc r := by
+  obtain ⟨hex, -, hok, hrep⟩ := verify_shard_narrow_refinesF_outerHop hS hSok hOod hS2w hHd wfHd
+    hShard hQ wfQ hInp hInpLen hLch hFch hZ0 hPins wfPins hPinsSmall ob hb hsamp
+  exact ⟨hex, hok, hrep⟩
 
 private theorem verify_shards_narrow_refinesF {fuel : Nat}
     {S : SysKey} {H : ShardHeaderList} {P : ShardProofList} {N : OpenedRound} {shard : Nat}
@@ -3287,6 +4780,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
       [sv, hv, pv, nv, natV shard, iv, lv, fv, zv, av] h r h' cs)
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
     Heap.Extends h h' ∧
+      (H ≠ .nil → outerHopPresetOk S.params = true) ∧
       (verifyShardsWithFloorF fuel 1 S H P N shard inp lch fch z0 acc).ok = 1 ∧
       Refine.StarkVerifier.RepExt h' (verifyShardsWithFloorF fuel 1 S H P N shard inp lch fch z0 acc).lastAcc r := by
   induction hn : cs.length using Nat.strong_induction_on generalizing
@@ -3305,7 +4799,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
       have e1 := headers_eq_nil (by rw [headersL_toL]; exact repList_nil ctx.headers ldH)
       have e2 := proofs_eq_nil (by rw [proofsL_toL]; exact repList_nil ctx.proofs ldP)
       subst e1 e2 hr hh
-      exact ⟨Heap.Extends.refl _, by simp [verifyShardsWithFloorF], by
+      exact ⟨Heap.Extends.refl _, fun hne => absurd rfl hne, by simp [verifyShardsWithFloorF], by
         simpa [verifyShardsWithFloorF] using hacc⟩
     · rw [eH] at ldH
       rw [eP] at ldP
@@ -3324,7 +4818,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
       have hlenH : (headersL (.cons hd Hr)).length = hds.length + 1 := by
         simp [headersL, headersL_toL, eHr]
       have hShardLt : shard < 2 ^ 32 := by omega
-      obtain ⟨x2, hok, hlast⟩ := verify_shard_narrow_refinesF (fuel := fuel)
+      obtain ⟨x2, hPreOk, hok, hlast⟩ := verify_shard_narrow_refinesF_outerHop (fuel := fuel)
         (Refine.repSys_mono x1 ctx.sys) ctx.sysOk hOod hS2w
         (repShardHeader_mono x1 hhd) (ctx.headersWf hd (by simp [headersL])) hShardLt
         (Refine.repProof_mono x1 hq) (ctx.proofsWf q (by simp [proofsL]))
@@ -3364,11 +4858,11 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
         rw [hlenH] at hsh
         rw [headersL_toL, eHr]
         omega
-      obtain ⟨x4, hok', hlast'⟩ := ih csRec.length hlen ctx' hOod hS2w hInpLen
+      obtain ⟨x4, -, hok', hlast'⟩ := ih csRec.length hlen ctx' hOod hS2w hInpLen
         (fun hp1 => nRestPins_small (hPinsAll hp1)) hsh' hsum eRec
         (hb.mono fun c hc => by simp [hcalls, hc])
         (hsamp.mono fun c hc => by simp [hcalls, hc]) rfl
-      refine ⟨x123.trans x4, ?_, ?_⟩
+      refine ⟨x123.trans x4, fun _ => hPreOk, ?_, ?_⟩
       · simp only [verifyShardsWithFloorF, hok]
         simpa using hok'
       · simp only [verifyShardsWithFloorF, hok]
@@ -3458,9 +4952,10 @@ private theorem verify_batch_narrow_claims_refines {B : BatchProof} {sv bv r : S
   obtain ⟨xH0, xM0, xP0, xN0, hbv, hH, -, -, -⟩ := id hB
   rcases NarrowRec.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vCap, m9,
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW,
+      vUr, mUr, csUr, vCap, m9,
       csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13, csZ, csCl,
-      hbat, eLen, eCnt, _, eBnd, _, eBud, _, eLP, eLH, _, ePr, _, _, eW, _, eCap,
+      hbat, eLen, eCnt, _, eBnd, _, eBud, _, eLP, eLH, _, ePr, _, _, eW, _, eUr, _, eCap,
       seg, eAcc, eSh, eZ, _, eCl, _⟩
   rw [hbv] at hbat
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hbat
@@ -3472,13 +4967,62 @@ private theorem verify_batch_narrow_claims_refines {B : BatchProof} {sv bv r : S
     | n1 _ _ _ _ _ _ ePin ePins _ eFs _ =>
       exact (ePin.heap_extends.trans ePins.heap_extends).trans eFs.heap_extends
   have ext13 : Heap.Extends h m13 :=
-    (((((((((((eLen.heap_extends.trans eCnt.heap_extends).trans eBnd.heap_extends).trans
+    ((((((((((((eLen.heap_extends.trans eCnt.heap_extends).trans eBnd.heap_extends).trans
       eBud.heap_extends).trans eLP.heap_extends).trans eLH.heap_extends).trans
-      ePr.heap_extends).trans eW.heap_extends).trans eCap.heap_extends).trans
-      xSeg).trans eAcc.heap_extends).trans eSh.heap_extends).trans eZ.heap_extends
+      ePr.heap_extends).trans eW.heap_extends).trans eUr.heap_extends).trans
+      eCap.heap_extends).trans xSeg).trans eAcc.heap_extends).trans eSh.heap_extends).trans
+      eZ.heap_extends
   obtain ⟨x14, hcl⟩ := batch_claims_refines concatClaims_leaf B.headers (repHeaders_mono ext13 hH)
     (transfer_aggr (ob := eCl))
   exact ⟨ext13.trans x14, hcl⟩
+
+private theorem sysHasUnsegmentedRom_eq_pure (C : SysCircuitList) :
+    sysHasUnsegmentedRom C = CompressWrapPure.sysHasUnsegmentedRom C := by
+  have hNode : ∀ ns id, sysNodeIsNegMult ns id = nodeIsNegMult ns id := fun _ _ => rfl
+  have hLk : ∀ ns lk, sysLookupIsRomPull ns lk = lookupIsRomPull ns lk := by
+    intro ns lk
+    unfold sysLookupIsRomPull lookupIsRomPull lookupRomPullWidth
+    rw [hNode]
+    cases nodeIsNegMult ns lk.multNode
+    · rfl
+    · cases lk.args with
+      | nil => rfl
+      | cons a0 r1 => cases r1 with
+        | nil => rfl
+        | cons a1 r2 => cases r2 with
+          | nil => rfl
+          | cons _ r3 =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            cases sysNodeLookup ns a0 with
+            | const c0 =>
+              cases sysNodeLookup ns a1 with
+              | const w =>
+                by_cases hc : c0 = 2 ∧ w + 3 = 3 + natListLen r3 <;> (simp [hc]; try tauto)
+              | _ => simp
+            | _ => simp
+  have hRom : ∀ ns lks, sysCircuitHasRomPull ns lks = circuitHasRomPull ns lks := by
+    intro ns lks; induction lks with
+    | nil => rfl
+    | cons lk r ih => simp [sysCircuitHasRomPull, circuitHasRomPull, hLk, ih]
+  have hFuel : ∀ ns f id, sysNodeRefsMainFuel ns f id = nodeRefsMainFuel ns f id := by
+    intro ns f; induction f with
+    | zero => intro _; rfl
+    | succ f ih =>
+      intro id; unfold sysNodeRefsMainFuel nodeRefsMainFuel
+      cases sysNodeLookup ns id <;> simp [ih]
+  have hArgs : ∀ ns xs, sysArgsRefMain ns xs = argsRefMain ns xs := by
+    intro ns xs; induction xs with
+    | nil => rfl
+    | cons a r ih => simp [sysArgsRefMain, argsRefMain, sysNodeRefsMain, nodeRefsMain, hFuel, ih]
+  have hLks : ∀ ns lks, sysLookupsRefMainArg ns lks = lookupsRefMainArg ns lks := by
+    intro ns lks; induction lks with
+    | nil => rfl
+    | cons lk r ih => simp [sysLookupsRefMainArg, lookupsRefMainArg, hArgs, ih]
+  induction C with
+  | nil => rfl
+  | cons c rest ih =>
+    simp [sysHasUnsegmentedRom, CompressWrapPure.sysHasUnsegmentedRom,
+      sysCircuitHasUnsegmentedRom, circuitHasUnsegmentedRom, hRom, hLks, ih]
 
 private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof}
     {sv bv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -3492,7 +5036,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     (hClTotal : ClaimsTotalOk (batchClaims B.headers) (2 ^ 32))
     (ob : ObsFn NarrowRec.W "StarkVerifier::verify_batch" [sv, bv] h r h' cs)
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
-    Heap.Extends h h' ∧ (verifyBatchWithFloorF fuel 1 S B).ok = 1 ∧
+    Heap.Extends h h' ∧ OuterHopBatchOk S B ∧ (verifyBatchWithFloorF fuel 1 S B).ok = 1 ∧
       Refine.RepU64ListList h' (verifyBatchWithFloorF fuel 1 S B).claims r := by
   have hS := repSys_of_rep hSr
   have hB := repBatch_of_rep hBr
@@ -3507,10 +5051,11 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   obtain ⟨wfH, wfM, wfP, wfN⟩ := hBok
   rcases NarrowRec.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vCap, m9,
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW,
+      vUr, mUr, csUr, vCap, m9,
       csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13, csZ, csCl,
-      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW, eCap,
-      seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
+      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW,
+      eUr, hUr, eCap, seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
   have sub : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → Bounded l := fun hl => hb.mono hl
   have subS : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → SampleBound fuel l := fun hl => hsamp.mono hl
   rw [hbv] at hbat
@@ -3531,6 +5076,13 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     (sub fun c hc => by simp [hcalls, hc])
   have hcnt1 := hcnt hCnt
   rw [Refine.StarkVerifier.val_natCast hnp] at hcnt1
+  have hHlenPos : 0 < (headersL B.headers).length := by
+    unfold shardCountOk at hcnt1
+    split at hcnt1
+    · simp at hcnt1
+    · rename_i hne
+      simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hne
+      omega
   have hHlenLe : (headersL B.headers).length ≤ 65536 := by
     unfold shardCountOk at hcnt1
     split at hcnt1
@@ -3538,21 +5090,23 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     · rename_i hne
       simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hne
       omega
-  -- 2. key & header bounds, row budget
+  -- 2. key & header bounds, preset-specific row budget (`L ∈ {5, 8, 10}`)
   obtain ⟨x3, hbnd⟩ := batchBoundsLeaf_of_lookupCounts (Refine.StarkVerifier.repSys_mono x2 hS) hSok
     hSok.lookupCounts (repHeaders_mono x2 hH) (transfer_aggr (ob := eBnd))
   have hbnd1 := hbnd hBnd
   have x23 := x2.trans x3
-  obtain ⟨x4, hbud⟩ := rowBudgetLeaf (Refine.StarkVerifier.repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH hbnd1
-    (transfer_aggr (ob := eBud)) (sub fun c hc => by simp [hcalls, hc])
-  have hbud1 := hbud hBud
-  have x24 := x23.trans x4
-  obtain ⟨hlk, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+  obtain ⟨-, rfl, hohBud, hbud1⟩ := assert_row_budget_narrow_refines
+    (Refine.StarkVerifier.repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH.1 hbnd1 eBud
+  have x24 := x23
+  obtain ⟨hlk, hcpulls, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+      ¬ (circuitCallPullsOk S.circuits == 0) = true ∧
       batchRowsOk (circuitRowWeights S.circuits) B.headers 0 = 1 := by
     unfold batchBoundsOk at hbnd1
     split at hbnd1
     · simp at hbnd1
-    · exact ⟨by assumption, hbnd1⟩
+    · split at hbnd1
+      · simp at hbnd1
+      · exact ⟨by assumption, by assumption, hbnd1⟩
   -- 3. one proof per header
   obtain ⟨rfl, rfl⟩ := lenProofs_leaf Refine.StarkVerifier.RepProof (repProofs_mono x24 hP)
     (transfer_aggr_sym (name := "Lists::length")
@@ -3563,7 +5117,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   have hpB : (proofsL B.proofs).length < countBound := wfP.1
   have hpl : (proofsL B.proofs).length = (headersL B.headers).length :=
     Refine.natCast_inj (by unfold Refine.Canon; omega) hnp (Value.field.inj hLeq)
-  -- 4. closure messages & widths
+  -- 4. closure messages & widths, plus unified unsegmented-ROM 1-shard gate
   obtain ⟨x7, hpr⟩ := closurePairsLeaf (repMessages_mono x24 hM) wfM (transfer_aggr (ob := ePr))
     (sub fun c hc => by simp [hcalls, hc])
   have hpr1 := hpr hPr
@@ -3572,9 +5126,14 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     wfH (repMessages_mono x27 hM) wfM (transfer_aggr (ob := eW))
     (sub fun c hc => by simp [hcalls, hc])
   have hw1 := hw hW
-  obtain ⟨x9, hcap⟩ := opt_commit_cap_refines (Refine.StarkVerifier.repOptCommit_mono (x27.trans x8) hCom)
+  have x28 := x27.trans x8
+  have hNodesOk : ∀ c ∈ circuitsL S.circuits, NodesOk c.nodes :=
+    oodKeyOk_nodesOk S.circuits S.prepIndices hOod hSok.2.2.2.2.2.2.2.2.2.1.symm
+  obtain ⟨-, rfl, hohUr⟩ := assert_unsegmented_rom_shards_ok_narrow_refines
+    (repSysCircuits_mono x28 hC) (repHeaders_mono x28 hH) wfH.1 hNodesOk hSok.lookupArgCounts eUr
+  obtain ⟨x9, hcap⟩ := opt_commit_cap_refines (Refine.StarkVerifier.repOptCommit_mono x28 hCom)
     (transfer_aggr (ob := eCap))
-  have x29 := (x27.trans x8).trans x9
+  have x29 := x28.trans x9
   -- 5. derive HeaderOk, MessagesOk, BatchInputOk
   have hHdrBnds := batchRowsOk_header_bounds _ _ _ hrows
   have hCircLt := hSok.2.2.2.2.2.2.2.2.1
@@ -3605,7 +5164,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   obtain ⟨x11, hmok, hacc⟩ := messagesAccLeaf ⟨extV_extZero.symm, extOk_zero⟩
     (repMessages_mono x210 hM) wfM hl hf (transfer_aggr (ob := eAcc))
     (sub fun c hc => by simp [hcalls, hc])
-  -- 8. shard loop (narrow lenient!)
+  -- 8. shard loop (narrow lenient + strict preset!)
   rw [← natV_zero] at eSh
   have x211 := x210.trans x11
   have ctx : ShardsCtx S B.headers B.proofs B.pinned
@@ -3632,9 +5191,12 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   have hPinsAll : S.params.pinning = 1 →
       ∀ pins ∈ B.pinned.toL, pins.toL.length < 2 ^ 16 ∧ ∀ row ∈ pins.toL, extGlListLen row < 2 ^ 17 :=
     fun hp1 => (pinsInputOk_of_pinsOk hSok hHlenLe (hPo1 hp1)).2
-  obtain ⟨x12, hsok, htot⟩ := verify_shards_narrow_refinesF (fuel := fuel) (shard := 0) ctx hOod hS2w
+  obtain ⟨x12, hPresetFn, hsok, htot⟩ := verify_shards_narrow_refinesF (fuel := fuel) (shard := 0) ctx hOod hS2w
     (by omega) hPinsAll (by omega) hacc eSh
     (sub fun c hc => by simp [hcalls, hc]) (subS fun c hc => by simp [hcalls, hc])
+  have hHneNil : B.headers ≠ .nil := by
+    intro h0; rw [h0] at hHlenPos; simp [headersL] at hHlenPos
+  have hohPreset : outerHopPresetOk S.params = true := hPresetFn hHneNil
   obtain ⟨x13, hz0⟩ := extIsZero_leaf htot (transfer_aggr (ob := eZ))
   rw [hZ] at hz0
   have hz1 : extIsZero (verifyShardsWithFloorF fuel 1 S B.headers B.proofs B.pinned 0
@@ -3650,7 +5212,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   -- 9. claims
   obtain ⟨x14, hcl⟩ := batch_claims_refines concatClaims_leaf B.headers
     (repHeaders_mono (x211.trans (x12.trans x13)) hH) (transfer_aggr (ob := eCl))
-  -- 10. assemble verifyBatchWithFloorF fuel 1 S B
+  -- 10. assemble verifyBatchWithFloorF fuel 1 S B + OuterHopBatchOk S B
   have hcnt2 : ¬ ((shardHeaderListLen B.headers == 0 || shardHeaderListLen B.headers > 65536) = true) := by
     rw [Refine.StarkVerifier.shardHeaderListLen_eq]
     unfold shardCountOk at hcnt1
@@ -3666,10 +5228,20 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     · assumption
   have hpl' : shardProofListLen B.proofs = shardHeaderListLen B.headers := by
     rw [Refine.StarkVerifier.shardProofListLen_eq, Refine.StarkVerifier.shardHeaderListLen_eq, hpl]
+  have hunseg : assertUnsegmentedRomShardsOk S.circuits B.headers = 1 := by
+    unfold outerHopUnsegmentedRomOk at hohUr
+    unfold assertUnsegmentedRomShardsOk
+    rw [← sysHasUnsegmentedRom_eq_pure]
+    simp only [Bool.or_eq_true, Bool.not_eq_true'] at hohUr
+    rcases hohUr with h1 | hf
+    · simp [h1]
+    · split <;> simp [hf]
   have hmir : verifyBatchWithFloorF fuel 1 S B = { ok := 1, claims := batchClaims B.headers } := by
     unfold verifyBatchWithFloorF
-    simp [hcnt2, hpl', hlk, hrows, hbud1, hpr1, hcw, hch, hmok, hsok, hz1]
-  refine ⟨x211.trans (x12.trans (x13.trans x14)), by rw [hmir], by rw [hmir]; exact hcl⟩
+    have hbud1' : rowBudgetOkWithFloor 1 S B.headers = 1 := hbud1
+    simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hcw, hunseg, hch, hmok, hsok, hz1]
+  refine ⟨x211.trans (x12.trans (x13.trans x14)), ⟨hohPreset, hohBud, hohUr⟩,
+    by rw [hmir], by rw [hmir]; exact hcl⟩
 
 private theorem verify_batch_at_narrow_refinesF {fuel : Nat} {S : SysKey} {C : U64ListList} {i : F}
     {sv lenv cv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -3683,6 +5255,7 @@ private theorem verify_batch_at_narrow_refinesF {fuel : Nat} {S : SysKey} {C : U
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
     Heap.Extends h h' ∧ r = .field 1 ∧
       ∃ B : BatchProof, ProofDes.BatchProofOk S.params.pinning B ∧
+        OuterHopBatchOk S B ∧
         (verifyBatchWithFloorF fuel 1 S B).ok = 1 ∧
         assertSameClaims (verifyBatchWithFloorF fuel 1 S B).claims C = 1 := by
   have ext := ob.heap_extends
@@ -3700,13 +5273,36 @@ private theorem verify_batch_at_narrow_refinesF {fuel : Nat} {S : SysKey} {C : U
     (transfer_aggr (ob := eSame)).erase hcl' (Refine.repU64ListList_mono (x1.trans x2') hC)
   have hBtotal : ClaimsTotalOk (batchClaims B.headers) (2 ^ 32) :=
     claimsTotalOk_of_same hsame1 hCtotal
-  obtain ⟨x2, hvok, hcl⟩ := verify_batch_narrow_refinesF (fuel := fuel)
+  obtain ⟨x2, hoh, hvok, hcl⟩ := verify_batch_narrow_refinesF (fuel := fuel)
     (Refine.repSys_mono x1 hS) hSok hOod hS2w hTlLen hCapLen hB hok hBtotal eVer
     (hb.mono fun c hc => by simp [hcalls, hc])
     (hsamp.mono fun c hc => by simp [hcalls, hc])
   obtain ⟨-, hsame2, -⟩ := Refine.Mmcs.assert_same_claims_refines
     (transfer_aggr (ob := eSame)).erase hcl (Refine.repU64ListList_mono (x1.trans x2) hC)
-  exact ⟨ext, hr, B, hok, hvok, hsame2⟩
+  exact ⟨ext, hr, B, hok, hoh, hvok, hsame2⟩
+
+/-- **Strengthened byte-core refinement of `StarkVerifier::verify_batch_at` in `NarrowRec.W`**
+for ANY sampler fuel `fuel`: produces a canonical proof `ByteArray` accepted by
+`verifyBatchBytesOuterHopCoreF fuel` (enforcing strict pinned presets, `L ∈ {5, 8, 10}` row
+budgets, and the unified unsegmented-ROM 1-shard gate). -/
+theorem verify_batch_at_narrow_outerHop_coreF {fuel : Nat} {kb cb : ByteList} {i : F}
+    {sv lenv cv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hSys : (readSystem kb).ok = 1) (hCl : (readClaims cb).ok = 1)
+    (hS : Refine.RepSys h (readSystem kb).val sv)
+    (hC : Refine.RepU64ListList h (readClaims cb).val cv)
+    (hCtotal : ClaimsTotalOk (readClaims cb).val (2 ^ 32))
+    (ob : ObsFn NarrowRec.W "StarkVerifier::verify_batch_at" [sv, .field i, lenv, cv] h r h' cs)
+    (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
+    Heap.Extends h h' ∧ r = .field 1 ∧
+      ∃ pb : ByteArray,
+        verifyBatchBytesOuterHopCoreF fuel kb cb (WireBridge.ofBytes pb.data.toList) = 1 := by
+  obtain ⟨hSok, hOod, hS2w, hTlLen, hCapLen⟩ := readSystem_extra_ok hSys
+  obtain ⟨ext, hr, B, hBok, ⟨hpre, hbud, hur⟩, hvok, hsame⟩ :=
+    verify_batch_at_narrow_refinesF hS hSok hOod hS2w hTlLen hCapLen hC hCtotal ob hb hsamp
+  obtain ⟨pb, hrb, -⟩ := verifyBatchBytesCoreF_of_accept hSys hCl hBok hvok hsame hCtotal.toShort
+  refine ⟨ext, hr, pb, ?_⟩
+  unfold verifyBatchBytesOuterHopCoreF verifyBatchOuterHopF
+  simp [hSys, hCl, hrb, hpre, hbud, hur, hvok, hsame]
 
 /-- **Byte-core refinement of `StarkVerifier::verify_batch_at` in `NarrowRec.W` for ANY sampler
 fuel `fuel`**: produces a canonical proof `ByteArray` accepted by `verifyBatchBytesCoreF fuel 1`. -/
@@ -3721,11 +5317,8 @@ theorem verify_batch_at_narrow_coreF {fuel : Nat} {kb cb : ByteList} {i : F}
     Heap.Extends h h' ∧ r = .field 1 ∧
       ∃ pb : ByteArray,
         verifyBatchBytesCoreF fuel 1 kb cb (WireBridge.ofBytes pb.data.toList) = 1 := by
-  obtain ⟨hSok, hOod, hS2w, hTlLen, hCapLen⟩ := readSystem_extra_ok hSys
-  obtain ⟨ext, hr, B, hBok, hvok, hsame⟩ :=
-    verify_batch_at_narrow_refinesF hS hSok hOod hS2w hTlLen hCapLen hC hCtotal ob hb hsamp
-  obtain ⟨pb, -, hcore⟩ := verifyBatchBytesCoreF_of_accept hSys hCl hBok hvok hsame hCtotal.toShort
-  exact ⟨ext, hr, pb, hcore⟩
+  obtain ⟨ext, hr, pb, hoh⟩ := verify_batch_at_narrow_outerHop_coreF hSys hCl hS hC hCtotal ob hb hsamp
+  exact ⟨ext, hr, pb, verifyBatchBytesOuterHopCoreF_implies_coreF hoh⟩
 
 end StarkVerifierOuterHop
 
@@ -4025,10 +5618,78 @@ private theorem narrow_stream_hash_pack {tag xidx xlen : F} {dig : Digest8}
   rw [htoL]
   exact ⟨l, rfl, stream_mono e2 hst⟩
 
+/-- **Strengthened core refinement of `MultiStark.StarkShrinkNarrow.recursionProgram` at
+arbitrary sampler fuel `fuel`**: witnesses `verifyMultiStarkProofOuterHopPureF fuel = 1`
+(enforcing strict pinned presets `Preset.binary`/`Preset.balanced`/`Preset.ultraZk`,
+exact `L ∈ {5, 8, 10}` row budgets, and the unified unsegmented-ROM 1-shard gate). -/
+theorem verify_multi_stark_proof_narrow_refinesF_outerHop {fuel : Nat} {a b : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn NarrowRec.W MultiStark.StarkShrinkNarrow.recursionEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
+    (hsamp : SampleBound fuel calls) :
+    ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
+      kb.size ≤ 8 * Refine.callBound + 7 ∧ cb.size ≤ 8 * Refine.callBound + 7 ∧
+      packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
+      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+      (cb.size < 2 ^ 35 →
+        ∃ pb : ByteArray,
+          verifyMultiStarkProofOuterHopPureF fuel sd cd
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
+  obtain ⟨_, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
+    claimsV, crest, m1, m2, m3, m4, m5, m6, m7, m8, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
+    evRbs1, evH1, evP1, evSys, hldS, evRbs2, evH2, evP2, evCl, hldC, evBat,
+    hsub1, hsub5, hsub8, hsub9⟩ := verify_multi_stark_proof_narrow_obs ob
+  have hfb : Refine.FieldArgsBounded calls Refine.callBound := fieldArgsBounded_of_retainedRec hb
+  obtain ⟨kb, sd, -, hkbSize, hsdEq, hkbDig, hsdA, hkbRep⟩ :=
+    narrow_stream_hash_pack evRbs1 evH1 evP1 (hfb.mono hsub1)
+  obtain ⟨-, sysV', srest', rbS, htupleS, hrbS, hsysNil⟩ :=
+    Refine.SystemDeserialize.read_system_refines evSys.erase hkbRep
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleS
+  obtain ⟨rfl, rfl⟩ := htupleS
+  obtain ⟨hSysOk, hSysRep⟩ := hsysNil (nRepBytes_nil_of_load_nil hrbS hldS)
+  obtain ⟨cb, cd, e47, hcbSize, hcdEq, hcbDig, hcdB, hcbRep⟩ :=
+    narrow_stream_hash_pack evRbs2 evH2 evP2 (hfb.mono hsub5)
+  obtain ⟨e6, hClLaxOk, claimsV', crest', htupleC, hClLaxRep, hrbC⟩ :=
+    Refine.StarkVerifier.read_claims_refines_lax evCl hcbRep
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleC
+  obtain ⟨rfl, rfl⟩ := htupleC
+  have hClLaxRest : (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil :=
+    nRepBytes_nil_of_load_nil hrbC hldC
+  refine ⟨kb, cb, sd, cd, hkbSize, hcbSize, hsdEq, hkbDig, hsdA, hcdEq, hcbDig, hcdB,
+    hSysOk, hClLaxOk, hClLaxRest, ?_⟩
+  intro hcb35
+  have hcl35 : cb.data.toList.length < 2 ^ 35 := by
+    rw [Array.length_toList]
+    exact hcb35
+  have hClEq : readClaims (ofBytes cb.data.toList) =
+      Refine.SysDes.readClaimsLax (ofBytes cb.data.toList) :=
+    Refine.SysDes.readClaims_of_lax hClLaxOk hClLaxRest hcl35
+  have hClOk : (readClaims (ofBytes cb.data.toList)).ok = 1 := by
+    rw [hClEq]
+    exact hClLaxOk
+  have hClRep : Refine.RepU64ListList m8 (readClaims (ofBytes cb.data.toList)).val claimsV := by
+    rw [hClEq]
+    exact hClLaxRep
+  have hClTotal : Refine.StarkVerifier.ClaimsTotalOk (readClaims (ofBytes cb.data.toList)).val (2 ^ 32) := by
+    rw [hClEq]
+    exact Refine.StarkVerifier.claimsTotalOk_of_readClaimsLax hClLaxOk hClLaxRest hcl35
+  obtain ⟨-, -, pb, hcore⟩ := verify_batch_at_narrow_outerHop_coreF (fuel := fuel) hSysOk hClOk
+    (Refine.repSys_mono (e47.trans e6) hSysRep) hClRep hClTotal evBat
+    (hfb.mono hsub9) (hsamp.mono fun c hc => hsub9 hc)
+  refine ⟨pb, ?_⟩
+  unfold verifyMultiStarkProofOuterHopPureF
+  simp only [hsdEq, hcdEq, digestWordsEqNat_self, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hcore]
+
 /-- **Core refinement of `MultiStark.StarkShrinkNarrow.recursionProgram` at arbitrary sampler fuel
 `fuel`**: exact counterpart of `Refine.Outer.verify_multi_stark_proof_refinesF` for `NarrowRec.W`,
-bridging `Blake3Narrow`, multi-arity `PcsMultiArity` (`la ∈ {1, 2, 3}`, `lfp ≤ 8`), and
-`StarkVerifierOuterHop` directly against `Refine.Lenient.verifyMultiStarkProofPureF fuel`. -/
+bridging `Blake3Narrow`, multi-arity `PcsMultiArity`, and `StarkVerifierOuterHop` directly against
+`Refine.Lenient.verifyMultiStarkProofPureF fuel`. -/
 theorem verify_multi_stark_proof_narrow_refinesF {fuel : Nat} {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn NarrowRec.W MultiStark.StarkShrinkNarrow.recursionEntry
@@ -4048,56 +5709,26 @@ theorem verify_multi_stark_proof_narrow_refinesF {fuel : Nat} {a b : Digest8}
         ∃ pb : ByteArray,
           verifyMultiStarkProofPureF fuel sd cd
             (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1) := by
-  obtain ⟨_, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
-    claimsV, crest, m1, m2, m3, m4, m5, m6, m7, m8, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
-    evRbs1, evH1, evP1, evSys, hldS, evRbs2, evH2, evP2, evCl, hldC, evBat,
-    hsub1, hsub5, hsub8, hsub9⟩ := verify_multi_stark_proof_narrow_obs ob
-  have hfb : Refine.FieldArgsBounded calls Refine.callBound := fieldArgsBounded_of_retainedRec hb
-  -- 1. System bytes stream and BLAKE3 digest (via `narrow_blake3_hash_to_aggr`)
-  obtain ⟨kb, sd, -, hkbSize, hsdEq, hkbDig, hsdA, hkbRep⟩ :=
-    narrow_stream_hash_pack evRbs1 evH1 evP1 (hfb.mono hsub1)
-  -- 2. `SystemDeserialize::read_system` with empty remainder
-  obtain ⟨-, sysV', srest', rbS, htupleS, hrbS, hsysNil⟩ :=
-    Refine.SystemDeserialize.read_system_refines evSys.erase hkbRep
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleS
-  obtain ⟨rfl, rfl⟩ := htupleS
-  obtain ⟨hSysOk, hSysRep⟩ := hsysNil (nRepBytes_nil_of_load_nil hrbS hldS)
-  -- 3. Claims bytes stream and BLAKE3 digest (via `narrow_blake3_hash_to_aggr`)
-  obtain ⟨cb, cd, e47, hcbSize, hcdEq, hcbDig, hcdB, hcbRep⟩ :=
-    narrow_stream_hash_pack evRbs2 evH2 evP2 (hfb.mono hsub5)
-  -- 4. `StarkVerifier::read_claims` (lax) with empty remainder
-  obtain ⟨e6, hClLaxOk, claimsV', crest', htupleC, hClLaxRep, hrbC⟩ :=
-    Refine.StarkVerifier.read_claims_refines_lax evCl hcbRep
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupleC
-  obtain ⟨rfl, rfl⟩ := htupleC
-  have hClLaxRest : (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil :=
-    nRepBytes_nil_of_load_nil hrbC hldC
-  -- 5. Thread `hSysRep` to `m8` and discharge narrow `verify_batch_at` whenever `cb.size < 2 ^ 35`
-  refine ⟨kb, cb, sd, cd, hkbSize, hcbSize, hsdEq, hkbDig, hsdA, hcdEq, hcbDig, hcdB,
-    hSysOk, hClLaxOk, hClLaxRest, ?_⟩
-  intro hcb35
-  have hcl35 : cb.data.toList.length < 2 ^ 35 := by
-    rw [Array.length_toList]
-    exact hcb35
-  have hClEq : readClaims (ofBytes cb.data.toList) =
-      Refine.SysDes.readClaimsLax (ofBytes cb.data.toList) :=
-    Refine.SysDes.readClaims_of_lax hClLaxOk hClLaxRest hcl35
-  have hClOk : (readClaims (ofBytes cb.data.toList)).ok = 1 := by
-    rw [hClEq]
-    exact hClLaxOk
-  have hClRep : Refine.RepU64ListList m8 (readClaims (ofBytes cb.data.toList)).val claimsV := by
-    rw [hClEq]
-    exact hClLaxRep
-  have hClTotal : Refine.StarkVerifier.ClaimsTotalOk (readClaims (ofBytes cb.data.toList)).val (2 ^ 32) := by
-    rw [hClEq]
-    exact Refine.StarkVerifier.claimsTotalOk_of_readClaimsLax hClLaxOk hClLaxRest hcl35
-  obtain ⟨-, -, pb, hcore⟩ := verify_batch_at_narrow_coreF (fuel := fuel) hSysOk hClOk
-    (Refine.repSys_mono (e47.trans e6) hSysRep) hClRep hClTotal evBat
-    (hfb.mono hsub9) (hsamp.mono fun c hc => hsub9 hc)
-  refine ⟨pb, ?_⟩
-  unfold verifyMultiStarkProofPureF
-  rw [verifyMultiStarkProofWithFloorF_eq_one_iff]
-  exact ⟨hsdEq, hcdEq, hcore⟩
+  obtain ⟨kb, cb, sd, cd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hacc⟩ :=
+    verify_multi_stark_proof_narrow_refinesF_outerHop ob hb hsamp
+  exact ⟨kb, cb, sd, cd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, fun h35 =>
+    let ⟨pb, hp⟩ := hacc h35
+    ⟨pb, verifyMultiStarkProofOuterHopPureF_implies_pureF hp⟩⟩
+
+/-- **Unconditional strengthened outer-hop lenient refinement** of
+`MultiStark.StarkShrinkNarrow.recursionProgram`. -/
+theorem verify_multi_stark_proof_narrow_outerHop_lenient {a b : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn NarrowRec.W MultiStark.StarkShrinkNarrow.recursionEntry
+      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+    (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39)) :
+    RecursionEntryMirrorOuterHopLenient a b := by
+  obtain ⟨kb, cb, sd, cd, hkb, hcb, hsd, hka, hsda, hcd, hcbB, hcdb, hsys, hcl, hcr, hacc⟩ :=
+    verify_multi_stark_proof_narrow_refinesF_outerHop ob hb (sampleBound_of_length calls)
+  exact ⟨kb, cb, sd, cd, lt_of_le_of_lt hkb (by decide), lt_of_le_of_lt hcb (by decide),
+    hsd, hka, hsda, hcd, hcbB, hcdb, hsys, hcl, hcr, fun h35 =>
+      let ⟨pb, hp⟩ := hacc h35
+      ⟨calls.length + 1, pb, hp⟩⟩
 
 /-- **Unconditional lenient refinement of `MultiStark.StarkShrinkNarrow.recursionProgram`**:
 discharges `SampleBound` via `sampleBound_of_length calls` to yield `RecursionEntryMirrorLenient a b`
@@ -4164,15 +5795,22 @@ variable {prepared : Modules.Prepared MultiStark.StarkShrinkNarrow.recursionProg
   (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
 
 include hm hres ob hb in
+/-- **Prepared-program strengthened outer-hop lenient refinement** of
+`MultiStark.StarkShrinkNarrow.recursionProgram`. -/
+theorem verify_multi_stark_proof_narrow_outerHop_prepared_lenient :
+    RecursionEntryMirrorOuterHopLenient a b := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_multi_stark_proof_narrow_outerHop_lenient obW hb
+
+include hm hres ob hb in
 /-- **Prepared-program lenient refinement of `MultiStark.StarkShrinkNarrow.recursionProgram`**:
 lifts `prepared.ObsFn MultiStark.StarkShrinkNarrow.recursionEntry` through `NarrowRec.Matches prepared`
 directly into `RecursionEntryMirrorLenient a b` whenever the entry selection resolves to
 `MultiStark.StarkShrinkNarrow.recursionEntry`. -/
 theorem verify_multi_stark_proof_narrow_prepared_lenient :
-    RecursionEntryMirrorLenient a b := by
-  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
-  rw [hres entry hfind] at obW
-  exact verify_multi_stark_proof_narrow_lenient obW hb
+    RecursionEntryMirrorLenient a b :=
+  (verify_multi_stark_proof_narrow_outerHop_prepared_lenient hm hres ob hb).to_lenient
 
 include hm hres ob hb in
 /-- **Prepared-program strict fuel-64 refinement** of `MultiStark.StarkShrinkNarrow.recursionProgram`. -/
@@ -4235,13 +5873,33 @@ end NarrowEntry
 #guard_msgs (whitespace := lax) in
 #print axioms pcs_fri_verify_narrow_refinesF
 
+/-- info: 'Refine.Outer.verify_shard_narrow_refinesF_outerHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_shard_narrow_refinesF_outerHop
+
 /-- info: 'Refine.Outer.verify_shard_narrow_refinesF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_shard_narrow_refinesF
 
+/-- info: 'Refine.Outer.verify_batch_at_narrow_outerHop_coreF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_batch_at_narrow_outerHop_coreF
+
 /-- info: 'Refine.Outer.verify_batch_at_narrow_coreF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_batch_at_narrow_coreF
+
+/-- info: 'Refine.Outer.verify_multi_stark_proof_narrow_refinesF_outerHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_multi_stark_proof_narrow_refinesF_outerHop
+
+/-- info: 'Refine.Outer.verify_multi_stark_proof_narrow_outerHop_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_multi_stark_proof_narrow_outerHop_lenient
+
+/-- info: 'Refine.Outer.verify_multi_stark_proof_narrow_outerHop_prepared_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_multi_stark_proof_narrow_outerHop_prepared_lenient
 
 /-- info: 'Refine.Outer.verify_multi_stark_proof_narrow_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

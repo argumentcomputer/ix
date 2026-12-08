@@ -953,11 +953,12 @@ pub fn prove(
   };
   report["trace_seconds"] = run.trace_seconds.into();
   report["proving_seconds"] = run.proving_seconds.into();
+  system.check_proof_row_cap(&run.proof)?;
   let report = crate::output::proof(
     output,
     false,
     Kind::Ixvm,
-    system.verifier(),
+    system,
     &entry,
     &args,
     &run.proof,

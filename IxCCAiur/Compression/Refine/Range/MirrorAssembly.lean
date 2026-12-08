@@ -341,6 +341,7 @@ structure MRootFacts (dV : Digest32Words) (vk pre cb : ByteList) : Prop where
   countPos : shardHeaderListLen (mpre vk pre (aggrParseRange cb).batchDigest).headers ≠ 0
   countLe : shardHeaderListLen (mpre vk pre (aggrParseRange cb).batchDigest).headers ≤ 65536
   lookups : lookupsCountOk (readSystem vk).val.circuits ≠ 0
+  callPulls : circuitCallPullsOk (readSystem vk).val.circuits ≠ 0
   rows : batchRowsOk (circuitRowWeights (readSystem vk).val.circuits)
     (mpre vk pre (aggrParseRange cb).batchDigest).headers 0 ≠ 0
   budget : rowBudgetOk (readSystem vk).val (mpre vk pre (aggrParseRange cb).batchDigest).headers ≠ 0
@@ -355,6 +356,8 @@ structure MRootFacts (dV : Digest32Words) (vk pre cb : ByteList) : Prop where
     (systemRomWidths (readSystem vk).val.circuits) 0).snd ≤
       shardHeaderListLen (mpre vk pre (aggrParseRange cb).batchDigest).headers *
         natListLen (systemRomWidths (readSystem vk).val.circuits)
+  unsegRom : assertUnsegmentedRomShardsOk (readSystem vk).val.circuits
+    (mpre vk pre (aggrParseRange cb).batchDigest).headers ≠ 0
   bch : (bchOf (readSystem vk).val (mpre vk pre (aggrParseRange cb).batchDigest)).ok ≠ 0
   balanceOk : (messagesAcc (aggrParseRange cb).residual
     (mpre vk pre (aggrParseRange cb).batchDigest).messages
@@ -384,15 +387,17 @@ theorem mroot_facts {ap : AllowedParams} {ad od : Digest32Words} {w : AggrStepWi
   generalize hk : shardHeaderListLen pPre.headers = k at h6
   obtain ⟨c7, h7⟩ := ite_zero_one h6; clear h6
   obtain ⟨c8, h8⟩ := ite_zero_one h7; clear h7
-  obtain ⟨c9, h9⟩ := ite_zero_one h8; clear h8
+  obtain ⟨c8b, h8b⟩ := ite_zero_one h8; clear h8
+  obtain ⟨c9, h9⟩ := ite_zero_one h8b; clear h8b
   obtain ⟨c10, h10⟩ := ite_zero_one h9; clear h9
   obtain ⟨c11, h11⟩ := ite_zero_one h10; clear h10
   obtain ⟨c12, h12⟩ := ite_zero_one h11; clear h11
   generalize hrw : systemRomWidths pSys.val.circuits = romWidths at h12
   generalize hcw : assertClosureWidthsLoop pPre.messages romWidths 0 = cw at h12
   obtain ⟨c13, h13⟩ := ite_zero_one h12; clear h12 hcw cw
-  generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h13
-  obtain ⟨c14, h14⟩ := ite_zero_one h13; clear h13
+  obtain ⟨c13b, h13b⟩ := ite_zero_one h13; clear h13
+  generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h13b
+  obtain ⟨c14, h14⟩ := ite_zero_one h13b; clear h13b
   generalize htot : messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch = total at h14
   obtain ⟨c15, h15⟩ := ite_zero_one h14; clear h14
   generalize hoc : aggrOnlyClaim (batchClaims pPre.headers) = oc at h15
@@ -413,6 +418,7 @@ theorem mroot_facts {ap : AllowedParams} {ad od : Digest32Words} {w : AggrStepWi
       countPos := by rw [hmpreEq, hk]; exact c7.1
       countLe := by rw [hmpreEq, hk]; exact c7.2
       lookups := by rw [hpSys]; simpa using c8
+      callPulls := by rw [hpSys]; simpa using c8b
       rows := by rw [hmpreEq, hpSys]; simpa using c9
       budget := by rw [hmpreEq, hpSys]; simpa using c10
       lo := by unfold rangeLo; rw [hpRng]; exact c11.1
@@ -420,6 +426,7 @@ theorem mroot_facts {ap : AllowedParams} {ad od : Digest32Words} {w : AggrStepWi
       pairs := by rw [hmpreEq]; simpa using c12
       widths := by rw [hmpreEq, hpSys, hrw]; exact c13.1
       widthsLe := by rw [hmpreEq, hpSys, hrw, hk]; exact c13.2
+      unsegRom := by rw [hmpreEq, hpSys]; simpa using c13b
       bch := by rw [hbchEq]; simpa using c14
       balanceOk := by rw [hbchEq, hmpreEq, hpRng, htot]; exact c15.1
       balance := by rw [hbchEq, hmpreEq, hpRng, htot]; exact c15.2
@@ -555,27 +562,29 @@ theorem batchRowsOk_bit (w : NatList) : ∀ (hs : ShardHeaderList) (acc : Nat),
     · exact batchRowsOk_bit w rest _
     · exact Or.inl rfl
 
+theorem circuitCallPullsOk_bit : ∀ cs : SysCircuitList,
+    circuitCallPullsOk cs = 0 ∨ circuitCallPullsOk cs = 1
+  | .nil => Or.inr rfl
+  | .cons _ rest => by
+    unfold circuitCallPullsOk; dsimp only
+    split
+    · split
+      · exact Or.inl rfl
+      · exact circuitCallPullsOk_bit rest
+    · exact circuitCallPullsOk_bit rest
+
+theorem assertUnsegmentedRomShardsOk_bit (cs : SysCircuitList) (H : ShardHeaderList) :
+    assertUnsegmentedRomShardsOk cs H = 0 ∨ assertUnsegmentedRomShardsOk cs H = 1 := by
+  unfold assertUnsegmentedRomShardsOk
+  repeat' split
+  all_goals first | exact Or.inl rfl | exact Or.inr rfl
+
 theorem rowBudgetOk_bit (S : SysKey) (H : ShardHeaderList) :
     rowBudgetOk S H = 0 ∨ rowBudgetOk S H = 1 := by
-  unfold rowBudgetOk
-  by_cases h1 : (S.params.pinning == 1) = true
-  · simp only [h1, ↓reduceIte]
-    split <;> simp
-  · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-    by_cases h2 : (shardHeaderListLen H == 1) = true
-    · simp [h2]
-    · simp only [h2, Bool.false_eq_true, ↓reduceIte]
-      by_cases h3 : (checkPinningRule S.params == 0) = true
-      · simp [h3]
-      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
-        generalize (if S.params.logBlowup == 1 then 2147483648
-          else if S.params.logBlowup == 2 then 1073741824
-          else if S.params.logBlowup == 3 then 536870912
-          else if S.params.logBlowup == 4 then 268435456 else 0) = rows
-        by_cases h4 : (rows == 0) = true
-        · simp [h4]
-        · simp only [h4, Bool.false_eq_true, ↓reduceIte]
-          split <;> simp
+  unfold rowBudgetOk rowBudgetOkWithFloor
+  dsimp only
+  repeat' split
+  all_goals first | exact Or.inl rfl | exact Or.inr rfl
 
 theorem assertClosurePairs_bit : ∀ (ms : BatchMessageList) (pw pb : U64Bytes) (c : Nat),
     assertClosurePairs ms pw pb c = 0 ∨ assertClosurePairs ms pw pb c = 1
@@ -686,12 +695,14 @@ theorem verifyBatch_accepts' {S : SysKey} {H : ShardHeaderList} {M : BatchMessag
     (h1 : shardHeaderListLen H ≠ 0) (h1' : shardHeaderListLen H ≤ 65536)
     (h2 : shardProofListLen P = shardHeaderListLen H)
     (h3 : lookupsCountOk S.circuits ≠ 0)
+    (h3b : circuitCallPullsOk S.circuits ≠ 0)
     (h4 : batchRowsOk (circuitRowWeights S.circuits) H 0 ≠ 0)
     (h5 : rowBudgetOk S H ≠ 0)
     (h6 : assertClosurePairs M u64Zero u64Zero 0 ≠ 0)
     (h7 : (assertClosureWidthsLoop M (systemRomWidths S.circuits) 0).fst ≠ 0)
     (h7' : (assertClosureWidthsLoop M (systemRomWidths S.circuits) 0).snd ≤
       shardHeaderListLen H * natListLen (systemRomWidths S.circuits))
+    (h7b : assertUnsegmentedRomShardsOk S.circuits H ≠ 0)
     (h8 : (batchChallenges S H M pin).ok ≠ 0)
     (h9 : (messagesAcc extZero M (batchChallenges S H M pin).lch
       (batchChallenges S H M pin).fch).ok ≠ 0)
@@ -707,11 +718,13 @@ theorem verifyBatch_accepts' {S : SysKey} {H : ShardHeaderList} {M : BatchMessag
       { ok := 1, claims := batchClaims H } :=
   verifyBatch_accepts h1 h1' h2
     ((lookupsCountOk_bit _).resolve_left h3)
+    ((circuitCallPullsOk_bit _).resolve_left h3b)
     ((batchRowsOk_bit _ _ _).resolve_left h4)
     ((rowBudgetOk_bit _ _).resolve_left h5)
     ((assertClosurePairs_bit _ _ _ _).resolve_left h6)
     ((assertClosureWidthsLoop_bit _ _ _).resolve_left h7)
     h7'
+    ((assertUnsegmentedRomShardsOk_bit _ _).resolve_left h7b)
     ((batchChallenges_ok_bit _ _ _ _).resolve_left h8)
     ((messagesAcc_ok_bit _ _ _ _).resolve_left h9)
     h10
@@ -794,8 +807,8 @@ theorem rangeAssembly_of (L : StrictWfLeaves) : RangeAssembly := by
   have hvb : verifyBatchWithFloor 1 S
       { headers := pr.headers, messages := pr.messages, proofs := leavesProofs leaves,
         pinned := pr.pinned } = { ok := 1, claims := batchClaims pr.headers } :=
-    verifyBatch_accepts' R.countPos R.countLe hlen R.lookups R.rows R.budget R.pairs R.widths
-      R.widthsLe R.bch (by rw [hb] at hm0; unfold bchOf at hm0; rw [hm0]; decide) htotOk
+    verifyBatch_accepts' R.countPos R.countLe hlen R.lookups R.callPulls R.rows R.budget R.pairs R.widths
+      R.widthsLe R.unsegRom R.bch (by rw [hb] at hm0; unfold bchOf at hm0; rw [hm0]; decide) htotOk
       (by rw [hb] at hzero; unfold bchOf at hzero; rw [hzero]; decide)
   have haddr : bytesToAddr preL = d := aggrCheckPreamble_addr R.preOk
   have hB : rangeAssembledBatch vkL preL leaves =

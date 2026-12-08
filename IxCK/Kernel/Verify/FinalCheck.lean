@@ -306,8 +306,10 @@ theorem advanceAssumedListFinal_spec {ctx ctx' : FinalEnv md} {limit limit' : Na
   | some res =>
     obtain ⟨lim1, env1⟩ := res
     simp only [hl] at h
-    by_cases hrcOk : addedRecCtorsOkIdx ctx.trie lim1 cis = true
+    by_cases hrcOk : (addedRecCtorsOkIdx ctx.trie lim1 cis && assumedReservedBasisListOkFO cis) = true
     · rw [if_pos hrcOk] at h
+      have hrcOk1 : addedRecCtorsOkIdx ctx.trie lim1 cis = true :=
+        (Bool.and_eq_true _ _).mp hrcOk |>.1
       have ht := Option.some.inj h
       have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
       have hlEq : lim1 = limit' := congrArg (fun p => p.2.1) ht
@@ -347,7 +349,7 @@ theorem advanceAssumedListFinal_spec {ctx ctx' : FinalEnv md} {limit limit' : Na
                     · exact ihy hy.2 hys
                 exact hrule hx.1 hrl
               · exact ih hx.2 hxs
-          exact hall hrcOk hnew
+          exact hall hrcOk1 hnew
       have hnla : NoLateAux ctx.trie lim1 → NoLateAux ctx.trie limit := by
         intro hnext k c ci' hk hgt
         by_cases hc : c ≤ lim1

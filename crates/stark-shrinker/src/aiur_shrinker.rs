@@ -3589,6 +3589,12 @@ pub fn shrink_aiur_nhop_tiling2(
       config.options.enforce_security_floor && hop_log_blowup >= 4,
     )?;
     let wrapper = if let Some(outer_fri) = spec.outer_fri {
+      outer_fri.check_pinned().map_err(|e| {
+        format!(
+          "hop {}: multi-arity pinned intermediate hop rejected: {e}",
+          hop_idx + 1
+        )
+      })?;
       if spec.exporter.is_some() {
         return Err(format!(
           "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",

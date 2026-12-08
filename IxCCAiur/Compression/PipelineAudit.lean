@@ -1146,7 +1146,8 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381 : ∀ {Ω : Type} 
         Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (g : Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P))
   (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr),
-  Ix.Cert.AiurCompression.ManifestPinned sha256 (RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  Ix.Cert.AiurCompression.ManifestPinnedFor Ix.Cert.AiurCompression.OuterPairingCurve.bls12381 sha256
+      (RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (KzgPairingSpec.uint8ListToByteList

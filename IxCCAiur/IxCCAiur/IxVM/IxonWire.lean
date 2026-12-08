@@ -1753,7 +1753,26 @@ structure ParseWMutConsts where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
-def parseWMutConsts (fuel : Nat) (acc : WConstRefs) : Nat → ByteList → ParseWMutConsts
+/-- True iff every entry of `ms` is `.defn`. -/
+def wMutConstsAllDefn : List WMutConst → Bool
+  | [] => true
+  | .defn _ :: rest => wMutConstsAllDefn rest
+  | .indc _ :: _ | .recr _ :: _ => false
+
+/-- True iff `ms` contains zero `.defn` entries (every entry is `.indc` or `.recr`). -/
+def wMutConstsNoDefn : List WMutConst → Bool
+  | [] => true
+  | .defn _ :: _ => false
+  | .indc _ :: rest | .recr _ :: rest => wMutConstsNoDefn rest
+
+/-- True iff `ms` is homogeneous: either all `.defn` or all `.indc`/`.recr` (never mixed). -/
+def wMutConstsHomogeneous (ms : List WMutConst) : Bool :=
+  wMutConstsAllDefn ms || wMutConstsNoDefn ms
+
+/-- Parse `n` `WMutConst` entries enforcing fail-closed block homogeneity:
+`mode = 0` (undecided), `mode = 1` (all `.defn`), `mode = 2` (all `.indc`/`.recr`).
+Any block mixing `.defn` (tag `0`) with `.indc`/`.recr` (tags `1`/`2`) is rejected. -/
+def parseWMutConstsAux (fuel : Nat) (acc : WConstRefs) (mode : Nat) : Nat → ByteList → ParseWMutConsts
   | 0, s => { ok := true, vals := [], refs := acc, rest := s }
   | n + 1, s =>
     let fail : ParseWMutConsts := { ok := false, vals := [], refs := acc, rest := s }
@@ -1763,33 +1782,182 @@ def parseWMutConsts (fuel : Nat) (acc : WConstRefs) : Nat → ByteList → Parse
     | true =>
       match pTag.val with
       | 0 =>
-        let pD := parseWDef fuel acc pTag.rest
-        match pD.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pD.refs n pD.rest
-          match pRest.ok with
+        match Nat.beq mode 2 with
+        | true => fail
+        | false =>
+          let pD := parseWDef fuel acc pTag.rest
+          match pD.ok with
           | false => fail
-          | true => { ok := true, vals := .defn pD.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pD.refs 1 n pD.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .defn pD.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | 1 =>
-        let pI := parseWInd fuel acc pTag.rest
-        match pI.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pI.refs n pI.rest
-          match pRest.ok with
+        match Nat.beq mode 1 with
+        | true => fail
+        | false =>
+          let pI := parseWInd fuel acc pTag.rest
+          match pI.ok with
           | false => fail
-          | true => { ok := true, vals := .indc pI.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pI.refs 2 n pI.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .indc pI.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | 2 =>
-        let pR := parseWRec fuel acc pTag.rest
-        match pR.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pR.refs n pR.rest
-          match pRest.ok with
+        match Nat.beq mode 1 with
+        | true => fail
+        | false =>
+          let pR := parseWRec fuel acc pTag.rest
+          match pR.ok with
           | false => fail
-          | true => { ok := true, vals := .recr pR.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pR.refs 2 n pR.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .recr pR.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | _ => fail
+
+def parseWMutConsts (fuel : Nat) (acc : WConstRefs) (n : Nat) (s : ByteList) : ParseWMutConsts :=
+  parseWMutConstsAux fuel acc 0 n s
+
+theorem parseWMutConstsAux_allDefn : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts},
+    parseWMutConstsAux fuel acc 1 n s = res → res.ok = true →
+    wMutConstsAllDefn res.vals = true
+  | _, 0, _, _, _, h, _ => by
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | fuel, n + 1, acc, s, res, h, ht => by
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 =>
+        simp only [htv] at h
+        generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
+        cases hpDOk : pD.ok with
+        | false => simp only [hpDOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpDOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pD.refs 1 n pD.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsAllDefn]
+            exact parseWMutConstsAux_allDefn fuel n hpRestDef hpRestOk
+      | 1 => simp only [htv] at h; subst h; cases ht
+      | 2 => simp only [htv] at h; subst h; cases ht
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
+
+theorem parseWMutConstsAux_noDefn : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts},
+    parseWMutConstsAux fuel acc 2 n s = res → res.ok = true →
+    wMutConstsNoDefn res.vals = true
+  | _, 0, _, _, _, h, _ => by
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | fuel, n + 1, acc, s, res, h, ht => by
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 => simp only [htv] at h; subst h; cases ht
+      | 1 =>
+        simp only [htv] at h
+        generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
+        cases hpIOk : pI.ok with
+        | false => simp only [hpIOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpIOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pI.refs 2 n pI.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsNoDefn]
+            exact parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk
+      | 2 =>
+        simp only [htv] at h
+        generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
+        cases hpROk : pR.ok with
+        | false => simp only [hpROk] at h; subst h; cases ht
+        | true =>
+          simp only [hpROk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pR.refs 2 n pR.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsNoDefn]
+            exact parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
+
+theorem parseWMutConsts_homogeneous {fuel n : Nat} {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts}
+    (h : parseWMutConsts fuel acc n s = res) (ht : res.ok = true) :
+    wMutConstsHomogeneous res.vals = true := by
+  unfold parseWMutConsts at h
+  cases n with
+  | zero =>
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | succ n =>
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 =>
+        simp only [htv] at h
+        generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
+        cases hpDOk : pD.ok with
+        | false => simp only [hpDOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpDOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pD.refs 1 n pD.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsAllDefn,
+              parseWMutConstsAux_allDefn fuel n hpRestDef hpRestOk, Bool.true_or]
+      | 1 =>
+        simp only [htv] at h
+        generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
+        cases hpIOk : pI.ok with
+        | false => simp only [hpIOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpIOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pI.refs 2 n pI.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsNoDefn,
+              parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk, Bool.or_true]
+      | 2 =>
+        simp only [htv] at h
+        generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
+        cases hpROk : pR.ok with
+        | false => simp only [hpROk] at h; subst h; cases ht
+        | true =>
+          simp only [hpROk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pR.refs 2 n pR.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsNoDefn,
+              parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk, Bool.or_true]
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
 
 structure ParseWConstInfo where
   ok : Bool
@@ -5170,5 +5338,34 @@ private def sampleAssumedThmBytes : ByteList :=
   wLetHdrNonDep 0 == false && wLetHdrNonDep 5 == true &&
   p.refs.hasNatLit && p.refs.hasStrLit &&
   p.refs.blobRefs.length == 2 && p.refs.constRefs.length == 3
+
+-- Finding 23 Layer 1: parseWMutConsts rejects mixed .indc+.defn (B_EMPTY/B_PUNIT),
+-- .defn+.indc, .defn+.recr, and .recr+.defn while accepting homogeneous blocks.
+#guard
+  let sort0 := serWExpr (.sort 0)
+  let ref0 := serWExpr (.ref 0 .nil)
+  let indBody : ByteList :=
+    .cons 0 (.cons 0 (.cons 0 (.cons 0 (byteListAppend sort0 (.cons 0 .nil)))))
+  let defBody : ByteList :=
+    .cons 9 (.cons 0 (byteListAppend ref0 sort0))
+  let recBody : ByteList :=
+    .cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (byteListAppend sort0 (.cons 0 .nil)))))))
+  let tagInd : ByteList := .cons 1 indBody
+  let tagDef : ByteList := .cons 0 defBody
+  let tagRec : ByteList := .cons 2 recBody
+  -- Sanity: each individual entry parses cleanly
+  (parseWInd 64 emptyWConstRefs indBody).ok &&
+  (parseWDef 64 emptyWConstRefs defBody).ok &&
+  (parseWRec 64 emptyWConstRefs recBody).ok &&
+  -- Negative controls: ALL mixed blocks rejected fail-closed!
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagInd tagDef)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagInd)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagRec)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagRec tagDef)).ok &&
+  -- Positive controls: homogeneous all-.defn and .indc+.recr blocks still parse cleanly!
+  let pHomDef := parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagDef)
+  let pHomInd := parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagInd tagRec)
+  pHomDef.ok && wMutConstsAllDefn pHomDef.vals && wMutConstsHomogeneous pHomDef.vals &&
+  pHomInd.ok && wMutConstsNoDefn pHomInd.vals && wMutConstsHomogeneous pHomInd.vals
 
 end IxCCAiur.IxVM.IxonWire

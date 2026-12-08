@@ -175,7 +175,9 @@ def readSystemOpen (s : ByteList) : ParseSysKey :=
     let rIdxs := readOptIdxN rCommit.rest hasCommit rn.val 0
     if rCircs.ok * rCommit.ok * rIdxs.ok == 0 then bad
     else if trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
-        digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 then bad
+        digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 ||
+        rParams.val.logBlowup < 1 || rParams.val.logBlowup > 4 ||
+        assertCircuitsQdOk rCircs.val (pow2Lb rParams.val.logBlowup) == 0 then bad
     else
       let l0 := u64Zero
       let l1 : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }

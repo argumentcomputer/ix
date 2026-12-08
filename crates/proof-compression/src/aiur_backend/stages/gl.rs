@@ -21,7 +21,10 @@ use crate::{
     kzg_advice as wire, kzg_packed_advice as packed_wire, wide,
   },
   kzg::setup::{SetupClass, SetupConfig},
-  kzg::{Curve, CurveScalar, KzgCurve, packed_shplonk::PackedShplonkConfig},
+  kzg::{
+    Curve, CurveScalar, KzgCurve,
+    packed_shplonk::{PackedShplonkConfig, config::bind_packed_system_key},
+  },
 };
 use aiur::{
   Execution,
@@ -249,9 +252,7 @@ fn build_packed_system<C: AiurCurve>(
     .flat_map(|(input, &k)| std::iter::repeat_n(input, k))
     .collect();
   let (mut system, key) = System::new(config, expanded);
-  let unbound = packed_wire::key_bytes_with_copies_for::<C>(&system, &copies)?;
-  system.config =
-    system.config.clone().with_key_digest(*blake3::hash(&unbound).as_bytes());
+  bind_packed_system_key::<C>(&mut system);
   let key_bytes =
     packed_wire::key_bytes_with_copies_for::<C>(&system, &copies)?;
   Ok((system, key, key_bytes, copies))
@@ -950,8 +951,154 @@ fn run_for<F: AiurField>(stage: &Stage<'_>) -> Result<Handoff, Error> {
 
 #[cfg(test)]
 mod tests {
-  use super::pinned_copies;
+  use super::{build_packed_system, pinned_copies};
+  use crate::{
+    aiur_backend::{
+      AiurCurve, compress_bn::PackedCapacity, kzg_packed_advice as packed_wire,
+    },
+    kzg::{
+      CurveScalar, Srs,
+      curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+      packed_shplonk::PackedShplonkConfig,
+    },
+  };
+  use ark_serialize::CanonicalSerialize;
+  use multi_stark::{
+    expr::Expr,
+    lookup::Lookup,
+    system::{CircuitInputs, System},
+    traits::Field,
+  };
+  use p3_matrix::dense::RowMajorMatrix;
   use serde_json::json;
+  use std::sync::Arc;
+
+  fn canonical_packed_seed_suffix<C: AiurCurve>(
+    system: &System<PackedShplonkConfig<C>>,
+  ) -> ([u8; 32], [u8; 32], Vec<u8>) {
+    let vk_digest = multi_stark::system::compute_vk_digest::<
+      CurveScalar<C>,
+      CurveScalar<C>,
+    >(&system.circuits);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"ix/packed-shplonk/system-key/v1\0");
+    hasher.update(&vk_digest);
+    hasher.update(&(system.preprocessed_indices.len() as u64).to_le_bytes());
+    for idx in &system.preprocessed_indices {
+      match idx {
+        Some(i) => {
+          hasher.update(&[1u8]);
+          hasher.update(&(*i as u64).to_le_bytes());
+        },
+        None => {
+          hasher.update(&[0u8]);
+        },
+      }
+    }
+    match &system.preprocessed_commit {
+      Some(commit) => {
+        hasher.update(&[1u8]);
+        hasher.update(&(commit.matrices.len() as u64).to_le_bytes());
+        for shape in &commit.matrices {
+          hasher.update(&[shape.log_size, u8::from(shape.next_row)]);
+          hasher.update(&shape.width.to_le_bytes());
+        }
+        hasher.update(&(commit.packs.len() as u64).to_le_bytes());
+        for point in &commit.packs {
+          let mut buf = Vec::with_capacity(C::G1_COMPRESSED_BYTES);
+          point.serialize_compressed(&mut buf).unwrap();
+          hasher.update(&buf);
+        }
+      },
+      None => {
+        hasher.update(&[0u8]);
+      },
+    }
+    let key_digest = *hasher.finalize().as_bytes();
+    let mut suffix = Vec::with_capacity(19 + 32 + 33);
+    suffix.extend_from_slice(b"ix/aiur/kzg-key/v1\0");
+    suffix.extend_from_slice(&key_digest);
+    suffix.extend_from_slice(b"ix/multi-stark/packed-shplonk/v1\0");
+    (vk_digest, key_digest, suffix)
+  }
+
+  fn check_build_packed_system_canonical_seed<C: AiurCurve>(with_fixed: bool) {
+    let cap = 8usize;
+    let srs = Arc::new(Srs::<C>::unsafe_dev_setup(cap, b"gl-build-packed"));
+    let capacity = PackedCapacity {
+      log_cap: 3,
+      quotient_degree: 4,
+      lookup_quotient_budget: None,
+    };
+    let config = PackedShplonkConfig::<C>::with_max_trace_len(srs, cap, 4);
+    let func_circuit = CircuitInputs {
+      main_width: 2,
+      constraints: vec![
+        Expr::main(0)
+          * (Expr::main(0) - Expr::constant(CurveScalar::<C>::from_u64(1))),
+      ],
+      lookups: vec![Lookup::pull(
+        Expr::main(0),
+        vec![Expr::main(1), Expr::constant(CurveScalar::<C>::from_u64(11))],
+      )],
+      ..Default::default()
+    };
+    let table_circuit = CircuitInputs {
+      main_width: 1,
+      preprocessed: with_fixed.then(|| {
+        RowMajorMatrix::new_col(vec![
+          CurveScalar::<C>::from_u64(2),
+          CurveScalar::<C>::from_u64(4),
+        ])
+      }),
+      constraints: vec![
+        Expr::main(0) - Expr::constant(CurveScalar::<C>::from_u64(7)),
+      ],
+      ..Default::default()
+    };
+    let inputs = vec![func_circuit, table_circuit];
+    let copies = vec![2, 1];
+    let (system, _pk, key_bytes, out_copies) = build_packed_system::<C>(
+      inputs.clone(),
+      1,
+      capacity,
+      config.clone(),
+      Some(copies.clone()),
+    )
+    .unwrap();
+    assert_eq!(out_copies, copies);
+    let (vk_digest, key_digest, suffix) =
+      canonical_packed_seed_suffix::<C>(&system);
+    assert_eq!(system.vk_digest, vk_digest);
+    assert_eq!(system.config.key_digest(), Some(&key_digest));
+    assert!(system.config.transcript_seed().ends_with(&suffix));
+
+    assert_eq!(&key_bytes[..8], packed_wire::KEY_MAGIC);
+    let seed_len =
+      u32::from_le_bytes(key_bytes[8..12].try_into().unwrap()) as usize;
+    let embedded_seed = &key_bytes[12..12 + seed_len];
+    assert_eq!(embedded_seed, system.config.transcript_seed());
+    assert!(embedded_seed.ends_with(&suffix));
+
+    let expanded: Vec<_> = inputs
+      .into_iter()
+      .zip(&copies)
+      .flat_map(|(input, &k)| std::iter::repeat_n(input, k))
+      .collect();
+    let (unbound_sys, _) = System::new(config, expanded);
+    let unbound_bytes =
+      packed_wire::key_bytes_with_copies_for::<C>(&unbound_sys, &copies)
+        .unwrap();
+    assert_ne!(key_digest, *blake3::hash(&unbound_bytes).as_bytes());
+  }
+
+  #[test]
+  fn build_packed_system_uses_canonical_bind_packed_system_key_suffix() {
+    check_build_packed_system_canonical_seed::<Bn254Curve>(false);
+    check_build_packed_system_canonical_seed::<Bn254Curve>(true);
+    check_build_packed_system_canonical_seed::<Bls12381Curve>(false);
+    check_build_packed_system_canonical_seed::<Bls12381Curve>(true);
+  }
 
   #[test]
   fn gl_copies_pins_function_circuit_sharding_and_rejects_invalid_entries() {

@@ -486,7 +486,12 @@ theorem readSysCircuit_of_keyCircuit {bs : List UInt8} {c : KeyCircuit} {r : Lis
     · rw [hK] at h'; exact h'
   obtain ⟨hkrel, hkrest⟩ := readSysLookupsN_of_many lc r11 lks _ hlks (by rw [hK]; exact hKok)
   rw [hK] at hkrel hkrest
-  simp only [hN', hZok, hKok, Nat.one_mul, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte]
+  simp only [hN', hZok, hKok, Nat.one_mul, Nat.reduceBEq, Bool.false_or] at h ⊢
+  split at h
+  · simp at h
+  rename_i hval
+  rw [ite_eq_right (fun hc => hval hc)]
+  dsimp +zetaHave only
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, hnodesSize.symm, hnrel, hzrel, hkrel, ?_⟩, hkrest⟩
   have hmax : max gk 1 = gk := by omega
   have hg : lookupGroupsCount lc 0 gk = (lc + gk - 1) / gk := by
@@ -495,7 +500,7 @@ theorem readSysCircuit_of_keyCircuit {bs : List UInt8} {c : KeyCircuit} {r : Lis
     omega
   simp only [KeyCircuit.stage2Width, KeyCircuit.lookupGroups, hmax, hlksSize, hg]
   generalize (lc + gk - 1) / gk = X
-  split <;> omega
+  by_cases hX : X = 0 <;> simp [hX] <;> omega
 where
   readSysNodesN_ok01 : ∀ (s : ByteList) (n idx : Nat),
       (readSysNodesN s n idx).ok = 0 ∨ (readSysNodesN s n idx).ok = 1

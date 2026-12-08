@@ -79,12 +79,20 @@ private def buildTinyEnv : Except String (Ixon.Env × Address) := do
   let address ← Ix.Kernel.Reader.defaultTableAddress
   pure ({ env with roleBinding := some { address, bytes } }, addr)
 
-/-- Run positive roundtrip + exhaustive negative tamper controls for the pure-Lean Endpoint 1
-verifier of the pinned outer form (`--stark-128`, Aiur `IXSTARK6` v3 `compact-v1` with its pin
-trailer) directly via `CertiFri.Stark.Profile.verifyBytesPinned`, on the synthetic `fast` fixture
-of `crates/stark-shrinker/examples/ep1_fixture_gen.rs`. The shipped shrinker writes the unpinned
-form instead, which `ix verify` checks with CertiFRI's compact verifiers; the Plonkish and v1
-fixtures went with those shrinkers. -/
+/-- Run Endpoint 1 pinned-preset (`Finding 18A/20`) admission, codec, and tamper controls for
+`PureStarkVerifier.verifyEp1AiurV3`, `Ep1PureVerifier`, `StarkKey.validateV6PinnedEp1`, and
+standalone `PinnedVerifier.verifyBytesPinnedProduction`.
+- Verifies that the committed synthetic pinned `fast_aiur_v3` fixture (`COMPACT_400KB_FAST`,
+  `Preset.pinned .fast = false`) is REJECTED by `verifyEp1AiurV3`, `verifyAiurV3Envelope`, and
+  `verifyCompactV1PinnedDirect`.
+- Verifies that `balanced_unpinned/outer_vk.bin` is rejected unpinned (`stage_1_pinning = 0`) and
+  passes `StarkKey.validateV6PinnedEp1` + `PinnedVerifier.keyAdmissionOkRuntime` (with `L = 8`
+  `Admissible.pinningOk`) once pinned, while tampered VKs, `mainWidth = 0`,
+  `preprocessedHeight > 2^(32 - lb)`, `Stage2`-in-`zeros`, and `zetaBound > ROUND_BUDGET` keys are
+  rejected across standalone `verifyBytesPinnedProduction`, `verifyCompactV1PinnedDirect`, and
+  `verifyEp1AiurV3`.
+- Verifies `parseAiurV3Transparent` and `decodeCompactV1PinnedToBatchBytes` reject trailing bytes,
+  `mode = 2` (ZK), noncanonical active bitmap padding, and unpinned payloads. -/
 def verifyEp1Fixtures : IO Unit := do
   let base : System.FilePath := "Tests/Fixtures/Ep1"
   let loadDir (name : String) : IO (ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray) := do
@@ -100,57 +108,107 @@ def verifyEp1Fixtures : IO Unit := do
     let cd ← IO.FS.readBinFile (d / "claim_digest.bin")
     pure (vk, vkUnpinned, clm, env, svk, ivk, cd)
 
-  -- Aiur v3 3-circuit `fast` fixture (preprocessed table + 5 unused active bitmap padding bits)
+  -- 1. Wave 17 Finding 18A / 20: synthetic pinned `fast_aiur_v3` (`q=62, qpow=24`,
+  -- `Preset.pinned .fast = false`) MUST be REJECTED by all pinned EP1 entrypoints!
   let (vk, vkUnpinned, clm, env, svk, ivk, cd) ← loadDir "fast_aiur_v3"
-  let bannerV3 ← PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 0 true 3
-  unless mentions bannerV3 "Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned" &&
-      mentions bannerV3 "3/3 circuits active" do
-    throw (IO.userError s!"pure-verify-cli(ep1): fast_aiur_v3: unexpected banner:\n{bannerV3}")
-  -- Negative: 1-bit proof & pinned trailer flips, trailing byte, header/claim/VK tamper, stage_1_pinning=0
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (flipByte env (143 + (env.size - 143) / 2)) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted 1-bit tampered proof")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (flipByte env (env.size - 1)) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted 1-bit tampered pinned trailer")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (env.push 0) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted trailing byte")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk (flipByte clm (clm.size - 1)) env svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted tampered claims")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 (flipByte vk 6) clm env svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted tampered outer VK")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm env (flipByte svk 0) ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted wrong shrinker VK digest")
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 1 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted wrong key policy")
+  match ← (PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 0 true 3).toBaseIO with
+  | .ok _ => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted pinned ep1Fast (Finding 18A/20 regression)")
+  | .error e =>
+    unless mentions (toString e) "ep1Fast" do
+      throw (IO.userError s!"pure-verify-cli(ep1): fast_aiur_v3: unexpected pinned-fast error: {e}")
+  if (Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV3Envelope vk clm env svk ivk cd 1 2 0).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): Ep1PureVerifier.verifyAiurV3Envelope accepted pinned ep1Fast")
+  let fastCompactPayload := env.extract 143 env.size
+  if Ix.Cert.MultiStark.Ep1PureVerifier.verifyCompactV1PinnedDirect vk clm fastCompactPayload then
+    throw (IO.userError "pure-verify-cli(ep1): Ep1PureVerifier.verifyCompactV1PinnedDirect accepted pinned ep1Fast")
+  -- Unpinned VK (`stage_1_pinning = 0`) rejected with clear error
   match ← (PureStarkVerifier.verifyEp1AiurV3 vkUnpinned clm env svk ivk cd 1 2 0 true 3).toBaseIO with
   | .ok _ => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted stage_1_pinning=0 outer VK")
   | .error e =>
     unless mentions (toString e) "stage_1_pinning=0" do
       throw (IO.userError s!"pure-verify-cli(ep1): fast_aiur_v3: unexpected stage_1_pinning=0 error: {e}")
-  -- Negative: noncanonical active bitmap padding bit (`env[143 + 1] |= 0x80` for 3 circuits)
-  let badPad := env.set! 144 (env.get! 144 ||| 0x80)
-  match ← (PureStarkVerifier.verifyEp1AiurV3 vk clm badPad svk ivk cd 1 2 0 true 3).toBaseIO with
-  | .ok _ => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted noncanonical active bitmap padding")
-  | .error e =>
-    unless mentions (toString e) "padding" do
-      throw (IO.userError s!"pure-verify-cli(ep1): fast_aiur_v3: unexpected padding error: {e}")
-  -- Negative: unpinned compact-v1 payload (without ShardPins trailer) re-headered into v3 envelope
-  let unpinnedCompact ← IO.FS.readBinFile (base / "fast_aiur_v3" / "unpinned_compact.bin")
-  let mut unpinnedEnv := env.extract 0 135
-  let uLen := unpinnedCompact.size.toUInt64
-  for i in [0:8] do
-    unpinnedEnv := unpinnedEnv.push ((uLen >>> (8 * i).toUInt64) &&& 0xFF).toUInt8
-  unpinnedEnv := unpinnedEnv ++ unpinnedCompact
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm unpinnedEnv svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted unpinned compact-v1 payload")
+  -- Codec/header negative controls on `parseAiurV3Transparent` & `decodeCompactV1PinnedToBatchBytes`
+  if (Ix.Cert.MultiStark.Ep1PureVerifier.parseAiurV3Transparent (env.push 0)).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): parseAiurV3Transparent accepted trailing byte")
+  if (Ix.Cert.MultiStark.Ep1PureVerifier.parseAiurV3Transparent (env.set! 15 2)).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): parseAiurV3Transparent accepted mode=2 (ZK) envelope")
+  match CertiFri.P3.Wire.decodeKey vk with
+  | none => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3 VK failed raw decodeKey")
+  | some fastKey =>
+    let badPadPayload := fastCompactPayload.set! 1 (fastCompactPayload.get! 1 ||| 0x80)
+    match Ix.Cert.MultiStark.Ep1PureVerifier.decodeCompactV1PinnedToBatchBytes fastKey clm badPadPayload with
+    | .ok _ => throw (IO.userError "pure-verify-cli(ep1): decodeCompactV1PinnedToBatchBytes accepted noncanonical active bitmap padding")
+    | .error e =>
+      unless mentions e "padding" do
+        throw (IO.userError s!"pure-verify-cli(ep1): unexpected padding error: {e}")
+    let unpinnedCompact ← IO.FS.readBinFile (base / "fast_aiur_v3" / "unpinned_compact.bin")
+    if (Ix.Cert.MultiStark.Ep1PureVerifier.decodeCompactV1PinnedToBatchBytes fastKey clm unpinnedCompact).isOk then
+      throw (IO.userError "pure-verify-cli(ep1): decodeCompactV1PinnedToBatchBytes accepted unpinned compact-v1 payload")
 
-  -- Negative: header mode byte flipped (`--stark-128` -> `--stark-128-zk`)
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (env.set! 15 2) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted mode=2 (ZK) envelope in transparent pure-Lean verifier")
-  -- Negative: header FRI num_queries tampered (bytes 28..30 of the 143-byte header)
-  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (flipByte env 28) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted tampered FRI num_queries header")
+  -- 2. Real 3-circuit `balanced` (`L = 8`) outer VK from `balanced_unpinned`:
+  -- rejected unpinned (`stage_1_pinning = 0`), accepted by `validateV6PinnedEp1` &
+  -- `PinnedVerifier.keyAdmissionOkRuntime` once pinned (`byte 52 = 1`), rejected if tampered.
+  let balVkUnpinned ← IO.FS.readBinFile (base / "balanced_unpinned" / "outer_vk.bin")
+  if (Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 balVkUnpinned).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): validateV6PinnedEp1 accepted unpinned balanced VK")
+  let balVkPinned := balVkUnpinned.set! 52 1
+  if let .error e := Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 balVkPinned then
+    throw (IO.userError s!"pure-verify-cli(ep1): validateV6PinnedEp1 rejected valid pinned balanced (L=8) VK: {e}")
+  match CertiFri.P3.Wire.decodeKey balVkPinned with
+  | none => throw (IO.userError "pure-verify-cli(ep1): decodeKey failed on pinned balanced VK")
+  | some balKey =>
+    unless Ix.Cert.MultiStark.PinnedVerifier.keyAdmissionOkRuntime balKey false do
+      throw (IO.userError "pure-verify-cli(ep1): keyAdmissionOkRuntime rejected valid pinned balanced (L=8) VK")
+    unless (Ix.Cert.MultiStark.PinnedVerifier.runtimeProfile balKey).listSize == 8 do
+      throw (IO.userError "pure-verify-cli(ep1): runtimeProfile did not derive L=8 for balanced VK")
+  if (Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 (flipByte balVkPinned 6)).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): validateV6PinnedEp1 accepted tampered balanced VK")
 
-  IO.println "pure-verify-cli(ep1): PASSED (Rust-generated pinned --stark-128 fast_aiur_v3 verified via pure-Lean CertiFri.Stark.Profile.verifyBytesPinned; all tamper & stage_1_pinning=0 controls rejected)"
+  -- 3. Wave 17 Finding 20 standalone verifier negative controls:
+  -- `mainWidth = 0`, `preprocessedHeight = 2^31` (binary) / `2^29` (EP1), `Stage2`-in-zeros,
+  -- and `zetaBound > ROUND_BUDGET` keys are rejected by standalone `verifyBytesPinnedProduction`,
+  -- `Ep1PureVerifier.verifyCompactV1PinnedDirect`, and `PureStarkVerifier.verifyEp1AiurV3`.
+  let ep1BadMain0 := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Ep1Vk {
+    mainWidth := 0, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[], zeros := #[], lookups := #[]
+  } 58 28 1
+  let ep1BadPrep29 := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Ep1Vk {
+    mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 29,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[], zeros := #[], lookups := #[]
+  } 58 28 1
+  let mut zetaNodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.var .main .current 0]
+  for i in [0:28] do
+    zetaNodes := zetaNodes.push (.mul i i) -- node 28: deg 2^28
+  zetaNodes := zetaNodes.push (.mul 28 28) -- node 29: 2 * 2^28
+  zetaNodes := zetaNodes.push (.mul 29 29) -- node 30: 4 * 2^28
+  zetaNodes := zetaNodes.push (.mul 30 30) -- node 31: 8 * 2^28
+  zetaNodes := zetaNodes.push (.mul 31 30) -- node 32: 12 * 2^28
+  zetaNodes := zetaNodes.push (.mul 32 29) -- node 33: 14 * 2^28
+  zetaNodes := zetaNodes.push (.mul 33 28) -- node 34: 15 * 2^28 (8 * zetaBound = 1.729e19 > ROUND_BUDGET)
+  let ep1BadZeta := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Ep1Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := zetaNodes, zeros := #[], lookups := #[]
+  } 58 28 1
+  let ep1BadStage2Zero := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Ep1Vk {
+    mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .stage2 .current 0], zeros := #[0], lookups := #[]
+  } 58 28 1
+  for (lbl, badVk) in #[("mainWidth=0", ep1BadMain0), ("prepHeight=2^29", ep1BadPrep29),
+      ("Stage2-in-zeros", ep1BadStage2Zero), ("zetaBound>ROUND_BUDGET", ep1BadZeta)] do
+    if (Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 badVk).isOk then
+      throw (IO.userError s!"pure-verify-cli(ep1): validateV6PinnedEp1 accepted {lbl}")
+    if Ix.Cert.MultiStark.Ep1PureVerifier.verifyCompactV1PinnedDirect badVk clm fastCompactPayload then
+      throw (IO.userError s!"pure-verify-cli(ep1): verifyCompactV1PinnedDirect accepted {lbl}")
+    if (← (PureStarkVerifier.verifyEp1AiurV3 badVk clm env svk ivk cd 1 2 0 true 1).toBaseIO).isOk then
+      throw (IO.userError s!"pure-verify-cli(ep1): verifyEp1AiurV3 accepted {lbl}")
+    if Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction badVk clm fastCompactPayload then
+      throw (IO.userError s!"pure-verify-cli(ep1): standalone verifyBytesPinnedProduction accepted {lbl}")
+
+  IO.println "pure-verify-cli(ep1): PASSED (pinned ep1Fast rejected; balanced L=8 admitted; all key-admission, codec, and stage_1_pinning=0 controls verified)"
 
 /-- Fast deterministic unit & negative-control suite (runs in `IxTests` `.primary` tier). -/
 def run : IO UInt32 := do
@@ -543,7 +601,33 @@ def run : IO UInt32 := do
       unless leanHex == rustHex do
         throw (IO.userError s!"pure-verify-cli: outerTiling2ShrinkerVkDigest {lbl} mismatch: lean={leanHex} rust={rustHex}")
 
-    IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls)"
+    -- 7. Wave 17 Findings 30 & 32: `StarkKey.runSelfTests` (exact `Admissible.constraintsPlainOk`)
+    --    and live `maxLogDeg? = some 30` rejection across all 5 unpinned verifier entrypoints on
+    --    `Tests/Fixtures/MultiStark/unpinned_two_shard/one_shard.bin` (`lb = 2`, `unpinnedMaxLogDegree = 29`).
+    if let .error e := Ix.Cert.MultiStark.StarkKey.runSelfTests then
+      throw (IO.userError s!"pure-verify-cli(f30): StarkKey.runSelfTests failed: {e}")
+    let unpinDir : System.FilePath := "Tests/Fixtures/MultiStark/unpinned_two_shard"
+    let unpinSys ← IO.FS.readBinFile (unpinDir / "system.bin")
+    let unpinClm ← IO.FS.readBinFile (unpinDir / "claims.bin")
+    let unpinPrf ← IO.FS.readBinFile (unpinDir / "one_shard.bin")
+    unless Ix.Cert.MultiStark.verifyBatchBytesWithFloor unpinSys unpinClm unpinPrf none false false do
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesWithFloor rejected valid 1-shard unpinned fixture at none")
+    unless Ix.Cert.MultiStark.verifyBatchBytesWithFloor unpinSys unpinClm unpinPrf (some 29) false false do
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesWithFloor rejected valid 1-shard unpinned fixture at some 29")
+    if Ix.Cert.MultiStark.verifyBatchBytesWithFloor unpinSys unpinClm unpinPrf (some 30) false false then
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesWithFloor accepted maxLogDeg? = some 30 at lb = 2")
+    if Ix.Cert.MultiStark.verifyBatchBytesUnpinned unpinSys unpinClm unpinPrf (some 30) then
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesUnpinned accepted maxLogDeg? = some 30 at lb = 2")
+    if Ix.Cert.MultiStark.verifyBatchBytes unpinSys unpinClm unpinPrf (some 30) then
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytes accepted maxLogDeg? = some 30 at lb = 2")
+    if Ix.Cert.MultiStark.verifyBatchBytesTensorCappedUnpinned unpinSys unpinClm unpinPrf (some 30) then
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesTensorCappedUnpinned accepted maxLogDeg? = some 30 at lb = 2")
+    if Ix.Cert.MultiStark.verifyBatchBytesTensorCapped unpinSys unpinClm unpinPrf (some 30) then
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesTensorCapped accepted maxLogDeg? = some 30 at lb = 2")
+    unless Ix.Cert.MultiStark.verifyBatchBytesTensorCapped unpinSys unpinClm unpinPrf (some 29) do
+      throw (IO.userError "pure-verify-cli(f32): verifyBatchBytesTensorCapped rejected valid 1-shard unpinned fixture at some 29")
+
+    IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls, F30/F32 controls)"
     verifyEp1Fixtures
     return 0
   catch e =>
@@ -709,3 +793,46 @@ def runLive : IO UInt32 := do
     return 1
 
 end Tests.Ix.PureVerifyCli
+
+-- Wave 17 Finding 30 executable `#guard` controls on `StarkKey.validateV6` and
+-- `StarkKey.validateExternalDynamicVkV6` (non-`module` file so BLAKE3 IR executes cleanly).
+private def f30PublicInZerosCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
+    zeros := #[2], lookups := #[] }
+
+private def f30UnusedPublicBeforeZeroCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.publicInput 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30UnusedStage2BeforeZeroCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .stage2 .current 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30PlainZeroTrailingPublicCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    nodes := #[.var .main .current 0, .publicInput 0],
+    zeros := #[0], lookups := #[] }
+
+#guard (Ix.Cert.MultiStark.StarkKey.validateV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false
+#guard (Ix.Cert.MultiStark.StarkKey.validateV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true
+#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
+  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true

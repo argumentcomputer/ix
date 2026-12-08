@@ -1098,7 +1098,8 @@ fun (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
     Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G1
       (IxCCAiur.Compression.RunChain.Bls.ChainParamsBLS12381.bp P))
   (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr),
-  Ix.Cert.AiurCompression.ManifestPinned sha256 (IxCCAiur.Compression.RunChain.Bls.ChainParamsBLS12381.manifest P) →
+  Ix.Cert.AiurCompression.ManifestPinnedFor Ix.Cert.AiurCompression.OuterPairingCurve.bls12381 sha256
+    (IxCCAiur.Compression.RunChain.Bls.ChainParamsBLS12381.manifest P) →
     KzgPackedPure.FinalConfig.policyDigest (IxCCAiur.Compression.RunChain.Bls.ChainParamsBLS12381.cfg P) =
         KzgWire.blake3HashWords
           (IxCCAiur.Compression.KzgPairingSpec.uint8ListToByteList

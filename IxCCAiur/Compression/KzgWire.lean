@@ -102,6 +102,14 @@ structure CurveParams where
   subgroupBits : Nat := 0
   /-- `2^(subgroupBits - 1)` (when `hasCofactor = 1`). -/
   subgroupTopPow2 : Nat := 0
+  /-- Pairing-anchor pair byte length (`2 × 64 = 128` for BN254, `2 × 96 = 192` for BLS12-381),
+  matching `KzgCurve::G2_PAIR_COMPRESSED_BYTES` (`aiur_backend.rs`) and `OuterPairingCurve.anchorBytes`. -/
+  anchorByteLen : Nat := 128
+  /-- `1` for ZCash/IETF big-endian compressed `G1` format (BLS12-381:
+  `bytes[0] = x[n-1] + 0x80 + 0x40 * isInf + 0x20 * ySign`, infinity `[0xc0, 0, ...]`),
+  `0` for arkworks little-endian `SWFlags` (BN254 & compact curves:
+  `bytes[n-1] = x[n-1] + 0x40 * isInf + 0x80 * ySign`, infinity `[0, ..., 0x40]`). -/
+  g1ZcashBe : Nat := 0
   deriving BEq, DecidableEq, Repr
 
 /-- Canonical affine `G1` point over `Fq`:
@@ -614,7 +622,9 @@ def bn254CurveParams : CurveParams :=
     fqLimbCount := 4
     limbRadix := radix80
     g1ByteLen := 32
-    affineWords := 18 }
+    affineWords := 18
+    anchorByteLen := 128
+    g1ZcashBe := 0 }
 
 /-- BLS12-381 scalar field prime `Fr` (255 bits, 32-adic). -/
 def bls12381Fr : Nat :=
@@ -654,7 +664,9 @@ def bls12381CurveParams : CurveParams :=
     endoBeta := 793479390729215512621379701633421447060886740281060493010456487427281649075476305620758731620350
     subgroupSeed := 15132376222941642752
     subgroupBits := 64
-    subgroupTopPow2 := 9223372036854775808 }
+    subgroupTopPow2 := 9223372036854775808
+    anchorByteLen := 192
+    g1ZcashBe := 1 }
 
 /-- Compact `< 2^56` BN254-layout curve descriptor for live `TypedLower` + `FieldLower` +
 `tiling_export2 --bn254` / `wide_export --bn254` compilation (`4` limbs, **18** affine words,
@@ -671,7 +683,9 @@ def bn254CircuitParams : CurveParams :=
     fqLimbCount := 4
     limbRadix := 16
     g1ByteLen := 2
-    affineWords := 18 }
+    affineWords := 18
+    anchorByteLen := 128
+    g1ZcashBe := 0 }
 
 /-- Compact `< 2^56` BLS12-381-layout curve descriptor for live `TypedLower` + `FieldLower` +
 `tiling_export2 --bls12-381 --single-circuit --pow2-rows` / `wide_export --bls12-381`
@@ -689,7 +703,9 @@ def bls12381CircuitParams : CurveParams :=
     fqLimbCount := 5
     limbRadix := 16
     g1ByteLen := 2
-    affineWords := 22 }
+    affineWords := 22
+    anchorByteLen := 192
+    g1ZcashBe := 1 }
 
 /-! ## Section 3: Ambient Scalar Field (`Fr`) Ops (`@[circuit_intrinsic "field.*"]`)
 
@@ -1666,17 +1682,38 @@ def addLastByteFlag (flag : Nat) : ByteList → ByteList
   | .cons b rest => .cons b (addLastByteFlag flag rest)
 termination_by structural bs => bs
 
-/-- Compress a canonical `G1` point into `c.g1ByteLen` bytes (32B BN254, 48B BLS12-381)
-using arkworks `SWFlags` (`lastByte = x[n-1] + 64 * isInf + 128 * ySign`), exact match for
-`BN254G1::to_bytes`. -/
+/-- Reverse a `ByteList` (tail-recursive helper). -/
+@[circuit_noinline]
+def byteRevAux : ByteList → ByteList → ByteList
+  | .nil, acc => acc
+  | .cons b rest, acc => byteRevAux rest (.cons b acc)
+termination_by structural bs => bs
+
+/-- Reverse a `ByteList`. -/
+@[circuit_inline]
+def byteRev (bs : ByteList) : ByteList :=
+  byteRevAux bs .nil
+
+/-- Compress a canonical `G1` point into `c.g1ByteLen` bytes:
+* When `c.g1ZcashBe == 1` (BLS12-381, 48B): ZCash/IETF big-endian compressed format matching
+  `ark_bls12_381::G1Affine::serialize_compressed` and `Aiur.Library.Field.BLS12381.G1.to_bytes`:
+  `bytes[0] = x[n-1] + 0x80 + 0x40 * isInf + 0x20 * ySign`, `bytes[1..n-1] = x[n-2..0]`,
+  infinity `[0xc0, 0, ..., 0]`.
+* Otherwise (BN254 32B & compact curves): arkworks little-endian `SWFlags` matching
+  `BN254G1::to_bytes`: `bytes[n-1] = x[n-1] + 0x40 * isInf + 0x80 * ySign`,
+  infinity `[0, ..., 0, 0x40]`. -/
 @[circuit_noinline]
 def g1ToBytes (c : CurveParams) (P : G1Point) : ByteList :=
   let rawX := natToLeBytes c.g1ByteLen P.x
-  let flag := 64 * P.isInf + 128 * g1YSign c P.y
-  addLastByteFlag flag rawX
+  if c.g1ZcashBe == 1 then
+    let flag := 128 + 64 * P.isInf + 32 * g1YSign c P.y
+    byteRev (addLastByteFlag flag rawX)
+  else
+    let flag := 64 * P.isInf + 128 * g1YSign c P.y
+    addLastByteFlag flag rawX
 
 /-- Extract `(strippedBytes, flagBits)` where `flagBits = lastByte / 64` and top byte is
-`lastByte % 64` (`0..63`, since `bn254Fp < 2^254` and `bls12381Fp < 2^381`). -/
+`lastByte % 64` (`0..63`, since `bn254Fp < 2^254`). -/
 private def stripLastByteFlags : ByteList → ByteList × Nat
   | .nil => (.nil, 0)
   | .cons b .nil => (.cons (b % 64) .nil, b / 64)
@@ -1685,36 +1722,56 @@ private def stripLastByteFlags : ByteList → ByteList × Nat
     (.cons b r, f)
 termination_by structural bs => bs
 
+/-- Decode curve-specific compressed `G1` header `(hdrOk, isInf, ySign, x)`:
+* `c.g1ZcashBe == 1` (BLS12-381 ZCash/IETF BE): requires compressed bit `0x80` (`b0 / 128 == 1`),
+  reads `isInf = (b0 / 64) % 2`, `ySign = (b0 / 32) % 2`, and big-endian `x` from `(b0 % 32) :: rest`.
+* Otherwise (BN254 LE `SWFlags`): `hdrOk = 1`, `isInf = flags % 2`, `ySign = flags / 2`,
+  and little-endian `x`. -/
+private def decodeG1Header (c : CurveParams) (bs : ByteList) : Nat × Nat × Nat × Nat :=
+  if c.g1ZcashBe == 1 then
+    match bs with
+    | .nil => (0, 0, 0, 0)
+    | .cons b0 rest =>
+      let compBit := b0 / 128
+      let isInf := (b0 / 64) % 2
+      let ySign := (b0 / 32) % 2
+      let x := leBytesToNat (byteRev (.cons (b0 % 32) rest))
+      (if compBit == 1 then 1 else 0, isInf, ySign, x)
+  else
+    let (xBytes, flags) := stripLastByteFlags bs
+    (1, flags % 2, flags / 2, leBytesToNat xBytes)
+
 /-- Decompress and strictly validate a `c.g1ByteLen`-byte compressed `G1` point:
-1. Length equals `c.g1ByteLen`, every byte `< 256`,
-2. If `isInf = 1`: requires `x == 0` and `ySign == 0` → returns `g1Inf`,
+1. Length equals `c.g1ByteLen`, every byte `< 256`, and curve-specific header flags are valid
+   (in particular, `0x80` compressed bit set for BLS12-381 ZCash BE);
+2. If `isInf = 1`: requires `x == 0` and `ySign == 0` → returns `g1Inf` (rejecting all infinity aliases);
 3. If `isInf = 0`: requires `x < c.fqMod`, computes `y = (x³ + b)^((q + 1)/4) mod q`
    (exact for both `bn254Fp ≡ 3 (mod 4)`, `bls12381Fp ≡ 3 (mod 4)`, and `103 ≡ 3 (mod 4)`),
-   adjusts sign to match `ySign`, checks `g1OnCurve c pt`, and verifies exact round-trip
-   `g1ToBytes c pt == bs` (rejecting every non-canonical encoding!). -/
+   adjusts sign to match `ySign`, checks `g1ValidPoint c pt` (including BLS12-381 prime-order
+   subgroup membership), and verifies exact round-trip `g1ToBytes c pt == bs` (rejecting every
+   non-canonical encoding!). -/
 def g1FromBytes (c : CurveParams) (bs : ByteList) : ParsePoint :=
   if byteLen bs == c.g1ByteLen then
     if bytesCanonical bs == 1 then
-      let (xBytes, flags) := stripLastByteFlags bs
-      let isInf := flags % 2
-      let ySign := flags / 2
-      let x := leBytesToNat xBytes
-      if isInf == 1 then
-        if x == 0 then
-          if ySign == 0 then
-            { ok := 1, point := g1Inf, rest := .nil }
+      let (hdrOk, isInf, ySign, x) := decodeG1Header c bs
+      if hdrOk == 1 then
+        if isInf == 1 then
+          if x == 0 then
+            if ySign == 0 then
+              { ok := 1, point := g1Inf, rest := .nil }
+            else { ok := 0, point := g1Inf, rest := .nil }
           else { ok := 0, point := g1Inf, rest := .nil }
-        else { ok := 0, point := g1Inf, rest := .nil }
-      else if x < c.fqMod then
-        let x2 := fqMulMod c.fqMod x x
-        let x3 := fqMulMod c.fqMod x2 x
-        let rhs := fqAddMod c.fqMod x3 (c.curveB % c.fqMod)
-        let y0 := fqPowMod c.fqMod rhs ((c.fqMod + 1) / 4)
-        let y := if g1YSign c y0 == ySign then y0 else fqNegMod c.fqMod y0
-        let pt : G1Point := { x, y, isInf := 0 }
-        if g1ValidPoint c pt then
-          if byteListEq (g1ToBytes c pt) bs == 1 then
-            { ok := 1, point := pt, rest := .nil }
+        else if x < c.fqMod then
+          let x2 := fqMulMod c.fqMod x x
+          let x3 := fqMulMod c.fqMod x2 x
+          let rhs := fqAddMod c.fqMod x3 (c.curveB % c.fqMod)
+          let y0 := fqPowMod c.fqMod rhs ((c.fqMod + 1) / 4)
+          let y := if g1YSign c y0 == ySign then y0 else fqNegMod c.fqMod y0
+          let pt : G1Point := { x, y, isInf := 0 }
+          if g1ValidPoint c pt then
+            if byteListEq (g1ToBytes c pt) bs == 1 then
+              { ok := 1, point := pt, rest := .nil }
+            else { ok := 0, point := g1Inf, rest := .nil }
           else { ok := 0, point := g1Inf, rest := .nil }
         else { ok := 0, point := g1Inf, rest := .nil }
       else { ok := 0, point := g1Inf, rest := .nil }
@@ -2434,16 +2491,17 @@ def readClaims (c : CurveParams) (bs : ByteList) : ParseClaims :=
   else { ok := 0, claims := .nil }
 
 /-- Parse an `IXAUKG01` two-key chain policy (`KzgPackedDeserialize::chain_policy`)
-with strict trailing-byte rejection. -/
+with curve-specific pairing-anchor width (`c.anchorByteLen`: `128`B for BN254 / `208`B total,
+`192`B for BLS12-381 / `272`B total) and strict trailing-byte rejection. -/
 @[circuit_noinline]
-def readChainPolicy (bs : ByteList) : ParsePolicy :=
+def readChainPolicy (c : CurveParams) (bs : ByteList) : ParsePolicy :=
   let zeroDig : DigestWords :=
     { d0 := 0, d1 := 0, d2 := 0, d3 := 0, d4 := 0, d5 := 0, d6 := 0, d7 := 0 }
   let emptyPol : ChainPolicy :=
     { anchors := .nil, glDigest := zeroDig, glEntry := 0, bnDigest := zeroDig, bnEntry := 0 }
   let m := checkMagic bs magicChainPolicy
   if m.ok == 1 then
-    let anc := readBytes m.rest 128
+    let anc := readBytes m.rest c.anchorByteLen
     if anc.ok == 1 then
       let gd := readDigestWords anc.rest
       if gd.ok == 1 then
@@ -3023,7 +3081,7 @@ def readPackedKey (c : CurveParams) (bs : ByteList) : ParseKey :=
         0 < ml.val && ml.val ≤ c.maxLog &&
         isSupportedPower bg.val 1 c.maxLog == 1 then
       let gen := readPoint c bg.rest
-      let anc := readBytes gen.rest 128
+      let anc := readBytes gen.rest c.anchorByteLen
       let cnt := readU32 anc.rest
       if gen.ok == 1 && gen.point.isInf == 0 && anc.ok == 1 && cnt.ok == 1 && cnt.val != 0 then
         let cs := readPackedCircuits c cnt.rest bg.val cnt.val
@@ -3350,8 +3408,43 @@ private def bls3G : G1Point := g1Add bls12381CurveParams bls2G blsG
 #guard (g1FromBytes bn254CurveParams (natToLeBytes 32 bn254Fp)).ok == 0
 #guard (g1FromBytes bn254CurveParams (addLastByteFlag 64 (natToLeBytes 32 1))).ok == 0
 #guard (g1FromBytes bn254CurveParams (addLastByteFlag 192 (natToLeBytes 32 0))).ok == 0
-#guard (g1FromBytes bls12381CurveParams (natToLeBytes 48 bls12381Fp)).ok == 0
-#guard (g1FromBytes bls12381CurveParams (addLastByteFlag 64 (natToLeBytes 48 1))).ok == 0
+-- Real ZCash/IETF BLS12-381 compressed G1 test vectors (matching ark_bls12_381 & BLS12381G1::to_bytes):
+--   infinity = [0xc0, 0x00, ..., 0x00]
+--   G1       = 97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb
+--   -G1      = b7f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb
+private def blsIetfInfBytes : ByteList :=
+  .cons 0xc0 (natToLeBytes 47 0)
+
+private def blsIetfGenBytes : ByteList :=
+  .cons 0x97 (.cons 0xf1 (.cons 0xd3 (.cons 0xa7 (.cons 0x31 (.cons 0x97 (.cons 0xd7 (.cons 0x94
+  (.cons 0x26 (.cons 0x95 (.cons 0x63 (.cons 0x8c (.cons 0x4f (.cons 0xa9 (.cons 0xac (.cons 0x0f
+  (.cons 0xc3 (.cons 0x68 (.cons 0x8c (.cons 0x4f (.cons 0x97 (.cons 0x74 (.cons 0xb9 (.cons 0x05
+  (.cons 0xa1 (.cons 0x4e (.cons 0x3a (.cons 0x3f (.cons 0x17 (.cons 0x1b (.cons 0xac (.cons 0x58
+  (.cons 0x6c (.cons 0x55 (.cons 0xe8 (.cons 0x3f (.cons 0xf9 (.cons 0x7a (.cons 0x1a (.cons 0xef
+  (.cons 0xfb (.cons 0x3a (.cons 0xf0 (.cons 0x0a (.cons 0xdb (.cons 0x22 (.cons 0xc6 (.cons 0xbb
+  .nil)))))))))))))))))))))))))))))))))))))))))))))))
+
+private def blsIetfNegGenBytes : ByteList :=
+  match blsIetfGenBytes with
+  | .cons _ rest => .cons 0xb7 rest
+  | .nil => .nil
+
+#guard g1ToBytes bls12381CurveParams g1Inf == blsIetfInfBytes
+#guard (g1FromBytes bls12381CurveParams blsIetfInfBytes).ok == 1 &&
+  (g1FromBytes bls12381CurveParams blsIetfInfBytes).point == g1Inf
+#guard g1ToBytes bls12381CurveParams blsG == blsIetfGenBytes
+#guard (g1FromBytes bls12381CurveParams blsIetfGenBytes).ok == 1 &&
+  (g1FromBytes bls12381CurveParams blsIetfGenBytes).point == blsG
+#guard g1ToBytes bls12381CurveParams (g1Neg bls12381CurveParams blsG) == blsIetfNegGenBytes
+#guard (g1FromBytes bls12381CurveParams blsIetfNegGenBytes).ok == 1 &&
+  (g1FromBytes bls12381CurveParams blsIetfNegGenBytes).point == g1Neg bls12381CurveParams blsG
+-- Reject BLS12-381 non-canonical Fq (>= bls12381Fp), infinity aliases ([0xc0, ..., 1], [0xe0, 0, ...]),
+-- missing 0x80 compressed bit, and old BN254-style LE infinity ([0, ..., 0x40])
+#guard (g1FromBytes bls12381CurveParams (byteRev (addLastByteFlag 128 (natToLeBytes 48 bls12381Fp)))).ok == 0
+#guard (g1FromBytes bls12381CurveParams (byteRev (addLastByteFlag 192 (natToLeBytes 48 1)))).ok == 0
+#guard (g1FromBytes bls12381CurveParams (.cons 0xe0 (natToLeBytes 47 0))).ok == 0
+#guard (g1FromBytes bls12381CurveParams (addLastByteFlag 64 (natToLeBytes 48 0))).ok == 0
+#guard (g1FromBytes bls12381CurveParams (byteRev (natToLeBytes 48 bls12381G1X))).ok == 0
 -- Accumulator chunks 4×u128 (BN254) and 6×u128 (BLS12-381)
 #guard
   let ch := packAccumulator4 bn254CurveParams bn2G bn3G
@@ -3386,17 +3479,32 @@ private def bls3G : G1Point := g1Add bls12381CurveParams bls2G blsG
   let badBlsClaim := encodeClaims (.cons (.cons bls12381Fr .nil) .nil)
   (readClaims bls12381CurveParams badBlsClaim).ok == 0
 #guard
-  let pol : ChainPolicy :=
+  let polBn : ChainPolicy :=
     { anchors := natToLeBytes 128 12345
       glDigest := blake3HashWords (.cons 1 .nil)
       glEntry := 0
       bnDigest := blake3HashWords (.cons 2 .nil)
       bnEntry := 1 }
-  let raw := encodeChainPolicy pol
-  (readChainPolicy raw).ok == 1 &&
-    (readChainPolicy raw).policy == pol &&
-    (readChainPolicy (byteAppend raw (.cons 99 .nil))).ok == 0 &&
-    (readChainPolicy (.cons 74 raw)).ok == 0
+  let rawBn := encodeChainPolicy polBn
+  let polBls : ChainPolicy :=
+    { anchors := natToLeBytes 192 67890
+      glDigest := blake3HashWords (.cons 3 .nil)
+      glEntry := 0
+      bnDigest := blake3HashWords (.cons 4 .nil)
+      bnEntry := 1 }
+  let rawBls := encodeChainPolicy polBls
+  byteLen rawBn == 208 &&
+    byteLen rawBls == 272 &&
+    (readChainPolicy bn254CurveParams rawBn).ok == 1 &&
+    (readChainPolicy bn254CurveParams rawBn).policy == polBn &&
+    (readChainPolicy bn254CurveParams rawBls).ok == 0 &&
+    (readChainPolicy bn254CurveParams (byteAppend rawBn (.cons 99 .nil))).ok == 0 &&
+    (readChainPolicy bn254CurveParams (.cons 74 rawBn)).ok == 0 &&
+    (readChainPolicy bls12381CurveParams rawBls).ok == 1 &&
+    (readChainPolicy bls12381CurveParams rawBls).policy == polBls &&
+    (readChainPolicy bls12381CurveParams rawBn).ok == 0 &&
+    (readChainPolicy bls12381CurveParams (byteAppend rawBls (.cons 99 .nil))).ok == 0 &&
+    (readChainPolicy bls12381CurveParams (.cons 74 rawBls)).ok == 0
 #guard
   let shs : MatrixShapeList := .cons { log := 2, width := 3, hasNext := 1 } .nil
   let commBn := mkPackedCommitment bn254CurveParams shs (.cons bn2G .nil)
@@ -3471,5 +3579,28 @@ private def blsTorsionPt : G1Point :=
     (readPackedKey c (encodePackedKey c mutFixedKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c badHeightKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c infGenKey)).ok == 0
+
+-- 12. BLS12-381 192-byte-anchor `IXAUSK02` acceptance + 128-byte cross-curve rejection
+#guard
+  let c := bls12381CurveParams
+  let anchors192 := natToLeBytes 192 7
+  let anchors128 := natToLeBytes 128 7
+  let mkCirc (constVal prepH : Nat) : Circuit :=
+    { shape := { m0 := 2, m1 := 2, m2 := prepH, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+      nodes := .cons (.var 1 0 0) (.cons (.const constVal) (.cons (.sub 0 1) .nil))
+      roots := .cons 2 .nil
+      lookups := .nil
+      mainNext := 0
+      fixedNext := 0 }
+  let fx := PackedFixed.some (mkPackedCommitment c (.cons { log := 1, width := 1, hasNext := 0 } .nil) (.cons blsG .nil))
+  let cs := CircuitList.cons (mkCirc 42 2) .nil
+  let boundSeed := bindPackedSeed c (.cons 1 .nil) cs fx
+  let goodBlsKey : PackedKey :=
+    { seed := boundSeed, maxLog := 2, budget := 2, generator := blsG, anchors := anchors192, circuits := cs, fixed := fx }
+  let badAnchorBlsKey : PackedKey := { goodBlsKey with anchors := anchors128 }
+  (readPackedKey c (encodePackedKey c goodBlsKey)).ok == 1 &&
+    (readPackedKey c (encodePackedKey c goodBlsKey)).key == goodBlsKey &&
+    byteLen (readPackedKey c (encodePackedKey c goodBlsKey)).key.anchors == 192 &&
+    (readPackedKey c (encodePackedKey c badAnchorBlsKey)).ok == 0
 
 end KzgWire

@@ -4242,42 +4242,75 @@ theorem g1ValidPoint_sound {c : CurveParams} {P : G1Point} (h : g1ValidPoint c P
   rw [Bool.and_eq_true] at h
   exact ⟨h.1, h.2, g1OnCurve_sound h.1⟩
 
-private theorem addLastByteFlag_natToLeBytes_inj :
+private theorem byteRevAux_append :
+    ∀ (xs acc1 acc2 : ByteList),
+      byteRevAux xs (byteAppend acc1 acc2) = byteAppend (byteRevAux xs acc1) acc2
+  | .nil, _, _ => rfl
+  | .cons b rest, acc1, acc2 => byteRevAux_append rest (.cons b acc1) acc2
+
+private theorem byteRevAux_byteRevAux :
+    ∀ (xs acc : ByteList),
+      byteRevAux (byteRevAux xs acc) .nil = byteAppend (byteRevAux acc .nil) xs
+  | .nil, acc => by simp [byteRevAux]
+  | .cons b rest, acc => by
+    simp only [byteRevAux]
+    rw [byteRevAux_byteRevAux rest (.cons b acc)]
+    have h1 : byteRevAux (.cons b acc) .nil = byteAppend (byteRevAux acc .nil) (.cons b .nil) := by
+      simp only [byteRevAux]
+      have := byteRevAux_append acc .nil (.cons b .nil)
+      simpa [byteAppend] using this
+    rw [h1, byteAppend_assoc]
+    rfl
+
+private theorem byteRev_involutive (xs : ByteList) : byteRev (byteRev xs) = xs := by
+  unfold byteRev
+  simpa [byteRevAux, byteAppend] using byteRevAux_byteRevAux xs .nil
+
+private theorem byteRev_inj {a b : ByteList} (h : byteRev a = byteRev b) : a = b := by
+  have := congrArg byteRev h
+  rwa [byteRev_involutive, byteRev_involutive] at this
+
+private theorem addLastByteFlag_natToLeBytes_inj_step (step : Nat) (hstepPos : 0 < step)
+    (hstepLe : step ≤ 256) :
     ∀ (n : Nat) {x₁ x₂ f₁ f₂ : Nat},
       0 < n →
-      x₁ < 64 * 256 ^ (n - 1) → x₂ < 64 * 256 ^ (n - 1) →
-      f₁ < 4 → f₂ < 4 →
-      addLastByteFlag (64 * f₁) (natToLeBytes n x₁) =
-        addLastByteFlag (64 * f₂) (natToLeBytes n x₂) →
+      x₁ < step * 256 ^ (n - 1) → x₂ < step * 256 ^ (n - 1) →
+      addLastByteFlag (step * f₁) (natToLeBytes n x₁) =
+        addLastByteFlag (step * f₂) (natToLeBytes n x₂) →
       x₁ = x₂ ∧ f₁ = f₂
-  | 0, _, _, _, _, hpos, _, _, _, _, _ => by omega
-  | 1, x₁, x₂, f₁, f₂, _, hx₁, hx₂, _, _, h => by
+  | 0, _, _, _, _, hpos, _, _, _ => by omega
+  | 1, x₁, x₂, f₁, f₂, _, hx₁, hx₂, h => by
     simp only [Nat.sub_self, pow_zero, Nat.mul_one] at hx₁ hx₂
     simp only [natToLeBytes, addLastByteFlag, ByteList.cons.injEq, and_true,
       Nat.mod_eq_of_lt (show x₁ < 256 by omega), Nat.mod_eq_of_lt (show x₂ < 256 by omega)] at h
-    exact ⟨by omega, by omega⟩
-  | n + 2, x₁, x₂, f₁, f₂, _, hx₁, hx₂, hf₁, hf₂, h => by
+    have hq : (x₁ + step * f₁) / step = (x₂ + step * f₂) / step := congrArg (· / step) h
+    rw [Nat.add_mul_div_left _ _ hstepPos, Nat.add_mul_div_left _ _ hstepPos,
+      Nat.div_eq_of_lt hx₁, Nat.div_eq_of_lt hx₂, Nat.zero_add, Nat.zero_add] at hq
+    exact ⟨by rw [hq] at h; omega, hq⟩
+  | n + 2, x₁, x₂, f₁, f₂, _, hx₁, hx₂, h => by
     have hstep : ∀ x f,
-        addLastByteFlag (64 * f) (natToLeBytes (n + 2) x) =
-          .cons (x % 256) (addLastByteFlag (64 * f) (natToLeBytes (n + 1) (x / 256))) := by
+        addLastByteFlag (step * f) (natToLeBytes (n + 2) x) =
+          .cons (x % 256) (addLastByteFlag (step * f) (natToLeBytes (n + 1) (x / 256))) := by
       intro x f
       simp only [natToLeBytes, addLastByteFlag]
     rw [hstep, hstep, ByteList.cons.injEq] at h
-    have hpow : 64 * 256 ^ (n + 1) = 256 * (64 * 256 ^ n) := by rw [Nat.pow_succ']; ring
+    have hpow : step * 256 ^ (n + 1) = 256 * (step * 256 ^ n) := by rw [Nat.pow_succ']; ring
     have hsub : n + 2 - 1 = n + 1 := by omega
     rw [hsub] at hx₁ hx₂
-    have hd₁ : x₁ / 256 < 64 * 256 ^ n := by rw [hpow] at hx₁; omega
-    have hd₂ : x₂ / 256 < 64 * 256 ^ n := by rw [hpow] at hx₂; omega
-    obtain ⟨hdiv, hf⟩ := addLastByteFlag_natToLeBytes_inj (n + 1) (by omega) hd₁ hd₂ hf₁ hf₂ h.2
+    have hd₁ : x₁ / 256 < step * 256 ^ n := by rw [hpow] at hx₁; omega
+    have hd₂ : x₂ / 256 < step * 256 ^ n := by rw [hpow] at hx₂; omega
+    obtain ⟨hdiv, hf⟩ := addLastByteFlag_natToLeBytes_inj_step step hstepPos hstepLe (n + 1)
+      (by omega) hd₁ hd₂ h.2
     exact ⟨by omega, hf⟩
 
 /-- **Strict Injectivity of `g1ToBytes` on Canonical On-Curve `G1` Points (`g1ToBytes_inj`):**
-For any curve with prime `q > 2` fitting in `8 * g1ByteLen - 2` bits (covering both BN254
-`bn254Fp ≤ 64 * 256^31 = 2^254` and BLS12-381 `bls12381Fp ≤ 64 * 256^47 = 2^382`),
-two canonical on-curve points with identical compressed `SWFlags` bytes are equal. -/
+For any curve with prime `q > 2` fitting in the available non-flag coordinate bits
+(`q ≤ 64 * 256^(g1ByteLen - 1)` for arkworks LE `SWFlags`, e.g. BN254 `bn254Fp < 2^254`,
+and `q ≤ 32 * 256^(g1ByteLen - 1)` for ZCash/IETF BE, e.g. BLS12-381 `bls12381Fp < 2^381`),
+two canonical on-curve points with identical compressed bytes are equal. -/
 theorem g1ToBytes_inj {c : CurveParams} [Fact (Nat.Prime c.fqMod)]
     (hq2 : 2 < c.fqMod) (hlen : 0 < c.g1ByteLen)
-    (hqBound : c.fqMod ≤ 64 * 256 ^ (c.g1ByteLen - 1))
+    (hqBound : c.fqMod ≤ (if c.g1ZcashBe == 1 then 32 else 64) * 256 ^ (c.g1ByteLen - 1))
     {P Q : G1Point} (hP : g1OnCurve c P = true) (hQ : g1OnCurve c Q = true)
     (heq : g1ToBytes c P = g1ToBytes c Q) : P = Q := by
   have hqOdd : c.fqMod % 2 = 1 := by
@@ -4286,11 +4319,11 @@ theorem g1ToBytes_inj {c : CurveParams} [Fact (Nat.Prime c.fqMod)]
     · exact hodd
   have hP' := g1OnCurve_sound hP
   have hQ' := g1OnCurve_sound hQ
-  have hPx : P.x < 64 * 256 ^ (c.g1ByteLen - 1) := by
+  have hPx : P.x < (if c.g1ZcashBe == 1 then 32 else 64) * 256 ^ (c.g1ByteLen - 1) := by
     rcases hP' with rfl | ⟨_, hx, _, _⟩
     · simp only [g1Inf]; exact Nat.lt_of_lt_of_le (by omega) hqBound
     · exact Nat.lt_of_lt_of_le hx hqBound
-  have hQx : Q.x < 64 * 256 ^ (c.g1ByteLen - 1) := by
+  have hQx : Q.x < (if c.g1ZcashBe == 1 then 32 else 64) * 256 ^ (c.g1ByteLen - 1) := by
     rcases hQ' with rfl | ⟨_, hx, _, _⟩
     · simp only [g1Inf]; exact Nat.lt_of_lt_of_le (by omega) hqBound
     · exact Nat.lt_of_lt_of_le hx hqBound
@@ -4303,14 +4336,28 @@ theorem g1ToBytes_inj {c : CurveParams} [Fact (Nat.Prime c.fqMod)]
     · decide
     · omega
   have hysLe : ∀ y, g1YSign c y ≤ 1 := by intro y; unfold g1YSign; split_ifs <;> omega
-  unfold g1ToBytes at heq
-  have hflagEq : ∀ P : G1Point, 64 * P.isInf + 128 * g1YSign c P.y = 64 * (P.isInf + 2 * g1YSign c P.y) := by
-    intro R; ring
-  rw [hflagEq P, hflagEq Q] at heq
-  obtain ⟨hxEq, hfEq⟩ := addLastByteFlag_natToLeBytes_inj c.g1ByteLen hlen hPx hQx
-    (by have := hysLe P.y; omega) (by have := hysLe Q.y; omega) heq
-  have hinfEq : P.isInf = Q.isInf := by omega
-  have hysEq : g1YSign c P.y = g1YSign c Q.y := by omega
+  have ⟨hxEq, hinfEq, hysEq⟩ : P.x = Q.x ∧ P.isInf = Q.isInf ∧ g1YSign c P.y = g1YSign c Q.y := by
+    unfold g1ToBytes at heq
+    by_cases hzc : (c.g1ZcashBe == 1) = true
+    · simp only [hzc, ↓reduceIte] at heq hPx hQx
+      have heq' := byteRev_inj heq
+      have hflagEq : ∀ R : G1Point,
+          128 + 64 * R.isInf + 32 * g1YSign c R.y = 32 * (4 + 2 * R.isInf + g1YSign c R.y) := by
+        intro R; ring
+      rw [hflagEq P, hflagEq Q] at heq'
+      obtain ⟨hxEq, hfEq⟩ := addLastByteFlag_natToLeBytes_inj_step 32 (by omega) (by omega)
+        c.g1ByteLen hlen hPx hQx heq'
+      have := hysLe P.y; have := hysLe Q.y
+      exact ⟨hxEq, by omega, by omega⟩
+    · simp only [hzc, Bool.false_eq_true, ↓reduceIte] at heq hPx hQx
+      have hflagEq : ∀ R : G1Point,
+          64 * R.isInf + 128 * g1YSign c R.y = 64 * (R.isInf + 2 * g1YSign c R.y) := by
+        intro R; ring
+      rw [hflagEq P, hflagEq Q] at heq
+      obtain ⟨hxEq, hfEq⟩ := addLastByteFlag_natToLeBytes_inj_step 64 (by omega) (by omega)
+        c.g1ByteLen hlen hPx hQx heq
+      have := hysLe P.y; have := hysLe Q.y
+      exact ⟨hxEq, by omega, by omega⟩
   rcases hP' with rfl | ⟨hPi0, hPxLt, hPyLt, hPeq⟩
   · rcases hQ' with rfl | ⟨hQi0, _, _, _⟩
     · rfl
@@ -4365,16 +4412,16 @@ theorem g1FromBytes_sound {c : CurveParams} {bs : ByteList}
   simp only [hcan, ↓reduceIte] at h ⊢
   have hlenEq : byteLen bs = c.g1ByteLen := beq_iff_eq.mp hlen
   have hcanEq : bytesCanonical bs = 1 := beq_iff_eq.mp hcan
-  split_ifs at h with hinf hx hys hxLt hySign hval hrt
-  · simp only [hinf, hx, hys, ↓reduceIte]
+  split_ifs at h with hhdr hinf hx hys hxLt hySign hval hrt
+  · simp only [hhdr, hinf, hx, hys, ↓reduceIte]
     exact ⟨hlenEq, hcanEq, by simp [g1ValidPoint, g1OnCurve, g1SubgroupCheck, g1Inf],
       fun h0 => absurd h0 (by decide)⟩
   · have hrtEq : g1ToBytes c _ = bs := (byteListEq_eq_one_iff _ _).mp (beq_iff_eq.mp hrt)
-    simp only [hinf, hxLt, hySign, hval, hrt, ↓reduceIte]
+    simp only [hhdr, hinf, hxLt, hySign, hval, hrt, ↓reduceIte]
     exact ⟨hlenEq, hcanEq, hval, fun _ => hrtEq⟩
   · rename_i hval' hrt'
     have hrtEq : g1ToBytes c _ = bs := (byteListEq_eq_one_iff _ _).mp (beq_iff_eq.mp hrt')
-    simp only [hinf, hxLt, hySign, Bool.false_eq_true, ↓reduceIte, hval', hrt']
+    simp only [hhdr, hinf, hxLt, hySign, Bool.false_eq_true, ↓reduceIte, hval', hrt']
     exact ⟨hlenEq, hcanEq, trivial, fun _ => hrtEq⟩
 
 /-- **Canonical Compressed `G1` Injectivity on Finite Points (`g1FromBytes_injective_finite`):**
@@ -4427,7 +4474,7 @@ theorem kzgWire_bls12381_torsion_rejected :
         by_cases hcan : (bytesCanonical (g1ToBytes bls12381CurveParams bls12381TorsionWitness) == 1) = true
         swap; · simp [hcan] at hok'
         simp only [hcan, ↓reduceIte] at hok' hpt'
-        split_ifs at hok' hpt' with hinfFlag
+        split_ifs at hok' hpt' with hhdr hinfFlag
         · exact absurd hinfFlag (by decide)
         · simp [g1Inf] at hpt'
         · simp [g1Inf] at hpt'
@@ -5062,12 +5109,12 @@ theorem readClaims_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b : 
 
 /-- **Universal Trailing-Byte Rejection for `IXAUKG01` (`readChainPolicy_rejects_trailing`):**
 Appending ANY non-empty byte suffix to ANY valid `IXAUKG01` policy payload is rejected (`ok = 0`). -/
-theorem readChainPolicy_rejects_trailing {bs tail : ByteList} {b : Nat}
-    (h : (readChainPolicy bs).ok = 1) :
-    (readChainPolicy (byteAppend bs (.cons b tail))).ok = 0 := by
+theorem readChainPolicy_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b : Nat}
+    (h : (readChainPolicy c bs).ok = 1) :
+    (readChainPolicy c (byteAppend bs (.cons b tail))).ok = 0 := by
   unfold readChainPolicy at h ⊢
   set m := checkMagic bs magicChainPolicy with hm_def
-  set anc := readBytes m.rest 128 with hanc_def
+  set anc := readBytes m.rest c.anchorByteLen with hanc_def
   set gd := readDigestWords anc.rest with hgd_def
   set ge := readU32 gd.rest with hge_def
   set bd := readDigestWords ge.rest with hbd_def
@@ -5077,7 +5124,7 @@ theorem readChainPolicy_rejects_trailing {bs tail : ByteList} {b : Nat}
   simp only [Bool.and_eq_true, beq_iff_eq] at hbe
   have hrestNil : be.rest = .nil := (checkFinish_eq_one_iff _).mp hbe.2
   have e1 := checkMagic_append (extra := .cons b tail) hm_def.symm (beq_iff_eq.mp hm)
-  have e2 := readBytes_append 128 (extra := .cons b tail) hanc_def.symm (beq_iff_eq.mp hanc)
+  have e2 := readBytes_append c.anchorByteLen (extra := .cons b tail) hanc_def.symm (beq_iff_eq.mp hanc)
   have e3 := readDigestWords_append (extra := .cons b tail) hgd_def.symm (beq_iff_eq.mp hgd)
   have e4 := readU32_append (extra := .cons b tail) hge_def.symm (beq_iff_eq.mp hge)
   have e5 := readDigestWords_append (extra := .cons b tail) hbd_def.symm (beq_iff_eq.mp hbd)
@@ -5166,7 +5213,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   set ml := readU32 sd.rest with hml_def
   set bg := readU32 ml.rest with hbg_def
   set gen := readPoint c bg.rest with hgen_def
-  set anc := readBytes gen.rest 128 with hanc_def
+  set anc := readBytes gen.rest c.anchorByteLen with hanc_def
   set cnt := readU32 anc.rest with hcnt_def
   set cs := readPackedCircuits c cnt.rest bg.val cnt.val with hcs_def
   set fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
@@ -5182,7 +5229,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   have eml := readU32_append (extra := .cons b tail) hml_def.symm hml
   have ebg := readU32_append (extra := .cons b tail) hbg_def.symm hbg
   have egp := readPoint_append (extra := .cons b tail) hgen_def.symm hgp
-  have eanc := readBytes_append 128 (extra := .cons b tail) hanc_def.symm hanc
+  have eanc := readBytes_append c.anchorByteLen (extra := .cons b tail) hanc_def.symm hanc
   have ecnt := readU32_append (extra := .cons b tail) hcnt_def.symm hcnt
   have ecs := readPackedCircuits_append c bg.val cnt.val (extra := .cons b tail) hcs_def.symm (beq_iff_eq.mp hcs)
   have efx := readPackedFixed_rejects_trailing (b := b) (tail := tail) hfx'.1
@@ -5349,30 +5396,34 @@ private theorem readDigestWords_sound {bs : ByteList} (h : (readDigestWords bs).
   rfl
 
 /-- **Canonical `IXAUKG01` Chain Policy Soundness & `PackedPolicy` Bridge (`readChainPolicy_sound`):**
-When `(readChainPolicy bs).ok = 1`:
-1. `byteLen bs = 208` and `bytesCanonical bs = 1`;
-2. Every field of `pol := (readChainPolicy bs).policy` is canonical (`128`-byte anchors,
+When `(readChainPolicy c bs).ok = 1`:
+1. `byteLen bs = 8 + c.anchorByteLen + 32 + 4 + 32 + 4` (`208` for BN254, `272` for BLS12-381)
+   and `bytesCanonical bs = 1`;
+2. Every field of `pol := (readChainPolicy c bs).policy` is canonical (`c.anchorByteLen`-byte anchors,
    canonical `u32` digests & entries);
 3. Exact canonical wire round-trip `encodeChainPolicy pol = bs`;
 4. Exact correspondence with `Ix.Cert.AiurCompression.PackedPolicy`:
-   `(chainPolicyToCert pol).WellFormed` AND `(chainPolicyToCert pol).encode = byteListToUInt8List bs`! -/
-theorem readChainPolicy_sound {bs : ByteList} (h : (readChainPolicy bs).ok = 1) :
-    let pol := (readChainPolicy bs).policy
-    byteLen bs = 208 ∧
+   `(chainPolicyToCert pol).WellFormedFor curve` (whenever `c.anchorByteLen = curve.anchorBytes`)
+   AND `(chainPolicyToCert pol).encode = byteListToUInt8List bs`! -/
+theorem readChainPolicy_sound {c : CurveParams} {bs : ByteList}
+    (h : (readChainPolicy c bs).ok = 1) :
+    let pol := (readChainPolicy c bs).policy
+    byteLen bs = 8 + c.anchorByteLen + 32 + 4 + 32 + 4 ∧
     bytesCanonical bs = 1 ∧
-    byteLen pol.anchors = 128 ∧
+    byteLen pol.anchors = c.anchorByteLen ∧
     bytesCanonical pol.anchors = 1 ∧
     digestWordsCanonical pol.glDigest = 1 ∧
     pol.glEntry < 2 ^ 32 ∧
     digestWordsCanonical pol.bnDigest = 1 ∧
     pol.bnEntry < 2 ^ 32 ∧
     encodeChainPolicy pol = bs ∧
-    (chainPolicyToCert pol).WellFormed ∧
+    (∀ curve : OuterPairingCurve, c.anchorByteLen = curve.anchorBytes →
+      (chainPolicyToCert pol).WellFormedFor curve) ∧
     (chainPolicyToCert pol).encode = byteListToUInt8List bs := by
   unfold readChainPolicy at h ⊢
   dsimp only at h ⊢
   set m := checkMagic bs magicChainPolicy
-  set anc := readBytes m.rest 128
+  set anc := readBytes m.rest c.anchorByteLen
   set gd := readDigestWords anc.rest
   set ge := readU32 gd.rest
   set bd := readDigestWords ge.rest
@@ -5397,7 +5448,7 @@ theorem readChainPolicy_sound {bs : ByteList} (h : (readChainPolicy bs).ok = 1) 
     have hs := (readBytes_sound 8 hrEq).2.2
     simp only [hr, heq, ↓reduceIte]
     rwa [heq'] at hs
-  obtain ⟨hancLen, hancCan, hancDecomp⟩ := readBytes_sound 128 hancEq
+  obtain ⟨hancLen, hancCan, hancDecomp⟩ := readBytes_sound c.anchorByteLen hancEq
   obtain ⟨hgdCan, hgdDecomp⟩ := readDigestWords_sound hgdEq
   obtain ⟨hgeLt, hgeDecomp⟩ := readU32_sound hgeEq
   obtain ⟨hbdCan, hbdDecomp⟩ := readDigestWords_sound hbdEq
@@ -5412,20 +5463,23 @@ theorem readChainPolicy_sound {bs : ByteList} (h : (readChainPolicy bs).ok = 1) 
       byteAppend_nil_right]
   have hmagLen : byteLen magicChainPolicy = 8 := rfl
   have hmagCan : bytesCanonical magicChainPolicy = 1 := rfl
-  have hancLen' : byteLen anc.bytes = 128 := hancLen
+  have hancLen' : byteLen anc.bytes = c.anchorByteLen := hancLen
   have hancCan' : bytesCanonical anc.bytes = 1 := hancCan
-  have hlenBs : byteLen bs = 208 := by
+  have hlenBs : byteLen bs = 8 + c.anchorByteLen + 32 + 4 + 32 + 4 := by
     rw [← hrt]
     unfold encodeChainPolicy
     simp only [pol, byteLen_append, hmagLen, hancLen', digestWordsToBytes_len, encodeU32,
       byteLen_natToLeBytes]
+    omega
   have hcanBs : bytesCanonical bs = 1 := by
     rw [← hrt]
     unfold encodeChainPolicy
     simp only [pol, bytesCanonical_append, hmagCan, hancCan', digestWordsToBytes_canonical,
       encodeU32, bytesCanonical_natToLeBytes, and_true]
-  have hwf : (chainPolicyToCert pol).WellFormed :=
-    ⟨by simp [chainPolicyToCert, pol, hancLen'], by simp [chainPolicyToCert], hgeLt,
+  have hwf : ∀ curve : OuterPairingCurve, c.anchorByteLen = curve.anchorBytes →
+      (chainPolicyToCert pol).WellFormedFor curve := by
+    intro curve hcurve
+    exact ⟨by simp [chainPolicyToCert, pol, hancLen', hcurve], by simp [chainPolicyToCert], hgeLt,
       by simp [chainPolicyToCert], hbeLt⟩
   have hcertEnc : (chainPolicyToCert pol).encode = byteListToUInt8List bs := by
     rw [← hrt]
@@ -5434,6 +5488,152 @@ theorem readChainPolicy_sound {bs : ByteList} (h : (readChainPolicy bs).ok = 1) 
     have hmag : packedPolicyMagic = byteListToUInt8List magicChainPolicy := by decide
     rw [hmag]
   exact ⟨hlenBs, hcanBs, hancLen, hancCan, hgdCan, hgeLt, hbdCan, hbeLt, hrt, hwf, hcertEnc⟩
+
+private theorem readBytes_prefix_exact :
+    ∀ (a rest : ByteList), bytesCanonical a = 1 →
+      readBytes (byteAppend a rest) (byteLen a) = { ok := 1, bytes := a, rest := rest }
+  | .nil, rest, _ => rfl
+  | .cons b as, rest, hcan => by
+    unfold bytesCanonical at hcan
+    split_ifs at hcan with hb
+    simp only [byteLen, byteAppend, readBytes]
+    have ih := readBytes_prefix_exact as rest hcan
+    simp [hb, ih]
+
+private theorem uint8ListToByteList_len :
+    ∀ xs : List UInt8, byteLen (uint8ListToByteList xs) = xs.length
+  | [] => rfl
+  | _ :: xs => by simp [uint8ListToByteList, uint8ListToByteList_len xs]
+
+private theorem uint8ListToByteList_append :
+    ∀ a b : List UInt8,
+      uint8ListToByteList (a ++ b) = byteAppend (uint8ListToByteList a) (uint8ListToByteList b)
+  | [], _ => rfl
+  | x :: xs, b => by simp [uint8ListToByteList, byteAppend, uint8ListToByteList_append xs b]
+
+private theorem readU32_encodeU32LE {v : Nat} (hv : v < 2 ^ 32) (rest : ByteList) :
+    readU32 (byteAppend (uint8ListToByteList (encodeU32LE v)) rest) =
+      { ok := 1, val := v, rest := rest } := by
+  have h0 : (UInt8.ofNat (v % 256)).toNat = v % 256 := by simp
+  have h1 : (UInt8.ofNat ((v / 256) % 256)).toNat = (v / 256) % 256 := by simp
+  have h2 : (UInt8.ofNat ((v / 65536) % 256)).toNat = (v / 65536) % 256 := by simp
+  have h3 : (UInt8.ofNat ((v / 16777216) % 256)).toNat = (v / 16777216) % 256 := by simp
+  have hb0 : v % 256 < 256 := by omega
+  have hb1 : (v / 256) % 256 < 256 := by omega
+  have hb2 : (v / 65536) % 256 < 256 := by omega
+  have hb3 : (v / 16777216) % 256 < 256 := by omega
+  simp only [encodeU32LE, uint8ListToByteList, byteAppend, readU32,
+    h0, h1, h2, h3, hb0, hb1, hb2, hb3, decide_true, Bool.and_self, ↓reduceIte]
+  congr 1
+  omega
+
+private theorem readU32_four_u8 (b0 b1 b2 b3 : UInt8) (rest : ByteList) :
+    (readU32 (.cons b0.toNat (.cons b1.toNat (.cons b2.toNat (.cons b3.toNat rest))))).ok = 1 ∧
+    (readU32 (.cons b0.toNat (.cons b1.toNat (.cons b2.toNat (.cons b3.toNat rest))))).rest = rest := by
+  have h0 : b0.toNat < 256 := b0.toBitVec.isLt
+  have h1 : b1.toNat < 256 := b1.toBitVec.isLt
+  have h2 : b2.toNat < 256 := b2.toBitVec.isLt
+  have h3 : b3.toNat < 256 := b3.toBitVec.isLt
+  simp [readU32, h0, h1, h2, h3]
+
+private theorem readU32_u8_take4 {d : List UInt8} (hd : 4 ≤ d.length) (rest : ByteList) :
+    (readU32 (byteAppend (uint8ListToByteList d) rest)).ok = 1 ∧
+    (readU32 (byteAppend (uint8ListToByteList d) rest)).rest =
+      byteAppend (uint8ListToByteList (d.drop 4)) rest := by
+  rcases d with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, tl⟩⟩⟩⟩ <;> try (simp at hd; done)
+  exact readU32_four_u8 b0 b1 b2 b3 (byteAppend (uint8ListToByteList tl) rest)
+
+private theorem readDigestWords_u8_32 {d : List UInt8} (hd : d.length = 32) (rest : ByteList) :
+    (readDigestWords (byteAppend (uint8ListToByteList d) rest)).ok = 1 ∧
+    (readDigestWords (byteAppend (uint8ListToByteList d) rest)).rest = rest := by
+  unfold readDigestWords
+  have r0 := readU32_u8_take4 (d := d) (by omega) rest
+  have r1 := readU32_u8_take4 (d := d.drop 4) (by simp [hd]) rest
+  have r2 := readU32_u8_take4 (d := (d.drop 4).drop 4) (by simp [hd]) rest
+  have r3 := readU32_u8_take4 (d := ((d.drop 4).drop 4).drop 4) (by simp [hd]) rest
+  have r4 := readU32_u8_take4 (d := (((d.drop 4).drop 4).drop 4).drop 4) (by simp [hd]) rest
+  have r5 := readU32_u8_take4 (d := ((((d.drop 4).drop 4).drop 4).drop 4).drop 4) (by simp [hd]) rest
+  have r6 := readU32_u8_take4 (d := (((((d.drop 4).drop 4).drop 4).drop 4).drop 4).drop 4) (by simp [hd]) rest
+  have r7 := readU32_u8_take4 (d := ((((((d.drop 4).drop 4).drop 4).drop 4).drop 4).drop 4).drop 4) (by simp [hd]) rest
+  have hnil : (((((((d.drop 4).drop 4).drop 4).drop 4).drop 4).drop 4).drop 4).drop 4 = [] := by
+    simp [List.drop_drop, hd]
+  dsimp only
+  rw [r0.2, r1.2, r2.2, r3.2, r4.2, r5.2, r6.2, r7.2, hnil]
+  simp only [r0.1, r1.1, r2.1, r3.1, r4.1, r5.1, r6.1, r7.1,
+    uint8ListToByteList, byteAppend, beq_self_eq_true, Bool.and_self, ↓reduceIte, and_self]
+
+/-- **Universal Completeness & Exact Round-Trip of `readChainPolicy` (`readChainPolicy_encode_of_wellFormedFor`):**
+Every well-formed `PackedPolicy` for `curve` (`128`B BN254 / `192`B BLS12-381) passes
+`readChainPolicy c` whenever `c.anchorByteLen = curve.anchorBytes`, and decodes back to `p`! -/
+theorem readChainPolicy_encode_of_wellFormedFor {c : CurveParams} {curve : OuterPairingCurve}
+    {p : PackedPolicy} (hcurve : c.anchorByteLen = curve.anchorBytes)
+    (hp : p.WellFormedFor curve) :
+    (readChainPolicy c (uint8ListToByteList p.encode)).ok = 1 ∧
+    chainPolicyToCert (readChainPolicy c (uint8ListToByteList p.encode)).policy = p := by
+  obtain ⟨ha, hgl, hgle, hnr, hnre⟩ := hp
+  have hok : (readChainPolicy c (uint8ListToByteList p.encode)).ok = 1 := by
+    unfold readChainPolicy PackedPolicy.encode
+    simp only [uint8ListToByteList_append, byteAppend_assoc]
+    have hmagEq : uint8ListToByteList packedPolicyMagic = magicChainPolicy := by decide
+    have hmagCheck : ∀ rest, checkMagic (byteAppend magicChainPolicy rest) magicChainPolicy =
+        { ok := 1, bytes := magicChainPolicy, rest := rest } := by
+      intro rest
+      unfold checkMagic
+      have hrb := readBytes_prefix_exact magicChainPolicy rest (by decide)
+      have hml : byteLen magicChainPolicy = 8 := rfl
+      rw [hml] at hrb
+      have heq : byteListEq magicChainPolicy magicChainPolicy = 1 :=
+        (byteListEq_eq_one_iff _ _).mpr rfl
+      simp [hrb, heq]
+    have hancLen : byteLen (uint8ListToByteList p.anchors) = c.anchorByteLen := by
+      rw [uint8ListToByteList_len, ha, hcurve]
+    have hancRd : ∀ rest, readBytes (byteAppend (uint8ListToByteList p.anchors) rest) c.anchorByteLen =
+        { ok := 1, bytes := uint8ListToByteList p.anchors, rest := rest } := by
+      intro rest
+      rw [← hancLen]
+      exact readBytes_prefix_exact _ _ (uint8ListToByteList_canonical _)
+    have hgd := readDigestWords_u8_32 hgl
+      (byteAppend (uint8ListToByteList (encodeU32LE p.glEntry))
+        (byteAppend (uint8ListToByteList p.narrowKeyDigest)
+          (uint8ListToByteList (encodeU32LE p.narrowEntry))))
+    have hgeRd := readU32_encodeU32LE hgle (byteAppend (uint8ListToByteList p.narrowKeyDigest)
+      (uint8ListToByteList (encodeU32LE p.narrowEntry)))
+    have hbd := readDigestWords_u8_32 hnr (uint8ListToByteList (encodeU32LE p.narrowEntry))
+    have hbeRd := readU32_encodeU32LE hnre .nil
+    rw [byteAppend_nil_right] at hbeRd
+    rw [hmagEq, hmagCheck]
+    dsimp only
+    rw [hancRd]
+    dsimp only
+    rw [hgd.1, hgd.2, hgeRd]
+    dsimp only
+    rw [hbd.1, hbd.2, hbeRd]
+    simp [checkFinish]
+  have hs := readChainPolicy_sound hok
+  have hwfDec : (chainPolicyToCert (readChainPolicy c (uint8ListToByteList p.encode)).policy).WellFormedFor curve :=
+    hs.2.2.2.2.2.2.2.2.2.1 curve hcurve
+  have hencEq : (chainPolicyToCert (readChainPolicy c (uint8ListToByteList p.encode)).policy).encode = p.encode := by
+    rw [hs.2.2.2.2.2.2.2.2.2.2, byteListToUInt8List_uint8ListToByteList]
+  exact ⟨hok, PackedPolicy.encode_injective_for hwfDec ⟨ha, hgl, hgle, hnr, hnre⟩ hencEq⟩
+
+/-- **Universal Cross-Curve Rejection of `readChainPolicy` (`readChainPolicy_rejects_cross_curve`):**
+Any well-formed `PackedPolicy` for `curve` (e.g. `128`B BN254 or `192`B BLS12-381) is
+unconditionally rejected (`ok = 0`) by `readChainPolicy c` whenever `c.anchorByteLen ≠ curve.anchorBytes`. -/
+theorem readChainPolicy_rejects_cross_curve {c : CurveParams} {curve : OuterPairingCurve}
+    {p : PackedPolicy} (hne : c.anchorByteLen ≠ curve.anchorBytes)
+    (hp : p.WellFormedFor curve) :
+    (readChainPolicy c (uint8ListToByteList p.encode)).ok = 0 := by
+  have h01 : (readChainPolicy c (uint8ListToByteList p.encode)).ok = 0 ∨
+      (readChainPolicy c (uint8ListToByteList p.encode)).ok = 1 := by
+    unfold readChainPolicy; dsimp only; split_ifs <;> simp
+  rcases h01 with h0 | h1
+  · exact h0
+  · exfalso
+    have hs := (readChainPolicy_sound h1).1
+    have hlen : byteLen (uint8ListToByteList p.encode) = curve.policyBytes := by
+      rw [uint8ListToByteList_len, PackedPolicy.encode_length_for hp]
+    unfold OuterPairingCurve.policyBytes at hlen
+    omega
 
 private theorem readPoint_valid {c : CurveParams} {bs : ByteList}
     (h : (readPoint c bs).ok = 1) : g1ValidPoint c (readPoint c bs).point = true := by
@@ -5501,7 +5701,7 @@ theorem readPackedCommitment_sound {c : CurveParams} {raw : ByteList}
 /-- **Canonical `IXAUSK02` Packed Key Soundness (`readPackedKey_sound`):**
 Every accepted `IXAUSK02` packed verifying key satisfies:
 1. Valid domain bound `0 < key.maxLog ≤ c.maxLog`;
-2. Canonical 128-byte anchors;
+2. Canonical `c.anchorByteLen`-byte anchors (`128`B BN254, `192`B BLS12-381);
 3. Validated generator (`g1ValidPoint c key.generator = true`) AND validated preprocessed
    commitment points (`fixedPointsValid c key.fixed = true`, enforcing on-curve + BLS12-381
    prime-order subgroup membership on all fixed commitments);
@@ -5510,7 +5710,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
     (h : (readPackedKey c bs).ok = 1) :
     let key := (readPackedKey c bs).key
     0 < key.maxLog ∧ key.maxLog ≤ c.maxLog ∧
-    byteLen key.anchors = 128 ∧ bytesCanonical key.anchors = 1 ∧
+    byteLen key.anchors = c.anchorByteLen ∧ bytesCanonical key.anchors = 1 ∧
     key.generator.isInf = 0 ∧
     g1ValidPoint c key.generator = true ∧
     fixedPointsValid c key.fixed = true ∧
@@ -5523,7 +5723,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
   set ml := readU32 sd.rest
   set bg := readU32 ml.rest
   set gen := readPoint c bg.rest
-  set anc := readBytes gen.rest 128
+  set anc := readBytes gen.rest c.anchorByteLen
   set cnt := readU32 anc.rest
   set cs := readPackedCircuits c cnt.rest bg.val cnt.val
   set fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
@@ -5534,7 +5734,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, bne_iff_ne] at hhdr' hgen' hfx'
   rcases hhdr' with ⟨⟨⟨⟨⟨_, _⟩, _⟩, hml0⟩, hmlLe⟩, _⟩
   rcases hgen' with ⟨⟨⟨⟨hgp, hgenInf⟩, hanc⟩, _⟩, _⟩
-  have hancS := readBytes_sound 128 hanc
+  have hancS := readBytes_sound c.anchorByteLen hanc
   have hgpV := readPoint_valid hgp
   have hfxV : fixedPointsValid c fx.fixed = true := by
     have hfxOk : fx.ok = 1 := hfx'.1
@@ -7506,7 +7706,7 @@ theorem stepV1_sound {c : CurveParams} {key : PackedKey}
     {policyBytes claimsBytes proofBytes : ByteList}
     (h : (stepV1 c key keyDigest policyDigest stage statement policyBytes claimsBytes proofBytes).ok = 1) :
     let res := stepV1 c key keyDigest policyDigest stage statement policyBytes claimsBytes proofBytes
-    let pp := readChainPolicy policyBytes
+    let pp := readChainPolicy c policyBytes
     let pc := readClaims c claimsBytes
     let pr := readPackedProof c proofBytes
     let vr := verifyPacked c key pr.proof pc.claims
@@ -7539,7 +7739,7 @@ theorem stepV1_sound {c : CurveParams} {key : PackedKey}
   by_cases h2 : (digestWordsEq (blake3HashWords policyBytes) policyDigest == 0) = true
   · simp [h2] at h
   simp only [h2, Bool.false_eq_true, ↓reduceIte] at h ⊢
-  set pp := readChainPolicy policyBytes
+  set pp := readChainPolicy c policyBytes
   by_cases h3 : (pp.ok == 0) = true; · simp [h3] at h
   simp only [h3, Bool.false_eq_true, ↓reduceIte] at h ⊢
   by_cases h4 : (digestWordsEq keyDigest pp.policy.glDigest == 0) = true; · simp [h4] at h
@@ -7644,7 +7844,7 @@ theorem verifyAccumulatorV1_sound {c : CurveParams} {cfg : FinalConfig} {key : P
     (h : (verifyAccumulatorV1 c cfg key stmtLow stmtHigh policyBytes claimsBytes proofBytes).ok = 1) :
     let res := verifyAccumulatorV1 c cfg key stmtLow stmtHigh policyBytes claimsBytes proofBytes
     let stmt := (statementFromLimbs stmtLow stmtHigh).2
-    let pp := readChainPolicy policyBytes
+    let pp := readChainPolicy c policyBytes
     let pc := readClaims c claimsBytes
     let fv := extractNarrowClaimValues pc.claims cfg.headers
     let prev := checkPredecessorNarrow c fv.2 cfg.policyDigest cfg.stage stmt
@@ -7682,7 +7882,7 @@ theorem verifyAccumulatorV1_sound {c : CurveParams} {cfg : FinalConfig} {key : P
   by_cases h2 : (digestWordsEq (blake3HashWords policyBytes) cfg.policyDigest == 0) = true
   · simp [h2] at h
   simp only [h2, Bool.false_eq_true, ↓reduceIte] at h ⊢
-  set pp := readChainPolicy policyBytes
+  set pp := readChainPolicy c policyBytes
   by_cases h3 : (pp.ok == 0) = true; · simp [h3] at h
   simp only [h3, Bool.false_eq_true, ↓reduceIte] at h ⊢
   by_cases h3b : (digestWordsEq cfg.keyDigest pp.policy.bnDigest == 0) = true; · simp [h3b] at h
@@ -7785,7 +7985,7 @@ authenticated chain policy `readChainPolicy policyBytes` (matching `CompressFina
 theorem verifyAccumulatorV1_bnDigest_eq {c : CurveParams} {cfg : FinalConfig} {key : PackedKey}
     {stmtLow stmtHigh : Nat} {policyBytes claimsBytes proofBytes : ByteList}
     (h : (verifyAccumulatorV1 c cfg key stmtLow stmtHigh policyBytes claimsBytes proofBytes).ok = 1) :
-    cfg.keyDigest = (readChainPolicy policyBytes).policy.bnDigest := by
+    cfg.keyDigest = (readChainPolicy c policyBytes).policy.bnDigest := by
   have hdEq01 : ∀ a b, digestWordsEq a b = 0 ∨ digestWordsEq a b = 1 := by
     intro a b; unfold digestWordsEq; split_ifs <;> simp
   unfold verifyAccumulatorV1 at h
@@ -7796,10 +7996,10 @@ theorem verifyAccumulatorV1_bnDigest_eq {c : CurveParams} {cfg : FinalConfig} {k
   by_cases h2 : (digestWordsEq (blake3HashWords policyBytes) cfg.policyDigest == 0) = true
   · simp [h2] at h
   simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h3 : ((readChainPolicy policyBytes).ok == 0) = true
+  by_cases h3 : ((readChainPolicy c policyBytes).ok == 0) = true
   · simp [h3] at h
   simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h3b : (digestWordsEq cfg.keyDigest (readChainPolicy policyBytes).policy.bnDigest == 0) = true
+  by_cases h3b : (digestWordsEq cfg.keyDigest (readChainPolicy c policyBytes).policy.bnDigest == 0) = true
   · simp [h3b] at h
   exact (digestWordsEq_eq_one_iff _ _).mp ((hdEq01 _ _).resolve_left (fun h0 => h3b (beq_iff_eq.mpr h0)))
 
@@ -8314,7 +8514,7 @@ theorem compressionCert_kzgPacked_bn254_sound
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := verifyAccumulatorV1 bn254CurveParams finalCfg key stmtLow stmtHigh polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bn254CurveParams polBL
       let pc := readClaims bn254CurveParams claimsBL
       let fv := extractNarrowClaimValues pc.claims finalCfg.headers
       let prev := checkPredecessorNarrow bn254CurveParams fv.2 finalCfg.policyDigest finalCfg.stage
@@ -8365,7 +8565,7 @@ theorem compressionCert_kzgPacked_bn254_sound
   obtain ⟨hlowLt, hhighLt, hunpack, _, _, hppOk, _, _, _, hpAV, hpBV, _, hvrOk, hfdOk, hpairEq, haffEq⟩ :=
     verifyAccumulatorV1_sound hAcc
   have hpolS := readChainPolicy_sound hppOk
-  have hpolEnc : (chainPolicyToCert (readChainPolicy polBL).policy).encode = polB := by
+  have hpolEnc : (chainPolicyToCert (readChainPolicy bn254CurveParams polBL).policy).encode = polB := by
     rw [hpolS.2.2.2.2.2.2.2.2.2.2]
     exact byteListToUInt8List_uint8ListToByteList polB
   obtain ⟨hkb, hvraV, hvrbV, _⟩ :=
@@ -8394,7 +8594,7 @@ theorem compressionCert_kzgPacked_bn254_sound
   have hTerm' : bn254DeferredVal bp anchors
       (bn254FoldStep bp w (M.toG prev.2.1, M.toG prev.2.2) (M.toG vr.a, M.toG vr.b)) = 1 := by
     rw [← hstepEq]; exact hTerm
-  exact ⟨polB, claimsB, proofB, hlowLt, hhighLt, hunpack, hpolS.2.2.2.2.2.2.2.2.2.1, hpolEnc,
+  exact ⟨polB, claimsB, proofB, hlowLt, hhighLt, hunpack, hpolS.2.2.2.2.2.2.2.2.2.1 .bn254 rfl, hpolEnc,
     hkb, by rw [haffEq]; exact haffS.1, haffS.2.1, haffS.2.2.1, haffS.2.2.2.1, haffS.2.2.2.2.1,
     w, hstepEq, bn254_foldStep_sound bp anchors w (M.toG prev.2.1, M.toG prev.2.2)
       (M.toG vr.a, M.toG vr.b) hTerm'⟩
@@ -8463,7 +8663,7 @@ theorem compressionCert_kzgPacked_bls12381_sound
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := verifyAccumulatorV1 bls12381CurveParams finalCfg key stmtLow stmtHigh polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bls12381CurveParams polBL
       let pc := readClaims bls12381CurveParams claimsBL
       let fv := extractNarrowClaimValues pc.claims finalCfg.headers
       let prev := checkPredecessorNarrow bls12381CurveParams fv.2 finalCfg.policyDigest finalCfg.stage
@@ -8471,7 +8671,7 @@ theorem compressionCert_kzgPacked_bls12381_sound
       let vr := verifyPacked bls12381CurveParams key (readPackedProof bls12381CurveParams proofBL).proof pc.claims
       stmtLow < 2 ^ 128 ∧ stmtHigh < 2 ^ 128 ∧
       digestWordsToList (statementFromLimbs stmtLow stmtHigh).2 = unpackLimbsToU32Words stmtLow stmtHigh ∧
-      (chainPolicyToCert pp.policy).WellFormed ∧
+      (chainPolicyToCert pp.policy).WellFormedFor .bls12381 ∧
       (chainPolicyToCert pp.policy).encode = polB ∧
       seedBindsPackedKey bls12381CurveParams key.seed key.circuits key.fixed = 1 ∧
       fListLen res.affineWords = 22 ∧
@@ -8515,7 +8715,7 @@ theorem compressionCert_kzgPacked_bls12381_sound
   obtain ⟨hlowLt, hhighLt, hunpack, _, _, hppOk, _, _, _, hpAV, hpBV, _, hvrOk, hfdOk, hpairEq, haffEq⟩ :=
     verifyAccumulatorV1_sound hAcc
   have hpolS := readChainPolicy_sound hppOk
-  have hpolEnc : (chainPolicyToCert (readChainPolicy polBL).policy).encode = polB := by
+  have hpolEnc : (chainPolicyToCert (readChainPolicy bls12381CurveParams polBL).policy).encode = polB := by
     rw [hpolS.2.2.2.2.2.2.2.2.2.2]
     exact byteListToUInt8List_uint8ListToByteList polB
   obtain ⟨hkb, hvraV, hvrbV, _⟩ :=
@@ -8549,7 +8749,7 @@ theorem compressionCert_kzgPacked_bls12381_sound
   have hcurSub : BlsPairInSubgroup bp (M.toG vr.a, M.toG vr.b) :=
     ⟨M.inSubgroup_of_valid hvraV, M.inSubgroup_of_valid hvrbV⟩
   have hfold := bls12381_foldStep_sound bp anchors w hprevSub hcurSub hTerm'
-  exact ⟨polB, claimsB, proofB, hlowLt, hhighLt, hunpack, hpolS.2.2.2.2.2.2.2.2.2.1, hpolEnc,
+  exact ⟨polB, claimsB, proofB, hlowLt, hhighLt, hunpack, hpolS.2.2.2.2.2.2.2.2.2.1 .bls12381 rfl, hpolEnc,
     hkb, by rw [haffEq]; exact haffS.1, haffS.2.1, haffS.2.2.1, haffS.2.2.2.1, haffS.2.2.2.2.1,
     by rw [haEq, hbEq]; exact hsubOut, w, hstepEq, hfold.2⟩
 
@@ -10316,7 +10516,7 @@ theorem verifyTerminalBLS12381Bound_sound
     (h : verifyTerminalBLS12381Bound cfg key stmtLow stmtHigh policyBytes claimsBytes proofBytes Q0 Q1 c = 1) :
     let acc := verifyAccumulatorV1 bls12381CurveParams cfg key stmtLow stmtHigh policyBytes claimsBytes proofBytes
     let stmt := (statementFromLimbs stmtLow stmtHigh).2
-    let pp := readChainPolicy policyBytes
+    let pp := readChainPolicy bls12381CurveParams policyBytes
     let P0 := ofG1L7 (toG1L7 acc.a)
     let P1 := ofG1L7 (toG1L7 acc.b)
     let f := millerLoop2Binary bls12381PairingParams P0 (ofG2L7 Q0) P1 (ofG2L7 Q1)
@@ -10702,6 +10902,184 @@ Every headline theorem across Sections 1–6 is machine-fenced below with
 `admit`, custom `axiom`, `native_decide` (`Lean.ofReduceBool`), or `bv_decide`
 dependencies appear anywhere in the proof graph. -/
 
+/-! ## Section 6c: BLS12-381 192-Byte Anchor Non-Vacuity Witness (`IXAUKG01`, `IXAUSK02`, `ManifestPinnedFor .bls12381`)
+
+Directly witnesses non-vacuity of the BLS12-381 L3 compression wire and manifest stack:
+1. A concrete 192-byte-anchor (272-byte) BLS12-381 `IXAUKG01` `PackedPolicy` passes
+   `KzgWire.readChainPolicy bls12381CurveParams` (exact round-trip) and is rejected by
+   `KzgWire.readChainPolicy bn254CurveParams`;
+2. A concrete 192-byte-anchor BLS12-381 `IXAUSK02` packed key (with real ZCash/IETF BE 48-byte
+   compressed generator `0x97f1d3a7...`) passes `KzgWire.readPackedKey bls12381CurveParams`
+   (while a 128-byte-anchor key is rejected);
+3. Together they inhabit `Ix.Cert.AiurCompression.ManifestPinnedFor .bls12381` (kernel-checked
+   with standard axioms only). -/
+
+section Bls12381NonVacuityWitness
+
+private def blsWitnessAnchorsBL : ByteList := natToLeBytes 192 0x5A3C1E79
+private def blsWitnessAnchorsU8 : List UInt8 := byteListToUInt8List blsWitnessAnchorsBL
+
+private def blsWitnessCircuit : Circuit :=
+  { shape := { m0 := 2, m1 := 2, m2 := 2, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+    nodes := .cons (.var 1 0 0) (.cons (.const 42) (.cons (.sub 0 1) .nil))
+    roots := .cons 2 .nil
+    lookups := .nil
+    mainNext := 0
+    fixedNext := 0 }
+
+private def blsWitnessCircuits : CircuitList := .cons blsWitnessCircuit .nil
+
+private def blsWitnessFixed : PackedFixed :=
+  .some (mkPackedCommitment bls12381CurveParams
+    (.cons { log := 1, width := 1, hasNext := 0 } .nil)
+    (.cons (g1Gen bls12381CurveParams) .nil))
+
+/-- Concrete 192-byte-anchor BLS12-381 `IXAUSK02` packed key with real IETF `G1` generator. -/
+def bls12381WitnessKey : PackedKey :=
+  { seed := bindPackedSeed bls12381CurveParams (.cons 1 .nil) blsWitnessCircuits blsWitnessFixed
+    maxLog := 2
+    budget := 2
+    generator := g1Gen bls12381CurveParams
+    anchors := blsWitnessAnchorsBL
+    circuits := blsWitnessCircuits
+    fixed := blsWitnessFixed }
+
+/-- Encoded wire bytes (`ByteList`) of `bls12381WitnessKey`. -/
+def bls12381WitnessKeyBytes : ByteList :=
+  encodePackedKey bls12381CurveParams bls12381WitnessKey
+
+/-- Encoded wire bytes (`List UInt8`) of `bls12381WitnessKey`. -/
+def bls12381WitnessKeyU8 : List UInt8 :=
+  byteListToUInt8List bls12381WitnessKeyBytes
+
+/-- Concrete 192-byte-anchor (272-byte) BLS12-381 `IXAUKG01` `PackedPolicy` pinned to
+`bls12381WitnessKeyU8`. -/
+def bls12381WitnessPolicy : PackedPolicy where
+  anchors := blsWitnessAnchorsU8
+  glKeyDigest := (Blake3.Pure.digest bls12381WitnessKeyU8).toList
+  glEntry := 3
+  narrowKeyDigest := (Blake3.Pure.digest bls12381WitnessKeyU8).toList
+  narrowEntry := 5
+
+private def blsWitnessPin (bs : List UInt8) : ProductPin where
+  bytes := bs
+  blake3Pin := some (Blake3.Pure.digest bs)
+  sha256Pin := none
+
+private theorem blsWitnessPin_pinned (sha256 : List UInt8 → List UInt8) (bs : List UInt8) :
+    (blsWitnessPin bs).Pinned sha256 := by
+  refine ⟨Or.inl (by simp [blsWitnessPin]), ?_, ?_⟩
+  · intro h heq
+    simp only [blsWitnessPin, Option.some.injEq] at heq
+    exact heq
+  · intro h heq
+    simp [blsWitnessPin] at heq
+
+/-- Concrete BLS12-381 `StageManifest` carrying the 192-byte-anchor / 272-byte `IXAUKG01` policy
+and 192-byte-anchor `IXAUSK02` packed key. -/
+def bls12381WitnessManifest : StageManifest where
+  format := stagesManifestFormat
+  manifestBytes := [0x20]
+  manifestCallerPin := Blake3.Pure.digest [0x20]
+  rootKeyPin := Blake3.Pure.digest [0x21]
+  wrapPkg := blsWitnessPin [0x22]
+  wrapLayout := blsWitnessPin [0x23]
+  wrapKeyDigest := Blake3.Pure.digest [0x24]
+  wrapLayoutKeyPin := Blake3.Pure.digest [0x24]
+  glPkg := blsWitnessPin [0x25]
+  glKey := blsWitnessPin bls12381WitnessKeyU8
+  narrowPkg := blsWitnessPin [0x26]
+  narrowPolicyFile := blsWitnessPin bls12381WitnessPolicy.encode
+  narrowKey := blsWitnessPin bls12381WitnessKeyU8
+  terminalPkg := blsWitnessPin [0x27]
+  terminalScs := blsWitnessPin [0x28]
+  preparedManifest := blsWitnessPin [0x29]
+  outerVk := blsWitnessPin [0x2A]
+  policy := bls12381WitnessPolicy
+  glKeyAnchors := blsWitnessAnchorsU8
+  narrowKeyAnchors := blsWitnessAnchorsU8
+  finalPolicyDigestWords := packBytes32ToU32Words bls12381WitnessPolicy.digest.toList
+  finalAnchors := blsWitnessAnchorsU8
+  outerPairingAnchors := blsWitnessAnchorsU8
+
+private theorem byteListToUInt8List_length_eq : ∀ bs : ByteList, (byteListToUInt8List bs).length = byteLen bs
+  | .nil => rfl
+  | .cons _ rest => by simp [byteListToUInt8List, byteLen, byteListToUInt8List_length_eq rest]
+
+theorem bls12381WitnessPolicy_wf : bls12381WitnessPolicy.WellFormedFor .bls12381 := by
+  refine ⟨?_, ?_, by decide, ?_, by decide⟩
+  · change (byteListToUInt8List (natToLeBytes 192 0x5A3C1E79)).length = 192
+    rw [byteListToUInt8List_length_eq, byteLen_natToLeBytes]
+  · simp [bls12381WitnessPolicy]
+  · simp [bls12381WitnessPolicy]
+
+/-- **Kernel-Checked BLS12-381 Non-Vacuity Theorem (`bls12381_nonvacuity_witness`):**
+Proves that `bls12381WitnessPolicy` (272 bytes, 192-byte anchors) and `bls12381WitnessManifest`:
+1. Satisfy `PackedPolicy.WellFormedFor .bls12381` (with `encode.length = 272`), and fail BN254 `WellFormed`;
+2. Inhabit `ManifestPinnedFor .bls12381 sha256`;
+3. Pass `KzgWire.readChainPolicy bls12381CurveParams` with exact round-trip back to `bls12381WitnessPolicy`,
+   and are rejected (`ok = 0`) by `KzgWire.readChainPolicy bn254CurveParams`! -/
+theorem bls12381_nonvacuity_witness (sha256 : List UInt8 → List UInt8) :
+    bls12381WitnessPolicy.WellFormedFor .bls12381 ∧
+    bls12381WitnessPolicy.encode.length = 272 ∧
+    ¬ bls12381WitnessPolicy.WellFormedFor .bn254 ∧
+    ManifestPinnedFor .bls12381 sha256 bls12381WitnessManifest ∧
+    (readChainPolicy bls12381CurveParams (uint8ListToByteList bls12381WitnessPolicy.encode)).ok = 1 ∧
+    chainPolicyToCert
+      (readChainPolicy bls12381CurveParams (uint8ListToByteList bls12381WitnessPolicy.encode)).policy =
+      bls12381WitnessPolicy ∧
+    (readChainPolicy bn254CurveParams (uint8ListToByteList bls12381WitnessPolicy.encode)).ok = 0 := by
+  have hwf := bls12381WitnessPolicy_wf
+  have hlen := PackedPolicy.encode_length_bls12381 hwf
+  have hnotBn : ¬ bls12381WitnessPolicy.WellFormedFor .bn254 := by
+    intro hbn
+    have h1 := hwf.1
+    have h2 := hbn.1
+    simp [OuterPairingCurve.anchorBytes] at h1 h2
+    omega
+  have hpin : ManifestPinnedFor .bls12381 sha256 bls12381WitnessManifest :=
+    { format_ok := rfl
+      caller_pin_ok := rfl
+      wrapPkg_ok := blsWitnessPin_pinned sha256 _
+      wrapLayout_ok := blsWitnessPin_pinned sha256 _
+      wrapKey_matches_layout := rfl
+      glPkg_ok := blsWitnessPin_pinned sha256 _
+      glKey_ok := blsWitnessPin_pinned sha256 _
+      narrowPkg_ok := blsWitnessPin_pinned sha256 _
+      narrowPolicy_ok := blsWitnessPin_pinned sha256 _
+      narrowKey_ok := blsWitnessPin_pinned sha256 _
+      terminalPkg_ok := blsWitnessPin_pinned sha256 _
+      terminalScs_ok := blsWitnessPin_pinned sha256 _
+      preparedManifest_ok := blsWitnessPin_pinned sha256 _
+      outerVk_ok := blsWitnessPin_pinned sha256 _
+      policy_wf := hwf
+      policy_file_matches := rfl
+      policy_binds_glKey := rfl
+      policy_binds_narrowKey := rfl
+      final_binds_policy := rfl
+      gl_anchors_match := rfl
+      narrow_anchors_match := rfl
+      final_anchors_match := rfl
+      outer_anchors_match := rfl }
+  obtain ⟨hrdOk, hrdEq⟩ := readChainPolicy_encode_of_wellFormedFor (c := bls12381CurveParams)
+    (curve := .bls12381) rfl hwf
+  have hrejBn := readChainPolicy_rejects_cross_curve (c := bn254CurveParams) (curve := .bls12381)
+    (by decide) hwf
+  exact ⟨hwf, hlen, hnotBn, hpin, hrdOk, hrdEq, hrejBn⟩
+
+-- Executable `#guard` witness confirming the concrete 192B BLS12-381 `IXAUSK02` key and 272B
+-- `IXAUKG01` policy pass `readPackedKey bls12381CurveParams` and `readChainPolicy bls12381CurveParams`,
+-- while 128B anchors are rejected under `bls12381CurveParams`!
+#guard (readPackedKey bls12381CurveParams bls12381WitnessKeyBytes).ok == 1
+#guard (readPackedKey bls12381CurveParams bls12381WitnessKeyBytes).key == bls12381WitnessKey
+#guard byteLen (readPackedKey bls12381CurveParams bls12381WitnessKeyBytes).key.anchors == 192
+#guard (readPackedKey bls12381CurveParams
+  (encodePackedKey bls12381CurveParams { bls12381WitnessKey with anchors := natToLeBytes 128 0x5A3C1E79 })).ok == 0
+#guard (readChainPolicy bls12381CurveParams (uint8ListToByteList bls12381WitnessPolicy.encode)).ok == 1
+#guard (readChainPolicy bn254CurveParams (uint8ListToByteList bls12381WitnessPolicy.encode)).ok == 0
+
+end Bls12381NonVacuityWitness
+
 section AxiomFences
 
 -- Section 1: Base-field (`Fq`), scalar-field (`Fr`), and tower (`Fq2`/`Fq6`/`Fq12`) arithmetic
@@ -10791,6 +11169,12 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in #print axioms readPackedProof_rejects_trailing
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.readChainPolicy_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms readChainPolicy_sound
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.readChainPolicy_encode_of_wellFormedFor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms readChainPolicy_encode_of_wellFormedFor
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.readChainPolicy_rejects_cross_curve' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms readChainPolicy_rejects_cross_curve
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.bls12381_nonvacuity_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms bls12381_nonvacuity_witness
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.readPackedCommitment_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms readPackedCommitment_sound
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.readPackedKey_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

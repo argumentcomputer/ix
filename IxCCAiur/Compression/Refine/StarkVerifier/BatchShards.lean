@@ -1,4 +1,6 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchShardLeaf
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier1
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier2
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier3
 
 /-! # The shard loop (`Refine.StarkVerifier.BatchShards`)

@@ -11,6 +11,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.CompiledLeaf
 import Ix.Cert.Aggr.HandwrittenAggrPcd
 import IxCCAiur.Sq8PartitionCoherence
+import CertiFriProofs.P3.VerifyBytesPinnedMultiBaseTight
 
 /-!
 # Full 3-Stage Compiled IxVM → Aggregation → Outer Compression / Shrinker E2E Soundness
@@ -1021,9 +1022,50 @@ theorem verifyMultiStarkProofPureF_to_pinnedWeak
     WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec hfit hone hk hkey hunseg hbounds
   exact ⟨hweak, hpd1, hpd2⟩
 
-/-- End-to-end deterministic composition from `OuterMirrorLenientHolds` at `fuel ≤ 64` to either
-`Pinned.verifyBatchBytesPinnedWeak = true` on `(kb, cb₀, pb)` or a concrete BLAKE3 collision
-against `cb₀`. -/
+/-- **1-shard pinned multi-arity intermediate outer-hop acceptance (`PinnedMultiArityOuterAccepted`):**
+models intermediate `LeanTiling2V1` hops (`i ≥ 1`) verified inside `StarkVerifierOuterHop`:
+- `pre ∈ {.balanced, .ultraZk}` with `pre.pinned = true` (`L = 8` for `balanced`, `L = 10` for
+  `ultraZk`; explicitly rejecting unpinned `fast`);
+- `P.bounds.shards = 1`, `P.bounds.messages = 0`, `stage1Pinning = true`
+  (`key.toPinnedSystem = some sys`, `KeyChecks.pinnedGateOk P sys = true`);
+- `KeyChecks.pinnedSysOk P pre sys false true = true`;
+- accepted by CertiFRI's pinned byte verifier
+  `P.verifyBytesPinned kb cb (Wire.encodeMessages #[]) pb = true`.
+
+Crucially, 1-shard pinned outer hops do **NOT** require binary-only `Pinned.keyOk` (Finding 18B)
+or `Pinned.keyHasUnsegmentedRom = false` (Finding 18C), because 1-shard batches cannot
+ROM-equivocate across shards — making `SingleCircuit`/`MixedCompact` `LeanTiling2V1` intermediate
+hops genuinely satisfiable. -/
+def PinnedMultiArityOuterAccepted (kb cb pb : ByteArray) : Prop :=
+  ∃ (P : Profile) (pre : Preset) (key : Key) (sys : System Goldilocks Digest),
+    (pre = .balanced ∨ pre = .ultraZk) ∧
+    pre.pinned = true ∧
+    P.bounds.shards = 1 ∧
+    P.bounds.messages = 0 ∧
+    decodeKey kb = some key ∧
+    key.toPinnedSystem = some sys ∧
+    KeyChecks.pinnedSysOk P pre sys false true = true ∧
+    KeyChecks.pinnedGateOk P sys = true ∧
+    P.verifyBytesPinned kb cb (Wire.encodeMessages #[]) pb = true
+
+/-- **Per-hop verifier acceptance (`NarrowHopVerifierAccepted`):**
+- `isOuterHop = false` (hop `0`, inner pinned binary segmented-ROM `IXAGGR2` / `IxVM`):
+  `Pinned.verifyBatchBytesPinnedWeak kb cb pb = true`;
+- `isOuterHop = true` (intermediate `LeanTiling2V1` multi-arity 1-shard pinned hop `i ≥ 1`):
+  `PinnedMultiArityOuterAccepted kb cb pb`. -/
+def NarrowHopVerifierAccepted (isOuterHop : Bool) (kb cb pb : ByteArray) : Prop :=
+  if isOuterHop then
+    PinnedMultiArityOuterAccepted kb cb pb
+  else
+    Pinned.verifyBatchBytesPinnedWeak kb cb pb = true
+
+/-- End-to-end deterministic composition from `OuterMirrorLenientHolds` at `fuel ≤ 64`:
+- when `isOuterHop = false` (inner pinned binary segmented-ROM `IXAGGR2`/`IxVM` hop), upgrades to
+  `Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true`;
+- when `isOuterHop = true` (intermediate 1-shard pinned multi-arity `LeanTiling2V1` outer hop),
+  upgrades to `PinnedMultiArityOuterAccepted kb cb₀ pb` (without requiring binary-only
+  `Pinned.keyOk` or `Pinned.keyHasUnsegmentedRom = false`);
+or exhibits a concrete 256-bit BLAKE3 collision against `cb₀`. -/
 theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
     {pre : BatchPreamble Goldilocks Digest}
     (hMirror : OuterMirrorLenientHolds pre) {a b : Digest8}
@@ -1031,34 +1073,45 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
     (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (isOuterHop : Bool := false)
     (hClose : ∀ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       packDigest8 (_root_.Address.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
-      fuel ≤ 64 ∧
-      VerifierEntries.streamsFit
-        (WireBridge.ofBytes kb.data.toList)
-        (WireBridge.ofBytes cb₀.data.toList)
-        (WireBridge.ofBytes pb.data.toList) = true ∧
-      WireBridge.claimsAtMostOneOk
-        (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
-        (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
-      ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
-        Pinned.keyHasUnsegmentedRom k = false ∧
-        FixedTables.programKeyBoundsOk kb = true) :
+      if isOuterHop then
+        PinnedMultiArityOuterAccepted kb cb₀ pb
+      else
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes cb₀.data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
+        ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+          Pinned.keyHasUnsegmentedRom k = false ∧
+          FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
-      Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true) ∨
+      NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
       _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
   rcases outerMirrorLenient_to_pureF_or_collision hMirror hclaims cb₀ hcb₀ hb₀ with
     ⟨kb, pb, fuel, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
-  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
-    obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
-    exact Or.inl ⟨kb, pb, hpa, hweak⟩
+  · have hC := hClose kb pb fuel sd cd hpa hPureF
+    cases isOuterHop with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hC
+      obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hC
+      obtain ⟨hweak, _, _⟩ :=
+        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
+      exact Or.inl ⟨kb, pb, hpa, hweak⟩
+    | true =>
+      simp only [↓reduceIte] at hC
+      exact Or.inl ⟨kb, pb, hpa, hC⟩
   · exact Or.inr hCol
 
 /-- Extracts `P.bounds.shards = 1` and `fixedTraceOk sys T = true` from the key-check hypotheses
@@ -3444,9 +3497,10 @@ def OuterTiling2MixedMirrorBridge.refl {sys : System Goldilocks Digest}
   toMirror := fun _ h => h
 
 /-- **Deterministic Composition from `OuterTiling2SingleMirrorBridge` at `OuterMirrorLenientHolds`
-→ `verifyMultiStarkProofPureF` / `verifyBatchBytesPinnedWeak`:** whenever a `StarkShrinkNarrow`
-hop-refinement proof delivers `OuterMirrorLenientHolds`, Section 2's mirror-to-weak-pinned
-bridge applies verbatim up to a concrete 256-bit BLAKE3 collision! -/
+→ `verifyMultiStarkProofPureF` / `NarrowHopVerifierAccepted`:** whenever a `StarkShrinkNarrow`
+hop-refinement proof delivers `OuterMirrorLenientHolds`, Section 2's mirror-to-verifier bridge
+applies verbatim for both inner binary (`isOuterHop = false`) and intermediate 1-shard pinned
+multi-arity (`isOuterHop = true`) hops up to a concrete 256-bit BLAKE3 collision! -/
 theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T)
@@ -3457,29 +3511,33 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
     (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (isOuterHop : Bool := false)
     (hClose : ∀ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       packDigest8 (_root_.Address.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
-      fuel ≤ 64 ∧
-      VerifierEntries.streamsFit
-        (WireBridge.ofBytes kb.data.toList)
-        (WireBridge.ofBytes cb₀.data.toList)
-        (WireBridge.ofBytes pb.data.toList) = true ∧
-      WireBridge.claimsAtMostOneOk
-        (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
-        (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
-      ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
-        Pinned.keyHasUnsegmentedRom k = false ∧
-        FixedTables.programKeyBoundsOk kb = true) :
+      if isOuterHop then
+        PinnedMultiArityOuterAccepted kb cb₀ pb
+      else
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes cb₀.data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
+        ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+          Pinned.keyHasUnsegmentedRom k = false ∧
+          FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
-      Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true) ∨
+      NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
       _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
-  outerMirrorLenient_to_pinnedWeak_of_fuel64 (hHop pre hSrc) hclaims cb₀ hcb₀ hb₀ hClose
+  outerMirrorLenient_to_pinnedWeak_of_fuel64 (hHop pre hSrc) hclaims cb₀ hcb₀ hb₀ isOuterHop hClose
 
 
 section OuterVSetSec4
@@ -8844,8 +8902,11 @@ theorem outerTiling2MixedSourceObsHolds_to_narrow_lenient
     hobs (fieldArgsBoundedOn_of_tiling2RetainedOkB hret hfb)
 
 /-- **Deterministic composition from `OuterTiling2NarrowMirrorLenientHolds` at `fuel ≤ 64`**
-to either `Pinned.verifyBatchBytesPinnedWeak = true` on `(kb, cb₀, pb)` or a concrete 256-bit
-BLAKE3 collision against `cb₀` — completely bridge-free! -/
+to either `NarrowHopVerifierAccepted isOuterHop kb cb₀ pb` (`Pinned.verifyBatchBytesPinnedWeak` for
+inner binary segmented-ROM `isOuterHop = false`, or 1-shard pinned multi-arity
+`PinnedMultiArityOuterAccepted` for intermediate `LeanTiling2V1` hops `isOuterHop = true` —
+avoiding Findings 18B & 18C!) or a concrete 256-bit BLAKE3 collision against `cb₀` — completely
+bridge-free! -/
 theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
     {base : Tiling2ExportBase} {pre : BatchPreamble Goldilocks Digest}
     (hMirror : OuterTiling2NarrowMirrorLenientHolds base pre)
@@ -8855,35 +8916,462 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
     (hclaims : batchClaimsFp pre = requestClaimRows base.S base.idOf R.root)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
     (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (isOuterHop : Bool := false)
     (hClose : ∀ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       packDigest8 (_root_.Address.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
-      fuel ≤ 64 ∧
-      VerifierEntries.streamsFit
-        (WireBridge.ofBytes kb.data.toList)
-        (WireBridge.ofBytes cb₀.data.toList)
-        (WireBridge.ofBytes pb.data.toList) = true ∧
-      WireBridge.claimsAtMostOneOk
-        (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
-        (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
-      ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
-        Pinned.keyHasUnsegmentedRom k = false ∧
-        FixedTables.programKeyBoundsOk kb = true) :
+      if isOuterHop then
+        PinnedMultiArityOuterAccepted kb cb₀ pb
+      else
+        fuel ≤ 64 ∧
+        VerifierEntries.streamsFit
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes cb₀.data.toList)
+          (WireBridge.ofBytes pb.data.toList) = true ∧
+        WireBridge.claimsAtMostOneOk
+          (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val
+          (StarkWire.readClaims (WireBridge.ofBytes cb₀.data.toList)).val = 1 ∧
+        ∃ k : Key, decodeKey kb = some k ∧ Pinned.keyOk k = true ∧
+          Pinned.keyHasUnsegmentedRom k = false ∧
+          FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
       packDigest8 (_root_.Address.blake3Pure kb) = a ∧
-      Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true) ∨
+      NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
       _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
   rcases knownClaims_of_lenient (hMirror a b R hRname hRargs hclaims) cb₀ hcb₀ hb₀ with
     ⟨kb, pb, fuel, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
-  · obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hClose kb pb fuel sd cd hpa hPureF
-    obtain ⟨hweak, _, _⟩ :=
-      verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
-    exact Or.inl ⟨kb, pb, hpa, hweak⟩
+  · have hC := hClose kb pb fuel sd cd hpa hPureF
+    cases isOuterHop with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hC
+      obtain ⟨hfuel, hfit, hone, k, hk, hkey, hunseg, hbounds⟩ := hC
+      obtain ⟨hweak, _, _⟩ :=
+        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
+      exact Or.inl ⟨kb, pb, hpa, hweak⟩
+    | true =>
+      simp only [↓reduceIte] at hC
+      exact Or.inl ⟨kb, pb, hpa, hC⟩
   · exact Or.inr hCol
+
+/-! ### 1-Shard Pinned Multi-Arity Intermediate Outer-Hop Soundness Helpers (Finding 19 / 18B+18C) -/
+
+/-- **Unified per-query transcript load for heterogeneous narrow outer hops (`narrowOuterHopLoad`):**
+pointwise maximum of `.v6Single` load (unpinned terminal hops) and `.v6Batch` load (1-shard pinned
+multi-arity intermediate hops), capped at `2` per query. -/
+def narrowOuterHopLoad (x : DomainSep.KeyedInput) : ℕ :=
+  max (transcriptLoad .v6Single 2 x) (transcriptLoad .v6Batch 2 x)
+
+theorem narrowOuterHopLoad_le (x : DomainSep.KeyedInput) : narrowOuterHopLoad x ≤ 2 :=
+  max_le (transcriptLoad_le .v6Single 2 x) (transcriptLoad_le .v6Batch 2 x)
+
+theorem transcriptLoad_v6Single_le_narrowOuterHopLoad (x : DomainSep.KeyedInput) :
+    transcriptLoad .v6Single 2 x ≤ narrowOuterHopLoad x := le_max_left _ _
+
+theorem transcriptLoad_v6Batch_le_narrowOuterHopLoad (x : DomainSep.KeyedInput) :
+    transcriptLoad .v6Batch 2 x ≤ narrowOuterHopLoad x := le_max_right _ _
+
+/-- **1-shard pinned multi-arity intermediate-hop profile** (`stage1Pinning = true`, `zk = false`,
+`shards = 1`, `messages = 0`, `claims = 4`, `len = 64`), admitting ONLY the two CertiFRI-proved
+pinned multi-arity presets (`"balanced"` = `Preset.balanced` at `L = 8` and `"compact"` =
+`Preset.ultraZk` at `L = 10`, `Preset.pinned = true`; explicitly rejecting `"fast"`). -/
+def narrowPinnedIntermediateProfile (balance rejectInactive : Bool) (rows lookupRows : Nat)
+    (profile : String) : Option Profile :=
+  match profile with
+  | "balanced" => some {
+      fri := FriParams.compact400KBBalanced
+      bounds := { outerBounds with rows := rows, lookupRows := lookupRows }
+      listSize := Preset.balanced.listBound
+      zk := false
+      stage1Pinning := true
+      statementChecks := balance
+      rejectInactivePreprocessed := rejectInactive }
+  | "compact" => some {
+      fri := FriParams.ultraCompact400KBZk
+      bounds := { outerBounds with rows := rows, lookupRows := lookupRows }
+      listSize := Preset.ultraZk.listBound
+      zk := false
+      stage1Pinning := true
+      statementChecks := balance
+      rejectInactivePreprocessed := rejectInactive }
+  | _ => none
+
+/-- CertiFRI preset corresponding to `narrowPinnedIntermediateProfile` (ONLY `Preset.pinned = true`
+multi-arity presets `.balanced` and `.ultraZk`). -/
+def narrowPinnedIntermediatePreset : String → Option Preset
+  | "balanced" => some .balanced
+  | "compact" => some .ultraZk
+  | _ => none
+
+/-- Constructive `ThreeStageOuterSpec` for a **1-shard pinned multi-arity intermediate hop**
+(`stage1Pinning = true`, `P.bounds.shards = 1`, `P.bounds.messages = 0`,
+`key.toPinnedSystem = some sysO`). -/
+noncomputable def narrowPinnedImportedSpec (P : Profile) (kO : Key)
+    (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvO : ComputesByteVerifier (fixedCheckOf P kO sysO TO)
+      (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+        ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards) verifyM) :
+    ThreeStageOuterSpec Digest (Digest × PinnedBatch) where
+  setupO := keygenRoot sysO TO
+  queryBoundSetupO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+  setupO_queryBound := queryBound_keygenRootComp .v6Batch sysO TO
+  vkBytesO := fun dO => encodeKey (keyWith kO dO)
+  attemptO := fun dO cp => (dO, pinnedBatchOf cp.2)
+  verifyO := verifyM
+  queryBoundVerifyO :=
+    fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+      ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards
+  verifyO_queryBound := hvO.queryBound
+  OuterAccepts := fun dO cp l =>
+    ∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+      P.verifyBytesPinnedOf G (encodeKey (keyWith kO dO)) cp.1 (Wire.encodeMessages #[]) cp.2 = true
+  outerAccepts_dlookup := fun dO cp _ l₁ l₂ hl => by
+    constructor <;> rintro ⟨G, hG, hacc⟩
+    · exact ⟨G, fun x y hxy => hG x y ((hl x).trans hxy), hacc⟩
+    · exact ⟨G, fun x y hxy => hG x y ((hl x).symm.trans hxy), hacc⟩
+  outerAccepts_prefix_anti := fun {dO cp l₁ l₂} hpre ⟨G, hG, hacc⟩ =>
+    ⟨G, fun x y hxy => hG x y (dlookup_of_prefix hxy hpre), hacc⟩
+  OuterStmt := fun _ cp =>
+    BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysO TO Goldilocks.toZMod
+      P.bounds (pinnedBatchOf cp.2).batch.preamble
+
+private theorem narrowPinnedAccept_facts_with_fixedActive {P : Profile} (_hma : P.multiArity = true)
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    {k : Key} {sys : System Goldilocks Digest} {d : Digest}
+    (hdec : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
+    (hsys : (keyWith k d).toPinnedSystem = some (sys.withFixedCommit d))
+    {G : DomainSep.KeyedInput → Digest} {claimsBytes proofBytes : ByteArray}
+    (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
+      (Wire.encodeMessages #[]) proofBytes = true) :
+    let pb := pinnedBatchOf proofBytes
+    ∃ hdr : ShardHeader Goldilocks Digest, pb.batch.preamble.headers = #[hdr] ∧
+      pb.batch.preamble.messages = #[] ∧ hdr.active.size = sys.circuits.size ∧
+      (∀ q ∈ shardPairs pb.batch.preamble,
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+          2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+            (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+      (∀ q ∈ shardPairs pb.batch.preamble, q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree) ∧
+      (P.rejectInactivePreprocessed = true →
+        Admissible.fixedActiveOk sys pb.batch.preamble = true) := by
+  intro pb
+  obtain ⟨-, -, key', sys', expected, msgs, pb', hk', hs', -, -, -, hbp, -, hchk, -, -, -⟩ :=
+    Profile.verifyBytesPinnedOf_accepts hacc
+  rw [hdec] at hk'; cases hk'
+  rw [hsys] at hs'; cases hs'
+  have hpbEq : pb = pb' := by simp [pb, pinnedBatchOf, hbp]
+  simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
+  obtain ⟨⟨hpreChk, -⟩, hvb⟩ := hchk
+  have hheights' : ∀ q ∈ shardPairs pb'.batch.preamble,
+      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight :=
+    heights_of_verifyBatchPinned (sys := sys.withFixedCommit d) hvb
+  obtain ⟨hcov, hfa, -⟩ := Profile.preambleChecks_spec hpreChk
+  obtain ⟨hshLe, -, hmsgLe, -⟩ := Admissible.batchCoveredOk_spec hcov
+  rw [hS1] at hshLe
+  rw [hM0] at hmsgLe
+  have hmsgsEmpty : pb'.batch.preamble.messages = #[] := by
+    rcases hm : pb'.batch.preamble.messages with ⟨ml⟩
+    rw [hm] at hmsgLe
+    cases ml with
+    | nil => rfl
+    | cons _ _ => simp at hmsgLe
+  simp only [verifyBatchPinnedOf, Stark.verifyBatchPinned,
+    Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at hvb
+  obtain ⟨⟨⟨hne0, hszb⟩, -⟩, ⟨-, hall⟩, -⟩ := hvb
+  have hszEq : pb'.batch.preamble.headers.size = pb'.batch.proofs.size := beq_iff_eq.mp hszb
+  have hhdr1 : ∃ hdr : ShardHeader Goldilocks Digest, pb'.batch.preamble.headers = #[hdr] := by
+    rcases hh : pb'.batch.preamble.headers with ⟨hl⟩
+    rw [hh] at hshLe hne0
+    cases hl with
+    | nil => simp at hne0
+    | cons hdr tl =>
+      cases tl with
+      | nil => exact ⟨hdr, rfl⟩
+      | cons _ _ => simp at hshLe
+  obtain ⟨hdr, hhdrEq⟩ := hhdr1
+  have hprf1 : ∃ prf : Wire.ShardProof, pb'.batch.proofs = #[prf] := by
+    rcases hp : pb'.batch.proofs with ⟨pl⟩
+    rw [hhdrEq, hp] at hszEq
+    cases pl with
+    | nil => simp at hszEq
+    | cons prf tl =>
+      cases tl with
+      | nil => exact ⟨prf, rfl⟩
+      | cons _ _ => simp at hszEq
+  obtain ⟨prf, hprfEq⟩ := hprf1
+  have hshOk := hall ((hdr, prf), 0) (by rw [hhdrEq, hprfEq]; exact List.mem_cons_self)
+  simp only [Stark.shardOkPinned, Bool.and_eq_true, beq_iff_eq] at hshOk
+  obtain ⟨⟨⟨⟨hshape, hactEq⟩, -⟩, hdegEq⟩, -⟩ := hshOk
+  simp only [Stark.shapeOk, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
+    decide_eq_true_eq, Bool.or_eq_true] at hshape
+  have hactSz : hdr.active.size = sys.circuits.size := by
+    rw [hactEq]; exact hshape.1.1.1.1.1.1.1.1.1.1.2
+  have hdegLe : ∀ q ∈ shardPairs pb'.batch.preamble,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ sys.maxLogDegree := by
+    intro q hq
+    obtain ⟨hhdrMem, hpair⟩ := header_mem_of_mem_shardPairs hq
+    rw [hhdrEq] at hhdrMem
+    have hqHdr : q.2.1 = hdr := by simpa using hhdrMem
+    rw [hqHdr, hactEq] at hpair
+    rw [hqHdr, hdegEq]
+    exact (hshape.2 _ hpair).1.1.1.1.1.1
+  rw [hpbEq]
+  refine ⟨hdr, hhdrEq, hmsgsEmpty, hactSz, hheights', hdegLe, fun hrej => ?_⟩
+  simpa [Admissible.fixedActiveOk, Admissible.hasFixed, System.withFixedCommit] using hfa hrej
+
+/-- **124-bit classical ROM soundness for a 1-shard pinned multi-arity Option C (`SingleCircuit`)
+intermediate hop** (`stage1Pinning = true`, `pre ∈ {.balanced, .ultraZk}`, `P.bounds.shards = 1`,
+`P.bounds.messages = 0`). Backed directly by CertiFRI's
+`verifyBytesPinned_soundness_ep1{Balanced,UltraZk}_keyed_plain_field_base_tight`; does **NOT**
+require `Pinned.keyHasUnsegmentedRom = false`. -/
+theorem outerVerify_narrowPinned_tiling2Single_obs_sound_bits_124
+    {P : Profile} {pre : Preset} {balance : Bool}
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (LO : OuterTiling2SingleLink sys T)
+    (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+    (hkc : P.keyChecksPinnedImported pre vkBytes T balance true = true) :
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+                  (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2SingleSourceObsHolds LO
+                (pinnedBatchOf (output out.1.2).2).batch.preamble)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
+  intro N NT
+  obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
+    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+  rw [hdec] at hdec'; cases hdec'
+  rw [hsys] at hsys'; cases hsys'
+  obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
+    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  have hplainC := hpl rfl
+  have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
+    VerifyBytesPinnedImported.keyWith_eq_self hroot
+  have hsysW := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hroot
+  have hck' : (keyWith key default).check = true := by
+    rw [VerifyBytesPinnedKeyed.keyWith_check key default (FixedKeygen.fixedRoot sys T), hkd]
+    exact hck
+  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
+    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck'
+  have hma : P.multiArity = true := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.multiArity_compact400KBBalanced
+        (by simpa [Preset.friOk] using hfri)
+    · exact VerifyBytesPinnedMultiKeyed.multiArity_ultraCompact400KBZk
+        (by simpa [Preset.friOk] using hfri)
+  have hcore :
+      ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key (sys.withFixedCommit default) T)
+          (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1)) (output out.1.2).1
+                    (output out.1.2).2.1 (output out.1.2).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel
+                    (sys.withFixedCommit default) T Goldilocks.toZMod P.bounds
+                    (pinnedBatchOf (output out.1.2).2.2).batch.preamble)
+              (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+                fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
+              tightBound P.bounds.shards NT N
+                (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default)
+                  P.bounds.toBounds 32) Q W := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (by simpa [Preset.friOk] using hfri) hadm hpinOk hmainOk hplainC default
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (by simpa [Preset.friOk] using hfri) hadm hpinOk hmainOk hplainC default
+  obtain ⟨verifyM, hvM, hbound⟩ := hcore
+  have hCheckEq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
+    funext G a; rfl
+  have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM :=
+    hCheckEq ▸ hvM
+  refine ⟨verifyM, hvM', fun A adv Q W hQ hW output => ?_⟩
+  have hW' : ∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W := fun vk =>
+    (hW vk).of_le fun x => by
+      rw [hS1]; exact transcriptLoad_v6Batch_le_narrowOuterHopLoad x
+  have hB := hbound A adv Q W hQ hW' (fun a => ((output a).1, Wire.encodeMessages #[], (output a).2))
+  have hS16 : P.bounds.shards ≤ 2 ^ 16 := by omega
+  have hqLt : sys.fri.numQueries < 2 ^ 16 := numQueries_lt_of_toPinnedSystem hw hsys
+  have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS16 hqLt
+  have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16
+  have h124 := tightBound_bits_124 P.bounds.shards NT N
+    (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default) P.bounds.toBounds 32)
+    Q W (by omega) hN48 hSQ
+  have hMono :
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ OuterTiling2SingleSourceObsHolds LO (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel
+              (sys.withFixedCommit default) T Goldilocks.toZMod P.bounds
+              (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] := by
+    have hKeyEq : keyedAdversary key (sys.withFixedCommit default) T adv =
+        keyedAdversary key sys T adv := rfl
+    rw [hKeyEq]
+    refine prob_mono (fun out l ⟨⟨G, hG, hacc⟩, hnot⟩ => ⟨⟨G, hG, hacc⟩, fun hFPB => hnot ?_⟩) _ _
+    obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, -⟩ :=
+      narrowPinnedAccept_facts_with_fixedActive hma hS1 hM0 (hdecK out.1.1) (hsysW out.1.1) hacc
+    intro R hclaims
+    obtain ⟨w, t, hW', hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW'
+    exact outerTiling2Single_obsFn_of_tables LO R hhdrEq hmsgs hact hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact prob_le_of_min_le (hMono.trans hB) (by simpa [NT, N] using h124)
+
+/-- **124-bit classical ROM soundness for a 1-shard pinned multi-arity Option B strict
+(`MixedCompact`, `P.rejectInactivePreprocessed = true`) intermediate hop** (`stage1Pinning = true`,
+`pre ∈ {.balanced, .ultraZk}`, `P.bounds.shards = 1`, `P.bounds.messages = 0`). -/
+theorem outerVerify_narrowPinned_tiling2Mixed_obs_sound_bits_124
+    {P : Profile} {pre : Preset} {balance : Bool}
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS1 : P.bounds.shards = 1) (hM0 : P.bounds.messages = 0)
+    (hrej : P.rejectInactivePreprocessed = true)
+    {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (LO : OuterTiling2MixedLink sys T)
+    (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
+    (hkc : P.keyChecksPinnedImported pre vkBytes T balance true = true) :
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost narrowOuterHopLoad W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+                  (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceObsHolds LO
+                (pinnedBatchOf (output out.1.2).2).batch.preamble)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
+  intro N NT
+  obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
+    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+  rw [hdec] at hdec'; cases hdec'
+  rw [hsys] at hsys'; cases hsys'
+  obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
+    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  have hplainC := hpl rfl
+  have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
+    VerifyBytesPinnedImported.keyWith_eq_self hroot
+  have hsysW := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hroot
+  have hck' : (keyWith key default).check = true := by
+    rw [VerifyBytesPinnedKeyed.keyWith_check key default (FixedKeygen.fixedRoot sys T), hkd]
+    exact hck
+  have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
+    VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck'
+  have hma : P.multiArity = true := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.multiArity_compact400KBBalanced
+        (by simpa [Preset.friOk] using hfri)
+    · exact VerifyBytesPinnedMultiKeyed.multiArity_ultraCompact400KBZk
+        (by simpa [Preset.friOk] using hfri)
+  have hcore :
+      ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key (sys.withFixedCommit default) T)
+          (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1)) (output out.1.2).1
+                    (output out.1.2).2.1 (output out.1.2).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel
+                    (sys.withFixedCommit default) T Goldilocks.toZMod P.bounds
+                    (pinnedBatchOf (output out.1.2).2.2).batch.preamble)
+              (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+                fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
+              tightBound P.bounds.shards NT N
+                (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default)
+                  P.bounds.toBounds 32) Q W := by
+    rcases hpre with rfl | rfl
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (by simpa [Preset.friOk] using hfri) hadm hpinOk hmainOk hplainC default
+    · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
+        (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
+        (by simpa [Preset.friOk] using hfri) hadm hpinOk hmainOk hplainC default
+  obtain ⟨verifyM, hvM, hbound⟩ := hcore
+  have hCheckEq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
+    funext G a; rfl
+  have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM :=
+    hCheckEq ▸ hvM
+  refine ⟨verifyM, hvM', fun A adv Q W hQ hW output => ?_⟩
+  have hW' : ∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W := fun vk =>
+    (hW vk).of_le fun x => by
+      rw [hS1]; exact transcriptLoad_v6Batch_le_narrowOuterHopLoad x
+  have hB := hbound A adv Q W hQ hW' (fun a => ((output a).1, Wire.encodeMessages #[], (output a).2))
+  have hS16 : P.bounds.shards ≤ 2 ^ 16 := by omega
+  have hqLt : sys.fri.numQueries < 2 ^ 16 := numQueries_lt_of_toPinnedSystem hw hsys
+  have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT) hS16 hqLt
+  have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16
+  have h124 := tightBound_bits_124 P.bounds.shards NT N
+    (P.bounds.shards * shardQueriesPinnedSponge (sys.withFixedCommit default) P.bounds.toBounds 32)
+    Q W (by omega) hN48 hSQ
+  have hMono :
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ OuterTiling2MixedSourceObsHolds LO (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] ≤
+      prob (fun out l =>
+          (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+            P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1))
+              (output out.1.2).1 (Wire.encodeMessages #[]) (output out.1.2).2 = true) ∧
+          ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel
+              (sys.withFixedCommit default) T Goldilocks.toZMod P.bounds
+              (pinnedBatchOf (output out.1.2).2).batch.preamble)
+        (byteExperiment verifyM (keyedAdversary key (sys.withFixedCommit default) T adv)
+          fun p => (p.1, pinnedBatchOf (output p.2).2)) [] := by
+    have hKeyEq : keyedAdversary key (sys.withFixedCommit default) T adv =
+        keyedAdversary key sys T adv := rfl
+    rw [hKeyEq]
+    refine prob_mono (fun out l ⟨⟨G, hG, hacc⟩, hnot⟩ => ⟨⟨G, hG, hacc⟩, fun hFPB => hnot ?_⟩) _ _
+    obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hfa⟩ :=
+      narrowPinnedAccept_facts_with_fixedActive hma hS1 hM0 (hdecK out.1.1) (hsysW out.1.1) hacc
+    intro R hclaims
+    obtain ⟨w, t, hW', hTab⟩ := hFPB
+    obtain ⟨-, heval, hfixcol, hzeros⟩ := hTab
+    obtain ⟨-, -, -, -, hbal⟩ := hW'
+    exact outerTiling2Mixed_obsFn_of_tables LO R hhdrEq hmsgs hact (hfa hrej) hheights hdeg hclaims
+      w t heval hfixcol hzeros hbal
+  exact prob_le_of_min_le (hMono.trans hB) (by simpa [NT, N] using h124)
 
 
 section ConstructiveNarrowTiling2Headlines
@@ -10458,6 +10946,14 @@ section AxiomFences
 /-- info: 'Refine.H3.CompiledIxVMOuterE2E.outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.outerVerify_narrowPinned_tiling2Single_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_narrowPinned_tiling2Single_obs_sound_bits_124
+
+/-- info: 'Refine.H3.CompiledIxVMOuterE2E.outerVerify_narrowPinned_tiling2Mixed_obs_sound_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_narrowPinned_tiling2Mixed_obs_sound_bits_124
 
 /-- info: 'Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

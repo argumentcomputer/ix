@@ -48,6 +48,7 @@ fn wrap_check(
   key_path: &Path,
   claims_path: &Path,
   proof_path: &Path,
+  row_cap: Option<u64>,
 ) -> Result<(), String> {
   let key = std::fs::read(key_path).map_err(|e| e.to_string())?;
   let claims = std::fs::read(claims_path).map_err(|e| e.to_string())?;
@@ -55,8 +56,8 @@ fn wrap_check(
   let raw_proof =
     proof_file.strip_prefix(tools::IXVM_MAGIC).unwrap_or(&proof_file);
   let key_digest = *blake3::hash(&key).as_bytes();
-  let input = stark_verifier::compress_wrap::Input::from_bytes(
-    &key, key_digest, &claims, raw_proof,
+  let input = stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
+    &key, key_digest, &claims, raw_proof, row_cap,
   )?;
 
   // Negative control 1: flip LSB of the last claim word; must be rejected.
@@ -66,11 +67,12 @@ fn wrap_check(
     .checked_sub(8)
     .ok_or("claims file shorter than one word")?;
   bad_claims[last_word_lsb] ^= 1;
-  if stark_verifier::compress_wrap::Input::from_bytes(
+  if stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
     &key,
     key_digest,
     &bad_claims,
     raw_proof,
+    row_cap,
   )
   .is_ok()
   {
@@ -82,11 +84,12 @@ fn wrap_check(
   // Negative control 2: wrong key pin; must be rejected.
   let mut bad_key_digest = key_digest;
   bad_key_digest[0] ^= 1;
-  if stark_verifier::compress_wrap::Input::from_bytes(
+  if stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
     &key,
     bad_key_digest,
     input.claims_bytes(),
     raw_proof,
+    row_cap,
   )
   .is_ok()
   {
@@ -101,16 +104,39 @@ fn wrap_check(
   } else {
     return Err("empty proof".into());
   }
-  if stark_verifier::compress_wrap::Input::from_bytes(
+  if stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
     &key,
     key_digest,
     input.claims_bytes(),
     &bad_proof,
+    row_cap,
   )
   .is_ok()
   {
     return Err("CONTROL FAILED: CompressWrap accepted tampered proof".into());
   }
+
+  // Negative control 4: tighter S8-04 row_cap < trace_rows must be rejected.
+  let rejected_over_row_cap = if input.trace_rows() > 1 {
+    let tight_cap = u64::try_from(input.trace_rows() - 1)
+      .unwrap_or(ixvm::pin::GOLDILOCKS_MAX_ROW_CAP);
+    if stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
+      &key,
+      key_digest,
+      input.claims_bytes(),
+      raw_proof,
+      Some(tight_cap),
+    )
+    .is_ok()
+    {
+      return Err(
+        "CONTROL FAILED: CompressWrap accepted proof exceeding row_cap".into(),
+      );
+    }
+    true
+  } else {
+    false
+  };
 
   let stmt = input.statement();
   println!(
@@ -123,9 +149,12 @@ fn wrap_check(
       "claim_words": input.claims().first().map_or(0, Vec::len),
       "statement_args": stmt.arguments(),
       "proof_bytes": raw_proof.len(),
+      "trace_rows": input.trace_rows(),
+      "row_cap": row_cap.unwrap_or(ixvm::pin::GOLDILOCKS_MAX_ROW_CAP),
       "rejected_tampered_claim": true,
       "rejected_wrong_key_pin": true,
       "rejected_tampered_proof": true,
+      "rejected_over_row_cap": rejected_over_row_cap,
     })
   );
   Ok(())
@@ -164,14 +193,46 @@ fn codegen_cmd(
   Ok(())
 }
 
+fn parse_wrap_check_row_cap(
+  arg: Option<&str>,
+) -> Result<Option<u64>, String> {
+  match arg {
+    Some(raw) => raw
+      .parse::<u64>()
+      .map(Some)
+      .map_err(|e| format!("invalid --row-cap {raw:?}: {e}")),
+    None => match std::env::var("IX_AIUR_ROW_CAP") {
+      Ok(raw) if !raw.is_empty() => raw
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|e| format!("invalid IX_AIUR_ROW_CAP {raw:?}: {e}")),
+      Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+      Err(e) => Err(format!("IX_AIUR_ROW_CAP: {e}")),
+    },
+  }
+}
+
 fn main() {
   let args: Vec<String> = std::env::args().collect();
   let result = match args.get(1).map(String::as_str) {
     Some("ranges") if args.len() == 5 => {
       ranges(Path::new(&args[2]), Path::new(&args[3]), &args[4])
     },
-    Some("wrap-check") if args.len() == 5 => {
-      wrap_check(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]))
+    Some("wrap-check")
+      if args.len() == 5
+        || (args.len() == 7
+          && args.get(5).map(String::as_str) == Some("--row-cap")) =>
+    {
+      parse_wrap_check_row_cap(args.get(6).map(String::as_str)).and_then(
+        |row_cap| {
+          wrap_check(
+            Path::new(&args[2]),
+            Path::new(&args[3]),
+            Path::new(&args[4]),
+            row_cap,
+          )
+        },
+      )
     },
     Some("codegen")
       if args.len() == 6
@@ -188,7 +249,7 @@ fn main() {
     Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     Some("aggr-compare") => aggr_compare::run(args.into_iter().skip(2)),
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };

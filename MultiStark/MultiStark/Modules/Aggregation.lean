@@ -1258,6 +1258,7 @@ module Aggregation {
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, _tlimbs, circuits, _commit, _prep_indices) = sys;
       assert_eq!(StarkVerifier::assert_closure_widths_ok(circuits, headers, messages), 1);
+      assert_eq!(StarkVerifier::assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let (_z0, lch, fch, _input) = StarkVerifier::batch_challenges(sys, headers, messages, pinned);
       let total = StarkVerifier::messages_acc(r, messages, lch, fch);
       assert_eq!(StarkVerifier::ext_is_zero(total), 1, "aggr range: the batch does not balance");
@@ -1765,6 +1766,8 @@ module Aggregation {
                   (16859264 + v, s2) } ,
                 3 => {
                   let (u, s2) = aggr_read_u64(s1);
+                  assert_eq!(UInt8::less_than(u[6], UInt8::BYTE_255), 1,
+                    "aggr tagn0: u64 payload exceeds no-wrap bound");
                   (4311826560 + UInt64::to_field(u), s2) } ,
               } } ,
           } } ,
@@ -1805,6 +1808,8 @@ module Aggregation {
                   (flag, 16843784 + v, s2) } ,
                 3 => {
                   let (u, s2) = aggr_read_u64(s1);
+                  assert_eq!(UInt8::less_than(u[6], UInt8::BYTE_255), 1,
+                    "aggr tagn4: u64 payload exceeds no-wrap bound");
                   (flag, 4311811080 + UInt64::to_field(u), s2) } ,
               } } ,
           } } ,

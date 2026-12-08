@@ -440,9 +440,14 @@ def outerLeanNotice : String :=
   `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
   _checked_plain_field_base_bits_124`), composed constructively with compiled-IxVM aggregation at \
   123 bits classical byte-ROM (`Refine.H3.CompiledIxVMOuterE2E`, \
-  `Refine.H3.ConstructiveMultiHopE2E`, `Refine.H3.CompiledIxVMDlcOuterE2E`, and \
-  `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C) \
-  under dependency acyclicity `WellFounded Dep` and `ChildKnowledgeAfter`"
+  `Refine.H3.ConstructiveMultiHopE2E`, `Refine.H3.CompressWrapMultiHopE2E`, \
+  `Refine.H3.ShippedCompressWrapMultiHopE2E`, `Refine.H3.CompiledIxVMDlcOuterE2E`, and \
+  `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C with \
+  pinned multi-arity intermediate hops) under dependency acyclicity `WellFounded Dep` and \
+  `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (verifying all \
+  intermediate hops and the inner root together under one shared oracle; single-outermost-proof \
+  recursive extraction is formalized separately under `CompiledIxVMOuterExtract` / Tier-3 \
+  `ChildKnowledgeAfter`)"
 
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
 proof that the Rust verifier accepted first. -/
@@ -457,7 +462,11 @@ def outerZkNotice : String :=
   `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`), composed \
   constructively with compiled-IxVM aggregation at 123 bits classical byte-ROM \
   (`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, \
-  `Refine.H3.CompiledIxVMDlcOuterE2E`) under `WellFounded Dep` and `ChildKnowledgeAfter`; no \
+  `Refine.H3.CompressWrapMultiHopE2E`, `Refine.H3.ShippedCompressWrapMultiHopE2E`, \
+  `Refine.H3.CompiledIxVMDlcOuterE2E`; in multi-hop chains, intermediate hops are transparent \
+  pinned multi-arity and `--stark-zk` applies only to the terminal hop) under `WellFounded Dep` \
+  and `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (single-outermost-\
+  proof recursive extraction is Tier-3 `ChildKnowledgeAfter` / `CompiledIxVMOuterExtract`); no \
   hiding property is proved for the shipped Rust prover"
 
 /-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an

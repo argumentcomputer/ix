@@ -135,7 +135,7 @@ private theorem readSysCircuit_extra {s : ByteList} (h : (readSysCircuit s).ok �
   set prepZeroMatch := (rpw.val == 0) == (rph.val == 0)
   set phPop := bytePopcount rph.limb.b0 + bytePopcount rph.limb.b1 +
     bytePopcount rph.limb.b2 + bytePopcount rph.limb.b3
-  by_cases h1 : (hdrOk == 0 || rk.val == 0 || decide (rk.val ≥ 9) || decide (rlp.val > rnc.val) ||
+  by_cases h1 : (hdrOk == 0 || rmw.val == 0 || rk.val == 0 || decide (rk.val ≥ 9) || decide (rlp.val > rnc.val) ||
       !prepZeroMatch || decide (phPop > 1)) = true
   · simp [h1] at h
   simp only [h1, Bool.false_eq_true, ↓reduceIte] at h ⊢
@@ -145,14 +145,14 @@ private theorem readSysCircuit_extra {s : ByteList} (h : (readSysCircuit s).ok �
   set rlc := readU16LE rzeros.rest
   set rlks := readSysLookupsN rlc.rest rlc.val
   set bodyOk := rnodes.ok * rzc.ok * rzeros.ok * rlc.ok * rlks.ok
-  by_cases h2 : (bodyOk == 0) = true
+  by_cases h2 : (bodyOk == 0 || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0) = true
   · simp [h2] at h
   simp only [h2, Bool.false_eq_true, ↓reduceIte] at h ⊢
   simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true',
     not_or] at h1
-  simp only [bodyOk, beq_iff_eq, Nat.mul_eq_zero, not_or] at h2
-  obtain ⟨hnLen, hnOk⟩ := readSysNodesN_wf rnc.val rlp.rest 0 h2.1.1.1.1
-  obtain ⟨hlLen, -⟩ := readSysLookupsN_ok rlc.val rlc.rest h2.2
+  simp only [Bool.or_eq_true, bodyOk, beq_iff_eq, Nat.mul_eq_zero, not_or] at h2
+  obtain ⟨hnLen, hnOk⟩ := readSysNodesN_wf rnc.val rlp.rest 0 h2.1.1.1.1.1
+  obtain ⟨hlLen, -⟩ := readSysLookupsN_ok rlc.val rlc.rest h2.1.2
   have hrlc : rlc.val < 2 ^ 16 := readU16LE_val_lt' rzeros.rest
   have hg : lookupGroupsCount rlc.val 0 rk.val ≤ rlc.val := lookupGroupsCount_le rlc.val 0 rk.val
   have hlkLen : sysLookupListLen rlks.val = (lookupsL rlks.val).length := by
@@ -284,7 +284,7 @@ theorem readSystem_extra_ok {kb : ByteList} (hok : (readSystem kb).ok = 1) :
       have hC := h2.1.1
       have hO := h2.1.2
       obtain ⟨hCe, hClim⟩ := readSysCircuitsN_extra _ _ hC
-      have hTr := trailerShapeOk_of_trailerOk h3.1.1
+      have hTr := trailerShapeOk_of_trailerOk h3.1.1.1.1.1
       have hPlim := readSysParams_limbs_le hP
       have hCap := readOptCommit_len hO
       have hNlt := readU16Limb_val_lt (readSysParams (readDigest (readU16LE (readU16LE (readU16LE kb).rest).rest).rest).rest).rest
@@ -355,11 +355,6 @@ theorem closurePairsBoundsLeaf_closed : ClosurePairsBoundsLeaf := by
   exact ⟨by omega, h2⟩
 
 /-! ## Header bounds from `batchRowsOk` -/
-
-private theorem circuitRowWeights_len : ∀ C : SysCircuitList,
-    (circuitRowWeights C).toL.length = C.toL.length
-  | .nil => rfl
-  | .cons _ rest => by simp [circuitRowWeights, NatList.toL, SysCircuitList.toL, circuitRowWeights_len rest]
 
 private theorem shardRowsCheck_bounds : ∀ (ws active lds : NatList),
     (shardRowsCheck ws active lds).fst = 1 →
@@ -1677,11 +1672,6 @@ private theorem heightsMax_heightsPrep_le : ∀ (lds : NatList) (lb lg : Nat) (p
         simp only [heightsPrep, heightsMax, max2Nat]
         split_ifs <;> omega
 
-private theorem pow2NatExact_eq (k : Nat) : pow2NatExact k = 2 ^ k := by
-  induction k with
-  | zero => rfl
-  | succ k ih => simp [pow2NatExact, ih, Nat.pow_succ]; omega
-
 private theorem extractStepSibs_mem : ∀ (sts : CommitPhaseMultiStepList) (st : CommitPhaseMultiStep),
     st ∈ stepsL sts → st.siblingValues ∈ (extractStepSibs sts).toL
   | .nil, _, h => by simp [stepsL] at h
@@ -2152,6 +2142,11 @@ theorem shardBoundsLeafF_closed (fuel : Nat) {S : SysKey} {hd : ShardHeader} {sh
 
 /-! ## Lenient `batchProofWf_of_acceptF` (for ANY fuel) -/
 
+private theorem ite_batch_ok_bb {c : Bool} {r : VerifyBatchOut}
+    (h : (if c = true then { ok := 0, claims := .nil } else r).ok = 1) :
+    c = false ∧ r.ok = 1 := by
+  cases c <;> simp_all
+
 private theorem verifyBatchF_accept {fuel : Nat} {S : SysKey} {B : BatchProof}
     (h : (verifyBatchWithFloorF fuel 1 S B).ok = 1) :
     shardHeaderListLen B.headers ≤ 65536 ∧
@@ -2166,10 +2161,21 @@ private theorem verifyBatchF_accept {fuel : Nat} {S : SysKey} {B : BatchProof}
         (messagesAcc extZero B.messages (batchChallengesF fuel S B.headers B.messages B.pinned).lch
           (batchChallengesF fuel S B.headers B.messages B.pinned).fch).lastAcc).ok ≠ 0 := by
   unfold verifyBatchWithFloorF at h
-  dsimp only at h
-  split_ifs at h
-  simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or, not_lt, bne_iff_ne, ne_eq] at *
-  refine ⟨by omega, by omega, by assumption, by assumption, by tauto⟩
+  dsimp +zetaHave only at h
+  obtain ⟨h1, h⟩ := ite_batch_ok_bb h
+  obtain ⟨h2, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨h7, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨h10, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
+  obtain ⟨h12, _⟩ := ite_batch_ok_bb h
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not, bne_eq_false_iff_eq] at h1 h2 h7 h10 h12
+  exact ⟨by omega, h2, h7, h10, h12.1⟩
 
 private theorem verifyShardsF_accept {fuel : Nat} {S : SysKey} {inp : ByteList} {lch fch z0 : ExtGl} :
     ∀ (H : ShardHeaderList) (P : ShardProofList) (N : OpenedRound) (shard : Nat) (acc : ExtGl),
@@ -2525,9 +2531,11 @@ private theorem verifyBatchWithFloorF_claims_eq {fuel : Nat} {S : SysKey} {B : B
   simp only [h2, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   by_cases h3 : (lookupsCountOk S.circuits == 0) = true; · simp [h3] at hAcc
   simp only [h3, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
+  by_cases h3b : (circuitCallPullsOk S.circuits == 0) = true; · simp [h3b] at hAcc
+  simp only [h3b, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   by_cases h4 : (batchRowsOk (circuitRowWeights S.circuits) B.headers 0 == 0) = true; · simp [h4] at hAcc
   simp only [h4, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
-  by_cases h5 : (rowBudgetOk S B.headers == 0) = true; · simp [h5] at hAcc
+  by_cases h5 : (rowBudgetOkWithFloor 1 S B.headers == 0) = true; · simp [h5] at hAcc
   simp only [h5, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   by_cases h6 : (assertClosurePairs B.messages u64Zero u64Zero 0 == 0) = true; · simp [h6] at hAcc
   simp only [h6, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
@@ -2535,6 +2543,8 @@ private theorem verifyBatchWithFloorF_claims_eq {fuel : Nat} {S : SysKey} {B : B
   set cw := assertClosureWidthsLoop B.messages romWidths 0
   by_cases h7 : (cw.fst == 0 || decide (cw.snd > numShards * natListLen romWidths)) = true; · simp [h7] at hAcc
   simp only [h7, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
+  by_cases h7b : (assertUnsegmentedRomShardsOk S.circuits B.headers == 0) = true; · simp [h7b] at hAcc
+  simp only [h7b, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   set bch := batchChallengesF fuel S B.headers B.messages B.pinned
   by_cases h8 : (bch.ok == 0) = true; · simp [h8] at hAcc
   simp only [h8, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢

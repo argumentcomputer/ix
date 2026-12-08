@@ -63,6 +63,13 @@ A content-addressed file name must match the file's digest. -/
 @[extern "rs_formal_registry_load"]
 opaque Registry.load (registry : @& Registry) (path : @& String) : IO Program
 
+/-- Load the compiled package at `path` into `registry`, attaching an optional
+validated `S8-04` compiled-IxVM row cap (`1..=2^39`) so `System.verify`,
+`System.prove`, and `Formal::new` enforce it even when `IX_AIUR_PIN` is unset. -/
+@[extern "rs_formal_registry_load_with_row_cap"]
+opaque Registry.loadWithRowCap (registry : @& Registry) (path : @& String)
+  (rowCap : @& Option Nat) : IO Program
+
 /-- `program` under `params`, prepared once per registry. -/
 @[extern "rs_formal_registry_system"]
 opaque Registry.system (registry : @& Registry) (program : @& Program)
@@ -71,6 +78,10 @@ opaque Registry.system (registry : @& Registry) (program : @& Program)
 /-- The BLAKE3 digest of the package a program was loaded from. -/
 @[extern "rs_formal_program_identity"]
 opaque Program.identity (program : @& Program) : IO ByteArray
+
+/-- Optional validated `S8-04` compiled-IxVM row cap attached to `program`. -/
+@[extern "rs_formal_program_row_cap"]
+opaque Program.rowCap (program : @& Program) : IO (Option Nat)
 
 /-- The 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
 into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK

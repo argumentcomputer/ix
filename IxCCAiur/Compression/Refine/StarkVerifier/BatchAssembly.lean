@@ -284,9 +284,10 @@ theorem verify_batch_claims_refines {B : BatchProof} {sv bv r : SourceValue F}
   obtain ⟨xH0, xM0, xP0, xN0, hbv, hH, -, -, -⟩ := id hB
   rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vCap, m9,
-      csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13, csZ, csCl,
-      hbat, eLen, eCnt, _, eBnd, _, eBud, _, eLP, eLH, _, ePr, _, _, eW, _, eCap,
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vU, mU, csU,
+      vCap, m9, csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13,
+      csZ, csCl,
+      hbat, eLen, eCnt, _, eBnd, _, eBud, _, eLP, eLH, _, ePr, _, _, eW, _, eU, _, eCap,
       seg, eAcc, eSh, eZ, _, eCl, _⟩
   rw [hbv] at hbat
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hbat
@@ -298,10 +299,11 @@ theorem verify_batch_claims_refines {B : BatchProof} {sv bv r : SourceValue F}
     | n1 _ _ _ _ _ _ ePin ePins _ eFs _ =>
       exact (ePin.heap_extends.trans ePins.heap_extends).trans eFs.heap_extends
   have ext13 : Heap.Extends h m13 :=
-    (((((((((((eLen.heap_extends.trans eCnt.heap_extends).trans eBnd.heap_extends).trans
+    ((((((((((((eLen.heap_extends.trans eCnt.heap_extends).trans eBnd.heap_extends).trans
       eBud.heap_extends).trans eLP.heap_extends).trans eLH.heap_extends).trans
-      ePr.heap_extends).trans eW.heap_extends).trans eCap.heap_extends).trans
-      xSeg).trans eAcc.heap_extends).trans eSh.heap_extends).trans eZ.heap_extends
+      ePr.heap_extends).trans eW.heap_extends).trans eU.heap_extends).trans
+      eCap.heap_extends).trans xSeg).trans eAcc.heap_extends).trans eSh.heap_extends).trans
+      eZ.heap_extends
   obtain ⟨x14, hcl⟩ := batch_claims_refines concatClaims_leaf B.headers (repHeaders_mono ext13 hH) eCl
   exact ⟨ext13.trans x14, hcl⟩
 
@@ -335,10 +337,11 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
   obtain ⟨wfH, wfM, wfP, wfN⟩ := hBok
   rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vCap, m9,
-      csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13, csZ, csCl,
-      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW, eCap,
-      seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vU, mU, csU,
+      vCap, m9, csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13,
+      csZ, csCl,
+      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW,
+      eU, hU, eCap, seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
   have sub : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → Bounded l := fun hl => hb.mono hl
   have subS : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → SampleBound fuel l := fun hl => hsamp.mono hl
   rw [hbv] at hbat
@@ -372,12 +375,15 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
     eBud (sub fun c hc => by rw [hcalls]; simp [hc])
   have hbud1 := hbud hBud
   have x24 := x23.trans x4
-  obtain ⟨hlk, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+  obtain ⟨hlk, hcpulls, hrows⟩ : ¬ (lookupsCountOk S.circuits == 0) = true ∧
+      ¬ (circuitCallPullsOk S.circuits == 0) = true ∧
       batchRowsOk (circuitRowWeights S.circuits) B.headers 0 = 1 := by
     unfold batchBoundsOk at hbnd1
     split at hbnd1
     · simp at hbnd1
-    · exact ⟨by assumption, hbnd1⟩
+    · split at hbnd1
+      · simp at hbnd1
+      · exact ⟨by assumption, by assumption, hbnd1⟩
   -- 3. one proof per header
   obtain ⟨rfl, rfl⟩ := lenProofs_leaf RepProof (repProofs_mono x24 hP) eLP
   obtain ⟨rfl, rfl⟩ := lenHeaders_leaf RepHeader (repHeaders_mono x24 hH) eLH
@@ -392,8 +398,12 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
   obtain ⟨x8, hw⟩ := closureWidthsLeaf (repSysCircuits_mono x27 hC) hSok (repHeaders_mono x27 hH)
     wfH (repMessages_mono x27 hM) wfM eW (sub fun c hc => by rw [hcalls]; simp [hc])
   have hw1 := hw hW
-  obtain ⟨x9, hcap⟩ := opt_commit_cap_refines (repOptCommit_mono (x27.trans x8) hCom) eCap
-  have x29 := (x27.trans x8).trans x9
+  have x28 := x27.trans x8
+  obtain ⟨-, -, hunseg⟩ := assert_unsegmented_rom_shards_ok_refines
+    (repSysCircuits_mono x28 hC) (repHeaders_mono x28 hH) wfH.1 hSok.lookupArgCounts eU
+  have xU := eU.heap_extends
+  obtain ⟨x9, hcap⟩ := opt_commit_cap_refines (repOptCommit_mono (x28.trans xU) hCom) eCap
+  have x29 := (x28.trans xU).trans x9
   -- 5. derive HeaderOk, MessagesOk, and BatchInputOk from batch bounds + claims bound
   have hHdrBnds := batchRowsOk_header_bounds _ _ _ hrows
   have hCircLt : S.circuits.toL.length < 2 ^ 16 := by
@@ -487,9 +497,17 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
     · assumption
   have hpl' : shardProofListLen B.proofs = shardHeaderListLen B.headers := by
     rw [shardProofListLen_eq, shardHeaderListLen_eq, hpl]
+  have hHne : B.headers ≠ .nil := by
+    intro h0; rw [h0] at hcnt2; simp [shardHeaderListLen] at hcnt2
+  have hlb2 : S.params.logBlowup = 2 :=
+    verify_shards_obs_lb2 (repSys_mono x211 hS) hSok (repHeaders_mono x211 hH) hHne eSh
+  have hbud1' : rowBudgetOkWithFloor 1 S B.headers = 1 := by
+    change rowBudgetOk S B.headers = 1
+    rw [RowBudgetSpec.rowBudgetOk_eq_floor0_of_lb2 S B.headers hlb2]
+    exact hbud1
   have hmir : verifyBatchWithFloorF fuel 1 S B = { ok := 1, claims := batchClaims B.headers } := by
     unfold verifyBatchWithFloorF
-    simp [hcnt2, hpl', hlk, hrows, hbud1, hpr1, hcw, hch, hmok, hsok, hz1]
+    simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hcw, hunseg, hch, hmok, hsok, hz1]
   refine ⟨x211.trans (x12.trans (x13.trans x14)), by rw [hmir], by rw [hmir]; exact hcl⟩
 
 /-! ## Unconditional lenient `verify_batch_at` & canonical byte-core corollaries -/

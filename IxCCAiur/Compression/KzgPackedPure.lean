@@ -1303,7 +1303,7 @@ def stepV1 (c : CurveParams) (key : PackedKey) (keyDigest : DigestWords)
   else if digestWordsEq (blake3HashWords policyBytes) policyDigest == 0 then
     fail
   else
-    let pp := readChainPolicy policyBytes
+    let pp := readChainPolicy c policyBytes
     if pp.ok == 0 then fail
     else if digestWordsEq keyDigest pp.policy.glDigest == 0 then fail
     else if byteListEq pp.policy.anchors key.anchors == 0 then fail
@@ -1344,7 +1344,7 @@ def verifyAccumulatorV1 (c : CurveParams) (cfg : FinalConfig) (key : PackedKey)
   if stOk == 0 || cfg.stage < 2 then fail
   else if digestWordsEq (blake3HashWords policyBytes) cfg.policyDigest == 0 then fail
   else
-    let pp := readChainPolicy policyBytes
+    let pp := readChainPolicy c policyBytes
     if pp.ok == 0 then fail
     else if digestWordsEq cfg.keyDigest pp.policy.bnDigest == 0 then fail
     else if byteListEq pp.policy.anchors key.anchors == 0 then fail
@@ -2016,7 +2016,7 @@ private def pairingHoldsInExponent (c : CurveParams) (tau : Nat) (A B : G1Point)
 plus key/proof wire round-trips and pairing validity for any `CurveParams`! -/
 private def runFullTwoStagePipeline (c : CurveParams) (tau : Nat) :
     Bool × StepV1Result × FinalVerifyResult × ByteList × ByteList × ByteList × PackedKey × FinalConfig :=
-  let anchors := natToLeBytes 128 0x5A3C1E79
+  let anchors := natToLeBytes c.anchorByteLen 0x5A3C1E79
   let stmtLow := 0x0123456789ABCDEF
   let stmtHigh := 0x1122334455667788
   let (_, stmt) := statementFromLimbs stmtLow stmtHigh
@@ -2086,6 +2086,35 @@ private def bls12381Run := runFullTwoStagePipeline bls12381CurveParams 88888
   let ws := bls12381Run.2.2.1.affineWords
   decodeAffinePointWords bls12381CurveParams (fListTake ws 11) == bls12381Run.2.2.1.a &&
     decodeAffinePointWords bls12381CurveParams (fListDrop ws 11) == bls12381Run.2.2.1.b
+
+-- 2b. Curve-specific IXAUKG01 policy width (208B BN254 vs 272B BLS12-381) & cross-curve negative controls!
+#guard byteLen bn254Run.2.2.2.1 == 208
+#guard byteLen bls12381Run.2.2.2.1 == 272
+#guard byteLen bls12381Run.2.2.2.2.2.2.1.anchors == 192
+#guard (readChainPolicy bls12381CurveParams bls12381Run.2.2.2.1).ok == 1
+#guard (readChainPolicy bls12381CurveParams bn254Run.2.2.2.1).ok == 0
+#guard (readChainPolicy bn254CurveParams bls12381Run.2.2.2.1).ok == 0
+#guard
+  let blsClaimsBytes := bls12381Run.2.2.2.2.1
+  let blsProofBytes := bls12381Run.2.2.2.2.2.1
+  let blsS2Key := bls12381Run.2.2.2.2.2.2.1
+  let blsCfg := bls12381Run.2.2.2.2.2.2.2
+  let anchors128 := natToLeBytes 128 0x5A3C1E79
+  let pol128 : ChainPolicy :=
+    { anchors := anchors128
+      glDigest := blsCfg.keyDigest
+      glEntry := 3
+      bnDigest := blsCfg.keyDigest
+      bnEntry := 5 }
+  let pol128Bytes := encodeChainPolicy pol128
+  let pol128Dig := blake3HashWords pol128Bytes
+  let cfg128 : FinalConfig := { blsCfg with policyDigest := pol128Dig, expectedAnchors := anchors128 }
+  let key128 : PackedKey := { blsS2Key with anchors := anchors128 }
+  byteLen pol128Bytes == 208 &&
+    (readPackedKey bls12381CurveParams (encodePackedKey bls12381CurveParams blsS2Key)).ok == 1 &&
+    (readPackedKey bls12381CurveParams (encodePackedKey bls12381CurveParams key128)).ok == 0 &&
+    (verifyAccumulatorV1 bls12381CurveParams cfg128 key128
+      0x0123456789ABCDEF 0x1122334455667788 pol128Bytes blsClaimsBytes blsProofBytes).ok == 0
 
 -- 3. Comprehensive tampering rejection matrix on real BN254 & BLS12-381 pipelines!
 --    (wrong policy digest, wrong stage, wrong anchors, wrong header tag, bad proof magic,

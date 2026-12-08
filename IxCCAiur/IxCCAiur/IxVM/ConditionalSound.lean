@@ -298,7 +298,7 @@ private theorem advanceAssumedListFinal_noLateAux_cs {ctx ctx' : FinalEnv .anon}
     obtain ⟨lim1, _⟩ := res
     rw [hl] at h
     dsimp only at h
-    by_cases hrcOk : addedRecCtorsOkIdx ctx.trie lim1 cis = true
+    by_cases hrcOk : (addedRecCtorsOkIdx ctx.trie lim1 cis && assumedReservedBasisListOkFO cis) = true
     · simp only [hrcOk, ↓reduceIte] at h
       have ht := Option.some.inj h
       have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
@@ -1430,6 +1430,7 @@ theorem buildAssumedSingletonCis_thm_coherent
   dsimp only at hb
   rw [hinfo] at hb
   dsimp only at hb
+  split at hb; · exact nomatch hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
@@ -1473,6 +1474,7 @@ theorem buildAssumedSingletonCis_opaq_coherent
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
+  split at hb; · exact nomatch hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
@@ -1529,6 +1531,7 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
     CoherentAssumed env X cis := by
   unfold buildAssumedOneMutsDefnCis at hb
   dsimp only at hb
+  split at hb; · exact nomatch hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
@@ -1540,6 +1543,7 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
     | false =>
       rw [huns] at hb; dsimp only at hb
       rw [hmuts] at hb; dsimp only at hb
+      split at hb; · exact nomatch hb
       rw [hnth] at hb; dsimp only at hb
       cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
       | none => rw [hrec] at hb; exact nomatch hb
@@ -1576,11 +1580,13 @@ theorem buildAssumedMutsIndCis_basis_eq
     {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
     {blockAddr : DigestWords} {c : WConstant} {ms : List WMutConst}
     {trie : FinalTrie .anon} {firstPos : Nat} {firstInd : WInd} {bKind : BasisKind}
+    (hNoDefn : wMutConstsNoDefn ms = true)
     (hfirst : findFirstIndc 0 ms = some (firstPos, firstInd))
     (hbasis : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr hashWordsFn blockAddr firstPos (.indc firstInd))) =
       some bKind) :
     buildAssumedMutsIndCis rt hashWordsFn st blockAddr c ms trie = some bKind.declsA := by
   unfold buildAssumedMutsIndCis
+  simp only [hNoDefn, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   rw [hfirst]
   dsimp only
   rw [hbasis]
@@ -1971,11 +1977,12 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
     {blockAddr : DigestWords} {c : WConstant} {ind : WInd}
     {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
     (hNotBasis : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr hashWordsFn blockAddr 0 (.indc ind))) = none)
-    (hCase : ind.ctors.length ≠ 1 ∨ blockIsModeled hashWordsFn st blockAddr c [.indc ind] = true)
+    (hCase : ind.ctors.length ≠ 1 ∨ blockIsModeled hashWordsFn st blockAddr c [.indc ind] = some true)
     (hb : buildAssumedMutsIndCis rt hashWordsFn st blockAddr c [.indc ind] trie = some cis) :
     ∀ ci ∈ cis, (∀ cv caps, ci = .indInfo cv caps → caps = {}) ∧ ∀ tbl, ci ≠ .projInfo tbl := by
   unfold buildAssumedMutsIndCis at hb
-  simp only [findFirstIndc, hNotBasis, mutsIndcCount] at hb
+  simp only [wMutConstsNoDefn, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    findFirstIndc, hNotBasis, mutsIndcCount] at hb
   dsimp only [buildAssumedMutsIndCis.prepInds] at hb
   cases hfin : finalizeAssumedExpr trie _ with
   | none => rw [hfin] at hb; exact nomatch hb
@@ -2005,12 +2012,13 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
       | cons c0 moreCs =>
         cases moreCs with
         | nil =>
-          have hmod : blockIsModeled hashWordsFn st blockAddr c [.indc ind] = true := by
+          have hmod : blockIsModeled hashWordsFn st blockAddr c [.indc ind] = some true := by
             rcases hCase with hne | hm
             · exfalso; exact hne (by simpa using hlen.symm)
             · exact hm
           dsimp only [buildAssumedMutsIndCis.buildInds] at hb
           rw [hmod] at hb
+          dsimp only at hb
           cases hb
           intro ci hci
           rw [listReverseConstInfo, listReverseConstInfoAux_mem] at hci
@@ -2033,6 +2041,470 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
               · exact nomatch hnil
             · exact ⟨(fun _ _ h => nomatch h), (fun _ h => nomatch h)⟩
           · exact nomatch h2
+
+/-- **Finding 39 (Cross-shard determinism of fail-closed `blockIsModeled`)**:
+whenever two content-addressed `LoadedEnv`s `st₁` and `st₂` agree on every constant record
+loaded in both (`hAgree`), if `blockIsModeled` succeeds on `st₁` with `some b₁` and on `st₂`
+with `some b₂`, then **`b₁ = b₂`** — making any modeled↔native flip across shards mathematically
+impossible regardless of Channel-8 skip hints or `Store.absent` omissions! -/
+private theorem addrIsInductive_agree {st₁ st₂ : LoadedEnv} {a : DigestWords} {b₁ b₂ : Bool}
+    (hAgree : ∀ addr lc₁ lc₂,
+      constTrieLookup st₁.consts addr = some lc₁ →
+      constTrieLookup st₂.consts addr = some lc₂ → lc₁.c = lc₂.c)
+    (h1 : addrIsInductive st₁ a = some b₁)
+    (h2 : addrIsInductive st₂ a = some b₂) : b₁ = b₂ := by
+  unfold addrIsInductive at h1 h2
+  cases hlk1 : constTrieLookup st₁.consts a with
+  | none => rw [hlk1] at h1; exact nomatch h1
+  | some lc1 =>
+    cases hlk2 : constTrieLookup st₂.consts a with
+    | none => rw [hlk2] at h2; exact nomatch h2
+    | some lc2 =>
+      rw [hlk1] at h1; rw [hlk2] at h2
+      dsimp only at h1 h2
+      have heq := hAgree a lc1 lc2 hlk1 hlk2
+      rw [heq] at h1
+      rw [h1] at h2
+      exact Option.some.inj h2
+
+private theorem wExprHasNestedStackFuel_yes_ne_no
+    {rawTree : IdxWExprTree} {mentionsTree nested1 miss1 nested2 miss2 : IdxBoolTree}
+    {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv} {selfPos : Nat} {selfAddr : DigestWords}
+    (hAgree : ∀ addr lc₁ lc₂,
+      constTrieLookup st₁.consts addr = some lc₁ →
+      constTrieLookup st₂.consts addr = some lc₂ → lc₁.c = lc₂.c)
+    (hShare : ∀ i, idxBoolLookup nested1 i = true →
+      idxBoolLookup nested2 i = true ∨ idxBoolLookup miss2 i = true) :
+    ∀ (fuel : Nat) (stk : List WExpr),
+      wExprHasNestedStackFuel rawTree mentionsTree nested1 miss1 refsTree st₁ selfPos selfAddr fuel stk = .yes →
+      wExprHasNestedStackFuel rawTree mentionsTree nested2 miss2 refsTree st₂ selfPos selfAddr fuel stk ≠ .no
+  | 0, [], h => by simp [wExprHasNestedStackFuel] at h
+  | 0, _ :: _, h => by simp [wExprHasNestedStackFuel] at h
+  | _ + 1, [], h => by simp [wExprHasNestedStackFuel] at h
+  | fuel + 1, e :: rest, h => by
+    unfold wExprHasNestedStackFuel at h ⊢
+    cases e with
+    | share i =>
+      dsimp only at h ⊢
+      cases hn1 : idxBoolLookup nested1 i with
+      | true =>
+        rcases hShare i hn1 with hn2 | hm2
+        · rw [hn2]; intro hc; exact nomatch hc
+        · cases hn2 : idxBoolLookup nested2 i with
+          | true => intro hc; exact nomatch hc
+          | false => rw [hm2]; intro hc; exact nomatch hc
+      | false =>
+        rw [hn1] at h
+        cases hm1 : idxBoolLookup miss1 i with
+        | true => rw [hm1] at h; exact nomatch h
+        | false =>
+          rw [hm1] at h
+          cases hn2 : idxBoolLookup nested2 i with
+          | true => intro hc; exact nomatch hc
+          | false =>
+            cases hm2 : idxBoolLookup miss2 i with
+            | true => intro hc; exact nomatch hc
+            | false =>
+              exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel rest h
+    | app f a =>
+      dsimp only at h ⊢
+      cases hsp : collectWExprSpineFuel rawTree wExprDepthFuel (.app f a) [] with
+      | mk head args =>
+        rw [hsp] at h
+        dsimp only at h ⊢
+        have hHere : ∀ (hd : WExpr) (as : List WExpr),
+            (match hd with
+             | .ref rIdx _ =>
+               match idxDigestLookup refsTree rIdx with
+               | none => NestedScanRes.missing
+               | some ha =>
+                 match digestWordsEq ha selfAddr with
+                 | true => NestedScanRes.no
+                 | false =>
+                   match wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr wExprDepthFuel as with
+                   | false => NestedScanRes.no
+                   | true =>
+                     match addrIsInductive st₁ ha with
+                     | none => NestedScanRes.missing
+                     | some true => NestedScanRes.yes
+                     | some false => NestedScanRes.no
+             | _ => NestedScanRes.no) = NestedScanRes.yes →
+            (match hd with
+             | .ref rIdx _ =>
+               match idxDigestLookup refsTree rIdx with
+               | none => NestedScanRes.missing
+               | some ha =>
+                 match digestWordsEq ha selfAddr with
+                 | true => NestedScanRes.no
+                 | false =>
+                   match wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr wExprDepthFuel as with
+                   | false => NestedScanRes.no
+                   | true =>
+                     match addrIsInductive st₂ ha with
+                     | none => NestedScanRes.missing
+                     | some true => NestedScanRes.yes
+                     | some false => NestedScanRes.no
+             | _ => NestedScanRes.no) ≠ NestedScanRes.no := by
+          intro hd as hy
+          cases hd with
+          | ref rIdx uIdxs =>
+            dsimp only at hy ⊢
+            cases hlk : idxDigestLookup refsTree rIdx with
+            | none => rw [hlk] at hy; exact nomatch hy
+            | some ha =>
+              rw [hlk] at hy; dsimp only at hy ⊢
+              cases heqS : digestWordsEq ha selfAddr with
+              | true => rw [heqS] at hy; exact nomatch hy
+              | false =>
+                rw [heqS] at hy; dsimp only at hy ⊢
+                cases hmS : wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr wExprDepthFuel as with
+                | false => rw [hmS] at hy; exact nomatch hy
+                | true =>
+                  rw [hmS] at hy; dsimp only at hy ⊢
+                  cases hai1 : addrIsInductive st₁ ha with
+                  | none => rw [hai1] at hy; exact nomatch hy
+                  | some b1 =>
+                    rw [hai1] at hy
+                    cases b1 with
+                    | false => exact nomatch hy
+                    | true =>
+                      cases hai2 : addrIsInductive st₂ ha with
+                      | none => intro hc; exact nomatch hc
+                      | some b2 =>
+                        have hbeq := addrIsInductive_agree hAgree hai1 hai2
+                        subst hbeq; intro hc; exact nomatch hc
+          | sort _ | var _ | recur _ _ | prj _ _ | prjTail _ _ | str _ | nat _
+          | app _ _ | lam _ _ | all _ _ | letE _ _ | letTail _ _ | share _ =>
+            exact nomatch hy
+        split at h
+        · rename_i hh1
+          have hne := hHere head args hh1
+          split
+          · intro hc; exact nomatch hc
+          · intro hc; exact nomatch hc
+          · rename_i hh2; exact absurd hh2 hne
+        · exact nomatch h
+        · split
+          · intro hc; exact nomatch hc
+          · intro hc; exact nomatch hc
+          · exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel _ h
+    | lam t b => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (t :: b :: rest) h
+    | all t b => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (t :: b :: rest) h
+    | letE _ args => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (args :: rest) h
+    | letTail a b => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (a :: b :: rest) h
+    | prj _ tail => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (tail :: rest) h
+    | prjTail _ x => exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel (x :: rest) h
+    | sort _ | var _ | ref _ _ | recur _ _ | nat _ | str _ =>
+      exact wExprHasNestedStackFuel_yes_ne_no hAgree hShare fuel rest h
+
+private theorem idxBoolLookup_insertFuel_mono :
+    ∀ (fuel : Nat) (t : IdxBoolTree) (i j : Nat),
+      idxBoolLookup t j = true →
+      idxBoolLookup (idxBoolInsertFuel fuel t i) j = true
+  | 0, _, _, _, h => h
+  | fuel + 1, .empty, _, _, h => by simp [idxBoolLookup] at h
+  | fuel + 1, .node p c0 c1 c2 c3, 0, j, h => by
+    cases j with
+    | zero => rfl
+    | succ j' => exact h
+  | fuel + 1, .node p c0 c1 c2 c3, i' + 1, 0, h => by
+    unfold idxBoolInsertFuel; dsimp only
+    cases (splitQuad i').r <;> exact h
+  | fuel + 1, .node p c0 c1 c2 c3, i' + 1, j' + 1, h => by
+    unfold idxBoolInsertFuel; dsimp only
+    unfold idxBoolLookup at h ⊢; dsimp only at h ⊢
+    cases hi : (splitQuad i').r <;> cases hj : (splitQuad j').r <;> simp only [hj] at h ⊢
+    all_goals first | exact h | exact idxBoolLookup_insertFuel_mono fuel _ _ _ h
+
+private theorem idxBoolLookup_insertFuel_new :
+    ∀ (fuel : Nat) (t₁ t₂ : IdxBoolTree) (i j : Nat),
+      idxBoolLookup (idxBoolInsertFuel fuel t₁ i) j = true →
+      idxBoolLookup t₁ j = true ∨ idxBoolLookup (idxBoolInsertFuel fuel t₂ i) j = true
+  | 0, _, _, _, _, h => Or.inl h
+  | fuel + 1, t₁, t₂, 0, 0, _ => by
+    right; cases t₂ <;> rfl
+  | fuel + 1, t₁, _, 0, j' + 1, h => by
+    left
+    cases t₁ with
+    | empty =>
+      unfold idxBoolInsertFuel idxBoolLookup at h; dsimp only at h
+      cases hj : (splitQuad j').r <;> rw [hj] at h <;> exact nomatch h
+    | node _ _ _ _ _ => exact h
+  | fuel + 1, t₁, _, i' + 1, 0, h => by
+    left
+    cases t₁ with
+    | empty =>
+      unfold idxBoolInsertFuel at h; dsimp only at h
+      cases hi : (splitQuad i').r <;> rw [hi] at h <;> exact nomatch h
+    | node _ _ _ _ _ =>
+      unfold idxBoolInsertFuel at h; dsimp only at h
+      cases hi : (splitQuad i').r <;> rw [hi] at h <;> exact h
+  | fuel + 1, t₁, t₂, i' + 1, j' + 1, h => by
+    cases t₁ with
+    | empty =>
+      unfold idxBoolInsertFuel at h; dsimp only at h
+      cases hi : (splitQuad i').r <;> rw [hi] at h <;>
+        unfold idxBoolLookup at h <;> dsimp only at h <;>
+        cases hj : (splitQuad j').r <;> rw [hj] at h <;>
+        try (simp [idxBoolLookup] at h)
+      all_goals
+        right
+        cases t₂ with
+        | empty =>
+          unfold idxBoolInsertFuel; dsimp only; rw [hi]
+          unfold idxBoolLookup; dsimp only; rw [hj]
+          exact (idxBoolLookup_insertFuel_new fuel .empty .empty _ _ h).resolve_left (by simp [idxBoolLookup])
+        | node p c0 c1 c2 c3 =>
+          unfold idxBoolInsertFuel; dsimp only; rw [hi]
+          unfold idxBoolLookup; dsimp only; rw [hj]
+          exact (idxBoolLookup_insertFuel_new fuel .empty _ _ _ h).resolve_left (by simp [idxBoolLookup])
+    | node p1 a0 a1 a2 a3 =>
+      unfold idxBoolInsertFuel at h; dsimp only at h
+      cases hi : (splitQuad i').r <;> rw [hi] at h <;>
+        unfold idxBoolLookup at h <;> dsimp only at h <;>
+        cases hj : (splitQuad j').r <;> rw [hj] at h
+      all_goals
+        try (left; unfold idxBoolLookup; dsimp only; rw [hj]; exact h)
+      all_goals
+        cases t₂ with
+        | empty =>
+          rcases idxBoolLookup_insertFuel_new fuel _ .empty _ _ h with hold | hnew
+          · left; unfold idxBoolLookup; dsimp only; rw [hj]; exact hold
+          · right; unfold idxBoolInsertFuel; dsimp only; rw [hi]
+            unfold idxBoolLookup; dsimp only; rw [hj]; exact hnew
+        | node p2 b0 b1 b2 b3 =>
+          rcases idxBoolLookup_insertFuel_new fuel _ _ _ _ h with hold | hnew
+          · left; unfold idxBoolLookup; dsimp only; rw [hj]; exact hold
+          · right; unfold idxBoolInsertFuel; dsimp only; rw [hi]
+            unfold idxBoolLookup; dsimp only; rw [hj]; exact hnew
+
+private theorem idxBoolLookup_insert_mono {t : IdxBoolTree} {i j : Nat}
+    (h : idxBoolLookup t j = true) : idxBoolLookup (idxBoolInsert t i) j = true :=
+  idxBoolLookup_insertFuel_mono 17 t i j h
+
+private theorem idxBoolLookup_insert_new {t₁ t₂ : IdxBoolTree} {i j : Nat}
+    (h : idxBoolLookup (idxBoolInsert t₁ i) j = true) :
+    idxBoolLookup t₁ j = true ∨ idxBoolLookup (idxBoolInsert t₂ i) j = true :=
+  idxBoolLookup_insertFuel_new 17 t₁ t₂ i j h
+
+private theorem buildModelScanTablesAux_agree
+    {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv} {selfPos : Nat} {selfAddr : DigestWords}
+    (hAgree : ∀ addr lc₁ lc₂,
+      constTrieLookup st₁.consts addr = some lc₁ →
+      constTrieLookup st₂.consts addr = some lc₂ → lc₁.c = lc₂.c) :
+    ∀ (idx : Nat) (acc1 acc2 : ModelScanTables) (sharing : List WExpr),
+      acc1.rawTree = acc2.rawTree →
+      acc1.mentionsTree = acc2.mentionsTree →
+      (∀ i, idxBoolLookup acc1.nestedTree i = true →
+        idxBoolLookup acc2.nestedTree i = true ∨ idxBoolLookup acc2.missingTree i = true) →
+      (∀ i, idxBoolLookup acc2.nestedTree i = true →
+        idxBoolLookup acc1.nestedTree i = true ∨ idxBoolLookup acc1.missingTree i = true) →
+      let t1 := buildModelScanTablesAux refsTree st₁ selfPos selfAddr idx acc1 sharing
+      let t2 := buildModelScanTablesAux refsTree st₂ selfPos selfAddr idx acc2 sharing
+      t1.rawTree = t2.rawTree ∧
+      t1.mentionsTree = t2.mentionsTree ∧
+      (∀ i, idxBoolLookup t1.nestedTree i = true →
+        idxBoolLookup t2.nestedTree i = true ∨ idxBoolLookup t2.missingTree i = true) ∧
+      (∀ i, idxBoolLookup t2.nestedTree i = true →
+        idxBoolLookup t1.nestedTree i = true ∨ idxBoolLookup t1.missingTree i = true)
+  | _, acc1, acc2, [], hraw, hmen, h12, h21 => ⟨hraw, hmen, h12, h21⟩
+  | idx, acc1, acc2, se :: rest, hraw, hmen, h12, h21 => by
+    unfold buildModelScanTablesAux
+    dsimp only
+    rw [hraw, hmen]
+    have hAgreeSym : ∀ addr lc₁ lc₂,
+        constTrieLookup st₂.consts addr = some lc₁ →
+        constTrieLookup st₁.consts addr = some lc₂ → lc₁.c = lc₂.c :=
+      fun a l1 l2 h1 h2 => (hAgree a l2 l1 h2 h1).symm
+    let raw' := idxWExprInsert acc2.rawTree idx se
+    let m := wExprMentionsSelfStackFuel acc2.mentionsTree refsTree selfPos selfAddr wExprDepthFuel [se]
+    let mTree' := match m with | true => idxBoolInsert acc2.mentionsTree idx | false => acc2.mentionsTree
+    let n1 : NestedScanRes := match m with
+      | false => .no
+      | true => wExprHasNestedStackFuel raw' acc2.mentionsTree acc1.nestedTree acc1.missingTree refsTree st₁ selfPos selfAddr wExprDepthFuel [se]
+    let n2 : NestedScanRes := match m with
+      | false => .no
+      | true => wExprHasNestedStackFuel raw' acc2.mentionsTree acc2.nestedTree acc2.missingTree refsTree st₂ selfPos selfAddr wExprDepthFuel [se]
+    let acc1' : ModelScanTables :=
+      { rawTree := raw', mentionsTree := mTree',
+        nestedTree := match n1 with | .yes => idxBoolInsert acc1.nestedTree idx | .no | .missing => acc1.nestedTree,
+        missingTree := match n1 with | .missing => idxBoolInsert acc1.missingTree idx | .no | .yes => acc1.missingTree }
+    let acc2' : ModelScanTables :=
+      { rawTree := raw', mentionsTree := mTree',
+        nestedTree := match n2 with | .yes => idxBoolInsert acc2.nestedTree idx | .no | .missing => acc2.nestedTree,
+        missingTree := match n2 with | .missing => idxBoolInsert acc2.missingTree idx | .no | .yes => acc2.missingTree }
+    have h12' : ∀ i, idxBoolLookup acc1'.nestedTree i = true →
+        idxBoolLookup acc2'.nestedTree i = true ∨ idxBoolLookup acc2'.missingTree i = true := by
+      intro i hi
+      dsimp only [acc1', acc2'] at hi ⊢
+      have hOld : idxBoolLookup acc1.nestedTree i = true →
+          idxBoolLookup (match n2 with | .yes => idxBoolInsert acc2.nestedTree idx | .no | .missing => acc2.nestedTree) i = true ∨
+          idxBoolLookup (match n2 with | .missing => idxBoolInsert acc2.missingTree idx | .no | .yes => acc2.missingTree) i = true := by
+        intro hold
+        rcases h12 i hold with hn2 | hm2
+        · cases n2 with
+          | yes => exact Or.inl (idxBoolLookup_insert_mono hn2)
+          | no | missing => exact Or.inl hn2
+        · cases n2 with
+          | missing => exact Or.inr (idxBoolLookup_insert_mono hm2)
+          | no | yes => exact Or.inr hm2
+      cases hn1 : n1 with
+      | no | missing => rw [hn1] at hi; exact hOld hi
+      | yes =>
+        rw [hn1] at hi
+        cases hm : m with
+        | false => simp [n1, hm] at hn1
+        | true =>
+          have hn1' : wExprHasNestedStackFuel raw' acc2.mentionsTree acc1.nestedTree acc1.missingTree
+              refsTree st₁ selfPos selfAddr wExprDepthFuel [se] = .yes := by
+            simpa [n1, hm] using hn1
+          have hne := wExprHasNestedStackFuel_yes_ne_no hAgree h12 wExprDepthFuel [se] hn1'
+          cases hn2 : n2 with
+          | no =>
+            have hn2' : wExprHasNestedStackFuel raw' acc2.mentionsTree acc2.nestedTree acc2.missingTree
+                refsTree st₂ selfPos selfAddr wExprDepthFuel [se] = .no := by
+              simpa [n2, hm] using hn2
+            exact absurd hn2' hne
+          | yes =>
+            rcases idxBoolLookup_insert_new (t₂ := acc2.nestedTree) hi with hold | hnew
+            · exact hOld hold |> fun h => by simpa [hn2] using h
+            · exact Or.inl hnew
+          | missing =>
+            rcases idxBoolLookup_insert_new (t₂ := acc2.missingTree) hi with hold | hnew
+            · exact hOld hold |> fun h => by simpa [hn2] using h
+            · exact Or.inr hnew
+    have h21' : ∀ i, idxBoolLookup acc2'.nestedTree i = true →
+        idxBoolLookup acc1'.nestedTree i = true ∨ idxBoolLookup acc1'.missingTree i = true := by
+      intro i hi
+      dsimp only [acc1', acc2'] at hi ⊢
+      have hOld : idxBoolLookup acc2.nestedTree i = true →
+          idxBoolLookup (match n1 with | .yes => idxBoolInsert acc1.nestedTree idx | .no | .missing => acc1.nestedTree) i = true ∨
+          idxBoolLookup (match n1 with | .missing => idxBoolInsert acc1.missingTree idx | .no | .yes => acc1.missingTree) i = true := by
+        intro hold
+        rcases h21 i hold with hn1 | hm1
+        · cases n1 with
+          | yes => exact Or.inl (idxBoolLookup_insert_mono hn1)
+          | no | missing => exact Or.inl hn1
+        · cases n1 with
+          | missing => exact Or.inr (idxBoolLookup_insert_mono hm1)
+          | no | yes => exact Or.inr hm1
+      cases hn2 : n2 with
+      | no | missing => rw [hn2] at hi; exact hOld hi
+      | yes =>
+        rw [hn2] at hi
+        cases hm : m with
+        | false => simp [n2, hm] at hn2
+        | true =>
+          have hn2' : wExprHasNestedStackFuel raw' acc2.mentionsTree acc2.nestedTree acc2.missingTree
+              refsTree st₂ selfPos selfAddr wExprDepthFuel [se] = .yes := by
+            simpa [n2, hm] using hn2
+          have hne := wExprHasNestedStackFuel_yes_ne_no hAgreeSym h21 wExprDepthFuel [se] hn2'
+          cases hn1 : n1 with
+          | no =>
+            have hn1' : wExprHasNestedStackFuel raw' acc2.mentionsTree acc1.nestedTree acc1.missingTree
+                refsTree st₁ selfPos selfAddr wExprDepthFuel [se] = .no := by
+              simpa [n1, hm] using hn1
+            exact absurd hn1' hne
+          | yes =>
+            rcases idxBoolLookup_insert_new (t₂ := acc1.nestedTree) hi with hold | hnew
+            · exact hOld hold |> fun h => by simpa [hn1] using h
+            · exact Or.inl hnew
+          | missing =>
+            rcases idxBoolLookup_insert_new (t₂ := acc1.missingTree) hi with hold | hnew
+            · exact hOld hold |> fun h => by simpa [hn1] using h
+            · exact Or.inr hnew
+    exact buildModelScanTablesAux_agree hAgree (Nat.succ idx) acc1' acc2' rest rfl rfl h12' h21'
+
+private theorem ctorsHaveNested_agree
+    {scan1 scan2 : ModelScanTables} {refsTree : IdxDigestTree} {st₁ st₂ : LoadedEnv}
+    {selfPos : Nat} {selfAddr : DigestWords} {nP : Nat}
+    (hAgree : ∀ addr lc₁ lc₂,
+      constTrieLookup st₁.consts addr = some lc₁ →
+      constTrieLookup st₂.consts addr = some lc₂ → lc₁.c = lc₂.c)
+    (hraw : scan1.rawTree = scan2.rawTree)
+    (hmen : scan1.mentionsTree = scan2.mentionsTree)
+    (h12 : ∀ i, idxBoolLookup scan1.nestedTree i = true →
+      idxBoolLookup scan2.nestedTree i = true ∨ idxBoolLookup scan2.missingTree i = true)
+    (h21 : ∀ i, idxBoolLookup scan2.nestedTree i = true →
+      idxBoolLookup scan1.nestedTree i = true ∨ idxBoolLookup scan1.missingTree i = true) :
+    ∀ (ctors : List WCtor) {b₁ b₂ : Bool},
+      ctorsHaveNested scan1 refsTree st₁ selfPos selfAddr nP ctors = some b₁ →
+      ctorsHaveNested scan2 refsTree st₂ selfPos selfAddr nP ctors = some b₂ →
+      b₁ = b₂
+  | [], _, _, h1, h2 => by
+    unfold ctorsHaveNested at h1 h2; cases h1; cases h2; rfl
+  | ct :: rest, b₁, b₂, h1, h2 => by
+    unfold ctorsHaveNested at h1 h2
+    rw [hraw, hmen] at h1
+    dsimp only at h1 h2
+    have hAgreeSym : ∀ addr lc₁ lc₂,
+        constTrieLookup st₂.consts addr = some lc₁ →
+        constTrieLookup st₁.consts addr = some lc₂ → lc₁.c = lc₂.c :=
+      fun a l1 l2 ha hb => (hAgree a l2 l1 hb ha).symm
+    cases hm : wExprMentionsSelfStackFuel scan2.mentionsTree refsTree selfPos selfAddr wExprDepthFuel
+        [peelForallsWExprFuel scan2.rawTree wExprDepthFuel nP ct.typ] with
+    | false =>
+      rw [hm] at h1 h2; dsimp only at h1 h2
+      exact ctorsHaveNested_agree hAgree hraw hmen h12 h21 rest h1 h2
+    | true =>
+      rw [hm] at h1 h2; dsimp only at h1 h2
+      cases hn1 : wExprHasNestedStackFuel scan2.rawTree scan2.mentionsTree scan1.nestedTree scan1.missingTree
+          refsTree st₁ selfPos selfAddr wExprDepthFuel
+          [peelForallsWExprFuel scan2.rawTree wExprDepthFuel nP ct.typ] with
+      | missing => rw [hn1] at h1; exact nomatch h1
+      | yes =>
+        rw [hn1] at h1; cases h1
+        have hne := wExprHasNestedStackFuel_yes_ne_no hAgree h12 wExprDepthFuel _ hn1
+        cases hn2 : wExprHasNestedStackFuel scan2.rawTree scan2.mentionsTree scan2.nestedTree scan2.missingTree
+            refsTree st₂ selfPos selfAddr wExprDepthFuel
+            [peelForallsWExprFuel scan2.rawTree wExprDepthFuel nP ct.typ] with
+        | missing => rw [hn2] at h2; exact nomatch h2
+        | no => exact absurd hn2 hne
+        | yes => rw [hn2] at h2; cases h2; rfl
+      | no =>
+        rw [hn1] at h1
+        cases hn2 : wExprHasNestedStackFuel scan2.rawTree scan2.mentionsTree scan2.nestedTree scan2.missingTree
+            refsTree st₂ selfPos selfAddr wExprDepthFuel
+            [peelForallsWExprFuel scan2.rawTree wExprDepthFuel nP ct.typ] with
+        | missing => rw [hn2] at h2; exact nomatch h2
+        | yes =>
+          have hne := wExprHasNestedStackFuel_yes_ne_no hAgreeSym h21 wExprDepthFuel _ hn2
+          exact absurd hn1 hne
+        | no =>
+          rw [hn2] at h2
+          exact ctorsHaveNested_agree hAgree hraw hmen h12 h21 rest h1 h2
+
+theorem blockIsModeled_cross_shard_deterministic
+    {hashWordsFn : ByteList → DigestWords} {st₁ st₂ : LoadedEnv}
+    {blockAddr : DigestWords} {c : WConstant} {ms : List WMutConst} {b₁ b₂ : Bool}
+    (hAgree : ∀ a lc₁ lc₂,
+      constTrieLookup st₁.consts a = some lc₁ →
+      constTrieLookup st₂.consts a = some lc₂ → lc₁.c = lc₂.c)
+    (h1 : blockIsModeled hashWordsFn st₁ blockAddr c ms = some b₁)
+    (h2 : blockIsModeled hashWordsFn st₂ blockAddr c ms = some b₂) :
+    b₁ = b₂ := by
+  unfold blockIsModeled at h1 h2
+  dsimp only at h1 h2
+  cases hge2 : Nat.ble 2 (mutsIndcCount ms) with
+  | true => rw [hge2] at h1 h2; cases h1; cases h2; rfl
+  | false =>
+    rw [hge2] at h1 h2; dsimp only at h1 h2
+    cases heq1 : Nat.beq (mutsIndcCount ms) 1 with
+    | false => rw [heq1] at h1 h2; cases h1; cases h2; rfl
+    | true =>
+      rw [heq1] at h1 h2; dsimp only at h1 h2
+      cases hfi : findFirstIndc 0 ms with
+      | none => rw [hfi] at h1; exact nomatch h1
+      | some p =>
+        obtain ⟨pos, ind⟩ := p
+        rw [hfi] at h1 h2; dsimp only at h1 h2
+        have htab := buildModelScanTablesAux_agree
+          (refsTree := buildIdxDigestTree c.refs) (selfPos := pos)
+          (selfAddr := mutMemberProjAddr hashWordsFn blockAddr pos (.indc ind)) hAgree 0
+          { rawTree := .empty, mentionsTree := .empty, nestedTree := .empty, missingTree := .empty }
+          { rawTree := .empty, mentionsTree := .empty, nestedTree := .empty, missingTree := .empty }
+          c.sharing rfl rfl (fun _ h => Or.inl h) (fun _ h => Or.inl h)
+        exact ctorsHaveNested_agree hAgree htab.1 htab.2.1 htab.2.2.1 htab.2.2.2 ind.ctors h1 h2
 
 /-! ### Kind 4: Recursor Builders (`buildAssumedRecRules`, `buildAssumedStandaloneRecCis`) -/
 
@@ -2148,10 +2620,12 @@ theorem buildAssumedStandaloneRecCis_coherent
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk] at hb; dsimp only at hb
+    split at hb; · exact nomatch hb
     cases hm : majorIndInfo rt hashWordsFn st recC r with
     | none => rw [hm] at hb; exact nomatch hb
     | some mInfo =>
       rw [hm] at hb; dsimp only at hb
+      split at hb; · exact nomatch hb
       cases hfin : finalizeAssumedExpr trie _ with
       | none => rw [hfin] at hb; exact nomatch hb
       | some kty =>
@@ -2268,6 +2742,7 @@ theorem buildAssumedSingletonCis_defn_coherent
   unfold buildAssumedSingletonCis at hb
   dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
+  split at hb; · exact nomatch hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
@@ -2341,6 +2816,7 @@ theorem buildAssumedSingletonCis_axio_coherent
     exact hQuot hqs
   | false =>
     rw [hqs] at hb; dsimp only at hb
+    split at hb; · exact nomatch hb
     cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
     | some _ =>
       rw [hlk] at hb; cases hb
@@ -2382,6 +2858,7 @@ theorem buildAssumedOneMutsDefnCis_opaq_coherent
     CoherentAssumed env X cis := by
   unfold buildAssumedOneMutsDefnCis at hb
   dsimp only at hb
+  split at hb; · exact nomatch hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
@@ -2393,6 +2870,7 @@ theorem buildAssumedOneMutsDefnCis_opaq_coherent
     | false =>
       rw [huns] at hb; dsimp only at hb
       rw [hmuts] at hb; dsimp only at hb
+      split at hb; · exact nomatch hb
       rw [hnth] at hb; dsimp only at hb
       cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
       | none => rw [hrec] at hb; exact nomatch hb
@@ -2556,6 +3034,7 @@ theorem stepAssumedAt_coherent_of_builders
           have hbUn := hb
           unfold buildAssumedOneMutsDefnCis at hbUn
           dsimp only at hbUn
+          split at hbUn; · exact nomatch hbUn
           cases hlkT : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
           | some _ =>
             rw [hlkT] at hbUn; cases hbUn
@@ -2573,6 +3052,7 @@ theorem stepAssumedAt_coherent_of_builders
                 cases hmuts : blkLC.c.info with
                 | muts ms =>
                   rw [hmuts] at hbUn; dsimp only at hbUn
+                  split at hbUn; · exact nomatch hbUn
                   cases hnth : nthMutConst? idx ms with
                   | some mc =>
                     rw [hnth] at hbUn
@@ -2860,7 +3340,8 @@ private theorem buildAssumed_witness1 (trie : FinalTrie .anon)
   unfold buildAssumedSingletonCis
   dsimp only [witnessWConst1, witnessStAssumedAndOwned]
   have hkey : keyOfAddrWith default (default : LoadedEnv).modelKeys witnessAddr1 = witnessKey1 := rfl
-  rw [hkey, hnone]
+  have hnotres : keyListContainsFO reservedBasisNames witnessKey1 = false := rfl
+  rw [hkey, hnotres, hnone]
   dsimp only
   rw [convertRootSlotCtx_sort_eq _ 0 1 (.succ .zero) rfl rfl]
   rw [convertRootSlotCtx_sort_eq _ 1 0 .zero rfl rfl]

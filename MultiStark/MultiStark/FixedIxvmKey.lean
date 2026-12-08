@@ -196,6 +196,143 @@ def readLookupsGo (bytes : ByteArray) (pos : Nat) :
     let (args, p3) ← readU16sGo bytes p2 ac (Array.mkEmpty ac)
     readLookupsGo bytes p3 rem (acc.push { multiplicity := mid, args })
 
+def quotientDegreeOf (md : Nat) : Nat :=
+  if md ≤ 2 then 1
+  else if md == 3 then 2
+  else if md ≤ 5 then 4
+  else if md ≤ 9 then 8
+  else if md ≤ 17 then 16
+  else 32
+
+def validateCircuitData (c : SysCircuitData) : Except String Unit := do
+  unless c.mainWidth > 0 do
+    .error "fixed ixvm vk: main_width must be positive"
+  let ncount := c.nodes.size
+  for i in [:c.lookupPrefixLen] do
+    match c.nodes[i]? with
+    | some (.var src _ _) =>
+      if src == 2 then .error "fixed ixvm vk: stage-2 column in lookup prefix"
+    | some (.publicInput _) => .error "fixed ixvm vk: public input in lookup prefix"
+    | some .isFirstRow | some .isLastRow | some .isTransition =>
+      .error "fixed ixvm vk: row selector in lookup prefix"
+    | _ => pure ()
+  for lk in c.lookups do
+    unless lk.multiplicity < c.lookupPrefixLen do
+      .error "fixed ixvm vk: lookup multiplicity outside lookup prefix"
+    for a in lk.args do
+      unless a < c.lookupPrefixLen do
+        .error "fixed ixvm vk: lookup arg outside lookup prefix"
+  let qd := quotientDegreeOf c.maxConstraintDegree
+  let cap := qd + 1
+  unless c.maxConstraintDegree ≤ cap do
+    .error "fixed ixvm vk: max_constraint_degree exceeds quotient capacity"
+  let mut degs : Array Nat := Array.mkEmpty ncount
+  let mut tdegs : Array Nat := Array.mkEmpty ncount
+  let mut s2s : Array Bool := Array.mkEmpty ncount
+  for nd in c.nodes do
+    let d ← match nd with
+      | .const _ | .publicInput _ | .isTransition => pure 0
+      | .var _ _ _ | .isFirstRow | .isLastRow => pure 1
+      | .add a b | .sub a b => pure (max (degs.getD a 0) (degs.getD b 0))
+      | .mul a b =>
+        let s := degs.getD a 0 + degs.getD b 0
+        if s ≥ 4294967296 then .error "fixed ixvm vk: node degree overflow"
+        else pure s
+      | .neg a => pure (degs.getD a 0)
+    let td := match nd with
+      | .isTransition => 1
+      | .add a b | .sub a b => max (tdegs.getD a 0) (tdegs.getD b 0)
+      | .mul a b => min cap (tdegs.getD a 0 + tdegs.getD b 0)
+      | .neg a => tdegs.getD a 0
+      | _ => 0
+    let s2 := match nd with
+      | .var src _ _ => src == 2
+      | .add a b | .sub a b | .mul a b => s2s.getD a false || s2s.getD b false
+      | .neg a => s2s.getD a false
+      | _ => false
+    degs := degs.push d
+    tdegs := tdegs.push td
+    s2s := s2s.push s2
+  let mut userMd := 0
+  for z in c.zeros do
+    unless z < ncount do
+      .error "fixed ixvm vk: zero root outside node bound"
+    if s2s.getD z false then
+      .error "fixed ixvm vk: zero constraint reads stage-2 column"
+    unless tdegs.getD z 0 < cap do
+      .error "fixed ixvm vk: zero constraint exceeds quotient degree"
+    userMd := max userMd (degs.getD z 0)
+  let k := max 1 c.lookupGroupSize
+  let numGroups := (c.lookups.size + k - 1) / k
+  let mut lkpMd := 1
+  for g in [:numGroups] do
+    let start := g * k
+    let stop := min (start + k) c.lookups.size
+    let mut mDegs : Array Nat := Array.mkEmpty (stop - start)
+    let mut sum := 0
+    for j in [start:stop] do
+      if let some lk := c.lookups[j]? then
+        let mdL := lk.args.foldl (fun acc a => max acc (degs.getD a 0)) 0
+        sum := sum + mdL
+        if sum ≥ 4294967296 then
+          .error "fixed ixvm vk: lookup group degree overflow"
+        mDegs := mDegs.push mdL
+    if sum + 1 ≥ 4294967296 then
+      .error "fixed ixvm vk: lookup group product degree overflow"
+    lkpMd := max lkpMd (sum + 1)
+    for off in [:(stop - start)] do
+      if let some lk := c.lookups[start + off]? then
+        let mdL := mDegs.getD off 0
+        let term := degs.getD lk.multiplicity 0 + (sum - mdL)
+        if term ≥ 4294967296 then
+          .error "fixed ixvm vk: lookup multiplicity degree overflow"
+        lkpMd := max lkpMd term
+  let expectedMd := max userMd lkpMd
+  unless c.maxConstraintDegree == expectedMd do
+    .error s!"fixed ixvm vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMd}"
+  pure ()
+
+def circuitHasMemseg (c : SysCircuitData) : Bool :=
+  c.lookups.any fun lk =>
+    lk.args.size == 3 &&
+    match lk.args[0]?, lk.args[1]? with
+    | some a0, some a1 =>
+      match c.nodes[a0]?, c.nodes[a1]? with
+      | some (SysNodeData.const 16), some (SysNodeData.const _) => true
+      | _, _ => false
+    | _, _ => false
+
+def circuitHasUnsegmentedRom (c : SysCircuitData) : Bool :=
+  if circuitHasMemseg c then false
+  else
+    let hasRomPull := c.lookups.any fun lk =>
+      let isNeg := match c.nodes[lk.multiplicity]? with
+        | some (SysNodeData.neg _) => true
+        | some (SysNodeData.sub z _) =>
+          match c.nodes[z]? with
+          | some (SysNodeData.const 0) => true
+          | _ => false
+        | _ => false
+      isNeg && lk.args.size ≥ 3 &&
+        match lk.args[0]?, lk.args[1]? with
+        | some a0, some a1 =>
+          match c.nodes[a0]?, c.nodes[a1]? with
+          | some (SysNodeData.const 2), some (SysNodeData.const w) => w + 3 == lk.args.size
+          | _, _ => false
+        | _, _ => false
+    if hasRomPull then true
+    else if c.preprocessedHeight == 0 || c.lookups.isEmpty then false
+    else Id.run do
+      let mut refsMain : Array Bool := Array.mkEmpty c.nodes.size
+      for nd in c.nodes do
+        let r := match nd with
+          | .var src _ _ => src == 1
+          | .add a b | .sub a b | .mul a b => refsMain.getD a false || refsMain.getD b false
+          | .neg a => refsMain.getD a false
+          | _ => false
+        refsMain := refsMain.push r
+      return c.lookups.any fun lk => lk.args.any fun a => refsMain.getD a false
+
 def readCircuit (bytes : ByteArray) (pos : Nat) : Except String (SysCircuitData × Nat) := do
   let (mw, p1) ← readU16LE bytes pos
   let (pw, p2) ← readU16LE bytes p1
@@ -218,7 +355,7 @@ def readCircuit (bytes : ByteArray) (pos : Nat) : Except String (SysCircuitData 
   let (zeros, p10) ← readU16sGo bytes p9 zcount (Array.mkEmpty zcount)
   let (lcount, p11) ← readU16LE bytes p10
   let (lookups, p12) ← readLookupsGo bytes p11 lcount (Array.mkEmpty lcount)
-  pure ({
+  let circ : SysCircuitData := {
     mainWidth := mw
     preprocessedWidth := pw
     preprocessedHeight := ph
@@ -228,7 +365,9 @@ def readCircuit (bytes : ByteArray) (pos : Nat) : Except String (SysCircuitData 
     nodes
     zeros
     lookups
-  }, p12)
+  }
+  validateCircuitData circ
+  pure (circ, p12)
 
 def readCircuitsGo (bytes : ByteArray) (pos : Nat) :
     Nat → Array SysCircuitData → Except String (Array SysCircuitData × Nat)
@@ -263,6 +402,141 @@ def readOptIndicesGo (bytes : ByteArray) (pos cnt : Nat) (hasCommit : Bool) :
         .error s!"fixed ixvm vk: preprocessed index {v} does not match rank {cnt}"
       readOptIndicesGo bytes p1 (cnt + 1) hasCommit rem (acc.push (some v))
 
+private def flagChunkStart : UInt32 := 1
+private def flagChunkEnd : UInt32 := 2
+private def flagParent : UInt32 := 4
+private def flagRoot : UInt32 := 8
+private def flagDeriveKeyContext : UInt32 := 32
+private def flagDeriveKeyMaterial : UInt32 := 64
+
+private def readWordLE (bytes : ByteArray) (start len off : Nat) : UInt32 :=
+  let getB (i : Nat) : Nat :=
+    if off + i < len then
+      match bytes[start + off + i]? with
+      | some b => b.toNat
+      | none => 0
+    else 0
+  UInt32.ofNat (getB 0 + (getB 1 <<< 8) + (getB 2 <<< 16) + (getB 3 <<< 24))
+
+private def blockWordsSlice (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Block :=
+  Vector.ofFn fun w => readWordLE bytes start len (w.val * 4)
+
+private def chunkLoopSlice (flags : UInt32) (counter : UInt64) (cv : Blake3.Pure.CV)
+    (isStart : Bool) (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Output :=
+  let startFlag := if isStart then flagChunkStart else 0
+  if _h : len ≤ 64 then
+    ⟨cv, blockWordsSlice bytes start len, len.toUInt32, counter, flags ||| startFlag ||| flagChunkEnd⟩
+  else
+    let next := Blake3.Pure.compress cv (blockWordsSlice bytes start 64) counter 64 (flags ||| startFlag)
+    chunkLoopSlice flags counter next false bytes (start + 64) (len - 64)
+termination_by len
+decreasing_by omega
+
+private def subtreeSlice (key : Blake3.Pure.CV) (flags : UInt32) (counter : Nat)
+    (bytes : ByteArray) (start len : Nat) : Blake3.Pure.Output :=
+  if _h : len ≤ 1024 then
+    chunkLoopSlice flags counter.toUInt64 key true bytes start len
+  else
+    let split := Blake3.Pure.leftLen len
+    let left := subtreeSlice key flags counter bytes start split
+    let right := subtreeSlice key flags (counter + split / 1024) bytes (start + split) (len - split)
+    ⟨key, left.chainingValue ++ right.chainingValue, 64, 0, flags ||| flagParent⟩
+termination_by len
+decreasing_by
+  · exact Blake3.Pure.leftLen_lt (by omega)
+  · have := Blake3.Pure.leftLen_positive len; omega
+
+private def digestCVSlice (key : Blake3.Pure.CV) (flags : UInt32) (bytes : ByteArray) : Blake3.Pure.CV :=
+  let out := subtreeSlice key flags 0 bytes 0 bytes.size
+  Blake3.Pure.compress out.cv out.block 0 out.blockLen (out.flags ||| flagRoot)
+
+private def deriveKeyBytes (ctx : String) (bytes : ByteArray) : ByteArray :=
+  let ctxCv := digestCVSlice Blake3.Pure.iv flagDeriveKeyContext ctx.toUTF8
+  ⟨(Blake3.Pure.cvBytes (digestCVSlice ctxCv flagDeriveKeyMaterial bytes)).toArray⟩
+
+private def pushU32LE (buf : ByteArray) (n : Nat) : ByteArray :=
+  let buf := buf.push (n &&& 0xFF).toUInt8
+  let buf := buf.push ((n >>> 8) &&& 0xFF).toUInt8
+  let buf := buf.push ((n >>> 16) &&& 0xFF).toUInt8
+  buf.push ((n >>> 24) &&& 0xFF).toUInt8
+
+private def pushU64LE (buf : ByteArray) (n : Nat) : ByteArray :=
+  pushU32LE (pushU32LE buf n) (n >>> 32)
+
+/-- Canonical Protocol `v6` (`Fp^3`) verifying-key digest under
+`BLAKE3_derive_key("multi-stark/v6/vk")`, matching `VkDigest::assert_digest` and `StarkKey.computeVkDigest`. -/
+def computeVkDigest (circuits : Array SysCircuitData) : ByteArray := Id.run do
+  let mut buf := ByteArray.empty
+  buf := pushU64LE buf 3
+  buf := buf.push 2
+  buf := pushU64LE buf circuits.size
+  for c in circuits do
+    let mut degrees : Array Nat := Array.mkEmpty c.nodes.size
+    for nd in c.nodes do
+      let d := match nd with
+        | .const _ | .publicInput _ | .isTransition => 0
+        | .var _ _ _ | .isFirstRow | .isLastRow => 1
+        | .add a b | .sub a b => max (degrees.getD a 0) (degrees.getD b 0)
+        | .mul a b => min (degrees.getD a 0 + degrees.getD b 0) 4294967296
+        | .neg a => degrees.getD a 0
+      degrees := degrees.push d
+    let userMaxDeg := c.zeros.foldl (fun acc z => max acc (degrees.getD z 0)) 0
+    buf := pushU64LE buf c.mainWidth
+    buf := pushU64LE buf c.preprocessedWidth
+    buf := pushU64LE buf c.preprocessedHeight
+    buf := pushU64LE buf c.lookups.size
+    buf := pushU64LE buf c.stage2Width
+    buf := pushU64LE buf 12
+    buf := pushU64LE buf c.lookupGroupSize
+    buf := pushU64LE buf c.constraintCount
+    buf := pushU64LE buf c.maxConstraintDegree
+    buf := pushU64LE buf c.lookupPrefixLen
+    buf := pushU32LE buf userMaxDeg
+    buf := pushU64LE buf c.nodes.size
+    for nd in c.nodes do
+      match nd with
+      | .const v => buf := pushU64LE (buf.push 0) v
+      | .var src off col =>
+        buf := pushU32LE (((buf.push 1).push src.toUInt8).push off.toUInt8) col
+      | .publicInput idx => buf := pushU32LE (buf.push 2) idx
+      | .isFirstRow => buf := buf.push 3
+      | .isLastRow => buf := buf.push 4
+      | .isTransition => buf := buf.push 5
+      | .add a b => buf := pushU32LE (pushU32LE (buf.push 6) a) b
+      | .sub a b => buf := pushU32LE (pushU32LE (buf.push 7) a) b
+      | .mul a b => buf := pushU32LE (pushU32LE (buf.push 8) a) b
+      | .neg a => buf := pushU32LE (buf.push 9) a
+    buf := pushU64LE buf c.zeros.size
+    for z in c.zeros do
+      buf := pushU32LE buf z
+    buf := pushU64LE buf c.lookups.size
+    for lk in c.lookups do
+      buf := pushU32LE buf lk.multiplicity
+      buf := pushU64LE buf lk.args.size
+      for a in lk.args do
+        buf := pushU32LE buf a
+  return deriveKeyBytes "multi-stark/v6/vk" buf
+
+def checkTrailerRanked (circuits : Array SysCircuitData)
+    (indices : Array (Option Nat)) (hasCommit : Bool) : Except String Unit := do
+  unless indices.size == circuits.size do
+    .error "fixed ixvm vk: preprocessed index count mismatch"
+  let mut ranked := 0
+  for i in [:circuits.size] do
+    let ph := match circuits[i]? with | some c => c.preprocessedHeight | none => 0
+    match indices[i]? with
+    | some none =>
+      unless ph == 0 do
+        .error "fixed ixvm vk: a circuit with a fixed trace has no preprocessed index"
+    | some (some _) =>
+      unless ph != 0 do
+        .error "fixed ixvm vk: a preprocessed index on a circuit without a fixed trace"
+      ranked := ranked + 1
+    | none => .error "fixed ixvm vk: missing preprocessed index"
+  if hasCommit && ranked == 0 then
+    .error "fixed ixvm vk: preprocessed commitment present with no preprocessed circuits"
+  pure ()
+
 /-- Parse a Protocol `v6` Multi-STARK verifying key matching `SystemDeserialize::read_system`
 and requiring exact EOF. -/
 def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
@@ -286,11 +560,20 @@ def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (pp7, q7b) ← readU16LE bytes q7
   unless pp7 == 1 do
     .error s!"fixed ixvm vk: stage-1 pinning is required, got {pp7}"
+  unless 1 ≤ p0 && p0 ≤ 4 do
+    .error s!"fixed ixvm vk: log_blowup {p0} must be in 1..4"
   let (n, q8) ← readU16LE bytes q7b
   let (circuits, q9) ← readCircuitsGo bytes q8 n (Array.mkEmpty n)
+  let maxQd := 2 ^ p0
+  for c in circuits do
+    unless quotientDegreeOf c.maxConstraintDegree ≤ maxQd do
+      .error s!"fixed ixvm vk: circuit quotient_degree {quotientDegreeOf c.maxConstraintDegree} exceeds 2^{p0}"
+  unless vkDigestBytes == computeVkDigest circuits do
+    .error "fixed ixvm vk: canonical circuit digest mismatch"
   let (preprocessedCommit, q10) ← readOptCommit bytes q9
   let (preprocessedIndices, q11) ← readOptIndicesGo bytes q10 0 preprocessedCommit.isSome n
     (Array.mkEmpty n)
+  checkTrailerRanked circuits preprocessedIndices preprocessedCommit.isSome
   unless q11 == bytes.size do
     .error s!"fixed ixvm vk: trailing bytes ({bytes.size - q11} unread)"
   pure {
@@ -377,8 +660,8 @@ def circuitShapeLimbs (c : SysCircuitData) : List (Array Nat) :=
   , u64Bytes c.stage2Width
   , u64Bytes c.lookupGroupSize ]
 
-/-- Full transcript seed + shape u64 limbs (`18 + 7 * pk.circuits.size` rows), matching
-`SystemDeserialize::read_system`'s `Lists::concat(seed_head, shape_body)`. -/
+/-- Full transcript seed + shape u64 limbs (`19 + 7 * pk.circuits.size` rows, layout 7 with
+`stage_1_pinning = 1`), matching `SystemDeserialize::read_system`'s `Lists::concat(seed_head, shape_body)`. -/
 def buildTlimbs (pk : ParsedIxvmKey) : Array (Array Nat) :=
   let seedHead : List (Array Nat) :=
     [ u64Bytes 3, u64Bytes 2, u64Bytes 0, u64Bytes 1
@@ -602,6 +885,7 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     ("CIRCUITS", tbl.circuits.size),
     ("TLIMBS", tbl.tlimbs.size),
     ("HAS_COMMIT", tbl.hasCommit),
+    ("HAS_UNSEG_ROM", if pk.circuits.any circuitHasUnsegmentedRom then 1 else 0),
     ("MSG_LEN", pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3)]
   pure (patchFixedIxvmModule tables consts aggregateSourceFixedTemplate)
 
@@ -666,9 +950,14 @@ def fixedIxvmFunctionGroups : List (String × List String) :=
       "FixedIxvmKey::node_is_neg_main_cur_fixed",
       "FixedIxvmKey::lookup_is_call_pull_fixed",
       "FixedIxvmKey::circuit_call_pulls_fixed",
+      "FixedIxvmKey::lookup_rom_pull_width_fixed",
+      "FixedIxvmKey::circuit_unseg_rom_width_rest_fixed",
+      "FixedIxvmKey::circuit_unseg_rom_width_fixed",
       "FixedIxvmKey::select_active_fixed"]),
     ("fixed_ixvm_ctrl", [
       "FixedIxvmKey::circuit_row_weights_fixed",
+      "FixedIxvmKey::assert_circuits_qd_ok_fixed",
+      "FixedIxvmKey::assert_unsegmented_rom_shards_ok_fixed",
       "FixedIxvmKey::system_rom_widths_fixed",
       "FixedIxvmKey::lookups_ok_fixed",
       "FixedIxvmKey::assert_batch_bounds_fixed",

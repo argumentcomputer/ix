@@ -397,6 +397,7 @@ impl DynamicCircuitRegistry {
     if batch.to_bytes().map_err(|e| e.to_string())? != *proof.raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
+    system.check_proof_row_cap(&batch)?;
     system.verifier().verify_batch(
       entry,
       &decoded_args,
@@ -1696,6 +1697,7 @@ impl DynamicCircuitRegistry {
       single_shard,
       workspace,
     )?;
+    system.check_proof_row_cap(&proof)?;
     let claim: Vec<u64> = prover
       .claim(&prepared.entry, prepared.args(), &prepared.output)?
       .iter()
@@ -3301,7 +3303,7 @@ mod tests {
       node_count: nodes,
       id_count: ids,
       lookup_count: lookups,
-      tlimb_count: 18 + 7 * sys.circuits.len(),
+      tlimb_count: 19 + 7 * sys.circuits.len(),
       preprocessed_commit: sys
         .preprocessed_commit
         .as_ref()
@@ -4047,5 +4049,120 @@ mod tests {
     let verify_err =
       formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
     assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
+
+    // `System::verify` & `tools::verify` MUST enforce `program.row_cap()`
+    // (unweighted=2 <= 4, weighted=5 > 4 -> rejected under cap=4, accepted under cap=5).
+    let ixvm_prog_cap5 = ixvm_prog.with_row_cap(Some(5)).unwrap();
+    let ixvm_sys_cap5 =
+      System::prepare(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
+    let raw_args = &outer[2..];
+    let sys_err =
+      ixvm_sys.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+    assert!(sys_err.contains("S8-04 row_cap refused"), "{sys_err}");
+    assert_eq!(
+      ixvm_sys_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      1
+    );
+
+    let mut ixvm_prefixed = crate::tools::IXVM_MAGIC.to_vec();
+    ixvm_prefixed.extend_from_slice(&proven.raw);
+    let tools_err = crate::tools::verify(
+      &ixvm_sys,
+      ixvm::IXVM_ENTRY,
+      raw_args,
+      &ixvm_prefixed,
+    )
+    .unwrap_err();
+    assert!(tools_err.contains("S8-04 row_cap refused"), "{tools_err}");
+    assert_eq!(
+      crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &ixvm_prefixed,
+      )
+      .unwrap(),
+      1
+    );
+
+    // `Registry::system` MUST NOT conflate two `Program` handles with the same
+    // identity but different `row_cap`s, and `with_tighter_row_cap` keeps the min.
+    let reg = crate::system::Registry::default();
+    let reg_cap5 =
+      reg.system(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
+    let tighter = ixvm_prog_cap5.with_tighter_row_cap(Some(4)).unwrap();
+    assert_eq!(tighter.row_cap(), Some(4));
+    assert_eq!(tighter.with_tighter_row_cap(Some(10)).unwrap().row_cap(), Some(4));
+    assert!(tighter.with_tighter_row_cap(Some(0)).is_err());
+    let reg_cap4 = reg.system(&tighter, ProtocolParameters::default()).unwrap();
+    assert_eq!(
+      reg_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      1
+    );
+    let reg_err =
+      reg_cap4.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+    assert!(reg_err.contains("S8-04 row_cap refused"), "{reg_err}");
+
+    // `DynamicCircuitRegistry::verify` and `prove_prepared` MUST enforce `program.row_cap()`.
+    let dyn_reg_cap4 =
+      DynamicCircuitRegistry::new(ProtocolParameters::default(), 2).unwrap();
+    let dyn_digest = dyn_reg_cap4.register(ixvm_sys.clone()).unwrap();
+    let dyn_reg_cap5 =
+      DynamicCircuitRegistry::new(ProtocolParameters::default(), 2).unwrap();
+    let dyn_digest5 = dyn_reg_cap5.register(ixvm_sys_cap5.clone()).unwrap();
+    assert_eq!(dyn_digest, dyn_digest5);
+
+    let batch_decoded = BatchProof::from_bytes(&proven.raw).unwrap();
+    let dyn_proof = DynamicProof::new(
+      dyn_digest,
+      ixvm::IXVM_ENTRY,
+      &batch_decoded,
+      outer.clone(),
+      vec![],
+    )
+    .unwrap();
+    let dyn_err = dyn_reg_cap4
+      .verify(dyn_digest, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
+      .unwrap_err();
+    assert!(dyn_err.contains("S8-04 row_cap refused"), "{dyn_err}");
+    dyn_reg_cap5
+      .verify(dyn_digest5, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
+      .unwrap();
+
+    // `tools::prove` MUST refuse emitting a proof when weighted rows > `row_cap`
+    // and succeed when `<= row_cap`.
+    let prove_dir = std::env::temp_dir()
+      .join(format!("ix-prover-tools-rowcap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&prove_dir);
+    std::fs::create_dir_all(&prove_dir).unwrap();
+    let req = crate::request::Request::buffers(
+      ixvm::IXVM_ENTRY.to_owned(),
+      raw_args.to_vec(),
+      &[],
+      &[],
+      &[],
+    )
+    .unwrap();
+    let opts = Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
+    let out_cap4 = prove_dir.join("cap4.proof");
+    let tools_prove_err =
+      crate::tools::prove(&ixvm_sys, &req, &opts, &out_cap4, 1)
+        .err()
+        .expect("tools::prove must refuse proof exceeding row_cap");
+    assert!(
+      tools_prove_err.contains("S8-04 row_cap refused"),
+      "{tools_prove_err}"
+    );
+    assert!(
+      !out_cap4.exists(),
+      "tools::prove must not emit proof file when row_cap fails"
+    );
+    let out_cap5 = prove_dir.join("cap5.proof");
+    let outcome =
+      crate::tools::prove(&ixvm_sys_cap5, &req, &opts, &out_cap5, 1).unwrap();
+    assert_eq!(outcome.status, 0);
+    assert_eq!(outcome.report["verified"], serde_json::json!(true));
+    assert!(out_cap5.exists());
+    let _ = std::fs::remove_dir_all(&prove_dir);
   }
 }

@@ -107,8 +107,10 @@ theorem batchBoundsOk_one {S : SysKey} {H : ShardHeaderList} (h : batchBoundsOk 
   split at h
   · simp at h
   · next hne =>
-    simp only [beq_iff_eq] at hne
-    exact ⟨by omega, h⟩
+    split at h
+    · simp at h
+    · simp only [beq_iff_eq] at hne
+      exact ⟨by omega, h⟩
 
 /-! ## Without pinning -/
 
@@ -133,13 +135,18 @@ def unpinnedShardsOk (p : SysParams) (C : SysCircuitList) : Nat :=
       let beta := (65536 * (rows * lookupsTotal C + 1) + 131072) * 2
       if beta > shardRoundBudget || beta * messageLenMax C 3 > shardRoundBudget then 0 else 1
 
-theorem rowBudgetOk_unpinned {S : SysKey} {H : ShardHeaderList} (hp : S.params.pinning ≠ 1)
-    (hl : shardHeaderListLen H ≠ 1) :
-    rowBudgetOk S H = unpinnedShardsOk S.params S.circuits := by
+theorem rowBudgetOkWithFloor_unpinned (ef : Nat) {S : SysKey} {H : ShardHeaderList}
+    (hp : S.params.pinning ≠ 1) (hl : shardHeaderListLen H ≠ 1) :
+    rowBudgetOkWithFloor ef S H = unpinnedShardsOk S.params S.circuits := by
   have hp' : (S.params.pinning == 1) = false := by simpa using hp
   have hl' : (shardHeaderListLen H == 1) = false := by simpa using hl
-  unfold rowBudgetOk unpinnedShardsOk unpinnedRows
+  unfold rowBudgetOkWithFloor unpinnedShardsOk unpinnedRows
   simp only [hp', hl', Bool.false_eq_true, ↓reduceIte]
+
+theorem rowBudgetOk_unpinned {S : SysKey} {H : ShardHeaderList} (hp : S.params.pinning ≠ 1)
+    (hl : shardHeaderListLen H ≠ 1) :
+    rowBudgetOk S H = unpinnedShardsOk S.params S.circuits :=
+  rowBudgetOkWithFloor_unpinned 1 hp hl
 
 
 /-- The unique-decoding millibits per query of `logBlowup` (`checkPinningRule`). -/
@@ -294,13 +301,14 @@ theorem headersLength_name : «Lists::length<ProofDeserialize::ShardHeader>» =
   decide +kernel
 
 /-- **`StarkVerifier::assert_row_budget(sys, headers)`** returns `1` and the mirror's
-`rowBudgetOk` accepts, after `assert_batch_bounds` (`batchBoundsOk S H = 1`). -/
+`rowBudgetOkWithFloor 0` (binary `L = 5` budget) accepts, after `assert_batch_bounds`
+(`batchBoundsOk S H = 1`). -/
 theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)} (hs : RepSys h S sv) (hok : SysOk S)
     (hh : RepHeaders h H hv) (hlen : (headersL H).length < 2 ^ 56)
     (hbb : batchBoundsOk S H = 1)
     (ob : ObsFn W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs) :
-    r = .field 1 ∧ h' = h ∧ rowBudgetOk S H = 1 := by
+    r = .field 1 ∧ h' = h ∧ rowBudgetOkWithFloor 0 S H = 1 := by
   obtain ⟨pv, tv, cv, ov, iv, hsv, hpv, -, hc, -, -⟩ := hs
   have hp := hpv
   obtain ⟨hpv', clb, -, -, -, cnq, -, cqp, cpin⟩ := hpv
@@ -330,7 +338,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
     have hn1 : (headersL H).length = 1 :=
       natCast_inj (canon_of_lt (by omega)) (canon_of_lt (by omega)) (by simpa using h1)
     refine ⟨hr, hh', ?_⟩
-    unfold rowBudgetOk
+    unfold rowBudgetOkWithFloor
     simp [hpin, shardHeaderListLen_eq, hn1]
   · -- no pinning, several shards
     rw [hsv, hpv'] at hsys
@@ -351,7 +359,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
     obtain ⟨rfl, rfl, hu⟩ := assert_unpinned_shards_refines hp hc hok.2.2.2.2.1
       hok.2.2.2.2.2.2.1 hok.2.2.2.2.2.2.2.2.1 hok.lookupCounts hok.lookupArgCounts unp
     refine ⟨rfl, rfl, ?_⟩
-    rw [rowBudgetOk_unpinned (by omega) (by rw [shardHeaderListLen_eq]; exact hn1)]
+    rw [rowBudgetOkWithFloor_unpinned 0 (by omega) (by rw [shardHeaderListLen_eq]; exact hn1)]
     exact hu
   · -- pinning
     rw [hsv, hpv'] at hsys
@@ -387,7 +395,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
     rw [natV_mul] at p4; cases p4
     rw [u64Nat_ofNat f1, u64Nat_ofNat (u64MulChecked_fst_lt _ _)] at hfin
     refine ⟨hr, hh', ?_⟩
-    rw [rowBudgetOk_eq_u64 S H hpin]
+    rw [rowBudgetOkWithFloor_0_eq_u64 S H hpin]
     refine flag_one' ?_ hfin
     have hf : ∀ a b : Nat, a ≤ 1 → b ≤ 1 → a * b ≤ 1 := fun a b ha hb => by
       have := Nat.mul_le_mul ha hb

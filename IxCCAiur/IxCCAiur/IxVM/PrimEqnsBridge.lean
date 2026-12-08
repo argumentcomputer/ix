@@ -4470,6 +4470,10 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
                           cases hseeds : seedsStored rt blake3PureWords st ctx.trie (nonInertBindingAddrs rt.bound) with
                           | false => rw [hseeds] at h; exact nomatch h
                           | true =>
+                            rw [hseeds] at h; dsimp only at h
+                            cases hrk : checkRoleBindingKinds rt blake3PureWords st rt.bound with
+                            | false => rw [hrk] at h; exact nomatch h
+                            | true =>
                             obtain ⟨htinv, hfa, hfind, hwf, hsc, hrc, hnop, hm, hprim⟩ :=
                               runCertifiedKernelTrie_facts V hrun
                             obtain ⟨hwfT, hprimNone⟩ :=

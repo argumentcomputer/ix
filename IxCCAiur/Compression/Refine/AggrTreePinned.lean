@@ -279,7 +279,7 @@ inductive PinnedAcceptedAggrTree
       PinnedAcceptedAggrTree sem batchClaim (.catalogStmt membersOut)
   | dynamicLink {stmt : Ix.DynamicLink.DynamicLinkStatement} {wExt : ChildProofWitness} :
       PinnedChildProof wExt →
-      Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem wExt.vkBytes).val.params) →
+      Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem wExt.vkBytes).val.params) →
       _root_.Address.blake3Pure (byteListToByteArray wExt.vkBytes) = stmt.circuit.vkDigest →
       (bridgeCert? : Option { wB : ChildProofWitness // PinnedChildProof wB }) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →

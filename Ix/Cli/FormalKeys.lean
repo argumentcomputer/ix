@@ -335,7 +335,9 @@ or `allowDevKeys = true` (`--dev-keys`), or `allowUnpinnedEntry = true` (when `e
 is verified and `--allow-uncertified-ixvm` opted into an unpinned entry index, in which case
 `authoritativePin` is STILL `false`). Requires exact agreement with every supplied VK digest
 (including unsigned `pinVkDigest?` from `.ixa.pin.json`, which NEVER counts as an authoritative
-trust anchor) and entry-index pin. Returns `true` iff an authoritative trust anchor pinned BOTH
+trust anchor), every supplied entry-index pin (`expectedEntry?` and `pinEntry?`), and (when a
+committed `ixvm-c` pin is active and `pinPackageDigest?` is supplied) `pinPackageDigest?` against
+the committed `ixvm-c` `identity`. Returns `true` iff an authoritative trust anchor pinned BOTH
 the verifying key AND the entry function index. -/
 def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
     (explicitVkDigest? : Option String := none)
@@ -343,7 +345,9 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
     (expectedEntry? : Option Nat := none)
     (allowDevKeys : Bool := false)
     (allowUnpinnedEntry : Bool := false)
-    (committedPinOverride? : Option (Option Pin) := none) : IO Bool := do
+    (committedPinOverride? : Option (Option Pin) := none)
+    (pinEntry? : Option Nat := none)
+    (pinPackageDigest? : Option String := none) : IO Bool := do
   let committedPin? ← match committedPinOverride? with
     | some ov => pure ov
     | none => pinned? compiledIxvmProgram
@@ -353,7 +357,12 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
   if let some pin := committedPin? then
     if allowDevKeys then
       if derived == pin.key && pin.entry == some entryIndex then
-        hasCommittedPin := true
+        if let some rawPinPkg := pinPackageDigest? then
+          let wantPinPkg ← normalizeHex64 "pin package_blake3" rawPinPkg
+          if wantPinPkg == pin.identity then
+            hasCommittedPin := true
+        else
+          hasCommittedPin := true
     else
       unless derived == pin.key do
         throw (IO.userError s!"the {compiledIxvmProgram} verifying key is not the pinned one: \
@@ -363,6 +372,11 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
       unless entryIndex == entry do
         throw (IO.userError s!"the {compiledIxvmProgram} entry function index is not the pinned one: \
           tools/formal-aiur.keys pins {entry}, got {entryIndex}")
+      if let some rawPinPkg := pinPackageDigest? then
+        let wantPinPkg ← normalizeHex64 "pin package_blake3" rawPinPkg
+        unless wantPinPkg == pin.identity do
+          throw (IO.userError s!"compiled IxVM pin package_blake3 {wantPinPkg} does not match \
+            committed {compiledIxvmProgram} pin identity {pin.identity}")
       hasCommittedPin := true
   if let some rawVk := explicitVkDigest? then
     let wantVk ← normalizeHex64 "--ixvm-compiled-vk-digest" rawVk
@@ -376,6 +390,9 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
   if let some wantEntry := expectedEntry? then
     unless entryIndex == wantEntry do
       throw (IO.userError s!"compiled IxVM entry function index {entryIndex} does not match pinned {wantEntry}")
+  if let some wantPinEntry := pinEntry? then
+    unless entryIndex == wantPinEntry do
+      throw (IO.userError s!"compiled IxVM entry function index {entryIndex} does not match pin entry_index {wantPinEntry}")
   unless hasCommittedPin || hasExplicitVk || allowDevKeys do
     throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) refused: \
       tools/formal-aiur.keys has no committed `ixvm-c` pin and no explicit --ixvm-compiled-vk-digest \
@@ -589,9 +606,10 @@ def pinnedAllowedCompiledIxvm (artifactDigest : Address) (ixvmKey : ByteArray)
     (explicitPkgDigest? : Option String := none)
     (pinVkDigest? : Option String := none)
     (allowDevKeys : Bool := false)
-    (committedPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
+    (committedPinOverride? : Option (Option Pin) := none)
+    (pinEntry? : Option Nat := none) : IO ByteArray := do
   let _ ← checkCompiledIxvm artifactDigest ixvmKey ixvmIndex
-    explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys none
+    explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys pinEntry?
     committedPinOverride?
   check "aggregation" aggrKey
   checkEntry "aggregation" aggrIndex
@@ -620,10 +638,12 @@ def pinnedAllowedForCompiledIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
     (pinVkDigest? : Option String := none)
     (allowDevKeys : Bool := false)
     (allowUnpinnedEntry : Bool := false)
-    (committedPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
+    (committedPinOverride? : Option (Option Pin) := none)
+    (pinEntry? : Option Nat := none)
+    (pinPackageDigest? : Option String := none) : IO ByteArray := do
   let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
     explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys allowUnpinnedEntry
-    committedPinOverride?
+    committedPinOverride? pinEntry? pinPackageDigest?
   check "aggregation" aggrKey
   checkEntry "aggregation" aggrIndex
   let some aggrDigest := Address.fromString (← pinned "aggregation").key
@@ -653,16 +673,18 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
     (pinVkDigest? : Option String := none)
     (allowDevKeys : Bool := false)
     (allowUnpinnedEntry : Bool := false)
-    (committedPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
+    (committedPinOverride? : Option (Option Pin) := none)
+    (pinEntry? : Option Nat := none)
+    (pinPackageDigest? : Option String := none) : IO ByteArray := do
   match artifactDigest? with
   | some artifactDigest =>
     let _ ← checkCompiledIxvm artifactDigest ixvmKey ixvmIndex
-      explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys none
+      explicitPkgDigest? explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys pinEntry?
       committedPinOverride?
   | none =>
     let _ ← checkCompiledIxvmVk ixvmKey ixvmIndex
       explicitVkDigest? pinVkDigest? explicitEntry? allowDevKeys allowUnpinnedEntry
-      committedPinOverride?
+      committedPinOverride? pinEntry? pinPackageDigest?
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
   let ixvmActual := (Address.blake3 ixvmKey).hash

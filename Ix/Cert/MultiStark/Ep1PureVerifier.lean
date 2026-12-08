@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.PinnedProductionVerifier
+import Ix.Cert.MultiStark.StarkKey
 
 /-! # Pure-Lean Endpoint 1 Transparent `IXSTARK6` Verifier, pinned form (`Ix.Cert.MultiStark.Ep1PureVerifier`)
 
@@ -237,7 +238,7 @@ def decodeCompactV1PinnedToBatchBytes (key : Key) (claimsBytes compactPayload : 
     throw "ep1 compact-v1: outer verifying key has stage_1_pinning=0 (Stage-1 pinning is mandatory)"
   if key.params.capHeight != 0 then
     throw s!"ep1 compact-v1: unsupported cap_height {key.params.capHeight} (expected 0)"
-  if (decodeClaims claimsBytes).isNone then
+  if (CertiFri.P3.Wire.decodeClaims claimsBytes).isNone then
     throw "ep1 compact-v1: malformed expected claims bytes"
   let cur0 : Cursor := { bytes := compactPayload, pos := 0 }
   let (ver, cur1) ← cur0.readU8
@@ -428,16 +429,16 @@ structure HeaderParams where
   queryPowBits : Nat
   deriving Repr, DecidableEq, Inhabited
 
-/-- Check whether `HeaderParams` equals one of the three shipped transparent 8-ary EP1 profiles
-(`balanced`: `q=58, qpow=28`; `fast`: `q=62, qpow=24`; `compact`: `q=55, qpow=30`). -/
+/-- Check whether `HeaderParams` equals one of the two CertiFRI-proved **pinned** transparent
+8-ary EP1 profiles (`Aiur.meetsEp1PinnedProvedPreset`: `balanced` `q=58, qpow=28` at `L=8` or
+`compact`/`ultraZk` `q=55, qpow=30` at `L=10`). Explicitly rejects `fast` (`q=62, qpow=24`),
+which is proved only for terminal unpinned one-shard hops (`CertiFri.Stark.Preset.pinned .fast = false`). -/
 def HeaderParams.isAdmittedEp1Profile (p : HeaderParams) : Bool :=
-  p.logBlowup == 4 && p.capHeight == 0 && p.logFinalPolyLen == 8 && p.maxLogArity == 3 &&
-  p.commitPowBits == 0 &&
-  ((p.numQueries == 58 && p.queryPowBits == 28) ||
-   (p.numQueries == 62 && p.queryPowBits == 24) ||
-   (p.numQueries == 55 && p.queryPowBits == 30))
+  Aiur.meetsEp1PinnedProvedPreset
+    ⟨p.logBlowup, p.capHeight⟩
+    ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
 
-/-- Short profile name for admitted 8-ary EP1 profiles. -/
+/-- Short profile name for 8-ary EP1 profiles. -/
 def HeaderParams.ep1ProfileName (p : HeaderParams) : String :=
   if p.numQueries == 58 && p.queryPowBits == 28 then "balanced"
   else if p.numQueries == 62 && p.queryPowBits == 24 then "fast"
@@ -445,10 +446,12 @@ def HeaderParams.ep1ProfileName (p : HeaderParams) : String :=
   else s!"custom(lb={p.logBlowup},q={p.numQueries},qpow={p.queryPowBits})"
 
 /-- Exact equality check between an envelope header's parameters and a decoded `KeyParams`
-(also requiring `stage1Pinning == true`). -/
+(requiring `stage1Pinning == true` and an admitted pinned EP1 profile). -/
 private def checkKeyMatchesHeaderParams (key : Key) (hp : HeaderParams) : Except String Unit := do
   if !key.params.stage1Pinning then
     throw "ep1: outer verifying key has stage_1_pinning=0 (production Protocol v6 requires stage_1_pinning=1)"
+  if !hp.isAdmittedEp1Profile then
+    throw s!"ep1: outer FRI parameters ({hp.ep1ProfileName}) are not an admitted pinned EP1 profile (only balanced L=8 and compact/ultraZk L=10 are admitted; ep1Fast is unpinned-only)"
   let kp := key.params
   unless kp.logBlowup == hp.logBlowup && kp.capHeight == hp.capHeight &&
       kp.logFinalPolyLen == hp.logFinalPolyLen && kp.maxLogArity == hp.maxLogArity &&
@@ -547,7 +550,7 @@ def verifyAiurV3Envelope
     (expectedHops expectedLowering expectedKeyPolicy : Nat) : Except String (AiurV3Header × Nat) := do
   let (hdr, payload) ← parseAiurV3Transparent envelope
   if !hdr.params.isAdmittedEp1Profile then
-    throw s!"ep1 aiur-v3: outer FRI parameters ({hdr.params.ep1ProfileName}) are not an admitted transparent EP1 profile"
+    throw s!"ep1 aiur-v3: outer FRI parameters ({hdr.params.ep1ProfileName}) are not an admitted pinned transparent EP1 profile (only balanced L=8 and compact/ultraZk L=10 are admitted; ep1Fast is unpinned-only)"
   if hdr.hops != expectedHops then
     throw s!"ep1 aiur-v3: hop count mismatch (expected {expectedHops}, got {hdr.hops})"
   if hdr.lowering != expectedLowering then
@@ -560,23 +563,42 @@ def verifyAiurV3Envelope
     throw "ep1 aiur-v3: inner VK digest mismatch"
   if hdr.claimDigest != expectedClaimDigest then
     throw "ep1 aiur-v3: claim digest mismatch"
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 outerVkBytes then
+    throw s!"ep1 aiur-v3: outer Protocol v6 verifying key validation failed: {err}"
   let some key := decodeKey outerVkBytes
     | throw "ep1 aiur-v3: invalid outer Protocol v6 verifying key"
   checkKeyMatchesHeaderParams key hdr.params
+  unless PinnedVerifier.keyAdmissionOkRuntime key false do
+    throw "ep1 aiur-v3: outer verifying key failed PinnedVerifier.keyAdmissionOkRuntime"
   let (pinnedBatchBytes, activeCount) ←
     decodeCompactV1PinnedToBatchBytes key expectedClaimsBytes payload
   unless verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes do
     throw "ep1 aiur-v3: pure-Lean CertiFri.Stark.Profile.verifyBytesPinned verification failed"
   pure (hdr, activeCount)
 
-/-- Boolean summary wrapper suitable for CLI bridge installation. -/
+/-- Boolean summary wrapper suitable for CLI bridge installation. Enforces
+`StarkKey.validateV6PinnedEp1` and `PinnedVerifier.keyAdmissionOkRuntime` (exact preset
+`L ∈ {8, 10}`, rejecting pinned `ep1Fast`, `mainWidth = 0`, `preprocessedHeight > 2^28`,
+`Stage2`-in-`zeros`, and `zetaBound > ROUND_BUDGET`) fail-closed before decoding or verifying. -/
 def verifyCompactV1PinnedDirect (outerVkBytes expectedClaimsBytes compactPayload : ByteArray) : Bool :=
-  match decodeKey outerVkBytes with
-  | none => false
-  | some key =>
-    match decodeCompactV1PinnedToBatchBytes key expectedClaimsBytes compactPayload with
-    | .error _ => false
-    | .ok (pinnedBatchBytes, _) =>
-      verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes
+  match Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 outerVkBytes, decodeKey outerVkBytes with
+  | .ok _, some key =>
+    if !PinnedVerifier.keyAdmissionOkRuntime key false then false
+    else
+      match decodeCompactV1PinnedToBatchBytes key expectedClaimsBytes compactPayload with
+      | .error _ => false
+      | .ok (pinnedBatchBytes, _) =>
+        verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes
+  | _, _ => false
+
+/-! ## Regression Controls (Wave 17 Finding 20 / 18A) -/
+
+section RegressionControls
+
+#guard (HeaderParams.mk 4 0 8 3 58 0 28).isAdmittedEp1Profile == true
+#guard (HeaderParams.mk 4 0 8 3 55 0 30).isAdmittedEp1Profile == true
+#guard (HeaderParams.mk 4 0 8 3 62 0 24).isAdmittedEp1Profile == false
+
+end RegressionControls
 
 end Ix.Cert.MultiStark.Ep1PureVerifier

@@ -205,6 +205,43 @@ extern "C" fn rs_formal_registry_load(
   })
 }
 
+/// `Ix.FormalProver.Registry.loadWithRowCap : @& Registry → (path : @& String) →
+/// (rowCap : @& Option Nat) → IO Program`: the compiled package at `path`,
+/// decoded and checked once per registry, with an optional validated `S8-04`
+/// compiled-IxVM row cap (`1..=2^39`) attached to the returned program handle.
+/// When both `IX_AIUR_PIN` and `rowCap` specify a cap, the tighter bound is
+/// enforced.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_registry_load_with_row_cap(
+  registry: Borrowed<'_, FormalRegistry>,
+  path: LeanString<LeanBorrowed<'_>>,
+  row_cap: LeanOption<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let requested_cap = records::option(*row_cap.inner(), |n| {
+      u64::try_from(records::nat(n)?).map_err(|e| e.to_string())
+    })?;
+    let path = Path::new(path.as_str());
+    let canonical = std::fs::canonicalize(path)
+      .map_err(|e| format!("{}: {e}", path.display()))?;
+    let key = canonical.to_str().ok_or("artifact path is not UTF-8")?;
+    let program =
+      registry.get().0.program(key, || ix_prover::load_program(&canonical))?;
+    let program = program.with_tighter_row_cap(requested_cap)?;
+    Ok(LeanExternal::alloc(&PROGRAM_CLASS, FormalProgram(program)))
+  })
+}
+
+/// `Ix.FormalProver.Program.rowCap : @& Program → IO (Option Nat)`
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_row_cap(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(program.get().0.row_cap().map(records::lean_nat)))
+  })
+}
+
 /// `Ix.FormalProver.Program.identity : @& Program → IO ByteArray`
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_program_identity(

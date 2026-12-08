@@ -172,19 +172,62 @@ def statementTests : LSpec.Spec := do
      (Ix.DynamicLink.deEvalDischargedClaim bytes).toOption == some dc &&
      (match refusalDynamicBytes {} bytes with | .ok (some _) => true | _ => false) &&
      (match refusalDynamicBytes { eval := true } bytes with | .ok none => true | _ => false))
-  itBool "  and a compressed one notes the outer wrap (or withholds theorem on --dev-keys)"
+  itBool "  and a compressed one notes the outer wrap (or withholds theorem on --dev-keys / --dev-srs)"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
       ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
        "outer STARK or legacy pairing layer"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true)
       ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true)
-      ["aggregated_root_checkEnv_sound"])
+      ["aggregated_root_checkEnv_sound"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false true)
+      ["theorem: none", "development-only --dev-srs setup with known trapdoor"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false true)
+      ["aggregated_root_checkEnv_sound"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false true)
+      ["circuitComposed"])
+  itBool "handwritten .aggregate and .compressed false withhold theorems on user axioms, assumptions, assumed binding, literal class, and .check claims"
+    (let axClaim := Ix.Claim.checkEnv { mkCtx () with axioms := some (addr "ax") } (addr "root") none
+     let asmClaim := Ix.Claim.checkEnv (mkCtx ()) (addr "root") (some (addr "leaves"))
+     let assumedClaim := Ix.Claim.checkEnv { mkCtx () with bindingAssumed := true } (addr "root") none
+     let litClaim := Ix.Claim.checkEnv { mkCtx () with literalClass := true } (addr "root") none
+     let checkClaim := Ix.Claim.check (mkCtx ()) (addr "c") none
+     let withholds (c : Ix.Claim) (r : Route) : Bool :=
+       statementSays c (route := r) ["theorem: none"] &&
+       !statementSays c (route := r) ["aggregated_root_checkEnv_sound"] &&
+       !statementSays c (route := r) ["circuitComposed"]
+     [Route.aggregate, Route.compressed false false].all fun r =>
+       withholds axClaim r && withholds asmClaim r && withholds assumedClaim r &&
+       withholds litClaim r && withholds checkClaim r &&
+       statementSays checkClaim (route := r) ["CheckEnv"])
+  itBool "standard .check claims on compiled aggregation/outer and --dynamic-claim routes emit theorem: none (Check vs CheckEnv)"
+    (let has (hay needle : String) : Bool := (hay.splitOn needle).length > 1
+     let checkClaim := Ix.Claim.check (mkCtx ()) (addr "c") none
+     let checkBytes := Ix.Claim.ser checkClaim
+     let routes : List Route := [
+       .aggregate,
+       .compressed false false,
+       .compiledAggregated false false,
+       .compiledAggregated false true,
+       .compiledCompressed false false false false,
+       .compiledCompressed false true true false
+     ]
+     routes.all fun r =>
+       statementSays checkClaim (route := r) ["theorem: none", "CheckEnv"] &&
+       !statementSays checkClaim (route := r) ["aggregated_root_checkEnv_sound"] &&
+       !statementSays checkClaim (route := r) ["CompiledIxVMAggrE2E"] &&
+       !statementSays checkClaim (route := r) ["CompiledIxVMOuterE2E"] &&
+       (match statementDynamicBytes checkBytes (route := r) with
+        | .ok s =>
+          has s "theorem: none" && has s "CheckEnv" &&
+          !has s "aggregated_root_checkEnv_sound" &&
+          !has s "CompiledIxVMAggrE2E" && !has s "CompiledIxVMOuterE2E"
+        | .error _ => false))
   itBool "Route.isDirect distinguishes direct from aggregated/compressed routes"
     (Route.direct.isDirect && (Route.compiledDirect true).isDirect &&
      (Route.compiledDirect false).isDirect &&
      !Route.aggregate.isDirect && !(Route.compressed false).isDirect &&
-     !(Route.compressed true).isDirect &&
+     !(Route.compressed true).isDirect && !(Route.compressed false true).isDirect &&
      !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
      !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
      !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect &&
@@ -293,6 +336,14 @@ def statementTests : LSpec.Spec := do
          | .error _ => false) &&
        (match statementDynamicBytes (Ix.DynamicLink.serDynamicLink dlStmt)
            (route := .compressed true) with
+         | .ok s => has s "theorem: none" && !has s "aggregated_root_dynamicLink_sound"
+         | .error _ => false) &&
+       (match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcClosed)
+           (route := .compressed false true) with
+         | .ok s => has s "theorem: none" && !has s "aggregated_root_linked_checkEnv_sound"
+         | .error _ => false) &&
+       (match statementDynamicBytes (Ix.DynamicLink.serDynamicLink dlStmt)
+           (route := .compressed false true) with
          | .ok s => has s "theorem: none" && !has s "aggregated_root_dynamicLink_sound"
          | .error _ => false)
      okDcCheck && okDcEnv && okLcClosed && okLcOpen && okDl && okUncertDynamic)
@@ -945,7 +996,59 @@ def compiledAggrTests : IO Spec := do
      contains lineHandDev "WARNING: unpinned --dev-keys outer shrinker key" &&
      !contains lineHandDev "aggregated_root_catalog_sound" &&
      contains lineRawDev "Refine.H3.CompiledIxVMAggrE2E" &&
-     !contains lineRawDev "theorem: none")
+     !contains lineRawDev "theorem: none") &&
+    -- Finding 36: single-class literal-class / single-member CheckEnv roots, axiom-bearing
+    -- members, open-condition members, and `catalogMemberRoute` shrunk/--dev-keys propagation
+    (let catRootClaim := Ix.Claim.catalog (addr "cat-members")
+     let singleClassLitRoot := Ix.Claim.checkEnv { mkCtx () with literalClass := true } (addr "r") none
+     let singleMemberRoot := Ix.Claim.checkEnv (mkCtx ()) (addr "r") none
+     let cleanMember := Ix.Claim.checkEnv (mkCtx ()) (addr "m1") none
+     let axiomMember := Ix.Claim.checkEnv { mkCtx () with axioms := some (addr "ax") } (addr "m2") none
+     let litMember := Ix.Claim.checkEnv { mkCtx () with literalClass := true } (addr "m3") none
+     let assumedMember := Ix.Claim.checkEnv { mkCtx () with bindingAssumed := true } (addr "m4") none
+     let noCatalogTheorem (s : String) : Bool :=
+       contains s "theorem: none" &&
+       !contains s "aggregated_root_catalog_sound" &&
+       !contains s "aggr_catalog_VSet" &&
+       !contains s "aggr_catalog_vset" &&
+       !contains s "CompiledIxVM"
+     let ctxs := [(vcHand, false, false), (vcHand, true, false), (vcCert, false, false),
+       (vcCert, true, false), (vcCert, true, true), (vcFixed, false, false), (vcFixed, true, true)]
+     let singleClassWithheld := ctxs.all fun (vc, comp, zk) =>
+       noCatalogTheorem (Ix.Cli.CatalogAggregate.catalogTheoremLine vc comp zk false
+         (expected? := some singleClassLitRoot) (memberClaims := #[cleanMember])) &&
+       noCatalogTheorem (Ix.Cli.CatalogAggregate.catalogTheoremLine vc comp zk false
+         (expected? := some singleMemberRoot) (memberClaims := #[cleanMember]))
+     let axiomsWithheld := ctxs.all fun (vc, comp, zk) =>
+       noCatalogTheorem (Ix.Cli.CatalogAggregate.catalogTheoremLine vc comp zk false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember, axiomMember])) &&
+       noCatalogTheorem (Ix.Cli.CatalogAggregate.catalogTheoremLine vc comp zk false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember, litMember])) &&
+       noCatalogTheorem (Ix.Cli.CatalogAggregate.catalogTheoremLine vc comp zk false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember, assumedMember]))
+     let cleanCatalogAdmitted :=
+       contains (Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert false false false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember]))
+         "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
+       contains (Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand false false false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember]))
+         "aggregated_root_catalog_sound"
+     let handDevRoute := Ix.Cli.CatalogAggregate.catalogMemberRoute none true false true
+     let compDevRoute := Ix.Cli.CatalogAggregate.catalogMemberRoute (some vcCert) true true true
+     let compZkRoute := Ix.Cli.CatalogAggregate.catalogMemberRoute (some vcCert) true true false
+     let memberRouteOk :=
+       handDevRoute == .compressed true false &&
+       compDevRoute == .compiledCompressed false true false true &&
+       compZkRoute == .compiledCompressed false true false false &&
+       statementSays cleanMember (route := handDevRoute)
+         ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
+       !statementSays cleanMember (route := handDevRoute) ["aggregated_root_checkEnv_sound"] &&
+       statementSays cleanMember (route := compDevRoute)
+         ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
+       !statementSays cleanMember (route := compDevRoute) ["123-bit classical byte-ROM"] &&
+       statementSays cleanMember (route := compZkRoute)
+         ["CompiledIxVMOuterE2E", "outerVerify_zk_sound_bits_123_7"]
+     singleClassWithheld && axiomsWithheld && cleanCatalogAdmitted && memberRouteOk)
 
   -- 7b. Wave 5: 3-stage Catalog shrunk-STARK `CompressCmd.checkInput` + `admitForCompress`
   let catalogClaim : Ix.Claim := .catalog (addr "catalog-members")

@@ -42,6 +42,11 @@ def ShardBoundsLeaf : Prop :=
 
 /-! ## What acceptance fixes -/
 
+private theorem ite_batch_ok {c : Bool} {r : VerifyBatchOut}
+    (h : (if c = true then { ok := 0, claims := .nil } else r).ok = 1) :
+    c = false ∧ r.ok = 1 := by
+  cases c <;> simp_all
+
 theorem verifyBatch_accept {S : SysKey} {B : BatchProof}
     (h : (verifyBatchWithFloor 1 S B).ok = 1) :
     shardHeaderListLen B.headers ≤ 65536 ∧
@@ -56,11 +61,21 @@ theorem verifyBatch_accept {S : SysKey} {B : BatchProof}
         (messagesAcc extZero B.messages (batchChallenges S B.headers B.messages B.pinned).lch
           (batchChallenges S B.headers B.messages B.pinned).fch).lastAcc).ok ≠ 0 := by
   unfold verifyBatchWithFloor at h
-  dsimp only at h
-  split_ifs at h
-  simp at h
-  simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or, not_lt, bne_iff_ne, ne_eq] at *
-  refine ⟨by omega, by omega, by assumption, by assumption, by tauto⟩
+  dsimp +zetaHave only at h
+  obtain ⟨h1, h⟩ := ite_batch_ok h
+  obtain ⟨h2, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨h7, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨h10, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨h12, _⟩ := ite_batch_ok h
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not, bne_eq_false_iff_eq] at h1 h2 h7 h10 h12
+  exact ⟨by omega, h2, h7, h10, h12.1⟩
 
 theorem verifyShards_accept {S : SysKey} {inp : ByteList} {lch fch z0 : ExtGl} :
     ∀ (H : ShardHeaderList) (P : ShardProofList) (N : OpenedRound) (shard : Nat) (acc : ExtGl),

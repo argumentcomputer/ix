@@ -1018,6 +1018,7 @@ mod tests {
 
   fn sample_v6_vk_bytes() -> Vec<u8> {
     use aiur::trace::stark::{MEMSEG, Parameters};
+    const ROM_CHANNEL: u64 = 2;
     use multi_stark::{
       expr::Expr,
       lookup::Lookup,
@@ -1028,38 +1029,53 @@ mod tests {
     };
     let cp = Parameters::DEFAULT.commitment();
     let fp = Parameters::DEFAULT.fri();
-    let channel = Val::from_u64(MEMSEG);
     let (system, _pk) = System::new(
       GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
-      [(2usize, 4usize), (1, 2)].into_iter().map(|(width, height)| {
+      [
+        // Canonical scalar segmented `<ROM:2>` (`main_width = 5`, non-preprocessed).
         CircuitInputs {
-          main_width: width + 3,
-          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; height])),
+          main_width: 5,
           lookups: vec![
             Lookup::pull(
-              if width == 2 { Expr::main(2) } else { Val::ZERO.into() },
-              vec![Expr::main(0), Expr::main(1)],
+              Expr::main(0),
+              vec![
+                Val::from_u64(ROM_CHANNEL).into(),
+                Val::from_u64(2).into(),
+                Expr::main(2),
+                Expr::main(3),
+                Expr::main(4),
+              ],
             ),
             Lookup::push(
-              Expr::main(2),
+              Expr::main(1),
               vec![
-                channel.into(),
-                Val::from_usize(width).into(),
-                Val::ZERO.into(),
+                Val::from_u64(MEMSEG).into(),
+                Val::from_u64(2).into(),
+                Expr::main(2),
               ],
             ),
             Lookup::pull(
-              Expr::main(2),
+              Expr::main(1),
               vec![
-                channel.into(),
-                Val::from_usize(width).into(),
-                Expr::main(3),
+                Val::from_u64(MEMSEG).into(),
+                Val::from_u64(2).into(),
+                Expr::main(2) + Expr::constant(Val::ONE),
               ],
             ),
           ],
           ..Default::default()
-        }
-      }),
+        },
+        // Read-only fixed table (`preprocessed_height = 2`, args only read Preprocessed).
+        CircuitInputs {
+          main_width: 1,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 2])),
+          lookups: vec![Lookup::pull(
+            Expr::main(0),
+            vec![Val::from_u64(3).into(), Expr::preprocessed(0)],
+          )],
+          ..Default::default()
+        },
+      ],
     );
     stark_key::to_bytes(&system, cp, fp)
   }
@@ -1167,12 +1183,24 @@ mod tests {
     let mut degrees = Vec::with_capacity(nodes.len());
     for &(tag, payload) in nodes {
       let (node, deg): (multi_stark::graph::Node<Val>, u32) = match tag {
+        2 => (multi_stark::graph::Node::Public(u32::from(payload[0])), 0),
         5 => (multi_stark::graph::Node::IsTransition, 0),
         12 => {
           let col = u16::from_le_bytes([payload[0], payload[1]]);
           (
             multi_stark::graph::Node::Var(multi_stark::expr::ColRef {
               source: multi_stark::expr::Source::Main,
+              offset: multi_stark::expr::RowOffset::Current,
+              index: u32::from(col),
+            }),
+            1,
+          )
+        },
+        14 => {
+          let col = u16::from_le_bytes([payload[0], payload[1]]);
+          (
+            multi_stark::graph::Node::Var(multi_stark::expr::ColRef {
+              source: multi_stark::expr::Source::Stage2,
               offset: multi_stark::expr::RowOffset::Current,
               index: u32::from(col),
             }),
@@ -1286,6 +1314,27 @@ mod tests {
     let err4 = validate_external_vk_v6(&atk4)
       .expect_err("Attack 4 (zetaBound > ROUND_BUDGET) must be rejected");
     assert!(err4.contains("pinning false"), "{err4}");
+
+    // Attack 5 (Finding 30): `Public(0)` inside `zeros` (`zeros = [0]`),
+    // unused `Public(0)` before plain `zeros = [1]`, and unused `Stage2(0)`
+    // before plain `zeros = [1]` MUST all be rejected by `validate_external_vk_v6`!
+    let pub0 = [0u8];
+    let atk5a = build_raw_v6_vk(1, 0, 0, 0, &[(2, &pub0)], &[0]);
+    let err5a = validate_external_vk_v6(&atk5a)
+      .expect_err("Attack 5a (Public(0) in zeros) must be rejected");
+    assert!(err5a.contains("constraintsPlainOk"), "{err5a}");
+
+    let atk5b =
+      build_raw_v6_vk(1, 0, 0, 1, &[(2, &pub0), (12, &idx0)], &[1]);
+    let err5b = validate_external_vk_v6(&atk5b)
+      .expect_err("Attack 5b (unused Public(0) before zeros) must be rejected");
+    assert!(err5b.contains("constraintsPlainOk"), "{err5b}");
+
+    let atk5c =
+      build_raw_v6_vk(1, 0, 0, 1, &[(14, &idx0), (12, &idx0)], &[1]);
+    let err5c = validate_external_vk_v6(&atk5c)
+      .expect_err("Attack 5c (unused Stage2(0) before zeros) must be rejected");
+    assert!(err5c.contains("constraintsPlainOk"), "{err5c}");
   }
 
   /// Regression test for Finding 17A Vector 2 (Shape-17 `aggr_dynamic_link`
@@ -1408,6 +1457,104 @@ mod tests {
     let digest = validate_external_vk_v6(&fixed_map_vk)
       .expect("read-only fixed map table external VK must be accepted");
     assert_eq!(digest, *blake3::hash(&fixed_map_vk).as_bytes());
+
+    // 5. Finding 31 negative controls: appending an inert zero-multiplicity
+    //    `MEMSEG = 16` lookup to `unseg_rom_vk`, `compact_vk`, or `single_vk`,
+    //    or using `Mul(Const(p - 1), count)` on `ROM = 2`, MUST still be
+    //    rejected by `validate_external_vk_v6`!
+    let inert_memseg = || {
+      Lookup::push(
+        Expr::constant(Val::ZERO),
+        vec![
+          Expr::constant(Val::from_u64(aiur::trace::stark::MEMSEG)),
+          Expr::constant(Val::ONE),
+          Expr::constant(Val::ZERO),
+        ],
+      )
+    };
+
+    let unseg_rom_spoof_vk = build_vk(vec![CircuitInputs {
+      main_width: 3,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM_CHANNEL)),
+            Expr::constant(Val::ONE),
+            Expr::main(0),
+            Expr::main(2),
+          ],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    let err = validate_external_vk_v6(&unseg_rom_spoof_vk)
+      .expect_err("unseg_rom_vk + inert MEMSEG spoof must be rejected");
+    assert!(err.contains("unsegmented ROM"), "{err}");
+
+    let mut compact_prep2 = Val::zero_vec(8 * 4);
+    for row in 0..8usize {
+      compact_prep2[row * 4] = Val::ONE;
+      compact_prep2[row * 4 + 2] = Val::from_u64(ROM_CHANNEL);
+      compact_prep2[row * 4 + 3] = Val::from_usize(row);
+    }
+    let compact_spoof_vk = build_vk(vec![CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(compact_prep2, 4)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
+          vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    let err = validate_external_vk_v6(&compact_spoof_vk)
+      .expect_err("compact_vk + inert MEMSEG spoof must be rejected");
+    assert!(err.contains("unsegmented ROM"), "{err}");
+
+    let single_spoof_vk = build_vk(vec![CircuitInputs {
+      main_width: 3,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::preprocessed(0) * Expr::main(0),
+          vec![
+            Expr::preprocessed(0),
+            Expr::constant(Val::ONE) + Expr::main(2),
+          ],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    let err = validate_external_vk_v6(&single_spoof_vk)
+      .expect_err("single_vk + inert MEMSEG spoof must be rejected");
+    assert!(err.contains("unsegmented ROM"), "{err}");
+
+    let neg_one = Val::ZERO - Val::ONE;
+    let mul_neg1_rom_vk = build_vk(vec![CircuitInputs {
+      main_width: 3,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::constant(neg_one) * Expr::main(1),
+        vec![
+          Expr::constant(Val::from_u64(ROM_CHANNEL)),
+          Expr::constant(Val::ONE),
+          Expr::main(0),
+          Expr::main(2),
+        ],
+      )],
+      ..Default::default()
+    }]);
+    let err = validate_external_vk_v6(&mul_neg1_rom_vk)
+      .expect_err("Mul(Const(p-1), count) ROM=2 pull must be rejected");
+    assert!(err.contains("unsegmented ROM"), "{err}");
   }
 
   #[test]

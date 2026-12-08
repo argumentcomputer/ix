@@ -1,4 +1,6 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BatchBasic
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier1
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier2
 import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier3
 
 /-! # The layout of the claimed values at `z₀` (`Refine.StarkVerifier.BatchPins`)

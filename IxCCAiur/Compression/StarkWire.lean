@@ -2858,6 +2858,191 @@ def bytePopcount (b : Nat) : Nat :=
   let b6 := q6 % 2; let b7 := (q6 / 2) % 2
   b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7
 
+/-- Quotient degree `nextPow2(max(md - 1, 1))` for `md ≤ 17` (`StarkVerifier::quotient_degree_of`). -/
+@[circuit_inline]
+def sysQuotientDegreeOf (md : Nat) : Nat :=
+  if md ≤ 2 then 1
+  else if md == 3 then 2
+  else if md ≤ 5 then 4
+  else if md ≤ 9 then 8
+  else if md ≤ 17 then 16
+  else 32
+
+/-- `2^lb` for `lb ∈ {1, 2, 3, 4}`, `0` outside the valid blowup range. -/
+@[circuit_inline]
+def pow2Lb (lb : Nat) : Nat :=
+  if lb == 1 then 2
+  else if lb == 2 then 4
+  else if lb == 3 then 8
+  else if lb == 4 then 16
+  else 0
+
+/-- Recompute node degrees in reverse order (`SystemDeserialize::build_degs`), rejecting any
+`Mul` overflow `≥ 2^32`. -/
+@[circuit_noinline]
+def sysBuildDegs (nodes : SysNodeList) (ds : NatList) (idx : Nat) : ParseNatList :=
+  match nodes with
+  | .nil => { ok := 1, val := ds, rest := .nil }
+  | .cons nd rest =>
+    let d := vkNodeDegree nd ds idx
+    let overflow := match nd with
+      | .mul _ _ => decide (d ≥ 4294967296)
+      | _ => false
+    if overflow then { ok := 0, val := .nil, rest := .nil }
+    else sysBuildDegs rest (.cons d ds) (idx + 1)
+termination_by structural nodes
+
+/-- True `IsTransition`-degree-1 contribution capped at `cap` (`SystemDeserialize::node_tdeg`). -/
+@[circuit_noinline]
+def sysNodeTdeg (nd : SysNode) (ts : NatList) (idx cap : Nat) : Nat :=
+  match nd with
+  | .isTransition => 1
+  | .add a b | .sub a b => max (vkPrior ts idx a) (vkPrior ts idx b)
+  | .mul a b =>
+    let s := vkPrior ts idx a + vkPrior ts idx b
+    if s < cap then s else cap
+  | .neg a => vkPrior ts idx a
+  | _ => 0
+
+@[circuit_noinline]
+def sysBuildTdegs (nodes : SysNodeList) (ts : NatList) (idx cap : Nat) : NatList :=
+  match nodes with
+  | .nil => ts
+  | .cons nd rest =>
+    let d := sysNodeTdeg nd ts idx cap
+    sysBuildTdegs rest (.cons d ts) (idx + 1) cap
+termination_by structural nodes
+
+/-- `1` iff node `nd` transitively references a `Stage2` column (`SystemDeserialize::node_has_s2`). -/
+@[circuit_noinline]
+def sysNodeHasS2 (nd : SysNode) (s2s : NatList) (idx : Nat) : Nat :=
+  match nd with
+  | .var s _ _ => if s == 2 then 1 else 0
+  | .add a b | .sub a b | .mul a b =>
+    if vkPrior s2s idx a == 1 || vkPrior s2s idx b == 1 then 1 else 0
+  | .neg a => vkPrior s2s idx a
+  | _ => 0
+
+@[circuit_noinline]
+def sysBuildS2Flags (nodes : SysNodeList) (s2s : NatList) (idx : Nat) : NatList :=
+  match nodes with
+  | .nil => s2s
+  | .cons nd rest =>
+    let f := sysNodeHasS2 nd s2s idx
+    sysBuildS2Flags rest (.cons f s2s) (idx + 1)
+termination_by structural nodes
+
+/-- Check every zero constraint (`SystemDeserialize::check_zeros`): node id `< n`, no `Stage2`
+dependency, `tdeg < cap`, returning the maximum user constraint degree. -/
+@[circuit_noinline]
+def sysCheckZeros (zeros degs tdegs s2s : NatList) (n cap acc : Nat) : ParseNat :=
+  match zeros with
+  | .nil => { ok := 1, val := acc, rest := .nil }
+  | .cons z rest =>
+    if z ≥ n || vkPrior s2s n z != 0 || vkPrior tdegs n z ≥ cap then
+      { ok := 0, val := 0, rest := .nil }
+    else
+      sysCheckZeros rest degs tdegs s2s n cap (max acc (vkPrior degs n z))
+termination_by structural zeros
+
+structure LookupGroupPass1Out where
+  ok : Nat
+  after : SysLookupList
+  mds : NatList
+  total : Nat
+  deriving BEq, DecidableEq, Repr
+
+@[circuit_noinline]
+def sysArgsMaxDeg (args degs : NatList) (n acc : Nat) : ParseNat :=
+  match args with
+  | .nil => { ok := 1, val := acc, rest := .nil }
+  | .cons a rest =>
+    if a ≥ n then { ok := 0, val := 0, rest := .nil }
+    else sysArgsMaxDeg rest degs n (max acc (vkPrior degs n a))
+termination_by structural args
+
+@[circuit_noinline]
+def sysLookupGroupPass1 (lks : SysLookupList) (rem : Nat) (degs : NatList) (n sum : Nat) :
+    LookupGroupPass1Out :=
+  match rem with
+  | 0 => { ok := 1, after := lks, mds := .nil, total := sum }
+  | rem' + 1 =>
+    match lks with
+    | .nil => { ok := 1, after := .nil, mds := .nil, total := sum }
+    | .cons lk rest =>
+      let rmd := sysArgsMaxDeg lk.args degs n 0
+      let s1 := sum + rmd.val
+      if rmd.ok == 0 || s1 ≥ 4294967296 then { ok := 0, after := .nil, mds := .nil, total := 0 }
+      else
+        let t := sysLookupGroupPass1 rest rem' degs n s1
+        { ok := t.ok, after := t.after, mds := .cons rmd.val t.mds, total := t.total }
+termination_by structural rem
+
+@[circuit_noinline]
+def sysLookupGroupPass2 (lks : SysLookupList) (mds degs : NatList) (n total best : Nat) :
+    ParseNat :=
+  match mds with
+  | .nil => { ok := 1, val := best, rest := .nil }
+  | .cons mdL mrest =>
+    match lks with
+    | .nil => { ok := 0, val := 0, rest := .nil }
+    | .cons lk lrest =>
+      if lk.multNode ≥ n then { ok := 0, val := 0, rest := .nil }
+      else
+        let term := vkPrior degs n lk.multNode + (total - mdL)
+        if term ≥ 4294967296 then { ok := 0, val := 0, rest := .nil }
+        else sysLookupGroupPass2 lrest mrest degs n total (max best term)
+termination_by structural mds
+
+@[circuit_noinline]
+def sysDeriveLookupDegFuel : Nat → SysLookupList → Nat → NatList → Nat → Nat → ParseNat
+  | _, .nil, _, _, _, best => { ok := 1, val := best, rest := .nil }
+  | 0, .cons _ _, _, _, _, _ => { ok := 0, val := 0, rest := .nil }
+  | fuel + 1, lks@(.cons _ _), k, degs, n, best =>
+    let p1 := sysLookupGroupPass1 lks k degs n 0
+    let prodTerm := p1.total + 1
+    if p1.ok == 0 || prodTerm ≥ 4294967296 then { ok := 0, val := 0, rest := .nil }
+    else
+      let b1 := max best prodTerm
+      let p2 := sysLookupGroupPass2 lks p1.mds degs n p1.total b1
+      if p2.ok == 0 then { ok := 0, val := 0, rest := .nil }
+      else sysDeriveLookupDegFuel fuel p1.after k degs n p2.val
+termination_by structural fuel => fuel
+
+/-- Exact `SystemDeserialize::validate_sys_circuit`: recomputes `expected_max_deg` from user
+constraints and grouped LogUp lookups, rejects any `Stage2` column reachable from `zeros`, and
+enforces `quotientFits` with true `IsTransition` degree `1`. -/
+@[circuit_noinline]
+def validateSysCircuit (nodes : SysNodeList) (ncount : Nat) (zeros : NatList)
+    (lks : SysLookupList) (k md : Nat) : Nat :=
+  let qd := sysQuotientDegreeOf md
+  let cap := qd + 1
+  if md ≥ cap + 1 then 0
+  else
+    let degs := sysBuildDegs nodes .nil 0
+    if degs.ok == 0 then 0
+    else
+      let tdegs := sysBuildTdegs nodes .nil 0 cap
+      let s2s := sysBuildS2Flags nodes .nil 0
+      let userMd := sysCheckZeros zeros degs.val tdegs s2s ncount cap 0
+      if userMd.ok == 0 then 0
+      else
+        let lkpMd := sysDeriveLookupDegFuel (sysLookupListLen lks) lks k degs.val ncount 1
+        if lkpMd.ok == 0 then 0
+        else
+          let expectedMd := max userMd.val lkpMd.val
+          if md == expectedMd then 1 else 0
+
+/-- Exact `SystemDeserialize::assert_circuits_qd_ok`: every circuit's quotient degree fits
+in `2^log_blowup`. -/
+@[circuit_noinline]
+def assertCircuitsQdOk (circuits : SysCircuitList) (maxQd : Nat) : Nat :=
+  match circuits with
+  | .nil => 1
+  | .cons circ rest =>
+    if sysQuotientDegreeOf circ.maxDegree ≤ maxQd then assertCircuitsQdOk rest maxQd else 0
+termination_by structural circuits
+
 /-- Exact `SystemDeserialize::read_sys_circuit` (branchless `ok` chaining -> O(1) join points). -/
 @[circuit_noinline]
 def readSysCircuit (s : ByteList) : ParseCircuit :=
@@ -2874,7 +3059,7 @@ def readSysCircuit (s : ByteList) : ParseCircuit :=
   let phPop :=
     bytePopcount rph.limb.b0 + bytePopcount rph.limb.b1 +
     bytePopcount rph.limb.b2 + bytePopcount rph.limb.b3
-  if hdrOk == 0 || rk.val == 0 || rk.val ≥ 9 || rlp.val > rnc.val ||
+  if hdrOk == 0 || rmw.val == 0 || rk.val == 0 || rk.val ≥ 9 || rlp.val > rnc.val ||
       !prepZeroMatch || phPop > 1 then bad
   else
     let rnodes := readSysNodesN rlp.rest rnc.val 0
@@ -2883,7 +3068,7 @@ def readSysCircuit (s : ByteList) : ParseCircuit :=
     let rlc := readU16LE rzeros.rest
     let rlks := readSysLookupsN rlc.rest rlc.val
     let bodyOk := rnodes.ok * rzc.ok * rzeros.ok * rlc.ok * rlks.ok
-    if bodyOk == 0 then bad
+    if bodyOk == 0 || validateSysCircuit rnodes.val rnc.val rzeros.val rlks.val rk.val rmd.val == 0 then bad
     else
       let groups := lookupGroupsCount rlc.val 0 rk.val
       let gslots := if groups == 0 then 1 else groups
@@ -3052,7 +3237,9 @@ def readSystem (s : ByteList) : ParseSysKey :=
       | .cons _ _ => bad
       | .nil =>
         if trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
-        digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 then bad else
+        digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 ||
+        rParams.val.logBlowup < 1 || rParams.val.logBlowup > 4 ||
+        assertCircuitsQdOk rCircs.val (pow2Lb rParams.val.logBlowup) == 0 then bad else
         let l0 := u64Zero
         let l1 : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
         let l2 : U64Bytes := { b0 := 2, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -3070,6 +3257,64 @@ def readSystem (s : ByteList) : ParseSysKey :=
               prepCommit := rCommit.val
               prepIndices := rIdxs.val }
           rest := .nil }
+
+/-! ### Strict Plain-Constraint & Column-Bound Admission (`Admissible.constraintsPlainOk` + `nodeBoundsOk`) -/
+
+/-- True iff `nd` is allowed in the plain prefix (`CertiFri.Stark.Admissible.plainPrefixLen`):
+excludes BOTH `Stage2` columns (`src == 2`) AND `Public(_)` nodes. -/
+@[circuit_inline]
+def nodePlainOk : SysNode → Bool
+  | .pub _ => false
+  | .var s _ _ => s != 2
+  | _ => true
+
+/-- Length of the longest leading prefix of `nodes` containing no `Stage2` or `Public(_)` node
+(exact mirror of `CertiFri.Stark.Admissible.plainPrefixLen`). -/
+@[circuit_noinline]
+def plainPrefixLenAux : SysNodeList → Nat → Nat
+  | .nil, acc => acc
+  | .cons nd rest, acc =>
+    if nodePlainOk nd then plainPrefixLenAux rest (acc + 1) else acc
+termination_by structural ns => ns
+
+/-- Exact column and public-index bounds (`Public < 12`, `Var < pw / mw / s2w`). -/
+@[circuit_inline]
+def nodeColBoundsOk (pw mw s2w : Nat) : SysNode → Bool
+  | .pub idx => decide (idx < 12)
+  | .var s _ col =>
+    if s == 0 then decide (col < pw)
+    else if s == 1 then decide (col < mw)
+    else if s == 2 then decide (col < s2w)
+    else false
+  | _ => true
+
+@[circuit_noinline]
+def nodesColBoundsOk (pw mw s2w : Nat) : SysNodeList → Bool
+  | .nil => true
+  | .cons nd rest => nodeColBoundsOk pw mw s2w nd && nodesColBoundsOk pw mw s2w rest
+termination_by structural ns => ns
+
+/-- Exact CertiFRI `Admissible.constraintsPlainOk` (`∀ z ∈ zeros, z < plainPrefixLen nodes`,
+forbidding BOTH `Stage2` AND `Public(_)` in `zeros` or placed before any zero root) combined with
+`KeyCircuit.nodeBoundsOk` (`Public < 12`, `Var < pw / mw / s2w`). -/
+@[circuit_noinline]
+def circuitPlainBoundsOk (c : SysCircuit) : Bool :=
+  nodesColBoundsOk c.prepWidth c.mainWidth c.stage2Width c.nodes &&
+    vkIdsBelow c.zeros (plainPrefixLenAux c.nodes 0)
+
+@[circuit_noinline]
+def circuitsPlainBoundsOk : SysCircuitList → Bool
+  | .nil => true
+  | .cons c rest => circuitPlainBoundsOk c && circuitsPlainBoundsOk rest
+termination_by structural cs => cs
+
+/-- Strict key decoder combining `readSystem` (exact deployed `SystemDeserialize::read_system`
+parity) with `circuitsPlainBoundsOk` (`Admissible.constraintsPlainOk` + `Var`/`Public` bounds). -/
+@[circuit_noinline]
+def readSystemStrict (s : ByteList) : ParseSysKey :=
+  let r := readSystem s
+  if r.ok == 1 && circuitsPlainBoundsOk r.val.circuits then r
+  else { ok := 0, val := dummySysKey, rest := .nil }
 
 /-! ### Exact `Claims` Deserializer (`StarkVerifier::read_claims` & `compress_wrap.rs::decode_claims`) -/
 
@@ -3924,7 +4169,7 @@ private def mkPinTestSysBytes (pinning : Nat) : ByteList :=
   let nodes : SysNodeList :=
     .cons (.var 1 0 0) (.cons (.const (glPrime - 7)) (.cons (.sub 0 1) .nil))
   let circ : SysCircuit :=
-    { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 2
+    { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 1
       lookups := .nil, lookupGroupSize := 1, mainWidth := 1, prepWidth := 0
       prepHeight := 0, stage2Width := 3 }
   let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 0 .nil).bytes
@@ -3968,7 +4213,7 @@ private def mkPrepTestSysBytes (pw ph : Nat) (oc : OptCommit) (oi : OptIdx) : By
   let nodes : SysNodeList :=
     .cons (.var 1 0 0) (.cons (.const (glPrime - 7)) (.cons (.sub 0 1) .nil))
   let circ : SysCircuit :=
-    { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 2
+    { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 1
       lookups := .nil, lookupGroupSize := 1, mainWidth := 1, prepWidth := pw
       prepHeight := ph, stage2Width := 3 }
   let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 0 .nil).bytes
@@ -3993,5 +4238,122 @@ private def sampleClaimsBytes : ByteList :=
 #guard (readClaims sampleClaimsBytes).ok == 1
 #guard (readClaims (byteListAppend sampleClaimsBytes (.cons 1 .nil))).ok == 0 -- trailing byte
 #guard (readClaims (encodeClaims (.cons (.cons (u64BytesOfNat glPrime) .nil) .nil))).ok == 0 -- non-canonical >= p_GL
+
+-- 6. Finding 21 P0 circuit-graph soundness & F35 strict plain-bounds negative `#guard` controls
+private def encodeSysCircuitPrefix0Onto (c : SysCircuit) (tail : ByteList) : ByteList :=
+  let nc := sysNodeListLen c.nodes
+  let zc := natListLen c.zeros
+  let lc := sysLookupListLen c.lookups
+  encodeU16LEOnto c.mainWidth
+    (encodeU16LEOnto c.prepWidth
+      (encodeU32LEOnto c.prepHeight
+        (encodeU16LEOnto c.maxDegree
+          (.cons (c.lookupGroupSize % 256)
+            (encodeU16LEOnto nc
+              (encodeU16LEOnto 0
+                (encodeSysNodesOnto c.nodes
+                  (encodeU16LEOnto zc
+                    (encodeNodeIdsOnto c.zeros
+                      (encodeU16LEOnto lc
+                        (encodeSysLookupsOnto c.lookups tail)))))))))))
+
+private def mkGraphTestSysBytes (lb mw md : Nat) (nodes : SysNodeList) (nc : Nat)
+    (zeros : NatList) : ByteList :=
+  let params : SysParams :=
+    { logBlowup := lb, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
+      numQueries := 128, commitPowBits := 0, queryPowBits := 20, pinning := 1 }
+  let circ : SysCircuit :=
+    { nodes := nodes, nodeCount := nc, zeros := zeros, maxDegree := md
+      lookups := .nil, lookupGroupSize := 1, mainWidth := mw, prepWidth := 0
+      prepHeight := 0, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ 0 0 .nil).bytes
+  encodeU16LEOnto 7
+    (encodeU16LEOnto 3
+      (encodeU16LEOnto 1
+        (digestBytesOnto vk
+          (encodeU16LEOnto params.logBlowup
+            (encodeU16LEOnto params.capHeight
+              (encodeU16LEOnto params.logFinalPolyLen
+                (encodeU16LEOnto params.maxLogArity
+                  (encodeU16LEOnto params.numQueries
+                    (encodeU16LEOnto params.commitPowBits
+                      (encodeU16LEOnto params.queryPowBits
+                        (encodeU16LEOnto params.pinning
+                          (encodeU16LEOnto 1
+                            (encodeSysCircuitPrefix0Onto circ
+                              (encodeOptCommitOnto .noCommit
+                                (encodeOptIdxsOnto (.cons .noIdx .nil) .nil)))))))))))))))
+
+-- Positive control: valid deg-2 circuit at `lb = 2` passes BOTH `readSystem` and `readSystemStrict`
+private def validDeg2Key : ByteList :=
+  mkGraphTestSysBytes 2 1 2
+    (.cons (.var 1 0 0) (.cons (.mul 0 0) .nil)) 2 (.cons 1 .nil)
+#guard (readSystem validDeg2Key).ok == 1
+#guard (readSystemStrict validDeg2Key).ok == 1
+
+-- P0 Forgery 1: `maxDegree = 10` at `lb = 2` (`qd = 16 > 4 = 2^2`, LDE coset aliasing) REJECTED!
+private def forgedDeg10Nodes : SysNodeList :=
+  .cons (.var 1 0 0)
+    (.cons (.mul 0 0)      -- deg 2
+      (.cons (.mul 1 1)    -- deg 4
+        (.cons (.mul 2 2)  -- deg 8
+          (.cons (.mul 3 1) .nil)))) -- deg 10
+private def forgedDeg10Lb2Key : ByteList :=
+  mkGraphTestSysBytes 2 1 10 forgedDeg10Nodes 5 (.cons 4 .nil)
+#guard (readSystem forgedDeg10Lb2Key).ok == 0
+
+-- P0 Forgery 2: under-declared `maxDegree = 2` on a deg-5 constraint REJECTED!
+private def forgedDeg5As2Nodes : SysNodeList :=
+  .cons (.var 1 0 0)
+    (.cons (.mul 0 0)      -- deg 2
+      (.cons (.mul 1 1)    -- deg 4
+        (.cons (.mul 2 0) .nil))) -- deg 5
+private def forgedDeg5As2Key : ByteList :=
+  mkGraphTestSysBytes 2 1 2 forgedDeg5As2Nodes 4 (.cons 3 .nil)
+#guard (readSystem forgedDeg5As2Key).ok == 0
+
+-- P0 Forgery 3: `IsTransition^2` exceeds `quotientFits` (`tdeg = 2 >= cap = 2` at `md = 1`) REJECTED!
+private def forgedIsTransSqKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons .isTransition (.cons (.mul 0 0) (.cons (.var 1 0 0) (.cons (.mul 1 2) .nil))))
+    4 (.cons 3 .nil)
+#guard (readSystem forgedIsTransSqKey).ok == 0
+
+-- P0 Forgery 4: `Stage2` var in `zeros` REJECTED!
+private def forgedStage2ZeroKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons (.var 2 0 0) .nil) 1 (.cons 0 .nil)
+#guard (readSystem forgedStage2ZeroKey).ok == 0
+
+-- P0 Forgery 5: `mainWidth = 0` REJECTED!
+private def forgedMainWidth0Key : ByteList :=
+  mkGraphTestSysBytes 2 0 1
+    (.cons (.const 0) .nil) 1 (.cons 0 .nil)
+#guard (readSystem forgedMainWidth0Key).ok == 0
+
+-- F35 Strict Controls (`readSystemStrict` / `circuitsPlainBoundsOk`):
+-- (a) `Public(6)` inside `zeros` REJECTED!
+private def forgedPublicZeroKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons (.var 1 0 0) (.cons (.pub 6) (.cons (.sub 0 1) .nil))) 3 (.cons 2 .nil)
+#guard (readSystemStrict forgedPublicZeroKey).ok == 0
+
+-- (b) Unused `Public(0)` placed BEFORE a plain zero root (`z = 1 >= plainPrefixLen = 0`) REJECTED!
+private def forgedUnusedPublicBeforeZeroKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons (.pub 0) (.cons (.var 1 0 0) .nil)) 2 (.cons 1 .nil)
+#guard (readSystemStrict forgedUnusedPublicBeforeZeroKey).ok == 0
+
+-- (c) OOB `Public(12)` REJECTED!
+private def forgedOobPublicKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons (.var 1 0 0) (.cons (.pub 12) .nil)) 2 (.cons 0 .nil)
+#guard (readSystemStrict forgedOobPublicKey).ok == 0
+
+-- (d) OOB `Var(1, 0, 1)` when `mainWidth = 1` REJECTED!
+private def forgedOobVarKey : ByteList :=
+  mkGraphTestSysBytes 2 1 1
+    (.cons (.var 1 0 1) .nil) 1 (.cons 0 .nil)
+#guard (readSystemStrict forgedOobVarKey).ok == 0
 
 end StarkWire

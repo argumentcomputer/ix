@@ -240,10 +240,28 @@ theorem circuitRowWeights_ge : ∀ (cs : SysCircuitList) (kcs : List KeyCircuit)
       rw [hrom, ← hc.2.2.1]
       by_cases hph : c.prepHeight = 0
       · have hcp := circuitCallPulls_ge hc
+        dsimp +zetaHave only
         by_cases hp : circuitCallPulls c.nodes c.lookups = 0
-        · simp [hph, hp] at hcp ⊢; omega
-        · simp [hph, hp] at hcp ⊢; omega
-      · simp [hph]
+        · simp only [hph, hp, beq_self_eq_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hcp ⊢
+          by_cases h1 : ((circuitUnsegRomWidth c.nodes c.lookups).fst == 1) = true
+          · simp only [h1, ↓reduceIte]
+            by_cases h2 : (c.mainWidth == 1 + romLanesOf (circuitUnsegRomWidth c.nodes c.lookups).snd *
+                ((circuitUnsegRomWidth c.nodes c.lookups).snd + 2)) = true
+            · simp only [h2, ↓reduceIte]; omega
+            · simp only [h2, Bool.false_eq_true, ↓reduceIte]; omega
+          · simp only [h1, Bool.false_eq_true, ↓reduceIte]; omega
+        · simp only [hph, beq_self_eq_true, bne_self_eq_false, ↓reduceIte,
+            beq_eq_false_iff_ne.mpr hp, Bool.false_eq_true] at hcp ⊢
+          by_cases h1 : ((circuitUnsegRomWidth c.nodes c.lookups).fst == 1) = true
+          · simp only [h1, ↓reduceIte]
+            by_cases h2 : (c.mainWidth == 1 + romLanesOf (circuitUnsegRomWidth c.nodes c.lookups).snd *
+                ((circuitUnsegRomWidth c.nodes c.lookups).snd + 2)) = true
+            · simp only [h2, ↓reduceIte]; omega
+            · simp only [h2, Bool.false_eq_true, ↓reduceIte]; omega
+          · simp only [h1, Bool.false_eq_true, ↓reduceIte]; omega
+      · simp only [beq_eq_false_iff_ne.mpr hph, bne_iff_ne, hph, ne_eq, not_false_eq_true,
+          Bool.false_eq_true, ↓reduceIte]
+        exact Nat.le_refl 1
     | some w =>
       have hrom : Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth? kc = some w := by
         unfold Ix.Cert.MultiStark.Pinned.keyCircuitRomWidth?

@@ -27,9 +27,11 @@ Composes the Track C4 4-hop `<500 KiB` Goldilocks shrinker programs using:
   of the recursive verifier),
 * `MultiStark.Source.pcsMultiArity` (2/4/8-ary FRI folding with
   `max_log_arity ∈ {1, 2, 3}` and `log_final_poly_len ∈ {0, 8}` Horner eval),
-* `MultiStark.Source.starkVerifierOuterHop` (admitting both the inner binary
-  preset and the outer `lb = 4`, `q ∈ {55, 58, 62}`, `qpow ∈ {24, 28, 30}`
-  multi-arity presets),
+* `MultiStark.Source.starkVerifierOuterHop` (admitting strictly the CertiFRI-proved
+  pinned presets: inner binary `lb = 2, lfp = 0, mla = 1, q >= 128, qpow = 20` (`L = 5`)
+  and outer multi-arity `balanced` / `ultraZk` `lb = 4, lfp = 8, mla = 3, cpow = 0,
+  (q, qpow) ∈ {(58, 28), (55, 30)}` (`L ∈ {8, 10}`), with preset row budgets and
+  unified unsegmented-ROM 1-shard enforcement),
 * `FixedHopKey` (mirroring `MultiStark.CompressGLFixed`, embedding a
   predecessor hop's verifying key bytes and digest in fixed tables to eliminate
   in-circuit key-stream hashing on Hop 3 / Hop 4).

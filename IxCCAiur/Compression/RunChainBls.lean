@@ -711,7 +711,7 @@ end Outputs
 
 /-- The policy-byte pair a stage hands to the in-circuit BLAKE3 against the manifest policy. -/
 def policyPair (P : ChainParamsBLS12381) (polB : List UInt8) : KzgWire.ByteList × KzgWire.ByteList :=
-  (uint8ListToByteList (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB)).policy).encode,
+  (uint8ListToByteList (chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB)).policy).encode,
    uint8ListToByteList P.manifest.policy.encode)
 
 /-- The policy-byte pairs of the run (stages 4 and 3). -/
@@ -763,7 +763,7 @@ def L3RunConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 × P.bp
   (∃ (s₄ : Stage4Wit P anchors c) (polB₄ claimsB₄ proofB₄ : List UInt8),
     (extractWidthROM s₄.romWidths s₄.romLayout
       (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
-    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
+    chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₄)).policy =
       P.manifest.policy ∧
     KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
     KzgWire.fListLen (final4 P s₄.key c (polB₄, claimsB₄, proofB₄)).affineWords =
@@ -771,7 +771,7 @@ def L3RunConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 × P.bp
   (∃ (s₃ : Stage3Wit P c) (polB₃ : List UInt8),
     (extractWidthROM s₃.romWidths s₃.romLayout
       (romTracesOf s₃.callableId s₃.cert.plan s₃.fixedMaps s₃.logBlowup s₃.traces)).Valid ∧
-    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃)).policy =
+    chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₃)).policy =
       P.manifest.policy ∧
     KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₃.key.seed s₃.key.circuits s₃.key.fixed = 1) ∧
   (∃ keyB₂ claimsB₂ proofB₂ : List UInt8,
@@ -801,7 +801,7 @@ def L3RunNonRootConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 
   (∃ (s₄ : Stage4Wit P anchors c) (polB₄ claimsB₄ proofB₄ : List UInt8),
     (extractWidthROM s₄.romWidths s₄.romLayout
       (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
-    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
+    chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₄)).policy =
       P.manifest.policy ∧
     KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
     KzgWire.fListLen (final4 P s₄.key c (polB₄, claimsB₄, proofB₄)).affineWords =
@@ -809,7 +809,7 @@ def L3RunNonRootConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 
   (∃ (s₃ : Stage3Wit P c) (polB₃ : List UInt8),
     (extractWidthROM s₃.romWidths s₃.romLayout
       (romTracesOf s₃.callableId s₃.cert.plan s₃.fixedMaps s₃.logBlowup s₃.traces)).Valid ∧
-    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃)).policy =
+    chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₃)).policy =
       P.manifest.policy ∧
     KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₃.key.seed s₃.key.circuits s₃.key.fixed = 1) ∧
   (∃ keyB₂ claimsB₂ proofB₂ : List UInt8,
@@ -879,7 +879,7 @@ next extracted data whenever the stage verifier accepts, and no escape value of 
 collision or a bad fold weight: the non-root conjuncts of the chain conclusion hold and the root
 proof of the run (`rootBytesOf`) is accepted under its key bytes on `c`. -/
 theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainParamsBLS12381)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (anchors : P.bp.G2 × P.bp.G2) (c : List UInt8) (d4 : Data4) (d3 : Data3) (d2 d1 : WrapBytes)
@@ -922,13 +922,14 @@ theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P 
   obtain ⟨_, _, _, _, hPolHash₄, hppOk₄, _, _, _, hpAV₄, hpBV₄, _, hvrOk₄, hfdOk₄, hpairEq₄, haffEq₄⟩ :=
     verifyAccumulatorV1_sound hAcc₄'
   have hpolS₄ := readChainPolicy_sound hppOk₄
-  have hpolEnc₄' : (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄')).policy).encode = polB₄' := by
+  have hpolEnc₄' : (chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₄')).policy).encode = polB₄' := by
     rw [hpolS₄.2.2.2.2.2.2.2.2.2.2]; exact byteListToUInt8List_uint8ListToByteList polB₄'
   have hPolDigEq₄ : KzgWire.blake3HashWords (uint8ListToByteList
-      (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄')).policy).encode) =
+      (chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₄')).policy).encode) =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode) := by
     rw [hpolEnc₄', hPolHash₄, hCfgPol]
-  rcases kzg_policyDigest_binds_or_collision hpolS₄.2.2.2.2.2.2.2.2.2.1 hPinned.policy_wf hPolDigEq₄ with
+  rcases kzg_policyDigest_binds_for_or_collision (curve := .bls12381)
+      (hpolS₄.2.2.2.2.2.2.2.2.2.1 .bls12381 rfl) hPinned.policy_wf hPolDigEq₄ with
     hColPol₄ | hPolEq₄
   · exact (nK ⟨policyPair P polB₄', by simp [kzgPairsOf], hColPol₄⟩).elim
   obtain ⟨hkb₄', hvraV₄, hvrbV₄, _⟩ :=
@@ -975,13 +976,14 @@ theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P 
       s₃.hromCap s₃.hromWidths s₃.hmemWidth s₃.hshaped s₃.hctxEmpty
   obtain ⟨_, _, _, hPolHash₃', hppOk₃', _, _, _, _, hvrOk₃', hfdOk₃', hpairEq₃'⟩ := stepV1_sound hStepOk₃'
   have hpolS₃' := readChainPolicy_sound hppOk₃'
-  have hpolEnc₃' : (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃')).policy).encode = polB₃' := by
+  have hpolEnc₃' : (chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₃')).policy).encode = polB₃' := by
     rw [hpolS₃'.2.2.2.2.2.2.2.2.2.2]; exact byteListToUInt8List_uint8ListToByteList polB₃'
   have hPolDigEq₃ : KzgWire.blake3HashWords (uint8ListToByteList
-      (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃')).policy).encode) =
+      (chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₃')).policy).encode) =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode) := by
     rw [hpolEnc₃', hPolHash₃', hCfgPol]
-  rcases kzg_policyDigest_binds_or_collision hpolS₃'.2.2.2.2.2.2.2.2.2.1 hPinned.policy_wf hPolDigEq₃ with
+  rcases kzg_policyDigest_binds_for_or_collision (curve := .bls12381)
+      (hpolS₃'.2.2.2.2.2.2.2.2.2.1 .bls12381 rfl) hPinned.policy_wf hPolDigEq₃ with
     hColPol₃ | hPolEq₃
   · exact (nK ⟨policyPair P polB₃', by simp [kzgPairsOf], hColPol₃⟩).elim
   obtain ⟨hkb₃', hvraV₃', hvrbV₃', _⟩ :=
@@ -1009,7 +1011,7 @@ theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P 
   have hStage4 : ∃ (s₄ : Stage4Wit P anchors c) (polB₄ claimsB₄ proofB₄ : List UInt8),
       (extractWidthROM s₄.romWidths s₄.romLayout
         (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
-      chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
+      chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₄)).policy =
         P.manifest.policy ∧
       KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
       KzgWire.fListLen (KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams P.cfg s₄.key
@@ -1020,7 +1022,7 @@ theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P 
   have hStage3 : ∃ (s₃ : Stage3Wit P c) (polB₃ : List UInt8),
       (extractWidthROM s₃.romWidths s₃.romLayout
         (romTracesOf s₃.callableId s₃.cert.plan s₃.fixedMaps s₃.logBlowup s₃.traces)).Valid ∧
-      chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃)).policy =
+      chainPolicyToCert (KzgWire.readChainPolicy KzgWire.bls12381CurveParams (uint8ListToByteList polB₃)).policy =
         P.manifest.policy ∧
       KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₃.key.seed s₃.key.circuits s₃.key.fixed = 1 :=
     ⟨s₃, polB₃', hrom₃, hPolEq₃, hkb₃'⟩
@@ -1090,7 +1092,7 @@ theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8} (P 
 `run_chain_core_to_root_bls12381` and the root relation for the root bytes of the run whenever the
 root verifier accepts give the chain conclusion. -/
 theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainParamsBLS12381)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (anchors : P.bp.G2 × P.bp.G2) (c : List UInt8) (d4 : Data4) (d3 : Data3) (d2 d1 : WrapBytes)
@@ -1329,7 +1331,7 @@ theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)
@@ -1559,7 +1561,7 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)
@@ -1684,7 +1686,7 @@ theorem l3_run_chain_sound_bls12381_bits {Ω : Type} [Fintype Ω] {sha256 : List
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (hPinned : ManifestPinned sha256 P.manifest)
+    (hPinned : ManifestPinnedFor .bls12381 sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)

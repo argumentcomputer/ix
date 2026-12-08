@@ -12,8 +12,11 @@ invariants as `multi-stark`'s constraint compiler (`Context::Lookup`, base const
    Every lookup multiplicity and argument root lies strictly inside `lookupPrefixLen ≤ nodes.size`,
    and no node in `[0, lookupPrefixLen)` reads a public value, a row selector
    (`isFirstRow`, `isLastRow`, `isTransition`), or a stage-2 column.
-2. **Base-constraint context (`checkZerosNoStage2`, `checkCompilerContexts`):**
-   No node reachable from any user constraint root in `zeros` reads a stage-2 column.
+2. **Base-constraint context (`checkZerosNoStage2`, `checkConstraintsPlain`, `checkCompilerContexts`):**
+   Every zero root in `zeros` lies strictly inside `plainPrefixLen nodes` (exact
+   `CertiFri.Stark.Admissible.constraintsPlainOk`, rejecting both `Stage2` columns and
+   `Public` inputs in `zeros` as well as any unused `Stage2`/`Public` node placed before a
+   zero root).
 3. **Topological order (`checkTopological`, `SysCircuit.Topological`):**
    Every arithmetic node (`add`, `sub`, `mul`, `neg`) refers strictly to earlier nodes.
 4. **Semantic independence (`sweepGraph_prefix_congr_of_lookupsPlain`,
@@ -189,6 +192,45 @@ def checkLookupPrefix (c : SysCircuit) : Except String Unit := do
       unless a < c.lookupPrefixLen do
         throw s!"lookup arg node {a} exceeds lookup_prefix_len {c.lookupPrefixLen}"
 
+/-- Whether a `GraphNode` is plain in the `CertiFri.Stark.Admissible.nodeIsPlain` sense:
+reads neither a `Stage2` column nor a public value (`publicInput _`). Row selectors
+(`isFirstRow`, `isLastRow`, `isTransition`), constants, preprocessed/main vars, and
+arithmetic ops are plain. -/
+def GraphNode.isPlainAdmissible : GraphNode → Bool
+  | .var .stage2 _ _ => false
+  | .publicInput _ => false
+  | _ => true
+
+/-- Length of the longest prefix of `nodes` whose nodes are all `isPlainAdmissible`
+(exact counterpart of `CertiFri.Stark.Admissible.plainPrefixLen`). -/
+def plainPrefixLen (nodes : Array GraphNode) : Nat :=
+  go 0
+where
+  go (i : Nat) : Nat :=
+    if h : i < nodes.size then
+      if nodes[i].isPlainAdmissible then go (i + 1) else i
+    else
+      nodes.size
+  termination_by nodes.size - i
+
+/-- Executable check for `CertiFri.Stark.Admissible.circuitZerosPlainOk`: every zero root of `c`
+lies strictly inside `plainPrefixLen c.nodes` (rejecting both `Stage2` and `Public` inside `zeros`
+as well as any unused `Stage2`/`Public` node placed before a `zeros` root). -/
+def checkConstraintsPlain (c : SysCircuit) : Bool :=
+  let k := plainPrefixLen c.nodes
+  c.zeros.all fun z => decide (z < k)
+
+/-- Descriptive check enforcing exact `CertiFri.Stark.Admissible.constraintsPlainOk`:
+every root in `zeros` lies strictly inside `plainPrefixLen nodes` (rejecting `Stage2` and
+`Public` in `zeros` and any non-plain node at or before a zero root). -/
+def checkZerosPlainPrefix (nodes : Array GraphNode) (zeros : Array Nat) : Except String Unit := do
+  let k := plainPrefixLen nodes
+  for z in zeros do
+    unless z < nodes.size do
+      throw s!"zero constraint node id {z} out of bounds ({nodes.size})"
+    unless z < k do
+      throw s!"zero constraint node id {z} exceeds plain prefix length {k} (violates Admissible.constraintsPlainOk: stage-2 or public node at or before zero root)"
+
 /-- Check that no node reachable from any root in `zeros` reads a stage-2 column
 (`crates/stark-key/src/lib.rs`, `check_compiler_contexts`). Assumes `nodes` is topological
 (children precede parents), so one descending sweep suffices. -/
@@ -210,14 +252,21 @@ def checkZerosNoStage2 (nodes : Array GraphNode) (zeros : Array Nat) : Except St
         reached := reached.setIfInBounds a true
       | _ => pure ()
 
-/-- Full compiler-context check matching `crates/stark-key/src/lib.rs` (`check_compiler_contexts`):
+/-- Full compiler-context check matching `crates/stark-key/src/lib.rs` (`check_compiler_contexts`)
+and `CertiFri.Stark.Admissible.constraintsPlainOk`:
 1. `checkLookupsPlain c` (lookup prefix nodes and lookup roots), with detailed diagnostics;
-2. `checkZerosNoStage2 c.nodes c.zeros` (no stage-2 column reachable from any zero root). -/
+2. `checkZerosNoStage2 c.nodes c.zeros` (no stage-2 column reachable from any zero root);
+3. `checkZerosPlainPrefix c.nodes c.zeros` & `checkConstraintsPlain c` (every zero root lies
+   strictly inside `plainPrefixLen c.nodes`, excluding both `Stage2` and `Public` in or before
+   `zeros`). -/
 def checkCompilerContexts (c : SysCircuit) : Except String Unit := do
   checkLookupPrefix c
   unless checkLookupsPlain c do
     throw "circuit failed LookupsPlain check"
   checkZerosNoStage2 c.nodes c.zeros
+  checkZerosPlainPrefix c.nodes c.zeros
+  unless checkConstraintsPlain c do
+    throw "circuit failed Admissible.constraintsPlainOk check"
 
 /-- Boolean wrapper around `checkCompilerContexts`. -/
 def compilerContextsOk (c : SysCircuit) : Bool :=
@@ -233,6 +282,29 @@ theorem checkCompilerContexts_implies_checkLookupsPlain {c : SysCircuit}
     cases hlp : checkLookupsPlain c with
     | true => rfl
     | false => simp [hlp, throw, throwThe, MonadExceptOf.throw] at h
+
+theorem checkCompilerContexts_implies_checkConstraintsPlain {c : SysCircuit}
+    (h : checkCompilerContexts c = .ok ()) : checkConstraintsPlain c = true := by
+  unfold checkCompilerContexts at h
+  cases hp : checkLookupPrefix c with
+  | error e => simp [hp, bind, Except.bind] at h
+  | ok u =>
+    simp only [hp, bind, Except.bind] at h
+    cases hlp : checkLookupsPlain c with
+    | false => simp [hlp, throw, throwThe, MonadExceptOf.throw] at h
+    | true =>
+      simp only [hlp, ↓reduceIte] at h
+      cases hz : checkZerosNoStage2 c.nodes c.zeros with
+      | error e => simp [hz] at h
+      | ok _ =>
+        simp only [hz] at h
+        cases hzp : checkZerosPlainPrefix c.nodes c.zeros with
+        | error e => simp [hzp] at h
+        | ok _ =>
+          simp only [hzp] at h
+          cases hcp : checkConstraintsPlain c with
+          | true => rfl
+          | false => simp [hcp, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem checkCompilerContexts_implies_lookupsPlain {c : SysCircuit}
     (h : checkCompilerContexts c = .ok ()) : c.LookupsPlain :=
@@ -676,5 +748,44 @@ theorem checkCertiFriPlainOk_implies {F : Type} {c : CertiFri.Stark.Circuit F}
     have hmem := Array.all_eq_true_iff_forall_mem.mp h.2 l hl
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hmem
     exact ⟨hmem.1, fun a ha => of_decide_eq_true (Array.all_eq_true_iff_forall_mem.mp hmem.2 a ha)⟩
+
+/-! ## Regression Controls: Wave 17 Finding 30 (`Admissible.constraintsPlainOk`) -/
+
+section Finding30LookupsPlainControls
+
+private def f30PublicInZerosCircuit : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
+    zeros := #[2], lookups := #[] }
+
+private def f30UnusedPublicBeforeZeroCircuit : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.publicInput 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30UnusedStage2BeforeZeroCircuit : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+    nodes := #[.var .stage2 .current 0, .var .main .current 0],
+    zeros := #[1], lookups := #[] }
+
+private def f30PlainZeroTrailingPublicCircuit : SysCircuit :=
+  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+    nodes := #[.var .main .current 0, .isTransition, .mul 0 1, .publicInput 0],
+    zeros := #[2], lookups := #[] }
+
+#guard (checkCompilerContexts f30PublicInZerosCircuit).isOk == false
+#guard checkConstraintsPlain f30PublicInZerosCircuit == false
+#guard (checkCompilerContexts f30UnusedPublicBeforeZeroCircuit).isOk == false
+#guard checkConstraintsPlain f30UnusedPublicBeforeZeroCircuit == false
+#guard (checkCompilerContexts f30UnusedStage2BeforeZeroCircuit).isOk == false
+#guard checkConstraintsPlain f30UnusedStage2BeforeZeroCircuit == false
+#guard (checkCompilerContexts f30PlainZeroTrailingPublicCircuit).isOk == true
+#guard checkConstraintsPlain f30PlainZeroTrailingPublicCircuit == true
+
+end Finding30LookupsPlainControls
 
 end Ix.Cert.MultiStark

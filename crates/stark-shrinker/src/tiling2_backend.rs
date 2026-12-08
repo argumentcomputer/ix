@@ -3533,7 +3533,19 @@ impl Tiling2OuterBackend {
     config: Tiling2OuterConfig,
   ) -> Result<Self, String> {
     if config.enforce_security_floor {
-      config.params.check()?;
+      config.params.check_for_pinning(config.stage_1_pinning)?;
+    } else if config.stage_1_pinning
+      && stark_key::security::match_proved_preset(
+        &config.params.commitment(),
+        &config.params.fri(),
+      ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    {
+      return Err(
+        "COMPACT_400KB_FAST is rejected with stage_1_pinning = true \
+         (CertiFRI Preset.pinned .fast = false); use COMPACT_400KB_BALANCED or \
+         ULTRA_COMPACT_400KB_ZK"
+          .into(),
+      );
     }
     if config.mode.is_zk() && config.params.log_blowup < 3 {
       return Err(format!(
@@ -3782,6 +3794,30 @@ impl Tiling2OuterBackend {
         None => System::new(sc, inputs),
       };
       sys.vk_digest = compute_vk_digest::<Val, ExtVal3>(&sys.circuits);
+      if config.stage_1_pinning {
+        let budget = if config.enforce_security_floor {
+          stark_key::admission::admitted_budget(&sys)
+            .map_err(|e| format!("tiling2 pinned system failed admission: {e}"))?
+        } else {
+          stark_key::admission::row_budget_for_params(&sys.circuits, cp, fp)
+        };
+        let System {
+          config: sys_cfg,
+          circuits,
+          preprocessed_commit,
+          preprocessed_indices,
+          vk_digest,
+          vk_digest_64,
+        } = sys;
+        sys = System {
+          config: sys_cfg.with_batch_row_budget(Some(budget)),
+          circuits,
+          preprocessed_commit,
+          preprocessed_indices,
+          vk_digest,
+          vk_digest_64,
+        };
+      }
       let key = config.keep_prover_key.then_some(pk);
       #[cfg(feature = "cuda")]
       if key.is_none() {
@@ -4017,6 +4053,19 @@ impl Tiling2OuterBackend {
           .into(),
       );
     }
+    if self.config.enforce_security_floor {
+      self.config.params.check_pinned()?;
+    } else if stark_key::security::match_proved_preset(
+      &self.config.params.commitment(),
+      &self.config.params.fri(),
+    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    {
+      return Err(
+        "prove_batch_packed rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
+          .into(),
+      );
+    }
     if drop_key_after_prove {
       self.release_fixed_witness_tables();
     }
@@ -4088,6 +4137,19 @@ impl Tiling2OuterBackend {
     if !self.config.stage_1_pinning {
       return Err(
         "prove_batch_execution requires Tiling2OuterConfig::stage_1_pinning = true"
+          .into(),
+      );
+    }
+    if self.config.enforce_security_floor {
+      self.config.params.check_pinned()?;
+    } else if stark_key::security::match_proved_preset(
+      &self.config.params.commitment(),
+      &self.config.params.fri(),
+    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    {
+      return Err(
+        "prove_batch_execution rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
           .into(),
       );
     }
@@ -6398,6 +6460,117 @@ mod tests {
           )),
           "unexpected pinned qrom64 zk over-cap error: {bad_cap_err}"
         );
+      }
+    }
+  }
+
+  /// Finding 18A regression: `Tiling2OuterBackend::new` MUST reject
+  /// `OuterFriParams::COMPACT_400KB_FAST` whenever `stage_1_pinning = true`
+  /// (both with `enforce_security_floor = true` and `false`), while accepting
+  /// `COMPACT_400KB_FAST` for unpinned terminal hops (`stage_1_pinning = false`)
+  /// and accepting `COMPACT_400KB_BALANCED` (`L = 8`) and `ULTRA_COMPACT_400KB_ZK`
+  /// (`L = 10`) with `stage_1_pinning = true` and exact preset row budgets.
+  #[test]
+  fn tiling2_pinned_rejects_fast_and_accepts_balanced_ultra_while_unpinned_accepts_fast()
+  {
+    let rows = 1usize << 9;
+    let mk_layout = || Tiling2Layout {
+      shard_width: 20,
+      shards: 1,
+      shard_fixed_width: 0,
+      caps: vec![],
+      places: rows,
+      ids_per_shard: 1,
+      bound: 1,
+      request: vec![vec![Val::ONE; 20]],
+      code_to_bus: FxHashMap::default(),
+      bus_to_code: FxHashMap::default(),
+      circuits: vec![],
+      templates: vec![],
+      compact: vec![],
+      artifact_blake3: None,
+      kind: Tiling2LayoutKind::SingleCircuit(SingleCircuitSpec {
+        rows,
+        main_width: 2,
+        fixed_width: 1,
+        constituents: vec![],
+        circuit: ParsedCircuit {
+          main_width: 2,
+          fixed_width: 1,
+          constraints: vec![Expr::main(0) - Expr::main(1)],
+          lookups: vec![],
+        },
+      }),
+    };
+    let mk_fixed = || {
+      Tiling2FixedMatrices::SingleCircuit(RowMajorMatrix::new(
+        vec![Val::ZERO; rows],
+        1,
+      ))
+    };
+
+    // Pinned COMPACT_400KB_FAST MUST fail under both enforce_security_floor=true and false.
+    for enforce_security_floor in [true, false] {
+      let cfg = Tiling2OuterConfig {
+        stage_1_pinning: true,
+        keep_prover_key: false,
+        enforce_security_floor,
+        ..Tiling2OuterConfig::new(
+          ShrinkMode::Stark128,
+          OuterFriParams::COMPACT_400KB_FAST,
+        )
+      };
+      let err = Tiling2OuterBackend::new(mk_layout(), mk_fixed(), cfg)
+        .err()
+        .expect("pinned COMPACT_400KB_FAST must be rejected");
+      assert!(
+        err.contains("compact400KBFast") || err.contains("COMPACT_400KB_FAST"),
+        "enforce={enforce_security_floor}: unexpected error: {err}"
+      );
+    }
+
+    // Unpinned terminal COMPACT_400KB_FAST MUST be accepted.
+    let unpinned_fast_cfg = Tiling2OuterConfig {
+      stage_1_pinning: false,
+      keep_prover_key: false,
+      enforce_security_floor: true,
+      ..Tiling2OuterConfig::new(
+        ShrinkMode::Stark128,
+        OuterFriParams::COMPACT_400KB_FAST,
+      )
+    };
+    let unpinned_fast =
+      Tiling2OuterBackend::new(mk_layout(), mk_fixed(), unpinned_fast_cfg)
+        .expect("unpinned terminal COMPACT_400KB_FAST must succeed");
+    assert!(!unpinned_fast.config().stage_1_pinning);
+
+    // Pinned COMPACT_400KB_BALANCED (L=8, C(8,2)=28) and ULTRA_COMPACT_400KB_ZK
+    // (L=10, C(10,2)=45) MUST succeed with exact preset row budgets.
+    for (params, expected_pairs) in [
+      (OuterFriParams::COMPACT_400KB_BALANCED, 28u128),
+      (OuterFriParams::ULTRA_COMPACT_400KB_ZK, 45u128),
+    ] {
+      let cfg = Tiling2OuterConfig {
+        stage_1_pinning: true,
+        keep_prover_key: false,
+        enforce_security_floor: true,
+        ..Tiling2OuterConfig::new(ShrinkMode::Stark128, params)
+      };
+      let backend = Tiling2OuterBackend::new(mk_layout(), mk_fixed(), cfg)
+        .unwrap_or_else(|e| panic!("pinned {params:?} must succeed: {e}"));
+      match &backend.system {
+        Tiling2OuterSystem::Transparent { system, .. } => {
+          assert!(system.config.stage_1_pinning());
+          let budget = system
+            .config
+            .batch_row_budget()
+            .expect("pinned tiling2 backend must set batch_row_budget");
+          assert_eq!(
+            budget.rows,
+            stark_key::admission::ROUND_BUDGET / expected_pairs
+          );
+        },
+        Tiling2OuterSystem::Zk { .. } => unreachable!(),
       }
     }
   }

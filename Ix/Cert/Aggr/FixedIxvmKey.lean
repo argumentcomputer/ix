@@ -382,7 +382,8 @@ private theorem readCircuit_wellFormed {bytes : ByteArray} {pos pos' : Nat} {c :
   obtain ⟨⟨_, p10⟩, _, h10⟩ := except_bind_ok' h9
   obtain ⟨⟨_, p11⟩, _, h11⟩ := except_bind_ok' h10
   obtain ⟨⟨_, _⟩, _, h12⟩ := except_bind_ok' h11
-  cases h12
+  obtain ⟨_, _, h12a⟩ := except_bind_ok' h12
+  cases h12a
   have hpwph : (pw == 0) = (ph == 0) := beq_iff_eq.mp hpwphB
   have hk : 1 ≤ kB.toNat ∧ kB.toNat ≤ 8 := by
     simpa [Bool.and_eq_true, decide_eq_true_eq] using hkB
@@ -501,11 +502,15 @@ theorem parseIxvmKey_invariants {bytes : ByteArray} {pk : ParsedIxvmKey}
   obtain ⟨⟨_, q7⟩, _, hq7⟩ := except_bind_ok' hq6
   obtain ⟨⟨_, q7b⟩, _, hq7b⟩ := except_bind_ok' hq7
   obtain ⟨_, hq7c⟩ := except_unless_bool_ok hq7b
-  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7c
+  obtain ⟨_, hq7d⟩ := except_unless_bool_ok hq7c
+  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7d
   obtain ⟨⟨circuits, q9⟩, hcircs, hq9⟩ := except_bind_ok' hq8
-  obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9
+  obtain ⟨_, _, hq9a⟩ := except_bind_ok' hq9
+  obtain ⟨_, hq9b⟩ := except_unless_bool_ok hq9a
+  obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9b
   obtain ⟨⟨indices, q11⟩, hidx, hq11⟩ := except_bind_ok' hq10
-  obtain ⟨_, hq11a⟩ := except_unless_bool_ok hq11
+  obtain ⟨_, _, hq11_tr⟩ := except_bind_ok' hq11
+  obtain ⟨_, hq11a⟩ := except_unless_bool_ok hq11_tr
   cases hq11a
   obtain ⟨hcSize, hcWf⟩ := readCircuitsGo_spec bytes n q8 (Array.mkEmpty n)
     circuits q9 (fun _ hx => by simp at hx) hcircs
@@ -2008,12 +2013,13 @@ def fixedOodLoopRequiredCalls : List String :=
 def fixedVerifyShardRequiredCalls : List String :=
   ["UInt32::less_than_fields", "StarkVerifier::assert_u64s_zero", "UInt64::is_zero",
    "select_active_fixed", "Transcript::shard_fiat_shamir", "StarkVerifier::claims_acc",
-   "ood_loop_fixed", "Pcs::pcs_fri_verify", "StarkVerifier::last_acc"]
+   "assert_circuits_qd_ok_fixed", "ood_loop_fixed", "Pcs::pcs_fri_verify", "StarkVerifier::last_acc"]
 
 /-- Required calls inside `FixedIxvmKey::verify_batch_fixed`. -/
 def fixedVerifyBatchRequiredCalls : List String :=
   ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed", "assert_row_budget_fixed",
    "StarkVerifier::assert_closure_pairs", "assert_closure_widths_ok_fixed",
+   "assert_unsegmented_rom_shards_ok_fixed",
    "batch_challenges_fixed", "StarkVerifier::messages_acc", "verify_shards_fixed",
    "StarkVerifier::ext_is_zero", "StarkVerifier::batch_claims"]
 
@@ -2055,8 +2061,10 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
     ["FixedIxvmKey::assert_vk_digest", "StarkVerifier::assert_shard_count_ok",
      "FixedIxvmKey::assert_batch_bounds_fixed", "FixedIxvmKey::assert_row_budget_fixed",
      "StarkVerifier::assert_closure_pairs",
-     "FixedIxvmKey::assert_closure_widths_ok_fixed", "FixedIxvmKey::batch_challenges_fixed",
-     "StarkVerifier::ext_is_zero"] 11 &&
+     "FixedIxvmKey::assert_closure_widths_ok_fixed",
+     "FixedIxvmKey::assert_unsegmented_rom_shards_ok_fixed",
+     "FixedIxvmKey::batch_challenges_fixed",
+     "StarkVerifier::ext_is_zero"] 12 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_range"
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
@@ -2078,8 +2086,8 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_vk_digest" [] 8 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "eval_at_fixed" ["key_node"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 27 &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 7 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 28 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 8 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_batch_bounds_fixed"
     ["lookups_ok_fixed", "circuit_row_weights_fixed", "StarkVerifier::batch_rows"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "shard_budget_rows_fixed"
@@ -2093,6 +2101,7 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
      "StarkVerifier::budget_le"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "circuit_row_weights_fixed"
     ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
+     "circuit_unseg_rom_width_fixed",
      "StarkVerifier::call_pull_weight", "Fields::is_zero",
      "StarkVerifier::rom_lanes_of", "circuit_row_weights_fixed"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "circuit_call_pulls_fixed"
@@ -2104,10 +2113,10 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
     ["system_rom_widths_fixed", "StarkVerifier::assert_closure_widths_loop",
      "UInt32::less_than_fields"] 1 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "circuit_row_weights"
-    ["circuit_memseg_width", "circuit_call_pulls", "call_pull_weight",
+    ["circuit_memseg_width", "circuit_call_pulls", "circuit_unseg_rom_width", "call_pull_weight",
      "Fields::is_zero", "rom_lanes_of", "circuit_row_weights"] 1 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 9 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 29
 
 private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → Bool) (q : α → Bool)
     (hpq : ∀ a, p (g a) = q a) (xs : List α) :
@@ -2519,8 +2528,8 @@ theorem aggregateSourceFixedTemplate_ast_pinned :
   have hbase := aggregateSource_ast_pinned
   unfold AggregateProgramAstPinned at hbase
   simp only [Bool.and_eq_true] at hbase
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hIxAggr, hParseRange⟩, _⟩, hSecEnv⟩, hCodec⟩, hBridge⟩, hDynLink⟩, hDisOut⟩,
-    hDisEval⟩, hNoParseEval⟩, hVerBatch⟩, hVerShard⟩ := hbase
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hIxAggr, hParseRange⟩, _⟩, hSecEnv⟩, hCodec⟩, hBridge⟩, hDynLink⟩, hDisOut⟩,
+    hDisEval⟩, hNoParseEval⟩, _⟩, _⟩, hVerBatch⟩, hVerShard⟩ := hbase
   unfold FixedIxvmAggregateProgramAstPinned
   simp only [Bool.and_eq_true]
   repeat' (apply And.intro)
@@ -2823,6 +2832,7 @@ theorem mutated_fixed_drop_klane_weight_fails_pin :
   have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight
       "FixedIxvmKey" "circuit_row_weights_fixed"
       ["key_circuit", "circuit_memseg_width_fixed", "circuit_call_pulls_fixed",
+       "circuit_unseg_rom_width_fixed",
        "StarkVerifier::call_pull_weight", "Fields::is_zero",
        "StarkVerifier::rom_lanes_of", "circuit_row_weights_fixed"] 1 = false := by
     unfold fnHasCallsAndAsserts mutatedFixedSourceNoKLaneWeight

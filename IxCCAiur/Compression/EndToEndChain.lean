@@ -1366,11 +1366,11 @@ private theorem digest32ToWords_inj {a b : KzgWire.Digest32}
     UInt32.toNat_inj.mp h3, UInt32.toNat_inj.mp h4, UInt32.toNat_inj.mp h5,
     UInt32.toNat_inj.mp h6, UInt32.toNat_inj.mp h7⟩
 
-/-- Exact `IXAUKG01` policy binding under `KzgWire.blake3HashWords`: equal policy digests on
-well-formed `PackedPolicy` values either exhibit an explicit `KzgBlake3Collision` or force
-identical `PackedPolicy` values! -/
-theorem kzg_policyDigest_binds_or_collision {p₁ p₂ : PackedPolicy}
-    (hp₁ : p₁.WellFormed) (hp₂ : p₂.WellFormed)
+/-- Exact curve-parameterized `IXAUKG01` policy binding under `KzgWire.blake3HashWords`:
+equal policy digests on `WellFormedFor curve` `PackedPolicy` values (`128`B BN254 or `192`B
+BLS12-381) either exhibit an explicit `KzgBlake3Collision` or force identical `PackedPolicy` values! -/
+theorem kzg_policyDigest_binds_for_or_collision {curve : OuterPairingCurve} {p₁ p₂ : PackedPolicy}
+    (hp₁ : p₁.WellFormedFor curve) (hp₂ : p₂.WellFormedFor curve)
     (hdig : KzgWire.blake3HashWords (uint8ListToByteList p₁.encode) =
             KzgWire.blake3HashWords (uint8ListToByteList p₂.encode)) :
     KzgBlake3Collision (uint8ListToByteList p₁.encode) (uint8ListToByteList p₂.encode) ∨
@@ -1382,8 +1382,19 @@ theorem kzg_policyDigest_binds_or_collision {p₁ p₂ : PackedPolicy}
   · have henc : p₁.encode = p₂.encode := by
       have := congrArg byteListToUInt8List hbl
       rwa [byteListToUInt8List_uint8ListToByteList, byteListToUInt8List_uint8ListToByteList] at this
-    exact Or.inr (PackedPolicy.encode_injective hp₁ hp₂ henc)
+    exact Or.inr (PackedPolicy.encode_injective_for hp₁ hp₂ henc)
   · exact Or.inl ⟨hbl, hhash⟩
+
+/-- Exact `IXAUKG01` policy binding under `KzgWire.blake3HashWords` (BN254 `128`B specialization):
+equal policy digests on well-formed `PackedPolicy` values either exhibit an explicit
+`KzgBlake3Collision` or force identical `PackedPolicy` values! -/
+theorem kzg_policyDigest_binds_or_collision {p₁ p₂ : PackedPolicy}
+    (hp₁ : p₁.WellFormed) (hp₂ : p₂.WellFormed)
+    (hdig : KzgWire.blake3HashWords (uint8ListToByteList p₁.encode) =
+            KzgWire.blake3HashWords (uint8ListToByteList p₂.encode)) :
+    KzgBlake3Collision (uint8ListToByteList p₁.encode) (uint8ListToByteList p₂.encode) ∨
+      p₁ = p₂ :=
+  kzg_policyDigest_binds_for_or_collision (curve := .bn254) hp₁ hp₂ hdig
 
 /-- **Stage 4 BN254 Lowered-STARK → Key-Bound `KzgPackedPure` + `DeferredFold` Soundness
 (`loweredStark_kzgPacked_sound_bn254`):**
@@ -1467,7 +1478,7 @@ theorem loweredStark_kzgPacked_sound_bn254
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := verifyAccumulatorV1 bn254CurveParams finalCfg key stmtLow stmtHigh polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bn254CurveParams polBL
       let pc := readClaims bn254CurveParams claimsBL
       let fv := extractNarrowClaimValues pc.claims finalCfg.headers
       let prev := checkPredecessorNarrow bn254CurveParams fv.2 finalCfg.policyDigest finalCfg.stage
@@ -1584,7 +1595,7 @@ theorem loweredStark_kzgPacked_sound_bls12381
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := verifyAccumulatorV1 bls12381CurveParams finalCfg key stmtLow stmtHigh polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bls12381CurveParams polBL
       let pc := readClaims bls12381CurveParams claimsBL
       let fv := extractNarrowClaimValues pc.claims finalCfg.headers
       let prev := checkPredecessorNarrow bls12381CurveParams fv.2 finalCfg.policyDigest finalCfg.stage
@@ -1592,7 +1603,7 @@ theorem loweredStark_kzgPacked_sound_bls12381
       let vr := verifyPacked bls12381CurveParams key (readPackedProof bls12381CurveParams proofBL).proof pc.claims
       stmtLow < 2 ^ 128 ∧ stmtHigh < 2 ^ 128 ∧
       digestWordsToList (statementFromLimbs stmtLow stmtHigh).2 = unpackLimbsToU32Words stmtLow stmtHigh ∧
-      (chainPolicyToCert pp.policy).WellFormed ∧
+      (chainPolicyToCert pp.policy).WellFormedFor .bls12381 ∧
       (chainPolicyToCert pp.policy).encode = polB ∧
       seedBindsPackedKey bls12381CurveParams key.seed key.circuits key.fixed = 1 ∧
       fListLen res.affineWords = 22 ∧
@@ -1696,7 +1707,7 @@ theorem loweredStark_kzgPacked_stepV1_sound_bn254
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := stepV1 bn254CurveParams key keyDig polDig stage stmt polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bn254CurveParams polBL
       let pc := readClaims bn254CurveParams claimsBL
       let vr := verifyPacked bn254CurveParams key (readPackedProof bn254CurveParams proofBL).proof pc.claims
       stage = 1 ∧
@@ -1729,7 +1740,7 @@ theorem loweredStark_kzgPacked_stepV1_sound_bn254
   have ⟨hfrPos, hfrLt⟩ := bn254CurveParams_frMod_bounds
   obtain ⟨hstage1, _, _, hpolHash, hppOk, _, _, _, _, hvrOk, hfdOk, hpairEq⟩ := stepV1_sound hStepOk
   have hpolS := readChainPolicy_sound hppOk
-  have hpolEnc : (chainPolicyToCert (readChainPolicy polBL).policy).encode = polB := by
+  have hpolEnc : (chainPolicyToCert (readChainPolicy bn254CurveParams polBL).policy).encode = polB := by
     rw [hpolS.2.2.2.2.2.2.2.2.2.2]
     exact byteListToUInt8List_uint8ListToByteList polB
   obtain ⟨hkb, hvraV, hvrbV, _⟩ :=
@@ -1746,7 +1757,7 @@ theorem loweredStark_kzgPacked_stepV1_sound_bn254
     ((foldWeight bn254CurveParams vr.transcript polDig stmt stage keyDig g1Inf g1Inf vr.a vr.b).2 : BN254Fr)
   have hstepEq : (M.toG res.a, M.toG res.b) = bn254FoldStep bp w (0, 0) (M.toG vr.a, M.toG vr.b) := by
     rw [haEq, hbEq, hfdStep, M.toG_inf]
-  exact ⟨hromValid, polB, claimsB, proofB, hstage1, hpolHash, hpolS.2.2.2.2.2.2.2.2.2.1,
+  exact ⟨hromValid, polB, claimsB, proofB, hstage1, hpolHash, hpolS.2.2.2.2.2.2.2.2.2.1 .bn254 rfl,
     hpolEnc, hkb, w, hstepEq⟩
 
 /-- **Stage 3 BLS12-381 Subgroup-Enforced Lowered-STARK → `CompressNarrowFixed.stepV1` Soundness
@@ -1826,12 +1837,12 @@ theorem loweredStark_kzgPacked_stepV1_sound_bls12381
       let claimsBL := uint8ListToByteList claimsB
       let proofBL := uint8ListToByteList proofB
       let res := stepV1 bls12381CurveParams key keyDig polDig stage stmt polBL claimsBL proofBL
-      let pp := readChainPolicy polBL
+      let pp := readChainPolicy bls12381CurveParams polBL
       let pc := readClaims bls12381CurveParams claimsBL
       let vr := verifyPacked bls12381CurveParams key (readPackedProof bls12381CurveParams proofBL).proof pc.claims
       stage = 1 ∧
       KzgWire.blake3HashWords polBL = polDig ∧
-      (chainPolicyToCert pp.policy).WellFormed ∧
+      (chainPolicyToCert pp.policy).WellFormedFor .bls12381 ∧
       (chainPolicyToCert pp.policy).encode = polB ∧
       seedBindsPackedKey bls12381CurveParams key.seed key.circuits key.fixed = 1 ∧
       BlsPairInSubgroup bp (M.toG vr.a, M.toG vr.b) ∧
@@ -1861,7 +1872,7 @@ theorem loweredStark_kzgPacked_stepV1_sound_bls12381
   have ⟨hfrPos, hfrLt⟩ := bls12381CurveParams_frMod_bounds
   obtain ⟨hstage1, _, _, hpolHash, hppOk, _, _, _, _, hvrOk, hfdOk, hpairEq⟩ := stepV1_sound hStepOk
   have hpolS := readChainPolicy_sound hppOk
-  have hpolEnc : (chainPolicyToCert (readChainPolicy polBL).policy).encode = polB := by
+  have hpolEnc : (chainPolicyToCert (readChainPolicy bls12381CurveParams polBL).policy).encode = polB := by
     rw [hpolS.2.2.2.2.2.2.2.2.2.2]
     exact byteListToUInt8List_uint8ListToByteList polB
   obtain ⟨hkb, hvraV, hvrbV, _⟩ :=
@@ -1878,7 +1889,7 @@ theorem loweredStark_kzgPacked_stepV1_sound_bls12381
     ((foldWeight bls12381CurveParams vr.transcript polDig stmt stage keyDig g1Inf g1Inf vr.a vr.b).2 : BLS12381Fr)
   have hstepEq : (M.toG res.a, M.toG res.b) = bls12381FoldStep bp w (0, 0) (M.toG vr.a, M.toG vr.b) := by
     rw [haEq, hbEq, hfdStep, M.toG_inf]
-  exact ⟨hromValid, polB, claimsB, proofB, hstage1, hpolHash, hpolS.2.2.2.2.2.2.2.2.2.1,
+  exact ⟨hromValid, polB, claimsB, proofB, hstage1, hpolHash, hpolS.2.2.2.2.2.2.2.2.2.1 .bls12381 rfl,
     hpolEnc, hkb, ⟨M.inSubgroup_of_valid hvraV, M.inSubgroup_of_valid hvrbV⟩,
     by rw [haEq, hbEq]; exact hsubOut, w, hstepEq⟩
 
@@ -4252,6 +4263,10 @@ section AxiomFences
 #print axioms loweredStark_compressGL_stage2_sound_bls12381
 
 -- Section 3: Lowered-STARK → Key-Bound KzgPacked & Optimal Ate PairingCheck (BN254 & BLS12-381)
+/-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_for_or_collision' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms kzg_policyDigest_binds_for_or_collision
+
 /-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_or_collision' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms kzg_policyDigest_binds_or_collision

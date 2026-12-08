@@ -62,6 +62,8 @@ module FixedIxvmKey {
   const CIRCUITS: Field = 0;
   const TLIMBS: Field = 0;
   const HAS_COMMIT: Field = 0;
+  -- `1` iff any circuit in the fixed key is an unsegmented ROM / witness-valued fixed-address circuit.
+  const HAS_UNSEG_ROM: Field = 0;
   -- The longest lookup message of the key, at least `3` (`StarkVerifier::message_len_max(circuits, 3)`).
   const MSG_LEN: Field = 0;
 
@@ -86,7 +88,7 @@ module FixedIxvmKey {
   table circuit_values: [Field; 13] {}
   map key_circuit(index: Field) -> [Field; 13] = circuit_inputs => circuit_values;
 
-  -- Transcript seed and shape u64 limbs (`18 + 7 * CIRCUITS` rows of 8 LE byte fields).
+  -- Transcript seed and shape u64 limbs (`19 + 7 * CIRCUITS` rows of 8 LE byte fields, layout 7).
   table tlimb_inputs: (Field,) {}
   table tlimb_values: [Field; 8] {}
   map key_tlimb(index: Field) -> [Field; 8] = tlimb_inputs => tlimb_values;
@@ -485,6 +487,63 @@ module FixedIxvmKey {
       }
     }
 
+  -- Extract `(1, w)` if lookup `lk_idx` is an unsegmented `ROM = 2` receive pull
+  -- (`Neg(_)` or `Sub(Const(0), _)` multiplicity, `args = [Const(2), Const(w), ...]`,
+  -- `args.len == w + 3`), else `(0, 0)`.
+  fn lookup_rom_pull_width_fixed(node_base: Field, lk_idx: Field) -> (Field, Field) {
+      let lk = key_lookup(lk_idx);
+      let mid = lk[0];
+      let arg_base = lk[1];
+      let arg_count = lk[2];
+      let is_neg = match key_node(node_base + mid) {
+        SystemDeserialize::SysNode::Neg(_a) => { 1 } ,
+        SystemDeserialize::SysNode::Sub(z, _b) => {
+          let (is_c, c) = node_const_opt_fixed(node_base, z);
+          is_c * Fields::is_zero(c) } ,
+        _ => { 0 } ,
+      };
+      match is_neg {
+        0 => { (0, 0) } ,
+        _ => {
+          match UInt32::less_than_fields(arg_count, 3) {
+            1 => { (0, 0) } ,
+            _ => {
+              let a0 = key_id(arg_base);
+              let a1 = key_id(arg_base + 1);
+              let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
+              let (is_c1, w) = node_const_opt_fixed(node_base, a1);
+              let ok = is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - arg_count);
+              (ok, ok * w) } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width_rest_fixed(node_base: Field, lk_idx: Field, lk_rem: Field, w: Field) -> Field {
+      match lk_rem {
+        0 => { 1 } ,
+        _ => {
+          let (ok, w1) = lookup_rom_pull_width_fixed(node_base, lk_idx);
+          match ok * Fields::is_zero(w1 - w) {
+            1 => { circuit_unseg_rom_width_rest_fixed(node_base, lk_idx + 1, lk_rem - 1, w) } ,
+            _ => { 0 } ,
+          } } ,
+      }
+    }
+
+  fn circuit_unseg_rom_width_fixed(node_base: Field, lk_idx: Field, lk_rem: Field) -> (Field, Field) {
+      match lk_rem {
+        0 => { (0, 0) } ,
+        _ => {
+          let (ok, w) = lookup_rom_pull_width_fixed(node_base, lk_idx);
+          match ok {
+            1 => {
+              let all_ok = circuit_unseg_rom_width_rest_fixed(node_base, lk_idx + 1, lk_rem - 1, w);
+              (all_ok, all_ok * w) } ,
+            _ => { (0, 0) } ,
+          } } ,
+      }
+    }
+
   fn circuit_row_weights_fixed(ci: Field, rem: Field) -> Lists::List<Field> {
       match rem {
         0 => { (&(Lists::Node::Nil)) } ,
@@ -500,7 +559,16 @@ module FixedIxvmKey {
                   let pulls = circuit_call_pulls_fixed(c[0], c[5], c[6]);
                   let w_fn = StarkVerifier::call_pull_weight(pulls);
                   assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
-                  w_fn } ,
+                  let (found_rom, w_rom) = circuit_unseg_rom_width_fixed(c[0], c[5], c[6]);
+                  match found_rom {
+                    1 => {
+                      let k = StarkVerifier::rom_lanes_of(w_rom);
+                      match Fields::is_zero(mw - (1 + k * (w_rom + 2))) {
+                        1 => { StarkVerifier::field_max(k, w_fn) } ,
+                        _ => { w_fn } ,
+                      } } ,
+                    _ => { w_fn } ,
+                  } } ,
                 _ => { 1 } ,
               } } ,
             _ => {
@@ -511,6 +579,28 @@ module FixedIxvmKey {
               } } ,
           };
           (&(Lists::Node::Cons(wt, circuit_row_weights_fixed(ci + 1, rem - 1)))) } ,
+      }
+    }
+
+  fn assert_circuits_qd_ok_fixed(acirc_ids: Lists::List<Field>, max_qd: Field) -> Field {
+      match (*(acirc_ids)) {
+        Lists::Node::Nil => { 1 } ,
+        Lists::Node::Cons(ci, rest) => {
+          let c = key_circuit(ci);
+          let qd = StarkVerifier::quotient_degree_of(c[4]);
+          assert_eq!(UInt32::less_than_fields(qd, max_qd + 1), 1,
+            "vk: circuit quotient_degree exceeds 2^log_blowup");
+          assert_circuits_qd_ok_fixed(rest, max_qd) } ,
+      }
+    }
+
+  fn assert_unsegmented_rom_shards_ok_fixed(headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      match HAS_UNSEG_ROM {
+        0 => { 1 } ,
+        _ => {
+          assert_eq!(Lists::length(headers), 1,
+            "batch: multi-shard batch not allowed for unsegmented ROM circuit");
+          1 } ,
       }
     }
 
@@ -804,6 +894,7 @@ module FixedIxvmKey {
       let (alpha, zeta, post_zeta_input) = Transcript::shard_fiat_shamir(input, shard, s2c, qc, accs);
       assert_eq!(StarkVerifier::ext_is_zero(zeta), 0);
       let acc0 = StarkVerifier::claims_acc([0, 0, 0], h_claims, lch, fch);
+      assert_eq!(assert_circuits_qd_ok_fixed(acirc_ids, StarkVerifier::pow2(log_blowup)), 1);
       let _ood = ood_loop_fixed(acirc_ids, aprep, log_degrees, accs, stage1, stage2,
                prep_opt, q_opened, acc0, lch, fch, alpha, zeta);
       assert_eq!(Pcs::pcs_fri_verify(post_zeta_input, stage1, stage2, q_opened, prep_opt, opening,
@@ -838,6 +929,7 @@ module FixedIxvmKey {
       assert_eq!(Lists::length(proofs), Lists::length(headers));
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       assert_eq!(assert_closure_widths_ok_fixed(headers, messages), 1);
+      assert_eq!(assert_unsegmented_rom_shards_ok_fixed(headers), 1);
       let (z0, lch, fch, input) = batch_challenges_fixed(headers, messages, pinned);
       let acc = StarkVerifier::messages_acc([0, 0, 0], messages, lch, fch);
       let total = verify_shards_fixed(headers, proofs, pinned, 0, input, z0, lch, fch, acc);
@@ -956,6 +1048,7 @@ module Aggregation {
         "aggr range: root range does not end at the last shard");
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       assert_eq!(FixedIxvmKey::assert_closure_widths_ok_fixed(headers, messages), 1);
+      assert_eq!(FixedIxvmKey::assert_unsegmented_rom_shards_ok_fixed(headers), 1);
       let (_z0, lch, fch, _input) = FixedIxvmKey::batch_challenges_fixed(headers, messages, pinned);
       let total = StarkVerifier::messages_acc(r, messages, lch, fch);
       assert_eq!(StarkVerifier::ext_is_zero(total), 1, "aggr range: the batch does not balance");

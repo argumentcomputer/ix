@@ -199,7 +199,13 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
   let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
   let registry ← FormalProver.Registry.new
-  let ixvmSelected ← Selected.load registry ixvmPath
+  let ixvmProgram ← registry.loadWithRowCap ixvmPath pin.rowCap?
+  let ixvmSelected : Selected := {
+    registry
+    program := ixvmProgram
+    path := ixvmPath
+    compiledPin? := some pin
+  }
   let livePkgAddr ← FormalAiur.checkLoadedProgramIdentity ixvmSelected pin
   checkExecutor .ixvm ixvmSelected
   let ixvmSystem ← ixvmSelected.system
@@ -312,14 +318,20 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr ixvmKey ixvmIndex
           aggr.key aggr.index baked (artifactDigest? := none)
           (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+          (pinVkDigest? := (pin?.bind (·.vkBlake3?)).map toString)
           (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
+          (pinEntry? := pin?.bind (·.entryIndex?))
+          (pinPackageDigest? := pin?.map (fun pin => toString pin.packageBlake3))
         return { aggr, allowed, aggrSystem? := some aggrSystem,
                  compiledIxvm := true, uncertified := !certified || aggrUncertified,
                  fixedIxvmVk := true }
       let (_, aggrSystem, aggr) ← aggrIdentity p registry
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
         (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+        (pinVkDigest? := (pin?.bind (·.vkBlake3?)).map toString)
         (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
+        (pinEntry? := pin?.bind (·.entryIndex?))
+        (pinPackageDigest? := pin?.map (fun pin => toString pin.packageBlake3))
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := !certified || aggrUncertified }
     -- Zero-flag default IxVM-C aggregate verification fast path: authenticate embedded
@@ -365,7 +377,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         aggr.key aggr.index baked (artifactDigest? := some c.pin.packageBlake3)
         (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
         (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
-        (allowDevKeys := c.allowDevKeys)
+        (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
     let (_, aggrSystem, aggr) ← aggrIdentity p registry
@@ -373,7 +385,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       c.identity.key c.identity.index aggr.key aggr.index
       (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
       (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
-      (allowDevKeys := c.allowDevKeys)
+      (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
     return { aggr, allowed, aggrSystem? := some aggrSystem,
              compiledIxvm := true, uncertified := c.uncertified }
   if FormalAiur.productionSelected p .aggregation then
@@ -438,7 +450,7 @@ def context (p : Cli.Parsed) : IO Context := do
         aggr.key aggr.index baked (artifactDigest? := some c.pin.packageBlake3)
         (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
         (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
-        (allowDevKeys := c.allowDevKeys)
+        (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
                ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true,
@@ -448,7 +460,7 @@ def context (p : Cli.Parsed) : IO Context := do
       c.identity.key c.identity.index aggr.key aggr.index
       (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
       (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
-      (allowDevKeys := c.allowDevKeys)
+      (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
     return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
              ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
              compiledIxvm := true, uncertified := c.uncertified, rowCap? := c.pin.rowCap? }
@@ -1212,6 +1224,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
         --allow-legacy) for legacy pairing proofs")
     let isShrunk := StarkShrinker.isShrunk wrapper.proof
     let devKeysOuter := p.hasFlag "dev-keys" && isShrunk
+    let devSrs := p.hasFlag "dev-srs" && (Compression.isCompressed wrapper.proof || isL3Proof wrapper.proof)
     let packed := isShrunk || Compression.isCompressed wrapper.proof
       || isL3Proof wrapper.proof
     let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
@@ -1222,7 +1235,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
         else
           .compiledAggregated
       else
-        if packed then .compressed (devKeysOuter := devKeysOuter) else .aggregate
+        if packed then .compressed (devKeysOuter := devKeysOuter) (devSrs := devSrs) else .aggregate
     -- Enforce ClaimPolicy before loading any STARK artifact or verifying key.
     let prelimStatement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
       (route := prelimRoute)

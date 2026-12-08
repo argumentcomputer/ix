@@ -200,16 +200,23 @@ impl Parameters {
   }
 }
 
-/// `system` with its row budgets ([`stark_key::admission::row_budget`]) in its
-/// configuration when it is pinned, so that its own batch verifier rejects a
-/// batch over them, as a verifier of its decoded key does.
+/// `system` with its row budgets ([`stark_key::admission::row_budget_for_params`])
+/// in its configuration when it is pinned, so that its own batch verifier
+/// rejects a batch over them, as a verifier of its decoded key does.
 fn with_row_budget(
   system: System<GoldilocksBlake3V6Config>,
 ) -> System<GoldilocksBlake3V6Config> {
-  let budget = system
-    .config
-    .stage_1_pinning()
-    .then(|| stark_key::admission::row_budget(&system.circuits));
+  let budget = system.config.stage_1_pinning().then(|| {
+    let commitment = CommitmentParameters {
+      log_blowup: system.config.log_blowup(),
+      cap_height: system.config.cap_height(),
+    };
+    stark_key::admission::row_budget_for_params(
+      &system.circuits,
+      commitment,
+      system.config.fri_parameters(),
+    )
+  });
   map_config(system, |config| config.with_batch_row_budget(budget))
 }
 
@@ -809,10 +816,20 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
   ) -> Result<Self, String> {
     let commitment = self.parameters.commitment();
+    let pinned = self.system.config.stage_1_pinning();
     if let Some(shape) = shape {
-      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+      stark_key::security::check_with_shape_for_pinning(
+        &commitment,
+        &fri,
+        shape,
+        pinned,
+      )?;
     } else {
-      stark_key::security::check_proved_preset(&commitment, &fri)?;
+      stark_key::security::check_proved_preset_for_pinning(
+        &commitment,
+        &fri,
+        pinned,
+      )?;
     }
     self.derive_prover_on_device(fri, device)
   }
@@ -837,14 +854,22 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       );
     }
     let gpu_lookup_only = device_lookups()?;
+    let pinned = self.system.config.stage_1_pinning();
+    let budget = pinned.then(|| {
+      stark_key::admission::row_budget_for_params(
+        &self.system.circuits,
+        commitment,
+        fri,
+      )
+    });
     let config = GoldilocksBlake3V6Config::with_device(
       commitment,
       fri,
       FriBatching::Tensor,
       device,
     )
-    .with_stage_1_pinning(self.system.config.stage_1_pinning())
-    .with_batch_row_budget(self.system.config.batch_row_budget());
+    .with_stage_1_pinning(pinned)
+    .with_batch_row_budget(budget);
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -1250,7 +1275,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
     if let Some(shape) = floor {
-      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+      stark_key::security::check_with_shape_for_pinning(
+        &commitment,
+        &fri,
+        shape,
+        stage_1_pinning,
+      )?;
     } else if commitment.cap_height != 0
       || !stark_key::security::LOG_BLOWUP_RANGE.contains(&commitment.log_blowup)
       || fri.num_queries == 0

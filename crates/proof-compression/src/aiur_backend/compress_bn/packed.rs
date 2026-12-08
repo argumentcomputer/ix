@@ -17,7 +17,10 @@ use crate::{
     kzg_packed_advice as packed_wire, wide,
   },
   kzg::setup::SetupConfig,
-  kzg::{VerifierParams, packed_shplonk::PackedShplonkConfig},
+  kzg::{
+    VerifierParams,
+    packed_shplonk::{PackedShplonkConfig, config::bind_packed_system_key},
+  },
 };
 use multi_stark::traits::TwoAdicField;
 use multi_stark::{
@@ -202,8 +205,7 @@ pub struct PackedProven<C: AiurCurve = Bn254Curve> {
 }
 
 /// The packed system of one [`PACKED_CHAIN_ENTRY`] [`Wrapper`] with its key,
-/// transcript-bound to the digest of its unbound source-wire key as the
-/// per-column backend binds its own.
+/// transcript-bound via [`bind_packed_system_key`].
 pub struct PackedProver<'w, F: AiurField = Bn254> {
   wrapper: &'w Wrapper<F>,
   capacity: PackedCapacity,
@@ -390,8 +392,8 @@ struct PackedSystem<C: AiurCurve = Bn254Curve> {
 }
 
 impl<C: AiurCurve> PackedSystem<C> {
-  /// The packed system of a compiler plan, transcript-bound to the digest of
-  /// its unbound source-wire key. Every circuit's quotient degree and fixed
+  /// The packed system of a compiler plan, transcript-bound via
+  /// [`bind_packed_system_key`]. Every circuit's quotient degree and fixed
   /// table must fit `capacity`.
   fn new(
     plan: &TracePlan<'static, C::Field>,
@@ -460,10 +462,7 @@ impl<C: AiurCurve> PackedSystem<C> {
       .flat_map(|(input, &k)| std::iter::repeat_n(input, k))
       .collect();
     let (mut system, key) = System::new(config, inputs);
-    let unbound =
-      packed_wire::key_bytes_with_copies_for::<C>(&system, &copies)?;
-    system.config =
-      system.config.clone().with_key_digest(*blake3::hash(&unbound).as_bytes());
+    bind_packed_system_key::<C>(&mut system);
     let key_bytes =
       packed_wire::key_bytes_with_copies_for::<C>(&system, &copies)?;
     Ok(Self { system, key, key_bytes, copies })
@@ -922,4 +921,144 @@ fn trace_shape<S: Clone + Send + Sync + multi_stark::traits::Field>(
     }
   }
   Ok((active, degrees))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::kzg::{
+    Srs,
+    curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+  };
+  use ark_serialize::CanonicalSerialize;
+  use multi_stark::{expr::Expr, lookup::Lookup, traits::Field};
+
+  fn canonical_packed_seed_suffix<C: AiurCurve>(
+    system: &System<PackedShplonkConfig<C>>,
+  ) -> ([u8; 32], [u8; 32], Vec<u8>) {
+    let vk_digest = multi_stark::system::compute_vk_digest::<
+      CurveScalar<C>,
+      CurveScalar<C>,
+    >(&system.circuits);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"ix/packed-shplonk/system-key/v1\0");
+    hasher.update(&vk_digest);
+    hasher.update(&(system.preprocessed_indices.len() as u64).to_le_bytes());
+    for idx in &system.preprocessed_indices {
+      match idx {
+        Some(i) => {
+          hasher.update(&[1u8]);
+          hasher.update(&(*i as u64).to_le_bytes());
+        },
+        None => {
+          hasher.update(&[0u8]);
+        },
+      }
+    }
+    match &system.preprocessed_commit {
+      Some(commit) => {
+        hasher.update(&[1u8]);
+        hasher.update(&(commit.matrices.len() as u64).to_le_bytes());
+        for shape in &commit.matrices {
+          hasher.update(&[shape.log_size, u8::from(shape.next_row)]);
+          hasher.update(&shape.width.to_le_bytes());
+        }
+        hasher.update(&(commit.packs.len() as u64).to_le_bytes());
+        for point in &commit.packs {
+          let mut buf = Vec::with_capacity(C::G1_COMPRESSED_BYTES);
+          point.serialize_compressed(&mut buf).unwrap();
+          hasher.update(&buf);
+        }
+      },
+      None => {
+        hasher.update(&[0u8]);
+      },
+    }
+    let key_digest = *hasher.finalize().as_bytes();
+    let mut suffix = Vec::with_capacity(19 + 32 + 33);
+    suffix.extend_from_slice(b"ix/aiur/kzg-key/v1\0");
+    suffix.extend_from_slice(&key_digest);
+    suffix.extend_from_slice(b"ix/multi-stark/packed-shplonk/v1\0");
+    (vk_digest, key_digest, suffix)
+  }
+
+  fn wire_seed(key_bytes: &[u8]) -> &[u8] {
+    assert_eq!(&key_bytes[..8], packed_wire::KEY_MAGIC);
+    let len = u32::from_le_bytes(key_bytes[8..12].try_into().unwrap()) as usize;
+    &key_bytes[12..12 + len]
+  }
+
+  fn check_from_inputs_canonical_seed<C: AiurCurve>(with_fixed: bool) {
+    let cap = 8usize;
+    let srs = Arc::new(Srs::<C>::unsafe_dev_setup(cap, b"packed-from-inputs"));
+    let capacity = PackedCapacity {
+      log_cap: 3,
+      quotient_degree: 4,
+      lookup_quotient_budget: None,
+    };
+    let config = PackedShplonkConfig::<C>::with_max_trace_len(srs, cap, 4);
+    let func_circuit = CircuitInputs {
+      main_width: 2,
+      constraints: vec![
+        Expr::main(0)
+          * (Expr::main(0) - Expr::constant(CurveScalar::<C>::from_u64(1))),
+      ],
+      lookups: vec![Lookup::pull(
+        Expr::main(0),
+        vec![Expr::main(1), Expr::constant(CurveScalar::<C>::from_u64(7))],
+      )],
+      ..Default::default()
+    };
+    let table_circuit = CircuitInputs {
+      main_width: 1,
+      preprocessed: with_fixed.then(|| {
+        RowMajorMatrix::new_col(vec![
+          CurveScalar::<C>::from_u64(3),
+          CurveScalar::<C>::from_u64(9),
+        ])
+      }),
+      constraints: vec![
+        Expr::main(0) - Expr::constant(CurveScalar::<C>::from_u64(5)),
+      ],
+      ..Default::default()
+    };
+    let inputs = vec![func_circuit, table_circuit];
+    let copies = vec![2, 1];
+    let packed = PackedSystem::<C>::from_inputs(
+      inputs.clone(),
+      1,
+      capacity,
+      config.clone(),
+      Some(copies.clone()),
+    )
+    .unwrap();
+    let (vk_digest, key_digest, suffix) =
+      canonical_packed_seed_suffix::<C>(&packed.system);
+    assert_eq!(packed.system.vk_digest, vk_digest);
+    assert_eq!(packed.system.config.key_digest(), Some(&key_digest));
+    assert!(packed.system.config.transcript_seed().ends_with(&suffix));
+    let embedded_seed = wire_seed(&packed.key_bytes);
+    assert_eq!(embedded_seed, packed.system.config.transcript_seed());
+    assert!(embedded_seed.ends_with(&suffix));
+
+    // Confirm this uses canonical `bind_packed_system_key`, not ad-hoc `blake3(&unbound)`.
+    let expanded: Vec<_> = inputs
+      .into_iter()
+      .zip(&copies)
+      .flat_map(|(input, &k)| std::iter::repeat_n(input, k))
+      .collect();
+    let (unbound_sys, _) = System::new(config, expanded);
+    let unbound_bytes =
+      packed_wire::key_bytes_with_copies_for::<C>(&unbound_sys, &copies)
+        .unwrap();
+    assert_ne!(key_digest, *blake3::hash(&unbound_bytes).as_bytes());
+  }
+
+  #[test]
+  fn packed_system_from_inputs_uses_canonical_bind_packed_system_key_suffix() {
+    check_from_inputs_canonical_seed::<Bn254Curve>(false);
+    check_from_inputs_canonical_seed::<Bn254Curve>(true);
+    check_from_inputs_canonical_seed::<Bls12381Curve>(false);
+    check_from_inputs_canonical_seed::<Bls12381Curve>(true);
+  }
 }

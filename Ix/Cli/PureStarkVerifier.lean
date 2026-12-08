@@ -148,6 +148,8 @@ def verifyEp1AiurV3
     (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray)
     (expectedHops expectedLowering expectedKeyPolicy : Nat)
     (pinVerified : Bool) (totalCircuits : Nat) : IO String := do
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 outerVkBytes then
+    throw (IO.userError s!"Endpoint 1 Protocol v6 outer verifying key validation failed: {err}")
   let backend ← requireBackend
   let t0 ← IO.monoNanosNow
   let summary ← IO.ofExcept <|
