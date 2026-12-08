@@ -585,12 +585,14 @@ pub(crate) fn resolve_prover_spill_dir() -> Result<Option<PathBuf>, String> {
 #[derive(Clone, Default)]
 struct ProverHostConfig {
   workspace_bytes: Option<u64>,
+  ram_limit_bytes: Option<u64>,
   spill_dir: Option<PathBuf>,
 }
 
 impl ProverHostConfig {
   fn apply(&self, prover: &mut Prover) {
     prover.set_host_workspace_bytes(self.workspace_bytes);
+    prover.set_host_ram_limit_bytes(self.ram_limit_bytes);
     if let Some(dir) = &self.spill_dir {
       prover.set_spill_dir(Some(dir.clone()));
     }
@@ -1166,6 +1168,7 @@ pub struct Formal {
   lanes_count: usize,
   threads_per_prover: usize,
   workspace: usize,
+  host_ram_limit_bytes: Option<u64>,
   spill_dir: Option<PathBuf>,
   /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
   /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
@@ -1275,6 +1278,7 @@ impl Formal {
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
     let spill_dir = resolve_prover_spill_dir()?;
+    let host_ram_limit_bytes = options.max_ram_bytes;
     ixvm::register_compiled_trace();
     eprintln!(
       "[lanes] active executors: ixvm={}, aggr={}",
@@ -1298,6 +1302,7 @@ impl Formal {
       lanes_count: lanes.max(1),
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
+      host_ram_limit_bytes,
       spill_dir,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
@@ -1312,14 +1317,16 @@ impl Formal {
     mut self,
     max_ram_bytes: usize,
   ) -> Result<Self, String> {
-    if max_ram_bytes > 0
-      && std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
-      && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-    {
-      let min_ws = cell_workspace(1).unwrap_or(1);
-      let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
-      if cap >= min_ws && self.workspace > cap {
-        self.workspace = cap;
+    if max_ram_bytes > 0 {
+      self.host_ram_limit_bytes = Some(max_ram_bytes as u64);
+      if std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
+        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+      {
+        let min_ws = cell_workspace(1).unwrap_or(1);
+        let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+        if cap >= min_ws && self.workspace > cap {
+          self.workspace = cap;
+        }
       }
     }
     Ok(self)
@@ -2137,6 +2144,7 @@ impl Backend for Formal {
         let gpu_use = Arc::new(Mutex::new(()));
         let host_config = ProverHostConfig {
           workspace_bytes: Some(self.workspace as u64),
+          ram_limit_bytes: self.host_ram_limit_bytes,
           spill_dir: self.spill_dir.clone(),
         };
         let make_deferred =

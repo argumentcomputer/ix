@@ -899,6 +899,7 @@ pub fn prove(
   ixvm::register_compiled_trace();
   let mut backend = system.prover(options.device)?;
   backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
+  backend.set_host_ram_limit_bytes(options.max_ram_bytes);
   if let Some(dir) = crate::aggregate::resolve_prover_spill_dir()? {
     backend.set_spill_dir(Some(dir));
   }

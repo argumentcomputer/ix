@@ -1702,10 +1702,7 @@ fn host_trace_cache_default_respects_workspace_budget() {
 
 #[test]
 fn stage1_tree_budget_enforces_total_batch_cap_across_many_shards() {
-  use super::super::batch::{
-    Stage1TreeBudget, default_stage1_tree_total_cap_bytes,
-    estimated_stage1_tree_bytes,
-  };
+  use super::super::batch::{Stage1TreeBudget, estimated_stage1_tree_bytes};
   let mib = 1usize << 20;
   let gib = 1usize << 30;
   let per_shard_cap = 512 * mib;
@@ -1714,30 +1711,169 @@ fn stage1_tree_budget_enforces_total_batch_cap_across_many_shards() {
   assert_eq!(shard_bytes, (2 * (1 << 23) - 1) * 32);
   assert!(shard_bytes <= per_shard_cap);
 
-  // Under a 24 GiB workspace, total batch cap is 4 GiB (min(4 GiB, 24/4)).
-  let total_cap = default_stage1_tree_total_cap_bytes(Some(24u64 << 30));
-  assert_eq!(total_cap, 4 * gib);
-  // Smaller 8 GiB workspace tightens total batch cap to 2 GiB.
-  assert_eq!(default_stage1_tree_total_cap_bytes(Some(8u64 << 30)), 2 * gib);
-
-  // Across 121 shards (which previously accumulated up to 60.5 GiB), the
-  // batch budget admits at most 8 shards (<= 4 GiB total).
-  let mut budget = Stage1TreeBudget::new(total_cap, per_shard_cap, 2, 0);
+  // Explicit fixed cap (4 GiB) admits at most 8 shards across 121 shards.
+  let total_cap = 4 * gib;
+  let mut budget = Stage1TreeBudget::fixed(total_cap, per_shard_cap, 2, 0);
   let mut admitted = 0usize;
   let mut total_reserved = 0usize;
   for _ in 0..121 {
-    if let Some(bytes) = budget.try_reserve(1 << 21) {
+    if let Some(bytes) = budget.try_reserve(1 << 21, Some(50 * gib)) {
       admitted += 1;
       total_reserved += bytes;
     }
   }
   assert_eq!(admitted, 8);
+  assert_eq!(budget.reserved_bytes(), total_reserved);
   assert!(total_reserved <= total_cap);
-  assert!(budget.remaining_bytes() < shard_bytes);
+  assert!(total_cap - budget.reserved_bytes() < shard_bytes);
 
   // Refunding a declined extraction restores capacity for a subsequent shard.
-  let rem_before = budget.remaining_bytes();
+  let used_before = budget.reserved_bytes();
   budget.refund(shard_bytes);
-  assert_eq!(budget.remaining_bytes(), rem_before + shard_bytes);
-  assert_eq!(budget.try_reserve(1 << 21), Some(shard_bytes));
+  assert_eq!(budget.reserved_bytes(), used_before - shard_bytes);
+  assert_eq!(budget.try_reserve(1 << 21, Some(50 * gib)), Some(shard_bytes));
+}
+
+#[test]
+fn stage1_tree_budget_adapts_to_live_rss_headroom_and_throttles_under_pressure()
+{
+  use super::super::batch::{
+    Stage1TreeBudget, default_stage1_tree_floor_cap_bytes,
+    default_stage1_tree_max_cap_bytes,
+  };
+  let mib = 1usize << 20;
+  let gib = 1usize << 30;
+  let per_shard_cap = 512 * mib;
+
+  // 180 GiB host limit + 24 GiB workspace -> 4 GiB floor, 24 GiB adaptive cap.
+  let floor_180 =
+    default_stage1_tree_floor_cap_bytes(Some(24u64 << 30), Some(180u64 << 30));
+  let max_180 =
+    default_stage1_tree_max_cap_bytes(Some(24u64 << 30), Some(180u64 << 30));
+  assert_eq!(floor_180, 4 * gib);
+  assert_eq!(max_180, 24 * gib);
+
+  // Smaller 32 GiB host limit + 8 GiB workspace -> 2 GiB floor, 8 GiB cap.
+  assert_eq!(
+    default_stage1_tree_floor_cap_bytes(Some(8u64 << 30), Some(32u64 << 30)),
+    2 * gib
+  );
+  assert_eq!(
+    default_stage1_tree_max_cap_bytes(Some(8u64 << 30), Some(32u64 << 30)),
+    8 * gib
+  );
+
+  // Roomy headroom (claim-5 shape: 33 unretained shards starting at 65 GiB RSS
+  // under --max-ram 180): retains all 33/33 trees (~16.5 GiB, > 4 GiB floor).
+  let mut roomy = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut rss = 65 * gib;
+  let mut roomy_admitted = 0usize;
+  for _ in 0..33 {
+    if let Some(bytes) = roomy.try_reserve(1 << 21, Some(rss)) {
+      roomy_admitted += 1;
+      rss += bytes;
+    }
+  }
+  assert_eq!(roomy_admitted, 33);
+  assert!(roomy.reserved_bytes() > floor_180);
+  assert!(roomy.reserved_bytes() <= max_180);
+
+  // 121-shard claim-8 shape under low RSS still stops at the 24 GiB adaptive
+  // ceiling (48 shards) rather than ballooning to 60.5 GiB.
+  let mut many = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut many_rss = 85 * gib;
+  let mut many_admitted = 0usize;
+  for _ in 0..121 {
+    if let Some(bytes) = many.try_reserve(1 << 21, Some(many_rss)) {
+      many_admitted += 1;
+      many_rss += bytes;
+    }
+  }
+  assert_eq!(many_admitted, 48);
+  assert!(many.reserved_bytes() <= max_180);
+
+  // Rising live RSS (concurrent CPU execution pushing RSS from 115 GiB past
+  // the 135 GiB soft ceiling) stops admitting beyond the 4 GiB floor.
+  let mut concurrent = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut conc_rss = 115 * gib;
+  let mut conc_admitted = 0usize;
+  for _ in 0..40 {
+    // Simulate +1 GiB/shard concurrent execution growth on top of each tree.
+    conc_rss += gib;
+    if let Some(bytes) = concurrent.try_reserve(1 << 21, Some(conc_rss)) {
+      conc_admitted += 1;
+      conc_rss += bytes;
+    }
+  }
+  assert!(conc_admitted > 8 && conc_admitted < 20, "got {conc_admitted}");
+
+  // Moderate pressure (starting at 140 GiB, between 135 GiB soft ceiling and
+  // 164 GiB hard ceiling): throttles to the 4 GiB floor (8 shards).
+  let mut pressured = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut press_rss = 140 * gib;
+  let mut press_admitted = 0usize;
+  for _ in 0..33 {
+    if let Some(bytes) = pressured.try_reserve(1 << 21, Some(press_rss)) {
+      press_admitted += 1;
+      press_rss += bytes;
+    }
+  }
+  assert_eq!(press_admitted, 8);
+  assert!(pressured.reserved_bytes() <= floor_180);
+
+  // Critical pressure (above 164 GiB hard ceiling): retains zero trees.
+  let mut critical = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  assert_eq!(critical.try_reserve(1 << 21, Some(165 * gib)), None);
+
+  // Without OS RSS data (`None`), falls back conservatively to the 4 GiB floor.
+  let mut no_rss = Stage1TreeBudget::adaptive(
+    floor_180,
+    max_180,
+    Some(180 * gib),
+    per_shard_cap,
+    2,
+    0,
+  );
+  let mut no_rss_admitted = 0usize;
+  for _ in 0..33 {
+    if no_rss.try_reserve(1 << 21, None).is_some() {
+      no_rss_admitted += 1;
+    }
+  }
+  assert_eq!(no_rss_admitted, 8);
 }

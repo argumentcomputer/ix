@@ -283,6 +283,10 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   /// `HostBudget.workspace` under `--max-ram`) to bound prover-side host
   /// caches (`HostTraceCache`, batch-wide Stage-1 `retained_trees`).
   host_workspace_bytes: Option<u64>,
+  /// Optional process-wide host RAM limit (`--max-ram`) used by adaptive
+  /// prover caches to scale with live OS `VmRSS` headroom and throttle cleanly
+  /// under memory pressure.
+  host_ram_limit_bytes: Option<u64>,
   /// The device a CUDA backend proves on, and its device population plans
   /// when `AIUR_GPU_TRACE=generated`.
   #[cfg(feature = "cuda")]
@@ -928,6 +932,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       committed: true,
       host_workspace_bytes: self.host_workspace_bytes,
+      host_ram_limit_bytes: self.host_ram_limit_bytes,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1392,6 +1397,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       committed: commit,
       host_workspace_bytes: None,
+      host_ram_limit_bytes: None,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1637,6 +1643,17 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   pub const fn host_workspace_bytes(&self) -> Option<u64> {
     self.host_workspace_bytes
+  }
+
+  /// Record the process-wide host RAM limit (`--max-ram`) so adaptive prover
+  /// caches (such as Stage-1 retained Merkle trees) expand when live OS
+  /// `VmRSS` has headroom and throttle cleanly under memory pressure.
+  pub fn set_host_ram_limit_bytes(&mut self, bytes: Option<u64>) {
+    self.host_ram_limit_bytes = bytes;
+  }
+
+  pub const fn host_ram_limit_bytes(&self) -> Option<u64> {
+    self.host_ram_limit_bytes
   }
 
   pub const fn rom_layout(&self) -> RomLayout {
