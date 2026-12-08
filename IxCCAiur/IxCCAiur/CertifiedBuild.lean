@@ -8,6 +8,7 @@ import IxCCAiur.Sq5InlineFuseNonVac
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
+import IxCCAiur.StreamElimBridge
 import IxCC.Recheck.Declared
 
 /-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorems
@@ -183,6 +184,112 @@ theorem checkParamsFnsMem_sound {lpRun : TypedLower.LoweredProgram}
   exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR1, LinkPasses.mem_of_fnMemB hR2,
     LinkPasses.mem_of_fnMemB hR3, LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5,
     LinkPasses.mem_of_fnMemB hR6⟩
+
+/-- Decidable check that the 6 Stage-A stream `ParamsEntry` functions appear in `lpRun`. -/
+def checkParamsStreamFnsMem (lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (entryLocal : String) (root : FunId) : Bool :=
+  LinkPasses.fnMemB (ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root))
+    lpRun.program.functions &&
+  LinkPasses.fnMemB ParamsEntry.checkU32Fn lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readDigestFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedBytesStreamFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedTagsFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readParamsStreamFn desc) lpRun.program.functions
+
+theorem checkParamsStreamFnsMem_sound {lpRun : TypedLower.LoweredProgram}
+    {desc : ParamsEntry.ParamsDesc} {entryLocal : String} {root : FunId}
+    (h : checkParamsStreamFnsMem lpRun desc entryLocal root = true) :
+    ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+    ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+    ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedBytesStreamFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readParamsStreamFn desc ∈ lpRun.program.functions := by
+  simp only [checkParamsStreamFnsMem, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hE, hR2⟩, hR3⟩, hR4⟩, hR5⟩, hR6⟩ := h
+  exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR2, LinkPasses.mem_of_fnMemB hR3,
+    LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5, LinkPasses.mem_of_fnMemB hR6⟩
+
+/-- Decidable Stage-A `ByteList → Bytes::Stream` certified bridge gate: computes witnesses via
+`StreamElimBridge.computeStageAWitnesses` and verifies `checkParamsDescEnums`,
+`checkRootStreamSig`, and `checkStreamElimStageABridge`. -/
+def checkStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List String)
+    (lpOrig lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (boundFids : List FunId) (root : FunId) : Bool :=
+  let boundNames := boundFids.map funName
+  let w := StreamElimBridge.computeStageAWitnesses s lpOrig lpRun.program.functions
+    desc.byteListDesc boundNames
+  StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc &&
+  StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) &&
+  StreamElimBridge.checkStreamElimStageABridge s skip lpOrig lpRun.program.functions
+    desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2
+
+theorem checkStreamElimStageAGate_sound {s : Aiur.Generic.Source Driver.F} {skip : List String}
+    {lpOrig lpRun : TypedLower.LoweredProgram} {desc : ParamsEntry.ParamsDesc}
+    {boundFids : List FunId} {root : FunId}
+    (h : checkStreamElimStageAGate s skip lpOrig lpRun desc boundFids root = true) :
+    let boundNames := boundFids.map funName
+    let w := StreamElimBridge.computeStageAWitnesses s lpOrig lpRun.program.functions
+      desc.byteListDesc boundNames
+    StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
+    StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
+    StreamElimBridge.checkStreamElimStageABridge s skip lpOrig lpRun.program.functions
+      desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2 = true := by
+  unfold checkStreamElimStageAGate at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+/-- Diagnostic breakdown for `checkStreamElimStageAGate` failures in CLI output. -/
+def diagnoseStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List String)
+    (lpOrig lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (boundFids : List FunId) (root : FunId) : List String :=
+  Id.run do
+    let boundNames := boundFids.map funName
+    let d := desc.byteListDesc
+    let fnsRun := lpRun.program.functions
+    let (closed, extSet, subNames, cert, f13Spec?) :=
+      StreamElimBridge.computeStageAWitnesses s lpOrig fnsRun d boundNames
+    let mut out : List String :=
+      [s!"stageA: closed={closed.length}, extSet={extSet.length}, subNames={subNames.length}, cert={cert.length}, f13={f13Spec?.map (·.fnName)}"]
+    if !StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc then
+      out := out ++ ["checkParamsDescEnums=false"]
+    if !StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) then
+      out := out ++ ["checkRootStreamSig=false"]
+    if !CompressionIntrinsics.canElimByteList d lpOrig.program then
+      out := out ++ ["canElimByteList=false"]
+    if !StreamElimBridge.enumClosureNoD d lpOrig.program.enums closed then
+      out := out ++ ["enumClosureNoD=false"]
+    if !lpOrig.program.functions.all (fun f => boundNames.contains f.name || StreamElimBridge.exprHintsFieldOnly extSet f.body) then
+      let bad := lpOrig.program.functions.filter fun f =>
+        !(boundNames.contains f.name || StreamElimBridge.exprHintsFieldOnly extSet f.body)
+      out := out ++ [s!"exprHintsFieldOnly=false ({bad.length}): {(bad.map (·.name)).take 10}"]
+    if !extSet.all (fun nm => StreamElimBridge.retCertGuaranteesNoD cert nm) then
+      let bad := extSet.filter fun nm => !StreamElimBridge.retCertGuaranteesNoD cert nm
+      out := out ++ [s!"extRetCert=false ({bad.length}): {bad.take 10}"]
+    if !StreamElimBridge.checkCombinedRetSafetyMap s fnsRun d cert then
+      out := out ++ ["checkCombinedRetSafetyMap=false"]
+    if !StreamElimBridge.checkProgSubClosed lpOrig fnsRun d boundNames f13Spec? subNames then
+      out := out ++ ["checkProgSubClosed=false"]
+    if !StreamElimBridge.checkBoundNonF13StageA lpOrig d closed boundNames subNames cert f13Spec? then
+      let bad := lpOrig.program.functions.filter fun f =>
+        boundNames.contains f.name &&
+        !(match f13Spec? with | some spec => f.name == spec.fnName | none => false) &&
+        !(StreamElimBridge.absTyNoDClosedList d closed
+            (CompressionIntrinsics.absTyOfLowerList lpOrig.program.enums (f.params.map Prod.snd)) &&
+          StreamElimBridge.absTyNoDClosed d closed
+            (CompressionIntrinsics.absTyOfLower lpOrig.program.enums f.result) &&
+          subNames.contains (Lower.qualified f.name) &&
+          StreamElimBridge.retCertGuaranteesNoD cert (Lower.qualified f.name))
+      out := out ++ [s!"checkBoundNonF13StageA=false ({bad.length}): {(bad.map (·.name)).take 10}"]
+    if let some spec := f13Spec? then
+      if !StreamElimBridge.checkF13StageA lpOrig fnsRun d closed boundNames cert spec then
+        out := out ++ [s!"checkF13StageA({spec.fnName})=false"]
+    if !StreamElimBridge.checkU8FromFieldMap s then
+      out := out ++ ["checkU8FromFieldMap=false"]
+    if skip.contains "UInt8::from_field" then
+      out := out ++ ["skipContainsU8FromField=true"]
+    return out
 
 /-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`
 (lightweight mirror of `Translate.PureVerifyCIds` without importing `Ix.Cert.*`). -/
@@ -1459,7 +1566,10 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     (rootIdx : Nat := 0)
     (constFoldEnabled : Bool := false)
     (deadJpEraseEnabled : Bool := false)
-    (allowCertifiedInlineFuse : Bool := false) : CertifiedChecksReport :=
+    (allowCertifiedInlineFuse : Bool := false)
+    (allowByteListElim : Bool := false) : CertifiedChecksReport :=
+  let useStreamElim :=
+    allowByteListElim && allowCertifiedInlineFuse && inlineFuseEnabled && l.byteListElimFired
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let roots := [entryLocal]
@@ -1505,7 +1615,13 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | some lpOrig => lpRun.tier == lpOrig.tier
     | none => false
   let runSubOk := match l.loweredRaw? with
-    | some lpOrig => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+    | some lpOrig =>
+      match useStreamElim with
+      | false => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+      | true =>
+        match l.paramsDesc? with
+        | some desc => LinkPasses.checkRunSubStream lpOrig lpRun desc.byteListDesc l.boundFunIds
+        | none => false
     | none => false
   let kernelPrimWorldOk := l.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s
   let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
@@ -1540,7 +1656,10 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | some _, none => false
   let paramsFnsOrReadersOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root =>
-      if inlineFuseEnabled then checkParamsFnsMem lpRun desc entryLocal root
+      if inlineFuseEnabled then
+        match useStreamElim with
+        | false => checkParamsFnsMem lpRun desc entryLocal root
+        | true => checkParamsStreamFnsMem lpRun desc entryLocal root
       else ParamsEntry.checkParamsReadersWorld s desc
     | none, _ => true
     | some _, none => false
@@ -2516,10 +2635,13 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (expectedRootName : String := expectedCertifiedRootName)
     (constFoldEnabled : Bool := false)
     (deadJpEraseEnabled : Bool := false)
-    (allowCertifiedInlineFuse : Bool := false) :
+    (allowCertifiedInlineFuse : Bool := false)
+    (allowByteListElim : Bool := false) :
     CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
-    constFoldEnabled deadJpEraseEnabled allowCertifiedInlineFuse
+    constFoldEnabled deadJpEraseEnabled allowCertifiedInlineFuse allowByteListElim
+  let useStreamElim :=
+    allowByteListElim && allowCertifiedInlineFuse && inlineFuseEnabled && l.byteListElimFired
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let firLow : Program := { l.firWork with exports := [] }
@@ -2551,7 +2673,15 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
           lpRun.tier == lpOrig.tier &&
           checkTypedTier s lpOrig.tier &&
           (l.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s) &&
-          LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+          (match useStreamElim with
+           | false => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+           | true =>
+             match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+             | some desc, some root =>
+               let entryWrappers := match l.aliasSpec? with | some spec => [spec.entry] | none => []
+               LinkPasses.checkRunSubStream lpOrig lpRun desc.byteListDesc l.boundFunIds &&
+               checkStreamElimStageAGate s entryWrappers lpOrig lpRun desc l.boundFunIds root
+             | _, _ => false)
         | _, _ => false
   let blake3WorldOk := Blake3Spec.checkBlake3World s
   let ixvmIOWorldOk := WitnessIO.checkIxvmIOFunctions s
@@ -2573,8 +2703,13 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
         | true =>
           match l.loweredPreFuse? with
           | some lpRun =>
-            LinkPasses.fnMemB (ParamsEntry.paramsEntryFn desc entryLocal (funName root))
-              lpRun.program.functions
+            match useStreamElim with
+            | false =>
+              LinkPasses.fnMemB (ParamsEntry.paramsEntryFn desc entryLocal (funName root))
+                lpRun.program.functions
+            | true =>
+              LinkPasses.fnMemB (ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root))
+                lpRun.program.functions
           | none => false
     | _, _ => false
   let paramsAliasOk := match l.paramsDesc? with
@@ -3570,6 +3705,351 @@ theorem certifiedCutoverChecks_fused_implies_hyps
       constFoldEnabled expectedRootName :=
   (certifiedCutoverChecks_fused_implies_hyps_aux l fuelEraseMin rootIdx
     front? none constFoldEnabled h).1
+
+/-- Certified-cutover hypothesis bundle for Stage-A zero-copy stream-entry fused builds
+(`inlineFuseEnabled = true`, `l.byteListElimFired = true`, certified `DeadJpErase`, optional
+certified `--const-fold`, dynamic `InlineFuse` + `U32WorldSpecBounded`, `Blake3` world,
+`hRunSubStream`, `checkParamsDescEnums`, `checkRootStreamSig`, and `checkStreamElimStageABridge`). -/
+structure CertifiedCutoverFusedStreamHyps (l : Driver.TypedLinked)
+    (fuelEraseMin : Nat) (rootIdx : Nat) (front? : Option Driver.Front)
+    (constFoldEnabled : Bool)
+    (expectedRootName : String := expectedCertifiedRootName) : Prop where
+  byteListElimFired : l.byteListElimFired = true
+  fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
+  firChain :
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  deadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase
+  constFoldStep : ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled
+  bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
+  typedWorldFinal : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
+  kernelPrimWorld :
+    l.bigNatPlan.isEmpty = false →
+    KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true
+  emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
+  skipNonProg :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isProgQName nm) = true
+  skipNonIxVMIO :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isIxVMIOQName nm) = true
+  libNoProgExcept :
+    checkLibNoProgCallsExcept
+      (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+      l.prepared.environment.source = true
+  blake3World : Blake3Spec.checkBlake3World l.prepared.environment.source = true
+  ixvmIOWorld : WitnessIO.IxVMIOWorld l.prepared.environment.source.world
+  aliasSelected :
+    ∃ spec, l.aliasSpec? = some spec ∧ spec.entry = l.entry ∧
+      ∃ entry, l.prepared.find? l.entry = some entry ∧ entry.resolved.name = l.entry
+  rootInfo :
+    ∃ root fd,
+      l.firInput.exports[rootIdx]? = some root ∧
+      root ∈ l.firInput.exports ∧
+      l.firWork.fun? root = some fd ∧
+      root < l.firWork.size ∧
+      l.fuelErase.plan.get? root = none
+  fusedStreamHyps :
+    ∃ lpOrig lpRun,
+      l.loweredRaw? = some lpOrig ∧
+      l.loweredPreFuse? = some lpRun ∧
+      lpRun.tier = lpOrig.tier ∧
+      checkTypedTier l.prepared.environment.source lpOrig.tier = true ∧
+      (lpRun.program.functions.map (·.name)).Nodup ∧
+      (∀ desc, l.paramsDesc? = some desc →
+        ∀ root, l.firInput.exports[rootIdx]? = some root →
+          (∀ g ∈ lpOrig.program.functions,
+            g.name ∉ l.boundFunIds.map funName →
+            CompressionIntrinsics.rewriteByteListFn desc.byteListDesc g ∈ lpRun.program.functions) ∧
+          let skip := match l.aliasSpec? with | some spec => [spec.entry] | none => []
+          let boundNames := l.boundFunIds.map funName
+          let w := StreamElimBridge.computeStageAWitnesses l.prepared.environment.source lpOrig
+            lpRun.program.functions desc.byteListDesc boundNames
+          StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
+          StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
+          StreamElimBridge.checkStreamElimStageABridge l.prepared.environment.source skip
+            lpOrig lpRun.program.functions desc.byteListDesc boundNames
+            w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2 = true) ∧
+      Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic
+        (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+        l.prepared.environment.source
+        [l.paramsEntryName?.getD (entryName 0)]
+        lpRun = true ∧
+      InlineFuseDriverBridge.U32WorldSpecBounded
+        (InlineFuseDriverBridge.unfusedWorldExcept
+          (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+          l.prepared.environment.source.world
+          (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+        InlineFuseDriverBridge.u32SpecDepth
+  paramsActive : ∃ desc, l.paramsDesc? = some desc
+  paramsStreamHyps :
+    ∀ desc, l.paramsDesc? = some desc →
+    ∀ root, l.firInput.exports[rootIdx]? = some root →
+    ∀ lpRun, l.loweredPreFuse? = some lpRun →
+      let entryLocal := l.paramsEntryName?.getD (entryName 0)
+      let firLow : Program := { l.firWork with exports := [] }
+      desc.matches l.firWork l.lowered.cert root = true ∧
+      paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true ∧
+      bigCoreProgram firLow l.lowered.cert l.bigNatPlan = true ∧
+      desc.matches firLow l.lowered.cert root = true ∧
+      paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root = true ∧
+      ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+      ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+      ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readKeyedBytesStreamFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readParamsStreamFn desc ∈ lpRun.program.functions ∧
+      (∀ spec, l.aliasSpec? = some spec →
+        Gadgets.WorldHasFn l.prepared.environment.source.world spec.entry
+          ParamsEntry.paramsEntryParamNames
+          (.call (qualified entryLocal) (some [])
+            (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := Driver.F)))))
+  frontPresent : ∃ fr, front? = some fr
+  frontHyps :
+    ∀ fr, front? = some fr →
+    ∀ desc, l.paramsDesc? = some desc →
+      fr.levels.fir = l.firInput ∧
+      checkFrontPureVerifyRootName fr rootIdx expectedRootName = true ∧
+      ∃ rootAddr srcRoot cids,
+        fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot) ∧
+        FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids ∧
+        checkFrontPureVerifyArity fr.levels rootIdx srcRoot = true ∧
+        checkFrontPureVerifyCtors fr.levels cids = true ∧
+        checkFrontPureVerifyDesc fr.levels desc cids = true ∧
+        checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true
+  bytesPrimWorld :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.checkBytesPrimWorld l.prepared.environment.source = true
+  bytesPrimContracts :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  noRecursivePtrEqWraps :
+    (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
+    ((l.ptrEqWrapFns = [] ∨
+      PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+        (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true) ∧
+     let firLow : Program := { l.firWork with exports := [] }
+     BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+       (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+       (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
+  certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
+
+private theorem certifiedCutoverChecks_fusedStream_implies_hyps_aux
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    {expectedRootName : String} (constFoldEnabled : Bool)
+    (hElim : l.byteListElimFired = true)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx front?
+      allowlist? expectedRootName constFoldEnabled true true true).mandatoryOk = true) :
+    CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx front?
+        constFoldEnabled expectedRootName ∧
+      CertifiedBindingsAllowlistProp l allowlist? := by
+  unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
+  dsimp only at h
+  rw [hElim] at h
+  simp only [Bool.and_true, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+    _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
+    _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, hLibExc⟩, hFusedGate⟩, hFloor55⟩, hFusedBig⟩,
+    hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
+    hCleanLow⟩, _hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+  have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
+    checkTypedLinkedBindingsAllowlist_sound hAllowlist
+  have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
+  have hCFStep : ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled := by
+    cases constFoldEnabled with
+    | false =>
+      exact .refl (Driver.firProgramEq_eq hNoCF).symm
+    | true =>
+      dsimp only at hNoCF
+      rcases (Bool.or_eq_true _ _).mp hNoCF with hEq | hFold
+      · exact .foldUnchanged (Driver.firProgramEq_eq hEq).symm
+      · simp only [Bool.and_eq_true] at hFold
+        exact .fold (Driver.firProgramEq_eq hFold.1).symm hFold.2
+  have hFuelChain :
+      l.fuelErase.program = l.firInput ∨
+      FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false =
+        some l.fuelErase.program := by
+    rcases (Bool.or_eq_true _ _).mp hFuel with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hfe : FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+      | none => rw [hfe] at hOpt; cases hOpt
+      | some P1 =>
+        rw [hfe] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hDeadChain :
+      l.firDead = l.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
+    rcases (Bool.or_eq_true _ _).mp hDead with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hde : DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+      | none => rw [hde] at hOpt; cases hOpt
+      | some P2 =>
+        rw [hde] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hPolyChain :
+      l.firPoly = l.firDead ∨
+      PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
+    rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hSplitChain :
+      l.firSplit = l.firPoly ∨
+      SplitFastpath.checkSplitProgram l.firPoly l.firSplit = true := by
+    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hDeadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase := by
+    rcases (Bool.or_eq_true _ _).mp hDeadJp with hEq | hErase
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr (Driver.firProgramEq_eq hErase).symm
+  refine ⟨
+    { byteListElimFired := hElim
+      fuelFloor55 := hFloor
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      deadJpStep := hDeadJpStep
+      constFoldStep := hCFStep
+      bigCore := hBC
+      typedWorldFinal := hTWFinal
+      kernelPrimWorld := fun hne => by
+        rw [hne, Bool.false_or] at hKpB
+        exact hKpB
+      emptyBindings := fun he => by
+        rw [he, Bool.not_true, Bool.false_or] at hEmptyB
+        exact List.isEmpty_iff.mp hEmptyB
+      skipNonProg := hSkipNP
+      skipNonIxVMIO := hSkipIO
+      libNoProgExcept := hLibExc
+      blake3World := hB3W
+      ixvmIOWorld := WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hB3W) hIxIO
+      aliasSelected := aliasSelected_of_check hAliasSel
+      rootInfo := checkP4Root_sound hP4Root
+      fusedStreamHyps := by
+        cases hPre : l.loweredPreFuse? with
+        | none => rw [hPre] at hFusedGate; cases hFusedGate
+        | some lpRun =>
+          rw [hPre] at hFusedGate hFusedBig
+          dsimp only at hFusedGate hFusedBig
+          simp only [Option.getD_some, Bool.and_eq_true] at hFusedGate
+          obtain ⟨hDynDrv, hU32Chk⟩ := hFusedGate
+          cases hRaw : l.loweredRaw? with
+          | none => rw [hRaw] at hFusedBig; cases hFusedBig
+          | some lpOrig =>
+            rw [hRaw] at hFusedBig
+            dsimp only at hFusedBig
+            simp only [Bool.and_eq_true, beq_iff_eq] at hFusedBig
+            obtain ⟨⟨⟨hTierEq, hTierOrig⟩, _hKpBig⟩, hStageAB⟩ := hFusedBig
+            have hNdRun : (lpRun.program.functions.map (·.name)).Nodup := by
+              have hCopy := hDynDrv
+              unfold Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic at hCopy
+              dsimp only at hCopy
+              simp only [Bool.and_eq_true, and_assoc] at hCopy
+              exact (InlineFuseProof.checkInlineFuseSideCondExceptDynamic_sound hCopy.2.1).nodup
+            have hU32Spec : InlineFuseDriverBridge.U32WorldSpecBounded
+                (InlineFuseDriverBridge.unfusedWorldExcept
+                  (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+                  l.prepared.environment.source.world
+                  (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+                InlineFuseDriverBridge.u32SpecDepth := by
+              unfold checkU32WorldSpecUnfusedExceptOk at hU32Chk
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hU32Chk
+              obtain ⟨⟨⟨⟨⟨⟨hSkipU32, hTier32⟩, hExtra⟩, hLibT⟩, hLibNP⟩, hNdAug⟩, hHelpAug⟩ := hU32Chk
+              exact InlineFuseDriverBridge.u32WorldSpecBounded_unfusedWorldExcept_of_check
+                TypedGadgets.fieldCompatible64_goldilocks hSkipU32 hTier32 hExtra hLibT hLibNP
+                hNdAug hHelpAug
+            refine ⟨lpOrig, lpRun, rfl, rfl, hTierEq, hTierOrig, hNdRun, ?_, hDynDrv, hU32Spec⟩
+            intro desc hDesc root hRoot
+            rw [hDesc, hRoot] at hStageAB
+            dsimp only at hStageAB
+            simp only [Bool.and_eq_true] at hStageAB
+            obtain ⟨hDescEn, hRootSig, hBridge⟩ := checkStreamElimStageAGate_sound hStageAB.2
+            exact ⟨LinkPasses.runSubStream_of_checkRunSubStream hStageAB.1, hDescEn, hRootSig, hBridge⟩
+      paramsActive := by
+        cases hD : l.paramsDesc? with
+        | none => rw [hD] at hParamsAct; cases hParamsAct
+        | some desc => exact ⟨desc, rfl⟩
+      paramsStreamHyps := fun desc hDesc root hRoot lpRun hPre => by
+        rw [hDesc, hRoot] at hMatch hClean hFnsOrR hMatchLow hCleanLow
+        rw [hDesc] at hAliasW
+        dsimp only at hMatch hClean hFnsOrR hMatchLow hCleanLow hAliasW
+        rw [hPre] at hFnsOrR
+        simp only [Option.getD_some, ↓reduceIte] at hFnsOrR
+        obtain ⟨hEntryMem, hR2, hR3, hR4, hR5, hR6⟩ := checkParamsStreamFnsMem_sound hFnsOrR
+        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow,
+          hEntryMem, hR2, hR3, hR4, hR5, hR6, fun spec hSpec => ?_⟩
+        obtain ⟨spec', hSpec', hW⟩ := paramsAliasWorldStrict_of_check hAliasW
+        rw [hSpec, Option.some.injEq] at hSpec'
+        subst hSpec'
+        exact hW
+      frontPresent := by
+        cases hF : front? with
+        | none => rw [hF] at hFrontProv; cases hFrontProv
+        | some fr => exact ⟨fr, rfl⟩
+      frontHyps := fun fr hFr desc hDesc => by
+        rw [hFr] at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        rw [hDesc] at hDescOk hP4Ok
+        dsimp only at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        refine ⟨Driver.firProgramEq_eq hFirEq, hRootNm, ?_⟩
+        cases hCIds : FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src with
+        | none =>
+          rw [hCIds] at hCIdsFound
+          cases hCIdsFound
+        | some cids =>
+          rw [hCIds] at hCtors hDescOk hP4Ok
+          dsimp only at hCtors hDescOk hP4Ok
+          cases hRoot : fr.levels.src.roots[rootIdx]? with
+          | none =>
+            rw [hRoot] at hArity
+            cases hArity
+          | some rs =>
+            rcases rs with ⟨rootAddr, srcRoot⟩
+            rw [hRoot] at hArity
+            dsimp only at hArity
+            exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩
+      bytesPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact hBytesPrim
+      bytesPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      noRecursivePtrEqWraps := by
+        rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
+        · left
+          cases hAny : l.ptrEqWrapFns.any (·.2.2) with
+          | true => rw [hAny] at hNotRec; cases hNotRec
+          | false =>
+            intro w hw
+            cases hw2 : w.2.2 with
+            | false => rfl
+            | true =>
+              have hTrue : l.ptrEqWrapFns.any (·.2.2) = true := List.any_eq_true.mpr ⟨w, hw, hw2⟩
+              rw [hAny] at hTrue
+              cases hTrue
+        · right
+          simp only [Bool.and_eq_true] at hCtorBoth
+          have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
+            BigNatWholeProof.bigCoreProgram_checked hBCLow
+          exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+    hAllowProp⟩
+
+/-- Soundness of `evaluateCertifiedCutoverChecks` for Stage-A zero-copy stream-entry fused builds
+(`inlineFuse = true`, `l.byteListElimFired = true`, certified `DeadJpErase`, optional certified
+`--const-fold`). -/
+theorem certifiedCutoverChecks_fusedStream_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (constFoldEnabled : Bool) {expectedRootName : String}
+    (hElim : l.byteListElimFired = true)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx front?
+      none expectedRootName constFoldEnabled true true true).mandatoryOk = true) :
+    CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx front?
+      constFoldEnabled expectedRootName :=
+  (certifiedCutoverChecks_fusedStream_implies_hyps_aux l fuelEraseMin rootIdx
+    front? none constFoldEnabled hElim h).1
 
 end S6CutoverGate
 
@@ -4817,5 +5297,9 @@ end AllowlistHardeningTests
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.validateAllowlistAgainstFront_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms validateAllowlistAgainstFront_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedCutoverChecks_fusedStream_implies_hyps
 
 end IxCC.AiurBackend.CertifiedBuild

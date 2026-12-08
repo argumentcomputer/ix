@@ -464,7 +464,20 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) :
   unless checkStaticHfuelParametric inlineFuse rowCap fuelErase inlinedFnCount maxExpandDepth
       bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold do
     throw s!"{pinPath}: static_hfuel_ok parametric clock bound failed"
-  for forbiddenFlag in #["params_stream_entry", "recursive_entry", "bignat_proof_fragment"] do
+  let optBool (field : String) : Except String (Option Bool) :=
+    match j.getObjVal? field with
+    | .ok (.bool b) => pure (some b)
+    | .ok .null | .error _ => pure none
+    | .ok _ => throw s!"{pinPath}: invalid boolean '{field}'"
+  let paramsStreamEntry? ← optBool "params_stream_entry"
+  let byteListElim? ← optBool "byte_list_elim"
+  if paramsStreamEntry? == some true && byteListElim? != some true then
+    throw s!"{pinPath}: params_stream_entry=true requires byte_list_elim=true under certified IxVM"
+  if byteListElim? == some true && paramsStreamEntry? != some true then
+    throw s!"{pinPath}: byte_list_elim=true requires params_stream_entry=true under certified IxVM"
+  if byteListElim? == some true && !inlineFuse then
+    throw s!"{pinPath}: byte_list_elim=true requires inline_fuse=true under certified IxVM"
+  for forbiddenFlag in #["recursive_entry", "bignat_proof_fragment"] do
     match j.getObjVal? forbiddenFlag with
     | .ok (.bool true) => throw s!"{pinPath}: {forbiddenFlag}=true is forbidden under certified IxVM"
     | .ok (.bool false) | .ok .null | .error _ => pure ()
@@ -687,8 +700,25 @@ def selfTest : IO Unit := do
     "validateCompiledIxvmPinJson accepts valid certified pin JSON with vk_blake3"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJsonNoVk expectedPin).toOption.isSome)
     "validateCompiledIxvmPinJson accepts raw ixcc-aiur pin JSON without vk_blake3"
+  let validFusedStreamPinJson :=
+    validFusedPinJson.replace "\"u32_d\":16}"
+      "\"u32_d\":16,\"params_stream_entry\":true,\"byte_list_elim\":true}"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validFusedPinJson expectedPin).toOption.isSome)
     "validateCompiledIxvmPinJson accepts certified const_fold=true inline_fuse=true pin JSON"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json" validFusedStreamPinJson expectedPin).toOption.isSome)
+    "validateCompiledIxvmPinJson accepts certified Stage-A params_stream_entry+byte_list_elim pin JSON"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validFusedPinJson.replace "\"u32_d\":16}" "\"u32_d\":16,\"params_stream_entry\":true}")
+      expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects legacy params_stream_entry=true without byte_list_elim"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validFusedPinJson.replace "\"u32_d\":16}" "\"u32_d\":16,\"byte_list_elim\":true}")
+      expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects byte_list_elim=true without params_stream_entry"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validPinJson.replace "\"u32_d\":0}" "\"u32_d\":0,\"params_stream_entry\":true,\"byte_list_elim\":true}")
+      expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects byte_list_elim=true without inline_fuse"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJson { expectedPin with identity := hexC }).toOption.isNone)
     "validateCompiledIxvmPinJson rejects package_blake3 mismatch"
   ensure ((validateCompiledIxvmPinJson "test.pin.json" validPinJson { expectedPin with key := hexC }).toOption.isNone)

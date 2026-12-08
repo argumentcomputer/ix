@@ -397,6 +397,58 @@ def run : IO UInt32 := do
         throw (IO.userError "formal-entry-pin: const_fold=true inline_fuse=true pin failed certifiedOk/staticHfuelAt2_39Ok")
     | .error e =>
       throw (IO.userError s!"formal-entry-pin: const_fold=true inline_fuse=true pin failed: {e}")
+    -- Certified Stage A stream-entry pin (`params_stream_entry=true` + `byte_list_elim=true`
+    -- + `inline_fuse=true`) is accepted; legacy `params_stream_entry=true` alone and
+    -- mismatched `byte_list_elim=true` fail closed.
+    let stageAPin := mkPinJson [
+      ("const_fold", Lean.toJson true),
+      ("inline_fuse", Lean.toJson true),
+      ("params_stream_entry", Lean.toJson true),
+      ("byte_list_elim", Lean.toJson true),
+      ("inlined_fn_count", Lean.toJson (1 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("row_cap", Lean.toJson (137438953472 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+      ("u32_d", Lean.toJson (16 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "stage-a-stream.pin.json" stageAPin goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk && p.staticHfuelAt2_39Ok do
+        throw (IO.userError "formal-entry-pin: Stage-A stream-entry pin failed certifiedOk/staticHfuelAt2_39Ok")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: Stage-A stream-entry pin failed: {e}")
+    expectPinErr "legacy params_stream_entry=true without byte_list_elim"
+      "params_stream_entry=true requires byte_list_elim=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson true),
+        ("inline_fuse", Lean.toJson true),
+        ("params_stream_entry", Lean.toJson true),
+        ("inlined_fn_count", Lean.toJson (1 : Nat)),
+        ("max_expand_depth", Lean.toJson (5 : Nat)),
+        ("row_cap", Lean.toJson (137438953472 : Nat)),
+        ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+        ("u32_d", Lean.toJson (16 : Nat))
+      ])
+    expectPinErr "byte_list_elim=true without params_stream_entry"
+      "byte_list_elim=true requires params_stream_entry=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson true),
+        ("inline_fuse", Lean.toJson true),
+        ("byte_list_elim", Lean.toJson true),
+        ("inlined_fn_count", Lean.toJson (1 : Nat)),
+        ("max_expand_depth", Lean.toJson (5 : Nat)),
+        ("row_cap", Lean.toJson (137438953472 : Nat)),
+        ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+        ("u32_d", Lean.toJson (16 : Nat))
+      ])
+    expectPinErr "byte_list_elim=true without inline_fuse"
+      "byte_list_elim=true requires inline_fuse=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson false),
+        ("inline_fuse", Lean.toJson false),
+        ("params_stream_entry", Lean.toJson true),
+        ("byte_list_elim", Lean.toJson true)
+      ])
     -- inline_fuse=true requires u32_d >= 16 (`compiledIxvmU32SpecDepth`).
     if checkGroupedCallDepthCap true (2 ^ 10) 1 5 0 then
       throw (IO.userError "formal-entry-pin: inline_fuse=true with u32_d=0 unexpectedly passed checkGroupedCallDepthCap")

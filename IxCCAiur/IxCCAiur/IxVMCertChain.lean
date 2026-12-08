@@ -2,6 +2,7 @@ import Aiur.Trace.Export
 import IxCC.Recheck.Proof.StructuredFront
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.BigNatChainBridge
+import IxCCAiur.StreamElimBridge
 import IxCCAiur.IxVM.Soundness
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.IxVM.VerifySemantics
@@ -106,17 +107,23 @@ open IxCC.AiurBackend.TypedBackward
   (TVR TVRDataFields TVRs TypedLoweredWorld coreProgram natCoreProgram dummyEnc
    typed_backward_sound_bounded typed_backward_sound)
 open IxCC.AiurBackend.WitnessIO
-  (IxVMIOWorld WitnessByteContracts streamToDataByteListName streamToDataByteListBody
+  (IxVMIOWorld WitnessByteContracts DataByteListDesc
+   streamToDataByteListName streamToDataByteListBody
    streamToDataByteListFn)
 open IxCC.AiurBackend.ParamsEntry
-  (ParamsDesc ParamsReadersWorld VerifyParams digestToNats digestToFields digestAllLt32
-   firEncParams firEncDigestArgs paramsEntryParamNames paramsEntryBody paramsEntryFn
+  (ParamsDesc ParamsReadersWorld ParamsStreamReadersWorld VerifyParams
+   digestToNats digestToFields digestAllLt32
+   firEncParams firEncDigestArgs paramsEntryParamNames
+   paramsEntryBody paramsEntryFn paramsEntryStreamBody paramsEntryStreamFn
    checkU32Name checkU32Body checkU32Fn
    readDigestName readDigestBody readDigestFn
    readKeyedBytesName readKeyedBytesBody readKeyedBytesFn
+   readKeyedBytesStreamName readKeyedBytesStreamBody readKeyedBytesStreamFn
    readKeyedTagsName readKeyedTagsBody readKeyedTagsFn
    readParamsName readParamsBody readParamsFn
-   paramsEntry_eval_root_N paramsAndDigest_to_tvrs_valsOk)
+   readParamsStreamName readParamsStreamBody readParamsStreamFn
+   paramsEntry_eval_root_N paramsEntry_stream_eval_root_N
+   paramsAndDigest_to_tvrs_valsOk)
 open IxCC.AiurBackend.FirPassCompose (FirChain evalCall_firChain)
 open IxCC.AiurBackend.BigNatLower
   (BigNatPlan BigRep FastRepEnv lowerProgramWithBigNat)
@@ -1058,6 +1065,24 @@ theorem paramsReadersWorld_unfusedWorldExcept {skip : List String} (s : Generic.
     readKeyedTags := hAll _ h5
     readParams := hAll _ h6 }
 
+/-- Discharge `ParamsStreamReadersWorld (unfusedWorldExcept skip s.world fns) desc` directly
+from membership of the 5 Stage-A stream reader functions in `fns` and `(fns.map (·.name)).Nodup`. -/
+theorem paramsStreamReadersWorld_unfusedWorldExcept {skip : List String} (s : Generic.Source F)
+    {fns : List Fn} {desc : ParamsDesc} (hnd : (fns.map (·.name)).Nodup)
+    (h2 : checkU32Fn ∈ fns)
+    (h3 : readDigestFn desc ∈ fns)
+    (h4 : readKeyedBytesStreamFn desc ∈ fns)
+    (h5 : readKeyedTagsFn desc ∈ fns)
+    (h6 : readParamsStreamFn desc ∈ fns) :
+    ParamsStreamReadersWorld (unfusedWorldExcept skip s.world fns) desc := by
+  have hAll := overlayWorld_hasFns (stripProgAndSkipWorld skip s.world) hnd
+  exact {
+    checkU32 := hAll _ h2
+    readDigest := hAll _ h3
+    readKeyedBytesStream := hAll _ h4
+    readKeyedTags := hAll _ h5
+    readParamsStream := hAll _ h6 }
+
 /-- **Depth-Bounded `InlineFuse` + `ParamsEntry` + `BigNat` + `BigBoundSoundRelative` +
 `FirChain` Bridge (`H4` + `H5`, ZERO universal `hclock`):**
 Lifts an accepted depth-bounded execution `EvalFnN sPruned.world depth (qualified entryName)` in
@@ -1239,6 +1264,204 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
   exact paramsEntry_backward_big_bound_firChain_bounded hc fc lwOrig hbc hixOrig
     hfun hsz hplan hexp0 desc hdesc hclean hentryOrig hreadersOrig hbud hBound hEmpty hcap
     evUnfused hfuel
+
+/-- Helper unpacking `bigLoweredWorld_virtualOrigWorld` directly from
+`StreamElimBridge.checkStreamElimStageABridge = true`. -/
+theorem bigLoweredWorld_virtualOrigWorld_of_check (fc : FieldCompatible64 F)
+    {skip : List String} {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
+    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    {s : Generic.Source F} {fnsRun : List Fn}
+    {d : DataByteListDesc} {closed extSet subNames : List String}
+    {retCert : List (String × StreamElimBridge.RetSafety)}
+    {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    (htier : InlineFuseDriverBridge.checkTypedTier s lpOrig.tier = true)
+    (hKp : plan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld s = true)
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true)
+    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge s skip lpOrig fnsRun d
+      (boundFids.map funName) closed extSet subNames retCert f13Spec? = true) :
+    BigLoweredWorld P cert sched lpOrig plan
+      (StreamElimBridge.virtualOrigWorld
+        (unfusedWorldExcept skip s.world fnsRun)
+        lpOrig d (boundFids.map funName) f13Spec?)
+      boundFids := by
+  unfold StreamElimBridge.checkStreamElimStageABridge at hBridgeChk
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hBridgeChk
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hNdOrig⟩, _⟩, hNoTSB⟩, _⟩, _⟩, _⟩, hSubClosed⟩, _⟩, hF13Chk⟩, _⟩, _⟩ :=
+    hBridgeChk
+  have hNoTS : ∀ f ∈ lpOrig.program.functions, f.name ≠ StreamElimBridge.virtualToStream64Name d := by
+    intro f hf
+    exact bne_iff_ne.mp (List.all_eq_true.mp hNoTSB f hf)
+  have hF13InBound : ∀ spec, f13Spec? = some spec → spec.fnName ∈ boundFids.map funName := by
+    intro spec hsp
+    rw [hsp] at hF13Chk
+    unfold StreamElimBridge.checkF13StageA at hF13Chk
+    simp only [Bool.and_eq_true] at hF13Chk
+    exact List.contains_iff_mem.mp hF13Chk.1.1.1.1.1.1.1
+  exact StreamElimBridge.bigLoweredWorld_virtualOrigWorld fc hlow htier hKp hlib hNdOrig
+    hNoTS hF13InBound hSubClosed
+
+/-- **Stage-A Zero-Copy `Bytes::Stream` Depth-Bounded `InlineFuse` + `ParamsEntry` + `BigNat` +
+`FirChain` Bridge (`+0` depth slack, `+0` ROM slack):**
+Lifts an accepted depth-`depth` execution of `paramsEntryStreamFn` in `sPruned.world` through
+`inlineFuse_driver_entry_backward_except_bounded`, `paramsEntry_stream_eval_root_N`,
+`StreamElimBridge.evalFnN_root_paramsStream_backward_N` (exact depth `dRoot`), and
+`BigNatChainBridge` on `virtualOrigWorld` back to `P0` with the **exact same**
+`inlineFuseDepthBound u32D depth` budget! -/
+theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64 F)
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program} {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {sPruned : Generic.Source F} {roots : List String}
+    {closed extSet subNames : List String}
+    {retCert : List (String × StreamElimBridge.RetSafety)}
+    {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    {u32D depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hKp : bigPlan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld sPruned = true)
+    (hb3 : Blake3Spec.checkBlake3World sPruned = true)
+    (hix : IxVMIOWorld sPruned.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpRun = true)
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip sPruned.world lpRun.program.functions) u32D)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hRunSubStream : ∀ g ∈ lpOrig.program.functions,
+      g.name ∉ (bindings.map Prod.fst).map funName →
+      CompressionIntrinsics.rewriteByteListFn desc.byteListDesc g ∈ lpRun.program.functions)
+    (hDescEnums : StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true)
+    (hRootSig : StreamElimBridge.checkRootStreamSig lpOrig desc
+      ((bindings.map Prod.fst).map funName) (funName root) = true)
+    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge sPruned skip lpOrig
+      lpRun.program.functions desc.byteListDesc ((bindings.map Prod.fst).map funName)
+      closed extSet subNames retCert f13Spec? = true)
+    {entryName : String}
+    (hEntryMem : paramsEntryStreamFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesStreamFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsStreamFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (StreamElimBridge.virtualOrigWorld
+          (unfusedWorldExcept skip sPruned.world lpRun.program.functions)
+          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec?)
+        g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h' : Heap F}
+    (hcap : ∀ (hOrig' : Heap F), StreamElimBridge.ShadowHeap desc.byteListDesc h' hOrig' →
+      ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
+        (bigFast P4 cert).isPtrData dId = true →
+        BTVR P4 cert bigPlan (bigFast P4 cert) hOrig' (.base (.data dId)) v w →
+        firValCtorDepth v ≤ valCap)
+    (ev : EvalFnN sPruned.world depth (qualified entryName)
+      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h')
+    (hfuel :
+      (bindSlope + 1) * inlineFuseDepthBound u32D depth +
+        Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
+    ∃ (p : ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+      k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth +
+        Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
+      [d0, d1, d2, d3, d4, d5, d6, d7] = digestToFields (F := F) d ∧
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
+      Fir.run P0 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
+      Fir.run P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+  obtain ⟨_, hchk, htierRun, _, _, _, _, _, _, hlib, _⟩ :=
+    unpack_checkInlineFuseDriverExcept_cc hdrv
+  have htierOrig : checkTypedTier sPruned lpOrig.tier = true := hRunTier ▸ htierRun
+  have hndRun := (checkInlineFuseSideCond_sound hchk).nodup
+  set wOpt := unfusedWorldExcept skip sPruned.world lpRun.program.functions
+  set wOrig := StreamElimBridge.virtualOrigWorld wOpt lpOrig desc.byteListDesc
+    ((bindings.map Prod.fst).map funName) f13Spec?
+  have lwOrig : BigLoweredWorld P4 cert sched lpOrig bigPlan wOrig (bindings.map Prod.fst) :=
+    bigLoweredWorld_virtualOrigWorld_of_check fc hlow htierOrig hKp hlib hBridgeChk
+  have hixOpt : IxVMIOWorld wOpt :=
+    ixvmIOWorld_unfusedWorldExcept lpRun.program.functions hlib hskipIO hix
+  have hreadersOpt : ParamsStreamReadersWorld wOpt desc :=
+    paramsStreamReadersWorld_unfusedWorldExcept sPruned hndRun hR2 hR3 hR4 hR5 hR6
+  have hentryOpt : WorldHasFn wOpt (qualified entryName) paramsEntryParamNames
+      (Lower.qualifyExprF F (paramsEntryStreamBody desc (funName root))) := by
+    simpa [wOpt, unfusedWorldExcept, paramsEntryStreamFn, paramsEntryParamNames] using
+      overlayWorld_hasFns (stripProgAndSkipWorld skip sPruned.world) hndRun _ hEntryMem
+  have hfoEntry : ∀ pr ∈ (paramsEntryStreamFn desc entryName (funName root)).params,
+      isFieldOnlyTy pr.2 = true := by
+    intro pr hpr
+    simp only [paramsEntryStreamFn, List.mem_map] at hpr
+    obtain ⟨_, _, rfl⟩ := hpr
+    rfl
+  have evUnfused : EvalFnN wOpt (inlineFuseDepthBound u32D depth) (qualified entryName)
+      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h' :=
+    inlineFuse_driver_entry_backward_except_bounded hdrv spec0 hEntryMem hfoEntry rfl ev
+  obtain ⟨p, d, vpOpt, hOpt1, dRoot, hlt, hds, hdLt, hKeys, hHints, hStreamRel, evRootOpt⟩ :=
+    paramsEntry_stream_eval_root_N hixOpt hreadersOpt hentryOpt evUnfused
+  have hBridge :=
+    StreamElimBridge.streamWorldBridgeN_of_virtualOrigWorld hBridgeChk hlib hixOpt
+      (Blake3Spec.blake3LibraryWorld_of_check hb3) hRunSubStream
+  obtain ⟨hOrig1, hOrig', vpOrig, hPRel, hsh', evRootOrig⟩ :=
+    StreamElimBridge.evalFnN_root_paramsStream_backward_N hBridge hDescEnums hRootSig
+      hStreamRel evRootOpt
+  have hStep : ∃ k : Nat,
+      k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth +
+        Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    cases hemp : bigPlan.isEmpty with
+    | false =>
+      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
+        paramsAndDigest_to_btvrs_valsOk hfun hdesc hclean hKeys hHints hPRel hdLt
+      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+        typed_backward_sound_big_bound_nonempty_relative fc lwOrig hemp hbc hbud (hcap hOrig' hsh')
+          (hBound hemp) hfun hsz (Heap.Extends.refl hOrig') hbtvrs hvalsOk evRootOrig
+      rw [hRetEq] at hbtvr
+      have hv1 : v = .lit (.nat 1) := btvr_fieldNat_eq_one fc hRetFn hbtvr
+      subst hv1
+      have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth :=
+        Nat.mul_le_mul_left (bindSlope + 1) hlt
+      exact ⟨k, by omega, hrun4⟩
+    | true =>
+      have hbindNil : bindings = [] := hEmpty hemp
+      subst hbindNil
+      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
+        paramsAndDigest_to_tvrs_valsOk hfun hdesc hKeys hHints hPRel hdLt
+      have hcore := coreProgram_of_bigCoreProgram_empty hbc hemp
+      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
+        typed_backward_sound_bounded fc (lwOrig.toTypedLoweredWorld hemp) hcore hfun hsz
+          (bigPtrEqClockBudgetRelative_to_ptrEqClockBudget hbc hemp hbud (hcap hOrig' hsh'))
+          htvrs hvalsOk evRootOrig
+      have hv1 : v = .lit (.nat 1) := tvr_fieldNat_eq_one_cc fc hRetFn htvr
+      subst hv1
+      have hdLe : inlineFuseDepthBound u32D depth ≤
+          (bindSlope + 1) * inlineFuseDepthBound u32D depth :=
+        Nat.le_mul_of_pos_left _ (Nat.succ_pos bindSlope)
+      have hmaxR : ptrSlope * valCap + ptrSlack ≤ Nat.max bindSlack (ptrSlope * valCap + ptrSlack) :=
+        Nat.le_max_right _ _
+      exact ⟨k, by omega, hrun4⟩
+  obtain ⟨k, hk, hrun4⟩ := hStep
+  have hkMin : k ≤ minFuel := hk.trans hfuel
+  have heval4 : evalCall P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    rwa [IxCC.Fir.run_eq] at hrun4
+  obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan hexp0 heval4
+  have hv01 : v0 = .lit (.nat 1) := DeadFieldErase.ValRel.eq_of_lit hrel
+  subst hv01
+  have hmin0 : evalCall P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) =
+      .ok (.lit (.nat 1)) :=
+    (IxCC.Fir.evalCall_agrees P0 hkMin root _ (by rw [h0]; intro h; cases h)).trans h0
+  exact ⟨p, d, k, hk, hds, hdLt, hKeys, hHints, hrun4,
+    by rw [IxCC.Fir.run_eq]; exact h0,
+    by rw [IxCC.Fir.run_eq]; exact hmin0⟩
 
 /-- Invert a single thin passthrough alias wrapper (`fn alias(p_0..p_k) { target(p_0..p_k) }`,
 such as the canonical `"IxVM::verify_claim"` wrapper forwarding to `Prog::<entryName>` emitted by
@@ -2708,6 +2931,136 @@ theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
 
+/-- **Stage-A Zero-Copy `Bytes::Stream` Aliased Canonical Entry (`IxVM::verify_claim`)
+`InlineFuse` Headline (`+0` depth slack, `+0` ROM slack):**
+Lifts an accepted grouped depth-checked circuit trace whose entry is the canonical passthrough
+alias `"IxVM::verify_claim"` forwarding to `Prog::<entryName>` (`paramsEntryStreamFn`) through
+`evalFnN_alias_step`, `paramsEntryStream_inlineFuse_except_big_bound_firChain`, and
+`StreamElimBridge.btvr_firValCtorDepth_le_romValDepthBound_of_shadow` with the **identical**
+`ixvmInlineFuseClockBound` (`8` slope & `15 * u32D + 22` slack). -/
+theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTheory V]
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {closed extSet subNames : List String}
+    {retCert : List (String × StreamElimBridge.RetSafety)}
+    {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hb3 : Blake3Spec.checkBlake3World prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : WorldHasFn prepared.environment.source.world entry.resolved.name paramsEntryParamNames
+      (.call (qualified entryName) (some []) (paramsEntryParamNames.map .var)))
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hRunSubStream : ∀ g ∈ lpOrig.program.functions,
+      g.name ∉ (bindings.map Prod.fst).map funName →
+      CompressionIntrinsics.rewriteByteListFn desc.byteListDesc g ∈ lpRun.program.functions)
+    (hDescEnums : StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true)
+    (hRootSig : StreamElimBridge.checkRootStreamSig lpOrig desc
+      ((bindings.map Prod.fst).map funName) (funName root) = true)
+    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge prepared.environment.source skip lpOrig
+      lpRun.program.functions desc.byteListDesc ((bindings.map Prod.fst).map funName)
+      closed extSet subNames retCert f13Spec? = true)
+    (hEntryMem : paramsEntryStreamFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesStreamFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsStreamFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (StreamElimBridge.virtualOrigWorld
+          (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec?)
+        g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
+    prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
+      certified bits groupPlan activated selected valid signed rooted outside bound
+      Aiur.Optimized.Depth.goldilocks_characteristic checked arguments decoded
+  have hvalUnit : value = .tuple [] := represents_tuple_nil_eq hrep
+  subst hvalUnit
+  obtain ⟨dAlias, hltAlias, evEntry⟩ :=
+    evalFnN_alias_step (by decide : paramsEntryParamNames.Nodup) hAlias
+      (EvalFnN.ofEvalFnBounded hevalBnd)
+  have hcap : ∀ (hOrig' : Heap G), StreamElimBridge.ShadowHeap desc.byteListDesc heap hOrig' →
+      ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue G),
+        (bigFast P4 cert).isPtrData dId = true →
+        BTVR P4 cert bigPlan (bigFast P4 cert) hOrig' (.base (.data dId)) v w →
+        firValCtorDepth v ≤ romValDepthBound (decodedTraceROM compiled rom) :=
+    fun _ hsh _ _ _ hptr hbtvr =>
+      StreamElimBridge.btvr_firValCtorDepth_le_romValDepthBound_of_shadow
+        hromValid hcells hsh hptr hbtvr
+  obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, _, hrun0, _⟩ :=
+    paramsEntryStream_inlineFuse_except_big_bound_firChain fieldCompatible64_goldilocks hc hlow hbc
+      hRunTier hKp hb3 hix hskipIO hdrv spec0 hfun hsz hplan hexp0 desc hdesc hclean
+      hRunSubStream hDescEnums hRootSig hBridgeChk hEntryMem hR2 hR3 hR4 hR5 hR6
+      hbud hBound hEmpty hcap (EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry) hfuel
+  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  subst hdEq
+  have hrunFront : IxCC.Fir.run front.fir k root
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      .ok (.lit (.nat 1)) := by
+    rwa [hP0]
+  have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
+  exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
+
 /-- **Parametric Row-Cap Corollary of `ixvmC_sound_inlineFuse_except_alias` (`A1b-8` + `A1b-5` + `H6`).**
 Scope note (`A1b-11`): `hSlopeCap` is purely static; `hSlackCap` depends on the trace ROM via
 `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely static
@@ -3525,5 +3878,17 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_binding_108_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_binding_108_nonvacuous
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.paramsStreamReadersWorld_unfusedWorldExcept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms paramsStreamReadersWorld_unfusedWorldExcept
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.paramsEntryStream_inlineFuse_except_big_bound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms paramsEntryStream_inlineFuse_except_big_bound_firChain
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias_stream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_except_alias_stream
 
 end IxCC.AiurBackend.IxVMCertChain

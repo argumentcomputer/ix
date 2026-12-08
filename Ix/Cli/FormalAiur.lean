@@ -347,6 +347,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let vectorized? ← pinOptBool j pinPath "vectorized"
   let vectorizedCount? ← pinOptNat j pinPath "vectorized_count"
   let paramsStreamEntry? ← pinOptBool j pinPath "params_stream_entry"
+  let byteListElim? ← pinOptBool j pinPath "byte_list_elim"
   let recursiveEntry? ← pinOptBool j pinPath "recursive_entry"
   let bigNatProofFragment? ← pinOptBool j pinPath "bignat_proof_fragment"
   if let some rc := rowCap? then
@@ -417,8 +418,15 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     failures := failures.push s!"vectorized={reprStr vectorized?} (required false)"
   if vectorizedCount? != some 0 then
     failures := failures.push s!"vectorized_count={reprStr vectorizedCount?} (required 0)"
-  if paramsStreamEntry? == some true then
-    failures := failures.push "params_stream_entry=true (forbidden under certified IxVM)"
+  if paramsStreamEntry? == some true && byteListElim? != some true then
+    failures := failures.push
+      "params_stream_entry=true requires byte_list_elim=true under certified IxVM"
+  if byteListElim? == some true && paramsStreamEntry? != some true then
+    failures := failures.push
+      "byte_list_elim=true requires params_stream_entry=true under certified IxVM"
+  if byteListElim? == some true && inlineFuse? != some true then
+    failures := failures.push
+      "byte_list_elim=true requires inline_fuse=true under certified IxVM"
   if recursiveEntry? == some true then
     failures := failures.push "recursive_entry=true (forbidden under certified IxVM)"
   if bigNatProofFragment? == some true then

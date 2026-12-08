@@ -486,6 +486,7 @@ pub fn check_pin_bytes_with_policy(
   let vectorized_count = opt_u64_field(&pin, pin_label, "vectorized_count")?;
   let params_stream_entry =
     opt_bool_field(&pin, pin_label, "params_stream_entry")?;
+  let byte_list_elim = opt_bool_field(&pin, pin_label, "byte_list_elim")?;
   let recursive_entry = opt_bool_field(&pin, pin_label, "recursive_entry")?;
   let bignat_proof_fragment =
     opt_bool_field(&pin, pin_label, "bignat_proof_fragment")?;
@@ -686,9 +687,21 @@ pub fn check_pin_bytes_with_policy(
         "vectorized_count: expected 0, pin {vectorized_count:?}"
       ));
     }
-    if params_stream_entry == Some(true) {
+    if params_stream_entry == Some(true) && byte_list_elim != Some(true) {
       mismatches.push(
-        "params_stream_entry: true is refused under certified IxVM policy"
+        "params_stream_entry: true requires byte_list_elim=true under certified IxVM policy"
+          .into(),
+      );
+    }
+    if byte_list_elim == Some(true) && params_stream_entry != Some(true) {
+      mismatches.push(
+        "byte_list_elim: true requires params_stream_entry=true under certified IxVM policy"
+          .into(),
+      );
+    }
+    if byte_list_elim == Some(true) && inline_fuse != Some(true) {
+      mismatches.push(
+        "byte_list_elim: true requires inline_fuse=true under certified IxVM policy"
           .into(),
       );
     }
@@ -1190,6 +1203,27 @@ mod tests {
     .unwrap();
     assert!(exec_report.checked);
     assert!(exec_report.certified_policy_enforced);
+
+    // Stage A certified stream-entry pin (`params_stream_entry=true` +
+    // `byte_list_elim=true` + `inline_fuse=true`) is accepted under
+    // CertifiedIxvm.
+    let mut stream_pin = make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    stream_pin["inline_fuse"] = json!(true);
+    stream_pin["u32_d"] = json!(U32_SPEC_DEPTH);
+    stream_pin["params_stream_entry"] = json!(true);
+    stream_pin["byte_list_elim"] = json!(true);
+    let stream_pin_bytes = serde_json::to_vec(&stream_pin).unwrap();
+    let stream_report = check_pin_bytes(
+      "stream.pin.json",
+      &stream_pin_bytes,
+      &pkg_bytes,
+      Digest::of(&pkg_bytes),
+      Some("IxVM::verify_claim"),
+    )
+    .unwrap();
+    assert!(stream_report.checked);
+    assert!(stream_report.certified_policy_enforced);
+    assert_eq!(stream_report.inline_fuse, Some(true));
   }
 
   #[test]
@@ -1455,6 +1489,24 @@ mod tests {
       "params_stream_entry=true",
       |v| v["params_stream_entry"] = json!(true),
       "params_stream_entry",
+    );
+    push_case(
+      "byte_list_elim=true without params_stream_entry",
+      |v| {
+        v["inline_fuse"] = json!(true);
+        v["u32_d"] = json!(U32_SPEC_DEPTH);
+        v["byte_list_elim"] = json!(true);
+      },
+      "byte_list_elim",
+    );
+    push_case(
+      "byte_list_elim=true without inline_fuse",
+      |v| {
+        v["inline_fuse"] = json!(false);
+        v["params_stream_entry"] = json!(true);
+        v["byte_list_elim"] = json!(true);
+      },
+      "byte_list_elim",
     );
     push_case(
       "recursive_entry=true",
