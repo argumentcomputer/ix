@@ -2570,9 +2570,9 @@ fn analyze_wide_unit_lookups(
         .map_err(|e| format!("chunk idx overflow: {e}"))?;
       let key_var = args.get(1).and_then(|&a| var_col(a));
       // Keep every payload slot of the chunk verbatim (including interior
-      // `Const(0)` arguments such as `Blake3::compress` calling `g_function`
-      // with zeroed counter words) and trim only trailing chunk padding to the
-      // callee's exact arity once all chunks are reassembled.
+      // `Const(0)` arguments such as `Blake3::compress_rounds` calling
+      // `g_function` with zeroed words) and trim only trailing chunk padding to
+      // the callee's exact arity once all chunks are reassembled.
       let payload_nodes: Vec<usize> = args.iter().skip(2).copied().collect();
       if key_var == Some(id_col) && base_sub == callable_id {
         recv_chunks.push((chunk_idx, mult_node, payload_nodes));
@@ -4089,16 +4089,14 @@ impl Tiling2OuterBackend {
               &stage1.active,
               point,
             );
-            let host_traces = arc_traces
+            let pin_traces = arc_traces
               .into_iter()
               .map(|arc| {
-                let mat =
-                  Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone());
-                TraceSource::Host(mat)
+                TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(arc)))
               })
               .collect();
             let shard_pins = system.witness_pins(
-              PreparedWitness { traces: host_traces, lookups: Vec::new() },
+              PreparedWitness { traces: pin_traces, lookups: Vec::new() },
               &fixed,
               point,
             );
