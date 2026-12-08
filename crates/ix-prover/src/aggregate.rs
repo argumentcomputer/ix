@@ -439,17 +439,160 @@ pub(crate) fn parse_prover_spill_dir_env(
   }
 }
 
-fn default_prover_spill_dir() -> PathBuf {
-  if let Some(home) = std::env::var_os("HOME") {
-    PathBuf::from(home).join(".ix").join("cache").join("prover-spill")
+fn default_prover_spill_dir(home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+  home
+    .filter(|h| !h.is_empty())
+    .map(|h| PathBuf::from(h).join(".ix").join("cache").join("prover-spill"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unescape_mountinfo_path(raw: &str) -> String {
+  let bytes = raw.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'\\'
+      && i + 3 < bytes.len()
+      && (b'0'..=b'3').contains(&bytes[i + 1])
+      && (b'0'..=b'7').contains(&bytes[i + 2])
+      && (b'0'..=b'7').contains(&bytes[i + 3])
+    {
+      let val = ((bytes[i + 1] - b'0') << 6)
+        | ((bytes[i + 2] - b'0') << 3)
+        | (bytes[i + 3] - b'0');
+      out.push(val);
+      i += 4;
+    } else {
+      out.push(bytes[i]);
+      i += 1;
+    }
+  }
+  String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn fs_type_from_mountinfo(
+  mountinfo: &str,
+  canonical_path: &Path,
+) -> Option<String> {
+  let mut best_len = 0usize;
+  let mut best_fs: Option<&str> = None;
+  for line in mountinfo.lines() {
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields.len() < 9 {
+      continue;
+    }
+    let mount_point_str = unescape_mountinfo_path(fields[4]);
+    let mount_point = Path::new(&mount_point_str);
+    if !canonical_path.starts_with(mount_point) {
+      continue;
+    }
+    let Some(sep) = fields.iter().skip(6).position(|&f| f == "-") else {
+      continue;
+    };
+    let Some(&fs_type) = fields.get(6 + sep + 1) else {
+      continue;
+    };
+    let len = mount_point_str.len();
+    // Prefer the longest matching mount point; on equal length prefer the
+    // later line because stacked mounts shadow earlier ones at the same path.
+    if len >= best_len {
+      best_len = len;
+      best_fs = Some(fs_type);
+    }
+  }
+  best_fs.map(str::to_owned)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_ram_backed_fs_type(fs_type: &str) -> bool {
+  matches!(fs_type, "tmpfs" | "ramfs" | "devtmpfs")
+}
+
+#[cfg(target_os = "linux")]
+fn canonical_existing_ancestor(path: &Path) -> Option<PathBuf> {
+  let abs = if path.is_absolute() {
+    path.to_path_buf()
   } else {
-    std::env::temp_dir().join("ix-prover-spill")
+    std::env::current_dir().ok()?.join(path)
+  };
+  let mut cur = abs.as_path();
+  loop {
+    if cur.exists() {
+      return std::fs::canonicalize(cur).ok();
+    }
+    cur = cur.parent()?;
+  }
+}
+
+#[cfg(target_os = "linux")]
+fn ram_backed_fs_type(path: &Path) -> Option<String> {
+  let canonical = canonical_existing_ancestor(path)?;
+  let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+  let fs_type = fs_type_from_mountinfo(&mountinfo, &canonical)?;
+  is_ram_backed_fs_type(&fs_type).then_some(fs_type)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ram_backed_fs_type(_path: &Path) -> Option<String> {
+  None
+}
+
+fn resolve_prover_spill_dir_with<F>(
+  raw_env: Option<&str>,
+  home: Option<&std::ffi::OsStr>,
+  explicit_max_ram: bool,
+  cuda_build: bool,
+  ram_backed: F,
+) -> Result<Option<PathBuf>, String>
+where
+  F: Fn(&Path) -> Option<String>,
+{
+  match parse_prover_spill_dir_env(raw_env) {
+    ProverSpillDirEnv::Path(dir) => {
+      if let Some(fs_type) = ram_backed(&dir) {
+        return Err(format!(
+          "{PROVER_SPILL_DIR_ENV}={} resides on RAM-backed filesystem {fs_type}; set {PROVER_SPILL_DIR_ENV} to a disk-backed directory or {PROVER_SPILL_DIR_ENV}=0 to disable spilling",
+          dir.display()
+        ));
+      }
+      Ok(Some(dir))
+    },
+    ProverSpillDirEnv::Unset if explicit_max_ram && cuda_build => {
+      let Some(dir) = default_prover_spill_dir(home) else {
+        eprintln!(
+          "[lanes] warning: HOME is unset and {PROVER_SPILL_DIR_ENV} is not set; skipping automatic prover disk spilling"
+        );
+        return Ok(None);
+      };
+      if let Some(fs_type) = ram_backed(&dir) {
+        eprintln!(
+          "[lanes] warning: default prover spill directory {} resides on RAM-backed filesystem {fs_type}; skipping automatic disk spilling (set {PROVER_SPILL_DIR_ENV} to a disk-backed directory)",
+          dir.display()
+        );
+        return Ok(None);
+      }
+      Ok(Some(dir))
+    },
+    ProverSpillDirEnv::Disabled | ProverSpillDirEnv::Unset => Ok(None),
   }
 }
 
 /// Resolve the prover LDE spill directory from [`PROVER_SPILL_DIR_ENV`] or,
 /// when unset on a CUDA build with an explicit host RAM cap (`--max-ram`),
-/// default to `~/.ix/cache/prover-spill`.
+/// default to `$HOME/.ix/cache/prover-spill`.
+///
+/// Never falls back to `std::env::temp_dir()` (often `tmpfs`/RAM): if `HOME`
+/// is unset or the default directory resides on a RAM-backed filesystem
+/// (`tmpfs`/`ramfs`), automatic spilling is skipped with a warning, while an
+/// explicit `IX_PROVER_SPILL_DIR` pointing at a RAM-backed filesystem fails
+/// closed.
+///
+/// Concurrent `ix` processes safely share `~/.ix/cache/prover-spill` because
+/// `multi-stark`'s `SpillFile::create` allocates unique per-process files
+/// (`multi-stark-spill-{pid}-{seq}.bin`) with `O_EXCL` (`create_new(true)`)
+/// and unlinks each entry immediately on Unix (or removes it on drop on
+/// non-Unix), leaving no stale files even on panic or `SIGKILL`.
 pub(crate) fn resolve_prover_spill_dir(
   explicit_max_ram: bool,
   cuda_build: bool,
@@ -459,13 +602,14 @@ pub(crate) fn resolve_prover_spill_dir(
     Err(std::env::VarError::NotPresent) => None,
     Err(err) => return Err(format!("{PROVER_SPILL_DIR_ENV}: {err}")),
   };
-  let chosen = match parse_prover_spill_dir_env(raw.as_deref()) {
-    ProverSpillDirEnv::Path(dir) => Some(dir),
-    ProverSpillDirEnv::Unset if explicit_max_ram && cuda_build => {
-      Some(default_prover_spill_dir())
-    },
-    ProverSpillDirEnv::Disabled | ProverSpillDirEnv::Unset => None,
-  };
+  let home = std::env::var_os("HOME");
+  let chosen = resolve_prover_spill_dir_with(
+    raw.as_deref(),
+    home.as_deref(),
+    explicit_max_ram,
+    cuda_build,
+    ram_backed_fs_type,
+  )?;
   if let Some(dir) = &chosen {
     std::fs::create_dir_all(dir).map_err(|err| {
       format!("create prover spill directory {}: {err}", dir.display())
@@ -4268,8 +4412,161 @@ mod tests {
       ProverSpillDirEnv::Disabled
     );
     assert_eq!(
-      parse_prover_spill_dir_env(Some(" /tmp/ix-prover-spill-test ")),
-      ProverSpillDirEnv::Path(PathBuf::from("/tmp/ix-prover-spill-test"))
+      parse_prover_spill_dir_env(Some(" /var/cache/ix-prover-spill-test ")),
+      ProverSpillDirEnv::Path(PathBuf::from("/var/cache/ix-prover-spill-test"))
+    );
+  }
+
+  #[test]
+  fn mountinfo_parser_identifies_ram_backed_and_disk_mounts() {
+    let sample = "\
+22 1 259:1 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p1 rw
+29 22 0:25 / /tmp rw,nosuid,nodev shared:12 - tmpfs tmpfs rw
+30 29 259:2 / /tmp/nvme rw,relatime shared:13 - xfs /dev/nvme1n1 rw
+31 22 0:26 / /mnt/ram\\040disk rw shared:14 - ramfs ramfs rw
+32 22 259:3 / /run rw shared:15 - ext4 /dev/sda1 rw
+33 32 0:27 / /run rw,nosuid shared:16 - tmpfs tmpfs rw
+";
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/srv/ix/.ix/cache")).as_deref(),
+      Some("ext4")
+    );
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmp/spill")).as_deref(),
+      Some("tmpfs")
+    );
+    // Component-wise match: `/tmpfs_disk` must not match `/tmp`.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmpfs_disk/spill")).as_deref(),
+      Some("ext4")
+    );
+    // Nested disk mount inside `/tmp` overrides parent `tmpfs`.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmp/nvme/spill")).as_deref(),
+      Some("xfs")
+    );
+    // Escaped spaces in mount point decode properly.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/mnt/ram disk/spill"))
+        .as_deref(),
+      Some("ramfs")
+    );
+    // Stacked mount at the same path prefers the topmost (later) mount.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/run/spill")).as_deref(),
+      Some("tmpfs")
+    );
+    assert!(is_ram_backed_fs_type("tmpfs"));
+    assert!(is_ram_backed_fs_type("ramfs"));
+    assert!(is_ram_backed_fs_type("devtmpfs"));
+    assert!(!is_ram_backed_fs_type("ext4"));
+    assert!(!is_ram_backed_fs_type("xfs"));
+  }
+
+  #[test]
+  fn resolve_prover_spill_dir_skips_unset_home_and_rejects_ram_backed_mounts() {
+    let disk_only = |_: &Path| None;
+    let tmpfs_only = |_: &Path| Some("tmpfs".to_owned());
+
+    // Unset or empty HOME never falls back to `std::env::temp_dir()`.
+    assert_eq!(
+      resolve_prover_spill_dir_with(None, None, true, true, disk_only).unwrap(),
+      None
+    );
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        None,
+        Some(std::ffi::OsStr::new("")),
+        true,
+        true,
+        disk_only,
+      )
+      .unwrap(),
+      None
+    );
+
+    // Disk-backed HOME enables default spill dir on CUDA + explicit --max-ram.
+    let srv_home = std::ffi::OsStr::new("/srv/ix-user");
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        None,
+        Some(srv_home),
+        true,
+        true,
+        disk_only
+      )
+      .unwrap(),
+      Some(PathBuf::from("/srv/ix-user/.ix/cache/prover-spill"))
+    );
+    // Without CUDA or without --max-ram, auto-spilling stays off.
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        None,
+        Some(srv_home),
+        true,
+        false,
+        disk_only
+      )
+      .unwrap(),
+      None
+    );
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        None,
+        Some(srv_home),
+        false,
+        true,
+        disk_only
+      )
+      .unwrap(),
+      None
+    );
+
+    // Auto-mode skips with a warning if the default dir sits on tmpfs.
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        None,
+        Some(srv_home),
+        true,
+        true,
+        tmpfs_only
+      )
+      .unwrap(),
+      None
+    );
+
+    // Explicit `IX_PROVER_SPILL_DIR` fails closed on tmpfs, succeeds on disk,
+    // and disables on `0`.
+    let err = resolve_prover_spill_dir_with(
+      Some("/tmp/spill"),
+      Some(srv_home),
+      true,
+      true,
+      tmpfs_only,
+    )
+    .unwrap_err();
+    assert!(err.contains("RAM-backed filesystem tmpfs"), "{err}");
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        Some("/var/cache/ix-spill"),
+        None,
+        false,
+        false,
+        disk_only,
+      )
+      .unwrap(),
+      Some(PathBuf::from("/var/cache/ix-spill"))
+    );
+    assert_eq!(
+      resolve_prover_spill_dir_with(
+        Some("0"),
+        Some(srv_home),
+        true,
+        true,
+        disk_only
+      )
+      .unwrap(),
+      None
     );
   }
 }
