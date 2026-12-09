@@ -1,6 +1,7 @@
 import IxCCCorrect.GroundExtRes
 import IxCCCorrect.GroundArrayExt
 import IxCCCorrect.ExtRead
+import IxCCCorrect.ExtShape
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
 import IxCCCorrect.Claim
@@ -1246,3 +1247,11 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.ExtRead.kreadExt_of_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.ExtRead.kreadExt_of_view
+
+/-! ## `IxCCCorrect.ExtShape` -/
+
+/-- info: 'IxCC.Correct.ExtShape.foValExtPB_exists' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.foValExtPB_exists
+
+/-- info: 'IxCC.Correct.ExtShape.dataRes_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.dataRes_reads

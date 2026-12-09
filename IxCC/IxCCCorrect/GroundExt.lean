@@ -150,7 +150,7 @@ theorem foValExtPB_eq (p : Program) (sch : ExtSchemaP) (κ : CId → KKey)
     foValExtPB p sch κ t v e = foValExtB p sch.toGrounding κ t.toGrounding v e := by
   fun_induction foValExtPB p sch κ t v e with
   | case1 n e => rfl
-  | case2 D c e => rfl
+  | case2 D c ls e => rfl
   | case3 w c bv b fin s n k n' => rfl
   | case4 t c pα k te =>
     simp only [foValExtB, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, foTyExtP_kexpr_eq]

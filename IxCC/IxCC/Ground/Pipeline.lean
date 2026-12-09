@@ -677,7 +677,7 @@ def rootCheckExtPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → K
 def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     FoTyExtP → Value → KExpr → Bool
   | .nat, .lit n, e => decide (e = litE n)
-  | .enum D, .con c [] [] [], e =>
+  | .enum D, .con c _ [] [], e =>
     decide (e = .const (κ c) []) &&
     match enumCtors p D with
     | some cs => decide (c ∈ cs)

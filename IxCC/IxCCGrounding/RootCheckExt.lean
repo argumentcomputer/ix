@@ -162,9 +162,9 @@ def byteArrayVal? (p : Program) (sch : ExtSchema) (pArr pList : Slot) (bs : List
 inductive FoValExt (p : Program) (sch : ExtSchema) (κ : CId → KKey) :
     FoTyExt → Value → KExpr → Prop where
   | nat (n : Nat) : FoValExt p sch κ .nat (.lit n) (litE n)
-  | enum {D c : CId} {i : Nat} {safe : Bool} {cs : List CId} {ty : Term} :
+  | enum {D c : CId} {i : Nat} {safe : Bool} {cs : List CId} {ty : Term} {ls : Levels} :
       p.decl? D = some (.induct safe 0 0 0 ty cs) → cs[i]? = some c →
-      FoValExt p sch κ (.enum D) (.con c [] [] []) (.const (κ c) [])
+      FoValExt p sch κ (.enum D) (.con c ls [] []) (.const (κ c) [])
   | word {w : WordWidth} {n : Nat} {v : Value} :
       n < w.size → p.mkWord? w n = some v →
       FoValExt p sch κ (.word w) v (.app (.const (κ (sch.word w).ofNat) []) (litE n))
@@ -1159,7 +1159,7 @@ def rootCheckExt (ann : IxCC.Src.Relevance.Ann) (root : CId)
 /-- Recursive Boolean check for `FoValExt p sch κ t v e`. -/
 def foValExtB : FoTyExt → Value → KExpr → Bool
   | .nat, .lit n, e => decide (e = litE n)
-  | .enum D, .con c [] [] [], e =>
+  | .enum D, .con c _ [] [], e =>
     decide (e = .const (κ c) []) &&
     match enumCtors p D with
     | some cs => decide (c ∈ cs)
@@ -1859,8 +1859,8 @@ theorem foValExt_relV {M : Model V env} (hL : LawsCore M)
     have hF0 := natFacts M hN φ
     rw [(lit_den M hF0 ρ n Y).mp hY]
     exact relV_lit_intro hN φ n
-  | .enum D, _, _, Y, hSt, _, .enum hd hc, _, hY => by
-    obtain ⟨hrel, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hF hSt.1 hd hc φ
+  | .enum D, _, _, Y, hSt, _, .enum (ls := ls) hd hc, _, hY => by
+    obtain ⟨hrel, hden, _⟩ := enum_argWK_ls (M := M) (Ok' := Ok') hF hSt.1 hd hc ls φ
     rw [(hden ρ Y).mp hY]
     exact hrel
   | .word w, _, _, Y, hSt, hC, .word (n := n) hn hmk, _, hY => by
