@@ -804,13 +804,24 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  -- `thread-exe` is refused
+  -- `thread-exe` is refused; `--check-ct` / `--split-recheck` need `--experimental`
   for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
       ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
     expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
     expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
+  for flag in ["--check-ct", "--split-recheck"] do
+    let obj := w / "experimental.o"
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ [flag, "-o", obj.toString])
+    expectEq a code 2 s!"{flag} without --experimental: exit code"
+    expect a (has msg "pass --experimental") s!"{flag} without --experimental: {msg}"
+    noneLeft s!"{flag}" [obj]
+    -- fib branches on its argument, so `--check-ct` rejects it (exit 3); either way the run says
+    -- the result is advisory
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--experimental", flag, "-o", obj.toString])
+    expectEq a code (if flag == "--check-ct" then 3 else 0) s!"{flag} --experimental: exit code ({msg})"
+    expect a (has msg "advisory and not covered") s!"{flag} --experimental must say it is advisory: {msg}"
   for (label, flags) in [("zero-RC", ["--opt", "--grounded"]), ("plain-RC", ["--opt", "--grounded", "--rc", "on"])] do
     let gOptExe := w / "fib.opt.grounded.exe"
     let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
@@ -1085,9 +1096,9 @@ def reports (a : Assert) : IO (Array String) := do
   match IxCC.Cli.parse (base ++ ["--no-opt"]) with
   | .ok o => expect a (!o.opt && o.optExplicit && o.effectiveCertLevel == .grounded) "parse --no-opt"
   | .error e => expect a false s!"parse --no-opt: {e}"
-  match IxCC.Cli.parse (base ++ ["--split-recheck", "--check-ct"]) with
-  | .ok o => expect a (o.splitRecheck && o.checkCt) "parse --split-recheck --check-ct"
-  | .error e => expect a false s!"parse --split-recheck --check-ct: {e}"
+  match IxCC.Cli.parse (base ++ ["--experimental", "--split-recheck", "--check-ct"]) with
+  | .ok o => expect a (o.splitRecheck && o.checkCt && o.experimental) "parse --experimental --split-recheck --check-ct"
+  | .error e => expect a false s!"parse --experimental --split-recheck --check-ct: {e}"
   match IxCC.Cli.parse (base ++ ["--opt"]) with
   | .ok o => expect a (o.opt && o.effectiveCertLevel == .grounded) "parse --opt"
   | .error e => expect a false s!"parse --opt: {e}"
@@ -1142,11 +1153,11 @@ def reports (a : Assert) : IO (Array String) := do
       base ++ ["--bignat", "--rc", "on"], base ++ ["--bignat", "--rc", "auto"],
       base ++ ["--bignat-lib", "b.json"],
       -- fail-closed certification-level combinations
-      base ++ ["--grounded"],
-      base ++ ["--opt", "--grounded"],
+      base ++ ["--grounded", "--exe", "a.out", "--machine"],
       base ++ ["--bignat"],
+      -- experimental flags need --experimental
+      base ++ ["--split-recheck"], base ++ ["--check-ct"], base ++ ["--experimental"],
       base ++ ["--shape-only", "--bignat"],
-      base ++ ["--no-opt", "--exe", "a.out", "--machine"],
       base ++ ["--certified", "--uncertified"],
       base ++ ["--shape-only", "--uncertified"],
       base ++ ["--uncertified", "--opt", "--cert", "c.json"],

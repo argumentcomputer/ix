@@ -26,12 +26,12 @@ import IxCK.Host.Limits
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--split-recheck] [--check-ct] [--bignat [--bignat-lib FILE]]
+    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
-    [--split-recheck] [--check-ct] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
+    [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
     [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
@@ -273,9 +273,12 @@ structure Options where
   /-- `--split-recheck`: run the certified per-function split back-half rechecker
   (`IxCC.Recheck.Split`) when verifying certificates on `compile` or `check-cert`. -/
   splitRecheck : Bool := false
-  /-- `--check-ct`: run the certified x86-64 constant-time taint & information-flow
-  checker (`IxCC.X86.Ct.ctVerifyBytes`) on every compiled root export. -/
+  /-- `--check-ct`: run the x86-64 constant-time taint & information-flow checker
+  (`IxCC.X86.Ct.ctVerifyBytes`) on every compiled root export. -/
   checkCt : Bool := false
+  /-- `--experimental`: allow `--split-recheck` and `--check-ct`, whose results are advisory
+  (bound to no claim, certificate or trailer). -/
+  experimental : Bool := false
   /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
   (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
   bignat : Bool := false
@@ -326,12 +329,12 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc auto|on|off] [--no-opt] [--split-recheck] [--check-ct] [--bignat [--bignat-lib FILE]]",
+    "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--split-recheck] [--check-ct] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
+    "      [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
@@ -351,9 +354,12 @@ def usage : String :=
     "      verify-exe, which reports and never accepts below the level an executable records;",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
     "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
+    "--split-recheck and --check-ct are experimental and need --experimental; their results are",
+    "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
+    "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
+    "  --check-ct runs the constant-time taint checker on the compiled object's root exports (X86.Ct;",
+    "      not the executable's shell, not re-run by verify-exe, ISA not bound);",
     "thread-exe is not available (worker objects are not certificate-replayed);",
-    "--split-recheck uses the certified per-function split back-half rechecker (Recheck.Split);",
-    "--check-ct verifies constant-time non-interference on compiled x86-64 machine code (X86.Ct);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
     "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
     "      --uncertified / --replay-only; check-cert and verify-exe fail closed without --bignat-lib or",
@@ -412,6 +418,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--no-opt" :: rest => parseRest { o with opt := false, optExplicit := true } rest
   | "--split-recheck" :: rest => parseRest { o with splitRecheck := true } rest
   | "--check-ct" :: rest => parseRest { o with checkCt := true } rest
+  | "--experimental" :: rest => parseRest { o with experimental := true } rest
   | "--certified" :: rest => do parseRest (← setCertLevel o .grounded) rest
   | "--grounded" :: rest => do parseRest (← setCertLevel o .grounded) rest
   | "--shape-only" :: rest => do parseRest (← setCertLevel o .shaped) rest
@@ -512,6 +519,10 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.stdin && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
     throw "cannot combine --stdin with --bignat-lib or --expect-bignat-digest"
   if o.stdin && o.splitRecheck then throw "cannot combine --stdin with --split-recheck"
+  if (o.splitRecheck || o.checkCt) && !o.experimental then
+    throw "--split-recheck and --check-ct are experimental (advisory, not covered by the certificate); pass --experimental"
+  if o.experimental && !(o.splitRecheck || o.checkCt) then
+    throw "--experimental applies to --split-recheck or --check-ct"
   if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
   if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
   if o.optExplicit && cmd == .checkCert then throw "--opt and --no-opt apply only to compile"
@@ -547,7 +558,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.verifyExe.isNone then throw "no executable given"
   if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
       o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
-      o.splitRecheck || o.checkCt || o.bignat || o.layoutGiven ||
+      o.splitRecheck || o.checkCt || o.experimental || o.bignat || o.layoutGiven ||
       o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
     throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
       [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
@@ -1514,6 +1525,12 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (hooks : PipelineHooks := {}) : ExceptT Failure IO Plan := do
   if o.command == "compile" && o.machine && !o.certLevelExplicit then
     IO.eprintln (groundFallbackNote "--machine")
+  if o.checkCt then
+    IO.eprintln "ixcc: note: --check-ct is experimental: its result is advisory and not covered by \
+      the certificate, the claim or the .ix.cert trailer"
+  if o.splitRecheck then
+    IO.eprintln "ixcc: note: --split-recheck is experimental: its result is advisory and not covered \
+      by the certificate"
   -- The unoptimized single-root sidecar-free path delegates directly to `Compile.check`/`build`.
   if o.defaultPath then
     if let some plan ← defaultPlan? o limits then return plan
