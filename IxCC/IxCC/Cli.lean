@@ -55,9 +55,10 @@ explicit idempotent flag).
 single-root plain build on the immortal, zero-RC and plain-RC policies, with or without `--opt`.
 Two routes grounding does not cover fall back to `--shape-only` with a note on standard error
 and the level recorded in the trailer and the status line: `--machine` and several roots.
-Everything else grounding cannot establish stays refused (`--bignat`, which needs
-`--uncertified`, and programs the grounding check rejects). An explicit `--grounded` never falls
-back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
+A root whose result type HOOK (a) does not cover (anything but a `Nat` or, off plain RC, an
+enumeration) falls back the same way to `--replay-only` (`shapeRootFallback`). Everything else
+grounding cannot establish stays refused (`--bignat`, which needs `--uncertified`, and programs
+the grounding check rejects). An explicit level flag never falls back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
 verifies below it; `verify-exe --grounded` refuses a shaped executable.
 
 **The pure-compiler path (`defaultPlan?`).** `ixcc compile CLOSURE.ixe --no-opt [--root R]` with no
@@ -361,7 +362,8 @@ def usage : String :=
     "  --certified / --grounded: replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
     "      grounding (fail-closed; refuses --bignat, --machine, several roots, and ungrounded",
     "      programs); the default for compile, which falls back to --shape-only with a note on",
-    "      standard error for --machine and several roots;",
+    "      standard error for --machine and several roots, and to --replay-only for a root whose",
+    "      result is not a Nat (or, off plain RC, an enumeration);",
     "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
     "      grounding not run — kernel meaning not established; refuses --bignat); the default for",
     "      verify-exe, which reports and never accepts below the level an executable records;",
@@ -418,6 +420,29 @@ grounding does not cover the route. -/
 def groundFallbackNote (why : String) : String :=
   s!"ixcc: note: {why}; grounding does not cover this route, so this build is certified \
     --shape-only (recorded in the certificate level; pass --grounded to refuse instead)"
+
+/-- What a shape or grounding check of the default level decided, given whether the level was
+defaulted: `.ok (.ok trapAllowed)` accepted; `.ok (.error why)` the hook refused root 0 with its
+own root verdict (`shape.root`: the root's result type is outside what HOOK (a) types, a `Nat` or
+enumeration root) while no level flag was given, so the build falls back to replay-only;
+`.error` every other refusal, and every refusal under an explicit level. -/
+def shapeRootFallback (levelDefaulted : Bool) (r : Except Err Bool) :
+    Except Err (Except String Bool) :=
+  match r with
+  | .ok t => .ok (.ok t)
+  | .error e => if levelDefaulted && e.code == "shape.root" then .ok (.error e.message) else .error e
+
+/-- The note a default `compile` prints on standard error when it records `.replayOnly` because
+the shape check does not type root 0's result. -/
+def rootFallbackNote (why : String) : String :=
+  s!"ixcc: note: {why}; the shape check covers only Nat roots (and enumeration roots off plain \
+    RC), so this build is certified --replay-only (recorded in the certificate level; pass \
+    --grounded or --shape-only to refuse instead)"
+
+/-- The status line of a build recorded `.replayOnly` by `shapeRootFallback`. -/
+def rootFallbackStatus : String :=
+  "certification: replayed only (root result type not covered by the shape check; shape and \
+    kernel-meaning checks not enforced)"
 
 def setCertLevel (o : Options) (lvl : X86.Exe.Cert.CertLevel) : Except String Options :=
   if o.certLevelExplicit && o.certLevel != lvl then
@@ -1514,28 +1539,35 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let mut stdout : Array String := #[]
   let mut trapAllowed := false
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
+  let levelDefaulted := !o.certLevelExplicit
+  let mut level := o.effectiveCertLevel
+  let mut rootFallback : Option String := none
   if let some f := o.exe then
     let out ← compileStep fun _ => Compile.build target opts c
-    match o.effectiveCertLevel with
-    | .grounded =>
-      trapAllowed ← compileStep fun _ =>
-        checkShapeGroundOrT c.inp c.replay (Compile.paramsOf opts.kind out.claim.arity)
-          out.claim.options.kind out.claim.target
-    | .shaped =>
-      trapAllowed ← compileStep fun _ =>
-        checkShapeOrT c.replay (Compile.paramsOf opts.kind out.claim.arity) opts.kind
-    | .replayOnly => pure ()
+    let params := Compile.paramsOf opts.kind out.claim.arity
+    let decided : Except String Bool ← compileStep fun _ => match level with
+      | .grounded => shapeRootFallback levelDefaulted
+          (checkShapeGroundOrT c.inp c.replay params out.claim.options.kind out.claim.target)
+      | .shaped => shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)
+      | .replayOnly => .ok (.ok false)
+    match decided with
+    | .ok t => trapAllowed := t
+    | .error why =>
+      IO.eprintln (rootFallbackNote why)
+      level := .replayOnly
+      rootFallback := some why
     let (exeBytes, certInfo?) ← if o.embedCert then do
         let verifyFn := fun b =>
-          (Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel b none none limits).map (·.verified)
+          (Exe.Cert.verifyExeBytesCertified level b none none limits).map (·.verified)
         let (file, paySz, claim) ← embedOutput bytes opts c out limits
-          (verify := verifyFn) (certMode := o.certMode) (certLevel := o.effectiveCertLevel)
+          (verify := verifyFn) (certMode := o.certMode) (certLevel := level)
         pure (file, some (paySz, claim))
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
     stdout := stdout.push <| qualifyNoEmbed o.noEmbedCert
-      (certStatusLine o.effectiveCertLevel (viaDefaultExe := true) trapAllowed)
+      (if rootFallback.isSome then rootFallbackStatus
+       else certStatusLine level (viaDefaultExe := true) trapAllowed)
     if o.stats then
       let sizes := match certInfo? with
         | some (paySz, _) => s!"core {out.exe.size}, .ix.cert {paySz}, "
@@ -1544,15 +1576,19 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
         {a.backend.encoded.text.size}), stack {o.layout.stack} bytes, region {o.layout.region} bytes"
   else
     let arity := (a.roots.head?.map (·.params)).getD 0
-    match o.effectiveCertLevel with
-    | .grounded =>
-      trapAllowed ← compileStep fun _ =>
-        checkShapeGroundOrT c.inp c.replay (Compile.paramsOf opts.kind arity) opts.kind target
-    | .shaped =>
-      trapAllowed ← compileStep fun _ =>
-        checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
-    | .replayOnly => pure ()
-    stdout := stdout.push (certStatusLine o.effectiveCertLevel (trapAllowed := trapAllowed))
+    let params := Compile.paramsOf opts.kind arity
+    let decided : Except String Bool ← compileStep fun _ => match level with
+      | .grounded => shapeRootFallback levelDefaulted
+          (checkShapeGroundOrT c.inp c.replay params opts.kind target)
+      | .shaped => shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)
+      | .replayOnly => .ok (.ok false)
+    match decided with
+    | .ok t =>
+      trapAllowed := t
+      stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed))
+    | .error why =>
+      IO.eprintln (rootFallbackNote why)
+      stdout := stdout.push rootFallbackStatus
   if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
   stdout := stdout.push (requiresLine a.backend.program)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
@@ -1819,6 +1855,8 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
   if let some l := Src.Table.wordHintLine hints then notes := notes.push l
   let mut trapAllowed := false
   let mut status : Option String := none
+  let mut rootFallback : Option String := none
+  let levelDefaulted := !o.certLevelExplicit
   let o ← if o.command == "compile" && !o.certLevelExplicit &&
       o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
       notes := notes.push (groundFallbackNote s!"{a.roots.length} roots")
@@ -1844,9 +1882,12 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
-        trapAllowed ← stepE .declined
-          (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
-      status := some (certStatusLine .grounded (trapAllowed := trapAllowed))
+        match ← stepE .declined (shapeRootFallback levelDefaulted
+            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)) with
+        | .ok t => trapAllowed := t
+        | .error why => rootFallback := some why
+      if rootFallback.isNone then
+        status := some (certStatusLine .grounded (trapAllowed := trapAllowed))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"
@@ -1859,12 +1900,21 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         if a.roots.length == 1 then
           let arity := (a.roots.head?.map (·.params)).getD 0
-          trapAllowed ← stepE .declined (checkArtifactShapeOrT shapePolicy exeKind arity a)
+          match ← stepE .declined (shapeRootFallback levelDefaulted
+              (checkArtifactShapeOrT shapePolicy exeKind arity a)) with
+          | .ok t => trapAllowed := t
+          | .error why => rootFallback := some why
         else
           let _ ← stepE .declined (Exe.Cert.checkAllRootsShape shapePolicy a)
-      status := some (certStatusLine .shaped (trapAllowed := trapAllowed))
+      if rootFallback.isNone then
+        status := some (certStatusLine .shaped (trapAllowed := trapAllowed))
     | .replayOnly =>
       status := some (certStatusLine .replayOnly)
+  let o ← if let some why := rootFallback then do
+      notes := notes.push (rootFallbackNote why)
+      status := some rootFallbackStatus
+      pure { o with certLevel := .replayOnly, certLevelExplicit := true }
+    else pure o
   let exe ← match o.exe with
     | some _ => some <$> buildExecutable o cfg inp certRoots cliCert text a bytes eqBytes limits trust
     | none => pure none

@@ -123,6 +123,31 @@ records it in the `.ix.cert` trailer. It does this for:
 - builds with several roots.
 
 An explicit `--grounded` / `--certified` never falls back; it refuses these cases.
+
+**Shaped and grounded cover `Nat` and enumeration roots only.** HOOK (a) types root 0's result
+with `SrcShape.natRootOk` on the plain-RC route and `SrcShape.rootOk` (`Nat` or an
+enumeration) on the zero-RC route (`IxCC/Shape/Src/Hook.lean`). A root returning a pair, a
+list or any other data has no shaped or grounded build. When the level is not given on the
+command line, such a root falls back to `--replay-only` instead: `compile` prints a note on
+standard error naming the refusal, prints `certification: replayed only (root result type not
+covered by the shape check; …)`, and records `replay-only` in the `.ix.cert` trailer. The
+decision is the hook's own `shape.root` refusal (`Cli.shapeRootFallback`), not a separate
+test. An explicit `--grounded` or `--shape-only` refuses the root. `verify-exe` reads the
+trailer: it refuses such a file by default and under `--grounded` or `--shape-only`, and
+accepts it only under `--replay-only`, reporting that level.
+
+Of the benchmark fixtures, these have a non-`Nat` `entry` and are therefore replay-only at the
+default level; the theorems of §1 and this section say nothing about them:
+
+| fixture | `entry` result |
+|---|---|
+| `list-qsort` | `Nat × Nat` |
+| `reverse` | `Nat × Nat` |
+| `const_fold` | `Nat × Nat` |
+| `rbmap_checkpoint` | `Nat × Nat` |
+| `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` |
+| `blake3` | `ByteArray` |
+
 `verify-exe` defaults to `--shape-only` and verifies at the level the trailer records, never
 below it.
 
@@ -193,7 +218,9 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | Request | Result |
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
-| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. Nothing falls back to a weaker level. |
+| At the default level, a program that grounding or the shape check rejects for any reason other than root 0's result type | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. |
+| At the default level, a root whose result is neither `Nat` nor an enumeration (`Nat` only on the plain-RC route) | Falls back to replay-only, with a note (§2). |
+| `--grounded` or `--shape-only` on such a root | Refused. |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
@@ -306,6 +333,8 @@ The theorems hold under the following assumptions.
   - the certificate checker, including the `--isa` gate;
   - the seed-closure check;
   - the fallback from grounded to shaped for a multi-root build;
+  - the fallback to replay-only, at the default level, for a root whose result type HOOK (a)
+    does not cover;
   - the shape and grounding checks of the level enforced;
   - the executable build;
   - the tier check.
