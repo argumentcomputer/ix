@@ -299,7 +299,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
           (∀ c, c ∈ lexd → eo.env.get? c = ρo.get? c) ∧
           (∀ c, c ∈ lexd → c ∉ ef.params) ∧
           (∀ p, p ∈ Ctx.entryUniqueParams ef.params (jUniqs.getD j []) → Γb.isUniq p = true) ∧
-          ProjNotUniq Γb) := by
+          ∀ U, ProjNotIn Γb U) := by
   obtain ⟨lexd, captured', older, Δd, Γd, eo, resto, hlo, entry, oview, fview, tail, escope,
     tscope⟩ := st.stack.lookup st.scope hl
   have hid := Own.Plain.Fir.lookupJ_id hl
@@ -436,7 +436,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
     fun p hp => by
       simp only [Ctx.isUniq, Ctx.enterWith, Ctx.contains_foldl_insert_unit]
       exact Or.inr (hus_eq ▸ hp),
-    ProjNotUniq.enterWith Γd captured ef.params us⟩
+    fun U => ProjNotIn.enterWith Γd captured ef.params us _ U⟩
   · simp only [Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true, decide_eq_true_eq] at hy
     rcases hy with ((hi | hp) | hb) | hpb
     · obtain ⟨v, w, hv, hw, _, _, hall⟩ := entry.imm y hi
@@ -895,7 +895,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     (fun _ h => nomatch h),
     ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
     (fun _ h => nomatch h),
-    ProjNotUniq.entryWith _ _ _, SlotsNonArr.empty⟩
+    ProjNotIn.entryWith _ _ _ _ _, SlotsNonArr.empty⟩
   intro actualBlock actualBlockLookup
   have sameBlock : actualBlock = { block with body := body' } :=
     Option.some.inj (actualBlockLookup.symm.trans entryBlock)
@@ -1809,8 +1809,8 @@ theorem arr_case_result
               by rw [sameFn]; exact before.joinsDecsOk,
               by
                 rcases hΓb with rfl | ⟨_, rfl⟩
-                · exact before.projNotUniq
-                · exact before.projNotUniq,
+                · exact before.projNotIn
+                · exact before.projNotIn,
               by
                 rcases hΓb with rfl | ⟨_, rfl⟩
                 · exact before.slotsNonArr
@@ -2186,7 +2186,7 @@ theorem arr_jump_result
             by rw [erased]; exact scope, running, fused,
             fun hno => by rw [erased]; exact (lookupJ_hasToList (before.joinsNoToList hno) found).1,
             fun hno => (lookupJ_hasToList (before.joinsNoToList hno) found).2,
-            huokJ, huniqSetsJ, hjoinsUniqJ, hdecsJ, hjoinsDecsJ, hpnuJ, SlotsNonArr.empty⟩
+            huokJ, huniqSetsJ, hjoinsUniqJ, hdecsJ, hjoinsDecsJ, hpnuJ _, SlotsNonArr.empty⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ [])
             context base bump limit regionBytes slots lists :=
           ⟨by simpa only [List.append_nil] using (by rw [← holdRoots_sameRefs refs]; simpa using heap.ready),
@@ -2381,7 +2381,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
       (fun _ h => nomatch h),
       ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
       (fun _ h => nomatch h),
-      ProjNotUniq.entryWith _ _ _, SlotsNonArr.empty⟩
+      ProjNotIn.entryWith _ _ _ _ _, SlotsNonArr.empty⟩
     intro consumedTarget foundTarget
     rw [foundTarget] at actualEntryLookup; cases actualEntryLookup
     intro init condition left right fused empty
@@ -2929,12 +2929,9 @@ theorem arr_call_result
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-                  ((before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq.1.of_sub
-                    rfl (fun _ hz => hz) (fun _ hz => hz)).of_addUniqOwn
-                    (by
-                      rw [((before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq).2,
-                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf]
-                      exact (projOf_none_of_fresh before.owned fresh).1),
+                  before.projNotIn.of_insert
+                    (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
+                    (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
                   before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
                     have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
                         (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
@@ -3000,8 +2997,9 @@ theorem arr_call_result
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-                  (before.projNotUniq.of_weaker (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken)).of_clearBorrowedUniq.1.of_sub
-                    rfl (fun _ hz => hz) (fun _ hz => hz),
+                  before.projNotIn.of_insert
+                    (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
+                    (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
                   before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
                     have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
                         (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by

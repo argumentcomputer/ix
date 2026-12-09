@@ -528,7 +528,7 @@ theorem promoteResetFieldsDun_false_ctx :
     ∀ (Γ0 : DeepCtx) (x : Var) (key : Key.CtorKey) (j : Nat) (fields : List (Option Var))
       (Γc Γ₂ : DeepCtx),
       promoteResetFieldsDun Γ0 x key false j fields Γc = .ok Γ₂ →
-      Ctx.promoteResetFields Γ0.ctx x key j fields Γc.ctx = .ok Γ₂.ctx ∧
+      Ctx.promoteResetFields Γ0.ctx x key false j fields Γc.ctx = .ok Γ₂.ctx ∧
       (∀ y, Γ₂.isDun y = true → Γc.isDun y = true ∧
         (Γc.ctx.isImm y = false → Γ₂.ctx.tokens y = Γc.ctx.tokens y))
   | _, _, _, _, [], Γc, Γ₂, h => by
@@ -561,7 +561,7 @@ theorem promoteResetFieldsDun_false_ctx :
                else ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)) := by
             cases hv : Γc.ctx.isImm v <;> simp [Γ1, hv]
           refine ⟨by
-            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav]
+            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav, Bool.false_and]
             rw [← hc1]; exact hrest, fun y hy => ?_⟩
           obtain ⟨hy1, htok1⟩ := hsub y hy
           cases hiv : Γc.ctx.isImm v with
@@ -582,7 +582,7 @@ theorem reset_not_dun_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s : Na
     {ctor : Fir.CtorInfo} {fields : List (Option Var)} {uniq : Bool} {known : Lam.Known}
     (hnd : Γ.isDun x = false)
     (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
-    Γ.ctx.reset ctors s x ctor fields uniq known = .ok Γ'.ctx ∧
+    Γ.ctx.reset ctors s x ctor fields uniq known false = .ok Γ'.ctx ∧
     (∀ y, Γ'.isDun y = true → Γ.isDun y = true ∧ y ≠ x ∧
       (Γ.ctx.isImm y = false → Γ'.ctx.tokens y = Γ.ctx.tokens y)) := by
   unfold reset at h

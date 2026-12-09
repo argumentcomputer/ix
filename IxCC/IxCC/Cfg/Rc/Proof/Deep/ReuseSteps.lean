@@ -231,8 +231,8 @@ private theorem reusedHeap_size_deep (H : Heap) (l : Nat) (b' : Body) :
 
 private theorem reset_inv_deep {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo}
-    {fields : List (Option Fir.Var)} {uniq : Bool} {Γ' : Ctx}
-    (h : Γ.reset ctors s x ctor fields uniq K = .ok Γ') :
+    {fields : List (Option Fir.Var)} {uniq : Bool} {xIsDun : Bool} {Γ' : Ctx}
+    (h : Γ.reset ctors s x ctor fields uniq K xIsDun = .ok Γ') :
     Fir.CtorInfo.ofKey ctors ctor.key = some ctor ∧
     K.natZero ≠ some ctor.key ∧ K.natSucc ≠ some ctor.key ∧
     (∃ cls, Ctx.validReuseCtor ctor = some cls ∧
@@ -242,7 +242,7 @@ private theorem reset_inv_deep {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ :
       Γ.isImm x = false ∧
       (uniq = true → Γ.isUniq x = true) ∧
       ∃ Γ₁ Γ₂, Γ.take x = .ok Γ₁ ∧
-        Ctx.promoteResetFields Γ x ctor.key 0 fields Γ₁ = .ok Γ₂ ∧
+        Ctx.promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁ = .ok Γ₂ ∧
         Γ' = { Γ₂.release with rset := Γ₂.rset.insert s (cls, uniq) }) := by
   unfold Ctx.reset at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
@@ -288,7 +288,7 @@ private theorem reset_inv_deep {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ :
                   | error _ => simp [ht] at h
                   | ok Γ₁ =>
                     simp only [ht] at h
-                    cases hprom : Ctx.promoteResetFields Γ x ctor.key 0 fields Γ₁ with
+                    cases hprom : Ctx.promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁ with
                     | error _ => simp [hprom] at h
                     | ok Γ₂ =>
                       simp only [hprom, Except.ok.injEq] at h

@@ -36,7 +36,7 @@ private theorem release_avail_of_epochs' {Γ : Ctx}
 /-- Structural invariants of `Ctx.promoteResetFields`. -/
 private theorem promoteResetFields_props {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} :
     ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
-      Ctx.promoteResetFields Γ0 x key j fs ca = .ok cb →
+      Ctx.promoteResetFields Γ0 x key false j fs ca = .ok cb →
       (∀ y, cb.isImm y = ca.isImm y) ∧
       (∀ y, cb.isPbrw y = ca.isPbrw y) ∧
       cb.rset = ca.rset ∧
@@ -72,7 +72,7 @@ private theorem promoteResetFields_props {Γ0 : Ctx} {x : Var} {key : Key.CtorKe
             simp only [hiw, ↓reduceIte] at h
             exact promoteResetFields_props (j := j + 1) h
           | false =>
-            simp only [hiw, Bool.false_eq_true, ↓reduceIte] at h
+            simp only [hiw, Bool.false_eq_true, ↓reduceIte, Bool.false_and] at h
             let cm : Ctx := ({ ca with brw := ca.brw.erase w, uniq := ca.uniq.erase w, dun := ca.dun.erase w }.addOwn w 1)
             obtain ⟨himm, hpbrw, hrset, hpbrwEq, htokLe, huMono, huErase, havPr, hepPr⟩ :=
               promoteResetFields_props (j := j + 1) (ca := cm) h
@@ -168,7 +168,7 @@ theorem promoteResetFieldsDun_ctx :
       Γc.ctx = { c0 with uniq := Γc.ctx.uniq } →
       (∀ y, Γc.isDun y = true → Γc.ctx.isUniq y = true) →
       DeepCtx.promoteResetFieldsDun Γ0 x key xIsDun j fields Γc = .ok Γ₂ →
-      ∃ c₂, Ctx.promoteResetFields Γ0.ctx x key j fields c0 = .ok c₂ ∧
+      ∃ c₂, Ctx.promoteResetFields Γ0.ctx x key false j fields c0 = .ok c₂ ∧
         Γ₂.ctx = { c₂ with uniq := Γ₂.ctx.uniq } ∧
         (∀ y, Γ₂.isDun y = true → Γ₂.ctx.isUniq y = true) ∧
         (∀ y, Γ₂.ctx.isUniq y = true →
@@ -261,8 +261,8 @@ theorem promoteResetFieldsDun_ctx :
                 exact hsub y hyd
           obtain ⟨c₂, hpr, hEq2, hsub2, hu2, hd2⟩ :=
             promoteResetFieldsDun_ctx Γ0 x key xIsDun (j + 1) rest Γ1 Γ₂ c1 hEq1 hsub1 h
-          have hpr0 : Ctx.promoteResetFields Γ0.ctx x key j (some v :: rest) c0 = .ok c₂ := by
-            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav]
+          have hpr0 : Ctx.promoteResetFields Γ0.ctx x key false j (some v :: rest) c0 = .ok c₂ := by
+            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav, Bool.false_and]
             exact hpr
           obtain ⟨himmC, hpbrwC, _, _, _, huMonoC, _, _, _⟩ := promoteResetFields_props hpr
           have himmRest : ∀ y, Γ₂.ctx.isImm y = Γ1.ctx.isImm y := fun y => by
@@ -381,9 +381,9 @@ private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s 
     (hsubC : ∀ y, Γ.ctx.isDun y = true → Γ.ctx.isUniq y = true)
     (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
     ∃ c' c₁ c₂ cls,
-      Γ.ctx.reset ctors s x ctor fields uniq known = .ok c' ∧
+      Γ.ctx.reset ctors s x ctor fields uniq known false = .ok c' ∧
       Γ.ctx.take x = .ok c₁ ∧
-      Ctx.promoteResetFields Γ.ctx x ctor.key 0 fields c₁ = .ok c₂ ∧
+      Ctx.promoteResetFields Γ.ctx x ctor.key false 0 fields c₁ = .ok c₂ ∧
       c' = { c₂.release with rset := c₂.rset.insert s (cls, uniq) } ∧
       Γ'.ctx = { c' with uniq := Γ'.ctx.uniq } ∧
       (∀ y, Γ'.isDun y = true → Γ'.ctx.isUniq y = true) ∧
@@ -461,7 +461,7 @@ private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s 
                         promoteResetFieldsDun_ctx Γ x ctor.key (Γ.isDun x) 0 fields Γ₁ Γ₂ Γ₁.ctx rfl hsub1 hp
                       obtain ⟨_, _, _, _, _, _, huErase, _, _⟩ := promoteResetFields_props hpr
                       let c' : Ctx := { c₂.release with rset := c₂.rset.insert s (cls, uniq) }
-                      have hresC : Γ.ctx.reset ctors s x ctor fields uniq known = .ok c' := by
+                      have hresC : Γ.ctx.reset ctors s x ctor fields uniq known false = .ok c' := by
                         unfold Ctx.reset
                         simp only [hct, ↓reduceIte, hnat, Bool.false_eq_true, hvc, hs, hco, hfl,
                           him, huq, htc, hpr, bind, Except.bind, pure, Except.pure]

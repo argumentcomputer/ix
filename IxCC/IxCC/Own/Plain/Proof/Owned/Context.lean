@@ -1124,73 +1124,313 @@ theorem takeOwnedUniqueArgs_weaker {Γ Γ' : Ctx} {bs us : List Bool} {args : Li
                 | ok Γ₁ => rw [ha] at h; exact (ih h).trans (take_weaker ha)
 
 
-/-- A `reset`'s field promotion keeps the immediates and only drops `dun` entries. -/
-theorem promoteResetFields_dun {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} :
-    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
-      Ctx.promoteResetFields Γ0 x key j fs ca = .ok cb →
-      ∀ y, cb.isDun y = true → ca.isDun y = true ∧ cb.isImm y = ca.isImm y
-  | _, [], ca, cb, h => by
-    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
-    subst h; exact fun _ hy => ⟨hy, rfl⟩
-  | j, none :: rest, ca, cb, h => promoteResetFields_dun (j := j + 1) h
-  | j, some w :: rest, ca, cb, h => by
-    simp only [Ctx.promoteResetFields] at h
-    cases hwx : (w == x) with
-    | true => simp [hwx, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-    | false =>
-      simp only [hwx, Bool.false_eq_true, ↓reduceIte] at h
-      cases hp : (Γ0.projOf.get? w == some (x, key, j)) with
-      | false => simp [hp, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-      | true =>
-        simp only [hp, ↓reduceIte] at h
-        cases hav : Γ0.avail w with
-        | false => simp [hav, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-        | true =>
-          simp only [hav, ↓reduceIte] at h
-          cases hiw : ca.isImm w with
-          | true =>
-            simp only [hiw, ↓reduceIte] at h
-            exact promoteResetFields_dun (j := j + 1) h
-          | false =>
-            simp only [hiw, Bool.false_eq_true, ↓reduceIte] at h
-            intro y hy
-            obtain ⟨hy', himm⟩ := promoteResetFields_dun (j := j + 1) h y hy
-            exact ⟨((contains_erase_iff _ _ _).1 hy').2, himm⟩
+/-- `y` is in `m.insert x` iff it is `x` or in `m`. -/
+theorem contains_insert_iff (m : Src.NatSet) (x y : Var) :
+    (m.insert x).contains y = true ↔ y = x ∨ m.contains y = true := by
+  by_cases h : y = x
+  · subst h; simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_self]
+  · simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ h, h]
 
-/-- A `reset`'s field promotion keeps the uniqueness of every surviving deeply unique variable. -/
-theorem promoteResetFields_dunUniq {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} :
+/-- The context after `promoteResetFields` handles one available projected field `v`. -/
+def promoteStep (Γ : Ctx) (v : Var) (xIsDun : Bool) : Ctx :=
+  if Γ.isImm v then Γ
+  else if xIsDun && Γ.tokens v == 0 && !Γ.isPbrw v then
+    ({ Γ with brw := Γ.brw.erase v, dun := Γ.dun.insert v }.addUniqOwn v)
+  else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v, dun := Γ.dun.erase v }.addOwn v 1)
+
+theorem promoteResetFields_cons {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool}
+    {j : Nat} {v : Var} {rest : List (Option Var)} {ca cb : Ctx}
+    (h : Ctx.promoteResetFields Γ0 x key xIsDun j (some v :: rest) ca = .ok cb) :
+    v ≠ x ∧ Γ0.projOf.get? v = some (x, key, j) ∧ Γ0.avail v = true ∧
+      Ctx.promoteResetFields Γ0 x key xIsDun (j + 1) rest (ca.promoteStep v xIsDun) = .ok cb := by
+  simp only [Ctx.promoteResetFields] at h
+  cases hvx : (v == x) with
+  | true => simp [hvx, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  | false =>
+    simp only [hvx, Bool.false_eq_true, ↓reduceIte] at h
+    cases hp : (Γ0.projOf.get? v == some (x, key, j)) with
+    | false => simp [hp, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    | true =>
+      simp only [hp, ↓reduceIte] at h
+      cases hav : Γ0.avail v with
+      | false => simp [hav, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      | true =>
+        simp only [hav, ↓reduceIte] at h
+        exact ⟨fun he => by simp [he] at hvx, beq_iff_eq.mp hp, rfl, h⟩
+
+theorem promoteStep_isImm (Γ : Ctx) (v : Var) (d : Bool) (y : Var) :
+    (Γ.promoteStep v d).isImm y = Γ.isImm y := by
+  unfold promoteStep; split
+  · rfl
+  · split <;> rfl
+
+theorem promoteStep_isPbrw (Γ : Ctx) (v : Var) (d : Bool) (y : Var) :
+    (Γ.promoteStep v d).isPbrw y = Γ.isPbrw y := by
+  unfold promoteStep; split
+  · rfl
+  · split <;> rfl
+
+theorem promoteStep_fields (Γ : Ctx) (v : Var) (d : Bool) :
+    (Γ.promoteStep v d).projOf = Γ.projOf ∧ (Γ.promoteStep v d).ctorOf = Γ.ctorOf ∧
+      (Γ.promoteStep v d).rset = Γ.rset ∧ (Γ.promoteStep v d).epoch = Γ.epoch ∧
+      (Γ.promoteStep v d).pbrw = Γ.pbrw ∧ (Γ.promoteStep v d).imm = Γ.imm := by
+  unfold promoteStep; split
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `promoteStep` on `v` only drops the borrow entry of a non-immediate `v`. -/
+theorem promoteStep_brw (Γ : Ctx) (v : Var) (d : Bool) (z : Var) :
+    (Γ.promoteStep v d).brw.get? z =
+      if z = v ∧ Γ.isImm v = false then none else Γ.brw.get? z := by
+  unfold promoteStep
+  cases hi : Γ.isImm v with
+  | true => simp
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, and_true]
+    split
+    · simp only [brw_addUniqOwn, Src.NatMap.get?_erase]
+    · simp only [brw_addOwn, Src.NatMap.get?_erase]
+
+theorem promoteStep_avail (Γ : Ctx) {v z : Var} (d : Bool) (hzv : z ≠ v) :
+    (Γ.promoteStep v d).avail z = Γ.avail z := by
+  obtain ⟨_, _, _, he, hpb, himm⟩ := promoteStep_fields Γ v d
+  have ht : (Γ.promoteStep v d).tokens z = Γ.tokens z := by
+    unfold promoteStep; split
+    · rfl
+    · split
+      · rw [tokens_addUniqOwn]; simp only [hzv, ↓reduceIte]; rfl
+      · rw [tokens_addOwn]; simp only [hzv, ↓reduceIte]; rfl
+  simp only [avail_eq, borrowed_eq, isImm, isPbrw, ht, he, hpb, himm, promoteStep_brw, hzv,
+    false_and, ↓reduceIte]
+
+/-- `promoteStep` on `v` leaves the tokens, uniqueness and deep uniqueness of every other variable. -/
+theorem promoteStep_frame (Γ : Ctx) {v y : Var} (d : Bool) (hyv : y ≠ v) :
+    (Γ.promoteStep v d).tokens y = Γ.tokens y ∧ (Γ.promoteStep v d).isUniq y = Γ.isUniq y ∧
+      (Γ.promoteStep v d).isDun y = Γ.isDun y := by
+  unfold promoteStep; split
+  · exact ⟨rfl, rfl, rfl⟩
+  · split
+    · refine ⟨by rw [tokens_addUniqOwn]; simp only [hyv, ↓reduceIte]; rfl, ?_, ?_⟩
+      · rw [isUniq_addUniqOwn]; simp only [hyv, decide_false, Bool.false_or]; rfl
+      · simp only [isDun, dun_addUniqOwn]
+        cases h : Γ.dun.contains y
+        · cases h' : (Γ.dun.insert v).contains y
+          · rfl
+          · rcases (contains_insert_iff _ _ _).1 h' with h1 | h1
+            · exact absurd h1 hyv
+            · rw [h1] at h; cases h
+        · exact (contains_insert_iff _ _ _).2 (Or.inr h)
+    · refine ⟨by rw [tokens_addOwn]; simp only [hyv, ↓reduceIte]; rfl, ?_, ?_⟩
+      · show (Γ.uniq.erase v).contains y = Γ.uniq.contains y
+        simp only [Src.NatMap.contains, Src.NatMap.get?_erase, hyv,
+          ↓reduceIte]
+      · simp only [isDun, dun_addOwn, Src.NatMap.contains, Src.NatMap.get?_erase, hyv,
+          ↓reduceIte]
+
+/-- `promoteStep` on a non-immediate `v` that meets the promotion condition makes `v` unique and
+deeply unique with one token. -/
+theorem promoteStep_promoted (Γ : Ctx) {v : Var} (hni : Γ.isImm v = false)
+    (hc : (Γ.tokens v == 0 && !Γ.isPbrw v) = true) :
+    (Γ.promoteStep v true).tokens v = 1 ∧ (Γ.promoteStep v true).isUniq v = true ∧
+      (Γ.promoteStep v true).isDun v = true := by
+  have ht : Γ.tokens v = 0 := by
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc; exact hc.1
+  have hc' : (true && Γ.tokens v == 0 && !Γ.isPbrw v) = true := by simpa using hc
+  simp only [promoteStep, hni, Bool.false_eq_true, ↓reduceIte, hc']
+  refine ⟨?_, ?_, ?_⟩
+  · rw [tokens_addUniqOwn]; simp only [↓reduceIte]; exact congrArg (· + 1) ht
+  · rw [isUniq_addUniqOwn]; simp
+  · simp only [isDun, dun_addUniqOwn]; exact (contains_insert_iff _ _ _).2 (Or.inl rfl)
+
+/-- `promoteStep` on `v` makes `v` unique or deeply unique only by the promotion. -/
+theorem promoteStep_self (Γ : Ctx) (v : Var) (d : Bool)
+    (h : (Γ.promoteStep v d).isUniq v = true ∨ (Γ.promoteStep v d).isDun v = true) :
+    Γ.isImm v = true ∨
+      (d = true ∧ Γ.isImm v = false ∧ Γ.tokens v = 0 ∧ Γ.isPbrw v = false) := by
+  cases hi : Γ.isImm v with
+  | true => exact Or.inl rfl
+  | false =>
+    cases hc : (d && Γ.tokens v == 0 && !Γ.isPbrw v) with
+    | true =>
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+      exact Or.inr ⟨hc.1.1, rfl, hc.1.2, hc.2⟩
+    | false =>
+      have hs : Γ.promoteStep v d =
+          ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v, dun := Γ.dun.erase v }.addOwn v 1) := by
+        simp only [promoteStep, hi, hc, Bool.false_eq_true, ↓reduceIte]
+      rw [hs] at h
+      have hu : (Γ.uniq.erase v).contains v = false := by
+        simp [Src.NatMap.contains, Src.NatMap.get?_erase]
+      have hd : (Γ.dun.erase v).contains v = false := by
+        simp [Src.NatMap.contains, Src.NatMap.get?_erase]
+      rcases h with h | h
+      · change (Γ.uniq.erase v).contains v = true at h
+        rw [hu] at h; cases h
+      · change (Γ.dun.erase v).contains v = true at h
+        rw [hd] at h; cases h
+
+theorem promoteResetFields_imm_pbrw {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool}
+    (y : Var) :
     ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
-      Ctx.promoteResetFields Γ0 x key j fs ca = .ok cb →
-      ∀ y, cb.isDun y = true → ca.isUniq y = true → cb.isUniq y = true
+      Ctx.promoteResetFields Γ0 x key xIsDun j fs ca = .ok cb →
+      cb.isImm y = ca.isImm y ∧ cb.isPbrw y = ca.isPbrw y
   | _, [], ca, cb, h => by
     simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
-    subst h; exact fun _ _ hu => hu
-  | j, none :: rest, ca, cb, h => promoteResetFields_dunUniq (j := j + 1) h
-  | j, some w :: rest, ca, cb, h => by
-    simp only [Ctx.promoteResetFields] at h
-    cases hwx : (w == x) with
-    | true => simp [hwx, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-    | false =>
-      simp only [hwx, Bool.false_eq_true, ↓reduceIte] at h
-      cases hp : (Γ0.projOf.get? w == some (x, key, j)) with
-      | false => simp [hp, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-      | true =>
-        simp only [hp, ↓reduceIte] at h
-        cases hav : Γ0.avail w with
-        | false => simp [hav, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    subst h; exact ⟨rfl, rfl⟩
+  | j, none :: rest, ca, cb, h => promoteResetFields_imm_pbrw y (j := j + 1) h
+  | j, some v :: rest, ca, cb, h => by
+    obtain ⟨_, _, _, h'⟩ := promoteResetFields_cons h
+    obtain ⟨h1, h2⟩ := promoteResetFields_imm_pbrw y (j := j + 1) h'
+    exact ⟨h1.trans (promoteStep_isImm ca v xIsDun y), h2.trans (promoteStep_isPbrw ca v xIsDun y)⟩
+
+/-- A variable that is not a projection of a remaining field keeps its tokens, uniqueness and deep
+uniqueness through `promoteResetFields`. -/
+theorem promoteResetFields_frame {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool}
+    {y : Var} :
+    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
+      Ctx.promoteResetFields Γ0 x key xIsDun j fs ca = .ok cb →
+      (∀ i, j ≤ i → Γ0.projOf.get? y ≠ some (x, key, i)) →
+      cb.tokens y = ca.tokens y ∧ cb.isUniq y = ca.isUniq y ∧ cb.isDun y = ca.isDun y
+  | _, [], ca, cb, h, _ => by
+    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
+    subst h; exact ⟨rfl, rfl, rfl⟩
+  | j, none :: rest, ca, cb, h, hy =>
+    promoteResetFields_frame (j := j + 1) h (fun i hi => hy i (by omega))
+  | j, some v :: rest, ca, cb, h, hy => by
+    obtain ⟨_, hpv, _, h'⟩ := promoteResetFields_cons h
+    have hyv : y ≠ v := fun he => hy j (Nat.le_refl _) (he ▸ hpv)
+    obtain ⟨h1, h2, h3⟩ := promoteResetFields_frame (j := j + 1) h' (fun i hi => hy i (by omega))
+    obtain ⟨s1, s2, s3⟩ := promoteStep_frame ca xIsDun hyv
+    exact ⟨h1.trans s1, h2.trans s2, h3.trans s3⟩
+
+/-- `y` is the field at position `j + i` of a `reset` scrutinee that `promoteResetFields`
+promoted into `uniq` and `dun`; in the resulting context `cb` it has one token and no persistent
+borrow. -/
+def ResetPromoted (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) (j : Nat) (fs : List (Option Var))
+    (cb : Ctx) (y : Var) : Prop :=
+  cb.isImm y = false ∧ cb.tokens y = 1 ∧ cb.isPbrw y = false ∧ cb.isUniq y = true ∧
+    cb.isDun y = true ∧
+    ∃ i, fs[i]? = some (some y) ∧ Γ0.projOf.get? y = some (x, key, j + i) ∧ Γ0.avail y = true
+
+theorem ResetPromoted.cons {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {j : Nat}
+    {f : Option Var} {rest : List (Option Var)} {cb : Ctx} {y : Var}
+    (h : ResetPromoted Γ0 x key (j + 1) rest cb y) : ResetPromoted Γ0 x key j (f :: rest) cb y := by
+  obtain ⟨h1, h2, h3, h4, h5, i, hget, hp, hav⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, i + 1, by simpa using hget,
+    by simpa [Nat.add_assoc, Nat.add_comm 1] using hp, hav⟩
+
+/-- The field `v` promoted at the head of the list. -/
+private theorem promoteResetFields_head {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool}
+    {j : Nat} {v : Var} {rest : List (Option Var)} {ca cb : Ctx}
+    (h : Ctx.promoteResetFields Γ0 x key xIsDun j (some v :: rest) ca = .ok cb)
+    (hself : (ca.promoteStep v xIsDun).isUniq v = true ∨ (ca.promoteStep v xIsDun).isDun v = true)
+    (hni : ca.isImm v = false) :
+    xIsDun = true ∧ ResetPromoted Γ0 x key j (some v :: rest) cb v := by
+  obtain ⟨_, hpv, hav, h'⟩ := promoteResetFields_cons h
+  rcases promoteStep_self ca v xIsDun hself with hi | ⟨hd, _, ht0, hpb⟩
+  · rw [hi] at hni; cases hni
+  subst hd
+  have hc : (ca.tokens v == 0 && !ca.isPbrw v) = true := by simp [ht0, hpb]
+  obtain ⟨t1, u1, d1⟩ := promoteStep_promoted ca hni hc
+  obtain ⟨f1, f2, f3⟩ := promoteResetFields_frame (y := v) (j := j + 1) h'
+    (fun i hi he => by rw [hpv] at he; simp at he; omega)
+  obtain ⟨i1, p1⟩ := promoteResetFields_imm_pbrw v (j := j + 1) h'
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, 0, rfl, by simpa using hpv, hav⟩
+  · rw [i1, promoteStep_isImm]; exact hni
+  · rw [f1, t1]
+  · rw [p1, promoteStep_isPbrw]; exact hpb
+  · rw [f2, u1]
+  · rw [f3, d1]
+
+/-- After `promoteResetFields`, a unique variable was unique before with its tokens unchanged, or
+is a promoted field of a deeply unique scrutinee. -/
+theorem promoteResetFields_uniq {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool} :
+    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
+      Ctx.promoteResetFields Γ0 x key xIsDun j fs ca = .ok cb →
+      ∀ y, cb.isUniq y = true →
+        (ca.isUniq y = true ∧ (ca.isImm y = false → cb.tokens y = ca.tokens y)) ∨
+        (xIsDun = true ∧ ResetPromoted Γ0 x key j fs cb y)
+  | _, [], ca, cb, h => by
+    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
+    subst h; exact fun _ hy => Or.inl ⟨hy, fun _ => rfl⟩
+  | j, none :: rest, ca, cb, h => fun y hy => by
+    rcases promoteResetFields_uniq (j := j + 1) h y hy with h1 | ⟨hd, hp⟩
+    · exact Or.inl h1
+    · exact Or.inr ⟨hd, hp.cons⟩
+  | j, some v :: rest, ca, cb, h => fun y hy => by
+    have h0 := h
+    obtain ⟨_, _, _, h'⟩ := promoteResetFields_cons h
+    rcases promoteResetFields_uniq (j := j + 1) h' y hy with ⟨hu1, ht1⟩ | ⟨hd, hp⟩
+    · by_cases hyv : y = v
+      · subst hyv
+        cases hiy : ca.isImm y with
         | true =>
-          simp only [hav, ↓reduceIte] at h
-          cases hiw : ca.isImm w with
-          | true =>
-            simp only [hiw, ↓reduceIte] at h
-            exact promoteResetFields_dunUniq (j := j + 1) h
-          | false =>
-            simp only [hiw, Bool.false_eq_true, ↓reduceIte] at h
-            intro y hy hu
-            have hyc := (promoteResetFields_dun (j := j + 1) h y hy).1
-            have hne := ((contains_erase_iff _ _ _).1 hyc).1
-            exact promoteResetFields_dunUniq (j := j + 1) h y hy
-              ((contains_erase_iff _ _ _).2 ⟨hne, hu⟩)
+          have hs : ca.promoteStep y xIsDun = ca := by simp [promoteStep, hiy]
+          rw [hs] at hu1 ht1
+          exact Or.inl ⟨hu1, fun hni => by cases hni⟩
+        | false => exact Or.inr (promoteResetFields_head h0 (Or.inl hu1) hiy)
+      · obtain ⟨s1, s2, _⟩ := promoteStep_frame ca xIsDun hyv
+        refine Or.inl ⟨s2 ▸ hu1, fun hni => ?_⟩
+        rw [ht1 (by rw [promoteStep_isImm]; exact hni), s1]
+    · exact Or.inr ⟨hd, hp.cons⟩
+
+/-- After `promoteResetFields`, a deeply unique variable was deeply unique before, or is a
+promoted field of a deeply unique scrutinee. -/
+theorem promoteResetFields_dun {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool} :
+    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
+      Ctx.promoteResetFields Γ0 x key xIsDun j fs ca = .ok cb →
+      ∀ y, cb.isDun y = true →
+        ca.isDun y = true ∨ (xIsDun = true ∧ ResetPromoted Γ0 x key j fs cb y)
+  | _, [], ca, cb, h => by
+    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
+    subst h; exact fun _ hy => Or.inl hy
+  | j, none :: rest, ca, cb, h => fun y hy => by
+    rcases promoteResetFields_dun (j := j + 1) h y hy with h1 | ⟨hd, hp⟩
+    · exact Or.inl h1
+    · exact Or.inr ⟨hd, hp.cons⟩
+  | j, some v :: rest, ca, cb, h => fun y hy => by
+    have h0 := h
+    obtain ⟨_, _, _, h'⟩ := promoteResetFields_cons h
+    rcases promoteResetFields_dun (j := j + 1) h' y hy with hd1 | ⟨hd, hp⟩
+    · by_cases hyv : y = v
+      · subst hyv
+        cases hiy : ca.isImm y with
+        | true =>
+          have hs : ca.promoteStep y xIsDun = ca := by simp [promoteStep, hiy]
+          rw [hs] at hd1
+          exact Or.inl hd1
+        | false => exact Or.inr (promoteResetFields_head h0 (Or.inr hd1) hiy)
+      · exact Or.inl ((promoteStep_frame ca xIsDun hyv).2.2 ▸ hd1)
+    · exact Or.inr ⟨hd, hp.cons⟩
+
+/-- `promoteResetFields` keeps every deeply unique variable unique. -/
+theorem promoteResetFields_dunSubUniq {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} {xIsDun : Bool} :
+    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
+      Ctx.promoteResetFields Γ0 x key xIsDun j fs ca = .ok cb →
+      (∀ y, ca.isDun y = true → ca.isUniq y = true) →
+      ∀ y, cb.isDun y = true → cb.isUniq y = true
+  | _, [], ca, cb, h, hs => by
+    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
+    subst h; exact hs
+  | j, none :: rest, ca, cb, h, hs => promoteResetFields_dunSubUniq (j := j + 1) h hs
+  | j, some v :: rest, ca, cb, h, hs => by
+    obtain ⟨_, _, _, h'⟩ := promoteResetFields_cons h
+    refine promoteResetFields_dunSubUniq (j := j + 1) h' (fun y hy => ?_)
+    by_cases hyv : y = v
+    · subst hyv
+      unfold promoteStep at hy ⊢
+      cases hi : ca.isImm y with
+      | true => simp only [hi, ↓reduceIte] at hy ⊢; exact hs y hy
+      | false =>
+        simp only [hi, Bool.false_eq_true, ↓reduceIte] at hy ⊢
+        cases hc : (xIsDun && ca.tokens y == 0 && !ca.isPbrw y) with
+        | true => simp only [↓reduceIte]; rw [isUniq_addUniqOwn]; simp
+        | false =>
+          simp only [hc, Bool.false_eq_true, ↓reduceIte, isDun, dun_addOwn, Src.NatMap.contains,
+            Src.NatMap.get?_erase, ↓reduceIte] at hy
+          simp at hy
+    · obtain ⟨_, s2, s3⟩ := promoteStep_frame ca xIsDun hyv
+      rw [s2]; exact hs y (s3 ▸ hy)
 
 end Ctx
 

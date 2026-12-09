@@ -2096,7 +2096,7 @@ theorem arr_physical_inc
           before.frame.compatible⟩,
         hshape', before.scope, hafterRun, hfused', before.noToList, before.joinsNoToList,
         before.uok.inc hinc, before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk,
-        before.projNotUniq.of_inc hinc,
+        before.projNotIn.of_inc hinc,
         before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by rw [rset_inc hinc] at hs; exact hs)⟩
     exact ArrResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb ⟨mem', rfl, hak⟩ (by omega)
       (next H' addresses external retUniq priv rslots slotVals jUniqs (uniqVars.erase x) live Γ' Δ
@@ -2200,7 +2200,7 @@ theorem arr_physical_dec
         hshape', before.scope, hafterRun, hfused', before.noToList, before.joinsNoToList,
         before.uok.dec hdec,
         before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk.dec, before.joinsDecsOk,
-        before.projNotUniq.of_dec hdec,
+        before.projNotIn.of_dec hdec,
         before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by rw [rset_dec hdec] at hs; exact hs)⟩
     exact ArrResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb ⟨mem', rfl, hak⟩ (by omega)
       (next H' addresses external retUniq priv rslots slotVals jUniqs (uniqVars.erase x) live Γ' Δ
@@ -2221,7 +2221,7 @@ theorem arr_physical_dropSlot
   obtain ⟨Γ', hdrop, typed⟩ := Own.Plain.checkCode_dropSlot before.typed
   have hdropInv : Γ.rset.contains s = true ∧ Γ'.rset = Γ.rset.erase s ∧
       (∀ z, Γ'.avail z = true → Γ.avail z = true) ∧ ArrayUniq.UOk Γ' uniqVars ∧
-      ProjNotUniq Γ' := by
+      ProjNotIn Γ' uniqVars := by
     unfold Own.Plain.Ctx.dropSlot at hdrop
     cases hc : Γ.rset.contains s with
     | false =>
@@ -2230,7 +2230,7 @@ theorem arr_physical_dropSlot
       simp only [hc, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hdrop
       subst hdrop
       exact ⟨rfl, rfl, fun z hz => ctx_release_avail_sub before.owned.pre.epochs hz, before.uok,
-        before.projNotUniq⟩
+        before.projNotIn⟩
   obtain ⟨hscont, hΓ'rset, hΓ'avail, huok', hpnu'⟩ := hdropInv
   obtain ⟨sv, H', slotVals', hsv, hev, state, hreach, hpriv⟩ :=
     Own.Plain.dropSlot_step before.owned hdrop
@@ -2546,9 +2546,8 @@ theorem arr_argument_result
         ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
           fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
           huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-          before.projNotUniq.of_bindStep (r := .arg arg) (nc := false)
-            (projOf_none_of_fresh before.owned fresh).1
-            (projOf_none_of_fresh before.owned fresh).2 hbind,
+          before.projNotIn.of_bindStep (r := .arg arg) (nc := false)
+            (projOf_none_of_fresh before.owned fresh).1 hbind,
           before.slotsNonArr.of_rset_sub (fun s hs => by
             rw [rset_bindStep (r := .arg arg) (nc := false) hbind] at hs; exact hs)⟩
       have refsAll : Own.Plain.SameRefs (owned' ++ slotVals) (roots ++ slotVals) :=
@@ -2702,9 +2701,8 @@ theorem arr_fieldless_result
           ⟨state, typed, continuation (.ctor0 ctor), frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
             huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-            before.projNotUniq.of_bindStep (r := .ctor ctor []) (borrows := borrows) (uniqs := uniqs) (nc := false)
-              (projOf_none_of_fresh before.owned fresh).1
-              (projOf_none_of_fresh before.owned fresh).2 hbind,
+            before.projNotIn.of_bindStep (r := .ctor ctor []) (borrows := borrows) (uniqs := uniqs) (nc := false)
+              (projOf_none_of_fresh before.owned fresh).1 hbind,
             before.slotsNonArr.of_rset_sub (fun s hs => by
               rw [rset_bindStep (r := .ctor ctor []) (borrows := borrows) (uniqs := uniqs) (nc := false) hbind] at hs; exact hs)⟩
         exact ArrResultAt.prefix
@@ -3208,8 +3206,8 @@ theorem arr_scalar_prim_result
           ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
             huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-            before.projNotUniq.of_bindStep (projOf_none_of_fresh before.owned fresh).1
-              (projOf_none_of_fresh before.owned fresh).2 hbindS,
+            before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+              hbindS,
             before.slotsNonArr.of_rset_sub (fun s hs => by rw [rset_bindStep hbindS] at hs; exact hs)⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
             context base bump limit regionBytes slots lists :=
@@ -4116,8 +4114,8 @@ theorem arr_allocation_result
           ⟨state, typed, actualLayout, hframe', hshape', bodyScope, afterRun, hfused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
             huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-            before.projNotUniq.of_bindStep (projOf_none_of_fresh before.owned fresh).1
-              (projOf_none_of_fresh before.owned fresh).2 hbindOrig,
+            before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+              hbindOrig,
             before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
               rw [rset_bindStep hbindOrig] at hs; exact hs)⟩
         have htrace : Sem.Star (Lir.semStep lp)
@@ -4661,8 +4659,8 @@ theorem arr_projection_result
             ⟨state, typed, continuation value, frame', hshape', bodyScope, afterRun, fused',
               fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
               huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-              before.projNotUniq.of_bindStep (projOf_none_of_fresh before.owned fresh).1
-                (projOf_none_of_fresh before.owned fresh).2 hbindOrig,
+              before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+                hbindOrig,
               before.slotsNonArr.of_rset_sub (fun s hs => by
                 rw [rset_bindStep hbindOrig] at hs; exact hs)⟩
           exact ArrResultAt.prefix
@@ -7712,7 +7710,7 @@ theorem arr_prim_result
               (!Own.Plain.mapHasEnsureUnique bodies) :=
             ⟨st', typed, continuation res, hframe', hshape', bodyScope, afterRun, hfused',
               hkTL, before.joinsNoToList, huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-              before.projNotUniq.of_primStep (projOf_none_of_fresh before.owned fresh).1 hbind,
+              before.projNotIn.of_primStep (projOf_none_of_fresh before.owned fresh).1 hbind,
               before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
                 rw [rset_primStep hbind] at hs; exact hs)⟩
           have htrace : Sem.Star (Lir.semStep lp)
@@ -8347,7 +8345,7 @@ theorem arr_ensureUnique_result
             (Src.NatSet.insert (uniqVars.erase src) dst) (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨st', (by rw [hstrictF]; exact typed), continuation res, hframe', hshape', bodyScope, afterRun, hfused',
             hkTL, before.joinsNoToList, huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk,
-            before.projNotUniq.of_ensureUnique (projOf_none_of_fresh before.owned fresh).1 hEU,
+            before.projNotIn.of_ensureUnique (projOf_none_of_fresh before.owned fresh).1 hEU,
             before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
               rw [rset_ensureUnique hEU] at hs; exact hs)⟩
         have htrace : Sem.Star (Lir.semStep lp)

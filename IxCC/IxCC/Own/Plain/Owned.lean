@@ -333,11 +333,14 @@ def dec (Γ : Ctx) (x : Var) : Except String Ctx :=
   | .ok Γ' => .ok Γ'.release
   | .error e => .error s!"dec: {e}"
 
-/-- Check and promote the projected fields of a `reset` from `x` (`ctor.key`) into owned tokens. -/
-def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) :
+/-- Check and promote the projected fields of a `reset` from `x` (`ctor.key`) into owned tokens.
+When `xIsDun` (the scrutinee was deeply unique before it was taken), a non-immediate field with no
+tokens of its own and no persistent borrow enters `uniq` and `dun`: `x` was the only owner of a
+tree with disjoint subtrees, so the field's subtree has no other owner once the cell is reset. -/
+def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) (xIsDun : Bool) :
     Nat → List (Option Var) → Ctx → Except String Ctx
   | _, [], Γ => .ok Γ
-  | j, none :: rest, Γ => promoteResetFields Γ0 x key (j + 1) rest Γ
+  | j, none :: rest, Γ => promoteResetFields Γ0 x key xIsDun (j + 1) rest Γ
   | j, some v :: rest, Γ => do
     if v == x then throw s!"reset v{x}: field {j} aliases scrutinee"
     unless Γ0.projOf.get? v == some (x, key, j) do
@@ -346,9 +349,11 @@ def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) :
       throw s!"reset v{x}: projected field v{v} is not available"
     let Γ' :=
       if Γ.isImm v then Γ
+      else if xIsDun && Γ.tokens v == 0 && !Γ.isPbrw v then
+        ({ Γ with brw := Γ.brw.erase v, dun := Γ.dun.insert v }.addUniqOwn v)
       else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v,
                      dun := Γ.dun.erase v }.addOwn v 1)
-    promoteResetFields Γ0 x key (j + 1) rest Γ'
+    promoteResetFields Γ0 x key xIsDun (j + 1) rest Γ'
 
 /-- Valid heap constructor layout for `reset`/`reuse` (scanned shared dynamic cell). -/
 def validReuseCtor (c : Fir.CtorInfo) : Option Nat :=
@@ -359,9 +364,12 @@ def validReuseCtor (c : Fir.CtorInfo) : Option Nat :=
   else none
 
 /-- Check `.reset s x ctor fields uniq`: consumes one token of `x`, promotes every `some v`
-projected field to an owned token, advances the borrow epoch, and opens reset slot `s`. -/
+projected field to an owned token, advances the borrow epoch, and opens reset slot `s`.
+`xIsDun` is whether `x` is deeply unique, read before its token is taken; every checker uses the
+default. -/
 def reset (Γ : Ctx) (ctors : List Lam.CtorInfo) (s : Nat) (x : Var) (ctor : Fir.CtorInfo)
-    (fields : List (Option Var)) (uniq : Bool) (known : Lam.Known := {}) : Except String Ctx := do
+    (fields : List (Option Var)) (uniq : Bool) (known : Lam.Known := {})
+    (xIsDun : Bool := Γ.isDun x) : Except String Ctx := do
   unless Fir.CtorInfo.ofKey ctors ctor.key == some ctor do
     throw s!"reset s{s}: constructor does not match program constructor table"
   if known.natZero == some ctor.key || known.natSucc == some ctor.key then
@@ -376,7 +384,7 @@ def reset (Γ : Ctx) (ctors : List Lam.CtorInfo) (s : Nat) (x : Var) (ctor : Fir
   if uniq && !Γ.isUniq x then
     throw s!"reset s{s}: static unique reset on non-unique v{x}"
   let Γ₁ ← Γ.take x
-  let Γ₂ ← promoteResetFields Γ x ctor.key 0 fields Γ₁
+  let Γ₂ ← promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁
   return { Γ₂.release with rset := Γ₂.rset.insert s (cls, uniq) }
 
 /-- Check `.reuse x s ctor args uniq`: consumes slot `s` (matching size class and static
