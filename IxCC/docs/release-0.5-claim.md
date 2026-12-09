@@ -1,0 +1,257 @@
+# What IxCC 0.5 claims
+
+This note states what the 0.5 compiler establishes about the files it writes. It names the
+theorems and the hypotheses they take. Where this note and the help text or another document
+disagree, this note governs. A property not stated here is not claimed.
+
+All theorems named here depend only on `propext`, `Classical.choice` and `Quot.sound`. Their
+`#print axioms` fences are in `IxCCCorrect/Fence.lean` and `IxCCTests/Fences/`.
+
+## 1. The default: grounded, for one first-order root
+
+`ixcc compile CLOSURE.ixe --root R --exe OUT --embed-cert` with no other options runs `--rc auto`,
+the certified Lir optimizer (`--opt`), and certification level `grounded`. That level requires
+three checks, each of which must pass:
+
+1. **Replay.** The program is re-derived from the closure and the certificate, the optimizer
+   is re-run, and the result is translation-validated. The certificate is untrusted.
+2. **HOOK (a), shape.** `checkArtifactShape` (`IxCC/Exe/CertShaped.lean`).
+3. **HOOK (b), grounding.** `groundShapeCheck`, `groundShapeCheckRc` or
+   `groundShapeCheckRcFront` (`IxCC/Ground/Pipeline.lean`), depending on the route.
+
+Before writing, `--embed-cert` re-verifies the bytes it is about to write with
+`Exe.Cert.verifyExeBytesCertified .grounded`. `ixcc verify-exe` runs the same verifier on an
+existing file.
+
+**The theorem.** `IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded`
+(`IxCCCorrect/VerifySoundShipped.lean`) covers standard-argument executables. The
+`--stdin` variant is `correctGroundedShipped_of_verifyExeBytesGroundedBytes` in the same file,
+concluding `Tier1Stdin`.
+
+- Hypothesis: `Exe.Cert.verifyExeBytesGrounded exe extEnv? extEq? limits = .ok vg`, at any
+  kernel `limits`, and the claim names a role table.
+- Conclusion, for the public `Claim` built from the verified trailer:
+  `LayoutIs claim exe ∧ Tier1 claim envBytes exe ∧ Tier2 claim exe`.
+  These are stated in `IxCCCorrect/Tiers.lean` and speak about the shipped file `exe`
+  itself, not an intermediate image.
+- `Tier1` (functional correctness):
+  - `Admits` holds: the committed environment bytes decode and have the claim's root and role
+    table, IxCK's reader reads them at the claim's limits, the result has a model
+    (`HasModel`), and the target resolves.
+  - On every invocation, every loader state and every finite trace of the file, standard
+    output is either empty or a prefix of the rendering of an answer. That answer `Agrees`
+    with the kernel meaning of the target: in every model of the environment, over every set
+    theory, the target applied to the arguments and the answer's term denote the same set
+    (`SameDenotation`).
+  - A trace that exits with status 0 has written the whole rendering.
+  - No source evaluator (SrcEval) and no "source goes wrong" case appears in the statement.
+- `Tier2` (safety), on every finite trace:
+  - every system call is in the calling convention's envelope (`SysAllowed`);
+  - no reachable state is one the processor model leaves unspecified (`¬ Unspecified`);
+  - no byte outside the file's zero-filled segments changes (`Kept`).
+
+The verifier's own decomposition is `IxCC.Exe.Cert.verifyExeBytesGrounded_sound`
+(`IxCC/Exe/CertShaped.lean`). It has four route cases:
+
+| Route | Grounding check | Lemmas |
+|---|---|---|
+| zero-RC or immortal | `groundShapeCheck` after `Recheck.run` | `groundShapeCheck_sound` (`IxCCCorrect/GroundShape.lean`) |
+| plain-RC | `groundShapeCheckRc` after `RcReplay.runUnified` | `groundShapeCheckRc_sound` (`IxCCCorrect/VerifySound.lean`) |
+| zero-RC or immortal, `--opt` | `groundShapeCheck` on the base certificate after `OptReplay.runOpt` | `Opt.tier12_shipped` (`IxCCCorrect/OptTiers.lean`) |
+| plain-RC, `--opt` | `groundShapeCheckRcFront` after `OptReplay.runOptRc` | `groundShapeCheckRcFront_sound` (`IxCCCorrect/VerifySound.lean`), `RcOpt.tier12_shipped` (`IxCCCorrect/OptTiers.lean`) |
+
+On the `--no-opt` single-root default path, `IxCC.Correct.compileCertifiedGrounded_sound`
+(`IxCCCorrect/CompileCertified.lean`) states the same `LayoutIs ∧ Tier1 ∧ Tier2` for the output of
+`Compile.compileCertifiedGrounded`.
+
+**Kernel meaning and its premise.** "Kernel meaning" means denotation in every model of the
+environment IxCK's reader read (`Ix.Kernel.Model`, `Ix.Kernel.Denotes`).
+
+- `HasModel` is discharged from IxCK's acceptance by the kernel's model-existence theorem
+  (`IxCCCorrect.AdmitsKernel.admits_of_accept`).
+- The quantifier ranges over set theories with the kernel's universe chain. If none exists,
+  `Agrees` holds vacuously. That existence is the standing assumption of the kernel's own
+  consistency theorem, and Lean cannot prove it.
+- The clause is about semantic validity, not about what the kernel's reduction computes.
+
+**What grounding covers.** Grounding covers:
+
+- the single root of a plain (argv) or `--stdin` executable;
+- `Nat` parameters;
+- a result of type `Nat` or an enumeration, including `Bool` (`Ground.resTy`, `FoTy`);
+- policies `immortal`, `zeroRc` and `plainRc`, with or without `--opt`.
+
+## 2. What falls back to shaped, and what shaped means
+
+When the certification level is not given on the command line, `compile` falls back to
+`--shape-only`. It prints a note on standard error, puts the level in the status line, and
+records it in the `.ix.cert` trailer. It does this for:
+
+- `--machine` executables;
+- builds with several roots.
+
+An explicit `--grounded` / `--certified` never falls back; it refuses these cases.
+`verify-exe` defaults to `--shape-only` and verifies at the level the trailer records, never
+below it.
+
+**Shaped (plain executables).** The theorem is
+`IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped` (`IxCCCorrect/Trailer.lean`).
+
+- Hypothesis: `verifyExeBytesShaped … limits = .ok vs` at any `limits`, and `exeKind = .plain`.
+- Conclusion: `CorrectTodayShippedNoWrongAt`. On every finite trace of the shipped file:
+  - `Exe.Plain.PlainExeOutcome` holds against **SrcEval**, IxCC's own source evaluator, on the
+    program the replay rebuilt from the certificate;
+  - the `goesWrong` disjunct is empty (`fun _ => False`);
+  - `Kept` holds unconditionally.
+- What shaped does not give:
+  - no kernel-meaning statement;
+  - SrcEval's adequacy to the kernel is assumed, not proved;
+  - the certificate is bound existentially (`SourceToday`, `IxCCCorrect/Today.lean`, weakness W1).
+- For `--machine`, the theorem is `machine_shippedNoWrong_of_verifyExeBytesShaped` (same file).
+- With several roots, the file theorems speak about the claim's target (root 0). At compile
+  time, `checkAllRootsShape` checks the shape of every root.
+
+**Replay-only** (`--uncertified` / `--replay-only`).
+
+- No shape check runs.
+- The theorem is `IxCC.Correct.correctToday_of_verifyExeBytes` (`IxCCCorrect/Today.lean`).
+  Its conclusion `CorrectToday` keeps the `goesWrong` escape: an input on which SrcEval is
+  stuck constrains nothing.
+- `CorrectToday` is defined at `Src.KernelFront.defaultLimits`. Its ingredient
+  `Exe.Cert.verifyExeBytes_sound_at` holds at any limits.
+- The four theorems `Exe.Plain.verifyExeBytes_{plain,machine}{,_trailer}_sound` bind
+  `srcEval` and `goesWrong` existentially and say nothing on valid input. They are not part
+  of this claim.
+
+## 3. Resource failures: safety and partial correctness only
+
+No tier claims termination, or an answer on any given input. The `Claim` built in §1 has
+`tiers.total := false`.
+
+- **`Tier1` does not constrain failing runs.** A run may write nothing, report a resource
+  failure, or be killed, on any input. If an executable reports overflow on every input, the
+  theorems still hold for it.
+- **`PlainExeOutcome`** (shaped and replay-only) has these escapes on every well-parsed
+  input:
+  - a reported `.heap`, `.stack` or `.natOverflow` failure;
+  - an empty trace after start-up (`ρ = []`).
+- **`Nat` is a 63-bit tagged word on the default routes.**
+  - Any value at or above 2^63 reports `natOverflow`.
+  - An argument too large for the word is reported the same way: `parseArgsList` returns
+    `.overflow`.
+- **Heap and stack are bounded** by the claim's `region` and `stack` sizes. `LayoutIs` ties
+  those sizes to the file's segments.
+- **`--rc auto` may fall back to the immortal policy.** That policy never frees, so the
+  fallback can turn a run into a heap failure.
+
+## 4. What is refused
+
+| Request | Result |
+|---|---|
+| `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
+| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1; no fallback. |
+| `--grounded` with `--machine` or several roots | Refused. |
+| `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
+| `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
+| `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
+| `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
+
+When `verify-exe` accepts a BigNat file, it prints `executable replayed, NOT verified` and
+names the trust flag the acceptance relied on. BigNat's `lowerRepBig` refinement is unproved,
+and every end-to-end theorem assumes `isBigNat = false`.
+
+## 5. Experimental and advisory
+
+These are outside the claim. Their output is not bound to the certificate, the claim or the
+trailer.
+
+- **`--experimental --check-ct`.** It runs the constant-time taint checker (`X86.Ct`) on the
+  compiled object's root exports.
+  - It does not check the executable's shell.
+  - `verify-exe` does not re-run it.
+  - No ISA is bound.
+  - It accepts `lzcnt` / `tzcnt` on secret operands.
+- **`--experimental --split-recheck`.** It replays the back half per function
+  (`Recheck.Split`). The equalities with the monolithic route (`Recheck/Split/Proof.lean`) are
+  not part of the checked build.
+- **Shells and threads.** No CLI route reaches the Net, Session, Io or Stream shells. Their
+  capstones take traces as hypotheses, and the seccomp proofs use a simplified BPF model.
+  Threads are refused (§4).
+
+**No constant-time claim is made for IxMP or anything else.** IxMP `Field` code branches on
+secret data.
+
+## 6. Processor and ISA assumptions
+
+- **BMI2 can be required.** `Xv.Select.selectMulWide` (`IxCC/Xv/Select/Rules.lean`) emits
+  `mulx` unconditionally for every `mulWide64` limb operation. The BigNat runtime and the limb
+  primitives produce such operations. A file that contains `mulx` needs a BMI2 processor and
+  gets `SIGILL` without one.
+- **The ISA is not recorded.** No ISA tier appears in the claim, the certificate or the
+  trailer, and the CLI has no `--isa` option. `IsaTarget.base` exists, but the default
+  selector does not use it.
+- **The processor model is IxCC's own.**
+  - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
+    quantify over.
+  - The table has 345 rows (`X86.Table.Op.rows`).
+  - `docs/x86-reference-model.json` maps 288 of them, by source inspection, to entry points of
+    the pinned Sail x86 model.
+  - The other 57 rows (BMI2, ADX, SSSE3, POPCNT, LZCNT, PCLMUL and others) have no reference
+    mapping. They rest on IxCC's semantics alone.
+  - No reference execution has been run, and no agreement with the reference has been proved.
+- **`.rodata`, the seccomp filter and the message data are mapped executable.** They share the
+  read-and-execute `PT_LOAD[0]`. No segment is both writable and executable.
+
+## 7. Kernel limits
+
+`--max-*` and `IX_KERNEL_*` raise the kernel's admission limits. The verifier theorems cover any
+limits:
+
+| Level | Theorems |
+|---|---|
+| grounded | `Exe.Cert.verifyExeBytesGrounded_sound`, `correctGroundedShipped_of_verifyExeBytesGrounded` |
+| shaped | `verifyExeBytesShaped_sound_at`, `correctTodayShippedNoWrongAt_of_verifyExeBytesShaped` |
+| replay-only | `Exe.Cert.verifyExeBytes_sound_at` |
+
+`IxCC.verifyExeBytesCertified_sound_at` and `verifyExeBytesShapeChecked_sound_at`
+(`IxCC/VerifySound.lean`) also hold at any limits.
+
+The limits enter the conclusions only as the limits kernel admission and ingress ran at
+(`ClosureAccepted`, `Claim.kernelLimits`, `Admits`). Raising them admits more environments and
+does not weaken what is said about an admitted one. Only the replay-only packaging
+`CorrectToday` is stated at `defaultLimits`.
+
+## 8. What `verify-exe` checks and what it does not
+
+- **Without `--expect-target ADDR` / `--expect-env ADDR`**, `verify-exe` accepts any
+  self-consistent file. The conclusion is about the target and environment the file's own
+  trailer names. A consumer who wants a particular program must pass both options.
+- **The certificate is untrusted throughout.** The theorems hold for every certificate and
+  shape certificate the producer proposes.
+
+## 9. Trusted base
+
+The theorems hold under the following assumptions.
+
+- **Lean.** Lean's kernel checks the proofs. The CLI checker is compiled Lean code, so the Lean
+  compiler, runtime and the `@[extern]` / `@[implemented_by]` / `@[csimp]` declarations listed
+  in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
+- **The CLI composition.** No theorem is stated about `Cli.compilePlan` or `Cli.verifyPlan` as
+  functions; that they call the verified functions in the stated order is established by
+  reading.
+  - For `--embed-cert` output and for `verify-exe`, the file-level theorems apply to the bytes
+    the verifier accepted.
+  - An `--exe` written without `--embed-cert`, and an `-o` object, passed the same checks. The
+    file-level theorems are not stated for those outputs.
+- **IxCK.**
+  - Its reader and admission.
+  - Its model-existence theorem, from which `HasModel` comes.
+  - The existence of a set theory with the kernel's universe chain (§1).
+- **Hashing.** BLAKE3 identifies the committed environment, the claim and the core image. That
+  the bytes a user holds are the bytes a digest names is a computational assumption, made
+  outside Lean (`IxCCCorrect/Tiers.lean`).
+- **The machine.**
+  - IxCC's x86-64 decoder and semantics (§6).
+  - The Linux process, loader and system-call model (`X86.Exe.Process`, `LoadedFile`).
+  - The seccomp filter model.
+  - For BMI2 instructions, the processor's support for them.
