@@ -268,9 +268,9 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
      ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),
-     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded"),
-     ("default compile grounded", #[], 0, "certification: grounded"),
-     ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: grounded"),
+     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: kernel-checked source, output unproved"),
+     ("default compile grounded", #[], 0, "certification: kernel-checked source, output unproved"),
+     ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: kernel-checked source, output unproved"),
      ("--bignat under default grounded refused", #["--bignat"], 2, "refuses --bignat"),
      ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do

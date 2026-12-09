@@ -317,4 +317,124 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
         exact mapError_eq_ok h
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
+private theorem kind_plain_of_beq {kind : X86.Exe.Cert.ExeKind} (h : (kind == .plain) = true) :
+    kind = .plain := by
+  cases kind <;> first | rfl | exact absurd h (by decide)
+
+/-- **A grounded data-result object, artifact path** (plain RC without `--opt`, as `compile`
+runs it on a replayed artifact under `--equations`): the shape check `checkArtifactShape` and the
+data-result grounding `checkArtifactGroundedExt` accepted the `Recheck.Artifact` projection of
+the RC replay. The conclusion of `checkGroundReplayExt_object_sound`. -/
+theorem checkArtifactGroundedExt_rc_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {rc : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok rc)
+    {art : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok art)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert}
+    (hs : Exe.Cert.checkArtifactShape .plainRc kind n art = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {sig : List FoTyExtP × FoTyExtP}
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target kind n certText art = .ok sig)
+    (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
+    sig.1 = List.replicate n .nat ∧
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
+      rc.front.src.roots.head? = some (target, root) ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
+          ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+            rc.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
+              foArgsExtPB rc.front.src sch κ sig.1 (ns.map .lit) es = true →
+              foValExtPB rc.front.src sch κ sig.2 sv eo = true →
+              ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
+                Denotes M.cval inp.kernel.acc.env φ ρ
+                  (Expr.mkAppN (.const (κ root) []) es) X →
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, ¬ (Sem.Lang.run (rc.linked D) (0, ns) k).GoesWrong) := by
+  obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
+  obtain ⟨-, hk, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
+  obtain rfl := kind_plain_of_beq hk
+  rw [← hsrc] at hg'
+  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hobj, hnw⟩ := IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1
+      (Exe.Cert.checkArtifactShape_plainRc_notWrong hs hsrc hchk hanf hcfg ns hns))
+  refine ⟨fun k w hw => ?_, hnw⟩
+  obtain ⟨k', v, hv, hview⟩ := hobj k w hw
+  have hr0 : rc.front.src.roots[0]? = some (target, root) := by
+    cases hl : rc.front.src.roots with
+    | nil => rw [hl] at hroot; cases hroot
+    | cons x xs => rw [hl] at hroot; simpa using hroot
+  change Lam.Erase.Proof.srcRun ⟨rc.front.src, rc.front.checked⟩ (0, ns) k' = .ok v at hv
+  unfold Lam.Erase.Proof.srcRun at hv
+  rw [hr0] at hv
+  dsimp only at hv
+  cases hsv : IxCC.Src.run rc.front.src k' root (ns.map .lit) with
+  | ok sv =>
+    rw [hsv] at hv
+    cases hv
+    exact ⟨k', sv, hsv, hview, fun M es eo hA hO φ ρ X hX => hden M hA hsv hO φ ρ X hX⟩
+  | _ => rw [hsv] at hv; cases hv
+
+/-- **A grounded data-result object, `--opt`** (plain RC): the shape check `checkArtifactShape`
+and the data-result grounding `checkArtifactGroundedExt` accepted root 0 of the optimized
+replay's artifact at `n` parameters. The conclusion of `checkGroundReplayExt_object_sound`, for
+the optimized object. -/
+theorem checkArtifactGroundedExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
+    {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert}
+    (hs : Exe.Cert.checkArtifactShape .plainRc kind n a.toRecheckArtifact = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {sig : List FoTyExtP × FoTyExtP}
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target kind n certText
+      a.toRecheckArtifact = .ok sig)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    sig.1 = List.replicate n .nat ∧
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
+      a.front.src.roots.head? = some (target, root) ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
+              foArgsExtPB a.front.src sch κ sig.1 (ns.map .lit) es = true →
+              foValExtPB a.front.src sch κ sig.2 sv eo = true →
+              ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
+                Denotes M.cval inp.kernel.acc.env φ ρ
+                  (Expr.mkAppN (.const (κ root) []) es) X →
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) := by
+  obtain ⟨-, hk, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
+  obtain rfl := kind_plain_of_beq hk
+  change groundCheckExtRes inp.kernel a.front.src ann n target = .ok sig at hg'
+  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  have hnw : ¬ a.front.GoesWrong (0, ns) :=
+    Exe.Cert.checkArtifactShape_plainRc_notWrong hs rfl rfl rfl rfl ns hns
+  have hS := Recheck.OptReplay.runOpt_rc_sound hrun D hD (0, ns) hi
+  refine ⟨fun k w hw => ?_, hS.2.1 hnw⟩
+  rcases hS.1 k w hw with ⟨k', v, hv, hview⟩ | hgw
+  · have hr0 : a.front.src.roots[0]? = some (target, root) := by
+      cases hl : a.front.src.roots with
+      | nil => rw [hl] at hroot; cases hroot
+      | cons x xs => rw [hl] at hroot; simpa using hroot
+    change Lam.Erase.Proof.srcRun ⟨a.front.src, a.front.checked⟩ (0, ns) k' = .ok v at hv
+    unfold Lam.Erase.Proof.srcRun at hv
+    rw [hr0] at hv
+    dsimp only at hv
+    cases hsv : IxCC.Src.run a.front.src k' root (ns.map .lit) with
+    | ok sv =>
+      rw [hsv] at hv
+      cases hv
+      exact ⟨k', sv, hsv, hview, fun M es eo hA hO φ ρ X hX => hden M hA hsv hO φ ρ X hX⟩
+    | _ => rw [hsv] at hv; cases hv
+  · exact absurd hgw hnw
+
 end IxCC.Correct

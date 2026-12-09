@@ -832,7 +832,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let certObj := w / "fib.noopt.o"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
   expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
-  expect a (has msg "certification: grounded") s!"fib --no-opt: default compile missing grounded status: {msg}"
+  expect a (has msg "certification: kernel-checked source, output unproved")
+    s!"fib --no-opt: a scalar object (no object theorem) must not claim grounded: {msg}"
   expect a (!has msg "uncertified") s!"fib --no-opt: a certified compile printed an uncertified line: {msg}"
   let optObj := w / "fib.opt.o"
   let optExe := w / "fib.opt.exe"

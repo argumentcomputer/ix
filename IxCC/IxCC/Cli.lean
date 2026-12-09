@@ -1582,7 +1582,9 @@ def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
       certificate and no end-to-end claim"
   else line
 
-def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
+/-- The status line of a level on a route where a proved theorem about the emitted object or
+executable backs it (`certStatusLine`). -/
+def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) (dataResult : Bool := false) : String :=
   match lvl with
   | .shaped =>
@@ -1605,7 +1607,8 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
       "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
         verified; object-level: a returned value is the view of SrcEval's value, and that value's \
         kernel reading denotes the kernel's meaning of the call, per reading; not Tier1/Tier2; \
-        IxCC.Correct.checkGroundReplayExt_object_sound)"
+        IxCC.Correct.checkGroundReplayExt_object_sound, checkArtifactGroundedExt_rc_object_sound, \
+        checkArtifactGroundedExt_rcOpt_object_sound)"
     else if trapAllowed then
       "certification: grounded, trap-allowing (HOOK (a) array shape + HOOK (b) kernel-meaning \
         Tier1/Tier2 grounding verified; the source may trap and the executable reports it, never \
@@ -1617,6 +1620,22 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
       "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding verified)"
   | .replayOnly =>
     "certification: replay-only (shape and grounding NOT enforced; stuck-source escape present)"
+
+/-- The status line of a certification level. `objectTheorem` says whether a proved theorem
+about the emitted object or executable backs the grounded level on the route that ran; without
+one, the line names what was checked (the source against the kernel) and does not claim the
+grounded level for the output. -/
+def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
+    (trapAllowed : Bool := false) (dataResult : Bool := false) (objectTheorem : Bool := true) :
+    String :=
+  match lvl, objectTheorem with
+  | .grounded, false =>
+    let trap := if trapAllowed then ", trap-allowing" else ""
+    let trapNote := if trapAllowed then "; the source may trap" else ""
+    s!"certification: kernel-checked source, output unproved{trap} (HOOK (a) shape + HOOK (b) \
+      source-against-kernel check verified; no proved theorem on this route relates the emitted \
+      output to the kernel's meaning of the call{trapNote})"
+  | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
 address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an option of
@@ -1682,7 +1701,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
     stdout := stdout.push <| qualifyNoEmbed o.noEmbedCert
       (if rootFallback.isSome then rootFallbackStatus
-       else certStatusLine level (viaDefaultExe := true) trapAllowed)
+       else certStatusLine level (viaDefaultExe := true) trapAllowed
+         (objectTheorem := o.embedCert || !trapAllowed))
     if o.stats then
       let sizes := match certInfo? with
         | some (paySz, _) => s!"core {out.exe.size}, .ix.cert {paySz}, "
@@ -1702,7 +1722,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     match decided with
     | .accept t d =>
       trapAllowed := t
-      stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d))
+      stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
+        (objectTheorem := d))
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -2018,7 +2039,8 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         | .replay why => rootFallback := some why
       if rootFallback.isNone then
         status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
-          (trapAllowed := trapAllowed) (dataResult := dataResult))
+          (trapAllowed := trapAllowed) (dataResult := dataResult)
+          (objectTheorem := if o.exe.isSome then o.embedCert else dataResult))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"
