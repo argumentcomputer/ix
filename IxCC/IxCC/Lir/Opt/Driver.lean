@@ -49,8 +49,10 @@ def fullPipeline (F : Func) (keep : List Term := []) : Func × Func :=
   (F1, hoistLargeConstsFunc (gvnFunc (licmFunc F1) keep))
 
 /-- The `keep` keys of the conditional terminators of `F` whose blocks `checkBlock` refuses under
-`plan` although their first call-free segment checks: the refusal lies in the terminator, the
-edges it takes, or the call chain. -/
+`plan` although their first call-free segment checks (the refusal lies in the terminator, the
+edges it takes, or the call chain), and which the candidate `G` changed: a terminator that the
+pipeline left as written (same condition, operands and edge arguments) cannot be kept any
+more than it already is. -/
 def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
   let refused (L : Label) (bp : BlockPlan) : Option Term :=
     match F.blocks[L]?, G.blocks[bp.target]? with
@@ -58,7 +60,9 @@ def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
         let segOk := bp.entryInv.isMemFree &&
           (checkSeg (funcRegBound F) bp.entryInv (splitByCalls b1.body.toList).1
             (splitByCalls b2.body.toList).1).isSome
-        if segOk && !checkBlock F G plan L bp then termKeepKey? b1.term else none
+        let changed := termKeepKey? b1.term != termKeepKey? b2.term ||
+          b1.term.edges.map (·.args) != b2.term.edges.map (·.args)
+        if segOk && changed && !checkBlock F G plan L bp then termKeepKey? b1.term else none
     | _, _ => none
   let main := (List.range F.blocks.size).filterMap fun L =>
     match plan.blocks[L]? with
@@ -69,7 +73,7 @@ def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
 /-- Rounds of the full pipeline that leave the refused conditional terminators of the previous
 candidate `G` (rejected under `pl`) as written, accumulating them in `keep`. Returns the first
 candidate the validator accepts, with its plan; `none` once `rounds` are used up, no new
-terminator is refused, or the candidate is the input. -/
+terminator is refused, or the candidate is the input or the previous candidate. -/
 def repairFullWithPlan (F : Func) : Nat → List Term → Func → FuncPlan → Option (Func × FuncPlan)
   | 0, _, _, _ => none
   | rounds + 1, keep, G, pl =>
@@ -78,7 +82,7 @@ def repairFullWithPlan (F : Func) : Nat → List Term → Func → FuncPlan → 
       if keep'.length == keep.length then none
       else
         let G' := (fullPipeline F keep').2
-        if G' == F then none
+        if G' == F || G' == G then none
         else
           let pl' := inferFuncPlan F G'
           if checkFuncWithPlan F G' pl' then some (G', pl')
