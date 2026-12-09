@@ -105,6 +105,18 @@ private def findBucket : List (Block × Nat) → Block → Option Nat
   | (b, idx) :: rest, key =>
       if b == key then some idx else findBucket rest key
 
+/-- The bucket of a block in `shareStepLoop`'s table, from its instruction count and its
+terminator's kind and targets: blocks equal after `clearReachBlock` share a bucket, which is
+all the deduplication needs (`findBucket` compares blocks). Structural, unlike `hash`, whose
+derived instances go through the opaque `mixHash` and do not reduce in the kernel. -/
+def bucketOf (b : Block) : Nat :=
+  let t := match b.terminator with
+    | .jump t => 1 + 4 * t.toNat
+    | .tailCall t => 2 + 4 * t.toNat
+    | .ret => 3
+    | .branch _ _ _ yes no _ => 4 * (yes.toNat + 4099 * no.toNat)
+  (b.instructions.size + 97 * t) % 4096
+
 private def shareStepLoop (bs : List Block)
     (seen : IxCC.Src.NatMap (List (Block × Nat)))
     (uniqueRev : List Block) (uniqueCount : Nat) (mapRev : List Nat) :
@@ -113,7 +125,7 @@ private def shareStepLoop (bs : List Block)
   | [] => (uniqueRev.reverse, mapRev.reverse)
   | b :: rest =>
       let key := clearReachBlock b
-      let h := (hash key).toNat % 4096
+      let h := bucketOf key
       let bucket := (seen.get? h).getD []
       match findBucket bucket key with
       | some canonical =>
