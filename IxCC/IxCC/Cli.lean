@@ -922,10 +922,10 @@ def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
     Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
   produceTextWith false rc cfg inp
 
-/-- `checkText` for standard-input executables (`--stdin`): replays under
+/-- `checkTextReplay` for standard-input executables (`--stdin`): replays under
 `Recheck.runBytes`, `RcReplay.runUnifiedBytes`, `OptReplay.runOptBytes`, or
 `OptReplay.runOptRcBytes`. -/
-def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
+def checkTextBytesReplay (cfg : Config) (inp : Input) (text : String) :
     Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
@@ -954,6 +954,14 @@ def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
   | .bigNat _ =>
     throw (Exe.err "exe.cert.policy"
       "BigNat standard-input executables are not supported")
+
+/-- `checkText` for standard-input executables (`--stdin`): `checkTextBytesReplay`, then
+`checkIsa`. -/
+def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
+  let r ← checkTextBytesReplay cfg inp text
+  checkIsa cfg r.2
+  pure r
 
 /-- `produceTextWith` for standard-input executables (`--stdin`), supporting `--opt` and
 `--rc off|on|auto`. -/

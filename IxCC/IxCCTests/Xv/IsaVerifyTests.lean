@@ -71,4 +71,9 @@ theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : Zer
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "base"]).toBool
 #guard (Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--isa", "base"]).toBool
 
+/-- `check-cert --stdin` runs the same `--isa` gate as every other `check-cert` route. -/
+example (cfg : Recheck.Config) (inp : Recheck.Input) (t : String) :
+    Cli.checkTextBytes cfg inp t =
+      (do let r ← Cli.checkTextBytesReplay cfg inp t; Cli.checkIsa cfg r.2; pure r) := rfl
+
 end IxCCTests.Xv.IsaVerifyTests
