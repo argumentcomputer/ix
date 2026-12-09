@@ -292,7 +292,10 @@ The theorems hold under the following assumptions.
   compiler, runtime and the `@[extern]` / `@[implemented_by]` / `@[csimp]` declarations listed
   in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
 - **The CLI shell.** Everything `compile` and `check-cert` decide after reading their inputs is
-  one pure function, `Cli.compileCore`. It covers:
+  one pure function, `Cli.compileCore`. The exception is `compile --no-opt` without a sidecar,
+  a given certificate or `--bignat`. That run goes through `Cli.defaultPlan?`: an IO wrapper
+  around `Compile.check` and `Compile.build`, with its own trailer embedding (`embedOutput`),
+  which also verifies its output. `compileCore` covers:
   - the `--rc` policy choice and the inline-budget retry;
   - the certificate checker, including the `--isa` gate;
   - the seed-closure check;
