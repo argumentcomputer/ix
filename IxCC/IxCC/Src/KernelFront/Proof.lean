@@ -869,16 +869,23 @@ if `resourceModeCheck acc = .ok ()`, then
     `IxCK.Resource.recordWellFormed a c = .ok ()`, and
 (b) for `subject := resourceSubject acc`, either the all-default fast path
     accepted (`IxCK.Resource.allDefault subject = .ok true`) or the resource
-    mode checker accepted at `modeCheckLimits` and `modeCheckSeeds subject`
+    mode checker accepted at `modeCheckLimits`, `modeCheckSeeds subject` and the run table
+    `runTableOf subject acc.eqns`
     (`∃ seeds n fp, modeCheckSeeds subject = .ok seeds ∧
-      IxCK.Resource.check modeCheckLimits acc.env { subject with seeds } = .accept n fp`). -/
+      IxCK.Resource.check modeCheckLimits acc.env
+        { subject with seeds, runTable := runTableOf subject acc.eqns } = .accept n fp`).
+    The verdict is about the program as read with that run table; it is not a premise of the
+    guarantees about compiled code, which come from `Replayed.checkDefAsserts` and
+    `Own.Plain.writtenHonouredE` on the compiled artifact. -/
 theorem resourceModeCheck_spec {acc : Accepted}
     (h : resourceModeCheck acc = .ok ()) :
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
     (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
       ∃ seeds n fp,
         modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
-        IxCK.Resource.check modeCheckLimits acc.env { resourceSubject acc with seeds } =
+        IxCK.Resource.check modeCheckLimits acc.env
+          { resourceSubject acc with
+            seeds, runTable := runTableOf (resourceSubject acc) acc.eqns } =
           .accept n fp) := by
   unfold resourceModeCheck at h
   simp only [bind, Except.bind] at h
@@ -922,7 +929,9 @@ theorem defaultModeCheck_spec {acc : Accepted}
     (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
       ∃ seeds n fp,
         modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
-        IxCK.Resource.check modeCheckLimits acc.env { resourceSubject acc with seeds } =
+        IxCK.Resource.check modeCheckLimits acc.env
+          { resourceSubject acc with
+            seeds, runTable := runTableOf (resourceSubject acc) acc.eqns } =
           .accept n fp) :=
   resourceModeCheck_spec h
 
