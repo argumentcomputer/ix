@@ -2,6 +2,7 @@ import IxCCTests.KernelFront.Reference
 import IxCCTests.Support.Bound
 import IxCCTests.Src.Support
 import IxCC.Recheck
+import IxCC.Src.AutoHints
 
 /-! # The annotator's λ-runs against the per-λ reference
 
@@ -128,12 +129,29 @@ def compareBytes (label : String) (bytes : ByteArray) (json : Lean.Json) (t : Ta
     if names.isEmpty then t := { t with ingressRefused := t.ingressRefused + 1 }
     return t
 
+/-- A sidecar as ingress reads it: an `ix/compile-equations/2` sidecar resolved against the
+closure's name table into `ixcc/k1-equations/1` with its default root, as `ixcc compile
+--equations` does (`Src.AutoHints.normalizeEquationsJson`), at `roots` (none: the closure's
+`entry`); any other format unchanged. -/
+def ingressSidecar (bytes : ByteArray) (json : Lean.Json) (roots : List String := []) :
+    IO Lean.Json := do
+  if ((json.getObjVal? "format") >>= (·.getStr?)).toOption == some "ix/compile-equations/2" then
+    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+    let (k1, _) ← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env json roots)
+    return k1
+  return json
+
+/-- The root of an `ix/compile-equations/2` closure that has no constant named `entry`. -/
+def compileEquationsRoots : List (String × List String) :=
+  [("src-statement-words/statement-words.ixe", ["StatementWords.entry"])]
+
 /-- Every committed closure the caller gives (with its sidecar). -/
 def onClosures (closures : Array (System.FilePath × System.FilePath)) : IO Tally := do
   let mut t : Tally := {}
   for (path, sidecar) in closures do
     let bytes ← IO.FS.readBinFile path
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
+    let roots := ((compileEquationsRoots.find? (path.toString.endsWith ·.1)).map (·.2)).getD []
+    let json ← ingressSidecar bytes (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))) roots
     t ← compareBytes path.toString bytes json t
   return t
 
