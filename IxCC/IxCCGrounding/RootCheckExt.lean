@@ -277,12 +277,13 @@ structure OptionTypeStored (env : KEnv) (κ : CId → KKey) (os : OptionSchema) 
 
 /-- Polymorphic `Prod.{u, v}` and `Prod.mk.{u, v}` stored in `env`. -/
 structure PairTypeStored (env : KEnv) (κ : CId → KKey) (ps : PairSchema) : Prop where
-  ind : ∃ (ci : ConstantInfo .anon) (u v : LevelParam) (m1 m2 : BinderMeta),
+  ind : ∃ (ci : ConstantInfo .anon) (u v : LevelParam) (m1 m2 : BinderMeta) (s : Level),
     env.find? (κ ps.ind) = some ci ∧
     ci.toConstantVal.levelParams = [u, v] ∧
     ci.toConstantVal.type =
       .forallE (.sort (.succ (.param u)))
-        (.forallE (.sort (.succ (.param v))) (.sort (.succ (.max (.param u) (.param v)))) m2) m1
+        (.forallE (.sort (.succ (.param v))) (.sort s) m2) m1 ∧
+    Level.eval (fun _ => 0) s = 1
   mkCtor : ∃ (ci : ConstantInfo .anon) (u v : LevelParam) (m1 m2 m3 m4 : BinderMeta),
     env.find? (κ ps.mkCtor) = some ci ∧
     ci.toConstantVal.levelParams = [u, v] ∧
@@ -513,7 +514,7 @@ theorem foTyExt_denotes (M : Model V env) (hcv : CvalParams M)
     obtain ⟨hPr, ha, hb⟩ := h
     obtain ⟨Ta, hTaD, hTaU⟩ := foTyExt_denotes M hcv φ ha
     obtain ⟨Tb, hTbD, hTbU⟩ := foTyExt_denotes M hcv φ hb
-    obtain ⟨ci, u, v, m1, m2, hf, hl, hty⟩ := hPr.ind
+    obtain ⟨ci, u, v, m1, m2, s, hf, hl, hty, hs⟩ := hPr.ind
     refine ⟨app (app (M.cval (κ sch.pair.ind) (fun _ => 0)) Ta) Tb, ?_, ?_⟩
     · intro ρ
       exact .app (.app ((den_const_zero2 hcv hf hl).mpr rfl) (hTaD ρ)) (hTbD ρ)
@@ -527,7 +528,7 @@ theorem foTyExt_denotes (M : Model V env) (hcv : CvalParams M)
           (.sort (.succ (.param v))) (univ 1) := by
         rw [den_sort]; simp [Level.eval]
       obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 hU2 hm1 hTbU
-      have hB2e : B2 = univ 1 := by simpa [Level.eval] using den_sort.mp hB2
+      have hB2e : B2 = univ 1 := by simpa [hs] using den_sort.mp hB2
       rwa [hB2e] at hm2
   | .list t, h => by
     obtain ⟨hL, ht⟩ := h
@@ -646,7 +647,7 @@ theorem foValExt_denotes (M : Model V env) (hcv : CvalParams M)
     have hTaeq : Ta = Ta0 := Denotes_functional hTaD (hTa0D ρ)
     have hTbeq : Tb = Tb0 := Denotes_functional hTbD (hTb0D ρ)
     subst hTaeq; subst hTbeq
-    obtain ⟨ciI, uI, vI, _, _, hfI, hlI, _⟩ := hPr.ind
+    obtain ⟨ciI, uI, vI, _, _, _, hfI, hlI, _, _⟩ := hPr.ind
     obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, htyM⟩ := hPr.mkCtor
     refine ⟨app (app (app (app (M.cval (κ sch.pair.mkCtor) (fun _ => 0)) Ta) Tb) Xa) Xb,
       app (app (M.cval (κ sch.pair.ind) (fun _ => 0)) Ta) Tb,
@@ -1048,10 +1049,10 @@ def pairTypeStoredB (ps : PairSchema) : Bool :=
   (match env.find? (κ ps.ind) with
    | some ci =>
      match ci.toConstantVal.levelParams, ci.toConstantVal.type with
-     | [u, v], .forallE d1 (.forallE d2 b _) _ =>
+     | [u, v], .forallE d1 (.forallE d2 (.sort s) _) _ =>
        decide (d1 = .sort (.succ (.param u))) &&
        decide (d2 = .sort (.succ (.param v))) &&
-       decide (b = .sort (.succ (.max (.param u) (.param v))))
+       decide (Level.eval (fun _ => 0) s = 1)
      | _, _ => false
    | none => false) &&
   (match env.find? (κ ps.mkCtor) with
@@ -1334,10 +1335,10 @@ theorem pairTypeStored_of_check {ps : PairSchema} (h : pairTypeStoredB env κ ps
     split at h1
     · rename_i ci hf
       split at h1
-      · rename_i u v d1 d2 b m2 m1 hl hty
+      · rename_i u v d1 d2 s m2 m1 hl hty
         simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
-        exact ⟨ci, u, v, m1, m2, hf, hl, hty⟩
+        obtain ⟨⟨rfl, rfl⟩, hs⟩ := h1
+        exact ⟨ci, u, v, m1, m2, s, hf, hl, hty, hs⟩
       · cases h1
     · cases h1
   · have h2 := h.2
@@ -2130,7 +2131,7 @@ theorem pair_canon {M : Model V env} (hL : LawsCore M)
       X = app (app (app (app (M.cval (κ ps.mkCtor) (fun _ => 0)) Ta) Tb) Xa) Xb ∧
       RelV M p κ lpsOf S Ok' va Xa ∧ RelV M p κ lpsOf S Ok' vb Xb ∧
       Xa ∈ˢ Ta ∧ Xb ∈ˢ Tb := by
-  obtain ⟨ciI, uI, vI, _, _, hfI, hlI, htyI⟩ := hPT.ind
+  obtain ⟨ciI, uI, vI, _, _, _, hfI, hlI, htyI, _⟩ := hPT.ind
   obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, htyM⟩ := hPT.mkCtor
   obtain ⟨cvI, capsI, hfI'⟩ := hPF.indInfo
   obtain ⟨cvM, uM', vM', hfM', hlM', hlpM⟩ := hPF.mkCtorInfo
@@ -2742,7 +2743,7 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
     obtain ⟨hPF, hCa, hCb⟩ := hC
     obtain ⟨Ta, hTaD, hTaU⟩ := foTyExt_denotes M hL.cval_params φ haSt
     obtain ⟨Tb, hTbD, hTbU⟩ := foTyExt_denotes M hL.cval_params φ hbSt
-    obtain ⟨ciI, uI, vI, _, _, hfI, hlI, _⟩ := hPT.ind
+    obtain ⟨ciI, uI, vI, _, _, _, hfI, hlI, _, _⟩ := hPT.ind
     obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, _⟩ := hPT.mkCtor
     have hTres' : Denotes M.cval env φ ρ
         (.app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ))

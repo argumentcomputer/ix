@@ -9,6 +9,7 @@ import IxCC.Ground.ExtraCheck
 import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
 import IxCC.Shape.Src.ByteCheckT
+import IxCK.Kernel.Verify.Level
 
 /-!
 # Production `Denotes`-free pipeline grounding check (`IxCC.Ground.Pipeline`)
@@ -563,10 +564,10 @@ def pairTypeStoredPB (env : KEnv) (κ : CId → KKey) (ps : PairSchemaP) : Bool 
   (match env.find? (κ ps.ind) with
    | some ci =>
      match ci.toConstantVal.levelParams, ci.toConstantVal.type with
-     | [u, v], .forallE d1 (.forallE d2 b _) _ =>
+     | [u, v], .forallE d1 (.forallE d2 (.sort s) _) _ =>
        decide (d1 = .sort (.succ (.param u))) &&
        decide (d2 = .sort (.succ (.param v))) &&
-       decide (b = .sort (.succ (.max (.param u) (.param v))))
+       decide (Ix.Kernel.Level.eval (fun _ => 0) s = 1)
      | _, _ => false
    | none => false) &&
   (match env.find? (κ ps.mkCtor) with

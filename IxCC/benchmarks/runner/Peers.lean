@@ -194,6 +194,8 @@ structure POpts where
   rcTwins : Bool := true
   fairBigDiv : Bool := true
   embedCert : Bool := true
+  /-- Extra `ixcc compile` flags for every ixcc row (e.g. `--isa v3`, `--shape-only`). -/
+  ixccFlags : List String := []
   certMode : String := "01"
   stack : Nat := 4294967296
   region : Nat := 34359738368
@@ -532,12 +534,13 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
     let exeFlags :=
       if macro?.isNone then
         ["--exe", bin.toString, "--stack", toString c.o.stack, "--region", toString c.o.region] ++
-        (if embed then ["--embed-cert", "--cert-mode", c.o.certMode] else [])
+        (if embed then ["--embed-cert", "--cert-mode", c.o.certMode]
+         else if c.o.embedCert then [] else ["--no-embed-cert"])
       else if emitCert then
         ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
-      exeFlags ++ flags ++ libFlags ++ ["--stats"]
+      exeFlags ++ flags ++ c.o.ixccFlags ++ libFlags ++ ["--stats"]
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
     let (o, ms) ← timed (exec c.o.ixcc args (env := #[("IX_BIGNAT_LIB", c.o.bignatLib)]))
@@ -1628,6 +1631,7 @@ def usage : String :=
    \x20          [--ixcc PATH] [--bignat-lib FILE] [--oxcaml DIR]\n\
    \x20          [--rc-twins | --no-rc-twins] [--fair-big-div | --no-fair-big-div]\n\
    \x20          [--embed-cert | --no-embed-cert] [--cert-mode 01|02] [--stack BYTES] [--region BYTES]\n\
+   \x20          [--ixcc-flags F,G,…]   (extra ixcc compile flags, comma-separated; --isa,v3 executables need --no-embed-cert)\n\
    check     OUT [--bench] [--check-cpu N] [--bench-limit S] [--ixcc PATH] [--rows ..] [--fixtures ..] [--suite ..]\n\
    calibrate OUT [--cpu N] [--target-ms T] [--rows ..] [--fixtures ..] [--suite ..]\n\
    measure   OUT [--profile process|entry] [--cpu N] [--blocks B] [--timeout S]\n\
@@ -1671,7 +1675,7 @@ def main (args : List String) : IO UInt32 := do
         | some x => pure x
         | none => throw (IO.userError s!"--{n} expects a number, got {v}")
     let known := ["fixtures", "rows", "suite", "base", "closures", "ixcc", "ix", "bignat-lib", "oxcaml",
-      "rc-twins", "no-rc-twins", "fair-big-div", "no-fair-big-div", "embed-cert", "no-embed-cert", "cert-mode",
+      "rc-twins", "no-rc-twins", "fair-big-div", "no-fair-big-div", "embed-cert", "no-embed-cert", "cert-mode", "ixcc-flags",
       "stack", "region", "cpu", "check-cpu", "blocks", "timeout", "bench",
       "gate", "gate-wait", "gate-attempts", "target-ms", "bench-limit", "profile"]
     for (n, _) in opts do
@@ -1702,6 +1706,7 @@ def main (args : List String) : IO UInt32 := do
       bignatLib := get "bignat-lib", oxcaml := (get "oxcaml").map FilePath.mk
       rcTwins, fairBigDiv
       embedCert, certMode
+      ixccFlags := ((get "ixcc-flags").map fun v => (v.splitOn ",").filter (· != "")).getD []
       stack := ← nat "stack" 4294967296, region := ← nat "region" 34359738368
       cpu := ← nat "cpu" 2, checkCpu := ← nat "check-cpu" 63, blocks := ← nat "blocks" 10
       timeout := ← nat "timeout" 900, bench := (get "bench").isSome, gate

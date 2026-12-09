@@ -1,3 +1,4 @@
+import IxCCCorrect.GroundExtRes
 import IxCCCorrect.Claim
 import IxCCCorrect.Tiers
 import IxCCCorrect.AdmitsKernel
@@ -1160,3 +1161,15 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped
 
+
+/-- info: 'IxCC.Correct.extResCanon_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.extResCanon_of_check
+
+/-- info: 'IxCC.Correct.groundCheckExtRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtRes_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_ground

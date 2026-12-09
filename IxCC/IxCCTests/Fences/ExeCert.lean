@@ -1,5 +1,6 @@
 import IxCC.Exe.Plain.Exe
 import IxCC.Exe.CertShaped
+import IxCC.Compile.Proof
 
 /-! Exact axiom fences for:
 1. Hardened `.ix.cert` v1 ELF64 trailer invariants (`X86.Exe.Cert.*`);
@@ -70,6 +71,24 @@ import IxCC.Exe.CertShaped
 
 /-- info: 'IxCC.Exe.Cert.checkArtifactShapeT_immortal_notStuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.checkArtifactShapeT_immortal_notStuck
+
+/-- info: 'IxCC.Exe.Cert.rcToRecheck_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.rcToRecheck_fields
+
+/-- info: 'IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong
+
+/-- info: 'IxCC.Compile.checkShapeRc_notWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compile.checkShapeRc_notWrong
+
+/-- info: 'IxCC.Compile.checkShapeRc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compile.checkShapeRc_object_sound
+
+/-- info: 'IxCC.Compile.checkShapeRcT_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compile.checkShapeRcT_object_sound
+
+/-- info: 'IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck
 
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound

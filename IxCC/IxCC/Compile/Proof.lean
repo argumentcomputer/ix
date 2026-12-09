@@ -409,12 +409,12 @@ theorem checkShapeZero_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Ce
     · cases h
 
 /-- What `checkShapeRc` checked: the proposed certificate passes `SrcShape.certOk` and
-`SrcShape.natRootOk` at `n` parameters. -/
+`SrcShape.rcDataRootOk` at `n` parameters. -/
 theorem checkShapeRc_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
     (h : checkShapeRc a n = .ok sc) :
     sc = shapeCertOf a.front.src ∧
     SrcShape.certOk a.front.src sc = true ∧
-    SrcShape.natRootOk a.front.src sc 0 n = true := by
+    SrcShape.rcDataRootOk a.front sc 0 n = true := by
   unfold checkShapeRc at h
   try simp only at h
   split at h
@@ -449,7 +449,24 @@ theorem checkShapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : Sr
     ¬ a.front.GoesWrong (0, ns) := by
   obtain ⟨-, hc, hr⟩ := checkShapeRc_checks h
   rw [← hns] at hr
-  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_check hc ns hr)
+  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_dataRoot hc ns hr)
+
+/-- **The object, at a root `checkShapeRc` accepted** (plain-RC path, any result the check
+admits: a `Nat`, or a first-order constructor tree of `Nat`s): on every covered input of arity
+`n`, a value the linked object returns is the root's view (`a.front.view 0`, the tree view at the
+root's readback type) of a value SrcEval returns, and the object goes wrong at no clock. -/
+theorem checkShapeRc_object_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRc a n = .ok sc) (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size)
+    (ns : List Nat) (hns : ns.length = n) (hi : a.front.Covered c (0, ns)) :
+    (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .ok v ∧
+        a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) :=
+  IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1 (checkShapeRc_notWrong h ns hns))
 
 /-- What `checkShapeZeroT` checked: `SrcShape.certOkT` and `SrcShape.rootOk` at `n`. -/
 theorem checkShapeZeroT_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
@@ -470,12 +487,12 @@ theorem checkShapeZeroT_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.C
       · cases h
     · cases h
 
-/-- What `checkShapeRcT` checked: `SrcShape.certOkT` and `SrcShape.natRootOk` at `n`. -/
+/-- What `checkShapeRcT` checked: `SrcShape.certOkT` and `SrcShape.rcDataRootOk` at `n`. -/
 theorem checkShapeRcT_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
     (h : checkShapeRcT a n = .ok sc) :
     sc = shapeCertTOf a.front.src ∧
     SrcShape.certOkT a.front.src sc = true ∧
-    SrcShape.natRootOk a.front.src sc 0 n = true := by
+    SrcShape.rcDataRootOk a.front sc 0 n = true := by
   unfold checkShapeRcT at h
   try simp only at h
   split at h
@@ -509,7 +526,39 @@ theorem checkShapeRcT_notStuck {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : S
     IxCC.Progress.NeverStuck a.front.source (0, ns) := by
   obtain ⟨-, hc, hr⟩ := checkShapeRcT_checks h
   rw [← hns] at hr
-  exact SrcShape.rc_neverStuck_of_checkT_nat hc ns hr
+  exact SrcShape.rc_neverStuck_of_dataRootT hc ns hr
+
+/-- **The object, at a root `checkShapeRcT` accepted** (plain-RC path, trap-allowing: a `Nat`
+root or a first-order data root): on every covered input of arity `n`, a value the linked
+object returns is the root's view of a value SrcEval returns, or SrcEval traps on that input;
+the object is stuck at no clock. -/
+theorem checkShapeRcT_object_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size)
+    (ns : List Nat) (hns : ns.length = n) (hi : a.front.Covered c (0, ns)) :
+    (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .ok v ∧
+        a.front.view 0 (Sem.Lang.obs v) = some w) ∨
+      ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .trap) ∧
+    (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  have hst := checkShapeRcT_notStuck h ns hns
+  refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst⟩
+  rcases (Recheck.RcReplay.soundUnified hrun D hD (0, ns) hi).1 k w hw with hv | ⟨k', hk'⟩
+  · exact .inl hv
+  · refine .inr ⟨k', ?_⟩
+    have hk := IxCC.Progress.neverStuck_iff.1 hst k'
+    rcases hk' with hgw | ⟨v, hv, hn⟩
+    · cases hr : Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' with
+      | trap => rfl
+      | stuck => exact absurd hr hk.1
+      | ok _ => rw [hr] at hgw; exact hgw.elim
+      | timeout => rw [hr] at hgw; exact hgw.elim
+      | resource _ => rw [hr] at hgw; exact hgw.elim
+    · exact absurd hn (hk.2 v hv)
 
 /-- **A successful `compileShaped` is a successful `check`, `build`, and HOOK (a)
 `checkShape`.** -/

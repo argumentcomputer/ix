@@ -376,33 +376,44 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   expect a (mdCode == 0 && (mdOut.splitOn "grounding does not cover").length > 1 &&
       (mdOut.splitOn "certification: shaped").length > 1)
     s!"S7-5: default compile with several roots falls back to shaped with a note (exit {mdCode}): {mdOut}"
-  -- A root whose result HOOK (a) does not type falls back to --replay-only by default, visibly;
-  -- an explicit level refuses it
+  -- A pair root: HOOK (a) types it (a first-order data root of `Nat`s on plain RC); the scalar
+  -- grounding refuses its result type and the data-result gate grounds it, so the default and
+  -- --grounded levels are both grounded, without a note
   let pairRef := ["fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--equations",
     "fixtures/ixon-v4/bench-pairs/const_fold.equations.json", "--root", "entry", "--rc", "on", "--opt"]
   let (prOut, prCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["-o", (work / "const_fold_default.o").toString]))
-  expect a (prCode == 0 && (prOut.splitOn "shape check covers only Nat roots").length > 1 &&
-      (prOut.splitOn "certification: replayed only (root result type not covered by the shape check").length > 1 &&
-      (prOut.splitOn "grounded").length == 2 && (prOut.splitOn "shaped").length == 1)
-    s!"S7-5: default compile of a pair root falls back to replay-only with a note (exit {prCode}): {prOut}"
-  for lvl in ["--grounded", "--shape-only"] do
-    let (pgOut, pgCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      (["compile"] ++ pairRef ++ [lvl, "-o", (work / "const_fold_refused.o").toString]))
-    expect a (pgCode == 1 && (pgOut.splitOn "shape.root").length > 1)
-      s!"S7-5: compile {lvl} of a pair root refused with shape.root (exit {pgCode}): {pgOut}"
+  expect a (prCode == 0 && (prOut.splitOn "certification: grounded, data result (").length > 1 &&
+      (prOut.splitOn "Tier1/Tier2 grounding verified").length == 1 &&
+      (prOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: default compile of a pair root is grounded by the data-result gate (exit {prCode}): {prOut}"
+  let (pgOut, pgCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--grounded", "-o", (work / "const_fold_grounded.o").toString]))
+  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: compile --grounded of a pair root accepted by the data-result gate (exit {pgCode}): {pgOut}"
+  -- the data-result gate covers object output only: an executable of a pair root is declined
+  let pairExe := work / "const_fold_exe"
+  let (peOut, peCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert"]))
+  expect a (peCode != 0 && (peOut.splitOn "exe.result").length > 1 &&
+      (peOut.splitOn "data result").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: compile --exe of a pair root declined with exe.result (exit {peCode}): {peOut}"
+  let (psOut, psCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--shape-only", "-o", (work / "const_fold_shaped.o").toString]))
+  expect a (psCode == 0 && (psOut.splitOn "certification: shaped (").length > 1 &&
+      (psOut.splitOn "note").length == 1)
+    s!"S7-5: compile --shape-only of a pair root accepted without a note (exit {psCode}): {psOut}"
   -- the same on the sidecar-free `--no-opt` path (`defaultPlan?`)
   let (pnOut, pnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
      "-o", (work / "const_fold_noopt.o").toString])
-  expect a (pnCode == 0 &&
-      (pnOut.splitOn "certification: replayed only (root result type not covered by the shape check").length > 1)
-    s!"S7-5: default --no-opt compile of a pair root falls back to replay-only (exit {pnCode}): {pnOut}"
+  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: default --no-opt compile of a pair root is grounded (exit {pnCode}): {pnOut}"
   let (pnGOut, pnGCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
-     "--grounded", "-o", (work / "const_fold_noopt_refused.o").toString])
-  expect a (pnGCode == 1 && (pnGOut.splitOn "shape.root").length > 1)
-    s!"S7-5: --no-opt --grounded compile of a pair root refused (exit {pnGCode}): {pnGOut}"
+     "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
+  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
   -- An executable renders a Nat or a constructor without fields, so the trailer check uses a
   -- `Bool` root on plain RC, which HOOK (a) types only as a `Nat` root
   let bdir := "fixtures/corpus/phase1-boundary"

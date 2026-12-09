@@ -4,9 +4,11 @@ import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.Tree
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
+import IxCC.Ground.ExtRes
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -548,16 +550,17 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
 /-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
-`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.natRootOk`. -/
+`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rcDataRootOk` (a `Nat`
+root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
 def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then
     .error (shapeErr "shape.large"
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.front.src sc then
-    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
+      s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -589,16 +592,17 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
 /-- **HOOK (a), trap-allowing discipline, on a plain-RC replay artifact** at `n` parameters:
-`SrcShape.certOkT` and `SrcShape.natRootOk` on the RC front's source. -/
+`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root or a
+first-order data root). -/
 def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertTOf a.front.src
   if maxShapeInsts < sc.insts.length then
     .error (shapeErr "shape.large"
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOkT a.front.src sc then
-    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
+      s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
@@ -633,6 +637,20 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
   | .bytes, _ =>
     .error { stage := .cert, code := "ground.kind",
              message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b) for a data result on a plain-RC replay** (objects): the data-result grounding gate
+`IxCC.Correct.groundCheckExtRes` on the replayed front's source at `n` `Nat` parameters,
+returning the validated `(args, res)`. Only the plain-RC route, whose shape check types data
+roots (`checkShapeRc`), is covered. -/
+def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckExtRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
 
 /-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
 `IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
