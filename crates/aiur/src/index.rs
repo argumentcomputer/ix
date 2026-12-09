@@ -124,8 +124,32 @@ fn prefetch_read<T>(address: *const T) {
   let _ = address;
 }
 
+/// Parse `/sys/kernel/mm/transparent_hugepage/enabled` contents and report
+/// whether Linux THP is configured in `[madvise]` mode.
+#[cfg(any(target_os = "linux", test))]
+fn is_thp_madvise_mode(contents: &str) -> bool {
+  contents.split_whitespace().any(|token| token == "[madvise]")
+}
+
+/// Cached check for Linux `transparent_hugepage=madvise`.
+///
+/// On `[always]` hosts every anonymous allocation already gets huge pages and
+/// stamping `MADV_NOHUGEPAGE` on drop would poison reused `mimalloc` arena VMAs
+/// with `VM_NOHUGEPAGE` (hurting subsequent executions). On `[never]` hosts
+/// both hints are no-ops. Only `[madvise]` hosts benefit from explicit
+/// `MADV_HUGEPAGE` / `MADV_NOHUGEPAGE`.
+#[cfg(target_os = "linux")]
+fn thp_is_madvise() -> bool {
+  static IS_MADVISE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+  *IS_MADVISE.get_or_init(|| {
+    std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled")
+      .is_ok_and(|contents| is_thp_madvise_mode(&contents))
+  })
+}
+
 /// Apply `advice` (`MADV_HUGEPAGE` / `MADV_NOHUGEPAGE`) to the strictly inner
-/// 2 MiB-aligned portion of a large index allocation on Linux.
+/// 2 MiB-aligned portion of a large index allocation on Linux when THP is in
+/// `[madvise]` mode.
 ///
 /// Aligning `[start, end)` strictly inside `[ptr, ptr + byte_len)` guarantees
 /// we never touch neighboring allocator blocks or inflate RSS with page
@@ -135,7 +159,7 @@ fn prefetch_read<T>(address: *const T) {
 fn madvise_inner_hugepages<T>(slice: &[T], advice: libc::c_int) {
   const HUGE_PAGE: usize = 2 << 20;
   let byte_len = size_of_val(slice);
-  if byte_len < HUGE_PAGE {
+  if byte_len < HUGE_PAGE || !thp_is_madvise() {
     return;
   }
   let ptr = slice.as_ptr() as usize;
@@ -539,5 +563,15 @@ mod tests {
       let t = key.wrapping_mul(2654435761);
       assert_eq!(reserved.find(t, |row| row == key), Some(key));
     }
+  }
+
+  #[test]
+  fn thp_mode_parser_matches_only_madvise() {
+    assert!(is_thp_madvise_mode("always [madvise] never\n"));
+    assert!(is_thp_madvise_mode("[madvise]"));
+    assert!(!is_thp_madvise_mode("[always] madvise never\n"));
+    assert!(!is_thp_madvise_mode("always madvise [never]\n"));
+    assert!(!is_thp_madvise_mode(""));
+    assert!(!is_thp_madvise_mode("always [madvise_extra] never"));
   }
 }
