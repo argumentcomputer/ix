@@ -3017,6 +3017,29 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                           else
                           outs.foldl (init := (cur1, edgesA, todoA, ndA, ch1)) fun (c, es, td, nd, ch) ((tgt, tgt', edgeInv), eIdx) =>
                             if tgt < c.size then
+                              -- A changed entry edge into a source loop header restarts that loop's
+                              -- iteration: the back-edge invariants still stored were computed from the
+                              -- previous entry state (a first-iteration constant, say) and the meet with
+                              -- them would drop an equality the new entry state establishes and the loop
+                              -- preserves. Their sources are re-queued and send fresh back edges in this pass.
+                              let posT := rpoPos.getD tgt 0
+                              let bucket0 := ((es[tgt]!).find? (·.1 == tgt')).map (·.2)
+                              let restart : Bool :=
+                                loopHdrsF.contains tgt && posL < posT &&
+                                match bucket0 with
+                                | some ents =>
+                                    match ents.find? (·.1 == (L, bp.target, eIdx)) with
+                                    | some (_, old) => old != edgeInv
+                                    | none => false
+                                | none => false
+                              let staleSrcs : List Label :=
+                                if !restart then [] else
+                                  ((bucket0.getD []).filter fun ((s, _, _), _) => posT ≤ rpoPos.getD s 0).map (·.1.1)
+                              let es := if staleSrcs.isEmpty then es else
+                                es.set! tgt ((es[tgt]!).map fun (t, ents) =>
+                                  if t == tgt' then (t, ents.filter fun ((s, _, _), _) => !staleSrcs.contains s)
+                                  else (t, ents))
+                              let td := staleSrcs.foldl (fun s x => Src.NatSet.insert s x) td
                               let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
                               let es' := es.set! tgt buckets'
                               let merged0 := meetEdges esTgt
