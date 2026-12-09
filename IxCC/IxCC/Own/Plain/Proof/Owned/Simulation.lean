@@ -423,18 +423,19 @@ theorem ownedState_entry (functions : Signatures) (H : Heap nc) (external : Nat 
       Balance H external owned :=
   ⟨vs, ownedState_entry_exact functions H external params vs ws hd hl hf hb, hb⟩
 
-/-- The accepted bodies, for the call step (with arbitrary per-function join `@[unique]` masks). -/
+/-- The accepted bodies, for the call step (with arbitrary per-function join `@[unique]` and
+deep-uniqueness masks). -/
 def BodiesCheckedJ (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
     (allowUniqReset : Bool := !mapHasEnsureUnique candidate) (natCells : Bool := false)
     (duns : DunSigs := .leaf) : Prop :=
-  ∀ f fd, f < F.size → F.fun? f = some fd → ∃ body jUniqs, candidate.get? f = some body ∧
+  ∀ f fd, f < F.size → F.fun? f = some fd → ∃ body jUniqs jDuns, candidate.get? f = some body ∧
     eraseCode body = fd.body ∧
     checkCode .leaf
       (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
         (duns.getD f ([], false)).1)
       body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset natCells
-      duns (duns.getD f ([], false)).2 = .ok ()
+      duns (duns.getD f ([], false)).2 jDuns = .ok ()
 
 /-- The accepted bodies, for the call step (deterministic `effectiveJUniq` & `!mapHasEnsureUnique`). -/
 def BodiesChecked (F : Fir.Program) (candidate : Src.NatMap Code)
@@ -454,7 +455,7 @@ theorem BodiesChecked.toJ {F : Fir.Program} {candidate : Src.NatMap Code}
     BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc := by
   intro f fd hf hfd
   obtain ⟨body, hb, he, ht⟩ := h f fd hf hfd
-  exact ⟨body, _, hb, he, ht⟩
+  exact ⟨body, _, .leaf, hb, he, ht⟩
 
 theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {allowUniqReset : Bool} {duns : DunSigs} {k : Nat}
@@ -481,7 +482,7 @@ theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap C
     rw [Fir.evalCall_eq, hfd]
     exact .stuck
   | some fd =>
-    obtain ⟨body, jUniqs, hbody, herase, htyped⟩ := bodies f fd hf hfd
+    obtain ⟨body, jUniqs, jDuns, hbody, herase, htyped⟩ := bodies f fd hf hfd
     rw [Fir.evalCall_eq, hfd, evalCall_of _ _ _ hfd hbody]
     simp only [Result.ofOption, Result.bind_ok, Fir.callFun, callFun]
     obtain ⟨_, freshParams, scopeBody⟩ := contractProgramDomain_function domain hf hfd
@@ -492,7 +493,7 @@ theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap C
       have st := ownedState_entryDun_exact (signatures F) H external (fd.params.map (·.1))
         (borrows.getD f []) (uniqs.getD f ([], false)).1 (duns.getD f ([], false)).1 vs ws hd (by simpa using hl')
         freshParams hb hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
-        allowUniqReset huniq hdun hprivC hprivArgs jUniqs duns (duns.getD f ([], false)).2
+        allowUniqReset huniq hdun hprivC hprivArgs jUniqs duns (duns.getD f ([], false)).2 jDuns
       have := ih j hj body st (by rw [herase]; exact scopeBody) htyped
       rwa [herase] at this
     · have hl' : ¬vs.length = fd.params.length := by rw [hd.length]; exact hl

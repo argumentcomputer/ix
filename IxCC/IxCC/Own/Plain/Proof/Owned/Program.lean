@@ -512,26 +512,30 @@ example : type_of% @checkOwned_reclaims = type_of% (@checkOwned_reclaimsN false)
 
 theorem checkBodyEJ_ok {fd : Fir.Fun} {body : Code} {borrows : BorrowSigs} {selfBorrows : List Bool}
     {uniqs : UniqSigs} {selfUniq : List Bool × Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset : Bool}
-    (h : checkBodyEJ fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset nc = .ok ()) :
-    ∃ jUniqs, eraseCode body = fd.body ∧
-      checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body
-        borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset nc = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset : Bool} {duns : DunSigs}
+    {selfDun : List Bool × Bool} {jUniqs : JUniq} {jDuns : JDun}
+    (h : checkBodyEJ fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset nc
+      duns selfDun jUniqs jDuns = .ok ()) :
+    eraseCode body = fd.body ∧
+      checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1 selfDun.1) body
+        borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset nc duns selfDun.2 jDuns = .ok () := by
   unfold checkBodyEJ at h
   cases he : erases body fd.body
   · simp only [he, Bool.false_eq_true, ↓reduceIte] at h
     cases h
   · simp only [he, ↓reduceIte] at h
-    exact ⟨_, erases_sound _ _ he, h⟩
+    exact ⟨erases_sound _ _ he, h⟩
 
 theorem checkFunsJ_ok {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
-    {uniqs : UniqSigs} {allowUniqReset : Bool} :
-    ∀ {fs : List Fir.FunId}, checkFunsJ F candidate fs borrows uniqs allowUniqReset nc = .ok () →
-      ∀ f, f ∈ fs → ∀ fd, F.fun? f = some fd → ∃ body jUniqs, candidate.get? f = some body ∧
+    {uniqs : UniqSigs} {allowUniqReset : Bool} {sigs : OwnSigs} :
+    ∀ {fs : List Fir.FunId}, checkFunsJ F candidate fs borrows uniqs allowUniqReset nc sigs = .ok () →
+      ∀ f, f ∈ fs → ∀ fd, F.fun? f = some fd → ∃ body jUniqs jDuns, candidate.get? f = some body ∧
         eraseCode body = fd.body ∧
         checkCode .leaf
-          (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1)
-          body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset nc = .ok ()
+          (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
+            (sigs.duns.getD f ([], false)).1)
+          body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset nc
+          sigs.duns (sigs.duns.getD f ([], false)).2 jDuns = .ok ()
   | [], _, _, hf, _, _ => by simp at hf
   | g :: gs, h, f, hf, fd, hfd => by
     unfold checkFunsJ at h
@@ -543,21 +547,22 @@ theorem checkFunsJ_ok {F : Fir.Program} {candidate : Src.NatMap Code} {borrows :
       | some body =>
         simp only [hg, hb] at h
         cases hc : checkBodyEJ gd body borrows (borrows.getD g []) uniqs (uniqs.getD g ([], false))
-            F.ctors F.known allowUniqReset nc with
+            F.ctors F.known allowUniqReset nc sigs.duns (sigs.duns.getD g ([], false))
+            (sigs.jUniqs.getD g .leaf) (sigs.jDuns.getD g .leaf) with
         | error e => simp only [hc] at h; cases h
         | ok u =>
           simp only [hc] at h
           rcases List.mem_cons.mp hf with rfl | hf
           · have : gd = fd := Option.some.inj (hg.symm.trans hfd)
             subst this
-            obtain ⟨jUniqs, he, ht⟩ := checkBodyEJ_ok hc
-            exact ⟨body, jUniqs, hb, he, ht⟩
+            obtain ⟨he, ht⟩ := checkBodyEJ_ok hc
+            exact ⟨body, _, _, hb, he, ht⟩
           · exact checkFunsJ_ok h f hf fd hfd
 
 theorem checkMapEJ_ok {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
-    {uniqs : UniqSigs}
-    (h : checkMapEJ F candidate borrows uniqs nc = .ok ()) :
-    BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc := by
+    {uniqs : UniqSigs} {sigs : OwnSigs}
+    (h : checkMapEJ F candidate borrows uniqs nc sigs = .ok ()) :
+    BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc sigs.duns := by
   unfold checkMapEJ at h
   cases hs : sameShape F.funs candidate
   · simp only [hs, Bool.false_eq_true, ↓reduceIte] at h
@@ -567,48 +572,66 @@ theorem checkMapEJ_ok {F : Fir.Program} {candidate : Src.NatMap Code} {borrows :
     exact checkFunsJ_ok h f (List.mem_range.mpr hf) fd hfd
 
 theorem checkOwnedJ_contract {F : Fir.Program} {candidate : Src.NatMap Code}
-    {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (h : checkOwnedJ F candidate borrows uniqs nc = true) :
-    checkContractOwnedJ F candidate borrows uniqs nc = true := by
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (h : checkOwnedJ F candidate borrows uniqs nc sigs = true) :
+    checkContractOwnedJ F candidate borrows uniqs nc sigs = true := by
   simp only [checkOwnedJ, checkContractOwnedJ, Bool.and_eq_true] at h ⊢
-  exact ⟨⟨⟨⟨programDomain_implies_contractProgramDomain h.1.1.1.1, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
+  exact ⟨⟨⟨⟨⟨programDomain_implies_contractProgramDomain h.1.1.1.1.1, h.1.1.1.1.2⟩, h.1.1.1.2⟩,
+    h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 theorem checkContractOwnedJ_parts {F : Fir.Program} {candidate : Src.NatMap Code}
-    {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (h : checkContractOwnedJ F candidate borrows uniqs nc = true) :
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (h : checkContractOwnedJ F candidate borrows uniqs nc sigs = true) :
     contractProgramDomain F = true ∧ checkBoolPins F = true ∧ borrowsValid F borrows = true ∧
-      uniqsValid F borrows uniqs = true ∧
-      BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc := by
+      uniqsValid F borrows uniqs = true ∧ dunsValid F borrows uniqs sigs.duns = true ∧
+      BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc sigs.duns := by
   simp only [checkContractOwnedJ, Bool.and_eq_true] at h
-  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, checkMapEJ_ok (except_isOk h.2)⟩
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, checkMapEJ_ok (except_isOk h.2)⟩
 
 theorem ownedJ_refines {F : Fir.Program} {candidate : Src.NatMap Code}
-    {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (checked : checkContractOwnedJ F candidate borrows uniqs nc = true) :
-    ∀ k, AtClockOwned F candidate k borrows uniqs (!mapHasEnsureUnique candidate) nc := by
-  obtain ⟨domain, pins, _, _, bodies⟩ := checkContractOwnedJ_parts checked
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (checked : checkContractOwnedJ F candidate borrows uniqs nc sigs = true) :
+    ∀ k, AtClockOwned F candidate k borrows uniqs (!mapHasEnsureUnique candidate) nc sigs.duns := by
+  obtain ⟨domain, pins, _, _, _, bodies⟩ := checkContractOwnedJ_parts checked
   exact owned_refines_of_J domain (checkBoolPins_sound pins) bodies
 
+theorem zipAnd_all_false_left : ∀ (us ds : List Bool),
+    us.all (!·) = true → (zipAnd us ds).all (!·) = true
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | u :: us, d :: ds, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    cases u with
+    | true => simp at h
+    | false =>
+      simp only [zipAnd, Bool.false_and, List.all_cons, Bool.not_false, Bool.true_and]
+      exact zipAnd_all_false_left us ds h.2
+
+/-- Exported entry points refine Fir at any signature triple the checker accepts: exports own
+all arguments and assume no `@[unique]` (hence no deep-uniqueness) precondition. -/
 theorem checkOwnedJ_export_refines {F : Fir.Program} {candidate : Src.NatMap Code}
-    {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (checked : checkOwnedJ F candidate borrows uniqs nc = true) (k : Nat)
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (checked : checkOwnedJ F candidate borrows uniqs nc sigs = true) (k : Nat)
     {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports)
     {H : Heap nc} {external : Nat → Nat} {vs : List RVal} {ws : List Fir.Val}
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hb : Balance H external vs) :
     ResultRel H external (Fir.evalCall F k f ws)
       (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) := by
   have hc := checkOwnedJ_contract checked
-  obtain ⟨domain, _, hbv, huv, bodies⟩ := checkContractOwnedJ_parts hc
+  obtain ⟨domain, _, hbv, huv, _, bodies⟩ := checkContractOwnedJ_parts hc
   have hbrwAll := borrowsValid_export hbv hexp
   have huniqAll := uniqsValid_export huv hexp
-  exact owned_call_of_smaller_with_J domain bodies (fun j _ => ownedJ_refines hc j) hf hd
+  have hdunAll := zipAnd_all_false_left _ (sigs.duns.getD f ([], false)).1 huniqAll
+  exact (owned_call_of_smaller_full_J domain bodies (fun j _ => ownedJ_refines hc j) hf hd
     (by simpa [selectOwnedVals_all_false _ _ hbrwAll] using hb)
     (fun _ hm => by simp [selectBorrowedVals_all_false _ _ hbrwAll] at hm)
     (fun _ hm => by simp [selectUniqueVals_all_false _ _ _ huniqAll] at hm)
+    (fun _ hm => by simp [selectUniqueVals_all_false _ _ _ hdunAll] at hm)
+    (priv := fun _ => False) (IsoClosed.empty H) (fun _ h => False.elim h)).toResultRel
 
 theorem checkOwnedJ_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Code}
-    {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (checked : checkOwnedJ F candidate borrows uniqs nc = true) (k : Nat)
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (checked : checkOwnedJ F candidate borrows uniqs nc sigs = true) (k : Nat)
     {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports)
     {H : Heap nc} {vs : List RVal} {ws : List Fir.Val}
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hb : Balance H (fun _ => 0) vs)

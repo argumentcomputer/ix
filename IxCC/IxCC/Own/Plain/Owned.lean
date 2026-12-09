@@ -1021,51 +1021,6 @@ def checkContractOwned (F : Fir.Program) (candidate : Src.NatMap Code)
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     (checkMapE F candidate borrows uniqs natCells).isOk
 
-/-- Check one function body strictly with inferred join-point `@[unique]` masks (no `.leaf` fallback). -/
-def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
-    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
-    (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) (natCells : Bool := false) :
-    Except String Unit := do
-  unless erases body fd.body do throw "ownership code does not erase to the Fir body"
-  let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let jUniqs := inferJUniq Γ0 body borrows uniqs ctors known
-  checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset natCells
-
-def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := true) (natCells : Bool := false) :
-    Except String Unit :=
-  match fs with
-  | [] => .ok ()
-  | f :: fs =>
-    match F.fun? f, candidate.get? f with
-    | some fd, some body =>
-      match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-          F.ctors F.known allowUniqReset natCells with
-      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells
-      | .error e => .error s!"f{f}: {e}"
-    | _, _ => .error s!"f{f}: missing"
-
-def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Except String Unit := do
-  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
-  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
-
-def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Bool :=
-  programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs natCells).isOk
-
-def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Bool :=
-  contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs natCells).isOk
-
 /-! ## Written mode contracts as verified lower bounds (O1, DO-25)
 
 Every written `@borrowed` parameter, `@unique` parameter (on non-exported functions, since
@@ -1167,6 +1122,63 @@ def dunsValid (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) (duns 
         (!retD || retU)
     | _, none => true
     | none, some _ => false
+
+/-- Per-program signatures that the certificate does not carry: deep-uniqueness parameter and
+result signatures, and per-function join-point `@[unique]` and deep-uniqueness masks. They are
+untrusted producer output; `checkOwnedJ` validates the one triple it is given. -/
+structure OwnSigs where
+  duns : DunSigs := .leaf
+  jUniqs : Src.NatMap JUniq := .leaf
+  jDuns : Src.NatMap JDun := .leaf
+
+/-- Check one function body at the given deep-uniqueness signatures and join masks. -/
+def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
+    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
+    (selfUniq : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (selfDun : List Bool × Bool := ([], false))
+    (jUniqs : JUniq := .leaf) (jDuns : JDun := .leaf) :
+    Except String Unit := do
+  unless erases body fd.body do throw "ownership code does not erase to the Fir body"
+  checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1 selfDun.1) body
+    borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset natCells duns selfDun.2 jDuns
+
+def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (allowUniqReset : Bool := true) (natCells : Bool := false) (sigs : OwnSigs := {}) :
+    Except String Unit :=
+  match fs with
+  | [] => .ok ()
+  | f :: fs =>
+    match F.fun? f, candidate.get? f with
+    | some fd, some body =>
+      match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+          F.ctors F.known allowUniqReset natCells sigs.duns (sigs.duns.getD f ([], false))
+          (sigs.jUniqs.getD f .leaf) (sigs.jDuns.getD f .leaf) with
+      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells sigs
+      | .error e => .error s!"f{f}: {e}"
+    | _, _ => .error s!"f{f}: missing"
+
+def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs := {}) : Except String Unit := do
+  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
+  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
+    sigs
+
+/-- The ownership checker at one producer-supplied signature triple `sigs`. -/
+def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs := {}) : Bool :=
+  programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
+
+def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs := {}) : Bool :=
+  contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
 /-- Ownership context extended with deep uniqueness `dun ⊆ uniq`. -/
 structure DeepCtx where
