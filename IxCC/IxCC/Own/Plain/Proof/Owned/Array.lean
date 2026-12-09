@@ -447,13 +447,13 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
 
 /-- Once `dun` is cut to its immediates, a borrowed value avoiding `priv` avoids everything
 private: no deeply unique subtree is left in `localPriv`. -/
 theorem OwnedPre.cut_avoid_of_borrow {c : Bool}
     (pre : OwnedPre functions H external live (Γ.cutDunIf c) ρf ρo owned lex Δ
-      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     (hc : c = true) {u : RVal} (hb : BorrowVal H u) (hp : ∀ l, priv l → u ≠ .loc l) :
     ∀ l, pre.localPriv l → u ≠ .loc l :=
   pre.localPrivK_avoid_of_borrow (fun z _ hz hi => by
@@ -466,10 +466,10 @@ theorem OwnedPre.cut_avoid_of_borrow {c : Bool}
 reset slots, the unique and deeply unique variables and the immediates; the deeply unique
 subtrees are the same cells when the heap step preserves them). -/
 theorem OwnedPre.localPriv_releaseIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ
-      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {H' : Heap nc} {owned' : List RVal} {rel : Bool}
     (pre' : OwnedPre functions H' external live (if rel then Γ.release else Γ) ρf ρo owned' lex Δ
-      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     (hp : PrivPreserved H H' pre.localPriv) {l : Nat} (h : pre'.localPriv l) : pre.localPriv l := by
   cases rel <;>
   · rcases h with h | h | h | ⟨z, vz, hkz, hz, hi, hv, hr⟩
@@ -483,14 +483,14 @@ theorem OwnedPre.localPriv_releaseIf (pre : OwnedPre functions H external live �
 signature that releases nothing consumes nothing. Every value held by the roots `rest` keeps its
 cells. -/
 theorem release_step (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {consumed rest : List RVal} {rel : Bool} (hrel : consumed ≠ [] → rel = true)
     (hb : Balance H external (consumed ++ rest))
     (hrest : ∀ k, refsIn k (owned ++ slotVals) ≤ refsIn k rest)
     (hloc : ∀ l, pre.localPriv l → refsIn l consumed = 0) :
     ∃ H', Rc.dropAll H consumed = some H' ∧
       OwnedPre functions H' external live (if rel then Γ.release else Γ) ρf ρo owned lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       Balance H' external rest ∧ ReachablePreserved H H' (holdRoots external rest) ∧
       PrivPreserved H H' pre.localPriv := by
   have hheld : Balance H (holdRoots external rest) consumed := balance_hold.mp hb
@@ -665,19 +665,19 @@ section
 variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
-  {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+  {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
 
 /-- Binding a fresh array: owned, statically unique when the signature claims it. -/
 theorem bind_fresh_arr {F : Fir.Program} {Γ₁ : Ctx} {owned₁ : List RVal}
     (pre : OwnedPre functions H external live Γ₁ ρf ρo owned₁ lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (hb : Balance H external ((v :: owned₁) ++ slotVals)) (ok : Bool)
     (hvU : ok = true → UniqVal F.ctors H external ((v :: owned₁) ++ slotVals) v strictCtor0)
     (hpv : ∀ l, pre.localPriv l → v ≠ .loc l) :
     OwnedState functions H external (live ++ [x]) (bindResult Γ₁ x (.fresh ok)) (ρf.insert x w)
       (ρo.insert x v) (v :: owned₁) lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv
-      slots slotVals jUniqs strictCtor0 := by
+      slots slotVals jUniqs strictCtor0 duns retDun := by
   cases ok with
   | true => exact pre.bindUniqOwned hx hd hb (hvU rfl) hpv
   | false => exact pre.bindOwned hx hd hb hpv
@@ -687,7 +687,7 @@ big-`Nat` mode's `ofLimbs` (`arr_step` adds that case). The source is stuck; or 
 index out of range); or both return, and the state after the binding holds. -/
 theorem arr_step_base {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {op : Src.ArrOp} (hbase : nc = false ∨ op ≠ .ofLimbs)
     {args : List Arg} {Γ' : Ctx}
     (hc : primStep Γ (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
@@ -697,7 +697,7 @@ theorem arr_step_base {F : Fir.Program}
     ∃ w v H' owned', Fir.evalRhs F ρf (.prim (.arr op) args) = .ok w ∧
       evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
   have hav := Ctx.needArgs_avail hneed
@@ -1028,7 +1028,7 @@ theorem arr_step_base {F : Fir.Program}
         have pre₂ : OwnedPre functions H₂ external live
             (if (arrSig op).release = true then (Γ₁.cutDunIf (arrSig op).shareRead).release
               else Γ₁.cutDunIf (arrSig op).shareRead) ρf ρo owned₁ lex Δ Jf Jo
-            borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 := by
+            borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun := by
           rw [hrelT]
           exact pre₁.release.call (release_borrowed pre₁.epochs) hrpHold (hpriv₁.trans hpriv₂)
         -- the result: the reused cell, with the new elements
@@ -1071,13 +1071,13 @@ theorem arr_step_base {F : Fir.Program}
 right-hand side but an array primitive, `arr_step` for one. -/
 theorem rhs_step {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   cases ha : r.isArrPrim with
   | false => exact rhs_step_scalar pins st hx hn ha hc hw
@@ -1200,12 +1200,12 @@ theorem lamSig_pureSound_big {ctors : List Lam.CtorInfo} {op : Lam.Prim} {arity 
 mode's `Nat`-valued result at or above `natCellMin`, nothing taken and nothing released. -/
 theorem bind_natCell {H : Heap true} {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {n : Nat} (hge : natCellMin ≤ n) :
     OwnedState functions (H.alloc .rc (natBody n)).2 external (live ++ [x]) (Γ.addUniqOwn x)
         (ρf.insert x (.lit (.nat n))) (ρo.insert x (H.alloc .rc (natBody n)).1)
         ((H.alloc .rc (natBody n)).1 :: owned)
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H (H.alloc .rc (natBody n)).2 external ∧
       PrivPreserved H (H.alloc .rc (natBody n)).2 priv := by
   have hx' := Proof.Ext.alloc .rc H (natBody n)
@@ -1256,13 +1256,13 @@ natural's leaf cell (`evalPrim_sound`), bound as an owned, statically unique val
 are only read. -/
 theorem scalar_prim_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {op : Lam.Prim} {args : List Arg} (hpa : op.isArr = false)
     {Γ' : Ctx} (hc : primStep Γ (lamSig op args.length true) x args = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf (.prim op args) = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
   obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
@@ -1299,7 +1299,7 @@ fresh leaf cell (`placeNat`, as `evalPrim_sound`'s allocation case), bound as an
 unique value. -/
 theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {args : List Arg} {Γ' : Ctx}
     (hc : primStep Γ (primSig F.ctors (.arr .ofLimbs) args.length true) x args = .ok Γ') :
     Fir.evalRhs F ρf (.prim (.arr .ofLimbs) args) = .stuck ∨
@@ -1309,7 +1309,7 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
       evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr .ofLimbs) args) =
         .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
   obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
@@ -1384,7 +1384,7 @@ stuck; or both trap (an index out of range); or both return, and the state after
 holds. -/
 theorem arr_step {F : Fir.Program} {H : Heap nc}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} (hx : x ∉ live) {op : Src.ArrOp} {args : List Arg} {Γ' : Ctx}
     (hc : primStep Γ (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
     Fir.evalRhs F ρf (.prim (.arr op) args) = .stuck ∨
@@ -1393,7 +1393,7 @@ theorem arr_step {F : Fir.Program} {H : Heap nc}
     ∃ w v H' owned', Fir.evalRhs F ρf (.prim (.arr op) args) = .ok w ∧
       evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   by_cases hbase : nc = false ∨ op ≠ .ofLimbs
   · exact arr_step_base st hx hbase hc
@@ -1410,14 +1410,14 @@ mode `rhs_step`; in the big-`Nat` mode an array primitive by `arr_step`, a scala
 no scalar field, `hns`, from the scope check `rhsIn`). -/
 theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   cases nc with
   | false => exact rhs_step pins st hx hn hc hw

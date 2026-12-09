@@ -585,6 +585,17 @@ abbrev JCtx := Src.NatMap (List Var)
 /-- Join-point parameter uniqueness mask: join id to per-parameter `@[unique]` flags. -/
 abbrev JUniq := Src.NatMap (List Bool)
 
+/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
+abbrev DunSigs := UniqSigs
+
+/-- Per-join-point deep-uniqueness masks. -/
+abbrev JDun := JUniq
+
+/-- Componentwise conjunction of two boolean masks. -/
+def zipAnd : List Bool → List Bool → List Bool
+  | a :: as, b :: bs => (a && b) :: zipAnd as bs
+  | _, _ => []
+
 mutual
 /-- Whether `Code` contains any `.ensureUnique` step. -/
 def hasEnsureUnique : Code → Bool
@@ -613,35 +624,36 @@ mutual
 def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) :
     Except String Unit :=
   match c with
   | .act (.inc x n) k => do
-    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .act (.dec x) k => do
-    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .bind x r k => do
     if Γ.known x then throw s!"v{x} rebound"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
-    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .reuse x s ctor args uniq k => do
-    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .dropSlot s k => do
-    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .ensureUnique dst src k => do
     if allowUniqReset then
       throw s!"ensureUnique v{dst}: disallowed while allowUniqReset = true"
-    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .jp j ps captured rec body k => do
     unless nodupVars captured do throw s!"join j{j}: repeated captured variable"
     Γ.needCaptured j captured
     let us := jUniqs.getD j []
     checkCode (if rec then Δ.insert j captured else Δ) (Γ.enterWith captured ps us) body
-      borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+      borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
+    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .jmp j args => do
     let some captured := Δ.get? j | throw s!"jump to unknown join j{j}"
     let us := jUniqs.getD j []
@@ -650,8 +662,8 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     Γ.closed s!"jump to j{j}"
   | .case x alts dflt => do
     Γ.need x "scrutinised"
-    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
+    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .ret a => do
     if retUniq then
       match a with
@@ -672,21 +684,23 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
 def checkAlts (Δ : JCtx) (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) :
     Except String Unit :=
   match alts with
   | [] => .ok ()
   | .mk key body :: rest => do
-    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
+    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
 def checkOpt (Δ : JCtx) (Γ : Ctx) (dflt : Option Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) :
     Except String Unit :=
   match dflt with
   | none => .ok ()
-  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
 end
 
 -- The candidate erases to the source (`eraseCode c = s`), decided without building `eraseCode`.
@@ -1061,17 +1075,6 @@ Key rules:
   cells (zero shared-count branches; a single free-list push on leaf cells).
 * Semantic `@[no_rc]` (`checkNoRcCode`) requires zero `.inc`, zero `.ensureUnique`, static-unique
   `reset`/`reuse`/`dropSlot`, and every `.dec x` on a `dun` variable. -/
-
-/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
-abbrev DunSigs := UniqSigs
-
-/-- Per-join-point deep-uniqueness masks. -/
-abbrev JDun := JUniq
-
-/-- Componentwise conjunction of two boolean masks. -/
-def zipAnd : List Bool → List Bool → List Bool
-  | a :: as, b :: bs => (a && b) :: zipAnd as bs
-  | _, _ => []
 
 /-- Whether `ds` is a subset of `us` (`ds[i] = true → us[i] = true`). -/
 def maskSub : List Bool → List Bool → Bool

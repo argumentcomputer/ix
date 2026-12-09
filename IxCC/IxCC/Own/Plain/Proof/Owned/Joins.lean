@@ -109,18 +109,18 @@ theorem Ctx.ownHas_ofList {xs : List Var} {y : Var} (hn : xs.Nodup)
 /-- After a jump, the body continues on its declaration's stack (and, for a recursive join, on
 itself, charged). -/
 theorem OwnedEntry.after_stack {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {K : Lam.Known} {Δ Δd : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {pbrw : Src.NatSet} {Γd : Ctx}
+    {ctors : List Lam.CtorInfo} {K : Lam.Known} {Δ Δd : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {pbrw : Src.NatSet} {Γd : Ctx}
     {lexd captured : List Var} {older : Joins} {restf : List Fir.JEntry} {resto : List JEntry}
     {ef : Fir.JEntry} {eo : JEntry}
-    (entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0)
-    (tail : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γd.pbrw ef.env eo.env lexd older restf resto)
+    (entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0 duns retDun)
+    (tail : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 duns retDun Γd.pbrw ef.env eo.env lexd older restf resto)
     (hn : lexd.Nodup) (hf : Plain.fresh lexd ef.params = true) (vs : List RVal) (ws : List Fir.Val) :
-    OwnedStack (nc := nc) borrows uniqs retUniq ctors K (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors K (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0 duns retDun
       Γd.pbrw (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs)
       (lexd ++ ef.params) (if ef.isRec then (ef.id, lexd) :: older else older)
       (ef.after restf) (eo.after resto) := by
   have tail' : OwnedStack (nc := nc) borrows uniqs retUniq ctors K
-      (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0 Γd.pbrw
+      (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0 duns retDun Γd.pbrw
       ef.env eo.env lexd older restf resto := by
     apply tail.transfer
     intro e he
@@ -140,7 +140,7 @@ theorem OwnedEntry.after_stack {borrows : BorrowSigs} {uniqs : UniqSigs} {retUni
     simp only [Fir.JEntry.after, JEntry.after, ite_eq_left hr, ite_eq_left hro]
     simp only [ite_eq_left hr] at tail'
     have entry' : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K (Δd.insert ef.id captured) Δd Γd.pbrw
-        Γd lexd captured restf { ef with charged := true } { eo with charged := true } jUniqs strictCtor0 :=
+        Γd lexd captured restf { ef with charged := true } { eo with charged := true } jUniqs strictCtor0 duns retDun :=
       ⟨entry.id, rfl, entry.params, entry.isRec, entry.erases, entry.typed, entry.imm,
         entry.immIn, entry.pbrwIn, fun _ h => h, entry.sub, entry.nodup,
         Src.NatMap.get?_insert_self ..,
@@ -179,16 +179,16 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
 
 /-- A join declaration: the stack gains the entry, typed as the checker typed its body. -/
 theorem OwnedState.declare (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {j : Fir.JoinId} {ps captured : List Var} {rec : Bool} {body : Code}
     (hnd : nodupVars captured = true) (hneed : Γ.needCaptured j captured = .ok ())
     (htyped : checkCode (if rec then Δ.insert j captured else Δ)
       (Γ.enterWith captured ps (jUniqs.getD j [])) body
-      borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok ())
+      borrows uniqs retUniq ctors K jUniqs strictCtor0 nc duns retDun = .ok ())
     (hnone : (stackArities Jf).lookup j = none) (hf : fresh live ps = true)
     (hb : scopeOk functions (live ++ ps)
       (if rec then (j, ps.length) :: stackArities Jf else stackArities Jf) (eraseCode body) = true) :
@@ -196,13 +196,13 @@ theorem OwnedState.declare (st : OwnedState functions H external live Γ ρf ρo
       ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body,
          isRec := rec } :: Jf)
       ({ id := j, charged := false, env := ρo, params := ps, body, isRec := rec } :: Jo)
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun := by
   have hfresh := lookup_none_fresh hnone
   have hcap := Ctx.needCaptured_avail hneed
   have entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K (Δ.insert j captured) Δ Γ.pbrw Γ live
       captured Jf
       { id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec := rec }
-      { id := j, charged := false, env := ρo, params := ps, body, isRec := rec } jUniqs strictCtor0 := by
+      { id := j, charged := false, env := ρo, params := ps, body, isRec := rec } jUniqs strictCtor0 duns retDun := by
     refine ⟨rfl, rfl, rfl, rfl, rfl, htyped, fun x hx => ?_, fun x hx => st.known x ?_,
       fun x hx => st.known x ?_, fun _ h => h,
       fun c hc => st.known c (Ctx.avail_known (hcap c hc)), nodupVars_nodup hnd,
@@ -256,7 +256,7 @@ private theorem evalArgs_noPriv {Γ : Ctx} {args : List Arg} {vs : List RVal}
 /-- `jump_body` with token transfer as reference counts AND join-point `@unique` param guarantee
 (for `Cfg.Rc.ArrayUniq` `UOk` tracking without `OwnedStack` elimination). -/
 theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {j : Fir.JoinId} {args : List Arg} {captured : List Var} {Γ₁ Γ₂ : Ctx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
@@ -271,8 +271,8 @@ theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ �
         ∃ (Δb : JCtx) (Γb : Ctx) (lexd : List Var) (lexb : Joins) (owned' : List RVal),
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
-            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
+            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc duns retDun = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           SameRefs owned owned' ∧
@@ -454,7 +454,7 @@ theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ �
 
 /-- `jump_body` with token transfer as reference counts (with arbitrary join `@unique` masks). -/
 theorem jump_body_refs_with (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {j : Fir.JoinId} {args : List Arg} {captured : List Var} {Γ₁ Γ₂ : Ctx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
@@ -469,8 +469,8 @@ theorem jump_body_refs_with (st : OwnedState functions H external live Γ ρf ρ
         ∃ (Δb : JCtx) (Γb : Ctx) (lexd : List Var) (lexb : Joins) (owned' : List RVal),
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
-            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
+            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc duns retDun = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           SameRefs owned owned') := by
@@ -481,7 +481,7 @@ theorem jump_body_refs_with (st : OwnedState functions H external live Γ ρf ρ
 
 /-- **A checked jump** exposing join-point `@unique` param guarantee (for `Cfg.Rc.ArrayUniq`). -/
 theorem jump_body_with_uniq (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {j : Fir.JoinId} {args : List Arg} {captured : List Var} {Γ₁ Γ₂ : Ctx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
@@ -496,8 +496,8 @@ theorem jump_body_with_uniq (st : OwnedState functions H external live Γ ρf ρ
         ∃ (Δb : JCtx) (Γb : Ctx) (lexd : List Var) (lexb : Joins) (owned' : List RVal),
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
-            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
+            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc duns retDun = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           (∀ p, p ∈ Ctx.entryUniqueParams ef.params (jUniqs.getD j []) → Γb.isUniq p = true)) := by
@@ -530,7 +530,7 @@ theorem jump_body_refs (st : OwnedState functions H external live Γ ρf ρo own
 
 /-- **A checked jump** (with arbitrary join-point `@unique` masks). -/
 theorem jump_body_with (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {j : Fir.JoinId} {args : List Arg} {captured : List Var} {Γ₁ Γ₂ : Ctx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
@@ -545,8 +545,8 @@ theorem jump_body_with (st : OwnedState functions H external live Γ ρf ρo own
         ∃ (Δb : JCtx) (Γb : Ctx) (lexd : List Var) (lexb : Joins) (owned' : List RVal),
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
-            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
+            (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc duns retDun = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true) := by
   obtain ⟨vs, ws, eo, resto, h₁, h₂, h₃, h₄, h₅, h₆, h₇⟩ := jump_body_refs_with st hΔ h1 h2 h3 hl

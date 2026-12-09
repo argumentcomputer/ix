@@ -101,7 +101,7 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
 
 /-- Helper: two distinct variables in `toks` cannot both map to `.loc l` when `refsIn l owned ≤ 1`. -/
 theorem envRoots_distinct_ne {ρ : Own.Env} {toks : List Var} {vals : List RVal}
@@ -120,7 +120,7 @@ theorem envRoots_distinct_ne {ρ : Own.Env} {toks : List Var} {vals : List RVal}
 from `y`: the root is counted once among the owners and every other cell of the subtree has
 reference count 1, taken by its parent's field. -/
 theorem OwnedState.tok_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x y : Var} {vx vy : RVal} (hne : y ≠ x)
     (htx : 0 < Γ.tokens x) (hvx : ρo.get? x = some vx)
     (hyd : Γ.isDun y = true) (hni : Γ.isImm y = false) (hvy : ρo.get? y = some vy) :
@@ -156,7 +156,7 @@ theorem OwnedState.tok_avoid_dun (st : OwnedState functions H external live Γ �
 deeply unique subtree surviving in the call's context `Γc`: the root is counted once, by its own
 variable's token, and every other cell of the subtree is referenced only by its parent. -/
 theorem OwnedState.callArg_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex
-      Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {Γc : Ctx} {toks : List Var} {sel owned₁ : List RVal}
     (hw : Ctx.Weaker Γc Γ) (htok : Ctx.Tokens Γc toks) (hroots : EnvRoots ρo toks owned₁)
     (hs : ∀ k, refsIn k owned = refsIn k sel + refsIn k owned₁)
@@ -194,7 +194,7 @@ theorem OwnedState.callArg_avoid_dun (st : OwnedState functions H external live 
 
 /-- A live reset slot holds no location reachable from a non-immediate deeply unique variable. -/
 theorem OwnedState.slot_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {s cls : Nat} {u : Bool} {sv : RVal}
     (hrs : Γ.rset.get? s = some (cls, u)) (hsv : slots.get? s = some sv)
     {y : Var} {vy : RVal}
@@ -231,7 +231,7 @@ theorem OwnedState.slot_avoid_dun (st : OwnedState functions H external live Γ 
 
 /-- A caller-borrowed (`pbrw`) value is no location reachable from a deeply unique variable. -/
 theorem OwnedPre.pbrw_avoid_dun (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {x y : Var} {vx vy : RVal}
     (hpb : Γ.isPbrw x = true) (hvx : ρo.get? x = some vx)
     (hyd : Γ.isDun y = true) (hvy : ρo.get? y = some vy) :
@@ -246,12 +246,12 @@ theorem OwnedPre.pbrw_avoid_dun (pre : OwnedPre functions H external live Γ ρf
 
 /-- `inc_step` with the facts the native step needs. -/
 theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {Γ' : Ctx} {x : Var} {n : Nat} (hc : Γ.inc x n = .ok Γ') :
     ∃ v H' owned', n = 1 ∧ ρo.get? x = some v ∧ CanDup H v ∧
       evalAction ρo H (.inc x n) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ExternalPreserved H H' external ∧ ReachablePreserved H H' external ∧
       SameRefs owned' (v :: owned) ∧ PrivPreserved H H' priv := by
   obtain ⟨rfl, hcase⟩ := Ctx.inc_ok hc
@@ -488,12 +488,12 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
 
 /-- `dec_step` with the facts the native step needs. -/
 theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {Γ' : Ctx} {x : Var} (hc : Γ.dec x = .ok Γ') :
     ∃ v H' owned', ρo.get? x = some v ∧ SameRefs owned (v :: owned') ∧
       evalAction ρo H (.dec x) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ExternalPreserved H H' external ∧ ReachablePreserved H H' external ∧
       PrivPreserved H H' priv := by
   obtain ⟨Γ₁, ht, rfl⟩ := Ctx.dec_ok hc
@@ -564,21 +564,21 @@ theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
     hreachHold.of_holdRoots, hprivLoc.mono (fun _ h => Or.inl h)⟩
 
 theorem inc_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {Γ' : Ctx} {x : Var} {n : Nat} (hc : Γ.inc x n = .ok Γ') :
     ∃ H' owned', evalAction ρo H (.inc x n) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, H', owned', _, _, _, hact, st', _, hr, _, hpv⟩ := inc_step_refs st hc
   exact ⟨H', owned', hact, st', hr, hpv⟩
 
 theorem dec_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
     {Γ' : Ctx} {x : Var} (hc : Γ.dec x = .ok Γ') :
     ∃ H' owned', evalAction ρo H (.dec x) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, H', owned', _, _, hact, st', _, hr, hpv⟩ := dec_step_refs st hc
   exact ⟨H', owned', hact, st', hr, hpv⟩

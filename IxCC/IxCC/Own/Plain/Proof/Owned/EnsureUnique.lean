@@ -70,21 +70,21 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal}
-  {jUniqs : JUniq} {strictCtor0 : Bool}
+  {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
 
 /-- **The `ensureUnique` ownership step**: consumes `src` (if non-immediate), clones shared or
 static `.rodata` cells via `incList` + `alloc .rc` + `dropAll`, leaves unique `live 1 .dyn` cells
 and immediates untouched, and binds fresh `dst` with certified `UniqVal` (`strictCtor0 = false`). -/
 theorem ensureUnique_step {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
     {dst src : Var} (hdst : dst ∉ live) {Γ' : Ctx}
     (hc : Γ.ensureUnique dst src = .ok Γ') (hallow : strictCtor0 = false) :
     ∃ w v H' owned',
       Fir.evalRhs F ρf (.arg (.var src)) = .ok w ∧
       evalEnsureUnique ρo H src = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [dst]) Γ' (ρf.insert dst w) (ρo.insert dst v)
-        owned' lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+        owned' lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   subst hallow
   obtain ⟨_, hbranch⟩ := Ctx.ensureUnique_ok hc
