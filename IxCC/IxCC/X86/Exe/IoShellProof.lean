@@ -762,9 +762,13 @@ private theorem traceAnswers_take_succ (st : P0TraceStep) (rest : List P0TraceSt
     traceAnswers ((st :: rest).take (k + 1)) = ans :: traceAnswers (rest.take k) := by
   simp [traceAnswers, hproj]
 
-/-- Every step in `CatStdioTrace L s tr` is a concrete `CallSpec.P0Syscall` execution step of
-`catShell .stdio L` from Stage-1 state `s : CatState`, recording exact `inBytes`/`outBytes`
-and advancing `catMachine [] L.bufSize` via `P0Event.toAnswer?`. -/
+/-- A sequence of `CallSpec.P0Syscall` steps shaped like `catShell .stdio L`'s, from Stage-1
+state `s : CatState`. Each step's syscall transition `ht` is a real `p0Spec` transition, but its
+register arguments (`hfd`, `hbuf`, `hlen`, `hin`) and the Stage-1 machine's advance on its
+answer (`hadv`) are constructor hypotheses: nothing here shows that executing `catShell .stdio L`
+produces such a trace. Theorems that read these hypotheses back (`refines_catMachine_from`,
+`refines_prog_next`) therefore hold of the trace by construction, not of the shell's bytes;
+`tier2_confined` uses only `ht`. -/
 inductive CatStdioTrace (L : IoLayout) : CatState → List P0TraceStep → Prop where
   | nil (s : CatState) : CatStdioTrace L s []
   | readStep {pre post : ByteEval.State} {ev : P0Event} {ans : Answer} {s' : CatState}
@@ -847,9 +851,10 @@ theorem CatStdioTrace.tier2_confined {L : IoLayout} {s : CatState} {tr : List P0
         ⟨.exitGroup, by simp [allowedCalls, allowedTags, P0Call.ofOpTag], hcall, hsec⟩,
         fun _ hs => by cases hs⟩
 
-/-- **Step-for-step refinement of `CatStdioTrace` to Stage-1 `catMachine`**:
-at every step `i < tr.length`, feeding the prior recorded `P0Event.toAnswer?` answers into
-`catMachine [] L.bufSize` produces the exact `Op` matched by `tr[i].ev`. -/
+/-- At every step `i < tr.length` of a `CatStdioTrace`, feeding the prior recorded
+`P0Event.toAnswer?` answers into `catMachine [] L.bufSize` produces the `Op` matched by
+`tr[i].ev`. This unfolds the trace's `hadv` and register hypotheses step by step; it says
+nothing about `catShell`'s machine code, which no theorem connects to `CatStdioTrace`. -/
 theorem CatStdioTrace.refines_catMachine_from {L : IoLayout} {s : CatState} {tr : List P0TraceStep}
     (h : CatStdioTrace L s tr) :
     ∀ i (hi : i < tr.length),
@@ -912,9 +917,10 @@ theorem CatStdioTrace.refines_catMachine_from {L : IoLayout} {s : CatState} {tr 
           simp only [List.length_singleton] at hi
           omega
 
-/-- **End-to-end Tier-1S refinement for `catShell .stdio` to `Prog.next`**:
-every syscall event in any post-confinement `CatStdioTrace` from `.readStdin` matches the
-exact `Op` predicted by `IxCC.Sys.Prog.next (catProg [] L.bufSize)` on the prior answers! -/
+/-- `refines_catMachine_from` restated over `IxCC.Sys.Prog.next (catProg [] L.bufSize)`: every
+syscall event in a `CatStdioTrace` from `.readStdin` matches the `Op` that `Prog.next` predicts
+on the prior answers. Like `refines_catMachine_from`, this holds of the trace by its
+constructors' hypotheses, not of `catShell .stdio`'s bytes. -/
 theorem CatStdioTrace.refines_prog_next {L : IoLayout} {tr : List P0TraceStep}
     (h : CatStdioTrace L (catMachine [] L.bufSize).init tr) :
     ∀ i (hi : i < tr.length),
@@ -926,9 +932,12 @@ theorem CatStdioTrace.refines_prog_next {L : IoLayout} {tr : List P0TraceStep}
   rw [catMachine_eq_next [] L.bufSize] at hrun
   exact ⟨op, hrun, hmatch⟩
 
-/-- Every step in `WcStdioTrace L s tr` is a concrete `CallSpec.P0Syscall` execution step of
-`wcShell .stdio L` from Stage-1 state `s : WcState`, using `wcShell`'s branchless 256-byte
-LUT step `fastStepByte` (proved equal to `WcCounts.update` via `fastUpdate_eq_wcUpdate`). -/
+/-- A sequence of `CallSpec.P0Syscall` steps shaped like `wcShell .stdio L`'s, from Stage-1
+state `s : WcState`, counting with the branchless 256-byte LUT step `fastStepByte` (equal to
+`WcCounts.update` by `fastUpdate_eq_wcUpdate`). As with `CatStdioTrace`, each step's syscall
+transition is a real `p0Spec` transition while its register arguments and the Stage-1 machine's
+advance are constructor hypotheses; nothing here shows that executing `wcShell .stdio L`
+produces such a trace. -/
 inductive WcStdioTrace (L : IoLayout) : WcState → List P0TraceStep → Prop where
   | nil (s : WcState) : WcStdioTrace L s []
   | readStep {acc : WcCounts} {pre post : ByteEval.State} {ev : P0Event} {ans : Answer}
@@ -1038,8 +1047,10 @@ theorem WcStdioTrace.tier2_confined {L : IoLayout} {s : WcState} {tr : List P0Tr
         ⟨.exitGroup, by simp [allowedCalls, allowedTags, P0Call.ofOpTag], hcall, hsec⟩,
         fun _ hs => by cases hs⟩
 
-/-- **Step-for-step refinement of `WcStdioTrace` (with branchless `wcLut` / `fastStepByte`)
-to Stage-1 `wcMachine`**: bridges `fastStepByte` to `WcCounts.update` via `fastUpdate_eq_wcUpdate`. -/
+/-- At every step of a `WcStdioTrace`, the prior answers fed into `wcMachine [] L.bufSize`
+produce the `Op` matched by the step's event; `fastUpdate_eq_wcUpdate` bridges `fastStepByte`
+to `WcCounts.update`. This unfolds the trace's constructor hypotheses; it says nothing about
+`wcShell`'s machine code, which no theorem connects to `WcStdioTrace`. -/
 theorem WcStdioTrace.refines_wcMachine_from {L : IoLayout} {s : WcState} {tr : List P0TraceStep}
     (h : WcStdioTrace L s tr) :
     ∀ i (hi : i < tr.length),
@@ -1144,9 +1155,10 @@ theorem WcStdioTrace.refines_wcMachine_from {L : IoLayout} {s : WcState} {tr : L
           simp only [List.length_singleton] at hi
           omega
 
-/-- **End-to-end Tier-1S refinement for `wcShell .stdio` to `Prog.next`**:
-every syscall event in any post-confinement `WcStdioTrace` from `.readStdin {}` matches the
-exact `Op` predicted by `IxCC.Sys.Prog.next (wcProg [] L.bufSize)` on the prior answers! -/
+/-- `refines_wcMachine_from` restated over `IxCC.Sys.Prog.next (wcProg [] L.bufSize)`: every
+syscall event in a `WcStdioTrace` from `.readStdin {}` matches the `Op` that `Prog.next`
+predicts on the prior answers, by the trace's constructor hypotheses rather than by
+`wcShell .stdio`'s bytes. -/
 theorem WcStdioTrace.refines_prog_next {L : IoLayout} {tr : List P0TraceStep}
     (h : WcStdioTrace L (wcMachine [] L.bufSize).init tr) :
     ∀ i (hi : i < tr.length),

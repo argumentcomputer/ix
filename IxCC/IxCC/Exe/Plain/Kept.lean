@@ -3059,10 +3059,13 @@ theorem RcOpt.plain_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
       exact (Recheck.OptReplay.runOpt_rc_sound_at h D hD site hR (0, ns) hcov).2.1 hngw k)
     hs
 
-/-- **End-to-end certified plain executable theorem on the SHIPPED `.ix.cert` file on disk**:
-from raw trailered bytes `exeBytes` accepted by `Exe.Cert.verifyExeBytes` with `v.exeKind = .plain`,
-establishes `PlainExeOutcome`, `¬ Unspecified`, and `Kept` directly on the shipped file's
-mapped executable image `exeBytes.extract 0 (alignUp ce.bytes.size 0x1000)`! -/
+/-- **Plain executables accepted by `ixcc verify-exe`, on the shipped file's image**: the
+statement of `verifyExeBytes_plain_sound` for the traces of the shipped file's mapped image
+`exeBytes.extract 0 (alignUp ce.bytes.size 0x1000)` from a loader state header-equivalent
+to one of the core, with `Kept` (no byte outside the shell's segments changes) unless the
+replay's program goes wrong. The source side is the replay that produced `a`
+(`ReplaySource`): SrcEval on a certificate-derived program, with the resource and empty-trace
+outcomes of `PlainExeOutcome` allowed on every input. -/
 theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
@@ -3077,6 +3080,8 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
       Exe.build a v.layout = .ok ⟨inpExe, ce⟩ ∧
+      ReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+        srcEval goesWrong ∧
       X86.Exe.Cert.checkTrailer ce.bytes payloadBytes exeBytes = true ∧
       let shippedImg := exeBytes.extract 0 (alignUp ce.bytes.size X86.Exe.Cert.certPageSize)
       (∀ {args : List (List Nat)}, ArgsOk args →
@@ -3104,54 +3109,45 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
   | immortal =>
     rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce,
-        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
-        fun ns => optArt.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .optReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
   | zeroRc =>
     rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce,
-        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
-        fun ns => optArt.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .optReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
   | plainRc =>
     rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-        srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
-        fun ns => rcArt.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .rcReplay hrun hto, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => Rc.plain_exe_trailer_sound hrun hto hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => Rc.plain_exe_kept hrun hto hb hag hargs hload habNH heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, inpExe, ce,
-        srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
-        fun ns => rcOptArt.front.GoesWrong (0, ns),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .rcOptReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => RcOpt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => RcOpt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
 
-/-- **End-to-end certified machine executable theorem on the shipped `.ix.cert` file on disk**:
-from raw trailered bytes `exeBytes` accepted by `Exe.Cert.verifyExeBytes` with `v.exeKind = .machine`,
-establishes `Process.Outcome` and `Kept` directly on the shipped file's mapped executable image
-`exeBytes.extract 0 (alignUp ce.checked.bytes.size 0x1000)`. -/
+/-- **Machine executables accepted by `ixcc verify-exe`, on the shipped file's image**: the
+statement of `verifyExeBytes_machine_sound` for the traces of the shipped file's mapped image
+`exeBytes.extract 0 (alignUp ce.checked.bytes.size 0x1000)`, with `Kept` unless the replay's
+program goes wrong. The source call and "goes wrong" set are those of the replay that
+produced `a` (`MachineReplaySource`). -/
 theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
@@ -3168,6 +3164,8 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
       Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧
+      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+        srcCall goesWrong ∧
       X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
       let shippedImg := exeBytes.extract 0 (alignUp ce.checked.bytes.size X86.Exe.Cert.certPageSize)
       (∀ {args : List (List Nat)}, ArgsOk args →
@@ -3210,42 +3208,36 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
   | immortal =>
     rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-        Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce,
-        Exe.Machine.Opt.srcCall optArt, fun s e => optArt.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .optReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
   | zeroRc =>
     rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-        Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce,
-        Exe.Machine.Opt.srcCall optArt, fun s e => optArt.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .optReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
   | plainRc =>
     rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-        Exe.Machine.Rc.srcCall rcArt, fun s e => rcArt.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .rcReplay hrun hto, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.Rc.machine_exe_trailer_sound hrun hto hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.Rc.machine_exe_kept hrun hto hm ce hargs hload habNH hag heq hr⟩⟩
     · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, root, ce,
-        Exe.Machine.RcOpt.srcCall rcOptArt, fun s e => rcOptArt.front.GoesWrong (0, [s, e]),
-        hacc, hrest, hmod, hb, hchk,
+        _, _, hacc, hrest, hmod, hb, .rcOptReplay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
           ⟨fun {_} hσ => X86.Exe.Cert.RcOpt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.RcOpt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩

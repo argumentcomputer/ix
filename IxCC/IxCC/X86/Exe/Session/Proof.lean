@@ -2,7 +2,7 @@ import IxCC.X86.Exe.SessionShell
 import IxCC.X86.Exe.Machine.Proof.Steps
 
 /-!
-# Grounded `Tier1S` / `Tier2S` Session Trace Refinement, Guard-Page Isolation & Real `ByteEval` Simulation (`IxCC.X86.Exe.Session.Proof`)
+# Trace-level `Tier1S` / `Tier2S` Session Trace Refinement, Guard-Page Isolation & Real `ByteEval` Simulation (`IxCC.X86.Exe.Session.Proof`)
 
 Proves end-to-end formal guarantees for certified X4 heap-state session executables
 (`IxCC.X86.Exe.SessionShell`, zero `sorry`, zero custom axioms, standard axioms only):
@@ -50,13 +50,15 @@ Proves end-to-end formal guarantees for certified X4 heap-state session executab
    - **Clean, Explicit & Fail-Closed Error Exits**: `sysExit_byteEval`,
      `doneOk_to_syscall_byteEval`, `dispExit_allowed_to_syscall_byteEval`,
      `failHeap_byteEval`..`failConfine_byteEval`, and `failStatus_to_syscall_byteEval`.
-5. **Grounded `Tier1S` & `Tier2S` Execution Trace Refinement (`X4ExecTrace`, `X4ExecTrace.tier1S`,
+5. **Trace-level `Tier1S` & `Tier2S` Refinement (`X4ExecTrace`, `X4ExecTrace.tier1S`,
    `X4ExecTrace.tier2S`, `FullSessionTrace.capstone`, `catSession_capstone`, `wcSession_capstone`)**:
    - Connects strict startup confinement (`[rt_sigaction, prctl, seccomp]`), concrete
      `CallSpec.P0Syscall` execution steps, persistent X4 heap invariant `HeapRel S L.heapWindow`,
      and `IxCC.Sys.Prog.StepMachine` simulation directly to **`IxCC.Sys.Prog.next`** (`Tier1S`)
      and **`CallSpec.seccompBpf`** (`Tier2S`), with explicit specializations for `catProg` and
-     `wcProg` in both `.stdio` and `.files` modes!
+     `wcProg` in both `.stdio` and `.files` modes. The trace type takes each step's request,
+     allowlist membership and machine advance as hypotheses; no theorem derives such a trace
+     from the session shell's bytes.
 
 ### Explicit Verification & TCB Boundary
 - `ByteEval` machine-code simulation covers startup/seccomp confinement, heap arena setup,
@@ -3507,7 +3509,7 @@ theorem failStatus_to_syscall_byteEval {inp : SessionInput} (ce : SessionShell.C
     exact ⟨_, st', byteEval_run_append hr14 he, hmem, hrax, by simp only [h1, h2, h3, h4, Bool.false_eq_true, ↓reduceIte, hrdi], hdec, hsys⟩
 
 
-/-! ## 5. Grounded `Tier1S` & `Tier2S` Session Execution Trace Refinement -/
+/-! ## 5. Trace-level `Tier1S` & `Tier2S` Session Execution Trace Refinement -/
 
 /-- One recorded `CallSpec.P0Syscall` execution step. -/
 structure P0TraceStep where
@@ -3715,7 +3717,7 @@ theorem SessionStartupTrace.documented_and_no_writes {ph : StartupPhase} {tr : L
           cases hs; exact ⟨hfr.2.1, hfr.2.2.1, fun x => hfr.2.2.2.1 x trivial⟩⟩
       · exact ⟨⟨.exitGroup, hexit.1, hexit.2.1⟩, fun _ hs => by cases hs⟩
 
-/-- **Concrete post-confinement X4 session execution trace** over `CallSpec.P0Syscall`,
+/-- **Post-confinement X4 session trace** over `CallSpec.P0Syscall`,
 parameterized by ANY universe-0 `m : Prog.StepMachine S`, ANY frame-stable persistent heap
 invariant `H : HeapRel S L.heapWindow`, and ANY static allowlist `allowed : List OpTag`.
 At every step:
@@ -3724,7 +3726,11 @@ At every step:
   survives across the kernel syscall into `post.core.memory` via `p0Syscall_preserves_x4_heap_and_mailbox`
   + `H.frame`;
 - the syscall event `ev` matches `m.observe s = .request op` with `op.tag ∈ allowed`, and its
-  projected `Answer` advances `m.step s ans = some s'`! -/
+  projected `Answer` advances `m.step s ans = some s'`.
+
+These are constructor hypotheses (`hobs`, `hallow`, `hmatch`, `hstep`, `htgt`), not facts derived
+from `SessionShell`'s bytes: nothing here shows that executing the session shell produces an
+`X4ExecTrace`. Each step's syscall transition `ht` is a real `p0Spec` transition. -/
 inductive X4ExecTrace {S : Type} (L : SessionLayout) (allowed : List OpTag)
     (m : Prog.StepMachine S) (H : HeapRel S L.heapWindow) :
     S → UInt64 → List P0TraceStep → Prop where
@@ -3755,13 +3761,10 @@ inductive X4ExecTrace {S : Type} (L : SessionLayout) (allowed : List OpTag)
       (hst : pre.core.readReg .rdi = 0) :
       X4ExecTrace L allowed m H s w [⟨pre, ev, none, .spec .exitGroup ht⟩]
 
-/-- **Grounded `Tier1S` Theorem (`X4ExecTrace.tier1S`)**:
-for EVERY finite prefix `body.take i` (`i < body.length`) of ANY post-confinement X4 binary
-execution trace `body` over a `StepMachine S` simulating `p : Prog Unit`
-(`∀ answers, m.run m.init answers = Prog.next p answers`),
-the syscall emitted at step `i` agrees with the kernel meaning of `IxCC.Sys.Prog.next p`:
-- either `Prog.next p (execTraceAnswers (body.take i)) = .request op ∧ EventMatchesOp (body[i]'hi).ev op`,
-- or `Prog.next p (execTraceAnswers (body.take i)) = .done ∧ (body[i]'hi).ev = .call .exitGroup [0] [] [] none`! -/
+/-- At every step `i` of an `X4ExecTrace`, `m.run s` on the prior answers requests the `Op`
+the step's event matches, or is `.done` and the step is `exit_group(0)`. This reads back the
+`hobs`, `hmatch` and `hstep` hypotheses each `callStep` carries; it is not derived from the
+session shell's machine code, which no theorem connects to `X4ExecTrace`. -/
 theorem X4ExecTrace.refines_stepMachine_from {S : Type} {L : SessionLayout}
     {allowed : List OpTag} {m : Prog.StepMachine S} {H : HeapRel S L.heapWindow}
     {s : S} {w : UInt64} {body : List P0TraceStep}
@@ -3800,6 +3803,9 @@ theorem X4ExecTrace.refines_stepMachine_from {S : Type} {L : SessionLayout}
       | succ k =>
           simp only [List.length_singleton] at hi; omega
 
+/-- `refines_stepMachine_from` from `m.init`, restated over `IxCC.Sys.Prog.next p` for a step
+machine `m` simulating `p`. It holds of the trace by its constructors' hypotheses, not of the
+session shell's bytes. -/
 theorem X4ExecTrace.tier1S {S : Type} {L : SessionLayout}
     {allowed : List OpTag} {m : Prog.StepMachine S} {H : HeapRel S L.heapWindow}
     {p : Prog Unit} {w₀ : UInt64} {body : List P0TraceStep}
@@ -3814,13 +3820,16 @@ theorem X4ExecTrace.tier1S {S : Type} {L : SessionLayout}
   rw [← hsim]
   exact h.refines_stepMachine_from i hi
 
-/-- **Grounded `Tier2S` Theorem (`X4ExecTrace.tier2S`)**:
+/-- **Trace-level `Tier2S` (`X4ExecTrace.tier2S`)**:
 every step `st` in ANY post-confinement `X4ExecTrace` over a checked `SessionLayout` satisfies:
 1. `CallSpec.P0Documented st.pre`;
 2. `∃ c ∈ sessionAllowedCalls allowed, eventCallOf? st.ev = some c ∧ (seccompBpf (sessionAllowedCalls allowed)).eval auditArchX8664 (p0Spec c).nr = some seccompRetAllow`;
 3. For every returning step (`st.post = some s'`), ALL memory permissions, every byte below
    `L.ioDataStart`, the **entire persistent X4 heap window `L.heapWindow`** (so `H.rel` survives
-   intact across the kernel syscall!), and all callee-saved registers are preserved! -/
+   intact across the kernel syscall), and all callee-saved registers are preserved.
+
+The allowlist membership in 2 comes from the trace's `hallow` and `hmatch` hypotheses; 1 and 3
+follow from the syscall transitions and `htgt`. -/
 theorem X4ExecTrace.tier2S {S : Type} {L : SessionLayout}
     {allowed : List OpTag} {m : Prog.StepMachine S} {H : HeapRel S L.heapWindow}
     {s : S} {w : UInt64} {body : List P0TraceStep}
@@ -3880,7 +3889,7 @@ def FullSessionTrace {S : Type} (L : SessionLayout) (allowed : List OpTag)
   (SessionStartupTrace .init startup false ∧ body = []) ∨
   (SessionStartupTrace .init startup true ∧ X4ExecTrace L allowed m H m.init w₀ body)
 
-/-- **Capstone Grounded `Tier1S` + `Tier2S` Theorem (`FullSessionTrace.capstone`)**:
+/-- **Trace-level `Tier1S` + `Tier2S` capstone (`FullSessionTrace.capstone`)**:
 For ANY certified X4 session over ANY `Prog Unit` simulated by `m : Prog.StepMachine S` with
 persistent heap invariant `H : HeapRel S L.heapWindow`, checked layout `L.check = true`, and
 reached operation set `allowed : List OpTag`:
@@ -3893,8 +3902,12 @@ reached operation set `allowed : List OpTag`:
    recovers `seccompBpf (sessionAllowedCalls allowed)` verbatim;
 4. **`Tier2S` Seccomp Confinement**: every post-confinement syscall in `body` lies in
    `sessionAllowedCalls allowed` and evaluates to `SECCOMP_RET_ALLOW` under `seccompBpf`;
-5. **`Tier1S` Semantic Trace Refinement**: every finite prefix of `body` agrees step-for-step
-   with the kernel meaning of `IxCC.Sys.Prog.next p`! -/
+5. **`Tier1S` trace refinement**: every finite prefix of `body` agrees step-for-step with
+   `IxCC.Sys.Prog.next p`.
+
+Parts 4 and 5 restate the `hallow`, `hobs`, `hmatch` and `hstep` hypotheses that
+`X4ExecTrace` carries (`X4ExecTrace.tier1S`); no theorem shows that the session shell's bytes
+produce a `FullSessionTrace`. -/
 theorem FullSessionTrace.capstone {S : Type} {L : SessionLayout} {allowed : List OpTag}
     {m : Prog.StepMachine S} {H : HeapRel S L.heapWindow} {p : Prog Unit} {w₀ : UInt64}
     {startup body : List P0TraceStep}
@@ -3950,8 +3963,9 @@ theorem FullSessionTrace.capstone {S : Type} {L : SessionLayout} {allowed : List
 
 /-! ## Concrete Capstones for `catProg` and `wcProg` X4 Sessions -/
 
-/-- Capstone grounded `Tier1S` + `Tier2S` theorem specialized to `catProg` X4 sessions
-(both `.stdio` with `allowed = stdioTags` and `.files` with `allowed = fileReadTags`). -/
+/-- `FullSessionTrace.capstone`'s parts 4 and 5 for `catProg` X4 sessions (`.stdio` with
+`allowed = stdioTags`, `.files` with `allowed = fileReadTags`); like the capstone, they hold of
+the trace by its constructors' hypotheses. -/
 theorem catSession_capstone {L : SessionLayout} {allowed : List OpTag}
     {files : List ByteArray} {H : HeapRel CatState L.heapWindow} {w₀ : UInt64}
     {startup body : List P0TraceStep}
@@ -3969,8 +3983,9 @@ theorem catSession_capstone {L : SessionLayout} {allowed : List OpTag}
   let h := hfull.capstone hL (catMachine_eq_next files L.bufSize)
   ⟨h.2.2.2.1, h.2.2.2.2⟩
 
-/-- Capstone grounded `Tier1S` + `Tier2S` theorem specialized to `wcProg` X4 sessions
-(both `.stdio` with `allowed = stdioTags` and `.files` with `allowed = fileReadTags`). -/
+/-- `FullSessionTrace.capstone`'s parts 4 and 5 for `wcProg` X4 sessions (`.stdio` with
+`allowed = stdioTags`, `.files` with `allowed = fileReadTags`); like the capstone, they hold of
+the trace by its constructors' hypotheses. -/
 theorem wcSession_capstone {L : SessionLayout} {allowed : List OpTag}
     {files : List ByteArray} {H : HeapRel WcState L.heapWindow} {w₀ : UInt64}
     {startup body : List P0TraceStep}

@@ -21,11 +21,16 @@ open IxCC.Own (Heap RVal)
 open IxCC.Own.Rc (Balance HeapOk dropAll)
 open IxCC.Own.Plain
 
-/-- **Operational zero-RC execution, refinement, and reclamation bridge for
-`DefAsserts.checkSemanticNoRcGate`**: whenever `checkSemanticNoRcGate` accepts on `rcOwn`,
-every exported `@[no_rc]` call (`f ∈ noRcFuns`, `f ∈ rcOwn.fir.exports`) executes with zero
-dynamic RC operations (`NoRcEvalCall`), refines `Fir.evalCall`, and reclaims 100% of allocated
-cells on drop. -/
+/-- **Zero-RC evaluation, refinement and reclamation for `DefAsserts.checkSemanticNoRcGate`**,
+in the Own.Plain evaluator: whenever `checkSemanticNoRcGate` accepts on `rcOwn`, every exported
+`@[no_rc]` call (`f ∈ noRcFuns`, `f ∈ rcOwn.fir.exports`) whose Fir evaluation returns `w`
+satisfies `NoRcEvalCall` (no RC operation along the Own.Plain evaluation; the predicate is `True`
+on branches where that evaluation is stuck or fails), evaluates in `Own.Plain.evalCall` to a
+value denoting `w`, and dropping that value frees every cell.
+
+This is a statement about `Own.Plain.evalCall` on `rcOwn`, not about the emitted machine code:
+it does not say that the x86 the backend produces for an `@[no_rc]` function contains no RC
+operations. -/
 theorem checkSemanticNoRcGate_eval_export_refines_reclaims {cfgSize : Nat} {rcOwn : RcOwnCtx}
     {noRcFuns : Src.NatSet} {P : Lir.Program} {fGate : Lir.FunId} {reach : List Lir.FunId}
     (hgate : checkSemanticNoRcGate cfgSize rcOwn noRcFuns P fGate reach = .ok ())

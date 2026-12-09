@@ -35,6 +35,16 @@ import IxCCTests.Fences.IxMPGuards
 import IxCCTests.Own.Plain.Suite
 import IxCCTests.Cfg.Rc.Proofs
 import IxCCTests.Recheck.Audit
+import IxCCTests.Fences.RecheckSplit
+import IxCCTests.Fences.RecheckCert
+import IxCCTests.Fences.X86Ct
+import IxCCTests.Fences.X86Avx2
+import IxCCTests.Fences.X86Shells
+import IxCCTests.Fences.LowerRepBig
+import IxCCTests.Fences.RcDeepArr
+import IxCCTests.Fences.LirTrmc
+import IxCCTests.Fences.WordRing0
+import IxCCTests.Fences.FirUnitShape
 
 /-! Complete proof and fence collection: elaboration-time proofs of the kept
 foundations, every exact axiom fence, and the kernel-evaluable/runtime-closure
