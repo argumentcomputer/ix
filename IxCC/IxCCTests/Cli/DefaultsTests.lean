@@ -101,7 +101,7 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   o.cert == some "c.json" && !o.optExplicit && !o.defaultPath
 
 #guard expectOk ["verify-exe", "a.out"] fun o =>
-  o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .shaped
+  o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .grounded
 
 #guard expectOk ["verify-exe", "a.out", "--grounded", "--expect-target", sampleAddr,
     "--expect-env", sampleAddr] fun o =>
@@ -122,6 +122,42 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectOk ["verify-exe", "a.out", "--strict-shape"] fun o => o.effectiveCertLevel == .shaped
 #guard expectErr (base ++ ["--grounded", "--uncertified"])
 #guard expectErr (base ++ ["--no-typecheck"])
+
+/-! ## The default level is grounded and is never lowered without a flag -/
+
+#guard expectOk base fun o => o.effectiveCertLevel == .grounded && !o.certLevelExplicit
+#guard expectOk (base ++ ["--exe", "a.out", "--stdin"]) fun o => o.effectiveCertLevel == .grounded
+
+-- `--machine` is outside grounding: refused at the default level, naming `--shape-only`, which
+-- accepts it; `--replay-only` too
+private def machineArgs : List String := base ++ ["--exe", "a.out", "--machine"]
+#guard expectErr machineArgs
+#guard (match Cli.parse machineArgs with
+  | .error e => (e.splitOn shapeOnlyHint).length > 1 && (e.splitOn "refuses --machine").length > 1
+  | .ok _ => false)
+#guard expectOk (machineArgs ++ ["--shape-only"]) fun o => o.effectiveCertLevel == .shaped
+#guard expectOk (machineArgs ++ ["--replay-only"]) fun o => o.effectiveCertLevel == .replayOnly
+
+-- the refusal names the flag of the weaker level that would accept it
+private def errOf (code : String) : IxCC.Recheck.Err := { stage := .cert, code, message := "m" }
+#guard levelHint .grounded (errOf "ground.tier1") == some shapeOnlyHint
+#guard levelHint .grounded (errOf "ground.multiroot") == some shapeOnlyHint
+#guard levelHint .grounded (errOf "shape.root") == some replayOnlyHint
+#guard levelHint .shaped (errOf "shape.root") == some replayOnlyHint
+#guard levelHint .shaped (errOf "ground.tier1") == none
+#guard levelHint .replayOnly (errOf "shape.root") == none
+#guard levelHint .grounded (errOf "exe.result") == none
+#guard (withLevelHint .grounded (errOf "shape.root")).message == s!"m; {replayOnlyHint}"
+#guard (withLevelHint .grounded (errOf "shape.root")).code == "shape.root"
+#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok false)
+  |>.toOption) == none
+#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok false) with
+  | .error e => e.code == "ground.tier1" && e.message == s!"m; {shapeOnlyHint}"
+  | .ok _ => false)
+#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok true)
+  |>.toOption) == some (true, false)
+#guard (checkAtLevel .replayOnly (fun _ => .error (errOf "ground.tier1"))
+  (fun _ => .error (errOf "shape.root")) |>.toOption) == some (false, false)
 
 -- Output / input clash controls intact
 #guard expectErr (base ++ ["--emit-cert", "out.o"])

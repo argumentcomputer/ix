@@ -20,7 +20,7 @@ the replay) on that text before it writes anything. Two parts:
   every mode, and `check-cert` accepts each certificate written, through the command line;
 * **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
   and a pair-of-lists root compile under `--rc on --shape-only`, `--grounded` refuses a data root
-  on its result type while the default level falls back to shaped, and the plain-RC shape check refuses the pair root at another parameter
+  on its result type (the default level likewise, naming `--shape-only`), and the plain-RC shape check refuses the pair root at another parameter
   count and under an entry map that does not read it. -/
 
 set_option autoImplicit false
@@ -170,7 +170,7 @@ def ixccOut (args : List String) : IO (UInt32 × String) := do
 /-- **Data roots at the shaped level** (plain RC): `deep168 : Nat → Nat × Nat` and
 `sharedReverse : Nat → Nat → List Nat × List Nat` compile at `--shape-only` on the default
 (`--opt`) route, `deep168` also on `--no-opt`; `--grounded` refuses a data root on its result
-type and the default level falls back to shaped;
+type, and so does the default level, naming `--shape-only` (never a lower level on its own);
 and the plain-RC shape check (`Compile.checkShapeRc`, `SrcShape.rcDataRootOk`) refuses the pair
 root at another parameter count and under an entry map that does not read it. -/
 def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
@@ -201,21 +201,21 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
       s!"deep168 --rc on ({label}): exit {code}, expected 0 and the grounded status line: {msg}"
     out := out.push s!"deep168 --rc on ({label}): grounded by the data-result gate"
   -- a `List Nat` result whose canonical list facts the environment does not store: grounding
-  -- refuses, so --grounded refuses and the default level falls back to shaped with a note
+  -- refuses, so the default level and --grounded both refuse it, naming --shape-only, which
+  -- accepts it above
   let srArgs := ["compile", (real / "anonymous.ixe").toString, "--equations",
     (real / "consumer.equations.json").toString, "--root", "IxCCTests.Own.H0.sharedReverse",
     "--rc", "on"]
-  let obj := work / "sharedReverse.grounded.o"
-  let (code, msg) ← ixccOut (srArgs ++ ["--grounded", "-o", obj.toString])
-  expect r (code == 1 && (msg.splitOn "resultType:").length > 1 && !(← obj.pathExists))
-    s!"sharedReverse --rc on --grounded: exit {code}, expected 1 with a result-type refusal and no object: {msg}"
-  out := out.push "sharedReverse --rc on --grounded: refused by the grounding checks, no object"
-  let obj := work / "sharedReverse.default.o"
-  let (code, msg) ← ixccOut (srArgs ++ ["-o", obj.toString])
-  expect r (code == 0 && (msg.splitOn "grounding refused root 0's result type").length > 1 &&
-      (msg.splitOn shapedLine).length > 1 && (← obj.pathExists))
-    s!"sharedReverse --rc on (default level): exit {code}, expected 0, a note and the shaped status line: {msg}"
-  out := out.push "sharedReverse --rc on (default level): falls back to shaped with a note"
+  for (label, extra) in [("--grounded", ["--grounded"]), ("default level", [])] do
+    let obj := work / s!"sharedReverse.{label.replace " " "_"}.o"
+    let (code, msg) ← ixccOut (srArgs ++ extra ++ ["-o", obj.toString])
+    expect r (code == 1 && (msg.splitOn "resultType:").length > 1 &&
+        (msg.splitOn Cli.shapeOnlyHint).length > 1 && (msg.splitOn "certification:").length == 1 &&
+        !(← obj.pathExists))
+      s!"sharedReverse --rc on ({label}): exit {code}, expected 1 with a result-type refusal naming \
+        --shape-only and no object: {msg}"
+    out := out.push s!"sharedReverse --rc on ({label}): refused by the grounding checks naming \
+      --shape-only, no object"
   let case168 : Case := { label := "deep168", closure := deep / "anonymous.ixe"
                           equations := deep / "consumer.equations.json"
                           roots := ["IxCCTests.Cert.Deep.deep168"] }

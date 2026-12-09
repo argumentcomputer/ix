@@ -860,8 +860,12 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (verDownCode, _) ← cliCapture t ["verify-exe", shOptExe.toString, "--grounded"]
   expectEq a verDownCode 3 "fib --shape-only verify-exe --grounded rejects .shaped exe (anti-downgrade, exit 3)"
   let (verShDefCode, verShDefMsg) ← cliCapture t ["verify-exe", shOptExe.toString]
-  expect a (verShDefCode == 0 && has verShDefMsg "certification: shaped" && has verShDefMsg "grounding not run")
-    s!"fib --shape-only default verify-exe reports shaped: {verShDefMsg}"
+  expect a (verShDefCode == 3 && has verShDefMsg "carries certification level shaped")
+    s!"fib --shape-only: default verify-exe (grounded) refuses the shaped exe: {verShDefMsg}"
+  let (verShOnlyCode, verShOnlyMsg) ← cliCapture t ["verify-exe", shOptExe.toString, "--shape-only"]
+  expect a (verShOnlyCode == 0 && has verShOnlyMsg "certification: shaped" &&
+      has verShOnlyMsg "grounding not run")
+    s!"fib --shape-only verify-exe --shape-only reports shaped: {verShOnlyMsg}"
   let certNote := notePolicy (← IO.FS.readBinFile certObj)
   let optNote := notePolicy (← IO.FS.readBinFile optObj)
   expect a (certNote.map (·.2) == some (1, 1)) s!"fib --no-opt: the certified note's words are {certNote.map (·.2)}"
