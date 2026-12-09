@@ -193,7 +193,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | Request | Result |
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
-| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1; no fallback. |
+| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. Nothing falls back to a weaker level. |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
