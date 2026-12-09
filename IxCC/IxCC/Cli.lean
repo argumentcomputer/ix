@@ -16,6 +16,7 @@ import IxCC.Exe
 import IxCC.Exe.Cert
 import IxCC.VerifySound
 import IxCC.Exe.CertShaped
+import IxCC.Exe.Isa
 import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
 import IxCC.Cli.Thread
@@ -342,7 +343,7 @@ def usage : String :=
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
-    "      [--expect-target ADDR] [--expect-env ADDR]",
+    "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3]",
     "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
@@ -366,6 +367,8 @@ def usage : String :=
     "--isa base|v3 selects for the x86-64 baseline or x86-64-v3 (BMI2/ADX) and refuses a certificate",
     "      whose replayed program runs an instruction outside the target (not with --no-opt, --bignat,",
     "      --stdin or --embed-cert);",
+    "      every command reports the tier the replayed program requires (requires: x86-64 base or",
+    "      x86-64-v3); verify-exe --isa base|v3 refuses an executable that requires more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
     "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
@@ -576,10 +579,10 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
       o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
       o.splitRecheck || o.checkCt || o.experimental || o.bignat || o.layoutGiven ||
-      o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty || o.isa.isSome then
+      o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
     throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
       [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
-      [--expect-target ADDR] [--expect-env ADDR] \
+      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] \
       [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats] and kernel limits"
   let lvl := o.effectiveCertLevel
   if lvl != .replayOnly && (o.bignatLib.isSome || o.expectBigNatDigest.isSome || o.bignatValidatedLib) then
@@ -1424,6 +1427,15 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     else .error e
 
 /-- Honest user-facing status line for each enforced certification level. -/
+def isaName : Xv.Select.IsaTarget → String
+  | .base => "base"
+  | .v3 => "v3"
+
+/-- The tier the replayed program needs (`Exe.Cert.requiredIsaOf`), as `verify-exe`,
+`check-cert` and `compile` report it. -/
+def requiresLine (p : X86.Program) : String :=
+  s!"requires: {(Exe.Cert.requiredIsaOf p).render}"
+
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) : String :=
   match lvl with
@@ -1515,6 +1527,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
         checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
     | .replayOnly => pure ()
     stdout := stdout.push (certStatusLine o.effectiveCertLevel (trapAllowed := trapAllowed))
+  stdout := stdout.push (requiresLine a.backend.program)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
     outputs := outputs.push { path := f, bytes := ((signaturesJson a).pretty ++ "\n").toUTF8 }
@@ -1559,6 +1572,13 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let (vc, tVerify) ← phase .rejected (timed (lift fun _ =>
     Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel exeBytes extEnv? extEq? limits bigNatTrust))
   let v := vc.verified
+  let (art, tTier) ← phase .rejected (timed (lift fun _ =>
+    Exe.Cert.replayedArtifact exeBytes extEnv? extEq? limits bigNatTrust))
+  let req := Exe.Cert.requiredIsaOf art.backend.program
+  if let some t := o.isa then
+    unless req.within t do
+      failure .rejected (Exe.err "exe.isa"
+        s!"the executable requires {req.render}, beyond the --isa {isaName t} requirement")
   if let some t := o.expectTarget then
     unless v.claim.target == t do
       failure .rejected (Exe.err "exe.cert.expect"
@@ -1595,9 +1615,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
         max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
   out := out.push (certStatusLine vc.enforcedLevel (trapAllowed := vc.trapAllowed))
+  out := out.push (requiresLine art.backend.program)
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
-    out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
+    out := out.push s!"time: read {tRead} ms, verify {tVerify} ms, tier replay {tTier} ms"
   pure { stdout := out }
 
 /-! ## Modular pipeline & subcommand extension hooks -/
@@ -1795,6 +1816,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     stdout := stdout.push s!"certificate accepted: object {a.object.size} bytes, text {a.backend.encoded.text.size} bytes, \
       exports {a.roots.map (·.symbol)}"
   if let some p := policy then stdout := stdout.push s!"rc policy: {p}"
+  stdout := stdout.push (requiresLine a.backend.program)
   if o.stats then
     stdout := stdout.push (envelopeLine inp)
     stdout := stdout.push s!"kernel: accepted {inp.kernel.acc.records.length} records, \
