@@ -435,6 +435,7 @@
   "IxCC.Exe.Cert.NatCells",
   "IxCC.Exe.Cert.Proof",
   "IxCC.Exe.CertShaped",
+  "IxCC.Exe.Isa",
   "IxCC.Exe.Machine",
   "IxCC.Exe.Machine.Exe",
   "IxCC.Exe.Machine.Sound",
@@ -2348,6 +2349,7 @@
   "IxCCCorrect.Shape2Produce",
   "IxCCCorrect.ShapeHook",
   "IxCCCorrect.ShapeTree",
+  "IxCCCorrect.ShapedT",
   "IxCCCorrect.SpineIota",
   "IxCCCorrect.Tiers",
   "IxCCCorrect.Today",
@@ -2362,10 +2364,10 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "60092d461804421003c8597286cfab38f1ebce983d4b1609c8e6877a340143e9",
- "correct_axiom_count": 346,
+ "5956baab905f06c449427c1fbc6640881a91e1267e6004c52d9085b1f1e96e24",
+ "correct_axiom_count": 349,
  "baseline":
- "611fb2a96: IxCC(Cli): pure compileCore for compile/check-cert and its grounded --embed-cert theorem",
+ "c8e090019: IxCC(Cli): --no-embed-cert qualifies the certification line on every route",
  "axiom_sha256":
- "3287959d85648cf224db7b486918846c334594dace86ccc2235892c0c853801a",
- "axiom_count": 9692}
+ "7e9ac7a04888a0c7ea48853b82631be8dad9f587eb2f74ea17f6593d4133f6fd",
+ "axiom_count": 9693}
