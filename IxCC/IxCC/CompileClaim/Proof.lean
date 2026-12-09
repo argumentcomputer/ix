@@ -797,6 +797,7 @@ theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -829,7 +830,7 @@ theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
           unfold checkImmortalRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -839,7 +840,7 @@ theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program
             rcases st with ⟨sig, ty⟩
             simp only [hty] at htyOk
             refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
-              Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash,
+              Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
               fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
             intro D hD
             exact ⟨Recheck.object_refines hrun D hD, fun i hi => Recheck.sound hrun D hD i hi⟩
@@ -865,6 +866,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -891,6 +893,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
         isImmortalViewType sig ty = true ∧
         root.params = c.abiArity ∧
         Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
         (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
         ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
           Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
@@ -905,9 +908,9 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
   cases hcert : Recheck.Cert.ofText certText with
   | ok cert =>
     obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty, htyOk,
-      hparams, hhash, hcov, hsem⟩ := verifyProgram_immortal_sound_std hpol hcert hver
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgram_immortal_sound_std hpol hcert hver
     exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
-      hnat, hty, htyOk, hparams, hhash, hcov, hsem⟩
+      hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
   | error e =>
     right
     unfold verifyProgram at hver
@@ -939,7 +942,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
+                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
                 unfold checkImmortalRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -949,7 +952,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
                   rcases st with ⟨sig, ty⟩
                   simp only [hty] at htyOk
                   refine ⟨⟨e, rfl⟩, rfl, cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                    optRun_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash,
+                    optRun_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
                     fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
                   intro D hD
                   exact ⟨Recheck.OptReplay.runOpt_refines hrun D hD,
@@ -978,6 +981,7 @@ theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
@@ -1012,7 +1016,7 @@ theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, -⟩
+          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
           unfold checkImmortalRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -1026,7 +1030,7 @@ theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
               (Recheck.Artifact.checkContractOwn_iff a).mpr hcheckMap
             refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
               Recheck.run_front hrun, hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk,
-              hparams, hhash,
+              hparams, hhash, hisa,
               fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
             intro D hD
             exact ⟨Recheck.recheck_contract_own_refines hrun hcheckOwn,
@@ -1056,6 +1060,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
@@ -1087,6 +1092,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
         isImmortalViewType sig ty = true ∧
         root.params = c.abiArity ∧
         Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
         (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
         ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
           Sem.RefinesOn (a.front.Covered cert.base) (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
@@ -1103,10 +1109,10 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
   cases hcert : Recheck.Cert.ofText certText with
   | ok cert =>
     obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront, hrcPol, hcheckMap,
-      hahead, hnat, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
+      hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩ :=
       verifyProgram_zeroRc_sound_std hpol hcert hver
     exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnat, hty, htyOk, hparams, hhash, hcov, hsem⟩
+      hrcPol, hcheckMap, hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
   | error e =>
     right
     unfold verifyProgram at hver
@@ -1138,7 +1144,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, -⟩
+                rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
                 unfold checkImmortalRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -1150,7 +1156,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
                   obtain ⟨hrun, hcheckMap, hownRef⟩ := optRunWithContracts_parts hrunC
                   refine ⟨⟨e, rfl⟩, rfl, cert, a, rootId, root, sig, ty, hwf, rfl, rfl,
                     hrunC, hrun, optRun_front hrun, hrcPol, hcheckMap, hahead, hnatParams,
-                    hty, htyOk, hparams, hhash,
+                    hty, htyOk, hparams, hhash, hisa,
                     fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
                   intro D hD
                   exact ⟨hownRef, Recheck.OptReplay.runOpt_refines hrun D hD,
@@ -1175,6 +1181,7 @@ theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
       root.ty = some (sig, ty) ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -1211,7 +1218,7 @@ theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
           unfold checkPlainRcRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htySome⟩
@@ -1220,7 +1227,7 @@ theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
           | some st =>
             rcases st with ⟨sig, ty⟩
             refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
-              Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash,
+              Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
               fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
                 (hl.trans hparams.symm), ?_⟩
             intro D hD
@@ -1247,6 +1254,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
       root.ty = some (sig, ty) ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -1276,6 +1284,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
         root.ty = some (sig, ty) ∧
         root.params = c.abiArity ∧
         Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
         (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.rc (0, ns)) ∧
         ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
           Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linked D) ∧
@@ -1294,9 +1303,9 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
   cases hcert : Recheck.RcReplay.Cert.ofText certText with
   | ok cert =>
     obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty,
-      hparams, hhash, hcov, hsem⟩ := verifyProgram_plainRc_sound_std hpol hcert hver
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgram_plainRc_sound_std hpol hcert hver
     exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
-      hnat, hty, hparams, hhash, hcov, hsem⟩
+      hnat, hty, hparams, hhash, hisa, hcov, hsem⟩
   | error e =>
     right
     unfold verifyProgram at hver
@@ -1328,7 +1337,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
+                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
                 unfold checkPlainRcRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htySome⟩
@@ -1337,7 +1346,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
                 | some st =>
                   rcases st with ⟨sig, ty⟩
                   refine ⟨⟨e, rfl⟩, rfl, cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                    rcOptRun_front hrun, hahead, hnatParams, hty, hparams, hhash,
+                    rcOptRun_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
                     fun ns hl => rcOptRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
                   intro D hD
                   exact ⟨Recheck.OptReplay.runOpt_rc_refines hrun D hD,
@@ -1451,9 +1460,9 @@ theorem verifyBytes_immortal_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
     rcases verifyProgram_immortal_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-        hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ |
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
       ⟨⟨e, hcertErr⟩, hopt, cert, a, rootId, root, sig, ty, hwf, hhead, hoc, hrun, hfront, hahead,
-        hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩
     · simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
       obtain ⟨table₀, htab₀, hann⟩ :=
         (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
@@ -1596,9 +1605,9 @@ theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
     rcases verifyProgram_zeroRc_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ |
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
       ⟨⟨e, hcertErr⟩, hopt, cert, a, rootId, root, sig, ty, hwf, hhead, hoc, hrunC, hrun, hfront,
-        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩
     · simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
       obtain ⟨table₀, htab₀, hann⟩ :=
         (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
@@ -1737,9 +1746,9 @@ theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
     rcases verifyProgram_plainRc_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-        hnatParams, hty, hparams, hhash, hcov, hsem⟩ |
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ |
       ⟨⟨e, hcertErr⟩, hopt, cert, a, rootId, root, sig, ty, hwf, hhead, hoc, hrun, hfront, hahead,
-        hnatParams, hty, hparams, hhash, hcov, hsem⟩
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩
     · simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
       obtain ⟨table₀, htab₀, hann⟩ :=
         (Recheck.checkCanonicalRelevance_iff cfg inp cert.base.table cert.base.relevance).mp hcanonRel
@@ -1945,8 +1954,8 @@ theorem verifyProgram_immortal_shape {cfg : Recheck.Config} {P : Src.Program}
       checkImmortalRoot a.front.src root = true ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D) := by
   rcases verifyProgram_immortal_sound hpol hver with
-    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -, -, -, hsem⟩ |
-    ⟨-, -, cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, hview, -, -, -, hsem⟩
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩ |
+    ⟨-, -, cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩
   · have hok : checkImmortalRoot a.src root = true := by
       simp [checkImmortalRoot, hnat, hty, hview]
     exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
@@ -1977,8 +1986,8 @@ theorem verifyProgram_zeroRc_shape {cfg : Recheck.Config} {P : Src.Program}
       checkImmortalRoot a.front.src root = true ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D) := by
   rcases verifyProgram_zeroRc_sound hpol hver with
-    ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, hsem⟩ |
-    ⟨-, -, cert, a, _, root, sig, ty, _, _, hoc, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, hsem⟩
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩ |
+    ⟨-, -, cert, a, _, root, sig, ty, _, _, hoc, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩
   · have hok : checkImmortalRoot a.src root = true := by
       simp [checkImmortalRoot, hnat, hty, hview]
     exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
