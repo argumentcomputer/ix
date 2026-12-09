@@ -734,6 +734,15 @@ def CliCert.base : CliCert → Cert
   | .plainRcOpt c => c.rc.base
   | .bigNat c => c.base
 
+/-- The `.ix.cert` replay route recording this certificate's format; `none` for a big-Nat
+certificate, which no route names. -/
+def CliCert.route? : CliCert → Option X86.Exe.Cert.Route
+  | .zeroRc _ => some .plain
+  | .zeroRcOpt _ => some .opt
+  | .plainRc _ => some .rc
+  | .plainRcOpt _ => some .rcOpt
+  | .bigNat _ => none
+
 def CliCert.isPlainRc : CliCert → Bool
   | .plainRc _ | .plainRcOpt _ => true
   | .zeroRc _ | .zeroRcOpt _ | .bigNat _ => false
@@ -1365,7 +1374,10 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
     certLevel
     trapAllowed
-    shapeBytes }
+    shapeBytes
+    route := match c.replay with
+      | .zero .. => .plain
+      | .plain .. => .rc }
   let (file, paySz) ←
     if certMode == X86.Exe.Cert.modeSuccinct then do
       let (file, paySz, _, _) ← phase .declined (lift fun _ =>
@@ -1798,15 +1810,19 @@ def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCe
     (envBytes eqBytes : ByteArray) (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel)
     (trapAllowed : Bool) (shapeBytes : ByteArray) :
     Except Failure { b : Exe.Cert.BuiltCertifiedExe // ∃ vc, verify b.bytes = .ok vc } := do
+  let some route := cc.route?
+    | failE .usage (Exe.err "exe.cert.bignat"
+        "a --bignat certificate has no .ix.cert replay route; --embed-cert is refused for it")
   let policy ← stepE .rejected
     (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.isPlainRc text
      else Exe.Cert.policyOfArtifact cfg inp a cc.isPlainRc text)
   let built ← stepE .declined
     (if certMode == X86.Exe.Cert.modeSuccinct then
-      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy text a kind layout envBytes eqBytes
+      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy route text a kind layout envBytes
+        eqBytes
         (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes)
     else
-      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes
+      Exe.Cert.buildCertifiedExe inp rootSelection policy route text a kind layout envBytes eqBytes
         (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes))
   match hv : verify built.bytes with
   | .error e => failE (classify .rejected e) e

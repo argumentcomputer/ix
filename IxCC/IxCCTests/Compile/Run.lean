@@ -208,7 +208,10 @@ def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Optio
     claimBytes := out.claim.legacy.toClaimBytes
     certBytes := out.cert.toUTF8
     envBytes
-    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8 }
+    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
+    route := match c.replay with
+      | .zero .. => .plain
+      | .plain .. => .rc }
   let file ← (X86.Exe.Cert.attachTrailer out.exe payload.encode).mapError fun e =>
     Exe.err "exe.cert.attach" e.render
   pure (out, payload.encode, file)

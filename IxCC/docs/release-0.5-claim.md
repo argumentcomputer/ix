@@ -255,7 +255,9 @@ refuses it, naming `--shape-only`; `sharedReverse` in `fixtures/rc/real-source` 
 `verify-exe` defaults to `--grounded` and verifies at the level the trailer records, never
 below the level asked for: a shaped or replay-only file needs `--shape-only` or `--replay-only`.
 
-The trailer (format 2, `IXCERT\0\2`; format 1 is refused by name) also records the route and
+The trailer (format 3, `IXCERT\0\3`; formats 1 and 2 are refused by name) also records the
+replay route of its certificate (`plain`, `opt`, `rc`, `rcOpt`; none names a big-Nat certificate,
+so `--bignat --embed-cert` is refused), the trap-allowing route, and
 ships the shape certificate:
 
 - **Route.** A trap-allowing bit says whether the file was certified trap-free (scalar shape

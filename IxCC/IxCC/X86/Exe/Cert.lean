@@ -14,8 +14,8 @@ coreSz ├───────────────────────�
        │ [coreSz .. alignUp(coreSz, 4096)): strict 0xCC (int3) sled │
 pageEnd├────────────────────────────────────────────────────────────┤
        │ .ix.cert (non-alloc SHT_PROGBITS, sh_offset == pageEnd):   │
-       │   magic "IXCERT\0\1" | mode 0x01 | exeKind | stack | region│
-       │   | rootNames | CompileClaim bytes | cert | env | equations│
+       │   magic "IXCERT\0\3" | mode 0x01 | kind | route | stack  │
+       │   | region | rootNames | claim | cert | env | eqs | shape │
 certEnd├────────────────────────────────────────────────────────────┤
        │ .shstrtab ("\x00.ix.cert\x00.shstrtab\x00", 20 bytes)      │
        │ zero pad to 8-byte alignment (0..7 bytes of 0x00)          │
@@ -68,9 +68,15 @@ def certPageSize : Nat := 0x1000
 /-- x86-64 `int3` breakpoint trap byte filling the RX page tail `[coreSz .. pageEnd)`. -/
 def trapByte : UInt8 := 0xCC
 
-/-- Exact 8-byte magic header `"IXCERT\0\2"`: format 2, whose mode `0x01` payload records the
-trap-allowing route next to the certification level. -/
+/-- Exact 8-byte magic header `"IXCERT\0\3"`: format 3, whose mode `0x01` payload records the
+trap-allowing route next to the certification level and the certificate's replay route in its
+own byte. -/
 def certMagic : ByteArray :=
+  ByteArray.mk #[0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x03]
+
+/-- The magic header of format 2 (`"IXCERT\0\2"`), which did not record the replay route:
+recognised only to refuse it by name. -/
+def certMagicV2 : ByteArray :=
   ByteArray.mk #[0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x02]
 
 /-- The magic header of format 1 (`"IXCERT\0\1"`), which did not record the trap-allowing route:
@@ -107,6 +113,7 @@ inductive CertError where
   | badPadding
   | badMagic
   | oldFormat
+  | oldFormatV2
   | unsupportedMode (mode : UInt8)
   | badPayload (reason : String)
   | trailerMismatch
@@ -122,9 +129,11 @@ def CertError.render : CertError → String
   | .badSled => "RX page tail [coreSz, pageEnd) contains a non-0xCC byte (code smuggling rejected)"
   | .badShstrtab => ".shstrtab bytes do not match exact v1 table"
   | .badPadding => "section header alignment padding contains a non-zero byte"
-  | .badMagic => ".ix.cert magic header mismatch (expected IXCERT\\0\\2)"
+  | .badMagic => ".ix.cert magic header mismatch (expected IXCERT\\0\\3)"
   | .oldFormat => ".ix.cert format 1 (IXCERT\\0\\1) does not record the trap-allowing route, the \
       target tier or the shape certificate; rebuild it with this ixcc"
+  | .oldFormatV2 => ".ix.cert format 2 (IXCERT\\0\\2) does not record the certificate's replay \
+      route; rebuild it with this ixcc"
   | .unsupportedMode m => s!"unsupported .ix.cert mode byte {m} (expected 0x01)"
   | .badPayload r => s!"malformed .ix.cert payload: {r}"
   | .trailerMismatch => "certified executable bytes do not match deterministic re-assembly"
@@ -285,6 +294,43 @@ def ofUInt8? : UInt8 → Option ExeKind
 
 end ExeKind
 
+/-- The replay route of a mode `0x01` payload's certificate, recorded as its own byte so the
+verifier parses the certificate once by this tag instead of recognising its text: `plain`
+(`Recheck.Cert`, zero-RC), `opt` (its LIR-optimised form), `rc` (plain reference counting) and
+`rcOpt` (its LIR-optimised form). No route names a big-Nat library. -/
+inductive Route where
+  | plain
+  | opt
+  | rc
+  | rcOpt
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace Route
+
+def toUInt8 : Route → UInt8
+  | .plain => 0
+  | .opt => 1
+  | .rc => 2
+  | .rcOpt => 3
+
+def ofUInt8? : UInt8 → Option Route
+  | 0 => some .plain
+  | 1 => some .opt
+  | 2 => some .rc
+  | 3 => some .rcOpt
+  | _ => none
+
+@[simp] theorem ofUInt8?_toUInt8 (r : Route) : ofUInt8? r.toUInt8 = some r := by
+  cases r <;> rfl
+
+def render : Route → String
+  | .plain => "plain"
+  | .opt => "opt"
+  | .rc => "rc"
+  | .rcOpt => "rc-opt"
+
+end Route
+
 /-- Certification level recorded in a `.ix.cert` trailer (Mode `0x01` byte `[9]` high nibble
 and Mode `0x02` header byte `[11]`):
 - `replayOnly` (`0`): certificate replay only (stuck-source escape present, e.g. `--bignat`
@@ -389,6 +435,8 @@ structure Payload where
   /-- The shape producer's certificate (`Shape.Codec.encode`), which the verifier decodes and
   checks at the recorded level and route; empty at `.replayOnly`. -/
   shapeBytes : ByteArray := ByteArray.empty
+  /-- The replay route of `certBytes`: the verifier parses the certificate by this tag. -/
+  route : Route
   deriving BEq, Repr, Inhabited
 
 namespace Payload
@@ -415,10 +463,13 @@ private def putStrings : List String → ByteArray
 /-- Canonically serialize a `.ix.cert` v1 payload (`mode = 0x01`).
 Byte `[9]` packs `exeKind` in the low nibble (`0` = plain, `1` = machine, `2` = bytes) and, in the
 high nibble, `certLevel` in bits 0–1 (`0` = replayOnly, `1` = shaped, `2` = grounded),
-`trapAllowed` in bit 2 and `isaV3` in bit 3. -/
+`trapAllowed` in bit 2 and `isaV3` in bit 3. Byte `[10]` is the replay route
+(`Route.toUInt8`). -/
 def encode (p : Payload) : ByteArray :=
   certMagic ++
-    ByteArray.mk #[modeRecheck, p.exeKind.toUInt8 + CertLevel.levelNibble p.certLevel p.trapAllowed p.isaV3 * 16] ++
+    ByteArray.mk #[modeRecheck,
+      p.exeKind.toUInt8 + CertLevel.levelNibble p.certLevel p.trapAllowed p.isaV3 * 16,
+      p.route.toUInt8] ++
     ByteArray.mk (le64 p.stack ++ le64 p.region ++ le32 p.rootNames.length).toArray ++
     putStrings p.rootNames ++
     putBytes p.claimBytes ++
@@ -445,8 +496,9 @@ private def getStrings (bs : ByteArray) : Nat → Nat → Except CertError (List
 /-- Strictly decode a `.ix.cert` v1 payload, rejecting bad magic, unsupported
 mode, truncated fields, invalid UTF-8, or trailing bytes. -/
 def decode (bs : ByteArray) : Except CertError Payload := do
-  unless bs.size ≥ 30 do throw (.badPayload "payload shorter than 30-byte header")
+  unless bs.size ≥ 31 do throw (.badPayload "payload shorter than 31-byte header")
   if bs.extract 0 8 == certMagicV1 then throw .oldFormat
+  if bs.extract 0 8 == certMagicV2 then throw .oldFormatV2
   unless bs.extract 0 8 == certMagic do throw .badMagic
   let some mode := bs[8]? | throw .badMagic
   unless mode == modeRecheck do throw (.unsupportedMode mode)
@@ -456,11 +508,13 @@ def decode (bs : ByteArray) : Except CertError Payload := do
     | throw (.badPayload "invalid certLevel nibble in exeKind byte")
   let trapAllowed := kindByte / 16 % 8 ≥ 4
   let isaV3 := kindByte / 16 ≥ 8
-  let some stack := ELFRead.natural bs 10 8 | throw (.badPayload "truncated stack field")
-  let some region := ELFRead.natural bs 18 8 | throw (.badPayload "truncated region field")
-  let some rootCount := ELFRead.natural bs 26 4 | throw (.badPayload "truncated root count")
+  let some routeByte := bs[10]? | throw (.badPayload "missing route byte")
+  let some route := Route.ofUInt8? routeByte | throw (.badPayload "invalid route byte")
+  let some stack := ELFRead.natural bs 11 8 | throw (.badPayload "truncated stack field")
+  let some region := ELFRead.natural bs 19 8 | throw (.badPayload "truncated region field")
+  let some rootCount := ELFRead.natural bs 27 4 | throw (.badPayload "truncated root count")
   unless rootCount ≤ 1024 do throw (.badPayload "excessive root count")
-  let (rootNames, p1) ← getStrings bs rootCount 30
+  let (rootNames, p1) ← getStrings bs rootCount 31
   let (claimBytes, p2) ← getLenBytes bs p1
   let (certBytes, p3) ← getLenBytes bs p2
   let (envBytes, p4) ← getLenBytes bs p3
@@ -468,7 +522,7 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let (shapeBytes, p6) ← getLenBytes bs p5
   unless p6 == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
   pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes, certLevel,
-         trapAllowed, isaV3, shapeBytes }
+         trapAllowed, isaV3, shapeBytes, route }
 
 end Payload
 
@@ -953,7 +1007,7 @@ ELF64 executable:
 
 Wire format (`mode = 0x02`, fixed 196-byte header followed by two 32-bit
 length-prefixed opaque byte fields, zero trailing bytes):
-- `[0..8)`: `"IXCERT\0\1"` (`certMagic`)
+- `[0..8)`: `"IXCERT\0\3"` (`certMagic`)
 - `[8]`: `0x02` (`modeSuccinct`)
 - `[9]`: `certKind` (`0x00 = soundness`, `0x01 = production`)
 - `[10]`: `proofProtocol` (`0x00 = bn254Plonk`, `0x01 = bls12381Groth16`, `0x02 = goldilocksIxAggr2`)

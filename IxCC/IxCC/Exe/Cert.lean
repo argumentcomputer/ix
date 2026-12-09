@@ -171,7 +171,7 @@ the `.ixe` / equations bytes to embed in `.ix.cert`. The trailer records the tra
 when `trapAllowed` is set, and always for a standard-input executable, and ships the shape
 certificate `shapeBytes` (`Shape.Codec.encode`) the verifier checks at the recorded level. -/
 def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
-    (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
+    (policy : CompilePolicy) (route : Route) (certText : String) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
@@ -212,6 +212,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     certLevel
     trapAllowed := trapAllowed || exeKind == .bytes
     shapeBytes
+    route
   }
   let payloadBytes := payload.encode
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
@@ -259,7 +260,7 @@ standalone executable binding `coreHash`, `claimEnvAddr`, `roleTableAddr`,
 `targetAddr`, `layout`, static `QualityMetrics`, `certLevel`, and the self-contained
 verification bundle. -/
 def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
-    (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
+    (policy : CompilePolicy) (route : Route) (certText : String) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certKind : CertKind := .soundness)
@@ -303,6 +304,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     certLevel
     trapAllowed := trapAllowed || exeKind == .bytes
     shapeBytes
+    route
   }
   let (bytes, payloadSize, coreHash, metrics) ←
     buildMode02FromCore core claim a layout innerPayload certKind proofProtocol proofBytes
@@ -1113,6 +1115,7 @@ def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
 def payloadModeOf (payloadBytes : ByteArray) : Except CertError UInt8 := do
   unless 9 ≤ payloadBytes.size do throw .badMagic
   if payloadBytes.extract 0 8 == certMagicV1 then throw .oldFormat
+  if payloadBytes.extract 0 8 == certMagicV2 then throw .oldFormatV2
   unless payloadBytes.extract 0 8 == certMagic do throw .badMagic
   match payloadBytes[8]? with
   | some m => pure m

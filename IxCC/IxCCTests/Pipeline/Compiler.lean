@@ -890,10 +890,16 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let bnObj := w / "fib.bn.o"
   let bnExe := w / "fib.bn.exe"
   let bnCert := w / "fib.bn.cert.json"
+  -- no `.ix.cert` replay route names a big-Nat certificate: `--embed-cert` is refused by name
+  for (tag, extra) in [("--no-opt", ["--no-opt"]), ("--opt --cert-mode 02", ["--opt", "--cert-mode", "02"])] do
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--uncertified",
+      "--bignat-lib", bnLibPath.toString, "-o", bnObj.toString, "--exe", bnExe.toString,
+      "--embed-cert"] ++ extra)
+    expectEq a code 2 s!"fib --bignat {tag} --embed-cert refused: exit code ({msg})"
+    expect a (has msg "exe.cert.bignat") s!"fib --bignat {tag} --embed-cert refused by name: {msg}"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--no-opt", "--uncertified",
-    "--bignat-lib", bnLibPath.toString,
-    "-o", bnObj.toString, "--exe", bnExe.toString, "--embed-cert", "--emit-cert", bnCert.toString])
-  expectEq a code 0 s!"fib --bignat --no-opt --uncertified --embed-cert: exit code ({msg})"
+    "--bignat-lib", bnLibPath.toString, "-o", bnObj.toString, "--emit-cert", bnCert.toString])
+  expectEq a code 0 s!"fib --bignat --no-opt --uncertified: exit code ({msg})"
   expect a (has msg "replay-only") s!"fib --bignat --uncertified: status line must state replay-only: {msg}"
   let bnNote := notePolicy (← IO.FS.readBinFile bnObj)
   let bnPol : Nat := ((1 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
@@ -910,24 +916,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a chkBnBad 3 s!"fib --bignat check-cert (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
   expect a (has chkBnBadMsg "exe.cert.bignat" && has chkBnBadMsg "does not match trusted library digest")
     s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
-  let (verBnDefault, verBnDefaultMsg) ← cliCapture t ["verify-exe", bnExe.toString]
-  expectEq a verBnDefault 3 s!"fib --bignat default verify-exe refuses a replay-only exe: exit code ({verBnDefaultMsg})"
-  let (verBnUnpin, verBnUnpinMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified"]
-  expectEq a verBnUnpin 3 s!"fib --bignat verify-exe --uncertified (without --bignat-lib fails closed): exit code ({verBnUnpinMsg})"
-  let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a verBn 0 s!"fib --bignat verify-exe --uncertified: exit code ({verBnMsg})"
-  expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1" && has verBnMsg "replay-only")
-    s!"fib --bignat verify-exe line: {verBnMsg}"
-  expect a (has verBnMsg "NOT verified" && has verBnMsg "trust of --bignat-lib" &&
-      !has verBnMsg "executable verified")
-    s!"fib --bignat verify-exe must name the trust flag it relied on: {verBnMsg}"
   let bnOptObj := w / "fib.bnopt.o"
-  let bnOptExe := w / "fib.bnopt.exe"
   let bnOptCert := w / "fib.bnopt.cert.json"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--opt", "--uncertified",
-    "--bignat-lib", bnLibPath.toString, "-o", bnOptObj.toString,
-    "--exe", bnOptExe.toString, "--embed-cert", "--cert-mode", "02", "--emit-cert", bnOptCert.toString])
-  expectEq a code 0 s!"fib --bignat --opt --uncertified --embed-cert --cert-mode 02: exit code ({msg})"
+    "--bignat-lib", bnLibPath.toString, "-o", bnOptObj.toString, "--emit-cert", bnOptCert.toString])
+  expectEq a code 0 s!"fib --bignat --opt --uncertified: exit code ({msg})"
   let bnOptNote := notePolicy (← IO.FS.readBinFile bnOptObj)
   let bnOptPol : Nat := ((2 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
   expect a (bnOptNote.map (·.2) == some (4, bnOptPol))
@@ -937,15 +930,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (chkBnOpt, chkBnOptMsg) ← cliCapture t (["check-cert"] ++ fib ++
     ["--cert", bnOptCert.toString, "--bignat-lib", bnLibPath.toString])
   expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert (pinned): exit code ({chkBnOptMsg})"
-  let (verBnOptUnpinned, _) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified"]
-  expectEq a verBnOptUnpinned 3 "fib --bignat --opt verify-exe --uncertified (unpinned fail-closed): exit code"
-  let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe --uncertified (mode 0x02): exit code ({verBnOptMsg})"
   out := out.push "certification levels: grounded by default (zero-RC and plain-RC --opt), --grounded \
     refuses --machine, --bignat; --bignat refused without --uncertified; \
     --no-opt grounded (1,1), default opt shaped (1,2), --uncertified --bignat --no-opt (4,1) & --bignat (4,2) \
-    pass --emit-cert/check-cert (fail-closed unpinned & mismatched --bignat-lib exit 3) and --exe --embed-cert \
-    (Mode 01/02)/verify-exe with honest level reporting"
+    pass --emit-cert/check-cert (fail-closed unpinned & mismatched --bignat-lib exit 3); \
+    --bignat --embed-cert refused by name (Mode 01/02)"
   -- a definition assertion: checked across all modes (--no-opt --shape-only, --shape-only (opt),
   -- --bignat --no-opt --uncertified, --bignat --uncertified (opt))
   let (asBytes, asJson) ← assertsCase
