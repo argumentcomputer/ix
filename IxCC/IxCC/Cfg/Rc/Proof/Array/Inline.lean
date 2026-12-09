@@ -825,7 +825,8 @@ private theorem expandStmts_head_prefix (l : Layout) (rel : Lir.Label → Lir.La
         | boxed =>
           simp only [stepSingle, hc, ArrayUniq.expandArrSetUniq, ElemKind.isBoxed, ↓reduceIte,
             List.cons_append, List.getElem?_cons_zero]
-          exact ⟨_, [.assign nextTmp (.bin .shr .w64 idx (.imm 1)), .assign (nextTmp + 1) (.arg val)],
+          exact ⟨_, [.assign (nextTmp + 4) (.bin .sub .w64 idx (.imm 1)),
+            .assign nextTmp (.bin .ror .w64 (.v (nextTmp + 4)) (.imm 1)), .assign (nextTmp + 1) (.arg val)],
             rfl, rfl, by simp [List.reverse_cons, List.append_assoc]⟩
         | packed _ =>
           simp only [stepSingle, hc, ArrayUniq.expandArrSetUniq, ElemKind.isBoxed,
@@ -1304,7 +1305,8 @@ private theorem wrapSetUniq_boxed_b0 (l : Layout) :
       some { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨4, []⟩ ⟨1, []⟩ } := rfl
 private theorem wrapSetUniq_boxed_b1 (l : Layout) :
     (ArrayUniq.wrapSetUniqFunc l.decProc .boxed).blocks[1]? =
-      some { body := #[.assign 3 (.bin .shr .w64 (.v 1) (.imm 1)),
+      some { body := #[.assign 6 (.bin .sub .w64 (.v 1) (.imm 1)),
+                       .assign 3 (.bin .ror .w64 (.v 6) (.imm 1)),
                        .assign 4 (.load .w64 .zero (cellAddr 0 8))],
              term := .br .uge .w64 (.v 3) (.v 4) ⟨4, []⟩ ⟨2, []⟩ } := rfl
 private theorem wrapSetUniq_boxed_b2 (l : Layout) :
@@ -4020,38 +4022,47 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
         have hbStore := hpre 2 (by decide); simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hbStore
         have hbDec := hpre 3 (by decide); simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hbDec
         have hbTrap := hpre 4 (by decide); simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hbTrap
-        have hpos0Lt : fr₂.pos < (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray.size := by simp [hInPos]
-        have hpos1Lt : fr₂.pos + 1 < (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray.size := by simp [hInPos]
-        have hget0 : (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray[fr₂.pos] =
-            .assign baseTmp (.bin .shr .w64 idx (.imm 1)) := by
-          have : (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray[fr₂.pos]? =
-              some (.assign baseTmp (.bin .shr .w64 idx (.imm 1))) := by
-            rw [← Array.getElem?_toList, List.toList_toArray, List.reverse_cons, List.reverse_cons, List.append_assoc, hInPos,
-              List.getElem?_append_right (by simp), List.length_reverse]; simp
-          rwa [Array.getElem?_eq_getElem hpos0Lt, Option.some.injEq] at this
-        have hget1 : (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray[fr₂.pos + 1] =
-            .assign (baseTmp + 1) (.arg val) := by
-          have : (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray[fr₂.pos + 1]? =
-              some (.assign (baseTmp + 1) (.arg val)) := by
-            rw [← Array.getElem?_toList, List.toList_toArray, List.reverse_cons, List.reverse_cons, List.append_assoc, hInPos,
-              List.getElem?_append_right (by simp), List.length_reverse]; simp
-          rwa [Array.getElem?_eq_getElem hpos1Lt, Option.some.injEq] at this
-        have hpos0End : fr₂.pos + 2 = (Lir.Stmt.assign (baseTmp + 1) (.arg val) :: Lir.Stmt.assign baseTmp (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray.size := by simp [hInPos]
-        let iVal : Lir.Word := vIdx >>> 1
-        let e0 := fr₂.env.insert baseTmp iVal
+        let iVal : Lir.Word := untagIdx .boxed vIdx
+        let xVal : Lir.Word := X86.Width.truncate .w64 (vIdx - 1)
+        let body0 := (Lir.Stmt.assign (baseTmp + 1) (.arg val) ::
+          Lir.Stmt.assign baseTmp (.bin .ror .w64 (.v (baseTmp + 4)) (.imm 1)) ::
+          Lir.Stmt.assign (baseTmp + 4) (.bin .sub .w64 idx (.imm 1)) :: acc).reverse.toArray
+        have hbody : body0.toList = acc.reverse ++ Lir.Stmt.assign (baseTmp + 4) (.bin .sub .w64 idx (.imm 1)) ::
+            Lir.Stmt.assign baseTmp (.bin .ror .w64 (.v (baseTmp + 4)) (.imm 1)) ::
+            [Lir.Stmt.assign (baseTmp + 1) (.arg val)] := by
+          simp [body0]
+        obtain ⟨hpos0Lt, hget0⟩ := body_at (xs := body0) (n := fr₂.pos) hbody (by rw [hInPos, List.length_reverse])
+        obtain ⟨hpos1Lt, hget1⟩ := body_at (xs := body0)
+          (pre := acc.reverse ++ [Lir.Stmt.assign (baseTmp + 4) (.bin .sub .w64 idx (.imm 1))])
+          (s := Lir.Stmt.assign baseTmp (.bin .ror .w64 (.v (baseTmp + 4)) (.imm 1)))
+          (post := [Lir.Stmt.assign (baseTmp + 1) (.arg val)]) (n := fr₂.pos + 1) (by rw [hbody]; simp) (by simp [hInPos])
+        obtain ⟨hpos2Lt, hget2⟩ := body_at (xs := body0)
+          (pre := acc.reverse ++ [Lir.Stmt.assign (baseTmp + 4) (.bin .sub .w64 idx (.imm 1)),
+            Lir.Stmt.assign baseTmp (.bin .ror .w64 (.v (baseTmp + 4)) (.imm 1))])
+          (s := Lir.Stmt.assign (baseTmp + 1) (.arg val)) (post := []) (n := fr₂.pos + 2) (by rw [hbody]; simp) (by simp [hInPos])
+        have hpos0End : fr₂.pos + 3 = body0.size := by
+          rw [← Array.length_toList, hbody]; simp [hInPos]
+        let ex := fr₂.env.insert (baseTmp + 4) xVal
+        let e0 := ex.insert baseTmp iVal
         let e1 := e0.insert (baseTmp + 1) vVal
-        have hag0 := hagree.insert_ge hTmpGe iVal
+        have hag0 := (hagree.insert_ge (t := baseTmp + 4) (by dsimp only [Lir.VReg] at *; omega) xVal).insert_ge
+          hTmpGe iVal
         have hag1 := hag0.insert_ge (t := baseTmp + 1) (by dsimp only [Lir.VReg] at *; omega) vVal
         have hvalE0 : val.eval e0 = some vVal := (hag0.arg_eval hvalLt).symm.trans hval₁
         have harrE1 : e1[arr]? = some vArr := by rw [← hag1 arr harrLt]; exact harr₁
         have ht0E1 : e1[baseTmp]? = some iVal := by simp only [e1]; rw [Lir.env_insert_ne _ _ (by dsimp only [Lir.VReg] at *; omega)]; simp [e0]
         have hs₂a : Lir.semStep inl { mem, ctx, stack := fr₂ :: rest₂ } =
-            .next { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 1, env := e0 } :: rest₂ } false :=
+            .next { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 1, env := ex } :: rest₂ } false :=
           Lir.semStep_next.mpr (Lir.step_stmt hF' hb0 hpos0Lt hget0 rfl
-            (by simp only [Lir.Stmt.exec, Lir.Rhs.eval]; rw [hidx₂]; simp [Lir.BinOp.eval, Lir.Arg.eval, X86.Encode.truncate64, shiftMask_w64_one, iVal, e0]))
-        have hs₂b : Lir.semStep inl { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 1, env := e0 } :: rest₂ } =
-            .next { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 2, env := e1 } :: rest₂ } false :=
-          Lir.semStep_next.mpr (Lir.step_stmt hF' hb0 hpos1Lt hget1 rfl (by simp only [Lir.Stmt.exec, Lir.Rhs.eval]; rw [hvalE0]; rfl))
+            (by simp only [Lir.Stmt.exec, Lir.Rhs.eval]; rw [hidx₂]; simp [Lir.BinOp.eval, Lir.Arg.eval, ex, xVal]))
+        have hs₂r : Lir.semStep inl { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 1, env := ex } :: rest₂ } =
+            .next { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 2, env := e0 } :: rest₂ } false :=
+          Lir.semStep_next.mpr (Lir.step_stmt hF' hb0 hpos1Lt hget1 rfl
+            (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.BinOp.eval, Lir.Arg.eval, ex, e0, iVal, xVal, untagIdx,
+              ElemKind.isBoxed]))
+        have hs₂b : Lir.semStep inl { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 2, env := e0 } :: rest₂ } =
+            .next { mem, ctx, stack := { fr₂ with pos := fr₂.pos + 3, env := e1 } :: rest₂ } false :=
+          Lir.semStep_next.mpr (Lir.step_stmt hF' hb0 hpos2Lt hget2 rfl (by simp only [Lir.Stmt.exec, Lir.Rhs.eval]; rw [hvalE0]; rfl))
         let wEnv : Lir.Env := ((({} : Lir.Env).insert 0 vArr).insert 1 vIdx).insert 2 vVal
         let caller₁' : Lir.Frame := { fr₁ with pos := fr₁.pos + 1, dsts := [dst] }
         let wFr0 : Lir.Frame := { fn := ArrayUniq.setUniqId l .boxed, label := 0, pos := 0, env := wEnv }
@@ -4068,38 +4079,44 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
             (wrapSetUniq_boxed_b4 l) (by simp [Lir.bindParams]; try rfl) (by simp [wFr0])
           have hwTrap := Lir.step_trap (mem := mem) (ctx := ctx) (fr := { wFr0 with label := 4, pos := 0 }) (rest := caller₁' :: rest₁)
             (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b4 l) rfl rfl
-          have hiBr := sem_br_true_fwd (fr := { fr₂ with pos := fr₂.pos + 2, env := e1 }) (mem := mem) (ctx := ctx) (rest := rest₂)
+          have hiBr := sem_br_true_fwd (fr := { fr₂ with pos := fr₂.pos + 3, env := e1 }) (mem := mem) (ctx := ctx) (rest := rest₂)
             hF' hb0 hpos0End rfl (by simp [Lir.Arg.eval, harrE1]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
             hodd (by simp [Lir.evalArgs]; try rfl) hbTrap (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
           have hiTrap := Lir.step_trap (mem := mem) (ctx := ctx) (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := e1 }) (rest := rest₂) hF' hbTrap rfl rfl
           exact .sameTrap (c₁ := 1) (by omega)
             (.charge hs₁ (.free hw0 (.final (by rw [Lir.semStep, hwTrap]; exact .trap))))
-            (.free hs₂a (.free hs₂b (.free hiBr (.final (by rw [Lir.semStep, hiTrap]; exact .trap)))))
+            (.free hs₂a (.free hs₂r (.free hs₂b (.free hiBr (.final (by rw [Lir.semStep, hiTrap]; exact .trap))))))
         · have hoddF : Lir.Cond.holds .tnz .w64 vArr 1 = false := by simpa using hodd
           have hw0 := sem_br_false_fwd (fr := wFr0) (rest := caller₁' :: rest₁) (mem := mem) (ctx := ctx)
             (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b0 l) rfl rfl (by simp [Lir.Arg.eval, wFr0, hw0_0]; try rfl)
             (by simp [Lir.Arg.eval]; try rfl) hoddF (by simp [Lir.evalArgs]; try rfl)
             (wrapSetUniq_boxed_b1 l) (by simp [Lir.bindParams]; try rfl) (by simp [wFr0])
-          let wEnv1 := wEnv.insert 3 iVal
-          have hw1a : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 1, pos := 0 } :: caller₁' :: rest₁ } =
-              .next { mem, ctx, stack := { wFr0 with label := 1, pos := 1, env := wEnv1 } :: caller₁' :: rest₁ } false :=
+          let wEnvX := wEnv.insert 6 xVal
+          let wEnv1 := wEnvX.insert 3 iVal
+          have hw1x : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 1, pos := 0 } :: caller₁' :: rest₁ } =
+              .next { mem, ctx, stack := { wFr0 with label := 1, pos := 1, env := wEnvX } :: caller₁' :: rest₁ } false :=
             Lir.semStep_next.mpr (Lir.step_stmt (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl rfl
-              (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.BinOp.eval, Lir.Arg.eval, wFr0, hw0_1, X86.Encode.truncate64, shiftMask_w64_one, iVal, wEnv1]))
-          have haddrW8 := addr_cell_arr wEnv1 ctx 0 vArr 8 (by simp only [wEnv1, wEnv, Lir.env_insert_get]; rfl)
+              (by simp [wFr0, Lir.Stmt.exec, Lir.Rhs.eval, Lir.BinOp.eval, Lir.Arg.eval, hw0_1, wEnvX, xVal]))
+          have hw1a : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 1, pos := 1, env := wEnvX } :: caller₁' :: rest₁ } =
+              .next { mem, ctx, stack := { wFr0 with label := 1, pos := 2, env := wEnv1 } :: caller₁' :: rest₁ } false :=
+            Lir.semStep_next.mpr (Lir.step_stmt (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl rfl
+              (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.BinOp.eval, Lir.Arg.eval, wEnvX, wEnv1, iVal, xVal, untagIdx,
+                ElemKind.isBoxed]))
+          have haddrW8 := addr_cell_arr wEnv1 ctx 0 vArr 8 (by simp only [wEnv1, wEnvX, wEnv, Lir.env_insert_get]; rfl)
           cases hsz : Lir.loadWord mem .w64 .zero (vArr + Lir.dispWord 8) with
           | none =>
-            have hstk : Lir.step raw { mem, ctx, stack := { wFr0 with label := 1, pos := 1, env := wEnv1 } :: caller₁' :: rest₁ } = .stuck :=
+            have hstk : Lir.step raw { mem, ctx, stack := { wFr0 with label := 1, pos := 2, env := wEnv1 } :: caller₁' :: rest₁ } = .stuck :=
               step_stmt_none (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl rfl
                 (by simp [Lir.Stmt.exec, Lir.Rhs.eval, haddrW8, hsz])
-            exact .rawStuckWithin (c₁ := 1) (by omega) (.charge hs₁ (.free hw0 (.free hw1a (.final (by rw [Lir.semStep, hstk]; exact .stuck)))))
+            exact .rawStuckWithin (c₁ := 1) (by omega) (.charge hs₁ (.free hw0 (.free hw1x (.free hw1a (.final (by rw [Lir.semStep, hstk]; exact .stuck))))))
           | some vSz =>
             let wEnv2 := wEnv1.insert 4 vSz
-            have hw1b : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 1, pos := 1, env := wEnv1 } :: caller₁' :: rest₁ } =
-                .next { mem, ctx, stack := { wFr0 with label := 1, pos := 2, env := wEnv2 } :: caller₁' :: rest₁ } false :=
+            have hw1b : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 1, pos := 2, env := wEnv1 } :: caller₁' :: rest₁ } =
+                .next { mem, ctx, stack := { wFr0 with label := 1, pos := 3, env := wEnv2 } :: caller₁' :: rest₁ } false :=
               Lir.semStep_next.mpr (Lir.step_stmt (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl rfl
                 (by simp [Lir.Stmt.exec, Lir.Rhs.eval, haddrW8, hsz, wEnv2]))
-            have hw2_0 : wEnv2[0]? = some vArr := by simp only [wEnv2, wEnv1, wEnv, Lir.env_insert_get]; rfl
-            have hw2_2 : wEnv2[2]? = some vVal := by simp only [wEnv2, wEnv1, wEnv, Lir.env_insert_get]; rfl
+            have hw2_0 : wEnv2[0]? = some vArr := by simp only [wEnv2, wEnv1, wEnvX, wEnv, Lir.env_insert_get]; rfl
+            have hw2_2 : wEnv2[2]? = some vVal := by simp only [wEnv2, wEnv1, wEnvX, wEnv, Lir.env_insert_get]; rfl
             have hw2_3 : wEnv2[3]? = some iVal := by simp only [wEnv2, wEnv1, Lir.env_insert_get]; rfl
             let e2 := e1.insert (baseTmp + 2) vSz
             have hag2 := hag1.insert_ge (t := baseTmp + 2) (by dsimp only [Lir.VReg] at *; omega) vSz
@@ -4108,7 +4125,7 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
               simp only [e2]; rw [Lir.env_insert_ne _ _ (by dsimp only [Lir.VReg] at *; omega)]; exact ht0E1
             have htValE2 : e2[baseTmp + 1]? = some vVal := by
               simp only [e2]; rw [Lir.env_insert_ne _ _ (by dsimp only [Lir.VReg] at *; omega)]; simp [e1]
-            have hiBr0 := sem_br_false_fwd (fr := { fr₂ with pos := fr₂.pos + 2, env := e1 }) (mem := mem) (ctx := ctx) (rest := rest₂)
+            have hiBr0 := sem_br_false_fwd (fr := { fr₂ with pos := fr₂.pos + 3, env := e1 }) (mem := mem) (ctx := ctx) (rest := rest₂)
               hF' hb0 hpos0End rfl (by simp [Lir.Arg.eval, harrE1]; try rfl) (by simp [Lir.Arg.eval]; try rfl)
               hoddF (by simp [Lir.evalArgs]; try rfl) hb1 (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
             have hi1a : Lir.semStep inl { mem, ctx, stack := { fr₂ with label := fr₂.label + 1, pos := 0, env := e1 } :: rest₂ } =
@@ -4116,7 +4133,7 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
               Lir.semStep_next.mpr (Lir.step_stmt hF' hb1 (by simp) rfl rfl
                 (by simp [Lir.Stmt.exec, Lir.Rhs.eval, addr_cell_arr e1 ctx arr vArr 8 harrE1, hsz, e2]))
             by_cases huge : Lir.Cond.holds .uge .w64 iVal vSz = true
-            · have hw1c := sem_br_true_fwd (fr := { wFr0 with label := 1, pos := 2, env := wEnv2 }) (rest := caller₁' :: rest₁)
+            · have hw1c := sem_br_true_fwd (fr := { wFr0 with label := 1, pos := 3, env := wEnv2 }) (rest := caller₁' :: rest₁)
                 (mem := mem) (ctx := ctx) (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl
                 (by simp [Lir.Arg.eval, hw2_3]; try rfl) (by simp [Lir.Arg.eval, wEnv2]; try rfl)
                 huge (by simp [Lir.evalArgs]; try rfl) (wrapSetUniq_boxed_b4 l) (by simp [Lir.bindParams]; try rfl) (by simp)
@@ -4127,10 +4144,10 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                 huge (by simp [Lir.evalArgs]; try rfl) hbTrap (by simp [Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
               have hiTrap := Lir.step_trap (mem := mem) (ctx := ctx) (fr := { fr₂ with label := fr₂.label + 4, pos := 0, env := e2 }) (rest := rest₂) hF' hbTrap rfl rfl
               exact .sameTrap (c₁ := 1) (by omega)
-                (.charge hs₁ (.free hw0 (.free hw1a (.free hw1b (.free hw1c (.final (by rw [Lir.semStep, hwTrap]; exact .trap)))))))
-                (.free hs₂a (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.final (by rw [Lir.semStep, hiTrap]; exact .trap)))))))
+                (.charge hs₁ (.free hw0 (.free hw1x (.free hw1a (.free hw1b (.free hw1c (.final (by rw [Lir.semStep, hwTrap]; exact .trap))))))))
+                (.free hs₂a (.free hs₂r (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.final (by rw [Lir.semStep, hiTrap]; exact .trap))))))))
             · have hugeF : Lir.Cond.holds .uge .w64 iVal vSz = false := by simpa using huge
-              have hw1c := sem_br_false_fwd (fr := { wFr0 with label := 1, pos := 2, env := wEnv2 }) (rest := caller₁' :: rest₁)
+              have hw1c := sem_br_false_fwd (fr := { wFr0 with label := 1, pos := 3, env := wEnv2 }) (rest := caller₁' :: rest₁)
                 (mem := mem) (ctx := ctx) (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b1 l) (by simp) rfl
                 (by simp [Lir.Arg.eval, hw2_3]; try rfl) (by simp [Lir.Arg.eval, wEnv2]; try rfl)
                 hugeF (by simp [Lir.evalArgs]; try rfl) (wrapSetUniq_boxed_b2 l) (by simp [Lir.bindParams]; try rfl) (by simp)
@@ -4141,15 +4158,15 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                   step_stmt_none (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b2 l) (by simp) rfl rfl
                     (by simp [Lir.Stmt.exec, Lir.Rhs.eval, haddrElW, hold])
                 exact .rawStuckWithin (c₁ := 1) (by omega)
-                  (.charge hs₁ (.free hw0 (.free hw1a (.free hw1b (.free hw1c (.final (by rw [Lir.semStep, hstk]; exact .stuck)))))))
+                  (.charge hs₁ (.free hw0 (.free hw1x (.free hw1a (.free hw1b (.free hw1c (.final (by rw [Lir.semStep, hstk]; exact .stuck))))))))
               | some vOld =>
                 let wEnv3 := wEnv2.insert 5 vOld
                 have hw2a : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 2, pos := 0, env := wEnv2 } :: caller₁' :: rest₁ } =
                     .next { mem, ctx, stack := { wFr0 with label := 2, pos := 1, env := wEnv3 } :: caller₁' :: rest₁ } false :=
                   Lir.semStep_next.mpr (Lir.step_stmt (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b2 l) (by simp) rfl rfl
                     (by simp [Lir.Stmt.exec, Lir.Rhs.eval, haddrElW, hold, wEnv3]))
-                have hw3_0 : wEnv3[0]? = some vArr := by simp only [wEnv3, wEnv2, wEnv1, wEnv, Lir.env_insert_get]; rfl
-                have hw3_2 : wEnv3[2]? = some vVal := by simp only [wEnv3, wEnv2, wEnv1, wEnv, Lir.env_insert_get]; rfl
+                have hw3_0 : wEnv3[0]? = some vArr := by simp only [wEnv3, wEnv2, wEnv1, wEnvX, wEnv, Lir.env_insert_get]; rfl
+                have hw3_2 : wEnv3[2]? = some vVal := by simp only [wEnv3, wEnv2, wEnv1, wEnvX, wEnv, Lir.env_insert_get]; rfl
                 have hw3_3 : wEnv3[3]? = some iVal := by simp only [wEnv3, wEnv2, wEnv1, Lir.env_insert_get]; rfl
                 have haddrElW3 := opsElemAtK_eval .boxed wEnv3 ctx 0 3 vArr iVal hw3_0 hw3_3
                 cases hwr : mem.write? .w64 (vArr + iVal * ElemKind.boxed.scale.word + 24) vVal with
@@ -4158,7 +4175,7 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                     step_stmt_none (hr.wrapSetUniq .boxed) (wrapSetUniq_boxed_b2 l) (by simp) rfl rfl
                       (by simp [Lir.Stmt.exec, haddrElW3, Lir.Arg.eval, hw3_2, hwr])
                   exact .rawStuckWithin (c₁ := 1) (by omega)
-                    (.charge hs₁ (.free hw0 (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.final (by rw [Lir.semStep, hstk]; exact .stuck))))))))
+                    (.charge hs₁ (.free hw0 (.free hw1x (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.final (by rw [Lir.semStep, hstk]; exact .stuck)))))))))
                 | ok mem' =>
                   have hw2b : Lir.semStep raw { mem, ctx, stack := { wFr0 with label := 2, pos := 1, env := wEnv3 } :: caller₁' :: rest₁ } =
                       .next { mem := mem', ctx, stack := { wFr0 with label := 2, pos := 2, env := wEnv3 } :: caller₁' :: rest₁ } false :=
@@ -4199,8 +4216,8 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                       (vals := [vArr]) (ρ' := e3.insert dst vArr) hF' hbStore (by simp) rfl
                       (by simp [Lir.Arg.eval, e3]; try rfl) (by simp [Lir.Arg.eval]; try rfl) hoddOld
                       (by simp [Lir.evalArgs, Lir.Arg.eval, harrE3]; try rfl) hjbGet (by simp [hjbParams, Lir.bindParams]; try rfl) (by dsimp only [Lir.Label]; omega)
-                    exact .sync hs₁ (.free hw0 (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.free hw2b (.free hw2c (.single hw5r))))))))
-                      hs₂a (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.free hi2a (.free hi2b (.single hi2j))))))) (by simp)
+                    exact .sync hs₁ (.free hw0 (.free hw1x (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.free hw2b (.free hw2c (.single hw5r)))))))))
+                      hs₂a (.free hs₂r (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.free hi2a (.free hi2b (.single hi2j)))))))) (by simp)
                       ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext (hag3.insert_same dst vArr) hdst₂) hrest, fun _ _ h => by cases h; rfl⟩
                   · have hoddOldF : Lir.Cond.holds .tnz .w64 vOld 1 = false := by simpa using hoddOld
                     let dFr : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 vOld }
@@ -4222,8 +4239,8 @@ private theorem step_arrSetUniq_boxed {l : Layout} {raw : Lir.Program} (hr : Arr
                       Lir.semStep_next.mpr (Lir.step_call (fr := { fr₂ with label := fr₂.label + 3, pos := 0, env := e3 }) (vs := [vOld])
                         hF' hbDec (by simp) rfl (by simp [Lir.evalArgs, Lir.Arg.eval, e3]; try rfl)
                         (by dsimp only [inl]; simp [Lir.enter, hDecP2, Rt.Rc.Gen.decArr, Lir.bindParams, dFr]))
-                    exact .sync hs₁ (.free hw0 (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.free hw2b (.free hw2c (.charge hw3d (.refl _)))))))))
-                      hs₂a (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.free hi2a (.free hi2b (.free hi2j (.charge hiDec (.refl _))))))))) (by simp)
+                    exact .sync hs₁ (.free hw0 (.free hw1x (.free hw1a (.free hw1b (.free hw1c (.free hw2a (.free hw2b (.free hw2c (.charge hw3d (.refl _))))))))))
+                      hs₂a (.free hs₂r (.free hs₂b (.free hiBr0 (.free hi1a (.free hi1b (.free hi2a (.free hi2b (.free hi2j (.charge hiDec (.refl _)))))))))) (by simp)
                       ⟨rfl, rfl, .cons (.runtime (sourceCount_le_decProc l))
                         (.consArrSetDec ⟨_, _, 0, hr.wrapSetUniq .boxed, wrapSetUniq_boxed_b3 l, rfl, rfl, rfl, hw3_0⟩
                           hlt hfn hF rfl rfl ⟨rfl, rfl⟩

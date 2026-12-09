@@ -340,12 +340,6 @@ private theorem valueWord_odd_iff_nonloc {addresses : AddressMap}
     simp only [valueWord, Option.some.injEq] at hw; subst hw
     decide
 
-private theorem asNat_val_eq' {H : Heap} {v : RVal} {n : Nat}
-    (h : (Own.pmodel H).asNat (.val v) = some n) : v = .lit (.nat n) := by
-  cases v with
-  | lit l => cases l with | nat m => simp [Own.pmodel, Own.PVal.asNat] at h; subst h; rfl | str _ => simp [Own.pmodel, Own.PVal.asNat] at h
-  | _ => simp [Own.pmodel, Own.PVal.asNat] at h
-
 private theorem arrArgsRel_boxed' {addresses : AddressMap} {ws_spec : List (Option X86.Width)}
     {vs : List RVal} {ws : List Word}
     (h : ArrArgsRel addresses ws_spec vs ws) (hall : ws_spec.all (·.isNone) = true) :
@@ -365,7 +359,7 @@ theorem wrapSetUniqBoxed_spec_trap {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (_hok : ArrWrapperOk P t wrapId ll) {fn : FunId}
     (hfn : P.funcs[fn]? = some (ArrayUniq.wrapSetUniqBoxed t.boxed.ops.dec))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
@@ -384,7 +378,7 @@ theorem wrapSetUniqBoxed_spec_trap {P : Lir.Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq' hnat; subst hveq
+        have hidxIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -399,7 +393,7 @@ theorem wrapSetUniqBoxed_spec_trap {P : Lir.Program} {t : ArrStaticFns}
             rw [hus] at heval; unfold Own.Plain.placeArr at heval; dsimp only at heval
             have hofOpt : ∀ {α : Type} {o : Option α}, Sem.Result.ofOption o ≠ .trap := by
               intro α o; cases o <;> simp [Sem.Result.ofOption]
-            cases hin : Own.Plain.inPlace H .set [a, .lit (.nat idx), v] with
+            cases hin : Own.Plain.inPlace H .set [a, iv, v] with
             | some p =>
               rw [hin] at heval; dsimp only at heval; unfold Own.Plain.placeInPlace at heval
               cases hre : reuseCell H p.1 (Own.Plain.arrBody (u :: us')) with
@@ -411,8 +405,7 @@ theorem wrapSetUniqBoxed_spec_trap {P : Lir.Program} {t : ArrStaticFns}
               | none => rw [hi] at heval; cases heval
               | some H₁ => rw [hi] at heval; exact hofOpt heval
         · have hge : fs.length ≤ idx := by omega
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
-          have hidx64 : idx < 2 ^ 64 := by unfold Rt.natLimit at hidxLt; omega
+          obtain ⟨x, m, hsub, hror, hm64, hm1, hm2⟩ := natDecode_word h hw1 hidxIn
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨rfl, rfl, rfl, hodd⟩ |
             ⟨l, refs, cap, body, slot, xs, rfl, _, _, rfl, _, _, _, _, rfl, heven, hac, hrelA⟩
@@ -421,21 +414,28 @@ theorem wrapSetUniqBoxed_spec_trap {P : Lir.Program} {t : ArrStaticFns}
               (star_br_true_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) hodd
                 rfl rfl rfl (.refl _))
               (reaches_trap_blk hfn rfl rfl rfl)
-          · have hgeX : xs.length ≤ idx := by rw [← listRel_len hrelA]; exact hge
+          · have hgeX : xs.length ≤ m := by
+              have hl := listRel_len hrelA
+              have hlenLt := hac.arrRead.len_lt
+              by_cases hb : idx < 2 ^ 63
+              · rw [hm1 hb]; omega
+              · have := hm2 (by omega); omega
             have hlenLt := hac.arrRead.len_lt
-            have huge : Cond.holds .uge .w64 (UInt64.ofNat idx) (UInt64.ofNat xs.length) = true := by
-              rw [cond_uge_w64, u64_toNat_ofNat_lt hidx64, u64_toNat_ofNat_lt (by omega)]
+            have huge : Cond.holds .uge .w64 (UInt64.ofNat m) (UInt64.ofNat xs.length) = true := by
+              rw [cond_uge_w64, u64_toNat_ofNat_lt hm64, u64_toNat_ofNat_lt (by omega)]
               exact decide_eq_true hgeX
             refine ⟨slot.address, w1, w2, rfl, fun rest => ⟨0, fun clock => ?_⟩⟩
             exact Sem.Reaches.star
               (star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) heven
                 rfl rfl rfl
                 (star_assign hfn rfl (by body_pos) rfl
-                  (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hshr)
+                  (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hsub)
+                  (star_assign hfn rfl (by body_pos) rfl
+                  (rhs_bin_eval (by arg_eval) (by arg_eval) hror)
                   (star_assign hfn rfl (by body_pos) rfl
                     (rhs_load_eval (cellAddr_eval_8 (by unfold env3; env_lookup)) hac.arrRead.size)
                     (star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) huge
-                      rfl rfl rfl (.refl _)))))
+                      rfl rfl rfl (.refl _))))))
               (reaches_trap_blk hfn rfl rfl rfl)
   | [], heval | [_], heval | [_, _], heval | _ :: _ :: _ :: _ :: _, heval =>
     simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
@@ -444,7 +444,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId}
     (hfn : P.funcs[fn]? = some (ArrayUniq.wrapSetUniqBoxed t.boxed.ops.dec))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -469,22 +469,24 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq' hnat; subst hveq
+        have hidxIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
         by_cases hlt : idx < fs.length
         · simp only [hlt, ↓reduceIte, Own.pmodel, ← List.map_set, Own.Plain.pvals_map] at heval
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨_, rfl, _, _⟩ |
             ⟨l, refs, cap, bodyA, slotA, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl, heven, hacA, hrelA⟩
           · cases hlt
-          · obtain ⟨bU, hcU⟩ := huniqA (.loc l) [.lit (.nat idx), v] l rfl rfl
-            rw [hcA] at hcU; cases hcU
-            have hltX : idx < xs.length := by rw [← listRel_len hrelA]; exact hlt
+          · have hltX : idx < xs.length := by rw [← listRel_len hrelA]; exact hlt
             have hlenLt := hacA.arrRead.len_lt
-            have hidx64 : idx < 2 ^ 64 := by unfold Rt.natLimit at hidxLt; omega
+            obtain rfl := natIn_lit_of_lt hidxIn (by omega)
+            obtain ⟨x, _, hsub, hror, _, hm1, _⟩ := natDecode_word h hw1 hidxIn
+            rw [hm1 (by omega)] at hror
+            obtain ⟨bU, hcU⟩ := huniqA (.loc l) [.lit (.nat idx), v] l rfl rfl
+            rw [hcA] at hcU; cases hcU
+            have hidx64 : idx < 2 ^ 64 := by omega
             have hnotUge : Cond.holds .uge .w64 (UInt64.ofNat idx) (UInt64.ofNat xs.length) = false := by
               rw [cond_uge_w64, u64_toNat_ofNat_lt hidx64, u64_toNat_ofNat_lt (by omega)]
               exact decide_eq_false (by omega)
@@ -657,7 +659,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                   rw [placeAddr_old (bounded_of_live_field hHok hcA (List.getElem_mem hlt))]
                   exact listRel_get hrelA idx hlt hltX
                 let mem1 := mem.write .w64 (elemAddr slotA.address .boxed idx) w2
-                let e2 := ((((env3 slotA.address w1 w2).insert 3 (UInt64.ofNat idx)).insert 4
+                let e2 := (((((env3 slotA.address w1 w2).insert 6 x).insert 3 (UInt64.ofNat idx)).insert 4
                   (UInt64.ofNat xs.length)).insert 5 xs[idx])
                 have hto2 : ∀ rest : List Lir.Frame, Sem.Star (semStep P)
                     (State.mk mem context ({ fn, label := 0, pos := 0, env := env3 slotA.address w1 w2 } :: rest)) 0
@@ -666,7 +668,9 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                   refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) heven
                     rfl rfl rfl ?_
                   refine star_assign hfn rfl (by body_pos) rfl
-                    (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hshr) ?_
+                    (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hsub) ?_
+                  refine star_assign hfn rfl (by body_pos) rfl
+                    (rhs_bin_eval (by arg_eval) (by arg_eval) hror) ?_
                   refine star_assign hfn rfl (by body_pos) rfl
                     (rhs_load_eval (cellAddr_eval_8 (by unfold env3; env_lookup)) hacA.arrRead.size) ?_
                   refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hnotUge
@@ -941,7 +945,7 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {k : ElemKind} {fn : FunId}
     (hfn : P.funcs[fn]? = some (ArrayUniq.wrapSetUniqFunc t.boxed.ops.dec k))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
@@ -961,23 +965,8 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       (Own.Plain.evalArr H .set vs lc = .trap →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by
-  have hevIndep : Own.Plain.evalArr H .set vs lc = Own.Plain.evalArr H .set vs none := by
-    cases vs with
-    | nil => rfl
-    | cons a r1 =>
-      cases r1 with
-      | nil => rfl
-      | cons i r2 =>
-        cases r2 with
-        | nil => rfl
-        | cons v r3 =>
-          cases r3 with
-          | nil =>
-            simp only [Own.Plain.evalArr, List.map, Src.ArrOp.eval, Own.pmodel, Own.PVal.asArr, Own.PVal.asNat]
-            cases a.asArr H <;> cases i <;> try rfl
-            rename_i fs lit; cases lit <;> try rfl
-            rename_i idx; by_cases hlt : idx < fs.length <;> simp [hlt]
-          | cons _ _ => rfl
+  have hevIndep : Own.Plain.evalArr H .set vs lc = Own.Plain.evalArr H .set vs none :=
+    evalArr_lc_irrel (by decide) (by decide)
   refine ⟨ArrayUniq.wrapSetUniqFunc t.boxed.ops.dec k, hfn, ?_, ?_⟩
   · intro res H' hev
     rw [hevIndep] at hev
