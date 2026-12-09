@@ -113,8 +113,8 @@ runs:
         if [ -s "$PWD/tools/ixvm-c-pgo.json" ]; then
           pgo_args=(
             --profile-rows "$PWD/tools/ixvm-c-pgo.json"
-            --hot-row-threshold 80000
-            --cold-row-threshold 10000
+            --hot-row-threshold 160000
+            --cold-row-threshold 20000
             --auto-group-max-members 64
           )
         fi
