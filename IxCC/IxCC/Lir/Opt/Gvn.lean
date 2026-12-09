@@ -809,16 +809,51 @@ private def or1OnlyUses (F : Func) : Src.NatSet :=
   hasOr1.toList.foldl (init := (Src.NatMap.leaf : Src.NatSet)) fun acc (x, _) =>
     if hasOther.contains x then acc else Src.NatSet.insert acc x
 
+/-- The part of a conditional terminator that a GVN `keep` list matches: its condition and
+operands, with both edges erased, since labels change as passes prune and insert blocks while
+registers keep their names. -/
+def termKeepKey? : Term → Option Term
+  | .br c w a b _ _ => some (.br c w a b { target := 0 } { target := 0 })
+  | .brOvf o x a b _ _ => some (.brOvf o x a b { target := 0 } { target := 0 })
+  | _ => none
+
+/-- Whether GVN leaves terminator `t` exactly as written under the `keep` list. -/
+def termKept (keep : List Term) (t : Term) : Bool :=
+  !keep.isEmpty && match termKeepKey? t with
+    | some k => keep.contains k
+    | none => false
+
 /-- Optimize one block's body and terminator, returning the updated block, updated `fresh`,
-and per-successor `(targetLabel, extraFacts, edgeArgs)` refinements for dominated children. -/
-private def optBlock (or1Set : Src.NatSet) (sc : GvnScope) (fresh : VReg) (blk : Block) :
-    Block × GvnScope × List (Label × List PFact × List Arg) × VReg :=
+and per-successor `(targetLabel, extraFacts, edgeArgs)` refinements for dominated children.
+A terminator listed in `keep` is neither folded nor rewritten: its operands and edge arguments
+still name registers the body defines, because GVN turns a redundant definition into a copy
+rather than deleting it. -/
+private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (fresh : VReg)
+    (blk : Block) : Block × GvnScope × List (Label × List PFact × List Arg) × VReg :=
   let (revStmts, sc1, sg1, fresh1) := blk.body.foldl
     (init := ([], sc, ({} : SegOpt), fresh)) fun (acc, scc, sgg, fr) stmt =>
       let (out, scc', sgg', fr') := optStmt scc sgg fr stmt
       let ld' := stmt.defs.foldl (fun s r => s.insert r) sgg'.localDefs
       (out.reverse ++ acc, scc', { sgg' with localDefs := ld' }, fr')
   let body1 := revStmts.reverse
+  if termKept keep blk.term then
+    match blk.term with
+    | .br c w a b t f =>
+        let ea := (argToSym (symOf sc1) a).norm
+        let eb := (argToSym (symOf sc1) b).norm
+        let mkF (res : Bool) : List PFact :=
+          if ea.isMemFree && eb.isMemFree then
+            [{ cond := c, width := w, lhs := ea, rhs := eb, result := res }]
+          else []
+        ({ blk with body := body1.toArray }, sc1,
+         [(t.target, mkF true, t.args), (f.target, mkF false, f.args)], fresh1)
+    | .brOvf o x a b ok ovf =>
+        let resSym := ovfToSym o (argToSym (symOf sc1) a).norm (argToSym (symOf sc1) b).norm
+        let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := (resSym, x) :: sc1.gvnMap }
+        ({ blk with body := body1.toArray }, sc2,
+         [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1)
+    | t => ({ blk with body := body1.toArray, term := t }, sc1, [], fresh1)
+  else
   -- Optimize terminator
   let term0 := substTerm sc1.copyMap blk.term
   match term0 with
@@ -1251,7 +1286,7 @@ private def identicalMergeParams (F : Func) (doms : Array Nat) (defMap : Src.Nat
 
 /-- Dominator-tree preorder GVN + algebraic simplification + div strength reduction +
 branch/brOvf folding + store-to-load forwarding + load CSE. -/
-def gvnPassFunc (F : Func) : Func :=
+def gvnPassFunc (F : Func) (keep : List Term := []) : Func :=
   let n := F.blocks.size
   if n == 0 then F
   else
@@ -1275,7 +1310,7 @@ def gvnPassFunc (F : Func) : Func :=
           | some blk =>
               let extraP := (blockSumInvs[b]?.getD []) ++ (blockParities[b]?.getD [])
               let scIn := if extraP.isEmpty then sc else { sc with facts := extraP ++ sc.facts }
-              let (blk', sc1, edgeInfos, fresh1) := optBlock or1Set scIn fresh blk
+              let (blk', sc1, edgeInfos, fresh1) := optBlock keep or1Set scIn fresh blk
               let bs1 := bs.set! b blk'
               let kids := children[b]?.getD []
               kids.foldl (init := (bs1, fresh1)) fun (bsAcc, frAcc) ch =>
@@ -2040,12 +2075,12 @@ def widenMemOpsFunc (F : Func) : Func :=
 non-loop cold-OOB marking + unreachable-block pruning pass on one function.
 Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
 exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
-def gvnFunc (F : Func) : Func :=
+def gvnFunc (F : Func) (keep : List Term := []) : Func :=
   let F0 := elimRedundantMasksFunc F
   let rec gvnIter : Nat → Func → Func
     | 0, cur => cur
     | fuel + 1, cur =>
-        let g1 := gvnPassFunc cur
+        let g1 := gvnPassFunc cur keep
         let g2 := pruneUnreachable g1
         if g2.blocks.size < cur.blocks.size then gvnIter fuel g2 else g2
   let F2 := gvnIter 3 F0

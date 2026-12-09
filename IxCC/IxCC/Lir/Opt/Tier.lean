@@ -3,7 +3,8 @@ import IxCC.Lir.Opt.Driver
 /-!
 # Local-optimisation tiers (`Lir.Opt.optimizeFuncTier`, report only)
 
-`optimizeFuncWithPlan` tries a function's full local pipeline first and keeps a weaker candidate
+`optimizeFuncWithPlan` tries a function's full local pipeline first, then the full pipeline with the
+conditional terminators the validator refused left as written, and keeps a weaker candidate
 (pure LICM, GVN alone, unreachable-block pruning, or nothing) when the validator rejects the
 stronger one. `optimizeFuncTier` makes the same choices and also says which tier it kept and,
 for each stronger tier, whether the validator rejected it or it was not tried because its
@@ -25,6 +26,9 @@ inductive LocalTier where
   | unchanged
   /-- The full pipeline's result is accepted. -/
   | full
+  /-- The full pipeline rerun with its refused conditional terminators left as written is
+  accepted (`repairFullWithPlan`). -/
+  | fullKeep
   /-- Fallback: GVN with pure LICM (no bounds-check versioning or guard hoisting). -/
   | pureLicm
   /-- Fallback: GVN alone. -/
@@ -36,7 +40,7 @@ inductive LocalTier where
   deriving DecidableEq, Repr
 
 def LocalTier.text : LocalTier → String
-  | .skipped => "skipped" | .unchanged => "unchanged" | .full => "full"
+  | .skipped => "skipped" | .unchanged => "unchanged" | .full => "full" | .fullKeep => "full-keep"
   | .pureLicm => "pure-licm" | .gvnOnly => "gvn-only" | .prune => "prune" | .rejected => "none"
 
 /-- Whether the validator rejected the full pipeline's result. -/
@@ -70,7 +74,9 @@ def optimizeFuncTier (F : Func) : Func × Option FuncPlan × LocalTier × List T
   else
     let plG := inferFuncPlan F G
     if checkFuncWithPlan F G plG then (G, some plG, .full, [])
-    else
+    else match repairFullWithPlan F repairRounds [] G plG with
+    | some (Gk, plK) => (Gk, some plK, .fullKeep, [.rejected .full])
+    | none =>
       let F2p := licmPureFunc F1
       let Gp := hoistLargeConstsFunc (gvnFunc F2p)
       if Gp != G && Gp != F && Gp != F1 then
@@ -149,8 +155,9 @@ local run did not keep the full tier (all functions when `all`). -/
 def renderTierReport (es : List TierEntry) (all : Bool := false) : List String :=
   let last := lastTiers es
   let count (t : LocalTier) : Nat := last.countP (·.1.tier == t)
-  let summary := [LocalTier.full, .unchanged, .pureLicm, .gvnOnly, .prune, .rejected, .skipped].map
-    fun t => s!"{t.text} {count t}"
+  let summary :=
+    [LocalTier.full, .fullKeep, .unchanged, .pureLicm, .gvnOnly, .prune, .rejected, .skipped].map
+      fun t => s!"{t.text} {count t}"
   let shown := last.filter fun (e, _) => all || !(e.tier == .full && e.applied)
   s!"lir.opt tiers: {last.length} function(s) ran the local pipeline: {", ".intercalate summary}; \
     {last.countP (·.1.tier.isFallback)} fall back" :: shown.map fun (e, n) => e.line n

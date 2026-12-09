@@ -42,8 +42,56 @@ def pruneFuncWithPlan (F : Func) : Func × Option FuncPlan :=
     let pl := inferFuncPlan F P
     if checkFuncWithPlan F P pl then (P, some pl) else (F, none)
 
+/-- The full local pipeline with the terminators listed in `keep` left as written: the result
+after the first GVN, and the full result. -/
+def fullPipeline (F : Func) (keep : List Term := []) : Func × Func :=
+  let F1 := gvnFunc F keep
+  (F1, hoistLargeConstsFunc (gvnFunc (licmFunc F1) keep))
+
+/-- The `keep` keys of the conditional terminators of `F` whose blocks `checkBlock` refuses under
+`plan` although their first call-free segment checks: the refusal lies in the terminator, the
+edges it takes, or the call chain. -/
+def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
+  let refused (L : Label) (bp : BlockPlan) : Option Term :=
+    match F.blocks[L]?, G.blocks[bp.target]? with
+    | some b1, some b2 =>
+        let segOk := bp.entryInv.isMemFree &&
+          (checkSeg (funcRegBound F) bp.entryInv (splitByCalls b1.body.toList).1
+            (splitByCalls b2.body.toList).1).isSome
+        if segOk && !checkBlock F G plan L bp then termKeepKey? b1.term else none
+    | _, _ => none
+  let main := (List.range F.blocks.size).filterMap fun L =>
+    match plan.blocks[L]? with
+    | some (some bp) => refused L bp
+    | _ => none
+  main ++ plan.extra.filterMap fun (L, bp) => refused L bp
+
+/-- Rounds of the full pipeline that leave the refused conditional terminators of the previous
+candidate `G` (rejected under `pl`) as written, accumulating them in `keep`. Returns the first
+candidate the validator accepts, with its plan; `none` once `rounds` are used up, no new
+terminator is refused, or the candidate is the input. -/
+def repairFullWithPlan (F : Func) : Nat → List Term → Func → FuncPlan → Option (Func × FuncPlan)
+  | 0, _, _, _ => none
+  | rounds + 1, keep, G, pl =>
+      let keep' := (refusedTermKeys F G pl).foldl
+        (fun k t => if k.contains t then k else k ++ [t]) keep
+      if keep'.length == keep.length then none
+      else
+        let G' := (fullPipeline F keep').2
+        if G' == F then none
+        else
+          let pl' := inferFuncPlan F G'
+          if checkFuncWithPlan F G' pl' then some (G', pl')
+          else repairFullWithPlan F rounds keep' G' pl'
+
+/-- Rounds `optimizeFuncWithPlan` spends leaving refused terminators of the full candidate as
+written before it falls back to weaker candidates. -/
+def repairRounds : Nat := 2
+
 /-- Untrusted optimization pipeline on a single function, returning `(G, some pl)` with the
-already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged). -/
+already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged).
+When the full candidate is refused, the full pipeline is rerun with the refused conditional
+terminators left as written (`repairFullWithPlan`) before weaker candidates are tried. -/
 def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
@@ -53,7 +101,9 @@ def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
   else
     let plG := inferFuncPlan F G
     if checkFuncWithPlan F G plG then (G, some plG)
-    else
+    else match repairFullWithPlan F repairRounds [] G plG with
+    | some (Gk, plK) => (Gk, some plK)
+    | none =>
       let F2p := licmPureFunc F1
       let Gp := hoistLargeConstsFunc (gvnFunc F2p)
       if Gp != G && Gp != F && Gp != F1 then

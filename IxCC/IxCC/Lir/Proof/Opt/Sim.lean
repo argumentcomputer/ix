@@ -2782,6 +2782,20 @@ theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
     · cases h; assumption
     · cases h
 
+/-- Every candidate `repairFullWithPlan` returns was accepted by `checkFuncWithPlan`. -/
+theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} :
+    ∀ {n : Nat} {keep : List Lir.Term} {G : Func} {pl : FuncPlan},
+      repairFullWithPlan F n keep G pl = some (G', pl') → checkFuncWithPlan F G' pl' = true
+  | 0, _, _, _, h => by simp [repairFullWithPlan] at h
+  | n + 1, keep, G, pl, h => by
+    unfold repairFullWithPlan at h
+    dsimp only at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (cases h; assumption)
+      | exact repairFullWithPlan_checked h
+
 /-- Every tier `optimizeFuncWithPlan` returns with a plan was accepted by `checkFuncWithPlan`. -/
 theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
     (h : optimizeFuncWithPlan F = (G, some pl)) : checkFuncWithPlan F G pl = true := by
@@ -2790,6 +2804,7 @@ theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
   repeat' split at h
   all_goals first
     | exact pruneFuncWithPlan_checked h
+    | (cases h; exact repairFullWithPlan_checked (by assumption))
     | (cases h; done)
     | (cases h; simp_all; done)
 
