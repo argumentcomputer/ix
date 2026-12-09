@@ -28,7 +28,7 @@ open IxCC.Lir (VReg Label Word Width Ext Base Addr Arg Cond BinOp Ovf LimbOp Rhs
   Block)
 
 /-- The format tag that opens every encoded trace. -/
-def formatTag : String := "ixcc/lir-opt-trace/bin/1"
+def formatTag : String := "ixcc/lir-opt-trace/bin/2"
 
 /-- Maximum nesting depth of a decoded `SymExpr`. -/
 def maxSymExprDepth : Nat := 256
@@ -199,6 +199,9 @@ def putInvCode (c : InvCode) : Put := fun out =>
   let out := putList (putRun putPFact) c.facts out
   putList (putRun putMemFact) c.memEq out
 
+def putAvailRow (r : AvailRow) : Put := fun out =>
+  putList (putRun putNat) r.runs (putOption putNat r.parent out)
+
 def putBlockCode (bc : BlockCode) : Put := fun out =>
   putList putInvCode bc.invs (putNat bc.target out)
 
@@ -216,7 +219,7 @@ def putStep : Step → Put
   | .versionOddLoop fi h idxs outers => fun out =>
     putList putNat outers (putList putNat idxs (putSeq putNat [fi, h] (putByte 3 out)))
   | .ifConv fi b avail => fun out =>
-    putList (putList putNat) avail.toList (putSeq putNat [fi, b] (putByte 4 out))
+    putList putAvailRow avail (putSeq putNat [fi, b] (putByte 4 out))
   | .unroll fi h U => fun out => putSeq putNat [fi, h, U] (putByte 5 out)
   | .stripMine fi ph h b iv st => fun out => putSeq putNat [fi, ph, h, b, iv, st] (putByte 6 out)
   | .mergeJump fi a b => fun out => putSeq putNat [fi, a, b] (putByte 7 out)
@@ -480,6 +483,11 @@ def getInvCode : Dec InvCode := do
   let memEq ← getList (getRun getMemFact)
   pure { parent, srcDef, tgtOf, srcEq, facts, memEq }
 
+def getAvailRow : Dec AvailRow := do
+  let parent ← getOption getNat
+  let runs ← getList (getRun getNat)
+  pure { parent, runs }
+
 def getBlockCode : Dec BlockCode := do
   let target ← getNat
   let invs ← getList getInvCode
@@ -501,7 +509,7 @@ def getStep : Dec Step := do
   | 1 => return .inlineTail (← getNat) (← getNat)
   | 2 => return .versionOddFunc (← getNat) (← getList getNat)
   | 3 => return .versionOddLoop (← getNat) (← getNat) (← getList getNat) (← getList getNat)
-  | 4 => return .ifConv (← getNat) (← getNat) (← getList (getList getNat)).toArray
+  | 4 => return .ifConv (← getNat) (← getNat) (← getList getAvailRow)
   | 5 => return .unroll (← getNat) (← getNat) (← getNat)
   | 6 => return .stripMine (← getNat) (← getNat) (← getNat) (← getNat) (← getNat) (← getNat)
   | 7 => return .mergeJump (← getNat) (← getNat) (← getNat)

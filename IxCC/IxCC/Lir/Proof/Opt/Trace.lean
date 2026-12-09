@@ -50,7 +50,7 @@ theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
   | inlineTail fi blk => exact inlineTailSite_withMain p g fi blk
   | versionOddFunc fi odd => exact versionOddFuncSite_withMain p g fi odd
   | versionOddLoop fi h idxs outers => exact versionOddLoopSite_withMain p g fi h idxs outers
-  | ifConv fi b av => exact ifConvDiamondSiteWith_withMain (fun _ => av) p g fi b
+  | ifConv fi b av => exact ifConvDiamondSiteWith_withMain (expandAvail av) p g fi b
   | unroll fi h U =>
       simp only [applyStep]
       split

@@ -178,13 +178,51 @@ size of both functions. -/
 def planListBound (F G : Func) : Nat :=
   2 * (funcRegBound F + funcRegBound G + F.size + G.size)
 
+/-! ## Availability maps stated against earlier rows
+
+An if-conversion availability map (one register list per block, checked by `checkAvailMap`)
+travels as one row per block in block order, each row given as runs over an earlier row of the
+same map (its parent) or over the empty list. `expandAvail` rebuilds the map with no search; it
+refuses a parent that is not strictly earlier, a copy range outside the parent, and a row longer
+than `availListBound`, and the rebuilt map is what `checkAvailMap` then checks. -/
+
+/-- One row of an availability map, stated against the row numbered `parent` (none: against
+the empty list). -/
+structure AvailRow where
+  parent : Option Nat := none
+  runs : List (Run VReg) := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Rebuild the rows in order, appending each to `done`. -/
+def expandAvailRows (bound : Nat) : Array (List VReg) → List AvailRow → Option (Array (List VReg))
+  | done, [] => some done
+  | done, r :: rs => do
+      let base ← match r.parent with
+        | none => some []
+        | some i => done[i]?
+      let row ← expandList base bound r.runs
+      expandAvailRows bound (done.push row) rs
+
+/-- Limit on each row of an availability map of `F`: its register bound plus its parameter
+count. -/
+def availListBound (F : Func) : Nat := funcRegBound F + F.params.length
+
+/-- The availability map of `F` that `rows` state; the empty map, which `checkAvailMap` refuses
+for every function, if they do not expand. -/
+def expandAvail (rows : List AvailRow) (F : Func) : Array (List VReg) :=
+  (expandAvailRows (availListBound F) #[] rows).getD #[]
+
+/-- The map with every row stated in full. -/
+def AvailRow.literal (av : Array (List VReg)) : List AvailRow :=
+  av.toList.map fun l => { runs := l.map .lit }
+
 /-- One optimisation step. Every argument is an untrusted choice of the producer. -/
 inductive Step where
   | inlineCall (fi blk pos : Nat)
   | inlineTail (fi blk : Nat)
   | versionOddFunc (fi : FunId) (oddParams : List VReg)
   | versionOddLoop (fi h : Nat) (idxs : List Nat) (outers : List VReg)
-  | ifConv (fi b : Nat) (avail : Array (List VReg))
+  | ifConv (fi b : Nat) (avail : List AvailRow)
   | unroll (fi h U : Nat)
   | stripMine (fi ph h b ivIdx step : Nat)
   | mergeJump (fi a b : Nat)
@@ -230,7 +268,7 @@ def applyStep (p : Program) : Step → Option Program
   | .inlineTail fi blk => inlineTailSite p fi blk
   | .versionOddFunc fi oddParams => versionOddFuncSite p fi oddParams
   | .versionOddLoop fi h idxs outers => versionOddLoopSite p fi h idxs outers
-  | .ifConv fi b avail => ifConvDiamondSiteWith (fun _ => avail) p fi b
+  | .ifConv fi b avail => ifConvDiamondSiteWith (expandAvail avail) p fi b
   | .unroll fi h U => if U ≤ 4 then unrollLoopSite p fi h U else none
   | .stripMine fi ph h b ivIdx step => stripMine4LoopSite p fi ph h b ivIdx step
   | .mergeJump fi a b => mergeJumpSite p fi a b

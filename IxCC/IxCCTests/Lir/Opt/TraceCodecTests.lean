@@ -72,7 +72,9 @@ private def bits (n : Nat) : Array Bool := (Array.range n).map fun i => i % 3 ==
 /-- Every `Step` constructor. -/
 private def handTrace : Trace :=
   [.inlineCall 0 1 2, .inlineTail 3 4, .versionOddFunc 1 [2, 3], .versionOddLoop 1 2 [0, 5] [7],
-   .ifConv 0 3 #[[], [1, 2, 3], [128, 16384]], .unroll 0 1 4, .stripMine 0 1 2 3 4 5,
+   .ifConv 0 3 [{}, { runs := [.lit 1, .lit 2, .lit 3] },
+     { parent := some 1, runs := [.copy 1 2, .lit 16384] }],
+   .ifConv 1 2 (AvailRow.literal #[[128], []]), .unroll 0 1 4, .stripMine 0 1 2 3 4 5,
    .mergeJump 2 3 4, .splitEdges 9,
    .sinkLoad 0 1 2 3 .w32 .sign addrs[2]! 4 (bits 0) none (bits 8),
    .sinkLoad 0 1 2 3 .w64 .zero addrs[3]! 4 (bits 9) (some (5, 6)) (bits 17),
@@ -135,6 +137,14 @@ def run : IO Unit := do
       some [.sinkLoad 0 0 0 0 .w64 .zero {} 0 #[true] none #[]]) "a one-bit packed array"
   refused "nonzero padding bits" (oneStep [9, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0x03, 0, 0])
   refused "a bit count past the input" (oneStep [9, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 40, 0x01, 0, 0])
+  -- Availability rows rebuild against earlier rows only, within the copy range and the bound.
+  need (expandAvailRows 4 #[]
+      [{ runs := [.lit 5, .lit 6] }, { parent := some 0, runs := [.copy 1 1, .lit 7] }] ==
+      some #[[5, 6], [6, 7]]) "availability rows rebuild"
+  need (expandAvailRows 4 #[] [{ parent := some 0 }] == none) "a row stated against itself"
+  need (expandAvailRows 4 #[] [{ runs := [.lit 5] }, { parent := some 0, runs := [.copy 0 2] }] ==
+      none) "a copy past the parent row"
+  need (expandAvailRows 1 #[] [{ runs := [.lit 5, .lit 6] }] == none) "a row past the bound"
   -- `.imm` at the top of a fact's left-hand side with the value 2^64.
   let big := [10, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 3, 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
     0x80, 0x80, 0x80, 0x02, 2, 1, 0, 0]

@@ -1061,7 +1061,8 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) :
   let fp := plan.funcs[0]!.get!
   let trace : Lir.Opt.Trace :=
     [.inlineCall 0 1 2, .inlineTail 0 3, .versionOddFunc 0 [1, 2], .versionOddLoop 0 1 [0] [3],
-     .ifConv 0 4 #[[0], [1, 2]], .unroll 0 1 3, .stripMine 0 1 2 3 4 5, .mergeJump 0 1 2, .splitEdges 0,
+     .ifConv 0 4 [{ runs := [.lit 0] }, { parent := some 0, runs := [.copy 0 1, .lit 2] }],
+     .unroll 0 1 3, .stripMine 0 1 2 3 4 5, .mergeJump 0 1 2, .splitEdges 0,
      .sinkLoad 0 1 2 3 .w32 .zero { base := some (.v 0), disp := 8 } 4 #[true, false] (some (5, 6))
        #[false], .check 0 pt (Lir.Opt.PlanCode.literal fp)]
   let cert : OptReplayCert := { base := {}, trace }

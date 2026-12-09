@@ -101,6 +101,50 @@ def encodePlan (F : Func) (pl : FuncPlan) : PlanCode :=
       (done', out.push (l, bc))
   { blocks, extra := extra.toList }
 
+/-! ## Coding availability maps against earlier rows -/
+
+/-- `encodeRuns` for a register list, with `pos` giving a position in `parent` of each register
+it holds, so a run boundary costs one lookup rather than a scan. -/
+def encodeRegRuns (parent : Array VReg) (pos : Src.NatMap Nat) :
+    Option (Nat × Nat) → List VReg → List (Run VReg)
+  | none, [] => []
+  | some (s, n), [] => [.copy s n]
+  | some (s, n), x :: xs =>
+      if parent[s + n]? == some x then encodeRegRuns parent pos (some (s, n + 1)) xs
+      else .copy s n :: match pos.get? x with
+        | some i => encodeRegRuns parent pos (some (i, 1)) xs
+        | none => .lit x :: encodeRegRuns parent pos none xs
+  | none, x :: xs =>
+      match pos.get? x with
+      | some i => encodeRegRuns parent pos (some (i, 1)) xs
+      | none => .lit x :: encodeRegRuns parent pos none xs
+
+/-- The position of each register of `l` (its last occurrence). -/
+def regPositions (l : List VReg) : Src.NatMap Nat :=
+  (l.foldl (fun (m, i) x => (m.insert x i, i + 1)) ((.leaf : Src.NatMap Nat), 0)).1
+
+/-- The availability map `av` of `F` as rows, each stated against whichever of the row of its
+immediate dominator, the row before it, or the empty list needs the fewest runs. -/
+def encodeAvail (F : Func) (av : Array (List VReg)) : List AvailRow :=
+  let idom := F.idoms
+  let (_, out) := av.toList.foldl
+    (init := ((#[] : Array (Array VReg × Src.NatMap Nat)), (#[] : Array AvailRow)))
+    fun (done, out) l =>
+      let u := done.size
+      let lit : AvailRow := { runs := l.map .lit }
+      let cands : List Nat :=
+        (match idom[u]? with
+         | some (some d) => if d < u then [d] else []
+         | _ => []) ++ (if 0 < u then [u - 1] else [])
+      let best := cands.foldl (init := lit) fun best i =>
+        match done[i]? with
+        | none => best
+        | some (par, pos) =>
+            let r : AvailRow := { parent := some i, runs := encodeRegRuns par pos none l }
+            if r.runs.length < best.runs.length then r else best
+      (done.push (l.toArray, regPositions l), out.push best)
+  out.toList
+
 /-- Replace function `fi` (currently `F`) by the validated `G` under `pl`, as its patch, with
 the plan coded so that it expands to `pl` within `planListBound`; `none` if it cannot be. -/
 def setChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option (Program × Step) :=
@@ -366,14 +410,14 @@ def ifConvFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
           match findIfConvDiamondSite F with
           | none => (p, acc)
           | some b =>
-              let s := Step.ifConv fi b (computeAvail F)
+              let s := Step.ifConv fi b (encodeAvail F (computeAvail F))
               match applyStep p s with
               | none => (p, acc)
               | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push s)
 
 /-- `ifConvDiamondStep` with its steps; `none` when the step is rolled back. -/
 def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program × Steps) :=
-  let s := Step.ifConv fi b ((p.funcs[fi]?.map computeAvail).getD #[])
+  let s := Step.ifConv fi b ((p.funcs[fi]?.map fun F => encodeAvail F (computeAvail F)).getD [])
   match applyStep p s with
   | none => none
   | some q0 =>
