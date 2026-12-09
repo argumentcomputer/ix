@@ -1392,6 +1392,35 @@ def fixedIxvmExternalArtifactPath? (p : Cli.Parsed) : IO (Option String) := do
   let _ ← AiurArtifact.admit "stark-export-fixed-ixvm" path expected
   return some path
 
+/-- Resolve the artifact-cache path of the committed `aggregation-c` (`MultiStark.FixedIxvmKey`)
+package (`<cache>/stark-export-fixed-ixvm-<identity>.ixa`) when `tools/formal-aiur.keys` commits an
+`aggregation-c` pin and the content-addressed package is already present in the cache, admitting it
+against the pinned digest (and any explicit `--aggr-artifact-digest` / `IX_AGGR_ARTIFACT_DIGEST`)
+fail-closed. Returns `none` when `aggregation-c` is unpinned or not yet cached. -/
+def cachedPinnedFixedIxvmAggrPath? (p : Cli.Parsed) : IO (Option String) := do
+  let some aggrPin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram | return none
+  let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
+    "IX_AGGR_ARTIFACT"
+  if let some exp := expected then
+    unless exp == aggrPin.identity do
+      throw (IO.userError s!"stark-export-fixed-ixvm committed aggregation-c identity \
+        {aggrPin.identity} does not match pinned digest {exp}")
+  let path := (← artifactCacheDir) / s!"stark-export-fixed-ixvm-{aggrPin.identity}.{AiurArtifact.extension}"
+  unless ← path.pathExists do return none
+  let _ ← AiurArtifact.admit "stark-export-fixed-ixvm" path.toString (some aggrPin.identity)
+  return some path.toString
+
+/-- Expected artifact digest pin for `fixedIxvmAggregationArtifactPath`: reads
+`--aggr-artifact-digest` / `IX_AGGR_ARTIFACT_DIGEST` only when `allowExternalOverride` is `true`,
+preventing a dynamic-aggregation digest pin from bleeding onto the fixed-`IxVM`-VK artifact during
+dual codegen (`writeGenerated`). -/
+def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : IO (Option String) :=
+  if allowExternalOverride then
+    AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
+      "IX_AGGR_ARTIFACT"
+  else
+    pure none
+
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
 `ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
 `allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
@@ -1401,8 +1430,7 @@ def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
   if allowExternalOverride then
     if let some path ← fixedIxvmExternalArtifactPath? p then
       return path
-  let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
-    "IX_AGGR_ARTIFACT"
+  let expected ← fixedIxvmExpectedDigest? p allowExternalOverride
   let cache ← artifactCacheDir
   let name := "stark-export-fixed-ixvm"
   if let some compiler ← FormalProver.compiler? then

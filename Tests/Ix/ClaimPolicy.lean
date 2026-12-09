@@ -1431,9 +1431,16 @@ def compiledAggrTests : IO Spec := do
     (Ix.Cli.FormalAiur.fixedIxvmVkEnabled (← parseVerify [
       "--aggregate", "--fixed-ixvm-vk", "--dynamic-aggr", zeroHex]))
     "--fixed-ixvm-vk cannot be combined with --dynamic-aggr"
+  let parsedCodegenDynDigest ← match codegenCmd.parse [
+      "--out", "/tmp/unused", "--aggr-artifact", "dyn.ixa", "--aggr-artifact-digest", zeroHex] with
+    | .ok (_, parsed) => pure parsed
+    | .error _ => throw (IO.userError "failed to parse codegen args")
+  let fixedNoBleedOk :=
+    (← Ix.Cli.FormalAiur.fixedIxvmExpectedDigest? parsedCodegenDynDigest false).isNone &&
+    (← Ix.Cli.FormalAiur.fixedIxvmExpectedDigest? parsedCodegenDynDigest true) == some zeroHex
   let aggrCPinOk :=
     aggrCParseOk && aggrCCommittedOk && aggrCVkOk &&
-    aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail
+    aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail && fixedNoBleedOk
 
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"

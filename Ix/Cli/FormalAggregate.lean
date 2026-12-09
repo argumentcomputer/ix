@@ -356,7 +356,10 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
           let uncertified := allowUncertified || allowDevKeys || !embPin.certifiedOk ||
             !embPin.pinAuthenticated || aggrUncertified
           if fixed then
-            if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
+            let fastAggrPath? ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
+              | some path => pure (some path)
+              | none => FormalAiur.cachedPinnedFixedIxvmAggrPath? p
+            if let some aggrPath := fastAggrPath? then
               let registry ← FormalProver.Registry.new
               let aggrSelected ← Selected.load registry aggrPath
               checkFixedAggrExecutor aggrSelected
