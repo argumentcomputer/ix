@@ -490,8 +490,12 @@ theorem trivialArrLayout_arrOpKind (F : Fir.Program) (f x : Nat) (op : Src.ArrOp
     cases args with
     | nil => exact trivialArrLayout_arrKind F f x
     | cons a _ => exact trivialArrLayout_argArrKind F f a
-  | replicate | set | push | pop | append | extract | copySlice | ofList | toLimbs | ofLimbs =>
+  | replicate | set | push | pop | append | extract | copySlice | ofList | toLimbs =>
     exact trivialArrLayout_arrKind F f x
+  | ofLimbs =>
+    cases args with
+    | nil => exact trivialArrLayout_arrKind F f x
+    | cons _ _ => exact trivialArrLayout_arrKind F f x
 
 theorem trivialArrLayout_staticDrop (F : Fir.Program) (uniqSets : ArrayUniq.ProgramUniqSets) (f x : Nat) :
     ArrayNative.staticDrop (Raw.trivialArrLayout F) uniqSets f x = false := by

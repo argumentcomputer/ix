@@ -981,11 +981,15 @@ theorem inlineProgram_eq_mapIdx (l : Layout) (p : Lir.Program) :
   simp [inlineProgram]
 
 /-- Certified RC array native lowering with static `ElemKind` specialization, unboxed fixed-width
-scalars (`Rt.LowerRaw`), and inline RC & array fast paths applied right before `splitCriticalEdges`. -/
+scalars (`Rt.LowerRaw`), and inline RC & array fast paths applied right before `splitCriticalEdges`.
+
+`natCells` is the big-`Nat` staging switch (`ArrayNative.arrStaticOpId`). Every theorem about this
+function is stated at its default, `false`; only an uncertified driver passes `true`. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Rt.Lowered := do
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (natCells : Bool := false) : Except String Rt.Lowered := do
   unless checkScopedProgram F bodies P borrows uniqs do
     throw "unchecked RC Cfg candidate"
   unless !P.base.ctors.any (·.key == .arr) do
@@ -1006,7 +1010,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   unless Raw.arrLayoutOk F arrL do
     throw "verified array layout check declined"
   let uniqSets := DropUniq.collectAll F bodies borrows uniqs
-  let pairs ← consumeAll P arrL uniqSets
+  let pairs ← consumeAll P arrL uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
@@ -1027,8 +1031,9 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
 def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Public.Lowered := do
-  let original ← lowerNative config F bodies P borrows uniqs ll
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (natCells : Bool := false) : Except String Public.Lowered := do
+  let original ← lowerNative config F bodies P borrows uniqs ll natCells
   let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   let drop := original.program.funcs.size
   let program : Lir.Program :=
