@@ -135,6 +135,13 @@ check (HOOK (b), `Ground.Pipeline.resTy`) types `Nat` and enumeration results on
 declared type ending in a constant, and refuses a pair or a list with `ground.tier1:
 resultType: …`.
 
+**Array results are observable.** The observation every IR's semantics is compared at
+(`Sem.Obs`, `IxCC/Sem/Result.lean`) has an array case, `Obs.arr`: an `Array` value, and a
+`ByteArray` (whose bytes are `Nat` literals below erasure), is observed as the list of its
+elements' observations (`Lam.Erase.Proof.obsV`, `Anf.obsV`, `Fir.obsV`). A value observable
+without this case observes as before. Whether a root with such a result is accepted is still the
+shape check's decision above.
+
 - **Data root, grounded by the data-result gate.** For `-o` builds on the plain-RC route, when
   the scalar check refuses the result type, `compile` runs the data-result gate
   (`Compile.checkGroundReplayExt` on `--no-opt`, `Exe.Cert.checkArtifactGroundedExt` on `--opt`;

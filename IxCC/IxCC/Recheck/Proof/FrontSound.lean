@@ -1046,10 +1046,30 @@ private theorem eraseNth_modeLazifies {p q : Src.Program} (hPQ : Src.Program.Mod
 
 end
 
-/-- `obsV` observes no native array value. -/
-private theorem obsV_map_arr (o : Option (List Lam.Val)) :
-    (Option.map (Lam.Val.con Key.CtorKey.arr) o).bind Lam.Erase.Proof.obsV = none := by
-  cases o <;> simp [Lam.Erase.Proof.obsV]
+/-- Observing a natively lowered array reads the `List` spine off the observation of the
+erased list. -/
+private theorem obsV_arr_spine (nilC consC : Src.CId) (e : Option Lam.Val) :
+    (e.bind fun l => (Lam.Val.asList (.src nilC) (.src consC) l).map (Lam.Val.con Key.CtorKey.arr)).bind
+        Lam.Erase.Proof.obsV =
+      (e.bind Lam.Erase.Proof.obsV).bind
+        fun ol => (Lam.Erase.Proof.obsAsList nilC consC ol).map Obs.arr := by
+  cases e with
+  | none => rfl
+  | some l =>
+    simp only [Option.bind_some]
+    have hs := Lam.Erase.Proof.asList_bind_obsList nilC consC l
+    cases ha : Lam.Val.asList (.src nilC) (.src consC) l with
+    | none =>
+      rw [ha, Option.bind_none] at hs
+      cases ho : Lam.Erase.Proof.obsV l with
+      | none => rfl
+      | some ol => rw [ho, Option.bind_some] at hs; simp [← hs]
+    | some xs =>
+      rw [ha, Option.bind_some] at hs
+      rw [Option.map_some, Option.bind_some]
+      simp only [Lam.Erase.Proof.obsV]
+      rw [hs]
+      cases Lam.Erase.Proof.obsV l <;> rfl
 
 mutual
 
@@ -1092,22 +1112,27 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
           rw [hub] at h
           by_cases hc : ((Lam.Erase.Input.ofProgram q ch).hasArray &&
               (Lam.Erase.Input.ofProgram q ch).known.arrayMk == some c) = true
-          · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
-            -- observes, so there is no observation to pull back.
-            exfalso
-            simp only [hc, ↓reduceIte] at h
-            revert h
-            rcases fs' with _ | ⟨x, _ | ⟨y, rest⟩⟩
-            · simp
-            · dsimp only
-              split
-              · split
-                · cases Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) 0 [x] with
-                  | none => simp
-                  | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
-                · simp
-              · simp
-            · simp
+          · simp only [hc, ↓reduceIte] at h ⊢
+            rcases hfs with _ | @⟨x, x', _, _, hx, hrest⟩
+            · simp at h
+            · rcases hrest with _ | ⟨_, _⟩
+              · dsimp only at h ⊢
+                split at h
+                · next hls =>
+                  simp only [hls, ↓reduceIte]
+                  split at h
+                  · next =>
+                    rw [obsV_arr_spine] at h ⊢
+                    cases hq : (Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) 0 [x']).bind
+                        Lam.Erase.Proof.obsV with
+                    | none => rw [hq] at h; simp at h
+                    | some ol =>
+                      rw [hq] at h
+                      rw [eraseNth_obs_pullback_valIrrSim hPQ ch hArr 0 (.cons hx .nil) hq]
+                      exact h
+                  · simp at h
+                · simp at h
+              · simp at h
           simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
           cases hek : Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c
               ((Src.profileOf ls).normalize ((Lam.Erase.Input.ofProgram q ch).lvls c)) 0 fs' with

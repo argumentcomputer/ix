@@ -183,6 +183,7 @@ theorem resultShape?_iff (p : Src.Program) (c : Src.CId) (o : Obs) :
     | .ctor _ (_ :: _), h => simp [resultShape?] at h
     | .word _, h => simp [resultShape?] at h
     | .bytes _, h => simp [resultShape?] at h
+    | .arr _, h => simp [resultShape?] at h
   · intro h
     cases h with
     | nat n hN hres => simp [resultShape?, hN, hres]
@@ -812,6 +813,7 @@ theorem Front.view_none_iff_nat {cfg : Config} {P : Src.Program} {cert : Cert} {
       | word _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
       | ctor _ _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
       | bytes _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
+      | arr _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
 
 /-! ## The shape view
 

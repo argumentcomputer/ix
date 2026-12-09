@@ -358,9 +358,9 @@ theorem arrVR_obs : ∀ {v : Anf.Val} {w : Val}, ArrVR A v w → Anf.obsV v = ob
     cases c with
     | src cid => simp only [Anf.obsV, obsV, hk, arrVRs_obs hvs]
     | clo f n => simp only [Anf.obsV, obsV, hk]
-    | arr => simp only [Anf.obsV, obsV, hk]
-  | .con .arr _, .ctor _ _, .arr _ => by
-    simp only [Anf.obsV, obsV, arrInfo]
+    | arr => simp only [Anf.obsV, obsV, hk, arrVRs_obs hvs]
+  | .con .arr _, .ctor _ _, .arr hvs => by
+    simp only [Anf.obsV, obsV, arrInfo, arrVRs_obs hvs]
 
 theorem arrVRs_obs : ∀ {vs : List Anf.Val} {ws : List Val}, ArrVRs A vs ws → Anf.obsList vs = obsList ws
   | _, _, .nil => rfl

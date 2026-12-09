@@ -101,13 +101,16 @@ def Sig.encode (sig : Sig) : String :=
 mutual
 
 /-- `n` for a `Nat`, `#t` for a field-less constructor, `#t(f,…)` for a
-cell; other observations are not first-order results here. -/
+cell, `[e,…]` for an array; other observations are not first-order results
+here. -/
 def renderObs : Obs → String
   | .nat n => toString n
   | .ctor t [] => s!"#{t}"
   | .ctor t (f :: fs) => s!"#{t}(" ++ renderObs f ++ renderFields fs ++ ")"
   | .word w => s!"w{w.toNat}"
   | .bytes _ => "bytes"
+  | .arr [] => "[]"
+  | .arr (e :: es) => "[" ++ renderObs e ++ renderFields es ++ "]"
 
 def renderFields : List Obs → String
   | [] => ""

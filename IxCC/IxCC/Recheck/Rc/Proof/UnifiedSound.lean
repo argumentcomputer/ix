@@ -34,35 +34,47 @@ open IxCC.Xv.Stacking.Proof (EntryInv mainReps)
 section ArrWitness
 
 mutual
-/-- Any observable `ArrVR` value contains no `.arr` node and lifts directly to `Fir.Proof.VR`. -/
+/-- Any `ArrVR` value with an array-free observation contains no `.arr` node and lifts
+directly to `Fir.Proof.VR`. -/
 theorem arrVR_to_vr_of_obs {A : Anf.Program} :
     ∀ {v : Anf.Val} {w : Fir.Val} {o : Obs},
-      Fir.Proof.ArrVR A v w → Fir.obsV w = some o → Fir.Proof.VR A v w
-  | _, _, _, .lit l, _ => .lit l
-  | _, _, _, .box, h => by simp [Fir.obsV] at h
-  | _, _, _, .arr _, h => by simp [Fir.obsV, Fir.arrInfo] at h
-  | .con key vs, .ctor c ws, _, .con _ row hvs harity, h => by
+      Fir.Proof.ArrVR A v w → Fir.obsV w = some o → Readback.arrFree o = true →
+        Fir.Proof.VR A v w
+  | _, _, _, .lit l, _, _ => .lit l
+  | _, _, _, .box, h, _ => by simp [Fir.obsV] at h
+  | _, _, _, .arr _, h, hf => by
+    simp only [Fir.obsV, Fir.arrInfo, Option.map_eq_some_iff] at h
+    obtain ⟨_, _, rfl⟩ := h
+    simp [Readback.arrFree] at hf
+  | .con key vs, .ctor c ws, _, .con _ row hvs harity, h, hf => by
     have hk := Fir.Proof.ofKey_key row
     cases key with
     | clo _ _ => simp [Fir.obsV, hk] at h
-    | arr => simp [Fir.obsV, hk] at h
+    | arr =>
+      simp only [Fir.obsV, hk, Option.map_eq_some_iff] at h
+      obtain ⟨_, _, rfl⟩ := h
+      simp [Readback.arrFree] at hf
     | src cid =>
       simp only [Fir.obsV, hk, Option.map_eq_some_iff] at h
-      obtain ⟨os, hos, _⟩ := h
-      exact .con row (arrVRs_to_vrs_of_obs hvs hos) harity
+      obtain ⟨os, hos, rfl⟩ := h
+      exact .con row (arrVRs_to_vrs_of_obs hvs hos (by simpa [Readback.arrFree] using hf)) harity
 
 theorem arrVRs_to_vrs_of_obs {A : Anf.Program} :
     ∀ {vs : List Anf.Val} {ws : List Fir.Val} {os : List Obs},
-      Fir.Proof.ArrVRs A vs ws → Fir.obsList ws = some os → Fir.Proof.VRs A vs ws
-  | _, _, _, .nil, _ => .nil
-  | v :: vs, w :: ws, _, .cons hhd htl, h => by
+      Fir.Proof.ArrVRs A vs ws → Fir.obsList ws = some os → Readback.arrFreeList os = true →
+        Fir.Proof.VRs A vs ws
+  | _, _, _, .nil, _, _ => .nil
+  | v :: vs, w :: ws, _, .cons hhd htl, h, hf => by
     cases ho1 : Fir.obsV w with
     | none => simp [Fir.obsList, ho1] at h
     | some o1 =>
       cases ho2 : Fir.obsList ws with
       | none => simp [Fir.obsList, ho1, ho2] at h
       | some o2 =>
-        exact .cons (arrVR_to_vr_of_obs hhd ho1) (arrVRs_to_vrs_of_obs htl ho2)
+        simp only [Fir.obsList, ho1, ho2, Option.some.injEq] at h
+        subst h
+        simp only [Readback.arrFreeList, Bool.and_eq_true] at hf
+        exact .cons (arrVR_to_vr_of_obs hhd ho1 hf.1) (arrVRs_to_vrs_of_obs htl ho2 hf.2)
 end
 
 /-- Retained value relation for `Fir.lowerArr` (including arrays and partial-application `.erased`). -/
@@ -159,13 +171,14 @@ theorem SourceArrFirWitness.observations {A : Anf.Program} {observation : Option
   exact related.observations.symm.trans observed
 
 theorem SourceArrFirWitness.value {A : Anf.Program} {observation : Obs}
-    {logical : Fir.Val} (witness : SourceArrFirWitness A (some observation) logical) :
+    {logical : Fir.Val} (witness : SourceArrFirWitness A (some observation) logical)
+    (free : Readback.arrFree observation = true) :
     ∃ value, Fir.Proof.VR A value logical ∧ Fir.obsV logical = some observation := by
   obtain ⟨value, observed, related⟩ := witness
   rcases related with hvr | ⟨unobserved, _⟩
   · have hobs : Fir.obsV logical = some observation :=
       (Fir.Proof.arrVR_obs hvr).symm.trans observed
-    exact ⟨value, arrVR_to_vr_of_obs hvr hobs, hobs⟩
+    exact ⟨value, arrVR_to_vr_of_obs hvr hobs free, hobs⟩
   · rw [observed] at unobserved; cases unobserved
 
 end ArrWitness
@@ -531,7 +544,7 @@ theorem returned_view_arr {f : Front} {root : Nat} {logical : Fir.Val}
       | none => simp only [Option.bind_some, viewed, Option.map_none]; exact .stuck
       | some observed =>
         simp only [Option.bind_some, viewed, Option.map_some]
-        obtain ⟨_, related, obsEq⟩ := witness.value
+        obtain ⟨_, related, obsEq⟩ := witness.value (Readback.treeView_arrFree viewed)
         exact .ok (returned.observe related obsEq viewed).symm
 
 theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
@@ -557,7 +570,7 @@ theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
       | none => simp only [Option.bind_some, viewed, Option.map_none]; exact .stuck
       | some observed =>
         simp only [Option.bind_some, viewed, Option.map_some]
-        obtain ⟨_, related, obsEq⟩ := witness.value
+        obtain ⟨_, related, obsEq⟩ := witness.value (Readback.treeView_arrFree viewed)
         exact .ok (arrReturned_observe returned related obsEq viewed).symm
 
 end UnifiedReadback

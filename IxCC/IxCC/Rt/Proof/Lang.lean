@@ -200,7 +200,7 @@ theorem treeTagify_of_tagify {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {o 
   | nat => rw [treeTagify_nat]; exact h
   | ind i =>
     cases o with
-    | nat _ | word _ | bytes _ => simp [tagify] at h
+    | nat _ | word _ | bytes _ | arr _ => simp [tagify] at h
     | ctor cid fs =>
       cases fs with
       | nil => rw [treeTagify_ctor0]; exact h
@@ -376,6 +376,10 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
           rw [ite_eq_left (by simpa using har)]
           rfl
         · cases ht
+    · first
+        | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+        | (simp only [Option.some.injEq] at ho; subst ho)
+      cases ty <;> simp [tagify] at ht
     · cases ho
   | erased =>
     simp only [Own.toFir, Option.some.injEq] at hfv
@@ -406,6 +410,10 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
             simp at hlen
             exact hfl (by rw [← har, ← hlen])
           | cons _ _ => simp [tagify] at ht
+      · first
+          | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+          | (simp only [Option.some.injEq] at ho; subst ho)
+        cases ty <;> simp [tagify] at ht
       · cases ho
     · cases hfv
 
@@ -453,6 +461,10 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
             rw [ite_eq_left (by simpa using har)]
             rfl
           · cases ht
+    · first
+        | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+        | (simp only [Option.some.injEq] at ho; subst ho)
+      cases ty <;> simp [tagify] at ht
     · cases ho
   | erased => simp [Fir.obsV] at ho
 
@@ -622,6 +634,10 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
+        · first
+            | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+            | (simp only [Option.some.injEq] at ho; subst ho)
+          cases ty <;> simp [treeTagify] at ht
         · cases ho
       | erased =>
         simp only [Own.toFir, Option.some.injEq] at hfv
@@ -676,6 +692,10 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
+        · first
+            | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+            | (simp only [Option.some.injEq] at ho; subst ho)
+          cases ty <;> simp [treeTagify] at ht
         · cases ho
       | erased =>
         simp only [Own.toFir, Option.some.injEq] at hfv
@@ -714,6 +734,10 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
                 have har : (b.ctor.arity == fvs.length) = true := by
                   rw [beq_iff_eq, hlen_fvs, hca.arity]
                 rw [ite_eq_left har]
+          · first
+              | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+              | (simp only [Option.some.injEq] at ho; subst ho)
+            cases ty <;> simp [treeTagify] at ht
           · cases ho
         · cases hfv
   intro k v w fv ty o o' hv hfv ho ht

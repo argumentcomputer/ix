@@ -198,12 +198,13 @@ theorem readback_erase_nat {I : Input} {G : Key.GKey → GlobalId → Prop} {n :
 
 mutual
 
-/-- A program-independent observation of a Lam value: literals, and
-constructor trees tagged by the source constructor. -/
+/-- A program-independent observation of a Lam value: literals, constructor
+trees tagged by the source constructor, and arrays as their element lists. -/
 def obsV : Val → Option Obs
   | .lit (.nat n) => some (.nat n)
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
   | .con (.src c) fs => (obsList fs).map (.ctor c)
+  | .con .arr fs => (obsList fs).map .arr
   | _ => none
 
 def obsList : List Val → Option (List Obs)
@@ -214,6 +215,120 @@ def obsList : List Val → Option (List Obs)
     | _, _ => none
 
 end
+
+/-- The elements of an observed `List` spine whose constructors are `nilC` and
+`consC`, as `Val.asList` reads them off the value. -/
+def obsAsList (nilC consC : CId) : Obs → Option (List Obs)
+  | .ctor t [] => if t = nilC then some [] else none
+  | .ctor t [hd, tl] => if t = consC then (obsAsList nilC consC tl).map (hd :: ·) else none
+  | _ => none
+
+theorem obsList_length : ∀ {vs : List Val} {os : List Obs}, obsList vs = some os →
+    os.length = vs.length
+  | [], _, h => by simp only [obsList, Option.some.injEq] at h; subst h; rfl
+  | v :: vs, os, h => by
+    simp only [obsList] at h
+    split at h
+    · next o os' _ hvs =>
+      simp only [Option.some.injEq] at h
+      subst h
+      simp [obsList_length hvs]
+    · cases h
+
+private theorem obsAsList_ctor_none {nilC consC t : CId} {os : List Obs}
+    (h0 : os.length ≠ 0) (h2 : os.length ≠ 2) : obsAsList nilC consC (.ctor t os) = none := by
+  match os, h0, h2 with
+  | [_], _, _ => rfl
+  | _ :: _ :: _ :: _, _, _ => rfl
+
+/-- Reading a `List` spine and observing its elements is observing the spine
+and reading the elements off the observation. -/
+theorem asList_bind_obsList (nilC consC : CId) : ∀ v : Val,
+    (Val.asList (.src nilC) (.src consC) v).bind obsList =
+      (obsV v).bind (obsAsList nilC consC)
+  | .lit (.nat _) => rfl
+  | .lit (.str _) => rfl
+  | .box => rfl
+  | .clos .. => rfl
+  | .con k [] => by
+    cases k with
+    | src c =>
+      by_cases hc : c = nilC
+      · subst hc; simp [Val.asList, obsV, obsList, obsAsList]
+      · simp [Val.asList, obsV, obsList, obsAsList, hc]
+    | clo _ _ => simp [Val.asList, obsV]
+    | arr => simp [Val.asList, obsV, obsList, obsAsList]
+  | .con k [hd, tl] => by
+    have ih := asList_bind_obsList nilC consC tl
+    cases k with
+    | src c =>
+      by_cases hc : c = consC
+      · subst hc
+        simp only [Val.asList, obsV, obsList]
+        cases hh : obsV hd with
+        | none =>
+          cases Val.asList (.src nilC) (.src c) tl <;> simp [obsList, hh]
+        | some o =>
+          cases ht : obsV tl with
+          | none =>
+            rw [ht] at ih
+            cases hl : Val.asList (.src nilC) (.src c) tl with
+            | none => rfl
+            | some xs =>
+              rw [hl] at ih
+              simp only [Option.bind_some] at ih
+              simp [obsList, hh, ih]
+          | some ot =>
+            rw [ht] at ih
+            simp only [Option.bind_some] at ih
+            cases hl : Val.asList (.src nilC) (.src c) tl with
+            | none =>
+              rw [hl] at ih
+              simp only [Option.bind_none] at ih
+              simp [obsAsList, ← ih]
+            | some xs =>
+              rw [hl] at ih
+              simp only [Option.bind_some] at ih
+              cases hxs : obsList xs with
+              | none => rw [hxs] at ih; simp [obsList, hh, hxs, obsAsList, ← ih]
+              | some os => rw [hxs] at ih; simp [obsList, hh, hxs, obsAsList, ← ih]
+      · simp only [Val.asList, Key.CtorKey.src.injEq, hc, ite_false, Option.bind_none, obsV]
+        cases hos : obsList [hd, tl] with
+        | none => rfl
+        | some os =>
+          have hlen := obsList_length hos
+          match os, hlen with
+          | [_, _], _ => simp [obsAsList, hc]
+    | clo _ _ => simp [Val.asList, obsV]
+    | arr =>
+      simp only [Val.asList, reduceCtorEq, ite_false, Option.bind_none, obsV]
+      cases obsList [hd, tl] <;> rfl
+  | .con k [a] => by
+    simp only [Val.asList, Option.bind_none]
+    cases k with
+    | src c =>
+      simp only [obsV]
+      cases hos : obsList [a] with
+      | none => rfl
+      | some os =>
+        simp only [Option.map_some, Option.bind_some]
+        have := obsList_length hos
+        exact (obsAsList_ctor_none (by simp_all) (by simp_all)).symm
+    | clo _ _ => rfl
+    | arr => simp only [obsV]; cases obsList [a] <;> rfl
+  | .con k (a :: b :: c :: rest) => by
+    simp only [Val.asList, Option.bind_none]
+    cases k with
+    | src t =>
+      simp only [obsV]
+      cases hos : obsList (a :: b :: c :: rest) with
+      | none => rfl
+      | some os =>
+        simp only [Option.map_some, Option.bind_some]
+        have := obsList_length hos
+        exact (obsAsList_ctor_none (by simp_all) (by simp_all)).symm
+    | clo _ _ => rfl
+    | arr => simp only [obsV]; cases obsList (a :: b :: c :: rest) <;> rfl
 
 section Obs
 
@@ -262,7 +377,7 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
       simp only [Option.map_some, Option.bind_some, Input.ctorKey, obsV]
       rw [← this]
       rfl
-  | _, _, .arr (c := c) ha hp hmk hls _ _ _ => by
+  | _, _, .arr (c := c) (l := l) (l' := l') (xs' := xs') ha hp hmk hls _ hl hxs => by
     rw [hp.hMk] at hmk; cases hmk
     obtain ⟨_, _, _, hdMk⟩ := hp.dMk
     rw [eraseVal_con, hdMk]
@@ -279,9 +394,15 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
     rw [hp.hNil, hp.hCons]
     dsimp only
     rw [eraseNth_of_getElem? (j := 0) rfl]
-    cases eraseVal I _ with
-    | none => simp [obsV]
+    have ih := vr_obs hl
+    have hsp := asList_bind_obsList hp.cNil hp.cCons l'
+    rw [hxs, Option.bind_some] at hsp
+    simp only [obsV, hsp, ← ih]
+    cases eraseVal I l with
+    | none => rfl
     | some l'' =>
+      have h2 := asList_bind_obsList hp.cNil hp.cCons l''
+      simp only [Option.bind_some, ← h2]
       cases Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [obsV]
   | _, _, .clo .. => by rw [eraseVal]; rfl
   | _, _, .pap .. => by rw [eraseVal]; rfl

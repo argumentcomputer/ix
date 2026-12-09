@@ -29,7 +29,10 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
     have keyEq := Fir.Proof.ofKey_key row
     cases key with
     | clo _ _ => simp [Fir.obsV, keyEq] at hs
-    | arr => simp [Fir.obsV, keyEq] at hs
+    | arr =>
+      simp only [Fir.obsV, keyEq] at hs
+      obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hs
+      cases ty <;> simp [treeView] at ht
     | src cid =>
       simp only [Fir.obsV, keyEq] at hs
       obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
@@ -41,11 +44,11 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
         cases signature : sig.ctor? i c.tag with
         | none => simp [signature] at ht
         | some types =>
-          simp only [signature, bind, Option.bind_some] at ht
+          simp only [signature, Option.bind_some] at ht
           cases fields : fieldsView A.ctors sig types sourceFields with
           | none => simp [fields] at ht
           | some targetFields =>
-            simp only [fields, bind, Option.bind_some, pure, Option.some.injEq] at ht
+            simp only [fields, Option.bind_some, pure, Option.some.injEq] at ht
             subst target
             exact .ctor keyEq (by rw [keyEq]; exact row) signature arity.symm
               (fieldsView_of_vrs related sourceRead fields)
@@ -101,5 +104,48 @@ theorem viewed_readback_region {A : Anf.Program} {sig : Sig} {ty : FoTy}
     Rt.readback sig (regionBytes/8) mem ty word = some target :=
   (source_readback_region (treeView_of_vr related observed viewed)
     heap scanned partition ordered region den represented).2
+
+mutual
+
+/-- No array node anywhere in the observation. -/
+def arrFree : Obs → Bool
+  | .arr _ => false
+  | .ctor _ fs => arrFreeList fs
+  | _ => true
+
+def arrFreeList : List Obs → Bool
+  | [] => true
+  | o :: os => arrFree o && arrFreeList os
+
+end
+
+mutual
+
+/-- The tree view accepts only array-free source observations. -/
+theorem treeView_arrFree {table : List Lam.CtorInfo} {sig : Sig} :
+    ∀ {ty : FoTy} {source target : Obs},
+      treeView table sig ty source = some target → arrFree source = true
+  | _, .nat _, _, _ => rfl
+  | _, .word _, _, _ => rfl
+  | _, .bytes _, _, _ => rfl
+  | ty, .arr _, _, h => by cases ty <;> simp [treeView] at h
+  | .nat, .ctor _ _, _, h => by simp [treeView] at h
+  | .ind _, .ctor _ fields, _, h => by
+    simp only [treeView, bind, Option.bind_eq_some_iff, pure] at h
+    obtain ⟨_, _, _, _, _, hf, _⟩ := h
+    simp only [arrFree]
+    exact fieldsView_arrFree hf
+
+theorem fieldsView_arrFree {table : List Lam.CtorInfo} {sig : Sig} :
+    ∀ {types : List FoTy} {source target : List Obs},
+      fieldsView table sig types source = some target → arrFreeList source = true
+  | _, [], _, _ => rfl
+  | [], _ :: _, _, h => by simp [fieldsView] at h
+  | _ :: _, _ :: _, _, h => by
+    simp only [fieldsView, bind, Option.bind_eq_some_iff, pure] at h
+    obtain ⟨_, hv, _, hvs, _⟩ := h
+    simp only [arrFreeList, treeView_arrFree hv, fieldsView_arrFree hvs, Bool.and_self]
+
+end
 
 end IxCC.Rt.Rc.Procs.Readback
