@@ -228,7 +228,7 @@ theorem verifyBatchBytes_batchRules128Ok {vkBytes claimsBytes proofBytes : ByteA
     exact hshards
   · obtain ⟨key, hk, hkey, -, -⟩ := Pinned.verifyBatchBytesPinned_eq_true hp
     have hpin : key.params.stage1Pinning = true := by
-      simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+      simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1.1
     exact Or.inr ⟨key, hk, hpin, hkey, Pinned.verifyBatchBytesPinned_rowBudget hp hk⟩
 
 /-! ## 2. Monolithic Shared-Log ROM & Tree Union-Bound Headroom Theorems -/
@@ -366,7 +366,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
-/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 

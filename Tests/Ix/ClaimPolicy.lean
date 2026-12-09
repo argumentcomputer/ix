@@ -172,6 +172,36 @@ def statementTests : LSpec.Spec := do
      (Ix.DynamicLink.deEvalDischargedClaim bytes).toOption == some dc &&
      (match refusalDynamicBytes {} bytes with | .ok (some _) => true | _ => false) &&
      (match refusalDynamicBytes { eval := true } bytes with | .ok none => true | _ => false))
+  itBool "Mode 2 partial claims (validators 16/17, F46) are disjoint from 10/11/12/13/14/15 and refused unconditionally"
+    (let ec16 : Ix.DynamicLink.EvalAssumedClaim :=
+       { ctx := mkCtx (), kind := .checkEnv (addr "root"), assumptions := none, evalAssumptions := addr "ev" }
+     let ec17 : Ix.DynamicLink.EvalAssumedClaim :=
+       { ctx := { mkCtx () with bindingAssumed := true }, kind := .checkEnv (addr "root"),
+         assumptions := none, evalAssumptions := addr "ev" }
+     let b16 := Ix.DynamicLink.serEvalMode2PartialClaim ec16
+     let b17 := Ix.DynamicLink.serEvalMode2PartialClaim ec17
+     let linkedPol : Policy :=
+       { everyFlag with
+         allowedLinkedCircuits := #[{
+           vkDigest := addr "vk", entryIdx := 0, codec := .ixonAddrPair,
+           targetConst := addr "t", certConst := addr "c", evalType := addr "ty"
+         }] }
+     ec16.mode2PartialValidator == 16 && ec17.mode2PartialValidator == 17 &&
+     (Ix.DynamicLink.deEvalMode2PartialClaim b16).toOption == some ec16 &&
+     (Ix.DynamicLink.deEvalMode2PartialClaim b17).toOption == some ec17 &&
+     (Ix.Claim.de b16).isOk == false && (Ix.Claim.de b17).isOk == false &&
+     (Ix.DynamicLink.deEvalAssumedClaim b16).isOk == false &&
+     (Ix.DynamicLink.deEvalAssumedClaim b17).isOk == false &&
+     (Ix.DynamicLink.deLinkedClaim b16).isOk == false &&
+     (Ix.DynamicLink.deLinkedClaim b17).isOk == false &&
+     (Ix.DynamicLink.deEvalDischargedClaim b16).isOk == false &&
+     (Ix.DynamicLink.deEvalDischargedClaim b17).isOk == false &&
+     (match refusalDynamicBytes {} b16 with | .ok (some msg) => (msg.splitOn "validator 16").length > 1 | _ => false) &&
+     (match refusalDynamicBytes everyFlag b16 with | .ok (some _) => true | _ => false) &&
+     (match refusalDynamicBytes linkedPol b16 with | .ok (some _) => true | _ => false) &&
+     (match refusalDynamicBytes {} b17 with | .ok (some msg) => (msg.splitOn "validator 17").length > 1 | _ => false) &&
+     (match refusalDynamicBytes everyFlag b17 with | .ok (some _) => true | _ => false) &&
+     (match refusalDynamicBytes linkedPol b17 with | .ok (some _) => true | _ => false))
   itBool "  and a compressed one notes the outer wrap (or withholds theorem on --dev-keys / --dev-srs)"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
       ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",

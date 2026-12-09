@@ -92,16 +92,16 @@ private def remainingAssumptions (left right : CheckEnvTrees) : Array Address :=
   let toSet (addrs : Array Address) : Std.HashSet Address :=
     addrs.foldl (fun set addr => set.insert addr) {}
   let leftSubjects := toSet left.subjects.leaves
-  let rightSubjects := toSet right.subjects.leaves
   let leftAsm := toSet (assumptionLeaves left)
   let rightAsm := toSet (assumptionLeaves right)
   let mut remaining := #[]
   for candidate in assumptionCandidates left right do
     let inLeftAsm := leftAsm.contains candidate
     let inRightAsm := rightAsm.contains candidate
+    -- Unidirectional DAG discharge (F52): left assumptions stay (`AL ⊆ Aout`);
+    -- only right-only assumptions owned by `left.subjects` are discharged (`AR \ Aout ⊆ SL`).
     let discharged :=
-      if inLeftAsm && !inRightAsm then rightSubjects.contains candidate
-      else if inRightAsm && !inLeftAsm then leftSubjects.contains candidate
+      if inRightAsm && !inLeftAsm then leftSubjects.contains candidate
       else false
     unless discharged do remaining := remaining.push candidate
   return remaining
@@ -142,10 +142,7 @@ def structuralPathAdvice (left right _output : CheckEnvTrees) :
     let inLeftAsm := left.assumptions.any (·.contains candidate)
     let inRightAsm := right.assumptions.any (·.contains candidate)
     let path? :=
-      if inLeftAsm && !inRightAsm then
-        (right.subjects.merkleProof candidate).map fun p =>
-          p.push (left.subjects.root, true)
-      else if inRightAsm && !inLeftAsm then
+      if inRightAsm && !inLeftAsm then
         (left.subjects.merkleProof candidate).map fun p =>
           p.push (right.subjects.root, false)
       else

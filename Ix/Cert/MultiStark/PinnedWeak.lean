@@ -74,7 +74,7 @@ theorem verifyBatchBytesPinnedQ_of {qlog : Circuit Goldilocks → Nat}
     (hst : (aiurProfile key).statementAdmitted sys expected msgs = true) :
     verifyBatchBytesPinnedQ qlog vkBytes claimsBytes messagesBytes proofBytes = true := by
   have hpin : key.params.stage1Pinning = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1.1
   have hfri : sys.fri = (aiurProfile key).fri := by
     have hb' : Pinned.pinnedBuild key = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
     exact buildSystem_fri hb'

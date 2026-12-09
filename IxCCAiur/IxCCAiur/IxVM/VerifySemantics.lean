@@ -2143,14 +2143,14 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
           ⟨recBytes, recPC, hr, hp, rfl⟩⟩
 
 private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
-    {blockAddr : DigestWords} {st : LoadedEnv}
+    {blockAddr : DigestWords} {st : LoadedEnv} {asmSet : AddrNatTrie}
     (hinv : LoadedEnvInv s st)
     (hnoRole : ModelKeysNoRoleBound rt st.modelKeys) :
-    LoadedEnvInv s (loadModelAdviceStore s rt blockAddr st).st ∧
-    (loadModelAdviceStore s rt blockAddr st).st.orderSet = st.orderSet ∧
-    ModelKeysNoRoleBound rt (loadModelAdviceStore s rt blockAddr st).st.modelKeys ∧
-    (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st).nextWork) := by
-  suffices ∀ res, loadModelAdviceStore s rt blockAddr st = res →
+    LoadedEnvInv s (loadModelAdviceStore s rt blockAddr st asmSet).st ∧
+    (loadModelAdviceStore s rt blockAddr st asmSet).st.orderSet = st.orderSet ∧
+    ModelKeysNoRoleBound rt (loadModelAdviceStore s rt blockAddr st asmSet).st.modelKeys ∧
+    (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st asmSet).nextWork) := by
+  suffices ∀ res, loadModelAdviceStore s rt blockAddr st asmSet = res →
       LoadedEnvInv s res.st ∧
       res.st.orderSet = st.orderSet ∧
       ModelKeysNoRoleBound rt res.st.modelKeys ∧
@@ -2173,6 +2173,10 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
       · rw [hmod] at hres; cases hres; exact hfail
       · rw [hmod] at hres; cases hres; exact hfail
       · rw [hmod] at hres; dsimp only at hres
+        cases hnd : (wMutConstsNoDefn ms && !mutsHasRecr ms) with
+        | false => rw [hnd] at hres; cases hres; exact hfail
+        | true =>
+        rw [hnd] at hres; dsimp only at hres
         cases hreadAdv : s.readAdvice blockAddr with
         | none => rw [hreadAdv] at hres; cases hres; exact hfail
         | some payloadBytes =>
@@ -2190,6 +2194,10 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
               rename_i recC st1 recDeps hrecLoad
               obtain ⟨hinv1, hord1, hmk1Eq, hrecAuth⟩ := loadModelRecLoad_sound hinv hrecLoad
               have hnoRole1 : ModelKeysNoRoleBound rt st1.modelKeys := hmk1Eq.symm ▸ hnoRole
+              split at hres; · cases hres; exact hfail
+              split at hres; · cases hres; exact hfail
+              split at hres; · cases hres; exact hfail
+              split at hres; · cases hres; exact hfail
               cases hFirst : findFirstIndc 0 ms with
               | none => rw [hFirst] at hres; cases hres; exact hfail
               | some firstPair =>
@@ -2443,13 +2451,13 @@ theorem collectStoreFuel_selfContained_authStrict
         | tail _ htl => exact hent a e htl
     | checkModel addr =>
       dsimp only at h
-      set mStep := loadModelAdviceStore s rt addr st
+      set mStep := loadModelAdviceStore s rt addr st asmSet
       cases hmok : mStep.ok with
       | false => rw [hmok] at h; exact nomatch h
       | true =>
         rw [hmok] at h; dsimp only at h
         obtain ⟨hinv1, hord1, hnoRole1, hnoExit⟩ :=
-          loadModelAdviceStore_authStrict (s := s) (rt := rt) (blockAddr := addr) hinv hnoRole
+          loadModelAdviceStore_authStrict (s := s) (rt := rt) (blockAddr := addr) (asmSet := asmSet) hinv hnoRole
         have hvis1 : VisitedAuthStrict s visiting mStep.st := by
           intro a ha
           rw [hord1] at ha
@@ -3255,7 +3263,8 @@ private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory 
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -3268,7 +3277,7 @@ private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory 
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
@@ -3733,6 +3742,10 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
   cases hmod : addrDigestLookup st.modelRecBlocks blockAddr with
   | some recBlock =>
     rw [hmod] at h; dsimp only at h
+    cases hhr : mutsHasRecr ms with
+    | true => rw [hhr] at h; exact nomatch h
+    | false =>
+    rw [hhr] at h; dsimp only at h
     cases hallm : allIndOwnedRecsMatchBlock blake3PureWords st blockAddr recBlock 0 ms with
     | false => rw [hallm] at h; exact nomatch h
     | true =>
@@ -3957,7 +3970,15 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
   dsimp only at h
   split at h; · exact nomatch h
   rename_i ds' pre1 hbl
-  cases h
+  have hdsEq : ds = ds' := by
+    split at h
+    · cases h; rfl
+    · split at h
+      · exact nomatch h
+      · split at h
+        · cases h; rfl
+        · exact nomatch h
+  subst hdsEq
   have hrevInv : ∀ d ∈ ([] : List (Declaration .anon)), DeclFromLoaded rt st d :=
     fun _ hm => nomatch hm
   generalize (.empty : AddrNatTrie) = emitted at hbl

@@ -402,20 +402,28 @@ module Aggregation {
     }
 
   fn aggr_assert_difference(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>,
-        subjects: Lists::List<Bytes::AddressRef>, output: Lists::List<Bytes::AddressRef>) -> () {
+        left_subjects: Lists::List<Bytes::AddressRef>, output: Lists::List<Bytes::AddressRef>) -> () {
       match aggr_next_assumption(left, right) {
         AggrNextAssumption::Done => {
           let Lists::Node::Nil = (*(output));
           () } ,
-        AggrNextAssumption::More(candidate, _source, left_rest, right_rest) => {
-          let (discharged, subject_rest) = aggr_seek_subject(candidate, subjects);
-          match discharged {
-            1 => {  aggr_assert_difference(left_rest, right_rest, subject_rest, output) } ,
+        AggrNextAssumption::More(candidate, source, left_rest, right_rest) => {
+          match Fields::is_zero(source - 2) {
+            1 => {
+              let (discharged, subject_rest) = aggr_seek_subject(candidate, left_subjects);
+              match discharged {
+                1 => {  aggr_assert_difference(left_rest, right_rest, subject_rest, output) } ,
+                _ => {
+                  let Lists::Node::Cons(actual, output_rest) = (*(output));
+                  assert_eq!(Bytes::address_eq(candidate, actual), 1,
+                    "aggr: outstanding assumption mismatch");
+                  aggr_assert_difference(left_rest, right_rest, subject_rest, output_rest) } ,
+              } } ,
             _ => {
               let Lists::Node::Cons(actual, output_rest) = (*(output));
               assert_eq!(Bytes::address_eq(candidate, actual), 1,
                 "aggr: outstanding assumption mismatch");
-              aggr_assert_difference(left_rest, right_rest, subject_rest, output_rest) } ,
+              aggr_assert_difference(left_rest, right_rest, left_subjects, output_rest) } ,
           } } ,
       }
     }
@@ -459,28 +467,15 @@ module Aggregation {
           let (last_side, s1) = aggr_read_byte(last_step);
           let (last_sibling, stop) = aggr_read_address(s1);
           let Lists::Node::Nil = (*(stop));
-          match source {
-            0 => {
-              assert_eq!(UInt8::to_field(last_side), 0,
-                "aggr structural: left assumption must be discharged by right child");
-              assert_eq!(Bytes::address_eq(last_sibling, left_root), 1,
-                "aggr structural: final step sibling is not left subject root");
-              assert_eq!(Bytes::address_eq(child_actual, right_root), 1,
-                "aggr structural: assumption path does not reach right subject root");
-              1 } ,
-            2 => {
-              assert_eq!(UInt8::to_field(last_side), 1,
-                "aggr structural: right assumption must be discharged by left child");
-              assert_eq!(Bytes::address_eq(last_sibling, right_root), 1,
-                "aggr structural: final step sibling is not right subject root");
-              assert_eq!(Bytes::address_eq(child_actual, left_root), 1,
-                "aggr structural: assumption path does not reach left subject root");
-              1 } ,
-            _ => {
-              assert_eq!(0, 1,
-                "aggr structural: shared assumption cannot be discharged");
-              0 } ,
-          } } ,
+          assert_eq!(source, 2,
+            "aggr structural: only right-only assumptions may be discharged by left child");
+          assert_eq!(UInt8::to_field(last_side), 1,
+            "aggr structural: right assumption must be discharged by left child");
+          assert_eq!(Bytes::address_eq(last_sibling, right_root), 1,
+            "aggr structural: final step sibling is not right subject root");
+          assert_eq!(Bytes::address_eq(child_actual, left_root), 1,
+            "aggr structural: assumption path does not reach left subject root");
+          1 } ,
       }
     }
 
@@ -775,7 +770,7 @@ module Aggregation {
       aggr_assert_disjoint(right_subjects, right_assumptions);
       aggr_assert_disjoint_union(left_subjects, right_subjects, output_subjects);
       aggr_assert_difference(left_assumptions, right_assumptions,
-        output_subjects, output_assumptions);
+        left_subjects, output_assumptions);
       ()
     }
 
@@ -955,11 +950,12 @@ module Aggregation {
       let expected_root = aggr_node_hash(left_root, right_root);
       assert_eq!(Bytes::address_eq(output_root, expected_root), 1,
         "aggr cross-binding: output subject root is not nodeHash(left, right)");
-      let left_assumptions = aggr_load_optional_tree(left_asm);
-      let right_assumptions = aggr_load_optional_tree(right_asm);
-      let output_assumptions = aggr_load_optional_tree(output_asm);
-      aggr_assert_structural_difference(left_assumptions, right_assumptions,
-        left_root, right_root, output_assumptions);
+      assert_eq!(aggr_opt_address_eq(left_asm, Options::Option::None), 1,
+        "aggr cross-binding: left child must have no typing assumptions");
+      assert_eq!(aggr_opt_address_eq(right_asm, Options::Option::None), 1,
+        "aggr cross-binding: right child must have no typing assumptions");
+      assert_eq!(aggr_opt_address_eq(output_asm, Options::Option::None), 1,
+        "aggr cross-binding: output claim must have no typing assumptions");
       ()
     }
 
@@ -1258,6 +1254,7 @@ module Aggregation {
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, _tlimbs, circuits, _commit, _prep_indices) = sys;
       assert_eq!(StarkVerifier::assert_closure_widths_ok(circuits, headers, messages), 1);
+      assert_eq!(StarkVerifier::assert_no_forbidden_memseg(circuits), 1);
       assert_eq!(StarkVerifier::assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let (_z0, lch, fch, _input) = StarkVerifier::batch_challenges(sys, headers, messages, pinned);
       let total = StarkVerifier::messages_acc(r, messages, lch, fch);
@@ -1630,6 +1627,16 @@ module Aggregation {
           let Lists::Node::Nil = (*(stop));
           (tag, (spec, binding, axioms, validator), target, assumptions,
             eval_asm, Options::Option::Some(linked_root)) } ,
+        16 => {
+          let (eval_asm, stop) = aggr_read_address(s);
+          let Lists::Node::Nil = (*(stop));
+          (tag, (spec, binding, axioms, validator), target, assumptions,
+            eval_asm, Options::Option::None) } ,
+        17 => {
+          let (eval_asm, stop) = aggr_read_address(s);
+          let Lists::Node::Nil = (*(stop));
+          (tag, (spec, binding, axioms, validator), target, assumptions,
+            eval_asm, Options::Option::None) } ,
       }
     }
 
@@ -1649,31 +1656,38 @@ module Aggregation {
       let (axioms, s) = aggr_get_opt_address(s);
       let (target, s) = aggr_read_address(s);
       let (assumptions, s) = aggr_get_opt_address(s);
-      let linked_val = match c0_validator {
-        10 => {  12 } ,
-        11 => {  13 } ,
-        12 => {  12 } ,
-        13 => {  13 } ,
+      let ba = match c0_validator {
+        10 => {  0 } ,
+        11 => {  1 } ,
+        12 => {  0 } ,
+        13 => {  1 } ,
+        16 => {  0 } ,
+        17 => {  1 } ,
       };
+      let linked_val = 12 + ba;
+      let mode2_partial_val = 16 + ba;
+      let mode2_final_val = 14 + ba;
       match Fields::is_zero(out_validator - linked_val) {
         1 => {
+          assert_eq!(Fields::is_zero(c0_validator - mode2_partial_val), 0,
+            "aggr discharge eval: Mode 2 partial claim (validator 16/17) cannot transition to linked validator 12/13");
           let (eval_opt, s1) = aggr_get_opt_address(s);
           let (linked_root, stop) = aggr_read_address(s1);
           let Lists::Node::Nil = (*(stop));
           ((spec, binding, axioms, out_validator), target, assumptions,
             eval_opt, Options::Option::Some(linked_root)) } ,
         _ => {
-          assert_eq!((c0_validator - 10) * (c0_validator - 11), 0,
+          assert_eq!(Fields::is_zero(c0_validator - linked_val), 0,
             "aggr discharge eval: linked claim (validator 12/13) cannot transition to unlinked validator");
-          match Fields::is_zero(out_validator - c0_validator) {
+          match Fields::is_zero(out_validator - mode2_partial_val) {
             1 => {
               let (eval_asm, stop) = aggr_read_address(s);
               let Lists::Node::Nil = (*(stop));
               ((spec, binding, axioms, out_validator), target, assumptions,
                 Options::Option::Some(eval_asm), Options::Option::None) } ,
             _ => {
-              assert_eq!(out_validator, c0_validator + 4,
-                "aggr discharge eval: full unlinked discharge must transition validator 10->14 or 11->15");
+              assert_eq!(out_validator, mode2_final_val,
+                "aggr discharge eval: full Mode 2 discharge must transition validator 10/16->14 or 11/17->15");
               let Lists::Node::Nil = (*(s));
               ((spec, binding, axioms, out_validator), target, assumptions,
                 Options::Option::None, Options::Option::None) } ,
@@ -1987,6 +2001,10 @@ module Aggregation {
       -- (`0xE8 0x0F`) into `out_linked_opt` under validators `12`/`13` (NEVER `3`/`4`).
       match UInt8::to_field(c1_tag) {
         228 => {
+          assert_eq!(aggr_opt_address_eq(c0_linked_opt, Options::Option::None), 1,
+            "aggr discharge eval: Mode 2 cannot discharge a linked claim (validator 12/13)");
+          assert_eq!(aggr_opt_address_eq(out_linked_opt, Options::Option::None), 1,
+            "aggr discharge eval: Mode 2 cannot emit a linked claim (validator 12/13)");
           let (c1_ctx, const_addr, c1_asm) = aggr_parse_check(c1_bytes);
           let (c1_spec, c1_binding, c1_axioms, c1_val) = c1_ctx;
           assert_eq!(c1_val, 3,
@@ -1998,7 +2016,6 @@ module Aggregation {
           assert_eq!(aggr_opt_address_eq(c1_asm, Options::Option::None), 1,
             "aggr discharge eval: check child must be unconditional");
           aggr_verify_eq_check_record(const_addr, c0_binding, leaf_lhs, leaf_rhs, leaf_typ);
-          aggr_assert_linked_merge(c0_linked_opt, Options::Option::None, out_linked_opt);
           aggr_assert_axioms_merge(c0_axioms, c1_axioms, out_axioms) } ,
         232 => {
           assert_eq!(kind1, 1,

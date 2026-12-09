@@ -102,13 +102,14 @@ structure LeafValid (Checked : α → Prop) (Dep : α → α → Prop)
   /-- Every direct dependency of an owned subject is either owned or assumed. -/
   closed : ∀ x y, S x → Dep x y → S y ∨ A y
 
-/-- The binary cross-discharge relation verified by `aggr_pair`,
-`aggr_pair_structural`, and `aggr_cross_binding`. -/
+/-- The unidirectional DAG-ordered discharge relation verified by `aggr_pair`
+and `aggr_pair_structural` (F52): left assumptions are ALWAYS preserved (`AL ⊆ Aout`);
+only right assumptions absent from `Aout` may be discharged against `SL` (`AR \ Aout ⊆ SL`). -/
 structure JoinRel (SL AL SR AR Sout Aout : α → Prop) : Prop where
   /-- Output subjects are the union of the children's subjects. -/
   subjects_iff : ∀ x, Sout x ↔ SL x ∨ SR x
-  /-- A left assumption absent from `Aout` must be discharged by `SR`. -/
-  discharge_left : ∀ x, AL x → ¬ Aout x → SR x
+  /-- Left assumptions are never discharged against right subjects (`AL ⊆ Aout`). -/
+  left_preserved : ∀ x, AL x → Aout x
   /-- A right assumption absent from `Aout` must be discharged by `SL`. -/
   discharge_right : ∀ x, AR x → ¬ Aout x → SL x
   /-- Every output assumption originates from at least one child. -/
@@ -153,14 +154,12 @@ theorem join_discharged_subject_checked
     {Checked : α → Prop} {Dep : α → α → Prop}
     {SL AL SR AR Sout Aout : α → Prop}
     (hL : AggrDerivation Checked Dep SL AL)
-    (hR : AggrDerivation Checked Dep SR AR)
+    (_hR : AggrDerivation Checked Dep SR AR)
     (hJoin : JoinRel SL AL SR AR Sout Aout) :
     ∀ x, (AL x ∨ AR x) → ¬ Aout x → Sout x ∧ Checked x := by
   intro x hAsm hNotOut
   rcases hAsm with hAL | hAR
-  · have hSR : SR x := hJoin.discharge_left x hAL hNotOut
-    exact ⟨(hJoin.subjects_iff x).mpr (.inr hSR),
-      aggrDerivation_subject_checked hR x hSR⟩
+  · exact False.elim (hNotOut (hJoin.left_preserved x hAL))
   · have hSL : SL x := hJoin.discharge_right x hAR hNotOut
     exact ⟨(hJoin.subjects_iff x).mpr (.inl hSL),
       aggrDerivation_subject_checked hL x hSL⟩
@@ -181,10 +180,7 @@ theorem aggrDerivation_closed_union
     rcases (hJoin.subjects_iff x).mp hx with hxL | hxR
     · rcases ihL x y hxL hDep with hSL | hAL
       · exact .inl ((hJoin.subjects_iff y).mpr (.inl hSL))
-      · rcases Classical.em _ with hAout | hAout
-        · exact .inr hAout
-        · exact .inl ((hJoin.subjects_iff y).mpr
-            (.inr (hJoin.discharge_left y hAL hAout)))
+      · exact .inr (hJoin.left_preserved y hAL)
     · rcases ihR x y hxR hDep with hSR | hAR
       · exact .inl ((hJoin.subjects_iff y).mpr (.inr hSR))
       · rcases Classical.em _ with hAout | hAout
@@ -228,14 +224,11 @@ theorem aggrDerivation_sound
 into `Aout = ∅`. -/
 theorem joinRel_rejects_duplicate_discharge
     {S A Sout Aout : α → Prop}
-    (hDisjoint : ∀ x, S x → ¬ A x)
+    (_hDisjoint : ∀ x, S x → ¬ A x)
     (hJoin : JoinRel S A S A Sout Aout)
     {x : α} (hx : A x) :
-    Aout x := by
-  apply Classical.byContradiction
-  intro hNotOut
-  have hS : S x := hJoin.discharge_left x hx hNotOut
-  exact hDisjoint x hS hx
+    Aout x :=
+  hJoin.left_preserved x hx
 
 /-! ## All 19 Aggregation Shapes (`0..18`) + `A7` Axiom-Set Matching
 
@@ -478,6 +471,8 @@ inductive ValidatorMode (δ : Type u) where
   | bindingLinked (b : δ)
   | evalDischarged (b : δ)
   | bindingEvalDischarged (b : δ)
+  | evalMode2Partial (b : δ)
+  | bindingEvalMode2Partial (b : δ)
   deriving BEq, DecidableEq, Repr
 
 def ValidatorMode.bindingOf : ValidatorMode δ → δ
@@ -490,6 +485,8 @@ def ValidatorMode.bindingOf : ValidatorMode δ → δ
   | .bindingLinked b => b
   | .evalDischarged b => b
   | .bindingEvalDischarged b => b
+  | .evalMode2Partial b => b
+  | .bindingEvalMode2Partial b => b
 
 def ValidatorMode.validatorCode : ValidatorMode δ → UInt8
   | .validated _ => 3
@@ -501,20 +498,24 @@ def ValidatorMode.validatorCode : ValidatorMode δ → UInt8
   | .bindingLinked _ => 13
   | .evalDischarged _ => 14
   | .bindingEvalDischarged _ => 15
+  | .evalMode2Partial _ => 16
+  | .bindingEvalMode2Partial _ => 17
 
 /-- Binding validity precondition required by a validator mode:
-validators `3`, `5`, `10`, `12`, `14` already validated their binding (`True`), whereas
-validators `4`, `11`, `13`, `15` assume `BindingValid b`. -/
+validators `3`, `5`, `10`, `12`, `14`, `16` already validated their binding (`True`), whereas
+validators `4`, `11`, `13`, `15`, `17` assume `BindingValid b`. -/
 def ValidatorMode.bindingCond (BindingValid : δ → Prop) : ValidatorMode δ → Prop
   | .validated _ => True
   | .literalClass _ => True
   | .evalAssumed _ => True
   | .linked _ => True
   | .evalDischarged _ => True
+  | .evalMode2Partial _ => True
   | .assumedBinding b => BindingValid b
   | .bindingEvalAssumed b => BindingValid b
   | .bindingLinked b => BindingValid b
   | .bindingEvalDischarged b => BindingValid b
+  | .bindingEvalMode2Partial b => BindingValid b
 
 /-- Whether a validator mode has already discharged its binding with zero linked
 circuits (standard validators `3` or `5`). -/
@@ -531,32 +532,62 @@ def ValidatorMode.isLinked : ValidatorMode δ → Bool
   | _ => false
 
 /-- Whether a validator mode may serve as child 0 of Shape 18 (`aggr_discharge_eval`),
-carrying remaining `evalAssumptions` (validators `10`, `11`, `12`, `13`). -/
+carrying remaining `evalAssumptions` (validators `10`, `11`, `12`, `13`, `16`, `17`). -/
 def ValidatorMode.canDischargeEval : ValidatorMode δ → Bool
   | .evalAssumed _ => true
   | .bindingEvalAssumed _ => true
   | .linked _ => true
   | .bindingLinked _ => true
+  | .evalMode2Partial _ => true
+  | .bindingEvalMode2Partial _ => true
   | _ => false
 
+/-- Validator transition when Shape 18 Mode 2 (`@Eq` `Claim.check`) partially discharges
+an `evalAssumption` with remaining eval assumptions (F46 pure segregation: `10 → 16`,
+`11 → 17`, `16 → 16`, `17 → 17`). Linked validators `12`/`13` return `none` and can NEVER
+enter Mode 2! -/
+def ValidatorMode.toMode2Partial : ValidatorMode δ → Option (ValidatorMode δ)
+  | .evalAssumed b => some (.evalMode2Partial b)
+  | .bindingEvalAssumed b => some (.bindingEvalMode2Partial b)
+  | .evalMode2Partial b => some (.evalMode2Partial b)
+  | .bindingEvalMode2Partial b => some (.bindingEvalMode2Partial b)
+  | _ => none
+
 /-- Validator transition when Shape 18 Mode 2 (`@Eq` `Claim.check`) discharges the
-final `evalAssumption` with ZERO linked circuits (`10 → 14` and `11 → 15`,
+final `evalAssumption` with ZERO linked circuits (`10/16 → 14` and `11/17 → 15`,
 strictly disjoint from direct validators `3`/`4`).
 Validators `12`/`13` return `none` and can NEVER transition to unlinked modes. -/
 def ValidatorMode.dischargeAllEvals : ValidatorMode δ → Option (ValidatorMode δ)
   | .evalAssumed b => some (.evalDischarged b)
   | .bindingEvalAssumed b => some (.bindingEvalDischarged b)
+  | .evalMode2Partial b => some (.evalDischarged b)
+  | .bindingEvalMode2Partial b => some (.bindingEvalDischarged b)
   | _ => none
 
 /-- Validator transition when Shape 18 Mode 3a (`DynamicLinkStatement`) discharges
 an `evalAssumption` and records a `LinkedCircuitEntry` into `linkedCircuits`:
-`10 → 12`, `11 → 13`, `12 → 12`, `13 → 13` (NEVER `3` or `4`). -/
+`10 → 12`, `11 → 13`, `12 → 12`, `13 → 13` (NEVER `3` or `4`, and NEVER from Mode 2
+partial validators `16`/`17`!). -/
 def ValidatorMode.toLinkedMode : ValidatorMode δ → Option (ValidatorMode δ)
   | .evalAssumed b => some (.linked b)
   | .bindingEvalAssumed b => some (.bindingLinked b)
   | .linked b => some (.linked b)
   | .bindingLinked b => some (.bindingLinked b)
   | _ => none
+
+theorem validatorMode_toMode2Partial_props {mode outMode : ValidatorMode δ}
+    (h : mode.toMode2Partial = some outMode) :
+    mode.isLinked = false ∧
+    outMode.isLinked = false ∧
+    (outMode.validatorCode = 16 ∨ outMode.validatorCode = 17) ∧
+    outMode.toLinkedMode = none ∧
+    outMode.bindingOf = mode.bindingOf ∧
+    ∀ (BindingValid : δ → Prop), outMode.bindingCond BindingValid → mode.bindingCond BindingValid := by
+  cases mode <;> simp [ValidatorMode.toMode2Partial] at h
+  · subst h; exact ⟨rfl, rfl, Or.inl rfl, rfl, rfl, fun _ _ => trivial⟩
+  · subst h; exact ⟨rfl, rfl, Or.inr rfl, rfl, rfl, fun _ hb => hb⟩
+  · subst h; exact ⟨rfl, rfl, Or.inl rfl, rfl, rfl, fun _ _ => trivial⟩
+  · subst h; exact ⟨rfl, rfl, Or.inr rfl, rfl, rfl, fun _ hb => hb⟩
 
 theorem validatorMode_toLinkedMode_props {mode outMode : ValidatorMode δ}
     (h : mode.toLinkedMode = some outMode) :
@@ -581,6 +612,8 @@ theorem validatorMode_dischargeAllEvals_distinct {mode outMode : ValidatorMode �
     outMode.validatorCode ≠ 3 ∧ outMode.validatorCode ≠ 4 ∧
     (outMode.validatorCode = 14 ∨ outMode.validatorCode = 15) := by
   cases mode <;> simp [ValidatorMode.dischargeAllEvals] at h
+  · subst h; exact ⟨by simp [ValidatorMode.validatorCode], by simp [ValidatorMode.validatorCode], Or.inl rfl⟩
+  · subst h; exact ⟨by simp [ValidatorMode.validatorCode], by simp [ValidatorMode.validatorCode], Or.inr rfl⟩
   · subst h; exact ⟨by simp [ValidatorMode.validatorCode], by simp [ValidatorMode.validatorCode], Or.inl rfl⟩
   · subst h; exact ⟨by simp [ValidatorMode.validatorCode], by simp [ValidatorMode.validatorCode], Or.inr rfl⟩
 
@@ -668,7 +701,7 @@ inductive AggrNodeStmt (α β γ δ ε κ ι : Type) where
   | evalDischargerStmt (b : δ) (Ax : β → Prop) (e : γ)
 
 /-- Complete inductive derivation tree over ALL 19 aggregation shapes (`0..18`).
-Shape 18 Mode 2 (`dischargeEvalStep` / `dischargeEvalAll` / `dischargeEvalLinkedFinal`)
+Shape 18 Mode 2 (`dischargeEvalStep` / `dischargeEvalAll`)
 discharges an `EvalAssumption` via a kernel `@Eq` `Claim.check`; Shape 18 Mode 3a
 (`dischargeEvalViaDynamicLink`) discharges an `EvalAssumption` via a Shape 17
 `DynamicLinkStatement` ONLY by recording its `LinkedCircuitEntry` into `LinkedAfter`
@@ -734,18 +767,19 @@ inductive AggrDerivation19 (sem : AggrSemantics α β γ δ ε κ ι)
       AggrDerivation19 sem batchClaim (.bindingStmt b) →
       AggrDerivation19 sem batchClaim (.checkEnv (.validated b) S A Ax (fun _ => False) (fun _ => False))
   /-- Shape `15`: cross-binding structural join under a shared 13-role literal class `k`
-  (`validator ∈ {3, 5} → 5`) with `A7` axiom merge. -/
+  (`validator ∈ {3, 5} → 5`) with `A7` axiom merge and CLOSED assumptions (`AL = AR = Aout = ∅`,
+  closing F55 & F57 so assumptions are never discharged across distinct role bindings). -/
   | crossBinding {modeL modeR : ValidatorMode δ} {k : δ}
-      {SL AL AxL SR AR AxR Sout Aout AxOut} :
-      AggrDerivation19 sem batchClaim (.checkEnv modeL SL AL AxL (fun _ => False) (fun _ => False)) →
-      AggrDerivation19 sem batchClaim (.checkEnv modeR SR AR AxR (fun _ => False) (fun _ => False)) →
+      {SL AxL SR AxR Sout AxOut} :
+      AggrDerivation19 sem batchClaim (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
+      AggrDerivation19 sem batchClaim (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
       modeL.isBindingDischarged = true →
       modeR.isBindingDischarged = true →
       (modeL = .literalClass k ∨ sem.LiteralClassOf modeL.bindingOf k) →
       (modeR = .literalClass k ∨ sem.LiteralClassOf modeR.bindingOf k) →
-      StructuralJoinRel SL AL SR AR Sout Aout →
+      (∀ x, Sout x ↔ SL x ∨ SR x) →
       AxiomMergeRel AxL AxR AxOut →
-      AggrDerivation19 sem batchClaim (.checkEnv (.literalClass k) Sout Aout AxOut (fun _ => False) (fun _ => False))
+      AggrDerivation19 sem batchClaim (.checkEnv (.literalClass k) Sout (fun _ => False) AxOut (fun _ => False) (fun _ => False))
   /-- Shape `16`: catalog union of two unconditional, unlinked `CheckEnv` or `Catalog` children. -/
   | catalogJoin {membersL membersR membersOut : (δ × (α → Prop) × (β → Prop)) → Prop}
       {stmtL stmtR : AggrNodeStmt α β γ δ ε κ ι} :
@@ -766,16 +800,17 @@ inductive AggrDerivation19 (sem : AggrSemantics α β γ δ ε κ ι)
       sem.DynamicLinkValid stmt →
       AggrDerivation19 sem batchClaim (.dynamicLinkStmt stmt)
   /-- Shape `18` Mode 2 (partial step): discharge one `EvalAssumption` leaf `e₀` via an
-  `@Eq` `Claim.check`, preserving `mode ∈ {10, 11, 12, 13}` and `Linked`, and merging axioms. -/
-  | dischargeEvalStep {mode : ValidatorMode δ} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter Linked e₀} :
-      mode.canDischargeEval = true →
-      AggrDerivation19 sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
+  `@Eq` `Claim.check` on an unlinked claim (`10/16 → 16`, `11/17 → 17`), merging axioms.
+  Strictly segregated from Mode 3a linked validators `12`/`13` (F46). -/
+  | dischargeEvalStep {mode outMode : ValidatorMode δ} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter e₀} :
+      mode.toMode2Partial = some outMode →
+      AggrDerivation19 sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
       AggrDerivation19 sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       EvalRemoveRel EvalBefore EvalAfter e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AggrDerivation19 sem batchClaim (.checkEnv mode S A AxOut EvalAfter Linked)
+      AggrDerivation19 sem batchClaim (.checkEnv outMode S A AxOut EvalAfter (fun _ => False))
   /-- Shape `18` Mode 2 (final unlinked step): discharge the last `EvalAssumption` leaf `e₀`
-  via an `@Eq` `Claim.check` when `Linked = ∅`, transitioning validator `10 → 14` or `11 → 15`. -/
+  via an `@Eq` `Claim.check` when `Linked = ∅`, transitioning validator `10/16 → 14` or `11/17 → 15`. -/
   | dischargeEvalAll {mode outMode : ValidatorMode δ} {S A Ax₀ Ax₁ AxOut EvalBefore e₀} :
       mode.dischargeAllEvals = some outMode →
       AggrDerivation19 sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
@@ -783,16 +818,6 @@ inductive AggrDerivation19 (sem : AggrSemantics α β γ δ ε κ ι)
       EvalRemoveRel EvalBefore (fun _ => False) e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
       AggrDerivation19 sem batchClaim (.checkEnv outMode S A AxOut (fun _ => False) (fun _ => False))
-  /-- Shape `18` Mode 2 (final linked step): discharge the last `EvalAssumption` leaf `e₀`
-  via an `@Eq` `Claim.check` when ALREADY in linked mode (`validator ∈ {12, 13}`); stays in
-  `mode ∈ {12, 13}` with `Linked` preserved (NEVER transitions to `3`/`4`). -/
-  | dischargeEvalLinkedFinal {mode : ValidatorMode δ} {S A Ax₀ Ax₁ AxOut EvalBefore Linked e₀} :
-      mode.isLinked = true →
-      AggrDerivation19 sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
-      AggrDerivation19 sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
-      EvalRemoveRel EvalBefore (fun _ => False) e₀ →
-      AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AggrDerivation19 sem batchClaim (.checkEnv mode S A AxOut (fun _ => False) Linked)
   /-- Shape `18` Mode 3a (`DynamicLinkStatement`): discharge `e₀` via a Shape 17 child,
   ALWAYS transitioning to linked mode (`10 → 12`, `11 → 13`, `12 → 12`, `13 → 13`) and
   recording `entry` into `LinkedAfter` via `LinkedMergeRel` (NEVER emits validator `3`/`4`). -/
@@ -837,6 +862,8 @@ private theorem validatorMode_bindingOf_dischargeAll {mode outMode : ValidatorMo
   cases mode <;> simp [ValidatorMode.dischargeAllEvals] at h
   · subst h; exact ⟨rfl, fun _ _ => trivial⟩
   · subst h; exact ⟨rfl, fun _ hb => hb⟩
+  · subst h; exact ⟨rfl, fun _ _ => trivial⟩
+  · subst h; exact ⟨rfl, fun _ hb => hb⟩
 
 /-- **Inductive Invariant Across All 19 Aggregation Shapes (`0..18`):**
 Every node derived by `AggrDerivation19` satisfies `AggrNodeHolds`. -/
@@ -866,9 +893,7 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
       rcases (hJoin.subjects_iff x).mp hx with hxL | hxR
       · rcases hClL x y hxL hDep with hSL | hAL
         · exact .inl ((hJoin.subjects_iff y).mpr (.inl hSL))
-        · rcases Classical.em _ with hAout | hAout
-          · exact .inr hAout
-          · exact .inl ((hJoin.subjects_iff y).mpr (.inr (hJoin.discharge_left y hAL hAout)))
+        · exact .inr (hJoin.left_preserved y hAL)
       · rcases hClR x y hxR hDep with hSR | hAR
         · exact .inl ((hJoin.subjects_iff y).mpr (.inr hSR))
         · rcases Classical.em _ with hAout | hAout
@@ -886,9 +911,7 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
       rcases (hJoin.subjects_iff x).mp hx with hxL | hxR
       · rcases hClL x y hxL hDep with hSL | hAL
         · exact .inl ((hJoin.subjects_iff y).mpr (.inl hSL))
-        · rcases Classical.em _ with hAout | hAout
-          · exact .inr hAout
-          · exact .inl ((hJoin.subjects_iff y).mpr (.inr (hJoin.discharge_left y hAL hAout)))
+        · exact .inr (hJoin.left_preserved y hAL)
       · rcases hClR x y hxR hDep with hSR | hAR
         · exact .inl ((hJoin.subjects_iff y).mpr (.inr hSR))
         · rcases Classical.em _ with hAout | hAout
@@ -909,12 +932,12 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
   | dischargeBinding _ _ ihC ihB =>
     obtain ⟨hChk, hCl, _⟩ := ihC
     exact ⟨fun _ => hChk ihB, hCl, fun _ _ hF => hF⟩
-  | crossBinding _ _ hDisL hDisR hClsL hClsR hJoin hAx ihL ihR =>
+  | crossBinding _ _ hDisL hDisR hClsL hClsR hSubj hAx ihL ihR =>
     obtain ⟨hChkL, hClL, _⟩ := ihL
     obtain ⟨hChkR, hClR, _⟩ := ihR
     refine ⟨?_, ?_, fun _ _ hF => hF⟩
     · intro _ x hx
-      rcases (hJoin.subjects_iff x).mp hx with hxL | hxR
+      rcases (hSubj x).mp hx with hxL | hxR
       · have hC := hChkL (validatorMode_bindingCond_of_discharged hDisL) x hxL
         rcases hClsL with hEq | hlc
         · subst hEq
@@ -926,17 +949,13 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
           exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) hC
         · exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) (sem.checked_to_class hlc hC)
     · intro x y hx hDep
-      rcases (hJoin.subjects_iff x).mp hx with hxL | hxR
-      · rcases hClL x y hxL hDep with hSL | hAL
-        · exact .inl ((hJoin.subjects_iff y).mpr (.inl hSL))
-        · rcases Classical.em _ with hAout | hAout
-          · exact .inr hAout
-          · exact .inl ((hJoin.subjects_iff y).mpr (.inr (hJoin.discharge_left y hAL hAout)))
-      · rcases hClR x y hxR hDep with hSR | hAR
-        · exact .inl ((hJoin.subjects_iff y).mpr (.inr hSR))
-        · rcases Classical.em _ with hAout | hAout
-          · exact .inr hAout
-          · exact .inl ((hJoin.subjects_iff y).mpr (.inl (hJoin.discharge_right y hAR hAout)))
+      rcases (hSubj x).mp hx with hxL | hxR
+      · rcases hClL x y hxL hDep with hSL | hFalse
+        · exact .inl ((hSubj y).mpr (.inl hSL))
+        · exact False.elim hFalse
+      · rcases hClR x y hxR hDep with hSR | hFalse
+        · exact .inl ((hSubj y).mpr (.inr hSR))
+        · exact False.elim hFalse
   | catalogJoin _ _ hSideL hSideR hUnion ihL ihR =>
     intro b S Ax hMem
     rcases (hUnion (b, S, Ax)).mp hMem with hL | hR
@@ -956,11 +975,14 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
       · exact ihR b S Ax hR
   | dynamicLink hDL =>
     exact hDL
-  | dischargeEvalStep _ _ _ hRem hAx ihC ihE =>
-    obtain ⟨hChk, hCl, hUnl⟩ := ihC
-    refine ⟨?_, hCl, hUnl⟩
+  | dischargeEvalStep hStep _ _ hRem hAx ihC ihE =>
+    obtain ⟨hChk, hCl, _⟩ := ihC
+    obtain ⟨_, _, _, _, hBindEq, hCondImp⟩ := validatorMode_toMode2Partial_props hStep
+    refine ⟨?_, hCl, fun _ _ hF => hF⟩
     intro hCond x hx
-    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) (hChk hCond x hx)
+    rw [hBindEq]
+    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
+      (hChk (hCondImp sem.BindingValid hCond) x hx)
     have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
     exact sem.checked_discharge_eval hRem hE1 hC1
   | dischargeEvalAll hTrans _ _ hRem hAx ihC ihE =>
@@ -971,13 +993,6 @@ theorem aggrDerivation19_invariant {sem : AggrSemantics α β γ δ ε κ ι}
     rw [hBindEq]
     have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
       (hChk (hCondImp sem.BindingValid hCond) x hx)
-    have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
-    exact sem.checked_discharge_eval hRem hE1 hC1
-  | dischargeEvalLinkedFinal hLnk _ _ hRem hAx ihC ihE =>
-    obtain ⟨hChk, hCl, _⟩ := ihC
-    refine ⟨?_, hCl, fun hFalse => by rw [hLnk] at hFalse; exact absurd hFalse (by decide)⟩
-    intro hCond x hx
-    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) (hChk hCond x hx)
     have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
     exact sem.checked_discharge_eval hRem hE1 hC1
   | dischargeEvalViaDynamicLink hToLnk _ _ hRem hRec hMerge ihC ihDL =>

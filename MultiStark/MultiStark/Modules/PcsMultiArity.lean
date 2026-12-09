@@ -1093,6 +1093,8 @@ module Pcs {
       let max_open = max_openings_across_heights(distinct_hs, log_blowup, log_degrees, prep_opt, prep_indices, pinning, 0);
       let k_col = tensor_num_challenges(max_w);
       let k_open = tensor_num_challenges(max_open);
+      assert_eq!(UInt32::less_than_fields(k_col + k_open, 33), 1,
+        "pcs: tensor challenge count exceeds 32");
       let (col_chals, input, output) = sample_ext_n(input, (&(Lists::Node::Nil)), k_col);
       let (open_chals, input, _output) = sample_ext_n(input, output, k_open);
       let col_weights = tensor_weights(col_chals, max_w);

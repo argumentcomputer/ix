@@ -112,6 +112,7 @@ structure Options where
   dropIntrinsics : List String := []
   certifiedBindingsAllowlist : Option String := none
   certifiedBindingsAllowlistDigest : Option IxCC.Ixon.Address := none
+  expectedRootAddress : Option IxCC.Ixon.Address := none
   rowCap : Option Nat := none
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
@@ -145,7 +146,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 64-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 64-HEX] [--expected-root-address 64-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
 [--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -453,6 +454,9 @@ def parse : List String → Options → Except String Options
   | "--certified-bindings-allowlist-digest" :: hex :: rest, o => do
     let d ← CertifiedBuild.parseHexDigest64 "--certified-bindings-allowlist-digest" hex
     parse rest { o with certifiedBindingsAllowlistDigest := some d }
+  | "--expected-root-address" :: hex :: rest, o => do
+    let a ← CertifiedBuild.parseHexDigest64 "--expected-root-address" hex
+    parse rest { o with expectedRootAddress := some a }
   | "--row-cap" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n => parse rest { o with rowCap := some n }
@@ -1094,7 +1098,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
       some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
         (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot
-        o.constFold true true)
+        o.constFold true true o.expectedRootAddress)
     else none
   if let some cut := certRep? then
     let cr := cut.base
@@ -1168,6 +1172,12 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       | .ok r => pure r
       | .error code => return code
   if o.certifiedBuild && !o.paramsEntry then
+    if let some expAddr := o.expectedRootAddress then
+      unless CertifiedBuild.checkFrontPureVerifyRootAddress front 0 (some expAddr) do
+        let actualHex := (front.levels.src.roots[0]?.map (fun p => p.1.toHex)).getD "<none>"
+        IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on --expected-root-address \
+          (expected {expAddr.toHex}, got {actualHex}, inConsts={front.input.env.consts.contains expAddr}); no package written"
+        return 1
     let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity
       o.fuelEraseMin o.inlineFuse (some certifiedAllowlist) o.constFold true
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
@@ -1702,6 +1712,23 @@ private def testAllowlistDigestHex : String :=
     "--certified-bindings-allowlist-digest", testAllowlistDigestHex] ==
     some (true, true, true, false, false, true, false, true)
 #guard (parse ["a.ixe", "--certified-bindings-allowlist-digest", "not-64-hex"] {}).isOk == false
+
+-- Compile-time `--expected-root-address` CLI parsing & policy checks (Wave 18 Finding 47).
+#guard match parse ["a.ixe", "--preset", "ixvm",
+    "--expected-root-address", CertifiedBuild.canonicalIxvmVerifyRootAddressHex] {} with
+  | .ok o =>
+    o.expectedRootAddress == some CertifiedBuild.canonicalIxvmVerifyRootAddress &&
+    (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--certified-build", "--no-params-entry",
+    "--expected-root-address", CertifiedBuild.canonicalIxvmVerifyRootAddressHex] {} with
+  | .ok o =>
+    o.expectedRootAddress == some CertifiedBuild.canonicalIxvmVerifyRootAddress &&
+    (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard (parse ["a.ixe", "--expected-root-address", "not-64-hex"] {}).isOk == false
+#guard (parse ["a.ixe", "--expected-root-address", String.ofList (List.replicate 63 'a')] {}).isOk == false
+#guard (parse ["a.ixe", "--expected-root-address", String.ofList (List.replicate 64 'g')] {}).isOk == false
 
 -- General & preset `--certified-build` reject `--assert-ok`, non-default
 -- `--entry-name`, `--bignat-proof-fragment`, and `--emulate-goldilocks`.

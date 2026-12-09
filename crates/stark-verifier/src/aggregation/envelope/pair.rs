@@ -46,6 +46,13 @@ pub(super) fn project(
     Roots::read(&witness.output)?,
   ];
   if witness.shape == 15 {
+    for (side, r) in ["left", "right", "output"].iter().zip(&roots) {
+      if r.assumptions.is_some() {
+        return Err(format!(
+          "cross-binding join requires closed assumptions ({side} has assumptions)"
+        ));
+      }
+    }
     for (i, r) in roots[..2].iter().enumerate() {
       if r.binding_assumed {
         return Err(
@@ -62,21 +69,76 @@ pub(super) fn project(
     if !structural {
       witness.subject_trees[i] = slots.tree(r.subject)?;
     }
-    if let Some(a) = r.assumptions {
+    if witness.shape != 15
+      && let Some(a) = r.assumptions
+    {
       witness.assumption_trees[i] = slots.tree(a)?;
     }
   }
-  if structural {
-    let mut candidates = BTreeSet::new();
-    for (r, payload) in roots[..2].iter().zip(&witness.assumption_trees) {
-      if r.assumptions.is_some() {
-        candidates.extend(leaf_addresses(payload)?);
-      }
-    }
+  if structural && witness.shape != 15 {
+    let left_asm: BTreeSet<[u8; 32]> = if roots[0].assumptions.is_some() {
+      leaf_addresses(&witness.assumption_trees[0])?.into_iter().collect()
+    } else {
+      BTreeSet::new()
+    };
+    let right_asm: BTreeSet<[u8; 32]> = if roots[1].assumptions.is_some() {
+      leaf_addresses(&witness.assumption_trees[1])?.into_iter().collect()
+    } else {
+      BTreeSet::new()
+    };
+    let out_asm: BTreeSet<[u8; 32]> = if roots[2].assumptions.is_some() {
+      leaf_addresses(&witness.assumption_trees[2])?.into_iter().collect()
+    } else {
+      BTreeSet::new()
+    };
+    let mut candidates = left_asm.clone();
+    candidates.extend(&right_asm);
     for candidate in candidates {
-      witness
-        .paths
-        .push((candidate, slots.keyed(6, &candidate.map(u64::from))?));
+      let in_left = left_asm.contains(&candidate);
+      let in_right = right_asm.contains(&candidate);
+      let in_out = out_asm.contains(&candidate);
+      let payload = slots.keyed(6, &candidate.map(u64::from))?;
+      let Some(&choice) = payload.first() else {
+        return Err("structural join: empty discharge choice payload".into());
+      };
+      if in_left {
+        if !in_out {
+          return Err(
+            "structural join: left assumption cannot be discharged".into(),
+          );
+        }
+        if choice != 0 || payload.len() != 1 {
+          return Err(
+            "structural join: left assumption must keep choice 0".into(),
+          );
+        }
+      } else {
+        debug_assert!(in_right);
+        match choice {
+          0 => {
+            if !in_out || payload.len() != 1 {
+              return Err(
+                "structural join: choice 0 requires candidate in output assumptions"
+                  .into(),
+              );
+            }
+          },
+          1 => {
+            if in_out {
+              return Err(
+                "structural join: choice 1 discharged assumption still in output"
+                  .into(),
+              );
+            }
+          },
+          _ => {
+            return Err(
+              "structural join: discharge choice must be 0 or 1".into(),
+            );
+          },
+        }
+      }
+      witness.paths.push((candidate, payload));
     }
   }
   witness.axiom_trees =
@@ -261,8 +323,8 @@ mod tests {
         stream(2, vec![2], &out),
         stream(4, crate::digest_words(&left), &left),
         stream(4, crate::digest_words(&right), &right),
-        stream(5, vec![4; 32], &leaf(77)),
-        stream(5, vec![5; 32], &leaf(21)),
+        stream(5, vec![4; 32], &leaf(21)),
+        stream(5, vec![5; 32], &leaf(77)),
         stream(5, vec![6; 32], &leaf(21)),
         stream(6, vec![66; 32], &[1]),
         stream(6, vec![77; 32], &[1, 99]),
@@ -281,6 +343,126 @@ mod tests {
         project(
           &Ordinary::new(&missing).unwrap(),
           &mut Witness { shape, ..Default::default() }
+        )
+        .is_err()
+      );
+    }
+  }
+
+  #[test]
+  fn structural_pairs_reject_left_assumption_discharge() {
+    let left = claim(1, Some(4), None);
+    let right = claim(2, Some(5), None);
+    let out_drops_left = claim(3, Some(6), None);
+    let leaf = |key: u8| {
+      let mut bytes = vec![0xe2, 0];
+      bytes.extend([key; 32]);
+      bytes
+    };
+    // Case 1: source == 0 (left-only leaf 77) dropped from output assumptions.
+    let dropped = Streams(vec![
+      stream(1, vec![0], &[10]),
+      stream(1, vec![1], &[11]),
+      stream(0, vec![0], &[20]),
+      stream(0, vec![1], &[21]),
+      stream(2, vec![0], &outer_claim(0, &left)),
+      stream(2, vec![1], &outer_claim(0, &right)),
+      stream(2, vec![2], &out_drops_left),
+      stream(4, crate::digest_words(&left), &left),
+      stream(4, crate::digest_words(&right), &right),
+      stream(5, vec![4; 32], &leaf(77)),
+      stream(5, vec![5; 32], &leaf(21)),
+      stream(5, vec![6; 32], &leaf(21)),
+      stream(6, vec![77; 32], &[1, 99]),
+      stream(6, vec![21; 32], &[0]),
+    ]);
+    assert!(
+      project(
+        &Ordinary::new(&dropped).unwrap(),
+        &mut Witness { shape: 6, ..Default::default() }
+      )
+      .is_err()
+    );
+
+    // Case 2: source == 1 (shared leaf 21 in both left and right) dropped from output.
+    let out_empty = claim(3, None, None);
+    let shared_dropped = Streams(vec![
+      stream(1, vec![0], &[10]),
+      stream(1, vec![1], &[11]),
+      stream(0, vec![0], &[20]),
+      stream(0, vec![1], &[21]),
+      stream(2, vec![0], &outer_claim(0, &left)),
+      stream(2, vec![1], &outer_claim(0, &right)),
+      stream(2, vec![2], &out_empty),
+      stream(4, crate::digest_words(&left), &left),
+      stream(4, crate::digest_words(&right), &right),
+      stream(5, vec![4; 32], &leaf(21)),
+      stream(5, vec![5; 32], &leaf(21)),
+      stream(6, vec![21; 32], &[1, 99]),
+    ]);
+    assert!(
+      project(
+        &Ordinary::new(&shared_dropped).unwrap(),
+        &mut Witness { shape: 6, ..Default::default() }
+      )
+      .is_err()
+    );
+
+    // Case 3: source == 0 kept in output, but channel-6 payload claims choice == 1.
+    let out_keeps_left = claim(3, Some(6), None);
+    let bad_choice = Streams(vec![
+      stream(1, vec![0], &[10]),
+      stream(1, vec![1], &[11]),
+      stream(0, vec![0], &[20]),
+      stream(0, vec![1], &[21]),
+      stream(2, vec![0], &outer_claim(0, &left)),
+      stream(2, vec![1], &outer_claim(0, &right)),
+      stream(2, vec![2], &out_keeps_left),
+      stream(4, crate::digest_words(&left), &left),
+      stream(4, crate::digest_words(&right), &right),
+      stream(5, vec![4; 32], &leaf(21)),
+      stream(5, vec![5; 32], &leaf(77)),
+      stream(5, vec![6; 32], &leaf(21)),
+      stream(6, vec![21; 32], &[1, 99]),
+      stream(6, vec![77; 32], &[1, 99]),
+    ]);
+    assert!(
+      project(
+        &Ordinary::new(&bad_choice).unwrap(),
+        &mut Witness { shape: 6, ..Default::default() }
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn cross_binding_rejects_open_assumptions_on_any_side() {
+    let mk_class = |subject: u8, asm: Option<u8>| {
+      let mut c = claim(subject, asm, None);
+      c[2] = 5;
+      c
+    };
+    let cases = [
+      (claim(1, Some(4), None), mk_class(2, None), mk_class(3, None)),
+      (claim(1, None, None), mk_class(2, Some(5)), mk_class(3, None)),
+      (claim(1, None, None), mk_class(2, None), mk_class(3, Some(6))),
+    ];
+    for (left, right, output) in cases {
+      let data = Streams(vec![
+        stream(1, vec![1], &[11]),
+        stream(0, vec![0], &[20]),
+        stream(0, vec![1], &[21]),
+        stream(2, vec![0], &outer_claim(1, &left)),
+        stream(2, vec![1], &outer_claim(1, &right)),
+        stream(2, vec![2], &output),
+        stream(4, crate::digest_words(&left), &left),
+        stream(4, crate::digest_words(&right), &right),
+        stream(4, vec![0x3d3d3d3d; 8], &[88]),
+      ]);
+      assert!(
+        project(
+          &Ordinary::new(&data).unwrap(),
+          &mut Witness { shape: 15, ..Default::default() }
         )
         .is_err()
       );

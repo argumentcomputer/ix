@@ -203,7 +203,6 @@ def leafChildProofs
   | .dynamicLink _ _ _ _ _ _ _ _ => []
   | .dischargeEvalStep _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
   | .dischargeEvalAll _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
-  | .dischargeEvalLinkedFinal _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
   | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ => leafChildProofs tC ++ leafChildProofs tDL
 
 /-- Every kind-0 leaf child proof collected by `leafChildProofs` is contained in `t.childProofs`. -/
@@ -287,12 +286,6 @@ theorem leafChildProofs_subset_childProofs
     · simp [ihC hC]
     · simp [ihD hD]
   | dischargeEvalAll _ _ _ tC tD _ _ ihC ihD =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hC | hD
-    · simp [ihC hC]
-    · simp [ihD hD]
-  | dischargeEvalLinkedFinal _ _ _ tC tD _ _ ihC ihD =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hC | hD

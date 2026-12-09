@@ -440,8 +440,379 @@ def noRoleBoundInModelKeys (mk : AddrModelTrie) : List WRoleBinding → Bool
     | some _ => false
     | none => noRoleBoundInModelKeys mk rest
 
-def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv) :
-    ModelAdviceStep :=
+def loadBlockCachedStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
+    Option (WConstant × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | some existing => some (existing.c, st)
+  | none =>
+    match s.readConst blockAddr with
+    | none => none
+    | some blkBytes =>
+      match parseWConstantWithRefs blkBytes with
+      | none => none
+      | some pc =>
+        some (pc.c,
+          recordLoadedConst
+            { addr := blockAddr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact } st)
+
+/-- Fail-closed preload of candidate nested-container refs into `st.consts` from `s : Store`. -/
+def preloadBlockRefsStore (s : Store) (st : LoadedEnv) : List DigestWords → Option LoadedEnv
+  | [] => some st
+  | a :: rest =>
+    match constTrieLookup st.consts a with
+    | some _ => preloadBlockRefsStore s st rest
+    | none =>
+      match loadBlockCachedStore s st a with
+      | some p => preloadBlockRefsStore s p.2 rest
+      | none => none
+
+def loadConstForWitStore (s : Store) (consts : ConstTrie) (addr : DigestWords) :
+    Option (LoadedConst × ConstTrie) :=
+  match constTrieLookup consts addr with
+  | some lc =>
+    match wConstIsNonDefnDefn lc.c.info with
+    | false => some (lc, consts)
+    | true =>
+      match s.readConst addr with
+      | none => none
+      | some bs =>
+        match parseWConstantWithRefs bs with
+        | none => none
+        | some pc =>
+          let lcFull : LoadedConst :=
+            { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+          some (lcFull, constTrieInsert consts addr lcFull)
+  | none =>
+    match s.readConst addr with
+    | none => none
+    | some bs =>
+      match parseWConstantWithRefs bs with
+      | none => none
+      | some pc =>
+        let lc : LoadedConst :=
+          { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+        some (lc, constTrieInsert consts addr lc)
+
+def preloadConstsForWitStore (s : Store) (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match constTrieLookup consts a with
+    | some _ => preloadConstsForWitStore s consts rest
+    | none =>
+      match loadConstForWitStore s consts a with
+      | none => none
+      | some p => preloadConstsForWitStore s p.2 rest
+
+def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
+    Option (Bool × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | none => none
+  | some lc =>
+    match lc.c.info with
+    | .muts ms =>
+      match mutsHasIndc ms with
+      | false => some (false, st)
+      | true =>
+        match Nat.ble 2 (mutsIndcCount ms) with
+        | true => some (true, st)
+        | false =>
+          match Nat.beq (mutsIndcCount ms) 1 with
+          | false => some (false, st)
+          | true =>
+            match collectNestedContainerRefs blake3PureWords blockAddr lc.c ms with
+            | none => none
+            | some candRefs =>
+              match preloadBlockRefsStore s st candRefs with
+              | none => none
+              | some st1 =>
+                match blockIsModeled blake3PureWords st1 blockAddr lc.c ms with
+                | none => none
+                | some b => some (b, st1)
+    | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+      some (false, st)
+
+def walkModelDepPathAuxStore (s : Store) (consts : ConstTrie) (cur : DigestWords) :
+    List Nat → Option (DigestWords × ConstTrie)
+  | [] => some (cur, consts)
+  | step :: rest =>
+    match loadConstForWitStore s consts cur with
+    | none => none
+    | some pLC =>
+      let lc := pLC.1
+      let consts1 := pLC.2
+      match Nat.beq step 0 with
+      | true =>
+        match wConstOwnerBlock? lc.c.info with
+        | none => none
+        | some b => walkModelDepPathAuxStore s consts1 b rest
+      | false =>
+        let refIdx := Nat.sub step 1
+        match natListContains refIdx (constUsedRefsOf lc) with
+        | false => none
+        | true =>
+          match nthDigestWords? lc.c.refs refIdx with
+          | none => none
+          | some next => walkModelDepPathAuxStore s consts1 next rest
+
+def walkModelDepPathStore (s : Store) (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) :
+    Option (DigestWords × ConstTrie) :=
+  match steps with
+  | [] => none
+  | _ :: _ => walkModelDepPathAuxStore s consts blk steps
+
+def recMatchesBlockStore (s : Store) (consts : ConstTrie) (rc : WConstant) (r : WRec)
+    (iblock : DigestWords) : Option ConstTrie :=
+  let candOpt := match wRecFirstMotiveIndAddr? rc r with
+    | some a => some a
+    | none => wRecMajorIndAddr? rc r
+  match candOpt with
+  | none => none
+  | some iPrjAddr =>
+    match loadConstForWitStore s consts iPrjAddr with
+    | none => none
+    | some pM =>
+      match pM.1.c.info with
+      | .iPrj _ mBlk =>
+        match digestWordsEq mBlk iblock with
+        | true => some pM.2
+        | false => none
+      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
+
+def verifyOneModelWitnessStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
+    (asmAcc : AddrNatTrie) (consts : ConstTrie)
+    (w : ModelWitness) (includeContainerRec : Bool := false) : Option (AddrNatTrie × ConstTrie) :=
+  match w with
+  | .basisRole x =>
+    match addrIsModelBasisRole rt x with
+    | false => none
+    | true =>
+      match loadConstForWitStore s consts x with
+      | none => none
+      | some pX =>
+        let asm1 := addrSetInsert asmAcc x
+        match wConstOwnerBlock? pX.1.c.info with
+        | some b => some (addrSetInsert asm1 b, pX.2)
+        | none => some (asm1, pX.2)
+  | .depPath x steps =>
+    match walkModelDepPathStore s consts blk steps with
+    | none => none
+    | some pWalk =>
+      match digestWordsEq pWalk.1 x with
+      | false => none
+      | true =>
+        match loadConstForWitStore s pWalk.2 x with
+        | none => none
+        | some pX =>
+          let info := pX.1.c.info
+          match wConstInfoIsMuts info with
+          | true => none
+          | false =>
+            match wConstOwnerBlock? info with
+            | none => some (addrSetInsert asmAcc x, pX.2)
+            | some b =>
+              match loadConstForWitStore s pX.2 b with
+              | none => none
+              | some pB =>
+                match wConstIsValidProjInBlock info pB.1.c with
+                | false => none
+                | true => some (addrSetInsert (addrSetInsert asmAcc x) b, pB.2)
+  | .containerRec x steps =>
+    match walkModelDepPathStore s consts blk steps with
+    | none => none
+    | some pWalk =>
+      let iblock := pWalk.1
+      match loadConstForWitStore s pWalk.2 iblock with
+      | none => none
+      | some pIB =>
+        let ibLC := pIB.1
+        match ibLC.c.info with
+        | .muts ms =>
+          match mutsHasIndc ms && wMutConstsNoDefn ms && Nat.beq (mutsIndcCount ms) 1 with
+          | false => none
+          | true =>
+            match collectNestedContainerRefs blake3PureWords iblock ibLC.c ms with
+            | none => none
+            | some candRefs =>
+              match preloadConstsForWitStore s pIB.2 candRefs with
+              | none => none
+              | some constsPre =>
+                match blockIsModeled blake3PureWords { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+                | none => none
+                | some true => none
+                | some false =>
+                  match loadConstForWitStore s constsPre x with
+                  | none => none
+                  | some pX =>
+                    let xLC := pX.1
+                    match wConstIsUnsafe xLC.c with
+                    | true => none
+                    | false =>
+                      let ibRefsTree := buildIdxDigestTree ibLC.c.refs
+                      match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
+                      | none => none
+                      | some ibDeps =>
+                        let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
+                        let asmWithProjs := insertBlockIndCtorProjs blake3PureWords iblock 0 asmBase ms
+                        match xLC.c.info with
+                        | .rPrj idx rBlk =>
+                          match digestWordsEq rBlk iblock with
+                          | true =>
+                            match nthMutConst? idx ms with
+                            | some (.recr _) => some (addrSetInsert asmWithProjs x, pX.2)
+                            | some (.indc _) | some (.defn _) | none => none
+                          | false =>
+                            match loadConstForWitStore s pX.2 rBlk with
+                            | none => none
+                            | some pRB =>
+                              match wConstIsUnsafe pRB.1.c with
+                              | true => none
+                              | false =>
+                                match pRB.1.c.info with
+                                | .muts rms =>
+                                  match nthMutConst? idx rms with
+                                  | some (.recr r) =>
+                                    match recMatchesBlockStore s pRB.2 pRB.1.c r iblock with
+                                    | some consts' =>
+                                      let asmOut := match includeContainerRec with
+                                        | true => addrSetInsert (addrSetInsert asmWithProjs x) rBlk
+                                        | false => asmWithProjs
+                                      some (asmOut, consts')
+                                    | none => none
+                                  | some (.indc _) | some (.defn _) | none => none
+                                | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+                                  none
+                        | .recr r =>
+                          match recMatchesBlockStore s pX.2 xLC.c r iblock with
+                          | some consts' =>
+                            let asmOut := match includeContainerRec with
+                              | true => addrSetInsert asmWithProjs x
+                              | false => asmWithProjs
+                            some (asmOut, consts')
+                          | none => none
+                        | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
+  | .memberProj x steps idx c1 =>
+    match walkModelDepPathStore s consts blk steps with
+    | none => none
+    | some pWalk =>
+      let iblock := pWalk.1
+      match loadConstForWitStore s pWalk.2 iblock with
+      | none => none
+      | some pIB =>
+        match pIB.1.c.info with
+        | .muts ms =>
+          match nthMutIndc? idx ms with
+          | none => none
+          | some ind =>
+            let expectedOpt : Option DigestWords :=
+              match Nat.beq c1 0 with
+              | true => some (mutMemberProjAddr blake3PureWords iblock idx (.indc ind))
+              | false =>
+                let cidx := Nat.sub c1 1
+                match wCtorsHasCidx cidx ind.ctors with
+                | true => some (mutCtorProjAddr blake3PureWords iblock idx cidx)
+                | false => none
+            match expectedOpt with
+            | none => none
+            | some expected =>
+              match digestWordsEq expected x with
+              | false => none
+              | true => some (addrSetInsert (addrSetInsert asmAcc x) iblock, pIB.2)
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
+
+def verifyModelWitnessesStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
+    (asmAcc : AddrNatTrie) (consts : ConstTrie)
+    (ws : List ModelWitness) (includeContainerRec : Bool := false) :
+    Option (AddrNatTrie × ConstTrie) :=
+  match ws with
+  | [] => some (asmAcc, consts)
+  | w :: rest =>
+    match verifyOneModelWitnessStore s rt blk asmAcc consts w includeContainerRec with
+    | none => none
+    | some p => verifyModelWitnessesStore s rt blk p.1 p.2 rest includeContainerRec
+
+def collectProjOwnerBlocksStore (s : Store) (consts : ConstTrie) (acc : AddrNatTrie) :
+    List DigestWords → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | a :: rest =>
+    match loadConstForWitStore s consts a with
+    | none => none
+    | some pLC =>
+      let acc' := match pLC.1.c.info with
+        | .iPrj _ pb => addrSetInsert acc pb
+        | .cPrj _ _ pb => addrSetInsert acc pb
+        | .rPrj _ pb => addrSetInsert acc pb
+        | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => acc
+      collectProjOwnerBlocksStore s pLC.2 acc' rest
+
+def collectWitnessContainerRefBlocksStore (s : Store) (blk : DigestWords) (consts : ConstTrie)
+    (acc : AddrNatTrie) : List ModelWitness → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | w :: rest =>
+    match w with
+    | .containerRec _ steps =>
+      match walkModelDepPathStore s consts blk steps with
+      | none => none
+      | some pWalk =>
+        match loadConstForWitStore s pWalk.2 pWalk.1 with
+        | none => none
+        | some pIB =>
+          let ibRefsTree := buildIdxDigestTree pIB.1.c.refs
+          match resolveRefAddrsTree ibRefsTree (constUsedRefsOf pIB.1) with
+          | none => none
+          | some ibDeps =>
+            match collectProjOwnerBlocksStore s pIB.2 acc ibDeps with
+            | none => none
+            | some pRB => collectWitnessContainerRefBlocksStore s blk pRB.2 pRB.1 rest
+    | .basisRole _ | .depPath _ _ | .memberProj .. =>
+      collectWitnessContainerRefBlocksStore s blk consts acc rest
+
+def checkAdviceRefListStore (s : Store) (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | d :: rest =>
+    match addrSetContains allowedRefs d || addrSetContains newAdvSet d with
+    | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet consts rest
+    | false =>
+      match loadConstForWitStore s consts d with
+      | none => none
+      | some pD =>
+        match ownerInAdvice newAdvSet pD.1.c.info with
+        | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pD.2 rest
+        | false =>
+          let inRefBlk : Bool := match pD.1.c.info with
+            | .iPrj _ pb => addrSetContains refBlocks pb
+            | .cPrj _ _ pb => addrSetContains refBlocks pb
+            | .rPrj _ _ | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => false
+          match inRefBlk with
+          | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pD.2 rest
+          | false => none
+
+def checkAdviceAddrsClosureStore (s : Store) (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match loadConstForWitStore s consts a with
+    | none => none
+    | some pA =>
+      let aLC := pA.1
+      match wConstIsUnsafe aLC.c with
+      | true => none
+      | false =>
+        let refsTree := buildIdxDigestTree aLC.c.refs
+        match resolveRefAddrsTree refsTree (constUsedRefsOf aLC) with
+        | none => none
+        | some cDeps =>
+          let allDeps := match wConstOwnerBlock? aLC.c.info with
+            | some ob => ob :: cDeps
+            | none => cDeps
+          match checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pA.2 allDeps with
+          | none => none
+          | some consts1 =>
+            checkAdviceAddrsClosureStore s allowedRefs refBlocks newAdvSet consts1 rest
+
+def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
+    (asmSet : AddrNatTrie := .empty) : ModelAdviceStep :=
   let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
   match constTrieLookup st.consts blockAddr with
   | none => fail
@@ -452,6 +823,9 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
       | none => fail
       | some false => { ok := true, st := st, nextWork := [] }
       | some true =>
+        match wMutConstsNoDefn ms && !mutsHasRecr ms with
+        | false => fail
+        | true =>
         match s.readAdvice blockAddr with
         | none => fail
         | some .nil => fail
@@ -504,42 +878,79 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
             match recLoad with
             | none => fail
             | some (recC, st1, recDeps) =>
-              match findFirstIndc 0 ms with
+              let blkRefsTree := buildIdxDigestTree lc.c.refs
+              match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
               | none => fail
-              | some (_, firstInd) =>
-                let indLvls := firstInd.lvls
-                match collectRecBlockMeta rt blake3PureWords recBlock indLvls recC with
+              | some blkDeps =>
+                let advDisjoint : Bool :=
+                  match addrNatTrieIsEmpty asmSet with
+                  | true => true
+                  | false => addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                match advDisjoint with
+                | false => fail
+                | true =>
+                let allowed0 :=
+                  addrSetInsertList
+                    (addrSetInsert
+                      (insertBlockIndCtorProjs blake3PureWords blockAddr 0
+                        (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
+                      recBlock)
+                    pHead.advice
+                match verifyModelWitnessesStore s rt blockAddr allowed0 st1.consts pHead.witnesses true with
                 | none => fail
-                | some recMetas =>
-                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
-                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                    recMetas.length (sumModelRecRules recMetas) pHead.tail
-                  match pTail.ok with
+                | some pWit =>
+                  let closureOk : Bool :=
+                    match addrNatTrieIsEmpty asmSet with
+                    | true => true
+                    | false =>
+                      let newAdvSet := addrSetInsertList st1.adviceSet pHead.advice
+                      match collectProjOwnerBlocksStore s pWit.2 .empty blkDeps with
+                      | none => false
+                      | some pRB0 =>
+                        match collectWitnessContainerRefBlocksStore s blockAddr pRB0.2 pRB0.1 pHead.witnesses with
+                        | none => false
+                        | some pRB1 =>
+                          (checkAdviceAddrsClosureStore s pWit.1 pRB1.1 newAdvSet pRB1.2
+                            (recBlock :: pHead.advice)).isSome
+                  match closureOk with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                  match findFirstIndc 0 ms with
+                  | none => fail
+                  | some (_, firstInd) =>
+                    let indLvls := firstInd.lvls
+                    match collectRecBlockMeta rt blake3PureWords recBlock indLvls recC with
                     | none => fail
-                    | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
-                      | none => fail
-                      | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                    | some recMetas =>
+                      let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
+                      let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                        recMetas.length (sumModelRecRules recMetas) pHead.tail
+                      match pTail.ok with
+                      | false => fail
+                      | true =>
+                        match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
                         | none => fail
-                        | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                        | some mk1 =>
+                          match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
                           | none => fail
-                          | some mk4 =>
-                            let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
-                            let st2 : LoadedEnv :=
-                              { st1 with
-                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := match roleSafe with
-                                  | true => mk4
-                                  | false => st1.modelKeys
-                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                              (mkWorkItems false pHead.advice)
-                            { ok := roleSafe, st := st2, nextWork := nextW }
+                          | some mk2 =>
+                            match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                            | none => fail
+                            | some mk3 =>
+                              match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                              | none => fail
+                              | some mk4 =>
+                                let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
+                                let st2 : LoadedEnv :=
+                                  { st1 with
+                                    adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                    modelKeys := match roleSafe with
+                                      | true => mk4
+                                      | false => st1.modelKeys
+                                    modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                                let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                                  (mkWorkItems false pHead.advice)
+                                { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def preloadIndRefsStore (s : Store) (rt : WRoleTable) (asmSet : AddrNatTrie) :
@@ -574,7 +985,7 @@ def collectOwnedSetEnvStoreFuel (s : Store) (rt : WRoleTable) (strictOwned : Boo
   | fuel + 1, item :: todo, ownedSet, st =>
     match item with
     | .checkModel addr =>
-      let mStep := loadModelAdviceStore s rt addr st
+      let mStep := loadModelAdviceStore s rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -670,32 +1081,6 @@ def collectOwnedSetEnvStoreFuel (s : Store) (rt : WRoleTable) (strictOwned : Boo
                         collectOwnedSetEnvStoreFuel s rt strictOwned asmSet origOwnedSet fuel
                           nextTodo (addrSetInsert ownedSet addr) st2
 
-def loadBlockCachedStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
-    Option (WConstant × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | some existing => some (existing.c, st)
-  | none =>
-    match s.readConst blockAddr with
-    | none => none
-    | some blkBytes =>
-      match parseWConstantWithRefs blkBytes with
-      | none => none
-      | some pc =>
-        some (pc.c,
-          recordLoadedConst
-            { addr := blockAddr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact } st)
-
-/-- Fail-closed preload of candidate nested-container refs into `st.consts` from `s : Store`. -/
-def preloadBlockRefsStore (s : Store) (st : LoadedEnv) : List DigestWords → Option LoadedEnv
-  | [] => some st
-  | a :: rest =>
-    match constTrieLookup st.consts a with
-    | some _ => preloadBlockRefsStore s st rest
-    | none =>
-      match loadBlockCachedStore s st a with
-      | some p => preloadBlockRefsStore s p.2 rest
-      | none => none
-
 def finishAssumedRefsStore (s : Store) (rt : WRoleTable) (addr : DigestWords) (c : WConstant)
     (alreadyCached : Bool) (refInfo : WConstRefs) (refs : List DigestWords)
     (ownerDeps : List DigestWords) (st : LoadedEnv) (todo : List WorkItem)
@@ -738,16 +1123,22 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
   | true => fail
   | false =>
   match c.info with
-  | .quot _ =>
-    let eqDeps := lookupRoleListAddrs rt [.eq]
-    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
-      nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
-  | .axio _ =>
-    match isQuotSoundKey (keyOfAddr rt addr) with
+  | .quot q =>
+    match verifyAssumedQuotPin rt addr c q with
+    | false => fail
     | true =>
       let eqDeps := lookupRoleListAddrs rt [.eq]
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
         nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
+  | .axio a =>
+    match isQuotSoundKey (keyOfAddr rt addr) with
+    | true =>
+      match verifyAssumedQuotSoundPin rt addr c a with
+      | false => fail
+      | true =>
+        let eqDeps := lookupRoleListAddrs rt [.eq]
+        { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+          nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
     | false =>
       let refInfo := match pc.refsExact with
         | true => pc.usedRefs
@@ -804,14 +1195,18 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
             { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
               nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
           | true =>
-            match nthMutConst? idx ms with
-            | some (.recr r) =>
-              let rawTree := buildRawWExprTree blkC.sharing
-              let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
-              let fs := collectWRecFollowShare rawTree fs0 r
-              finishAssumedRefsStore s rt addr c alreadyCached fs.refs blkC.refs [blockAddr] st0 todo
-                (some fs.visitedShare)
-            | some (.indc _) | some (.defn _) | none => fail
+            if !Nat.beq (mutsIndcCount ms) 1 then fail else
+            match blockIsModeledWithPreloadStore s st0 blockAddr with
+            | some (false, st1) =>
+              match nthMutConst? idx ms with
+              | some (.recr r) =>
+                let rawTree := buildRawWExprTree blkC.sharing
+                let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
+                let fs := collectWRecFollowShare rawTree fs0 r
+                finishAssumedRefsStore s rt addr c alreadyCached fs.refs blkC.refs [blockAddr] st1 todo
+                  (some fs.visitedShare)
+              | some (.indc _) | some (.defn _) | none => fail
+            | some (true, _) | none => fail
         | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
             nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
@@ -890,8 +1285,11 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
       | some (firstPos, firstInd) =>
         let firstKey := keyOfAddr rt (mutMemberProjAddr blake3PureWords addr firstPos (.indc firstInd))
         match basisKindOfKey? firstKey with
-        | some _ =>
-          { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
+        | some bk =>
+          match isCanonicalBasisMutsBlock rt blake3PureWords bk addr c ms with
+          | false => fail
+          | true =>
+            { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
         | none =>
           let stPreOpt : Option LoadedEnv :=
             match Nat.beq (mutsIndcCount ms) 1 with
@@ -923,11 +1321,17 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
         | true => pc.usedRefs
         | false => usedRefIdxsOfWConst c
       finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
-  | .recr _ =>
-    let refInfo := match pc.refsExact with
-      | true => pc.usedRefs
-      | false => usedRefIdxsOfWConst c
-    finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
+  | .recr r =>
+    let basisOk := match basisKindOfRoleAddr? rt addr with
+      | some bk => verifyBasisStandaloneRecPin rt bk addr c r
+      | none => true
+    match basisOk with
+    | false => fail
+    | true =>
+      let refInfo := match pc.refsExact with
+        | true => pc.usedRefs
+        | false => usedRefIdxsOfWConst c
+      finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
 
 def collectOwnedNodeStore (s : Store) (rt : WRoleTable) (_useAssumed : Bool) (_asmSet _ownedSet : AddrNatTrie)
     (addr : DigestWords) (pc : ParsedWConst) (alreadyCached childEnforce : Bool)
@@ -999,7 +1403,7 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
                     order := addr :: st.order,
                     assumedSet := assumed' }
     | .checkModel addr =>
-      let mStep := loadModelAdviceStore s rt addr st
+      let mStep := loadModelAdviceStore s rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -1079,61 +1483,6 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
                 | true =>
                   collectStoreFuel s rt useAssumed strictOwned asmSet ownedSet fuel
                     step.nextTodo visiting' step.st
-
-def loadConstForWitStore (s : Store) (consts : ConstTrie) (addr : DigestWords) :
-    Option (LoadedConst × ConstTrie) :=
-  match constTrieLookup consts addr with
-  | some lc =>
-    match wConstIsNonDefnDefn lc.c.info with
-    | false => some (lc, consts)
-    | true =>
-      match s.readConst addr with
-      | none => none
-      | some bs =>
-        match parseWConstantWithRefs bs with
-        | none => none
-        | some pc =>
-          let lcFull : LoadedConst :=
-            { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-          some (lcFull, constTrieInsert consts addr lcFull)
-  | none =>
-    match s.readConst addr with
-    | none => none
-    | some bs =>
-      match parseWConstantWithRefs bs with
-      | none => none
-      | some pc =>
-        let lc : LoadedConst :=
-          { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-        some (lc, constTrieInsert consts addr lc)
-
-def blockIsModeledWithPreloadStore (s : Store) (st : LoadedEnv) (blockAddr : DigestWords) :
-    Option (Bool × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | none => none
-  | some lc =>
-    match lc.c.info with
-    | .muts ms =>
-      match mutsHasIndc ms with
-      | false => some (false, st)
-      | true =>
-        match Nat.ble 2 (mutsIndcCount ms) with
-        | true => some (true, st)
-        | false =>
-          match Nat.beq (mutsIndcCount ms) 1 with
-          | false => some (false, st)
-          | true =>
-            match collectNestedContainerRefs blake3PureWords blockAddr lc.c ms with
-            | none => none
-            | some candRefs =>
-              match preloadBlockRefsStore s st candRefs with
-              | none => none
-              | some st1 =>
-                match blockIsModeled blake3PureWords st1 blockAddr lc.c ms with
-                | none => none
-                | some b => some (b, st1)
-    | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-      some (false, st)
 
 def checkProjTargetAssumedModeledStore (s : Store) (st : LoadedEnv) (tAddr : DigestWords)
     (fidx dLvls : Nat) (acc : AddrNatTrie) : Option (Option DigestWords × LoadedEnv) :=
@@ -1247,185 +1596,6 @@ def findAssumedModeledMajorsStore (s : Store) (_rt : WRoleTable) :
                 findAssumedModeledMajorsStore s _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
         | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
           findAssumedModeledMajorsStore s _rt st rest acc accList found
-
-def walkModelDepPathAuxStore (s : Store) (consts : ConstTrie) (cur : DigestWords) :
-    List Nat → Option (DigestWords × ConstTrie)
-  | [] => some (cur, consts)
-  | step :: rest =>
-    match loadConstForWitStore s consts cur with
-    | none => none
-    | some pLC =>
-      let lc := pLC.1
-      let consts1 := pLC.2
-      match Nat.beq step 0 with
-      | true =>
-        match wConstOwnerBlock? lc.c.info with
-        | none => none
-        | some b => walkModelDepPathAuxStore s consts1 b rest
-      | false =>
-        let refIdx := Nat.sub step 1
-        match natListContains refIdx (constUsedRefsOf lc) with
-        | false => none
-        | true =>
-          match nthDigestWords? lc.c.refs refIdx with
-          | none => none
-          | some next => walkModelDepPathAuxStore s consts1 next rest
-
-def walkModelDepPathStore (s : Store) (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) :
-    Option (DigestWords × ConstTrie) :=
-  match steps with
-  | [] => none
-  | _ :: _ => walkModelDepPathAuxStore s consts blk steps
-
-def recMatchesBlockStore (s : Store) (consts : ConstTrie) (rc : WConstant) (r : WRec)
-    (iblock : DigestWords) : Option ConstTrie :=
-  let candOpt := match wRecFirstMotiveIndAddr? rc r with
-    | some a => some a
-    | none => wRecMajorIndAddr? rc r
-  match candOpt with
-  | none => none
-  | some iPrjAddr =>
-    match loadConstForWitStore s consts iPrjAddr with
-    | none => none
-    | some pM =>
-      match pM.1.c.info with
-      | .iPrj _ mBlk =>
-        match digestWordsEq mBlk iblock with
-        | true => some pM.2
-        | false => none
-      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
-
-def verifyOneModelWitnessStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
-    (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | .basisRole x =>
-    match addrIsModelBasisRole rt x with
-    | false => none
-    | true =>
-      match loadConstForWitStore s consts x with
-      | none => none
-      | some pX =>
-        let asm1 := addrSetInsert asmAcc x
-        match wConstOwnerBlock? pX.1.c.info with
-        | some b => some (addrSetInsert asm1 b, pX.2)
-        | none => some (asm1, pX.2)
-  | .depPath x steps =>
-    match walkModelDepPathStore s consts blk steps with
-    | none => none
-    | some pWalk =>
-      match digestWordsEq pWalk.1 x with
-      | false => none
-      | true =>
-        match loadConstForWitStore s pWalk.2 x with
-        | none => none
-        | some pX =>
-          let info := pX.1.c.info
-          match wConstInfoIsMuts info with
-          | true => none
-          | false =>
-            match wConstOwnerBlock? info with
-            | none => some (addrSetInsert asmAcc x, pX.2)
-            | some b =>
-              match loadConstForWitStore s pX.2 b with
-              | none => none
-              | some pB =>
-                match wConstIsValidProjInBlock info pB.1.c with
-                | false => none
-                | true => some (addrSetInsert (addrSetInsert asmAcc x) b, pB.2)
-  | .containerRec x steps =>
-    match walkModelDepPathStore s consts blk steps with
-    | none => none
-    | some pWalk =>
-      let iblock := pWalk.1
-      match loadConstForWitStore s pWalk.2 iblock with
-      | none => none
-      | some pIB =>
-        let ibLC := pIB.1
-        match ibLC.c.info with
-        | .muts ms =>
-          match mutsHasIndc ms with
-          | false => none
-          | true =>
-            match loadConstForWitStore s pIB.2 x with
-            | none => none
-            | some pX =>
-              let xLC := pX.1
-              match wConstIsUnsafe xLC.c with
-              | true => none
-              | false =>
-                let ibRefsTree := buildIdxDigestTree ibLC.c.refs
-                match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
-                | none => none
-                | some ibDeps =>
-                  let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
-                  let asmWithProjs := insertBlockIndCtorProjs blake3PureWords iblock 0 asmBase ms
-                  match xLC.c.info with
-                  | .rPrj idx rBlk =>
-                    match digestWordsEq rBlk iblock with
-                    | true =>
-                      match nthMutConst? idx ms with
-                      | some (.recr _) => some (addrSetInsert asmWithProjs x, pX.2)
-                      | some (.indc _) | some (.defn _) | none => none
-                    | false =>
-                      match loadConstForWitStore s pX.2 rBlk with
-                      | none => none
-                      | some pRB =>
-                        match wConstIsUnsafe pRB.1.c with
-                        | true => none
-                        | false =>
-                          match pRB.1.c.info with
-                          | .muts rms =>
-                            match nthMutConst? idx rms with
-                            | some (.recr r) =>
-                              match recMatchesBlockStore s pRB.2 pRB.1.c r iblock with
-                              | some consts' => some (asmWithProjs, consts')
-                              | none => none
-                            | some (.indc _) | some (.defn _) | none => none
-                          | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-                            none
-                  | .recr r =>
-                    match recMatchesBlockStore s pX.2 xLC.c r iblock with
-                    | some consts' => some (asmWithProjs, consts')
-                    | none => none
-                  | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
-        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
-  | .memberProj x steps idx c1 =>
-    match walkModelDepPathStore s consts blk steps with
-    | none => none
-    | some pWalk =>
-      let iblock := pWalk.1
-      match loadConstForWitStore s pWalk.2 iblock with
-      | none => none
-      | some pIB =>
-        match pIB.1.c.info with
-        | .muts ms =>
-          match nthMutIndc? idx ms with
-          | none => none
-          | some ind =>
-            let expectedOpt : Option DigestWords :=
-              match Nat.beq c1 0 with
-              | true => some (mutMemberProjAddr blake3PureWords iblock idx (.indc ind))
-              | false =>
-                let cidx := Nat.sub c1 1
-                match wCtorsHasCidx cidx ind.ctors with
-                | true => some (mutCtorProjAddr blake3PureWords iblock idx cidx)
-                | false => none
-            match expectedOpt with
-            | none => none
-            | some expected =>
-              match digestWordsEq expected x with
-              | false => none
-              | true => some (addrSetInsert (addrSetInsert asmAcc x) iblock, pIB.2)
-        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
-
-def verifyModelWitnessesStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
-    (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    List ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | [] => some (asmAcc, consts)
-  | w :: rest =>
-    match verifyOneModelWitnessStore s rt blk asmAcc consts w with
-    | none => none
-    | some p => verifyModelWitnessesStore s rt blk p.1 p.2 rest
 
 def verifyPromotedBlockStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
     (asmAcc : AddrNatTrie) (consts : ConstTrie) : Option (AddrNatTrie × ConstTrie) :=

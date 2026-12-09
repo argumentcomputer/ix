@@ -406,6 +406,9 @@ mod tests {
       "ptr_slack": 0,
       "rom_depth": 0,
       "u32_d": 0,
+      "root_address": ixvm::pin::canonical_ixvm_root_address().to_string(),
+      "certified_bindings_allowlist_count": ixvm::pin::CANONICAL_IXVM_ALLOWLIST_COUNT,
+      "certified_bindings_allowlist_blake3": ixvm::pin::canonical_ixvm_allowlist_blake3().to_string(),
       "vectorized": false,
       "vectorized_count": 0,
     });

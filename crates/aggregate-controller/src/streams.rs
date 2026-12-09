@@ -252,7 +252,24 @@ pub fn pair_with_mode<'a>(
       let owner = owner_by_address.get(&candidate).ok_or_else(|| {
         format!("aggregate assumption {} has no owning shard", candidate.hex())
       })?;
-      let path = output.subjects.merkle_proof(&candidate, *owner);
+      let in_left_asm = left
+        .statement
+        .assumptions
+        .as_ref()
+        .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+      let in_right_asm = right
+        .statement
+        .assumptions
+        .as_ref()
+        .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+      let path = if !in_left_asm
+        && in_right_asm
+        && left.statement.subjects.shards.contains(*owner)
+      {
+        output.subjects.merkle_proof(&candidate, *owner)
+      } else {
+        None
+      };
       streams.extend(6, address_key(&candidate), path_payload(path.as_ref())?);
     }
   }
@@ -728,5 +745,52 @@ mod tests {
     assert_eq!(vk_keys(&dyn_d14), vec![1, 0]);
     assert_eq!(vk_keys(&fix_d14), vec![1]);
     assert_eq!(non_vk_entries(&dyn_d14), non_vk_entries(&fix_d14));
+  }
+
+  #[test]
+  fn unidirectional_dag_discharge_keeps_left_assumptions() {
+    use crate::advice::structural_path_advice;
+    use crate::statement::{CanonicalTree, ShardSet, SubjectTree};
+    let address = |label: &str| Address::hash(label.as_bytes());
+    let (a, b) = (address("left-subj"), address("right-subj"));
+    let owners: FxHashMap<Address, usize> =
+      [(a.clone(), 0), (b.clone(), 1)].into_iter().collect();
+    // Right depends on left (`a`): discharged! Left depends on right (`b`): NOT discharged!
+    let left = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![a.clone()], ShardSet::singleton(0, 2))
+        .unwrap(),
+      CanonicalTree::from_sorted(vec![b.clone()]).unwrap(),
+    );
+    let right = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![b.clone()], ShardSet::singleton(1, 2))
+        .unwrap(),
+      CanonicalTree::from_sorted(vec![a.clone()]).unwrap(),
+    );
+    for structural in [false, true] {
+      let out = Statement::join(&left, &right, structural, &owners).unwrap();
+      let rem: Vec<Address> = out
+        .assumptions
+        .as_ref()
+        .map(|t| t.leaves.to_vec())
+        .unwrap_or_default();
+      assert_eq!(
+        rem,
+        vec![b.clone()],
+        "left assumption b must survive; right assumption a must discharge"
+      );
+      if structural {
+        let paths =
+          structural_path_advice(&left, &right, &out, &owners).unwrap();
+        let by_addr: FxHashMap<Address, Vec<u8>> = paths.into_iter().collect();
+        assert_eq!(by_addr[&b], vec![0], "left assumption must get choice 0");
+        assert_eq!(
+          by_addr[&a].first(),
+          Some(&1),
+          "right assumption owned by left must get choice 1"
+        );
+      }
+    }
   }
 }

@@ -194,6 +194,44 @@ def constFoldFuelSlack : Nat := 1024
 (matching `InlineFuseDriverBridge.u32SpecDepth = 16`). -/
 def compiledIxvmU32SpecDepth : Nat := 16
 
+/-- Canonical count of audited certified bindings pinned in
+`tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47). -/
+def compiledIxvmCanonicalAllowlistCount : Nat := 22
+
+/-- Fallback canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`
+(Wave 18 Finding 47). -/
+def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
+  "426e819c82432ba5b33b17196aa82b402b634a23d8a93c892e77081bcaee3c8c"
+
+/-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
+(Wave 18 Finding 47). -/
+def compiledIxvmFallbackRootAddressHex : String :=
+  "9fa1574fc5e23e2d9415228aed0ac39b26794b5be6960ec74926faa05fff0d6b"
+
+private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
+  match Json.parse FormalKeys.compiledIxvmPinText with
+  | .ok j =>
+    match j.getObjValAs? String key with
+    | .ok hex =>
+      match Address.fromString hex with
+      | some addr => toString addr
+      | none => fallback
+    | .error _ => fallback
+  | .error _ => fallback
+
+/-- Pinned canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived from
+the embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`) so key rotation
+auto-syncs, falling back to `compiledIxvmFallbackRootAddressHex`. -/
+def compiledIxvmPinnedRootAddressHex : String :=
+  embeddedCompiledPinDigestHex "root_address" compiledIxvmFallbackRootAddressHex
+
+/-- Pinned canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived from
+the embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`), falling back to
+`compiledIxvmCanonicalAllowlistBlake3Hex`. -/
+def compiledIxvmPinnedAllowlistBlake3Hex : String :=
+  embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3"
+    compiledIxvmCanonicalAllowlistBlake3Hex
+
 /-- Exact grouped call-depth bound `(rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth`,
 matching `CertifiedBuild.groupedCallDepthVal`. -/
 def groupedCallDepth (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
@@ -269,6 +307,9 @@ structure CompiledIxvmPin where
   vectorized : Bool
   vkBlake3? : Option Address := none
   entryIndex? : Option Nat := none
+  rootAddress? : Option Address := none
+  certifiedBindingsAllowlistCount? : Option Nat := none
+  certifiedBindingsAllowlistBlake3? : Option Address := none
   pinAuthenticated : Bool := false
   certifiedOk : Bool
   deriving BEq, Repr, Inhabited
@@ -323,6 +364,9 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let programBytes ← pinOptNat j pinPath "program_bytes"
   let vkBlake3? ← pinOptAddr j pinPath "vk_blake3"
   let entryIndex? ← pinOptNat j pinPath "entry_index"
+  let rootAddress? ← pinOptAddr j pinPath "root_address"
+  let certifiedBindingsAllowlistCount? ← pinOptNat j pinPath "certified_bindings_allowlist_count"
+  let certifiedBindingsAllowlistBlake3? ← pinOptAddr j pinPath "certified_bindings_allowlist_blake3"
   let entry ← (j.getObjValAs? String "entry").mapError fun _ =>
     s!"compiled IxVM pin {pinPath}: missing 'entry'"
   unless entry == "IxVM::verify_claim" do
@@ -413,6 +457,24 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     unless checkStaticHfuelParametric inf rc mf ifc med
         bsl bsk psl psk rd ud cf do
       failures := failures.push s!"static_hfuel_ok: parametric clock bound failed for const_fold={cf}, inline_fuse={inf}, row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}"
+  match rootAddress? with
+  | some addr =>
+    if toString addr != compiledIxvmPinnedRootAddressHex then
+      failures := failures.push s!"root_address={addr} (expected canonical IxVM verify root {compiledIxvmPinnedRootAddressHex})"
+  | none =>
+    failures := failures.push s!"root_address=none (required canonical IxVM verify root {compiledIxvmPinnedRootAddressHex})"
+  match certifiedBindingsAllowlistCount? with
+  | some n =>
+    if n != compiledIxvmCanonicalAllowlistCount then
+      failures := failures.push s!"certified_bindings_allowlist_count={n} (required {compiledIxvmCanonicalAllowlistCount})"
+  | none =>
+    failures := failures.push s!"certified_bindings_allowlist_count=none (required {compiledIxvmCanonicalAllowlistCount})"
+  match certifiedBindingsAllowlistBlake3? with
+  | some addr =>
+    if toString addr != compiledIxvmPinnedAllowlistBlake3Hex then
+      failures := failures.push s!"certified_bindings_allowlist_blake3={addr} (expected canonical allowlist digest {compiledIxvmPinnedAllowlistBlake3Hex})"
+  | none =>
+    failures := failures.push s!"certified_bindings_allowlist_blake3=none (required canonical allowlist digest {compiledIxvmPinnedAllowlistBlake3Hex})"
   if vectorized? != some false then
     failures := failures.push s!"vectorized={reprStr vectorized?} (required false)"
   if vectorizedCount? != some 0 then
@@ -467,6 +529,9 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     vectorized := vectorized?.getD false || (vectorizedCount?.getD 0 != 0)
     vkBlake3?
     entryIndex?
+    rootAddress?
+    certifiedBindingsAllowlistCount?
+    certifiedBindingsAllowlistBlake3?
     certifiedOk
   }
 
@@ -1140,6 +1205,8 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       "--preset", "ixvm",
       "--certified-build",
       "--certified-bindings-allowlist", allowlistPath.toString,
+      "--certified-bindings-allowlist-digest", compiledIxvmPinnedAllowlistBlake3Hex,
+      "--expected-root-address", compiledIxvmPinnedRootAddressHex,
       "--root", "IxCCAiur.IxVM.verify",
       "-o", outIxa.toString
     ] root
@@ -1867,87 +1934,11 @@ def persistClaim (p : Cli.Parsed) (claim : Ix.Claim) (path : System.FilePath) : 
   IO.println s!"verifying-key {keyAddr}"
   return proofAddr
 
-private def romLanesForWeight (w : Nat) : Nat :=
-  if w ≤ 4 then 8 else if w ≤ 12 then 4 else 1
-
-private def sysCircuitMemsegWidth? (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) :
-    Option Nat := Id.run do
-  for lk in c.lookups do
-    if lk.args.size == 3 then
-      match lk.args[0]?, lk.args[1]? with
-      | some a0, some a1 =>
-        match c.nodes[a0]?, c.nodes[a1]? with
-        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const tv),
-          some (Ix.Cert.MultiStark.StarkKey.GraphNode.const wv) =>
-          if tv.toNat == 16 then return some wv.toNat
-        | _, _ => pure ()
-      | _, _ => pure ()
-  return none
-
-private def sysCircuitRomWidthFull? (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) :
-    Option Nat :=
-  match sysCircuitMemsegWidth? c with
-  | some w => some w
-  | none =>
-    if c.preprocessedHeight != 0 || c.lookups.isEmpty then none
-    else Id.run do
-      let mut romWidth : Option Nat := none
-      for lk in c.lookups do
-        match c.nodes[lk.multiplicity]? with
-        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.neg _) => pure ()
-        | _ => return none
-        if lk.args.size < 3 then return none
-        let some a0 := lk.args[0]? | return none
-        let some a1 := lk.args[1]? | return none
-        match c.nodes[a0]?, c.nodes[a1]? with
-        | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const ch),
-          some (Ix.Cert.MultiStark.StarkKey.GraphNode.const wVal) =>
-          if ch.toNat != 2 then return none
-          let w := wVal.toNat
-          if w + 3 != lk.args.size then return none
-          match romWidth with
-          | none => romWidth := some w
-          | some prev => if prev != w then return none
-        | _, _ => return none
-      return romWidth
-
-private def sysIsCallPullLookup (c : Ix.Cert.MultiStark.StarkKey.SysCircuit)
-    (lk : Ix.Cert.MultiStark.StarkKey.CompiledLookup) : Bool :=
-  let multOk := match c.nodes[lk.multiplicity]? with
-    | some (Ix.Cert.MultiStark.StarkKey.GraphNode.neg inner) =>
-      match c.nodes[inner]? with
-      | some (Ix.Cert.MultiStark.StarkKey.GraphNode.var
-          Ix.Cert.MultiStark.StarkKey.ColSource.main
-          Ix.Cert.MultiStark.StarkKey.RowOffset.current _) => true
-      | _ => false
-    | _ => false
-  let chOk := match lk.args[0]? with
-    | some a0 =>
-      match c.nodes[a0]? with
-      | some (Ix.Cert.MultiStark.StarkKey.GraphNode.const tag) => tag.toNat == 1
-      | _ => false
-    | none => false
-  multOk && chOk
-
-/-- Exact `C6`-weighted logical entry weight per circuit row, matching
-`Ix.Cli.PureStarkVerifierKernel.circuitRowWeightFull` and
-`crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`:
-- `1` for preprocessed fixed-table circuits;
-- `K = romLanes w` for vectorized `<ROM:w>` circuits (`MEMSEG = 16` or unsegmented `ROM = 2`);
-- `max callPulls 1` for non-preprocessed, non-ROM function circuits. -/
+/-- Exact `C6`-weighted logical entry weight per circuit row, delegated directly to
+the single-source admission spec `Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight`
+(matching `crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`, Wave 18 F40/F59-V4). -/
 def sysCircuitRowWeightFull (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) : Nat :=
-  if c.preprocessedHeight != 0 then 1
-  else
-    match sysCircuitRomWidthFull? c with
-    | some w =>
-      let k := romLanesForWeight w
-      let expectedLookups := if (sysCircuitMemsegWidth? c).isSome then k + 2 else k
-      if decide (k > 1) && (c.lookups.size == expectedLookups) && (c.mainWidth == 1 + k * (w + 2)) then k
-      else 1
-    | none =>
-      let callPulls := c.lookups.foldl (init := 0) fun acc lk =>
-        if sysIsCallPullLookup c lk then acc + 1 else acc
-      max callPulls 1
+  Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight c.toAdmissionView
 
 /-- Sum `C6`-weighted logical trace rows `∑ 2^ld * sysCircuitRowWeightFull(c)` across all shard
 headers in the Protocol `v6` `BatchPreamble` prefix of a raw (post-`IXAIUR2\0`) batch proof against

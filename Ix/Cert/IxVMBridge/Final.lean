@@ -383,7 +383,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
     soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfix hks hT hroot
       hbl hqn hqpow s₀
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
   have hfam : familySystem key = some (sys.withFixedCommit default) := by
     simp [familySystem, hfix, templateKey_eq, hsysT]

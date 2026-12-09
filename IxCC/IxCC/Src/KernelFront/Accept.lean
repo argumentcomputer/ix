@@ -469,14 +469,14 @@ abbrev ModeCheckHook := Accepted → Except Refusal Unit
 
 /-- **The limits of IxCC's `N5` mode check**, at ingress (`resourceModeCheck`) and in
 `verify-exe`'s re-run (`CompileClaim.checkClosureModes`): those of `ix compile`'s mode check
-(`Ix.ModeCheck`, oracle depth 64). The class oracle spends one unit of its depth per binder of a
-telescope (`IxCK.Resource.oTypeClassM`'s `∀` case), so at the default depth (16) it declined on
-the type of `GetElem.noConfusion` (16 binders), which is in the closure of every program that
-indexes an array with `a[i]`: every assertion or mode on such a program was declined at ingress,
-although `ix compile` had accepted it. The limits are part of what an accept claims
-(`IxCK.Resource.ModeSafe lim`), and `IxCK.Resource.Proof.checkSound` holds at every limit
-(`CheckSound` quantifies over them); no IxCC theorem takes the verdict as a hypothesis. -/
-def modeCheckLimits : IxCK.Resource.Limits := { oracle := { depth := 64 } }
+(`Ix.ModeCheck`, oracle depth 256). The class oracle spends one unit of its depth per binder of a
+telescope (`IxCK.Resource.oTypeClassM`'s `∀` case), so at depth 16 it declined on
+`GetElem.noConfusion` (16 binders) and at depth 64 it declined on `Ix.Kernel.Role.rec`
+(111 binders, reached once Finding 45 removed the `allDefault` short-circuit on `ixvm-c`).
+The limits are part of what an accept claims (`IxCK.Resource.ModeSafe lim`), and
+`IxCK.Resource.Proof.checkSound` holds at every limit (`CheckSound` quantifies over them);
+no IxCC theorem takes the verdict as a hypothesis. -/
+def modeCheckLimits : IxCK.Resource.Limits := { oracle := { depth := 256 } }
 
 /-- A record with every definition's assertions cleared: what the binder-mode check reads of it
 apart from its assertions. -/
