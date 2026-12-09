@@ -1599,7 +1599,8 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
         data-result grounding verified; object-level: a returned value is the view of SrcEval's \
         value, and that value's kernel reading denotes the kernel's meaning of the call, per \
         reading; or the source traps and the object reports it; \
-        IxCC.Correct.checkGroundReplayAExt_object_sound)"
+        IxCC.Correct.checkGroundReplayAExt_object_sound, \
+        checkArtifactGroundedAExt_rc_object_sound, checkArtifactGroundedAExt_rcOpt_object_sound)"
     else if dataResult then
       "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
         verified; object-level: a returned value is the view of SrcEval's value, and that value's \
