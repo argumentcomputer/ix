@@ -157,6 +157,36 @@ def verifyContractsAndPolicy : IO Unit := do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
   IO.println s!"PASS M-1: DefAsserts.rcProcIds exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
 
+  -- `DefAsserts.rcProcIds` follows the lowering, not `hasArrPrim`: reverseList has no array
+  -- primitive and is lowered by `ArrayPublic.lower`, so its RC/allocation procedures are the
+  -- array numbering's (`isUniqueProc` there is the read-only `arrBase + 0`, the real
+  -- `isUnique`/`reset`/`reuse` sit at `arrReuseBase`), and `@[no_rc]`/`@[no_alloc]` on its root
+  -- are refused on the plain `--rc on` route.
+  let revFront := art14.front
+  unless !revFront.fir.hasArrPrim && revFront.usesArrLowering do
+    throw (IO.userError "dispatch setup: reverseList must be array-free and array-lowered")
+  unless Recheck.DefAsserts.rcProcIds revFront ==
+      Recheck.DefAsserts.arrayRcProcIds revFront.layout revFront.drop do
+    throw (IO.userError "dispatch: rcProcIds of an array-lowered array-free front is not the array numbering")
+  let (revRc, revAlloc) := Recheck.DefAsserts.rcProcIds revFront
+  let revLay := revFront.layout
+  unless revRc.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc revLay) &&
+      !revRc.contains (Cfg.Rc.ArrayNative.arrBase revLay) &&
+      !revAlloc.contains (Cfg.Rc.ArrayNative.arrBase revLay) do
+    throw (IO.userError "dispatch: array-lowered isUnique/classFor misclassified")
+  let ctx14 := Recheck.DefAsserts.ctxOfRcArtifact art14 cert14.base.frames
+  unless ctx14.countCfg.isSome do
+    throw (IO.userError "dispatch: array-lowered front must be checked against the elided count view")
+  let rootOnly (a : _root_.Ixon.DefAsserts) : Src.NatMap _root_.Ixon.DefAsserts :=
+    Src.NatMap.insert .leaf rootCId a
+  match Recheck.DefAsserts.check ctx14 (rootOnly { alloc := .noRc, boundedStack := false }) none,
+      Recheck.DefAsserts.check ctx14 (rootOnly { alloc := .noAlloc, boundedStack := false }) none with
+  | .error e1, .error e2 =>
+    unless e1.code == "assert.no_rc" && e2.code == "assert.no_alloc" do
+      throw (IO.userError s!"dispatch: expected assert.no_rc / assert.no_alloc, got {e1.code} / {e2.code}")
+  | _, _ => throw (IO.userError "dispatch: @[no_rc]/@[no_alloc] on reverseList accepted on --rc on")
+  IO.println "PASS DefAsserts dispatch follows usesArrLowering on an array-free array-lowered program"
+
   -- P0 #2 regression: `@[no_rc]` under `--rc on --opt` (`OptReplay.checkRcOptWithReading`) MUST
   -- reject both (a) a real plain-RC `--opt` root carrying `@[no_rc]` and (b) an `@[no_rc]` caller
   -- calling a small leaf helper whose zero-call inlined RC `inc` gets inlined by `Lir.Opt.run`

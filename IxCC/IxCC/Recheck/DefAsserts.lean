@@ -920,7 +920,7 @@ def setUniqDoesRc : Rt.Rc.Array.ElemKind → Bool
   | .packed _ => false
 
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for the array-RC route
-(`front.fir.hasArrPrim = true`), derived programmatically from `Rt.Rc.Array.{supportedArrOps,
+(`Cfg.Rc.ArrayPublic.lower`), derived programmatically from `Rt.Rc.Array.{supportedArrOps,
 packedArrOps}`, `arrOpMutatesOrAllocs`, `allPackedWidths`, and `allElemKinds`. -/
 def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     List Lir.FunId × List Lir.FunId :=
@@ -1000,22 +1000,22 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     pushUniqProcs ++ arrReuseAllocProcs
   (rcProcs, allocProcs)
 
-/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
-`Recheck.RcReplay.Front`:
-* When `front.fir.hasArrPrim = true`, delegates to `arrayRcProcIds` (all
-  `ArrayNative.arrayProcs` `+0..125` plus constructor reuse procedures at
-  `ArrayNative.arrReuseBase layout`).
-* When `front.fir.hasArrPrim = false`, uses the native layout including
-  `layout.isUniqueProc` and Track A4 `reset*`/`reuse*` wrappers. -/
-def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
-  let layout := front.layout
+/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists of a plain-RC lowering with procedure
+layout `layout` and release export `drop`. `arr` names the lowering: `true` for
+`Cfg.Rc.ArrayPublic.lower` (`arrayRcProcIds`: all `ArrayNative.arrayProcs` `+0..125` plus the
+constructor reuse procedures at `ArrayNative.arrReuseBase layout`), `false` for the deep static-free
+`Cfg.Rc.Public.lowerAuto` (the native layout's `isUniqueProc` and `reset*`/`reuse*` wrappers). The
+two numberings overlap, so `arr` must be the predicate the lowering dispatched on
+(`Recheck.RcReplay.Front.usesArrLowering`), not whether the program has array primitives. -/
+def rcProcIdsOf (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) (arr : Bool) :
+    List Lir.FunId × List Lir.FunId :=
   let ctorIdxs := List.range layout.ctors.length
-  if front.fir.hasArrPrim then
-    arrayRcProcIds layout front.drop
+  if arr then
+    arrayRcProcIds layout drop
   else
     let rcProcs :=
       [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
-       front.drop, layout.isUniqueProc] ++
+       drop, layout.isUniqueProc] ++
       ctorIdxs.flatMap fun i =>
         [layout.resetWrapper i, layout.resetUWrapper i,
          layout.reuseWrapper i, layout.reuseUWrapper i]
@@ -1024,6 +1024,10 @@ def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunI
         [layout.allocProc i, layout.allocWrapper i,
          layout.reuseWrapper i, layout.reuseUWrapper i]
     (rcProcs, allocProcs)
+
+/-- `rcProcIdsOf` for a plain-RC `Recheck.RcReplay.Front`, on the lowering it was lowered by. -/
+def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
+  rcProcIdsOf front.layout front.drop front.usesArrLowering
 
 /-! ### Counts the certified RC array lowering emits no code for
 
@@ -1076,45 +1080,50 @@ def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTa
   Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
     (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !countElided L uniqSets f a)))
 
-/-- Dynamic RC runtime procedure IDs for a plain-RC `Recheck.RcReplay.Front` — procedures
-that perform dynamic reference counting (`inc`, `isUnique`, dynamic `reset`/`reuse`,
+/-- Dynamic RC runtime procedure IDs of a plain-RC lowering (`rcProcIdsOf`'s arguments) —
+procedures that perform dynamic reference counting (`inc`, `isUnique`, dynamic `reset`/`reuse`,
 `ensureUnique`, counted array ops) and remain strictly forbidden even under semantic `@[no_rc]`. -/
-def dynRcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId :=
-  let layout := front.layout
+def dynRcProcIdsOf (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) (arr : Bool) :
+    List Lir.FunId :=
   let ctorIdxs := List.range layout.ctors.length
-  if front.fir.hasArrPrim then
+  if arr then
     let staticReuseProcs : List Lir.FunId :=
       ctorIdxs.flatMap fun i =>
         [Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
          Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-    (arrayRcProcIds layout front.drop).1.filter fun p =>
-      p != layout.decWrapper && p != layout.decProc && p != front.drop &&
+    (arrayRcProcIds layout drop).1.filter fun p =>
+      p != layout.decWrapper && p != layout.decProc && p != drop &&
       !staticReuseProcs.contains p
   else
     [layout.incWrapper, layout.incProc, layout.isUniqueProc] ++
     ctorIdxs.flatMap fun i => [layout.resetWrapper i, layout.reuseWrapper i]
 
+/-- `dynRcProcIdsOf` for a plain-RC `Recheck.RcReplay.Front`, on the lowering it was lowered by. -/
+def dynRcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId :=
+  dynRcProcIdsOf front.layout front.drop front.usesArrLowering
+
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
 target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
-frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. On the array route the count
+frame layouts, dispatching on `front.usesArrLowering` via `rcProcIds`. On the array route the count
 checks read the Cfg program and action tables without the counts the lowering elides or turns into
 static drops (`elideRawCfg`, `elideRawActions`, with the lowering's classification recomputed from
 the front's checked ownership bodies and signatures, `DropUniq.collectAll`). -/
 def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
+  let arr := front.usesArrLowering
   let (rcProcs, allocProcs) := rcProcIds front
   let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
   let uniqSets := Cfg.Rc.DropUniq.collectAll front.fir front.own.bodies front.own.borrows
     front.own.uniqs
   { cfg := front.cfg.base
-    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions uniqSets
+    rcActions := some (if arr then elideRawActions L front.cfg.actions uniqSets
       else front.cfg.actions)
     rcProcs
     allocProcs
     lir
     frames
     lam := some front.lam
-    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none
+    countCfg := if arr then some (elideRawCfg L front.cfg.base uniqSets) else none
     rcOwn := some {
       fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
       own := front.own

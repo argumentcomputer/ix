@@ -377,10 +377,16 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   return { front := f, xv, xl, stacked, program, exports, backend }
 
+/-- Whether `Cfg.Rc.Public.lowerUnifiedAuto` lowers this front through `ArrayPublic.lower`
+(`Cfg.Rc.Public.usesArrLowering` of its FIR and admitted ownership). Every consumer that must
+agree with the lowering on procedure numbering or clobber environments dispatches on this. -/
+def Front.usesArrLowering (f : Front) : Bool :=
+  Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs
+
 /-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` on the array
-lowering (`Cfg.Rc.Public.usesArrLowering`), `layout.env base` on the deep static-free one. -/
+lowering (`Front.usesArrLowering`), `layout.env base` on the deep static-free one. -/
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
+  if f.usesArrLowering then
     f.layout.arrEnv base
   else f.layout.env base
 
