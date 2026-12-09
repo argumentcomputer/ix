@@ -115,9 +115,12 @@ def readingSeeds (s : IxCK.Resource.Subject) : Except String (List Address) := d
 /-- **The run table of an artifact**: the unfolding theorem (`f.eq_def`) of every recursive
 definition among `equations` (definition name, theorem name) whose record carries non-default
 modes. Such a definition's value runs through a recursor (`brecOn`, `WellFounded.fix`), whose
-interface has default modes, so its modes are read against its equation's right side, the body
-a backend compiles for it (`IxCK.Resource.Reading.runTable`). A definition with default modes
-keeps its value: binding it would only move the closure off the all-default fast path. -/
+interface has default modes, so its modes are read against its equation's right side
+(`IxCK.Resource.Reading.runTable`), and the verdict is about the program as read with this
+table. Nothing here relates that right side to the body a backend lowers for the definition: a
+backend that binds a different body, or none, must check its compiled code itself (IxCC does so
+with `Replayed.checkDefAsserts` and `Own.Plain.writtenHonouredE`). A definition with default
+modes keeps its value: binding it would only move the closure off the all-default fast path. -/
 def runTableOf (ixe : Ixon.Env) (s : IxCK.Resource.Subject)
     (equations : List (Lean.Name × Lean.Name)) : List Address :=
   let addrOf (n : Lean.Name) : Option Address :=

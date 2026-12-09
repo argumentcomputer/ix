@@ -522,8 +522,12 @@ def modeCheckSeeds (s : IxCK.Resource.Subject) : Except String (List KAddr) := d
 /-- **The run table of IxCC's `N5` mode check**, as `ix compile`'s (`Ix.ModeCheck.runTableOf`):
 the equation theorem of each proposed definition whose record carries a non-default mode or an
 assertion. The pairs are untrusted: a theorem is a kernel-accepted record, and the reading takes
-from it only equations `∀ xs, f xs = rhs` (`IxCK.Resource.Reading.runTable`), so a wrong
-proposal can make the check refuse, never accept. -/
+from it only equations `∀ xs, f xs = rhs` (`IxCK.Resource.Reading.runTable`), binding the
+constant the equation's left side names. The verdict is about the program as read with this
+table. The pairs are not filtered by `Src.Table`'s `checkEqn` or by the resolve priority, so the
+body the compiler lowers for a bound definition may differ from the equation's right side; no
+lemma relates the two readings. The guarantees about compiled code come from
+`Replayed.checkDefAsserts` and `Own.Plain.writtenHonouredE` on the compiled artifact. -/
 def runTableOf (s : IxCK.Resource.Subject) (eqns : List (KAddr × KAddr)) : List KAddr :=
   (eqns.filterMap fun (f, t) => do
     let r ← Ix.Kernel.Reader.resolve s.store f
