@@ -2963,13 +2963,13 @@ pub const RECORD_BYTES_PER_FRONTIER_BYTE: f64 =
 /// Records relative to the ones [`predicted_record_bytes`] was fitted on,
 /// whose executions stored query rows as 64-bit field elements, query counts
 /// and heights as `u64`s, ROM cells with 40 bytes of bookkeeping beside their
-/// words, and storage that grew by doubling. Calibrated for `IxVM-C` (`v3b`,
-/// 22 certified bindings, balanced auto-grouped): Blackwell 4-shard `Init+Std`
-/// claims measured `actual/predicted = 0.30–0.37` at `1.00` (`93.0 GiB` total
-/// across 4 claims, `21.6–27.0 GiB`/claim vs `60–72 GiB` predicted); `0.50`
-/// preserves comfortable headroom above `0.37` while letting `Init+Std` under
-/// `--max-ram 180` seed ~4 shards and overlap 3 executors without GPU stalls.
-pub const RECORD_STORAGE_FACTOR: f64 = 0.50;
+/// words, and storage that grew by doubling. Calibrated for compiled `IxVM-C`
+/// (31 certified bindings, stream-elim + PGO balanced grouping): 3-shard
+/// `Init+Std` claims measured `68.5 GiB` total (`20.7–24.1 GiB`/claim, within
+/// `1.015x` of `IxVM-A`'s `67.5 GiB`, `actual/predicted = 0.23–0.28` at `1.00`);
+/// `0.36` matches `IxVM-A` with comfortable headroom while seeding 3 shards
+/// under `--max-ram 180` and dispatching all 3 leaves concurrently.
+pub const RECORD_STORAGE_FACTOR: f64 = 0.36;
 
 /// Execution-record storage factor for the isolated independent-TCB
 /// Aiur-authored `IxVM-A` backend (`--ixvm-a`), whose compact execution
@@ -2978,7 +2978,7 @@ pub const IXVM_A_RECORD_STORAGE_FACTOR: f64 = 0.36;
 
 /// Select the execution-record storage factor for the requested IxVM backend:
 /// [`IXVM_A_RECORD_STORAGE_FACTOR`] (`0.36`) for `--ixvm-a`, or
-/// [`RECORD_STORAGE_FACTOR`] (`0.50`) for default compiled `IxVM-C`.
+/// [`RECORD_STORAGE_FACTOR`] (`0.36`) for default compiled `IxVM-C`.
 #[must_use]
 pub const fn record_storage_factor(ixvm_a: bool) -> f64 {
   if ixvm_a { IXVM_A_RECORD_STORAGE_FACTOR } else { RECORD_STORAGE_FACTOR }
@@ -5798,11 +5798,12 @@ mod tests {
       (record_storage_factor(true) - IXVM_A_RECORD_STORAGE_FACTOR).abs()
         < 1e-12
     );
+    assert!((RECORD_STORAGE_FACTOR - 0.36).abs() < 1e-12);
     assert!((IXVM_A_RECORD_STORAGE_FACTOR - 0.36).abs() < 1e-12);
 
     // On an env sized like Init+Std under --max-ram 180 (1 GPU, ~31.1 GiB
-    // record share), IxVM-C (0.50) seeds ~4-5 shards while IxVM-A (0.36) stays
-    // at 3 shards (2-3 range).
+    // record share), both compiled IxVM-C (0.36) and IxVM-A (0.36) stay in the
+    // 2-3 shard range, while a larger factor (0.50) scales up to 4-5 shards.
     let gib = 1usize << 30;
     let workspace = 26_088_568_116usize;
     let RecordShare { share, .. } = record_share(180 * gib, workspace, 1);
@@ -5828,13 +5829,18 @@ mod tests {
     );
     let a_shards =
       gpu_seed_shards_with_factor(&profile, share, record_storage_factor(true));
+    let higher_shards = gpu_seed_shards_with_factor(&profile, share, 0.50);
     assert!(
-      (4..=5).contains(&c_shards),
-      "expected 4..=5 for IxVM-C, got {c_shards}"
+      (2..=3).contains(&c_shards),
+      "expected 2..=3 for IxVM-C, got {c_shards}"
     );
     assert!(
       (2..=3).contains(&a_shards),
       "expected 2..=3 for IxVM-A, got {a_shards}"
+    );
+    assert!(
+      (4..=5).contains(&higher_shards),
+      "expected 4..=5 at storage_factor 0.50, got {higher_shards}"
     );
 
     let cfg_c =

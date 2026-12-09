@@ -43,7 +43,7 @@ theorem verifyRootBytesWithFloor_pinned_decode_rowBudget
   obtain ⟨hpin, -, S, hps, hbs, -, -, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   have hadm : Ix.Cert.MultiStark.Pinned.keyAdmissionOk k = true := by
     simp only [Ix.Cert.MultiStark.Pinned.keyOk, Bool.and_eq_true] at hkey
-    exact hkey.1.2
+    exact hkey.1.1.2
   obtain ⟨hrel, hcl, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl

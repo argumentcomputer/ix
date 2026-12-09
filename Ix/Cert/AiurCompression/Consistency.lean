@@ -2577,6 +2577,35 @@ private theorem zip_names_mkInputWires (off : Nat) (ps : List (String × FlatVal
       have hrec := ih (off + val.width) hnod.2 p hp' k' hdrop
       simpa [Nat.add_assoc] using hrec
 
+private theorem simplifyListWith_map_literal {F : Type} [DecidableEq F]
+    (f : String → Option Aiur.EnumDecl) (cs : List F) :
+    Optimized.SimplifyExpr.simplifyListWith f (cs.map Aiur.Expr.literal) =
+      cs.map Aiur.Expr.literal := by
+  induction cs with
+  | nil => simp only [List.map_nil, Optimized.SimplifyExpr.simplifyListWith]
+  | cons c rest ih =>
+    simp only [List.map_cons, Optimized.SimplifyExpr.simplifyListWith,
+      Optimized.SimplifyExpr.simplifyWith, ih]
+
+private theorem simplify_mkCoreBody {F : Type} [DecidableEq F]
+    (outConsts : List F) (params : List (String × FlatVal F)) :
+    Optimized.SimplifyExpr.simplify ([] : Aiur.Declarations) (mkCoreBody outConsts params) =
+      mkCoreBody outConsts params := by
+  unfold Optimized.SimplifyExpr.simplify
+  induction params with
+  | nil =>
+    simp only [mkCoreBody, Optimized.SimplifyExpr.simplifyWith, simplifyListWith_map_literal]
+  | cons hd rest ih =>
+    rcases hd with ⟨name, val⟩
+    have hval : Optimized.SimplifyExpr.simplifyWith (Aiur.Declarations.findEnum? []) val.coreExpr =
+        val.coreExpr := by
+      cases val with
+      | scalar c => simp only [FlatVal.coreExpr, Optimized.SimplifyExpr.simplifyWith]
+      | arr cs =>
+        simp only [FlatVal.coreExpr, Optimized.SimplifyExpr.simplifyWith, simplifyListWith_map_literal]
+    simp only [mkCoreBody, mkCoreAssert, Optimized.SimplifyExpr.simplifyWith,
+      Optimized.SimplifyExpr.simplifyListWith, Optimized.SimplifyExpr.simplifyLetWith, hval, ih]
+
 theorem compiler_function_eq (s : FlatAssertSpec F)
     (hNodup : Aiur.findDuplicate (s.params.map Prod.fst) [] = none) :
     Optimized.Compiler.function s.coreProgram minimalConfig s.coreFn true = .ok s.scopedChipRaw := by
@@ -2596,6 +2625,7 @@ theorem compiler_function_eq (s : FlatAssertSpec F)
   dsimp only
   have hLoc := zip_names_mkInputWires 0 s.params hNodup
   rw [show s.coreFn.body = mkCoreBody s.outConsts s.params from rfl]
+  rw [simplify_mkCoreBody]
   rw [show (s.params.flatMap fun p => p.2.words).length = s.inConsts.length from rfl]
   simp only [List.length_nil, Nat.zero_add, FlatVal.coreTy]
   rw [compiler_lower_mkCoreBody s.coreProgram rfl s.coreFn.name _ s.outConsts s.inConsts.length s.params 0 _ hLoc]
@@ -2852,6 +2882,11 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
       exact ih (fun y hy => hf y (List.mem_cons_of_mem _ hy))
   simp only [bind]
   erw [h1]
+  have hPreAlloc :
+      (minimalConfig.shareAuxiliaries && minimalConfig.mergeLookups &&
+        !s.scopedChipNorm.choices.isEmpty && decide (s.scopedChipNorm.calls.size ≥ 2)) = false :=
+    rfl
+  simp only [hPreAlloc, Bool.false_eq_true, ↓reduceIte]
   rw [h2]
   · dsimp only
     unfold colLayout
@@ -2859,8 +2894,10 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
     apply Array.toList_inj.mp
     simp
   · intro x hx
-    have hx' := hNotAux x (List.mem_range.mp hx)
-    by_cases hlt : x < s.inConsts.length <;> simp only [hx', hlt, ↓reduceIte]
+    have hlt' : x < s.numVars := List.mem_range.mp hx
+    have hsome : (((List.range s.numVars).map some).toArray[x]?.getD none).isSome = true := by
+      simp [hlt']
+    simp only [hsome, ↓reduceIte]
 
 omit [Field F] [DecidableEq F] in
 private theorem colLayout_column (s : FlatAssertSpec F) {i : Nat} (hi : i < s.numVars) :

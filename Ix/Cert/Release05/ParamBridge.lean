@@ -179,7 +179,7 @@ def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   maxZ := 26843545600
   maxCoset := 8486855376896
   maxRows := 131000778752
-  maxItems := 2071818523648
+  maxItems := 2199023255552
   maxLen := 140
   maxTensorChallenges := 26
 
@@ -188,7 +188,7 @@ def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
 def ixVm2p23_4096ShCeiling : InnerV6ShapeCeiling :=
   { ixVm2p23_64ShCeiling with
     maxRows := 8384049840128
-    maxItems := 132596385448960 }
+    maxItems := 140737488355328 }
 
 /-- Definitional equality (`rfl`): `ixVm2p23_64ShCeiling` matches `IxVm2p23_64ShShape`
 in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/

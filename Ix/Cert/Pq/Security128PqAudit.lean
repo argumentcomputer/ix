@@ -262,11 +262,11 @@ theorem ep1_hypotheses_of_ceilings {sys : System Goldilocks Digest64} {B : Bound
 
 /-- Concrete IxVM `2^23` shape (247 circuits, 64 shards) under Protocol `v7` inner FRI. -/
 abbrev IxVm2p23_64ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
-  InnerShapeBounds sys B 23 5242 209715200 132607115264 131000778752 2071818523648 140
+  InnerShapeBounds sys B 23 5242 209715200 132607115264 131000778752 2199023255552 140
 
 /-- Concrete IxVM `2^23` shape (247 circuits, up to **4,096 shards**) under Protocol `v7` inner FRI. -/
 abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest64) (B : Bounds) : Prop :=
-  InnerShapeBounds sys B 23 5242 209715200 132607115264 8384049840128 132596385448960 140
+  InnerShapeBounds sys B 23 5242 209715200 132607115264 8384049840128 140737488355328 140
 
 /-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max lookup width
 ≤ 256, 64 shards) under Protocol `v7` inner FRI. -/
@@ -297,7 +297,7 @@ stays strictly below the Goldilocks prime `p = 2^64 - 2^32 + 1` (by `> 17` bits)
 injectivity of natural-number multiplicities in `Fp5Model`. -/
 theorem ixVm2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest64} {B : Bounds}
     (h : IxVm2p23_4096ShShape sys B) : rowItemBound B < Goldilocks.order := by
-  have h1 : 132596385448960 < Goldilocks.order := by
+  have h1 : 140737488355328 < Goldilocks.order := by
     unfold Goldilocks.order; decide
   exact lt_of_le_of_lt h.hrowItem h1
 

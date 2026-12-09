@@ -2385,23 +2385,6 @@ fn trace_shape_for(
   Ok((active, degrees))
 }
 
-fn check_shape_for(
-  circuits: &[multi_stark::system::Circuit<Val>],
-  max_log_degree: usize,
-  min_log_degree: usize,
-  active: &[bool],
-  degrees: &[u8],
-) -> Result<(), String> {
-  check_shape_for_with_weights(
-    circuits,
-    None,
-    max_log_degree,
-    min_log_degree,
-    active,
-    degrees,
-  )
-}
-
 fn check_shape_for_with_weights(
   circuits: &[multi_stark::system::Circuit<Val>],
   row_weights: Option<&[u64]>,

@@ -131,12 +131,7 @@ pub fn check_proof_row_cap(
   if proof.preamble.headers.is_empty() {
     return Err("batch proof has no shard headers".into());
   }
-  let weights: Vec<u64> = verifying_key
-    .system()
-    .circuits
-    .iter()
-    .map(aiur::trace::stark::batch::circuit_row_weight)
-    .collect();
+  let weights = &verifying_key.admission().row_weights;
   let mut total: u128 = 0;
   for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
     if header.active.len() != weights.len() {
