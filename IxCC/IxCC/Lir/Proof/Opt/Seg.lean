@@ -4517,8 +4517,21 @@ private theorem isSafeLoad_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {m
     (hsafe : isSafeLoad st w addr = true) (haddr : addr.eval ρ₁₀ ctx snaps = some va) :
     X86.Memory.rangeAllowed mem₂.readable va w.bytes = true := by
   unfold isSafeLoad at hsafe
-  rw [Bool.or_eq_true] at hsafe
   have hperms := applyWrites_perms h.smem2Ok
+  rw [Bool.or_eq_true] at hsafe
+  rcases hsafe with hsafe | hdef
+  case inr =>
+    rw [Bool.and_eq_true] at hdef
+    obtain ⟨_, hany⟩ := hdef
+    rw [List.any_eq_true] at hany
+    obtain ⟨⟨w', a'⟩, hmem, hchk⟩ := hany
+    simp only [Bool.and_eq_true, beq_iff_eq] at hchk
+    obtain ⟨hw, heq⟩ := hchk
+    obtain ⟨va', hva', _, hok⟩ := h.safeReadsOk (w', a') hmem
+    rw [hw] at hok
+    have hveq := exprEquivFacts_sound h.factsHold heq hva' haddr
+    rw [hperms.1, ← hveq]; exact hok
+  rw [Bool.or_eq_true] at hsafe
   rcases hsafe with hdirect | hwide
   · rw [Bool.or_eq_true] at hdirect
     rcases hdirect with hfast | hslow
@@ -4549,8 +4562,21 @@ private theorem isSafeStore_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {
     (hsafe : isSafeStore st w addr = true) (haddr : addr.eval ρ₁₀ ctx snaps = some va) :
     X86.Memory.rangeAllowed mem₂.writable va w.bytes = true := by
   unfold isSafeStore at hsafe
-  rw [Bool.or_eq_true] at hsafe
   have hperms := applyWrites_perms h.smem2Ok
+  rw [Bool.or_eq_true] at hsafe
+  rcases hsafe with hsafe | hdef
+  case inr =>
+    rw [Bool.and_eq_true] at hdef
+    obtain ⟨_, hany⟩ := hdef
+    rw [List.any_eq_true] at hany
+    obtain ⟨⟨w', a'⟩, hmem, hchk⟩ := hany
+    simp only [Bool.and_eq_true, beq_iff_eq] at hchk
+    obtain ⟨hw, heq⟩ := hchk
+    obtain ⟨va', hva', _, hok⟩ := h.safeWritesOk (w', a') hmem
+    rw [hw] at hok
+    have hveq := exprEquivFacts_sound h.factsHold heq hva' haddr
+    rw [hperms.2, ← hveq]; exact hok
+  rw [Bool.or_eq_true] at hsafe
   rcases hsafe with hdirect | hwide
   · rw [Bool.or_eq_true] at hdirect
     rcases hdirect with hfast | hslow

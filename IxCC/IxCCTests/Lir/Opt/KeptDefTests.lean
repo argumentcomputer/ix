@@ -1,6 +1,7 @@
 import IxCC.Lir.Opt.Driver
 import IxCCTests.Lir.Props
 import IxCCTests.Lir.Region
+import IxCC.Rt.Rc.Array.Ops
 
 /-!
 # Register-definition facts for registers the target keeps (`PFact.defOf?`)
@@ -16,6 +17,11 @@ validator's equivalence test expands them.
 - rejected: the same target against a source whose second computation differs (`^ 29`);
 - rejected: the inferred plan with every definition fact of `v73` falsified (`b << 2`), which
   the edge out of the defining block cannot establish.
+
+The runtime byte copy loop unrolled by 4 (`rt_arr_copy_u8`): GVN folds each lane's index into the
+address of a register kept from an earlier block (`[v0 + v6 + 32]`, `v6 = v1 + v5`), so the
+load and store safety checks expand definitions too. The same plan with every definition fact
+shifted by one is rejected.
 -/
 
 namespace IxCCTests.Lir.Opt.KeptDefTests
@@ -88,6 +94,14 @@ private def forgeDef (x : VReg) (e : SymExpr) (plan : FuncPlan) : FuncPlan :=
     blocks := plan.blocks.map fun bp? => bp?.map fun bp =>
       { bp with entryInv := { bp.entryInv with facts := bp.entryInv.facts.map fix } } }
 
+/-- Shift the right-hand side of every definition fact by one. -/
+private def forgeAllDefs (plan : FuncPlan) : FuncPlan :=
+  let fix (f : PFact) : PFact :=
+    if f.isDef then { f with rhs := .bin .add .w64 f.rhs (.imm 1) } else f
+  { plan with
+    blocks := plan.blocks.map fun bp? => bp?.map fun bp =>
+      { bp with entryInv := { bp.entryInv with facts := bp.entryInv.facts.map fix } } }
+
 private def evalSame (p q : Program) (argss : List (List Word)) : Bool :=
   argss.all fun args =>
     let mem := IxCCTests.Lir.Region.initial 0
@@ -109,5 +123,20 @@ def run : IO Unit := do
   let forged := forgeDef 73 (.bin .shl .w8 (.reg 14) (.imm 2)) plan
   need (forged != plan) "the forged plan differs"
   need (!checkFuncWithPlan F G forged) "a false definition fact is rejected at its edge"
+  let copyProg := mkProg (Rt.Rc.Array.Ops.copy (.packed .w8))
+  let some unrolled := unrollLoopSite copyProg 0 1 4
+    | throw (IO.userError "Lir.Opt kept-definition test failed: the byte copy loop unrolls")
+  let opt := runLocal unrolled
+  need (opt != unrolled) "the unrolled byte copy is optimised (validator accepted it)"
+  need opt.wellFormed "the optimised byte copy is well formed"
+  need (evalSame unrolled opt
+    [[heap, 0, heap + 256, 0, 37], [heap, 3, heap + 512, 5, 20], [heap, 0, heap + 256, 0, 0]])
+    "byte copy Lir.eval parity"
+  let U := unrolled.funcs[0]!
+  let V := opt.funcs[0]!
+  let copyPlan := inferFuncPlan U V
+  need (checkFuncWithPlan U V copyPlan) "the byte copy plan is accepted"
+  need (defFactCount copyPlan > 0) "the byte copy plan states definition facts"
+  need (!checkFuncWithPlan U V (forgeAllDefs copyPlan)) "shifted definition facts are rejected"
 
 end IxCCTests.Lir.Opt.KeptDefTests

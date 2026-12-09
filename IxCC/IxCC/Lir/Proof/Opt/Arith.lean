@@ -4443,7 +4443,11 @@ theorem SymExpr.expandDefsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} 
   | fuel + 1, .addCHi _ _ _, _, h => h
   | fuel + 1, .subBLo _ _ _, _, h => h
   | fuel + 1, .subBHi _ _ _, _, h => h
-  | fuel + 1, .load _ _ _ _, _, h => h
+  | fuel + 1, .load s w x a, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, hld⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, Option.bind_some, hld]
 
 theorem exprEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {e1 e2 : SymExpr} {v1 v2 : Word}

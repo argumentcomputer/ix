@@ -883,7 +883,9 @@ def isSafeLoad (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
     st.safeReads.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
-  allByteOffsetsSafe st.safeReads st.facts w addr
+  allByteOffsetsSafe st.safeReads st.facts w addr ||
+  (st.facts.any PFact.isDef &&
+    st.safeReads.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr))
 
 /-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment,
 or all `w.bytes` constituent byte stores were executed by `F`). -/
@@ -892,7 +894,9 @@ def isSafeStore (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
     st.safeWrites.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
-  allByteOffsetsSafe st.safeWrites st.facts w addr
+  allByteOffsetsSafe st.safeWrites st.facts w addr ||
+  (st.facts.any PFact.isDef &&
+    st.safeWrites.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr))
 
 /-- Symbolically step one non-call target statement, checking full safety.
 Returns `none` if any safety check fails. -/

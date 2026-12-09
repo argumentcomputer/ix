@@ -28,7 +28,7 @@ def main (args : List String) : IO UInt32 := do
   IxCCTests.Lir.Opt.GuardPeel.run
   IO.println "=== Lir.Opt register-definition facts (kept registers) ==="
   IxCCTests.Lir.Opt.KeptDefTests.run
-  IO.println "  [ok] aes-shaped if-converted loop accepted; false or mismatched definitions rejected"
+  IO.println "  [ok] aes-shaped if-converted loop and unrolled byte copy accepted; false or mismatched definitions rejected"
 
   IO.println "=== Lir.Opt Negative-Control Mutant Suite ==="
   let nMut ← negativeControls

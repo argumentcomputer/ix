@@ -1409,7 +1409,7 @@ def PFact.isDef (f : PFact) : Bool :=
   | _ => false
 
 /-- Replace registers defined by a register-definition fact (`PFact.defOf?`) with their
-right-hand sides, through `.bin`, `.select` and `.test` nodes, up to depth `fuel`. -/
+right-hand sides, through `.bin`, `.select`, `.test` nodes and load addresses, up to depth `fuel`. -/
 def SymExpr.expandDefsFuel : Nat → List PFact → SymExpr → SymExpr
   | 0, _, e => e
   | fuel + 1, facts, e =>
@@ -1423,6 +1423,7 @@ def SymExpr.expandDefsFuel : Nat → List PFact → SymExpr → SymExpr
           .select c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
             (t.expandDefsFuel fuel facts) (f.expandDefsFuel fuel facts)
       | .test c w a b => .test c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+      | .load s w x a => .load s w x (a.expandDefsFuel fuel facts)
       | _ => e
 
 /-- `expandDefsFuel` at depth 8. -/
