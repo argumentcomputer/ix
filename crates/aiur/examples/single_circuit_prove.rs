@@ -3874,7 +3874,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     check_packed_circuit(
       &circuit.graph,
       &packed_main,
-      circuit.preprocessed.as_ref(),
+      circuit.preprocessed.as_deref(),
       &claim_refs,
       trim_zeros,
     )?;
@@ -4010,7 +4010,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tampered_main_check_rejected = check_packed_circuit(
       &circuit.graph,
       &tampered_main,
-      circuit.preprocessed.as_ref(),
+      circuit.preprocessed.as_deref(),
       &claim_refs,
       trim_zeros,
     )
@@ -4143,7 +4143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                   match check_packed_circuit(
                     &circuit.graph,
                     &bad_main,
-                    circuit.preprocessed.as_ref(),
+                    circuit.preprocessed.as_deref(),
                     &bad_refs,
                     bad_trim,
                   ) {
@@ -4271,7 +4271,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 match check_packed_circuit(
                   &circuit.graph,
                   &bad_main,
-                  circuit.preprocessed.as_ref(),
+                  circuit.preprocessed.as_deref(),
                   &bad_refs,
                   bad_trim,
                 ) {

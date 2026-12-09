@@ -118,10 +118,8 @@ mod tests {
   fn fresh_temp_dir(label: &str) -> PathBuf {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-      "record-pool-host-{label}-{}-{id}",
-      std::process::id()
-    ));
+    let dir = std::env::temp_dir()
+      .join(format!("record-pool-host-{label}-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

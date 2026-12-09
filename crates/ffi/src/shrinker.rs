@@ -539,10 +539,15 @@ fn resolve_bundle_file(dir: &Path, rel: &str) -> PathBuf {
   if p.is_absolute() { p.to_path_buf() } else { dir.join(p) }
 }
 
-fn read_bundle_bytes(dir: &Path, label: &str, rel: &str) -> Result<Vec<u8>, String> {
+fn read_bundle_bytes(
+  dir: &Path,
+  label: &str,
+  rel: &str,
+) -> Result<Vec<u8>, String> {
   let path = resolve_bundle_file(dir, rel);
-  std::fs::read(&path)
-    .map_err(|e| format!("reading tiling2 bundle {label} {}: {e}", path.display()))
+  std::fs::read(&path).map_err(|e| {
+    format!("reading tiling2 bundle {label} {}: {e}", path.display())
+  })
 }
 
 fn read_bundle_package(
@@ -560,7 +565,9 @@ fn read_bundle_package(
     .map_err(|e| format!("tiling2 bundle {label}: {e}"))
 }
 
-fn parse_bundle_fri(name: Option<&str>) -> Result<Option<OuterFriParams>, String> {
+fn parse_bundle_fri(
+  name: Option<&str>,
+) -> Result<Option<OuterFriParams>, String> {
   match name.unwrap_or("binary") {
     "binary" => Ok(None),
     "balanced" => Ok(Some(AIUR_DEFAULT_PARAMS)),
@@ -575,13 +582,10 @@ fn parse_bundle_fri(name: Option<&str>) -> Result<Option<OuterFriParams>, String
 impl LoadedTiling2Bundle {
   fn load(bundle_dir: &Path) -> Result<Self, String> {
     let manifest_path = bundle_dir.join("bundle.json");
-    let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|e| {
-      format!("reading {}: {e}", manifest_path.display())
-    })?;
-    let doc: Tiling2BundleJson =
-      serde_json::from_str(&manifest_text).map_err(|e| {
-        format!("invalid {}: {e}", manifest_path.display())
-      })?;
+    let manifest_text = std::fs::read_to_string(&manifest_path)
+      .map_err(|e| format!("reading {}: {e}", manifest_path.display()))?;
+    let doc: Tiling2BundleJson = serde_json::from_str(&manifest_text)
+      .map_err(|e| format!("invalid {}: {e}", manifest_path.display()))?;
     if doc.version != 1 {
       return Err(format!(
         "unsupported tiling2 bundle version {} in {} (expected 1)",
@@ -630,10 +634,16 @@ impl LoadedTiling2Bundle {
           let fixed_rel = h.fixed_bin.as_deref().ok_or_else(|| {
             format!("{label}: tiling2 hop requires fixed_bin")
           })?;
-          let layout_json =
-            read_bundle_bytes(bundle_dir, &format!("{label}.layout_json"), layout_rel)?;
-          let fixed_bin =
-            read_bundle_bytes(bundle_dir, &format!("{label}.fixed_bin"), fixed_rel)?;
+          let layout_json = read_bundle_bytes(
+            bundle_dir,
+            &format!("{label}.layout_json"),
+            layout_rel,
+          )?;
+          let fixed_bin = read_bundle_bytes(
+            bundle_dir,
+            &format!("{label}.fixed_bin"),
+            fixed_rel,
+          )?;
           let tables_bin = match h.tables_bin.as_deref() {
             Some(rel) if !rel.is_empty() => Some(read_bundle_bytes(
               bundle_dir,
@@ -670,16 +680,17 @@ impl LoadedTiling2Bundle {
       &doc.outer.package,
       doc.outer.package_blake3.as_deref(),
     )?;
-    let outer_layout_json =
-      read_bundle_bytes(bundle_dir, "outer.layout_json", &doc.outer.layout_json)?;
+    let outer_layout_json = read_bundle_bytes(
+      bundle_dir,
+      "outer.layout_json",
+      &doc.outer.layout_json,
+    )?;
     let outer_fixed_bin =
       read_bundle_bytes(bundle_dir, "outer.fixed_bin", &doc.outer.fixed_bin)?;
     let outer_tables_bin = match doc.outer.tables_bin.as_deref() {
-      Some(rel) if !rel.is_empty() => Some(read_bundle_bytes(
-        bundle_dir,
-        "outer.tables_bin",
-        rel,
-      )?),
+      Some(rel) if !rel.is_empty() => {
+        Some(read_bundle_bytes(bundle_dir, "outer.tables_bin", rel)?)
+      },
       _ => None,
     };
     Ok(Self {

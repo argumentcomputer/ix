@@ -710,9 +710,8 @@ mod tests {
 
   #[test]
   fn resolve_cache_dir_prefers_override_then_target_root_then_out() {
-    let out = Path::new(
-      "/work/ix/target/release/build/formal-generated-abc123/out",
-    );
+    let out =
+      Path::new("/work/ix/target/release/build/formal-generated-abc123/out");
     assert_eq!(
       resolve_cache_dir(out, None),
       PathBuf::from("/work/ix/target/nvcc-cache")

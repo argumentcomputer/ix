@@ -3944,7 +3944,8 @@ pub fn derive_tiling2_chain_artifacts(
     #[cfg(feature = "cuda")]
     multi_stark::cuda::release_device_memory();
   }
-  let claim_shape = outer_claim_shape.ok_or("AIUR_PROFILES must be non-empty")?;
+  let claim_shape =
+    outer_claim_shape.ok_or("AIUR_PROFILES must be non-empty")?;
   Ok(Tiling2ChainArtifacts {
     hops,
     pins: AiurPins::new(pin_entries)?,

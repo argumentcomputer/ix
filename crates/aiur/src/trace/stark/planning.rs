@@ -77,21 +77,15 @@ pub(super) fn cuda_memory_budget_from_total(
 /// Bounding concurrency to 4 saturates GPU/PCIe during `batch_pins` while
 /// capping live temporary tiles to `<= 256 MiB` and scaling down to 1 under
 /// tight free VRAM.
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 pub(super) const COMPILED_WRITE_ROWS_MAX_CONCURRENCY: usize = 4;
-
-/// Free-VRAM threshold (2 GiB) below which compiled `DeviceTrace::write_rows`
-/// flushes the calling thread's per-thread CUDA stream immediately after
-/// dropping its tile so mempool pages return to other threads without delay.
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
-pub(super) const COMPILED_WRITE_ROWS_SYNC_THRESHOLD_BYTES: u64 = 2 << 30;
 
 /// Compute the concurrent compiled-writer `DeviceTrace::write_rows` permit
 /// count for a given free-VRAM reading and download tile size.
 ///
 /// Reserves `4 * tile_bytes` (`256 MiB` for `64 MiB` tiles) per permit and
 /// clamps to `1..=COMPILED_WRITE_ROWS_MAX_CONCURRENCY`.
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn compiled_write_rows_permits(
   free_vram_bytes: Option<u64>,
   tile_bytes: usize,
@@ -106,7 +100,7 @@ pub(super) fn compiled_write_rows_permits(
   }
 }
 
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 struct WriteRowsGateState {
   active: usize,
   exclusive: bool,
@@ -117,19 +111,19 @@ struct WriteRowsGateState {
 /// `DeviceTrace::write_rows` concurrency: GPU-interpreter circuits (and
 /// tight-VRAM fallbacks) acquire `limit = 1` (strictly exclusive), while
 /// compiled writers acquire up to 4 concurrent permits scaled by free VRAM.
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 pub(super) struct WriteRowsGate {
   state: std::sync::Mutex<WriteRowsGateState>,
   cvar: std::sync::Condvar,
 }
 
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 pub(super) struct WriteRowsPermit<'a> {
   gate: &'a WriteRowsGate,
   exclusive: bool,
 }
 
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[cfg(test)]
 impl WriteRowsGate {
   pub(super) const fn new() -> Self {
     Self {
@@ -177,6 +171,7 @@ impl WriteRowsGate {
   }
 }
 
+#[cfg(test)]
 impl Drop for WriteRowsPermit<'_> {
   fn drop(&mut self) {
     let mut state =

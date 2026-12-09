@@ -20,9 +20,8 @@ fn main() -> Result<(), Box<dyn Error>> {
   if args.len() == 2 && args[0] == "--narrow" {
     return check_blake3_narrow(&args[1]);
   }
-  let path = args.first().ok_or(
-    "usage: library_check [--narrow] PACKAGE.ixa",
-  )?;
+  let path =
+    args.first().ok_or("usage: library_check [--narrow] PACKAGE.ixa")?;
   let (package, digest) = Package::load(path.as_ref())?;
   eprintln!("artifact {path}: blake3 {digest}");
   let (program, trace) = package.traced()?;
@@ -365,13 +364,16 @@ fn check_blake3_narrow(path: &str) -> Result<(), Box<dyn Error>> {
   // Cover short reads across take_u32 (0..4), take4_u32 (4..16), take_block (16..64),
   // exact block/chunk boundaries, and multi-chunk Merkle folding.
   let mut checks = 0;
-  for length in [
-    0, 1, 3, 4, 15, 16, 63, 64, 65, 128, 1023, 1024, 1025, 2048, 2049,
-  ] {
+  for length in
+    [0, 1, 3, 4, 15, 16, 63, 64, 65, 128, 1023, 1024, 1025, 2048, 2049]
+  {
     let args = vec![length];
     let expected = hash_expected(length);
     let record = accelerated.execute("Benchmark::hash", args.clone())?;
-    assert_eq!(record.output, expected, "Blake3Narrow Benchmark::hash({length})");
+    assert_eq!(
+      record.output, expected,
+      "Blake3Narrow Benchmark::hash({length})"
+    );
     let fallback = tables.execute("Benchmark::hash", args.clone())?;
     assert_eq!(record.output, fallback.output);
     assert_eq!(record.queries, fallback.queries);
@@ -397,7 +399,8 @@ fn check_blake3_narrow(path: &str) -> Result<(), Box<dyn Error>> {
   }
   let record = accelerated.execute("Benchmark::hash", vec![1025])?;
   let witness = backend.generate(&record, "Benchmark::hash", &[1025])?;
-  let proof = backend.prove("Benchmark::hash", &[1025], &record.output, witness)?;
+  let proof =
+    backend.prove("Benchmark::hash", &[1025], &record.output, witness)?;
   backend.verify("Benchmark::hash", &[1025], &record.output, &proof)?;
   println!(
     "Passed {checks} Blake3Narrow differential checks and 1 verified proof."

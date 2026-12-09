@@ -87,7 +87,9 @@ pub type ExecuteHook = fn(
   &PreparedHints<'_, NativeField<Val>>,
   &str,
   Vec<Val>,
-) -> Option<Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>>;
+) -> Option<
+  Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>,
+>;
 
 /// An independently authorized root statement, before recursive claim encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -5729,9 +5729,8 @@ impl TraceGenerator<Val> for DeviceTrace {
       return;
     }
     let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
-    let chunk_rows = (WRITE_ROWS_CACHE_CHUNK_BYTES / row_bytes.max(1))
-      .max(1)
-      .min(self.height);
+    let chunk_rows =
+      (WRITE_ROWS_CACHE_CHUNK_BYTES / row_bytes.max(1)).max(1).min(self.height);
     let mut run = || -> Result<(), String> {
       // Requests already at or above one cache chunk stream directly into
       // `output` without allocating duplicate host-cache buffers.

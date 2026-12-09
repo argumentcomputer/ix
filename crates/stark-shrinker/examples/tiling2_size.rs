@@ -128,8 +128,8 @@ fn parse_prove_tiling2(raw: &str) -> Result<ProveTiling2Spec, String> {
   } else {
     Some(PathBuf::from(t))
   };
-  let params =
-    parse_fri_preset(parts[3].trim())?.unwrap_or(OuterFriParams::BINARY_DEFAULT);
+  let params = parse_fri_preset(parts[3].trim())?
+    .unwrap_or(OuterFriParams::BINARY_DEFAULT);
   Ok(ProveTiling2Spec { layout_json, fixed_bin, tables_bin, params })
 }
 
@@ -187,10 +187,7 @@ fn parse_args() -> Result<Cli, String> {
   let mut i = 0;
   let next_val = |args: &[String], i: &mut usize, flag: &str| {
     *i += 1;
-    args
-      .get(*i)
-      .cloned()
-      .ok_or_else(|| format!("{flag} requires a value"))
+    args.get(*i).cloned().ok_or_else(|| format!("{flag} requires a value"))
   };
   while i < args.len() {
     match args[i].as_str() {
@@ -222,9 +219,8 @@ fn parse_args() -> Result<Cli, String> {
       },
       "--hop-count" => {
         let v = next_val(&args, &mut i, "--hop-count")?;
-        hop_count = v
-          .parse()
-          .map_err(|e| format!("invalid --hop-count `{v}`: {e}"))?;
+        hop_count =
+          v.parse().map_err(|e| format!("invalid --hop-count `{v}`: {e}"))?;
       },
       "--intermediate-fri" => {
         let v = next_val(&args, &mut i, "--intermediate-fri")?;
@@ -232,8 +228,7 @@ fn parse_args() -> Result<Cli, String> {
       },
       "--width" => {
         let v = next_val(&args, &mut i, "--width")?;
-        width =
-          v.parse().map_err(|e| format!("invalid --width `{v}`: {e}"))?;
+        width = v.parse().map_err(|e| format!("invalid --width `{v}`: {e}"))?;
       },
       "--shards" => {
         let v = next_val(&args, &mut i, "--shards")?;
@@ -279,9 +274,8 @@ fn parse_args() -> Result<Cli, String> {
       },
       "--device" => {
         let v = next_val(&args, &mut i, "--device")?;
-        device = Some(
-          v.parse().map_err(|e| format!("invalid --device `{v}`: {e}"))?,
-        );
+        device =
+          Some(v.parse().map_err(|e| format!("invalid --device `{v}`: {e}"))?);
       },
       "--cpu" => {
         device = None;
@@ -655,12 +649,8 @@ fn run() -> Result<(), String> {
     .collect();
 
   // Option B: move configured `wide_chip` name(s) out of `circuits` into `wide`.
-  let wide_set: BTreeSet<&str> = cli
-    .wide_chip
-    .split(',')
-    .map(str::trim)
-    .filter(|s| !s.is_empty())
-    .collect();
+  let wide_set: BTreeSet<&str> =
+    cli.wide_chip.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
   let mut optb_circuits: Vec<(String, usize)> = Vec::new();
   let mut optb_wide: Vec<(String, usize)> = Vec::new();
   for (name, rows, _) in &chip_stats {
@@ -699,10 +689,8 @@ fn run() -> Result<(), String> {
 
   // Print concise summary + top 10 hottest chips and rough tiled row estimates.
   let total_exec_rows: usize = chip_stats.iter().map(|(_, r, _)| *r).sum();
-  let rom_rows_total: usize = roms
-    .iter()
-    .map(|(w, cap)| cap.saturating_mul(w.div_ceil(cli.width)))
-    .sum();
+  let rom_rows_total: usize =
+    roms.iter().map(|(w, cap)| cap.saturating_mul(w.div_ceil(cli.width))).sum();
   let est_optc_rows: usize = chip_stats
     .iter()
     .map(|(_, rows, w)| {
@@ -726,7 +714,7 @@ fn run() -> Result<(), String> {
     .iter()
     .map(|(n, r, w)| (n.clone(), *r, *w, r.saturating_mul(*w)))
     .collect();
-  by_work.sort_by(|a, b| b.3.cmp(&a.3));
+  by_work.sort_by_key(|a| std::cmp::Reverse(a.3));
 
   eprintln!(
     "[tiling2_size] active chips: {}/{} (total exec rows: {}, ROM widths: {}, ROM tiled est: {})",
@@ -800,9 +788,9 @@ fn run() -> Result<(), String> {
     let fixed_bytes = fs::read(&t2.fixed_bin)
       .map_err(|e| format!("read {}: {e}", t2.fixed_bin.display()))?;
     let tables_bytes = match &t2.tables_bin {
-      Some(p) => Some(
-        fs::read(p).map_err(|e| format!("read {}: {e}", p.display()))?,
-      ),
+      Some(p) => {
+        Some(fs::read(p).map_err(|e| format!("read {}: {e}", p.display()))?)
+      },
       None => None,
     };
     let read_s = t_prove.elapsed().as_secs_f64();

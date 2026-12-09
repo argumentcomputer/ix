@@ -4184,14 +4184,7 @@ impl Tiling2OuterBackend {
             let pins = BatchPins::new(vec![shard_pins]);
             let transcript = pinning.absorb(pins.values());
             let proof = system
-              .prove_batch_shard(
-                k,
-                stage1,
-                &claim_refs,
-                &transcript,
-                &pins,
-                0,
-              )
+              .prove_batch_shard(k, stage1, &claim_refs, &transcript, &pins, 0)
               .map_err(|e| {
                 format!("tiling2 intermediate prove_batch_shard failed: {e}")
               })?;
@@ -5491,7 +5484,9 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
       return Ok(());
     }
     if height == 0 {
-      return Err("ArcMatrixGenerator write_device_rows on empty matrix".into());
+      return Err(
+        "ArcMatrixGenerator write_device_rows on empty matrix".into(),
+      );
     }
     let first = output.first_row();
     let mut done = 0usize;
@@ -6927,8 +6922,7 @@ mod tests {
     let columns = [[1u64, 2, 3, 4], [5, 0, 0, 9]];
     let z =
       ExtVal3::new([Val::from_u64(11), Val::from_u64(24), Val::from_u64(37)]);
-    let expected: Vec<ExtVal3> =
-      columns.iter().map(|c| horner(c, z)).collect();
+    let expected: Vec<ExtVal3> = columns.iter().map(|c| horner(c, z)).collect();
     let g = Val::two_adic_generator(2);
     for shift in [Val::ONE, Val::from_u64(7)] {
       let mut values = Vec::new();

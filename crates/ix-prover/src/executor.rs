@@ -108,7 +108,7 @@ impl Executor {
   /// is compiled in and not disabled by `IX_PROVER_EXECUTOR=interpreter`.
   /// Returns `None` when no matching native kernel is available or binding
   /// declines.
-  pub fn try_execute_native(
+  pub(crate) fn try_execute_native(
     program: &crate::Program,
     hints: &PreparedHints<'_, Field>,
     entry: &str,
