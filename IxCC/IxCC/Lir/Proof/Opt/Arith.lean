@@ -4351,9 +4351,32 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
   | fuel + 1, .test c w a b, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨va, ha, vb, hb, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, Option.bind_some]
+      have ha' := normFactsFuel_sound hfacts fuel ha
+      have hb' := normFactsFuel_sound hfacts fuel hb
+      unfold SymExpr.normFactsFuel
+      dsimp only
+      cases hfm : facts.findSome? (fun pf => factMatches pf c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)) with
+      | some bres =>
+          obtain ⟨pf, hpf, hmatch⟩ := List.exists_of_findSome?_eq_some hfm
+          have hc := factMatches_sound (hfacts pf hpf) hmatch ha' hb'
+          cases bres <;> simp [SymExpr.eval, hc]
+      | none =>
+          dsimp only
+          cases w with
+          | w64 =>
+              simp only [beq_self_eq_true, ↓reduceIte]
+              cases hcr : condFromRanges c (rangeOfCore 2 facts (a.normFactsFuel fuel facts))
+                  (rangeOfCore 2 facts (b.normFactsFuel fuel facts)) with
+              | some bres =>
+                  have hc := condFromRanges_sound hcr (rangeOfCore_sound hfacts 2 ha') (rangeOfCore_sound hfacts 2 hb')
+                  cases bres <;> simp [SymExpr.eval, hc]
+              | none =>
+                  apply SymExpr.norm_sound
+                  simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', Option.bind_some]
+          | w8 | w16 | w32 =>
+              simp only [beq_iff_eq, reduceCtorEq, ↓reduceIte]
+              apply SymExpr.norm_sound
+              simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', Option.bind_some]
   | fuel + 1, .bsr64 a, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨va, ha, hres⟩ := h

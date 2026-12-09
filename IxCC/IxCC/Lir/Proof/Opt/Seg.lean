@@ -657,8 +657,14 @@ theorem SymExpr.normFactsFuel_snapsLt {bound : Nat} (facts : List PFact) :
       · exact ht'
       · exact hf'
       · exact SymExpr.norm_snapsLt ⟨ha', hb', ht', hf'⟩
-  | fuel + 1, .test c w a b, ⟨ha, hb⟩ =>
-      SymExpr.norm_snapsLt ⟨normFactsFuel_snapsLt facts fuel ha, normFactsFuel_snapsLt facts fuel hb⟩
+  | fuel + 1, .test c w a b, ⟨ha, hb⟩ => by
+      have ha' := normFactsFuel_snapsLt facts fuel ha
+      have hb' := normFactsFuel_snapsLt facts fuel hb
+      simp only [SymExpr.normFactsFuel]
+      split
+      · simp [SymExpr.snapsLt]
+      · simp [SymExpr.snapsLt]
+      · exact SymExpr.norm_snapsLt ⟨ha', hb'⟩
   | fuel + 1, .bsr64 a, ha =>
       SymExpr.norm_snapsLt (normFactsFuel_snapsLt facts fuel ha)
   | fuel + 1, .mulHi .., h | fuel + 1, .divQ .., h | fuel + 1, .divR .., h
