@@ -41,6 +41,19 @@ build `Fir` programs by hand.
 | A-IN3 | `@[no_rc] mix` called at two sites of the unasserted root `entry` (an inliner could copy one site and keep the other) | accepted: the copy gate inlines neither, `mix` is checked in its own body |
 | A-NR3 | the earlier A-NR2: `@[no_rc] loop` with an unannotated `step`, inlined into `@[no_rc] runLoop` | accepted; known failure: `runLoop` decs its Nat parameter (Nat parameters stay tagged; immediate-parameter signatures are designed on another lane) |
 | A-ER1 | `@[no_rc] helper` called only from a branch the middle end removes | `assert.erased` naming `helper` |
+| A-NR4 | `@[no_rc] gcdFuel` on `UInt64` | accepted |
+| A-GCD0 | A-NA1, A-BS1 and A-NR4's source with no annotation | accepted |
+| A-IN3P | A-IN3's source with no annotation | accepted |
+
+## Object comparisons
+
+An entry's `objects` lists twins whose executables, written by `ixcc` with `--no-embed-cert`
+(the bare executable, without the certificate trailer) and the listed `flags`, must be
+byte-identical outside the provenance note's root address (`same`) or differ there (`differs`). The
+root is the address of the closure's root record, into which annotations are hashed. `@[no_rc]`, `@[no_alloc]` and `@[bounded_stack]`
+are checks: A-NR4, A-NA1 and A-BS1 must each give the same executable as the unannotated A-GCD0.
+An assertion also changes what the inliner may copy (the copy gate keeps an asserted callee out of
+an unasserted caller), so A-IN3 must differ from A-IN3P, with and without `--opt`.
 
 ## Running and refreezing
 

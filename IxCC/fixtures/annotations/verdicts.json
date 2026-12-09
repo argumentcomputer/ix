@@ -24,7 +24,8 @@
     {
       "id": "A-NA1", "annotation": "@[no_alloc]", "source": "NA1/Source.lean", "consts": ["entry"],
       "fixture": "NA1",
-      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
     },
     {
       "id": "A-NA2", "annotation": "@[no_alloc]", "source": "NA2/Source.lean", "consts": ["entry"],
@@ -34,7 +35,8 @@
     {
       "id": "A-BS1", "annotation": "@[bounded_stack]", "source": "BS1/Source.lean", "consts": ["entry"],
       "fixture": "BS1",
-      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
     },
     {
       "id": "A-BS2", "annotation": "@[bounded_stack]", "source": "BS2/Source.lean", "consts": ["entry"],
@@ -106,7 +108,8 @@
       "id": "A-IN3", "annotation": "@[no_rc] helper called twice from an unasserted caller", "source": "IN3/Source.lean", "consts": ["entry"],
       "fixture": "IN3",
       "note": "the shape of the inlining hole: entry calls the small asserted mix at two sites, so an inliner could copy one and keep the other, leaving entry calling mix while holding an unchecked copy. FirOpt's copy gate inlines neither site, mix is checked in its own body, and checkFirInline refuses any loss of a call site into mix from entry (unit test: IxCCTests/Own/Plain/CopyGateTests.lean)",
-      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-IN3P", "object": "differs" }, { "twin": "A-IN3P", "object": "differs", "flags": ["--opt"] } ]
     },
     {
       "id": "A-NR3", "annotation": "@[no_rc] loop inlined into an @[no_rc] caller", "source": "NR3/Source.lean", "consts": ["runLoop"],
@@ -120,6 +123,23 @@
       "fixture": "ER1",
       "note": "helper is called only from a branch the middle end removes: every function of helper is a stub unreachable before FirOpt, so no function carries its assertion",
       "expect": { "outcome": "refused", "code": "assert.erased", "message_contains": ["helper (#"] }
+    },
+    {
+      "id": "A-NR4", "annotation": "@[no_rc]", "source": "NR4/Source.lean", "consts": ["entry"],
+      "fixture": "NR4",
+      "note": "A-NA1's gcdFuel with @[no_rc]: a check only, so the bare executable is byte-identical to the unannotated twin's",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
+    },
+    {
+      "id": "A-GCD0", "annotation": "none (twin of A-NA1, A-BS1, A-NR4)", "source": "GCD0/Source.lean", "consts": ["entry"],
+      "fixture": "GCD0",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IN3P", "annotation": "none (twin of A-IN3)", "source": "IN3P/Source.lean", "consts": ["entry"],
+      "fixture": "IN3P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
     }
   ]
 }
