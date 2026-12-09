@@ -598,6 +598,7 @@ attribute [circuit_noinline]
   Ix.Kernel.closedCtorHeadFinal
   Ix.Kernel.classifyCtorPairFinal
   Ix.Kernel.recHeadFinal
+  Ix.Kernel.classifyProjHeadFO
   Ix.Kernel.primIntNeg
   Ix.Kernel.primIntNatAbs
   Ix.Kernel.primIntAdd
@@ -858,7 +859,6 @@ attribute [circuit_inline]
   Ix.Kernel.RoleTrie.upsert
   Ix.Kernel.RoleTrie.insert
   Ix.Kernel.ByteCursor.ofAddress
-  Ix.Kernel.crumbOfNat
   Ix.Kernel.crumbTag
   Ix.Kernel.crumbEqFO
   Ix.Kernel.derivedTag

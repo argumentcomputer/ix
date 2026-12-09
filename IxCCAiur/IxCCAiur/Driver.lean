@@ -5906,7 +5906,12 @@ def compileTypedPackage (l : TypedLinked)
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
   let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
-  let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
+  let physical ← Aiur.Optimized.Physical.prepare artifact
+  let physChipList := physical.system.chips
+  let physChips := physChipList.map fun c =>
+    (c.name, c.numVars, c.sends.length, c.memory.length)
+  let physProfile := autoGroupProfile.foldRepresentatives physical.representative
+  let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
@@ -5916,33 +5921,33 @@ def compileTypedPackage (l : TypedLinked)
         (excludeChips := vecPinned)
         (skipAutoGroup := vectorize.explicitChipNames)
     | none =>
-      let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
+      let chipMetrics := chipGroupMetricsMapOf ZMod.val physChipList
       let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let mergedGroups1 :=
-        if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isSome then
+        if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isSome then
           mergedGroups0.filter fun (g, _) => preserveExplicitGroupUnderProfile g
         else mergedGroups0
+      let mergedGroups2 := remapGroupMembers mergedGroups1 physical.representative
       let mergedGroups :=
-        if vecPinned.isEmpty then mergedGroups1
-        else mergedGroups1.filterMap fun (g, cs) =>
+        if vecPinned.isEmpty then mergedGroups2
+        else mergedGroups2.filterMap fun (g, cs) =>
           let cs' := cs.filter fun c => !vecPinned.contains c
           if cs'.isEmpty then none else some (g, cs')
-      let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy chips mergedGroups autoGroupMaxMembers
+      let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy physChips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       let pinnedSingles :=
         if vecPinned.isEmpty then pinnedSingles0
-        else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+        else physChips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
           if vecPinned.contains nm then s.insert nm else s
       if autoGroup then
-        let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}
-          else staticHotChipsOf artifact.system.chips
-        buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips boundedGroups
+        let hotChips := if autoGroupPolicy == .conservative || physProfile.rows?.isSome then {}
+          else staticHotChipsOf physChipList
+        buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips boundedGroups
           autoGroupMaxMembers (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
           (maxMemberConstraintDeg := maxPlanDeg) (hotChips := hotChips)
-          (profile := autoGroupProfile)
+          (profile := physProfile)
       else boundedGroups
-  let physical ← Aiur.Optimized.Physical.prepare artifact
   let (execution, trace, vecSpecs) ←
     if vectorize.isActive then
       let autoCfg? :=

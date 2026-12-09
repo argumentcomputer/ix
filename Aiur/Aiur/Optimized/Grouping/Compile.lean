@@ -252,6 +252,25 @@ private def minChannelKey (id : String → Except String Nat) (origin : Chip F) 
         if cand.1 < best.1 || (cand.1 == best.1 && cand.2 < best.2) then cand else best)
         (lookupChannelKey id origin k)
 
+/-- True when `p` is a subtraction-free affine sum of witness variables (or `0`),
+so scaling it by a multi-unit channel tag (`ROM = 2`) inside a compacted `C2`
+bucket cannot produce negative `-2 * b` channel-tag terms or nonlinear `args[0]`
+expressions that defeat `AdmissionSpec`'s static `MEMSEG = 16` bound check. -/
+private def isPosVarSum : Polynomial F → Bool
+  | .const c => c == 0
+  | .var _ => true
+  | .add a b => isPosVarSum a && isPosVarSum b
+  | .sub _ _ | .mul _ _ => false
+
+/-- True when `p` is affine (degree `≤ 1`), ensuring `args[0]` of a compacted
+`C2` bucket remains affine so clique-based channel upper bounds apply across
+arbitrarily large grouped circuits. -/
+private def isAffinePoly : Polynomial F → Bool
+  | .const _ | .var _ => true
+  | .add a b | .sub a b => isAffinePoly a && isAffinePoly b
+  | .mul (.const _) b | .mul b (.const _) => isAffinePoly b
+  | .mul _ _ => false
+
 /-- Build intra-chip mutually-exclusive raw-packet buckets (`C2`) for one member.
 Returns a partition of `List.range origRequired.length` where every bucket is
 sorted in ascending index order. Deg-1-only buckets that would rise to deg-2
@@ -277,7 +296,9 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
     let origL := origArr[k]?.getD emptyLk
     let actL := actArr[k]?.getD emptyLk
     let origArgDeg := origL.args.foldl (fun acc w => max acc w.degree) 0
-    if ctx.isBool origL.enable then
+    let origEn := origL.enable.simplify
+    let chSafe := isAffinePoly origEn && (k < origin.sends.length || isPosVarSum origEn)
+    if ctx.isBool origL.enable && chSafe then
       let mut ok := true
       let mut gDeg := 0
       for w in actL.args do

@@ -6758,50 +6758,75 @@ def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTr
         | true => none
         | false => some p
 
-def allMutsRecsMajorOkCircuitAux (rt : WRoleTable) (st : LoadedEnv) (recC : WConstant)
-    (expectedBlock : DigestWords) (checkAssumed : Bool) : List WMutConst → Bool
-  | [] => true
+def allMutsRecsMajorOkCircuitAux (rt : WRoleTable) (st : LoadedEnv)
+    (recBlockAddr : DigestWords) (recC : WConstant) (checkAssumed foundOwner : Bool) :
+    List WMutConst → Bool
+  | [] => foundOwner
   | .recr r :: rest =>
     match majorIndInfoCircuit rt st recC r with
     | none => false
     | some mInfo =>
-      if !digestWordsEq mInfo.blockAddr expectedBlock then false
-      else if checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
-              !blockPromotedToOwnedCircuit st mInfo.blockAddr then false
-      else allMutsRecsMajorOkCircuitAux rt st recC expectedBlock checkAssumed rest
+      let isOwner :=
+        match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+        | some rb =>
+          digestWordsEq rb recBlockAddr &&
+          (!checkAssumed || !addrSetContains st.assumedSet mInfo.blockAddr)
+        | none => false
+      allMutsRecsMajorOkCircuitAux rt st recBlockAddr recC checkAssumed (foundOwner || isOwner) rest
   | _ :: _ => false
 
-def allMutsRecsMajorOkCircuit (rt : WRoleTable) (st : LoadedEnv) (recC : WConstant)
-    (checkAssumed : Bool) : List WMutConst → Bool
+def allMutsRecsMajorOkCircuit (rt : WRoleTable) (st : LoadedEnv)
+    (recBlockAddr : DigestWords) (recC : WConstant) (checkAssumed : Bool) :
+    List WMutConst → Bool
   | [] => false
   | .recr r :: rest =>
     match majorIndInfoCircuit rt st recC r with
     | none => false
     | some mInfo =>
-      if checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
-         !blockPromotedToOwnedCircuit st mInfo.blockAddr then false
-      else allMutsRecsMajorOkCircuitAux rt st recC mInfo.blockAddr checkAssumed rest
+      match rest with
+      | [] =>
+        !(checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
+          !blockPromotedToOwnedCircuit st mInfo.blockAddr)
+      | _ :: _ =>
+        let isOwner :=
+          match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+          | some rb =>
+            digestWordsEq rb recBlockAddr &&
+            (!checkAssumed || !addrSetContains st.assumedSet mInfo.blockAddr)
+          | none => false
+        allMutsRecsMajorOkCircuitAux rt st recBlockAddr recC checkAssumed isOwner rest
   | _ :: _ => false
 
 def allMutsRecsMajorNoAsmAux (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (recC : WConstant) (expectedBlock : DigestWords) :
+    (st : LoadedEnv) (recBlockAddr : DigestWords) (recC : WConstant) (foundOwner : Bool) :
     List WMutConst → Bool
-  | [] => true
+  | [] => foundOwner
   | .recr r :: rest =>
     match majorIndInfo rt hashWordsFn st recC r with
     | none => false
     | some mInfo =>
-      if !digestWordsEq mInfo.blockAddr expectedBlock then false
-      else allMutsRecsMajorNoAsmAux rt hashWordsFn st recC expectedBlock rest
+      let isOwner :=
+        match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+        | some rb => digestWordsEq rb recBlockAddr
+        | none => false
+      allMutsRecsMajorNoAsmAux rt hashWordsFn st recBlockAddr recC (foundOwner || isOwner) rest
   | _ :: _ => false
 
 def allMutsRecsMajorNoAsm (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (recC : WConstant) : List WMutConst → Bool
+    (st : LoadedEnv) (recBlockAddr : DigestWords) (recC : WConstant) : List WMutConst → Bool
   | [] => false
   | .recr r :: rest =>
     match majorIndInfo rt hashWordsFn st recC r with
     | none => false
-    | some mInfo => allMutsRecsMajorNoAsmAux rt hashWordsFn st recC mInfo.blockAddr rest
+    | some mInfo =>
+      match rest with
+      | [] => true
+      | _ :: _ =>
+        let isOwner :=
+          match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+          | some rb => digestWordsEq rb recBlockAddr
+          | none => false
+        allMutsRecsMajorNoAsmAux rt hashWordsFn st recBlockAddr recC isOwner rest
   | _ :: _ => false
 
 /-- O(1) first-order tag for `BasisKind`. -/
@@ -6956,7 +6981,7 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
         | false =>
           match mutsAllRecr ms with
           | true =>
-            if allMutsRecsMajorOkCircuit rt st lc.c true ms then
+            if allMutsRecsMajorOkCircuit rt st addr lc.c true ms then
               some (emitted', [], true)
             else none
           | false =>
@@ -7238,7 +7263,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
               | false =>
                 match mutsAllRecr ms with
                 | true =>
-                  if allMutsRecsMajorOkCircuit rt st lc.c false ms then
+                  if allMutsRecsMajorOkCircuit rt st addr lc.c false ms then
                     buildList emitted' revDs preOk punitAuto rest
                   else none
                 | false =>
@@ -7356,7 +7381,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
               | false =>
                 match mutsAllRecr ms with
                 | true =>
-                  if allMutsRecsMajorNoAsm rt hashWordsFn st lc.c ms then
+                  if allMutsRecsMajorNoAsm rt hashWordsFn st addr lc.c ms then
                     buildList emitted' revDs preOk punitAuto rest
                   else none
                 | false =>
@@ -8298,29 +8323,42 @@ def stepAssumedAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
         | false => some p
 
 def allMutsRecsMajorOkAux (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (recC : WConstant) (expectedBlock : DigestWords) (checkAssumed : Bool) :
-    List WMutConst → Bool
-  | [] => true
+    (st : LoadedEnv) (recBlockAddr : DigestWords) (recC : WConstant)
+    (checkAssumed foundOwner : Bool) : List WMutConst → Bool
+  | [] => foundOwner
   | .recr r :: rest =>
     match majorIndInfo rt hashWordsFn st recC r with
     | none => false
     | some mInfo =>
-      if !digestWordsEq mInfo.blockAddr expectedBlock then false
-      else if checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
-              !blockPromotedToOwned hashWordsFn st mInfo.blockAddr then false
-      else allMutsRecsMajorOkAux rt hashWordsFn st recC expectedBlock checkAssumed rest
+      let isOwner :=
+        match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+        | some rb =>
+          digestWordsEq rb recBlockAddr &&
+          (!checkAssumed || !addrSetContains st.assumedSet mInfo.blockAddr)
+        | none => false
+      allMutsRecsMajorOkAux rt hashWordsFn st recBlockAddr recC checkAssumed (foundOwner || isOwner) rest
   | _ :: _ => false
 
 def allMutsRecsMajorOk (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (recC : WConstant) (checkAssumed : Bool) : List WMutConst → Bool
+    (st : LoadedEnv) (recBlockAddr : DigestWords) (recC : WConstant) (checkAssumed : Bool) :
+    List WMutConst → Bool
   | [] => false
   | .recr r :: rest =>
     match majorIndInfo rt hashWordsFn st recC r with
     | none => false
     | some mInfo =>
-      if checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
-         !blockPromotedToOwned hashWordsFn st mInfo.blockAddr then false
-      else allMutsRecsMajorOkAux rt hashWordsFn st recC mInfo.blockAddr checkAssumed rest
+      match rest with
+      | [] =>
+        !(checkAssumed && addrSetContains st.assumedSet mInfo.blockAddr &&
+          !blockPromotedToOwned hashWordsFn st mInfo.blockAddr)
+      | _ :: _ =>
+        let isOwner :=
+          match addrDigestLookup st.modelRecBlocks mInfo.blockAddr with
+          | some rb =>
+            digestWordsEq rb recBlockAddr &&
+            (!checkAssumed || !addrSetContains st.assumedSet mInfo.blockAddr)
+          | none => false
+        allMutsRecsMajorOkAux rt hashWordsFn st recBlockAddr recC checkAssumed isOwner rest
   | _ :: _ => false
 
 def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -8402,7 +8440,7 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
         | false =>
           match mutsAllRecr ms with
           | true =>
-            if allMutsRecsMajorOk rt hashWordsFn st lc.c true ms then
+            if allMutsRecsMajorOk rt hashWordsFn st addr lc.c true ms then
               some (emitted', [], true)
             else none
           | false =>
@@ -13072,5 +13110,64 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
   checkCtorNever (buildAssumedMutsIndCisCircuit rtNat stEvil bEvilAddr bEvilC bEvilMs natTrie) &&
   checkAxNever (buildAssumedSingletonCis rtNat hFn stEvil axAddr { addr := axAddr, c := axPoisonC, hintTag := 0 } natTrie) &&
   checkAxNever (buildAssumedSingletonCisCircuit rtNat stEvil axAddr { addr := axAddr, c := axPoisonC, hintTag := 0 } natTrie)
+
+-- Nested-inductive multi-recursor `.muts [.recr, ...]` block regression & Finding 24 control:
+-- A multi-recursor block whose primary `.recr` targets owned modeled block `B_NESTED` and whose
+-- auxiliary `.recr` targets an assumed container block `B_CONT` (`!= B_NESTED`) MUST be accepted
+-- iff `st.modelRecBlocks[B_NESTED] == some recBlockAddr` and `B_NESTED ∉ st.assumedSet`, while
+-- rogue/unbound 2-recr blocks (Finding 24) and orphan blocks (`B_NESTED ∈ st.assumedSet`) MUST
+-- still be rejected.
+#guard
+  let rec hAcc (a b : Nat) : ByteList → Nat × Nat
+    | .nil => (a, b)
+    | .cons x xs => hAcc ((a * 131 + x + 1) % 4294967291) ((b * 257 + x + 7) % 4294967291) xs
+  let hFn : ByteList → DigestWords := fun bs =>
+    let p := hAcc 13 17 bs
+    { w0 := p.1, w1 := p.2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let bNestedAddr : DigestWords := { w0 := 501, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let nestedIPrj : DigestWords := { w0 := 502, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let bContAddr : DigestWords := { w0 := 503, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let contIPrj : DigestWords := { w0 := 504, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let recBlkAddr : DigestWords := { w0 := 505, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let rogueBlkAddr : DigestWords := { w0 := 506, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let mkIndBlk (typ : WExpr) : WConstant :=
+    let ind : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ, ctors := [] }
+    { info := .muts [.indc ind], sharing := [], refs := [], univs := [.zero, .succ .zero], binders := [] }
+  let mkProjWC (info : WConstInfo) : WConstant :=
+    { info, sharing := [], refs := [], univs := [], binders := [] }
+  let recPrimary : WRec :=
+    { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0, motives := 0, minors := 0,
+      typ := .all (.ref 0 .nil) (.sort 0), rules := [] }
+  let recAux : WRec :=
+    { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0, motives := 0, minors := 0,
+      typ := .all (.ref 1 .nil) (.sort 0), rules := [] }
+  let recMs : List WMutConst := [.recr recPrimary, .recr recAux]
+  let recC : WConstant :=
+    { info := .muts recMs, sharing := [], refs := [nestedIPrj, contIPrj], univs := [.zero], binders := [] }
+  let stBase : LoadedEnv :=
+    recordLoadedConst { addr := bNestedAddr, c := mkIndBlk (.sort 1), hintTag := 0 }
+      (recordLoadedConst { addr := nestedIPrj, c := mkProjWC (.iPrj 0 bNestedAddr), hintTag := 0 }
+        (recordLoadedConst { addr := bContAddr, c := mkIndBlk (.sort 1), hintTag := 0 }
+          (recordLoadedConst { addr := contIPrj, c := mkProjWC (.iPrj 0 bContAddr), hintTag := 0 }
+            { (default : LoadedEnv) with assumedSet := addrSetInsert .empty bContAddr })))
+  let stBound : LoadedEnv :=
+    { stBase with modelRecBlocks := addrDigestInsert .empty bNestedAddr recBlkAddr }
+  let stOrphan : LoadedEnv :=
+    { stBound with assumedSet := addrSetInsert stBound.assumedSet bNestedAddr }
+  -- 1. Registered nested multi-recr block passes even though auxiliary major `bContAddr` is != `bNestedAddr` and assumed
+  allMutsRecsMajorOkCircuit default stBound recBlkAddr recC true recMs &&
+  allMutsRecsMajorOkCircuit default stBound recBlkAddr recC false recMs &&
+  allMutsRecsMajorNoAsm default hFn stBound recBlkAddr recC recMs &&
+  allMutsRecsMajorOk default hFn stBound recBlkAddr recC true recMs &&
+  -- 2. Rogue / unbound multi-recr block (Finding 24) fails closed
+  !allMutsRecsMajorOkCircuit default stBase recBlkAddr recC true recMs &&
+  !allMutsRecsMajorOkCircuit default stBound rogueBlkAddr recC true recMs &&
+  !allMutsRecsMajorNoAsm default hFn stBase recBlkAddr recC recMs &&
+  !allMutsRecsMajorNoAsm default hFn stBound rogueBlkAddr recC recMs &&
+  !allMutsRecsMajorOk default hFn stBase recBlkAddr recC true recMs &&
+  !allMutsRecsMajorOk default hFn stBound rogueBlkAddr recC true recMs &&
+  -- 3. Orphan multi-recr block whose owner `bNestedAddr` is assumed fails closed when `checkAssumed = true`
+  !allMutsRecsMajorOkCircuit default stOrphan recBlkAddr recC true recMs &&
+  !allMutsRecsMajorOk default hFn stOrphan recBlkAddr recC true recMs
 
 end IxCCAiur.IxVM.ClaimVerify
