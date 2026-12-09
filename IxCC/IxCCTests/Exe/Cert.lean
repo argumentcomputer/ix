@@ -704,6 +704,17 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     s!"Blake3Bench.mkInput without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
   out := out.push "blake3_mk_input_nosidecar (plain RC, ByteArray root, no sidecar): grounded"
 
+  -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
+  --        and no sidecar: the trap-allowing route, whose object theorems
+  --        (`IxCCCorrect.GroundObjectT`) back the grounded line.
+  let (aqOut, aqCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{arrFx}/array-qsort.ixe", "--root", "entry",
+      "-o", (work / "array_qsort_entry_object.o").toString])
+  expect a (aqCode == 0 && (aqOut.splitOn "certification: grounded, trap-allowing (HOOK (a) array \
+      shape + HOOK (b) kernel-meaning grounding verified; object-level").length > 1)
+    s!"array-qsort entry object: grounded, trap-allowing, object-level (exit {aqCode}): {aqOut}"
+  out := out.push "array_qsort_entry_object (Nat root, trap-allowing, no flag): grounded"
+
   -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
   -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
   -- and the gate refuses at `resultCanon`.

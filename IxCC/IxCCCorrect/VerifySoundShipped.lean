@@ -478,7 +478,7 @@ private theorem shipped_rc_recheck_arityS {cfg : Recheck.Config} {P : Src.Progra
 
 /-- `NeverStuck` at root 0 from the shape decision with arrays and the root's shape (immortal and
 zero-RC front). -/
-private theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck.Artifact}
+theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck.Artifact}
     {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkS.{u} r a.src (Lam.Erase.Input.ofProgram a.src a.checked) (a.front.view 0)
       target abi)
@@ -518,7 +518,7 @@ private theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck
     exact Option.some_ne_none _
 
 /-- `NeverStuck` at root 0 from the shape decision with arrays (reference-counted front). -/
-private theorem shipped_rc_neverStuck_of_groundShapeS {r : EnvReading}
+theorem shipped_rc_neverStuck_of_groundShapeS {r : EnvReading}
     {rc : Recheck.RcReplay.Artifact} {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkS.{u} r rc.front.src (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       (rc.front.view 0) target abi)

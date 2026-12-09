@@ -43,6 +43,7 @@ import IxCCCorrect.GroundArray
 import IxCCCorrect.GroundArrayL
 import IxCCCorrect.GroundArrayExt
 import IxCCCorrect.GroundObject
+import IxCCCorrect.GroundObjectT
 import IxCCCorrect.OptTiers
 import IxCCCorrect.GroundShapeT
 import IxCCCorrect.VerifySoundStdin

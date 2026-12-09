@@ -1625,7 +1625,8 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
 about the emitted object or executable backs the grounded level on the route that ran; without
 one, the line names what was checked (the source against the kernel) and does not claim the
 grounded level for the output. `scalarObject` marks an object (no executable) whose root returns
-a `Nat` or an enumeration on the scalar shape route, whose theorems are the object ones. -/
+a `Nat` or an enumeration, on the scalar or the trap-allowing shape route, whose theorems are
+the object ones (`IxCCCorrect.GroundObject`, `IxCCCorrect.GroundObjectT`). -/
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) (dataResult : Bool := false) (objectTheorem : Bool := true)
     (scalarObject : Bool := false) : String :=
@@ -1642,6 +1643,12 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
         object-level: a returned value is an answer that agrees with the kernel's meaning of the \
         call, and the object goes wrong at no clock; IxCC.Correct.checkGroundReplay_zero_object_sound, \
         checkGroundReplay_rc_object_sound, checkArtifactGrounded_{zero,opt,rc,rcOpt}_object_sound)"
+    else if scalarObject && trapAllowed && !dataResult then
+      "certification: grounded, trap-allowing (HOOK (a) array shape + HOOK (b) kernel-meaning \
+        grounding verified; object-level: a returned value is an answer that agrees with the \
+        kernel's meaning of the call, and the object is stuck at no clock; the source may trap and \
+        the object reports it; IxCC.Correct.checkGroundReplayT_zero_object_sound, \
+        checkGroundReplayT_rc_object_sound, checkArtifactGroundedT_{zero,opt,rc,rcOpt}_object_sound)"
     else certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
   | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
 
@@ -1731,7 +1738,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     | .accept t d =>
       trapAllowed := t
       stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
-        (objectTheorem := d || !trapAllowed) (scalarObject := true))
+        (scalarObject := true))
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -2048,7 +2055,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       if rootFallback.isNone then
         status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
           (trapAllowed := trapAllowed) (dataResult := dataResult)
-          (objectTheorem := if o.exe.isSome then o.embedCert else dataResult || !trapAllowed)
+          (objectTheorem := if o.exe.isSome then o.embedCert else !o.stdin)
           (scalarObject := o.exe.isNone))
     | .shaped =>
       if cliCert matches .bigNat _ then
