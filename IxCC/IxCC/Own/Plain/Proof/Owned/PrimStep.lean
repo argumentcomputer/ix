@@ -173,26 +173,26 @@ theorem primSig_of_not_arr (ctors : List Lam.CtorInfo) {op : Lam.Prim} (hp : op.
     (arity : Nat) {natCells : Bool} : primSig ctors op arity natCells = lamSig op arity natCells := by
   cases op <;> first | rfl | cases hp
 
-/-- An array primitive's signature is `arrSig`'s, its unique-result claim kept when the table
-leaves the reserved key field-less; in the big-`Nat` mode `ofLimbs`'s result is owned. -/
-theorem primSig_arrN (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) {natCells : Bool} :
+/-- An array primitive's signature is `arrSig`'s, its unique-result claim on an array result kept
+when the table leaves the reserved key field-less. -/
+theorem primSig_arrValued (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) {natCells : Bool} :
     primSig ctors (.arr op) arity natCells =
-      ((arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0))).natResultIf op natCells :=
+      (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0) || !arrValued op) :=
   rfl
 
-/-- Outside the big-`Nat` mode's `ofLimbs`, an array primitive's signature is `arrSig`'s, its
-unique-result claim kept when the table leaves the reserved key field-less. -/
+/-- Except for `ofLimbs`, an array primitive's signature is `arrSig`'s, its unique-result claim
+kept when the table leaves the reserved key field-less. -/
 theorem primSig_arr (ctors : List Lam.CtorInfo) {op : Src.ArrOp} (arity : Nat) {natCells : Bool}
-    (hbase : natCells = false ∨ op ≠ .ofLimbs) :
-    primSig ctors (.arr op) arity natCells = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) :=
-  PrimSig.natResultIf_base _ hbase
+    (hop : op ≠ .ofLimbs) :
+    primSig ctors (.arr op) arity natCells = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) := by
+  cases op <;> first | exact absurd rfl hop | simp [primSig, arrValued, arrSig, PrimSig.uniqueIf]
 
-/-- The big-`Nat` mode's `ofLimbs` signature: its argument read, its result owned and statically
-unique, no release. -/
-theorem primSig_ofLimbs_true (ctors : List Lam.CtorInfo) (arity : Nat) :
-    primSig ctors (.arr .ofLimbs) arity true =
-      { args := [.read], result := .fresh true, release := false } :=
-  rfl
+/-- `ofLimbs`'s signature: its argument read, its result owned and statically unique (a natural is
+never the empty-array immediate), no release. -/
+theorem primSig_ofLimbs (ctors : List Lam.CtorInfo) (arity : Nat) {natCells : Bool} :
+    primSig ctors (.arr .ofLimbs) arity natCells =
+      { args := [.read], result := .fresh true, release := false } := by
+  simp [primSig, arrValued, arrSig, PrimSig.uniqueIf]
 
 /-- An accepted primitive step was `primStep` under the primitive's signature (`primSig`). -/
 theorem bindStep_prim {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}

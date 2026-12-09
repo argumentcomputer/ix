@@ -112,7 +112,7 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
 | `toLimbs` | read | fresh, unique (of word immediates) | no |
-| `ofLimbs` | read | immediate (a `Nat`, while `Nat` is one) | no |
+| `ofLimbs` | read | fresh, unique (a `Nat`: an immediate or a leaf cell) | no |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
@@ -134,7 +134,7 @@ def arrSig : Src.ArrOp → PrimSig
   | .ofList => { args := [.read], result := .fresh true, release := false }
   | .toList => { args := [.read], result := .fresh false, release := false }
   | .toLimbs => { args := [.read], result := .fresh true, release := false }
-  | .ofLimbs => { args := [.read], result := .imm, release := false }
+  | .ofLimbs => { args := [.read], result := .fresh true, release := false }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by
@@ -150,24 +150,19 @@ theorem arrSig_consume_release (op : Src.ArrOp) (h : ArgUse.consume ∈ (arrSig 
     (arrSig op).release = true := by
   cases op <;> simp_all [arrSig]
 
+/-- Whether array primitive `a` returns an array. Only such a result can be the empty array, the
+immediate `ctor0 (Fir.arrInfo 0)`; `ofLimbs`'s natural never is. -/
+def arrValued : Src.ArrOp → Bool
+  | .size | .get | .toList | .ofLimbs => false
+  | _ => true
+
 /-- The signature with its unique-result claim kept only when `ok`: the empty array is the
 immediate `ctor0 (Fir.arrInfo 0)`, statically unique only when no constructor-table row gives the
-reserved key fields (`Own.Plain.primSig`). -/
+reserved key fields. `Own.Plain.primSig` passes `ok = true` for a result that is not an array
+(`arrValued`), so only array results are weakened. -/
 def PrimSig.uniqueIf (ok : Bool) (s : PrimSig) : PrimSig :=
   { s with result := match s.result with
                      | .fresh u => .fresh (u && ok)
                      | r => r }
-
-/-- The signature of array primitive `a` in the big-`Nat` mode (`natCells`): `ofLimbs`'s result
-is a natural, which may be a fresh leaf cell (`Own.Plain.placeVal`), so it is owned and statically
-unique, as `PrimSig.bigNat`'s `Nat`-valued result is. Arguments and release are `s`'s. -/
-def PrimSig.natResultIf (s : PrimSig) (a : Src.ArrOp) (natCells : Bool) : PrimSig :=
-  { s with result := match a, natCells with
-                     | .ofLimbs, true => .fresh true
-                     | _, _ => s.result }
-
-theorem PrimSig.natResultIf_base (s : PrimSig) {a : Src.ArrOp} {natCells : Bool}
-    (hbase : natCells = false ∨ a ≠ .ofLimbs) : s.natResultIf a natCells = s := by
-  cases natCells <;> cases a <;> first | rfl | exact absurd rfl (hbase.resolve_left (by decide))
 
 end IxCC.Own.Plain

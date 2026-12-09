@@ -297,6 +297,20 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
       · cases h
     | [], h | _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
 
+/-- `ofLimbs` computes a value, never an array or a list. -/
+theorem eval_ofLimbs_val {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    {vs : List RVal} {p : PVal}
+    (h : Src.ArrOp.ofLimbs.eval (Own.pmodel H lc) (vs.map .val) = .ok p) : ∃ u, p = .val u :=
+  match vs, h with
+  | [_], h => by
+    simp only [List.map, Src.ArrOp.eval] at h
+    split at h
+    · split at h
+      · simp only [Result.ok.injEq] at h; exact ⟨_, h.symm⟩
+      · cases h
+    · cases h
+  | [], h | _ :: _ :: _, h => by simp [Src.ArrOp.eval] at h
+
 /-- A computed array holds values: its elements as heap values, with their origin. -/
 theorem eval_arr_vals {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs : List RVal} {ps : List PVal}

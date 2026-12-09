@@ -526,14 +526,13 @@ def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except Str
   | .borrowed _ => pure (Γ₃.setBorrow x)
 
 /-- **A primitive's ownership signature** in a program with constructor table `ctors`: `lamSig`
-for a scalar primitive, `arrSig` for an array one (`PrimSig.lean`). An array primitive's result is
-claimed statically unique only when no table row gives the reserved key `.arr` fields
-(`ctor0Valid`): the empty array is the immediate `ctor0 (Fir.arrInfo 0)`. In the big-`Nat` mode
-`ofLimbs`'s result is owned (`PrimSig.natResultIf`). -/
+for a scalar primitive, `arrSig` for an array one (`PrimSig.lean`). An array-valued result
+(`arrValued`) is claimed statically unique only when no table row gives the reserved key `.arr`
+fields (`ctor0Valid`): the empty array is the immediate `ctor0 (Fir.arrInfo 0)`. -/
 def primSig (ctors : List Lam.CtorInfo) (op : Lam.Prim) (arity : Nat) (natCells : Bool := false) :
     PrimSig :=
   match op with
-  | .arr a => ((arrSig a).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0))).natResultIf a natCells
+  | .arr a => (arrSig a).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0) || !arrValued a)
   | _ => lamSig op arity natCells
 
 /-- **The checker's step at `x := r`**: a primitive under its ownership signature (`primStep`
