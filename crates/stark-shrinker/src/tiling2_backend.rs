@@ -2570,9 +2570,9 @@ fn analyze_wide_unit_lookups(
         .map_err(|e| format!("chunk idx overflow: {e}"))?;
       let key_var = args.get(1).and_then(|&a| var_col(a));
       // Keep every payload slot of the chunk verbatim (including interior
-      // `Const(0)` arguments such as `Blake3::compress_rounds` calling
-      // `g_function` with zeroed words) and trim only trailing chunk padding to
-      // the callee's exact arity once all chunks are reassembled.
+      // `Const(0)` arguments such as `Blake3::compress` calling `g_function`
+      // with zeroed words) and trim only trailing chunk padding to the callee's
+      // exact arity once all chunks are reassembled.
       let payload_nodes: Vec<usize> = args.iter().skip(2).copied().collect();
       if key_var == Some(id_col) && base_sub == callable_id {
         recv_chunks.push((chunk_idx, mult_node, payload_nodes));
@@ -3646,8 +3646,9 @@ impl Tiling2OuterBackend {
         }
         // Align constituent circuit heights to `max_log - k * max_log_arity`
         // so 8-ary FRI folding avoids forced lower-arity rounds and coalesces
-        // Merkle levels. On intermediate hops, skip alignment for ultra-wide
-        // auxiliary chips (>512 cols) to avoid 4x host RAM inflation.
+        // Merkle levels. On intermediate hops, skip alignment for large wide
+        // auxiliary chips (>64 cols at >=2^18 rows, or >512 cols) to avoid
+        // 2x-4x host RAM inflation.
         let mla = fp.max_log_arity.max(1);
         let align_log = |raw: usize| -> usize {
           if mla <= 1 || raw >= max_log {
@@ -3680,7 +3681,9 @@ impl Tiling2OuterBackend {
           target_heights.push(shard_h);
         }
         for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
-          let wu_log = if config.stage_1_pinning && wu.circuit.main_width > 512
+          let wu_log = if config.stage_1_pinning
+            && (wu.circuit.main_width > 512
+              || (wu.circuit.main_width > 64 && raw_log >= 18))
           {
             raw_log
           } else {
