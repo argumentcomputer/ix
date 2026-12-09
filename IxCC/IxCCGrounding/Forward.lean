@@ -1654,7 +1654,7 @@ theorem pair_ctor_inj {V : Type w} [SetTheory V] {env : KEnv}
       app (app (app (app (M.cval (κ ps.mkCtor) (fun _ => 0)) Ta) Tb) Xa₂) Xb₂) :
     Xa₁ = Xa₂ ∧ Xb₁ = Xb₂ := by
   have hcv : CvalParams M := M.cval_params
-  obtain ⟨ciI, uI, vI, _, _, hfI, hlI, _⟩ := hPT.ind
+  obtain ⟨ciI, uI, vI, _, _, _, hfI, hlI, _, _⟩ := hPT.ind
   obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, htyM⟩ := hPT.mkCtor
   obtain ⟨cvI, capsI, hfI'⟩ := hPI.indInfo
   obtain ⟨cvM, uM', vM', hfM', hlM'⟩ := hPI.mkCtorInfo

@@ -903,13 +903,11 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
         · exact (hnwA ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
   | plainRc =>
     rw [hpol] at hshape
-    obtain ⟨hc, hr⟩ := IxCC.Exe.Cert.checkArtifactShape_plainRc_checks hshape
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · have hsrcEq := rcToRecheck_src hto
-      rw [hsrcEq] at hc hr
+    · obtain ⟨hs, hc, ha, hcfg⟩ := IxCC.Exe.Cert.rcToRecheck_fields hto
       have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcArt.front.GoesWrong (0, ns) :=
-        fun ns hlen => IxCC.Progress.rc_not_goesWrong_iff.2
-          (IxCC.SrcShape.rc_neverWrong_of_check hc ns (by rw [hlen, harityEq]; exact hr))
+        fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape hs hc ha hcfg ns
+          (hlen.trans harityEq)
       refine ⟨envBytes, equations, vs.verified.rootNames, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
         fun ns => rcArt.front.GoesWrong (0, ns),
@@ -926,8 +924,8 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hnwRc ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
     · have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcOptArt.front.GoesWrong (0, ns) :=
-        fun ns hlen => IxCC.Progress.rc_not_goesWrong_iff.2
-          (IxCC.SrcShape.rc_neverWrong_of_check hc ns (by rw [hlen, harityEq]; exact hr))
+        fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape rfl rfl rfl rfl ns
+          (hlen.trans harityEq)
       refine ⟨envBytes, equations, vs.verified.rootNames, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
         fun ns => rcOptArt.front.GoesWrong (0, ns),
@@ -1207,12 +1205,10 @@ theorem machine_shippedNoWrong_of_verifyExeBytesShaped {exe : ByteArray}
         · exact (hnw c'.state c'.event hgw).elim
   | plainRc =>
     rw [hpol] at hshape
-    obtain ⟨hc, hr⟩ := IxCC.Exe.Cert.checkArtifactShape_plainRc_checks hshape
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · have hsrcEq := rcToRecheck_src hto
-      rw [hsrcEq] at hc hr
+    · obtain ⟨hs, hc, ha, hcfg⟩ := IxCC.Exe.Cert.rcToRecheck_fields hto
       have hnw : ∀ s e, ¬ rcArt.front.GoesWrong (0, [s, e]) :=
-        fun s e => IxCC.Progress.rc_not_goesWrong_iff.2 (IxCC.SrcShape.rc_neverWrong_of_check hc [s, e] hr)
+        fun s e => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape hs hc ha hcfg [s, e] rfl
       refine ⟨root, a, ce, IxCC.Exe.Machine.Rc.srcCall rcArt, hco, fun args hargs s₀ hload => ?_⟩
       obtain ⟨hTr, hRun⟩ := Rc.machine_exe_file_shipped hrun hto hm ce hchk args hargs s₀ hload
       refine ⟨fun σ hσ => machine_outcome_noWrong hnw (hTr σ hσ), fun σ s hr' => ?_⟩
@@ -1220,7 +1216,7 @@ theorem machine_shippedNoWrong_of_verifyExeBytesShaped {exe : ByteArray}
       · exact hk
       · exact (hnw c'.state c'.event hgw).elim
     · have hnw : ∀ s e, ¬ rcOptArt.front.GoesWrong (0, [s, e]) :=
-        fun s e => IxCC.Progress.rc_not_goesWrong_iff.2 (IxCC.SrcShape.rc_neverWrong_of_check hc [s, e] hr)
+        fun s e => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape rfl rfl rfl rfl [s, e] rfl
       refine ⟨root, rcOptArt.toRecheckArtifact, ce, IxCC.Exe.Machine.RcOpt.srcCall rcOptArt, hco,
         fun args hargs s₀ hload => ?_⟩
       obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload

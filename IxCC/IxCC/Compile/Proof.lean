@@ -409,12 +409,12 @@ theorem checkShapeZero_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Ce
     · cases h
 
 /-- What `checkShapeRc` checked: the proposed certificate passes `SrcShape.certOk` and
-`SrcShape.natRootOk` at `n` parameters. -/
+`SrcShape.rcDataRootOk` at `n` parameters. -/
 theorem checkShapeRc_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
     (h : checkShapeRc a n = .ok sc) :
     sc = shapeCertOf a.front.src ∧
     SrcShape.certOk a.front.src sc = true ∧
-    SrcShape.natRootOk a.front.src sc 0 n = true := by
+    SrcShape.rcDataRootOk a.front sc 0 n = true := by
   unfold checkShapeRc at h
   try simp only at h
   split at h
@@ -449,7 +449,24 @@ theorem checkShapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : Sr
     ¬ a.front.GoesWrong (0, ns) := by
   obtain ⟨-, hc, hr⟩ := checkShapeRc_checks h
   rw [← hns] at hr
-  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_check hc ns hr)
+  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_dataRoot hc ns hr)
+
+/-- **The object, at a root `checkShapeRc` accepted** (plain-RC path, any result the check
+admits: a `Nat`, or a first-order constructor tree of `Nat`s): on every covered input of arity
+`n`, a value the linked object returns is the root's view (`a.front.view 0`, the tree view at the
+root's readback type) of a value SrcEval returns, and the object goes wrong at no clock. -/
+theorem checkShapeRc_object_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRc a n = .ok sc) (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size)
+    (ns : List Nat) (hns : ns.length = n) (hi : a.front.Covered c (0, ns)) :
+    (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .ok v ∧
+        a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) :=
+  IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1 (checkShapeRc_notWrong h ns hns))
 
 /-- What `checkShapeZeroT` checked: `SrcShape.certOkT` and `SrcShape.rootOk` at `n`. -/
 theorem checkShapeZeroT_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
