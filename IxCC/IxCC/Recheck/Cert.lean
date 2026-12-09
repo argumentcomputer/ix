@@ -56,11 +56,15 @@ structure Config where
   /-- Maximum back-end work budget for `checkBackWork` / `Defun.checkSources`
   (defaults to `Anf.maxBackWork = 1 <<< 28` for the native x86 back end). -/
   maxBackWork : Nat := Anf.maxBackWork
-  /-- The target ISA the replay selects for (`Xv.Select.selectFor`); `none` replays
-  `Xv.Select.select`. Routes that do not thread a target replay `select` whatever
-  this says; the verifiers' admission gate (`Xv.Select.programAllowsIsa`) is what
-  refuses their artifacts for a named target. -/
-  isa : Option Xv.Select.IsaTarget := none
+  /-- The target ISA the replay selects for (`Xv.Select.selectFor`): the portable x86-64 base
+  by default, `some .v3` for x86-64-v3, `none` for `Xv.Select.select` itself (BMI2 `mulx` for
+  every widening multiply). Routes that do not thread a target (plain RC without `--opt`, the
+  standard-input routes, BigNat) replay `select` whatever this says; the tier their programs
+  need is read off the replayed program (`Exe.Cert.requiredIsaOf`). -/
+  isa : Option Xv.Select.IsaTarget := some .base
+  /-- The tier every replayed program must stay within (`Xv.Select.programAllowsIsa`, the
+  verifiers' admission gate); `none` admits every program. -/
+  requireIsa : Option Xv.Select.IsaTarget := none
   deriving Inhabited
 
 /-- The provenance of an object compiled from the root at `root`: the

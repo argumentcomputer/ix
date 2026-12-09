@@ -398,7 +398,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                 checkImmortalRoot a.src root &&
                   (root.params == c.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
               | none => false
             | .error _ => false
           | .error _ =>
@@ -412,7 +412,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                     checkImmortalRoot a.front.src root &&
                       (root.params == c.abiArity) &&
                       (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
                   | none => false
                 | .error _ => false
               | .error _ => false
@@ -428,7 +428,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                   (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                   (root.params == c.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
               | none => false
             | .error _ => false
           | .error _ =>
@@ -443,7 +443,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                       (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
                       (root.params == c.abiArity) &&
                       (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
                   | none => false
                 | .error _ => false
               | .error _ => false
@@ -458,7 +458,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                 checkPlainRcRoot a.front.src root &&
                   (root.params == c.abiArity) &&
                   (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
               | none => false
             | .error _ => false
           | .error _ =>
@@ -472,7 +472,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
                     checkPlainRcRoot a.front.src root &&
                       (root.params == c.abiArity) &&
                       (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.isa a.backend.program
+                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
                   | none => false
                 | .error _ => false
               | .error _ => false

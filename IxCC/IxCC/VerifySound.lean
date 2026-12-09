@@ -106,11 +106,12 @@ def Replayed.policyTier : Replayed → Nat
   | .rcOpt _ _ => 1
 
 /-- The ISA admission gate on a replay: `some rep` exactly when the replayed program's every
-instruction is admitted by the verifier's target `cfg.isa` (always, when no target is named).
+instruction is admitted by the verifier's required target `cfg.requireIsa` (always, when none is
+named).
 The gate is recomputed from the replayed program, so a certificate whose routes the selection
 target does not reach is refused rather than trusted. -/
 def Replayed.gate (cfg : Recheck.Config) (rep : Replayed) : Option Replayed :=
-  if Xv.Select.programAllowsIsa cfg.isa rep.artifact.backend.program then some rep else none
+  if Xv.Select.programAllowsIsa cfg.requireIsa rep.artifact.backend.program then some rep else none
 
 theorem Replayed.gate_eq {cfg : Recheck.Config} {rep rep' : Replayed}
     (h : Replayed.gate cfg rep = some rep') : rep' = rep := by
@@ -121,7 +122,7 @@ theorem Replayed.gate_eq {cfg : Recheck.Config} {rep rep' : Replayed}
 
 theorem Replayed.gate_allows {cfg : Recheck.Config} {rep rep' : Replayed}
     (h : Replayed.gate cfg rep = some rep') :
-    Xv.Select.programAllowsIsa cfg.isa rep'.artifact.backend.program = true := by
+    Xv.Select.programAllowsIsa cfg.requireIsa rep'.artifact.backend.program = true := by
   have e := Replayed.gate_eq h
   subst e
   unfold Replayed.gate at h
@@ -375,11 +376,12 @@ theorem replayOne_rcOpt {cfg : Recheck.Config} {P : Src.Program}
     exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, Replayed.gate_eq h⟩
 
 /-- **ISA admission of every accepted replay**: whatever `replayOne` returns runs only
-instructions the verifier's target `cfg.isa` admits. With `cfg.isa = some .base`, an artifact
+instructions the verifier's required target `cfg.requireIsa` admits. With
+`cfg.requireIsa = some .base`, an artifact
 selected for `.v3` (any `mulx`/`rorx`/`shlx`/`shrx`/`sarx`/`adcx`/`adox` row) is refused. -/
 theorem replayOne_isa {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
     {rep : Replayed} (h : replayOne cfg P cert = some rep) :
-    Xv.Select.programAllowsIsa cfg.isa rep.artifact.backend.program = true := by
+    Xv.Select.programAllowsIsa cfg.requireIsa rep.artifact.backend.program = true := by
   unfold replayOne at h
   cases cert with
   | zero c =>

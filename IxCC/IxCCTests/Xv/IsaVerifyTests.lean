@@ -7,11 +7,11 @@ import IxCC.Cli
 The verifier recomputes ISA admission from the replayed program instead of trusting the producer:
 
 - `replayOne` (and so every `verifySound*Core`) returns only replays whose program the verifier's
-  target `cfg.isa` admits (`replayOne_isa`); verifying as `.base` therefore refuses any artifact
+  target `cfg.requireIsa` admits (`replayOne_isa`); verifying as `.base` therefore refuses any artifact
   carrying a BMI2/ADX row, such as the `.v3` program of `IxCCTests.Xv.IsaTargetLiveTests`, which
   `IsaTarget.base.programAllows` refuses there;
 - `Cli.checkText` ends in `Cli.checkIsa`, the same predicate;
-- `--isa` parses to the target and is refused where the target is not threaded.
+- `--isa` parses to the target; only `--isa v3` with `--embed-cert` is refused.
 -/
 
 namespace IxCCTests.Xv.IsaVerifyTests
@@ -20,7 +20,7 @@ open IxCC IxCC.Xv.Select
 
 /-- A replay accepted while verifying as `.base` runs only baseline instructions. -/
 theorem replay_as_base_admits_base {cfg : Recheck.Config} {P : Src.Program}
-    {cert : ZeroOrRcRawCert} {rep : Replayed} (hisa : cfg.isa = some .base)
+    {cert : ZeroOrRcRawCert} {rep : Replayed} (hisa : cfg.requireIsa = some .base)
     (h : replayOne cfg P cert = some rep) :
     IsaTarget.base.programAllows rep.artifact.backend.program = true := by
   have hg := replayOne_isa h
@@ -30,7 +30,7 @@ theorem replay_as_base_admits_base {cfg : Recheck.Config} {P : Src.Program}
 /-- A replay accepted while verifying as `.base` contains no program refused by `.base`: a
 `.v3` artifact (any BMI2/ADX row) is rejected when verified as `.base`. -/
 theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
-    {x : X86.Program} (hisa : cfg.isa = some .base) (hx : IsaTarget.base.programAllows x = false) :
+    {x : X86.Program} (hisa : cfg.requireIsa = some .base) (hx : IsaTarget.base.programAllows x = false) :
     ∀ rep, replayOne cfg P cert = some rep → rep.artifact.backend.program ≠ x := by
   intro rep h e
   have hb := replay_as_base_admits_base hisa h
@@ -58,12 +58,13 @@ theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : Zer
   | .error _ => false
 
 #guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "v4"]).toBool == false
-#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "v3", "--no-opt"]).toBool == false
-#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "base", "--bignat"]).toBool == false
+#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "v3", "--no-opt"]).toBool
+#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--uncertified", "--isa", "base", "--bignat"]).toBool
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "base"]).toBool
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "v4"]).toBool == false
-#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "base"]).toBool == false
-#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--stdin", "--isa", "base"]).toBool == false
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "base"]).toBool
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "v3"]).toBool == false
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--stdin", "--isa", "base"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "base"]).toBool
 #guard (Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--isa", "base"]).toBool
 

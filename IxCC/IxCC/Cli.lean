@@ -322,8 +322,9 @@ structure Options where
     (neither shape nor grounding enforced; required for `--bignat` and loops outside shape). -/
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
-  /-- `--isa base|v3`: the selection target, threaded through the producer and the replay;
-  every verified artifact must run only instructions the target admits. -/
+  /-- `--isa base|v3`: the selection target, threaded through the producer and the replay, and
+  a requirement every verified artifact must meet; `none` (not given) selects for the base target
+  and requires nothing. -/
   isa : Option Xv.Select.IsaTarget := none
   /-- The kernel-limit flags as given, in order (`settingsOf`). -/
   kernel : List (Ix.Kernel.Host.Setting × String) := []
@@ -364,9 +365,10 @@ def usage : String :=
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
     "  --check-ct runs the constant-time taint checker on the compiled object's root exports (X86.Ct;",
     "      not the executable's shell, not re-run by verify-exe, ISA not bound);",
-    "--isa base|v3 selects for the x86-64 baseline or x86-64-v3 (BMI2/ADX) and refuses a certificate",
-    "      whose replayed program runs an instruction outside the target (not with --no-opt, --bignat,",
-    "      --stdin or --embed-cert);",
+    "--isa base|v3 selects for the x86-64 baseline (the default) or x86-64-v3 (BMI2/ADX) and refuses a",
+    "      certificate whose replayed program runs an instruction outside the target; routes that do not",
+    "      select for a target (plain RC without --opt, --stdin, --bignat) are refused past an explicit",
+    "      --isa base, noted on standard error by default; --isa v3 does not combine with --embed-cert;",
     "      every command reports the tier the replayed program requires (requires: x86-64 base or",
     "      x86-64-v3); verify-exe --isa base|v3 refuses an executable that requires more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
@@ -553,11 +555,9 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.bignat && o.cert.isSome then throw "cannot combine --bignat with --cert"
   if o.bignat && o.machine then throw "cannot combine --bignat with --machine"
   if o.bignat && o.rcExplicit && o.rc != .off then throw "--bignat requires --rc off"
-  if o.isa.isSome && o.bignat then throw "cannot combine --isa with --bignat"
-  if o.isa.isSome && !o.opt then throw "--isa requires the certified --opt pipeline"
-  if o.isa.isSome && o.stdin then throw "cannot combine --isa with --stdin"
-  if o.isa.isSome && o.embedCert then
-    throw "cannot combine --isa with --embed-cert (the .ix.cert trailer does not record the target)"
+  if o.isa == some .v3 && o.embedCert then
+    throw "cannot combine --isa v3 with --embed-cert (the .ix.cert trailer does not record the \
+      target, and verify-exe replays for the base target)"
   let o := if o.bignat then { o with rc := .off } else o
   if o.bignatLib.isSome && !o.bignat && o.cert.isNone then
     throw "--bignat-lib applies to --bignat or --cert"
@@ -784,11 +784,11 @@ private def checkTextSplitReplay (cfg : Config) (inp : Input) (text : String)
     BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
     return (cc, bnArt.toRecheckArtifact)
 
-/-- Refuses an artifact whose program runs an instruction the selection target `cfg.isa` does not
-admit (`Xv.Select.programAllowsIsa`, recomputed from the replayed program; without a target
+/-- Refuses an artifact whose program runs an instruction the required target `cfg.requireIsa`
+(an explicit `--isa`) does not admit (`Xv.Select.programAllowsIsa`, recomputed from the replayed program; without a target
 every program is admitted). -/
 def checkIsa (cfg : Config) (a : Artifact) : Except Err Unit :=
-  if Xv.Select.programAllowsIsa cfg.isa a.backend.program then pure ()
+  if Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program then pure ()
   else throw { stage := .x86, code := "x86.isa",
                message := "replayed program runs an instruction outside the --isa target" }
 
@@ -1436,6 +1436,22 @@ def isaName : Xv.Select.IsaTarget → String
 def requiresLine (p : X86.Program) : String :=
   s!"requires: {(Exe.Cert.requiredIsaOf p).render}"
 
+/-- `compile`'s check of a build against its tier (`--isa`, base by default). The routes that
+select for a target meet it by construction; the others (plain RC without `--opt`, standard
+input, BigNat) select with BMI2 `mulx`. An explicit `--isa` the build exceeds is refused; a
+default build that needs x86-64-v3 is kept with a note on standard error. -/
+def tierCheck (o : Options) (p : X86.Program) : ExceptT Failure IO Unit := do
+  let req := Exe.Cert.requiredIsaOf p
+  let tier := o.isa.getD .base
+  unless req.within tier do
+    if o.isa.isSome then
+      failure .declined (cliErr "x86.isa"
+        s!"the build requires {req.render}, beyond --isa {isaName tier} (this route does not \
+          select for the target)")
+    else
+      IO.eprintln s!"ixcc: note: this build requires {req.render}; its route does not select for \
+        the default x86-64 base target (pass --isa v3 to accept this explicitly)"
+
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) : String :=
   match lvl with
@@ -1527,6 +1543,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
         checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
     | .replayOnly => pure ()
     stdout := stdout.push (certStatusLine o.effectiveCertLevel (trapAllowed := trapAllowed))
+  tierCheck o a.backend.program
   stdout := stdout.push (requiresLine a.backend.program)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
@@ -1697,7 +1714,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       let (bytes, tRead) ← timed (readBin closure)
       let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
-  let cfg := { Config.forInput {} inp with isa := o.isa }
+  let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   -- a root whose caller would pass a closure has no meaningful caller: refused
   -- before anything is produced (every producer refuses it too, `produceClosures`)
   if o.command == "compile" then phase .declined (lift fun _ => checkFnParams cfg.names inp.program)
@@ -1816,6 +1833,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     stdout := stdout.push s!"certificate accepted: object {a.object.size} bytes, text {a.backend.encoded.text.size} bytes, \
       exports {a.roots.map (·.symbol)}"
   if let some p := policy then stdout := stdout.push s!"rc policy: {p}"
+  if o.command == "compile" then tierCheck o a.backend.program
   stdout := stdout.push (requiresLine a.backend.program)
   if o.stats then
     stdout := stdout.push (envelopeLine inp)
