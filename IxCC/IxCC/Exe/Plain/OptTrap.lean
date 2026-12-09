@@ -655,7 +655,7 @@ theorem verifyExeBytesCertified_plain_trailer_sound
               ¬ Unspecified shippedImg t_img ∧
               ∀ addr, OutsideSegments inpExe.layout.segments addr →
                 t_img.core.memory.bytes addr = s_img.core.memory.bytes addr))) := by
-  obtain ⟨henf, -, -, -, -, hnonReplay⟩ := verifyExeBytesCertified_sound h
+  obtain ⟨henf, -, -, -, -, hnonReplay, -⟩ := verifyExeBytesCertified_sound h
   have hne : c.enforcedLevel ≠ .replayOnly := by
     rw [henf]
     exact (X86.Exe.Cert.CertLevel.max_ne_replayOnly_iff minLevel c.verified.certLevel).2 hlevel
