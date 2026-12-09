@@ -2541,3 +2541,27 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.noTrapK_of_lets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.noTrapK_of_lets
+
+/-- info: 'IxCC.Grounding.RunsS.lax' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.RunsS.lax
+
+/-- info: 'IxCC.Grounding.RelVS.lax' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.RelVS.lax
+
+/-- info: 'IxCC.Grounding.runs_of_corrS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_corrS
+
+/-- info: 'IxCC.Grounding.eval_inert_ne_trap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_inert_ne_trap
+
+/-- info: 'IxCC.Grounding.eval_stepNTS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_stepNTS
+
+/-- info: 'IxCC.Grounding.noTrapK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrapK
+
+/-- info: 'IxCC.Grounding.noTrap_term' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrap_term
+
+/-- info: 'IxCC.Grounding.noTrap_const' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrap_const

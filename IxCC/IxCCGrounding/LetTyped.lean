@@ -2248,3 +2248,6 @@ end IxCC.Grounding
 
 /-- info: 'IxCC.Grounding.allPK_of_groundCheckArrL_ctor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.allPK_of_groundCheckArrL_ctor
+
+/-- info: 'IxCC.Grounding.runs_of_corrLS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_corrLS

@@ -35,24 +35,24 @@ universe w
 
 section NoTrap
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} (M : Model V env) (p : Program)
-  (κ : CId → KKey) (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop)
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} (strict : Bool) (M : Model V env)
+  (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop)
 
 /-- `force` at clock `k` never traps on a related slot. -/
-def ForceNT (k : Nat) : Prop :=
-  ∀ (s : Slot) (X : V), RelSlot M p κ lpsOf S Ok s X → IxCC.Src.force p k s ≠ .trap
+def ForceNTS (k : Nat) : Prop :=
+  ∀ (s : Slot) (X : V), RelSlotS strict M p κ lpsOf S Ok s X → IxCC.Src.force p k s ≠ .trap
 
 /-- `forceAll` at clock `k` never traps on related slots. -/
-def ForceAllNT (k : Nat) : Prop :=
-  ∀ (ss : List Slot) (Xs : List V), RelSlots M p κ lpsOf S Ok ss Xs →
+def ForceAllNTS (k : Nat) : Prop :=
+  ∀ (ss : List Slot) (Xs : List V), RelSlotsS strict M p κ lpsOf S Ok ss Xs →
     IxCC.Src.forceAll p k ss ≠ .trap
 
 /-- `fire` at clock `k` never traps on a saturated head whose arguments fit its stored type, the
 last applied at a graph-regime site. -/
-def FireNT (k : Nat) : Prop :=
+def FireNTS (k : Nat) : Prop :=
   ∀ (h : IxCC.Src.Head) (ls : Levels) (args : List Slot) (φ : LevelParam → Nat)
     (kk : KKey) (T : KExpr) (ρ σ : BVarIdx → V) (R : KExpr) (As : List V),
-    RelSlots M p κ lpsOf S Ok args As →
+    RelSlotsS strict M p κ lpsOf S Ok args As →
     HeadAt M p κ lpsOf S Ok h ls φ kk T → Fits M.cval env φ ρ T As σ R →
     args.length = p.headArity h → LastSiteOk (M.cval kk φ) As →
     IxCC.Src.fire p k h ls args ≠ .trap
@@ -63,15 +63,15 @@ def HeadValueNT (k : Nat) : Prop :=
     HeadAt M p κ lpsOf S Ok h ls φ kk T → IxCC.Src.headValue p k ls h ≠ .trap
 
 /-- `apply` at clock `k` never traps at a graph-regime site. -/
-def ApplyNT (k : Nat) : Prop :=
+def ApplyNTS (k : Nat) : Prop :=
   ∀ (f : Value) (s : Slot) (X Y : V) (v : Nat) (A : V) (B : V → V),
-    RelV M p κ lpsOf S Ok f X → RelSlot M p κ lpsOf S Ok s Y →
+    RelVS strict M p κ lpsOf S Ok f X → RelSlotS strict M p κ lpsOf S Ok s Y →
     v ≠ 0 → X ∈ˢ piR v A B → Y ∈ˢ A → IxCC.Src.apply p k f s ≠ .trap
 
 /-- `applyAll` at clock `k` never traps along a graph-regime chain. -/
-def ApplyAllNT (k : Nat) : Prop :=
+def ApplyAllNTS (k : Nat) : Prop :=
   ∀ (f : Value) (ss : List Slot) (X : V) (Ys : List V),
-    RelV M p κ lpsOf S Ok f X → RelSlots M p κ lpsOf S Ok ss Ys → AppChain X Ys →
+    RelVS strict M p κ lpsOf S Ok f X → RelSlotsS strict M p κ lpsOf S Ok ss Ys → AppChain X Ys →
     IxCC.Src.applyAll p k f ss ≠ .trap
 
 /-- `evalConst` at clock `k` never traps at an instance `Ok` admits. -/
@@ -80,23 +80,31 @@ def EvalConstNT (k : Nat) : Prop :=
     S c → Ok c ls → LvAt φ (lpsOf c) ls → IxCC.Src.evalConst p k ls c ≠ .trap
 
 /-- `eval` at clock `k` never traps on a term that runs. -/
-def EvalNT (k : Nat) : Prop :=
+def EvalNTS (k : Nat) : Prop :=
   ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr) (t : Term)
-    (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
+    (e : KExpr), RunsS strict M κ Ok lps ls φ σ Γ t e →
     ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V),
-    ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+    ConstsIn S t → LvAt φ lps ls → RelEnvS strict M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
     IxCC.Src.eval p k ls ρ t ≠ .trap
 
 /-- **All eight no-trap statements at clock `k`.** -/
-structure NoTrapP (k : Nat) : Prop where
-  force : ForceNT M p κ lpsOf S Ok k
-  forceAll : ForceAllNT M p κ lpsOf S Ok k
-  fire : FireNT M p κ lpsOf S Ok k
+structure NoTrapPS (k : Nat) : Prop where
+  force : ForceNTS strict M p κ lpsOf S Ok k
+  forceAll : ForceAllNTS strict M p κ lpsOf S Ok k
+  fire : FireNTS strict M p κ lpsOf S Ok k
   headValue : HeadValueNT M p κ lpsOf S Ok k
-  apply : ApplyNT M p κ lpsOf S Ok k
-  applyAll : ApplyAllNT M p κ lpsOf S Ok k
+  apply : ApplyNTS strict M p κ lpsOf S Ok k
+  applyAll : ApplyAllNTS strict M p κ lpsOf S Ok k
   evalConst : EvalConstNT p lpsOf S Ok k
-  eval : EvalNT M p κ lpsOf S Ok k
+  eval : EvalNTS strict M p κ lpsOf S Ok k
+
+abbrev ForceNT (M : Model V env) := ForceNTS false M
+abbrev ForceAllNT (M : Model V env) := ForceAllNTS false M
+abbrev FireNT (M : Model V env) := FireNTS false M
+abbrev ApplyNT (M : Model V env) := ApplyNTS false M
+abbrev ApplyAllNT (M : Model V env) := ApplyAllNTS false M
+abbrev EvalNT (M : Model V env) := EvalNTS false M
+abbrev NoTrapP (M : Model V env) := NoTrapPS false M
 
 /-- **The three trap origins, closed**: F6a never traps at the `Array` entries of `S`
 (`ArrayNoTrap`), and every recursor or `case` entry of `S` whose recursor has the static kind
@@ -126,7 +134,7 @@ def CloLetsInhabited : Prop :=
     Runs M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v (.lam bz d body)) (.lam A b' mb) →
     r.irrAt ls = false → CtxSat M φ Γ ρk → ∃ XA x, Denotes M.cval env φ ρk A XA ∧ x ∈ˢ XA
 
-variable {M p κ lpsOf S Ok}
+variable {strict M p κ lpsOf S Ok}
 
 /-! ## Results that never trap -/
 
@@ -183,10 +191,17 @@ theorem projectField_ne_trap (s : CId) (i : Nat) (v : Value) :
     · simp
   · simp
 
+/-- An inert value (`deadInertB`) evaluates without trap at every clock. -/
+theorem eval_inert_ne_trap {k : Nat} {ls : Levels} {ρ : IxCC.Src.Env} {v : Term}
+    (h : deadInertB v = true) : IxCC.Src.eval p k ls ρ v ≠ .trap := by
+  cases v <;> simp [deadInertB] at h <;>
+    simp [IxCC.Src.eval_sort, IxCC.Src.eval_pi, IxCC.Src.eval_natLit, IxCC.Src.eval_strLit,
+      IxCC.Src.eval_lam]
+
 /-! ## The steps -/
 
-theorem force_stepNT {k : Nat} (ih : ∀ k' < k, NoTrapP M p κ lpsOf S Ok k') :
-    ForceNT M p κ lpsOf S Ok k := by
+theorem force_stepNT {k : Nat} (ih : ∀ k' < k, NoTrapPS strict M p κ lpsOf S Ok k') :
+    ForceNTS strict M p κ lpsOf S Ok k := by
   intro s X hs
   cases hs with
   | val hv => rw [IxCC.Src.force_val]; simp
@@ -198,8 +213,8 @@ theorem force_stepNT {k : Nat} (ih : ∀ k' < k, NoTrapP M p κ lpsOf S Ok k') :
       rw [later_succ]
       exact (ih k' (Nat.lt_succ_self k')).eval _ _ _ _ _ _ _ hruns _ _ hcs hlv henv hctx
 
-theorem forceAll_stepNT {k : Nat} (hf : ForceNT M p κ lpsOf S Ok k)
-    (_hfo : ForceP M p κ lpsOf S Ok k) : ForceAllNT M p κ lpsOf S Ok k := by
+theorem forceAll_stepNT {k : Nat} (hf : ForceNTS strict M p κ lpsOf S Ok k)
+    (_hfo : ForcePS strict M p κ lpsOf S Ok k) : ForceAllNTS strict M p κ lpsOf S Ok k := by
   intro ss
   induction ss with
   | nil => intro Xs _; rw [IxCC.Src.forceAll_nil]; simp
@@ -215,7 +230,7 @@ theorem forceAll_stepNT {k : Nat} (hf : ForceNT M p κ lpsOf S Ok k)
         · exact ih _ hss' h
         · cases h
 
-theorem headValue_stepNT {k : Nat} (hfire : FireNT M p κ lpsOf S Ok k) :
+theorem headValue_stepNT {k : Nat} (hfire : FireNTS strict M p κ lpsOf S Ok k) :
     HeadValueNT M p κ lpsOf S Ok k := by
   intro h ls φ kk T hh
   rw [IxCC.Src.headValue_eq]
@@ -226,9 +241,9 @@ theorem headValue_stepNT {k : Nat} (hfire : FireNT M p κ lpsOf S Ok k) :
   · simp
 
 /-- A1 and A2. -/
-theorem apply_stepNT (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
-    (ih : ∀ k' < k, NoTrapP M p κ lpsOf S Ok k') (hfire : FireNT M p κ lpsOf S Ok k) :
-    ApplyNT M p κ lpsOf S Ok k := by
+theorem apply_stepNT (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
+    (ih : ∀ k' < k, NoTrapPS strict M p κ lpsOf S Ok k') (hfire : FireNTS strict M p κ lpsOf S Ok k) :
+    ApplyNTS strict M p κ lpsOf S Ok k := by
   intro f s X Y v A B hf hs hv hX hY
   cases f with
   | clo b d body ρ' ls' =>
@@ -261,8 +276,8 @@ theorem apply_stepNT (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     rw [IxCC.Src.apply_other p k _ s (by intros; simp) (by intros; simp)]
     simp
 
-theorem applyAll_stepNT {k : Nat} (ha : ApplyNT M p κ lpsOf S Ok k)
-    (hA : ApplyP M p κ lpsOf S Ok k) : ApplyAllNT M p κ lpsOf S Ok k := by
+theorem applyAll_stepNT {k : Nat} (ha : ApplyNTS strict M p κ lpsOf S Ok k)
+    (hA : ApplyPS strict M p κ lpsOf S Ok k) : ApplyAllNTS strict M p κ lpsOf S Ok k := by
   intro f ss
   induction ss generalizing f with
   | nil => intro X Ys _ _ _; rw [IxCC.Src.applyAll_nil]; simp
@@ -279,8 +294,8 @@ theorem applyAll_stepNT {k : Nat} (ha : ApplyNT M p κ lpsOf S Ok k)
         · exact ih f' (app X X1) Xs (hA _ _ _ _ _ _ _ _ hf' hf hs hv hX hy) hss' hch' hrest
 
 /-- E8: δ, `eqn`, and the special heads. -/
-theorem evalConst_stepNT (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
-    (ih : ∀ k' < k, NoTrapP M p κ lpsOf S Ok k') (hhv : HeadValueNT M p κ lpsOf S Ok k) :
+theorem evalConst_stepNT (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
+    (ih : ∀ k' < k, NoTrapPS strict M p κ lpsOf S Ok k') (hhv : HeadValueNT M p κ lpsOf S Ok k) :
     EvalConstNT p lpsOf S Ok k := by
   intro ls c φ hSc hOk hlv
   obtain ⟨ci, hfind, hlps⟩ := H.faith.stored c hSc
@@ -345,13 +360,13 @@ theorem evalConst_stepNT (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
 /-- F2 at a recursor of class `noParams` never traps: the major's force by `force`, the rule body's
 run by `eval`, both at the smaller clock, with the body's hypotheses built as in
 `fire_noParamsK`. -/
-theorem fire_noParamsNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
-    (ih : AllP M p κ lpsOf S Ok k') (ihT : NoTrapP M p κ lpsOf S Ok k') {r : CId}
+theorem fire_noParamsNT (H : FundHypsKS strict M p κ lpsOf S Ok) {k' : Nat}
+    (ih : AllPS strict M p κ lpsOf S Ok k') (ihT : NoTrapPS strict M p κ lpsOf S Ok k') {r : CId}
     (hcl : recClassB p env κ r = some .noParams)
     {ls : Levels} {args : List Slot} {φ : LevelParam → Nat} {T : KExpr}
     {ρ σ : BVarIdx → V} {R : KExpr} {As : List V}
     (hrun : IxCC.Src.fire p (k' + 1) (.recr r) ls args = .trap)
-    (hargs : RelSlots M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
+    (hargs : RelSlotsS strict M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
     (hfit : Fits M.cval env φ ρ T As σ R) (hlen : args.length = p.headArity (.recr r))
     (hlast : LastSiteOk (M.cval (κ r) φ) As) : False := by
   have hN := H.natBasis
@@ -478,7 +493,7 @@ theorem fire_noParamsNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
       env.find? krl.ctor = some (.ctorInfo cvC 0 krl.nfields) →
       Denotes M.cval env φ ρ (.const krl.ctor ls0) K →
       Fits M.cval env φ ρ (cvC.type.instantiateLevelParams cvC.levelParams ls0) Fs σC RC →
-      Fs.length = krl.nfields → Tm = Fs.foldl app K → RelSlots M p κ lpsOf S Ok fields Fs →
+      Fs.length = krl.nfields → Tm = Fs.foldl app K → RelSlotsS strict M p κ lpsOf S Ok fields Fs →
       (∀ t', IxCC.Src.peelLams (args.take (nmot + nmin) ++ fields).length rl.rhs = some t' →
         IxCC.Src.eval p k' ls (args.take (nmot + nmin) ++ fields).reverse t' = .trap) →
       False := by
@@ -515,12 +530,14 @@ theorem fire_noParamsNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     obtain ⟨⟨t', ht', hnoc⟩, hrels⟩ := hbodies rl hrm
     have hden : DenotesIn M φ [] krl.rhs := fun ρ' _ => ⟨Hs, den_closed (hclosed krl hkm) hH⟩
     have hsites := ruleSites_ok H.laws hN hlv hrels hpwd hreg hden (hrefs j rl krl hrl hkrl)
-    have hruns : Runs M κ Ok (lpsOf r) ls φ (idσ 0) [] rl.rhs krl.rhs :=
-      runs_of_corr (termCorrS_of_termCorr hcorr (hclosed krl hkm)) hden hsites (fun d us hdu => by
+    have hruns : RunsS strict M κ Ok (lpsOf r) ls φ (idσ 0) [] rl.rhs krl.rhs :=
+      runs_of_corrS (termCorrS_of_termCorr hcorr (hclosed krl hkm)) hden hsites (fun d us hdu => by
         rw [evalConsts_peel ls _ rl.rhs t' ht'] at hdu
         have hm := evalConsts_mentions ls t' hdu
         rw [hnoc d] at hm
         cases hm) (fun A h => by rw [witDoms_of_termCorr hcorr] at h; cases h)
+        (fun _ => ⟨fun v h => (by simp [strictDeads_of_termCorr hcorr] at h),
+          fun A h => (by simp [strictCloDoms_of_termCorr hcorr] at h)⟩)
     rw [hrhs] at hruns
     have hpeel : IxCC.Src.peelLams bs.length rl.rhs = some t' := by
       rw [show bs.length = 0 + nmot + nmin + rl.fields by omega]; exact ht'
@@ -529,7 +546,7 @@ theorem fire_noParamsNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     have hslen : (args.take (nmot + nmin) ++ fields).length = bs.length := by
       rw [List.length_append, ← relSlots_length hrelF, hFl]; simp; omega
     have hev' := hev t' (by rw [hslen]; exact hpeel)
-    have henv : RelEnv M p κ lpsOf S Ok φ (args.take (nmot + nmin) ++ fields).reverse
+    have henv : RelEnvS strict M p κ lpsOf S Ok φ (args.take (nmot + nmin) ++ fields).reverse
         (idσ (0 + bs.length)) (pushAll (As.take (nmot + nmin) ++ Fs) ρ) := by
       rw [Nat.zero_add, ← hslen]
       exact relEnv_pushAll (relSlots_append (relSlots_take (nmot + nmin) hargs) hrelF)
@@ -690,8 +707,8 @@ theorem fire_noParamsNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
 /-- F2 at a recursor with `ordinary`'s facts never traps (classes `ordinary` and `noParamsRec`):
 the major's force by `force`, the rule body's run by `eval`, both at the smaller clock, with the
 body's hypotheses built as in `fire_ordinaryGK`. -/
-theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
-    (ih : AllP M p κ lpsOf S Ok k') (ihT : NoTrapP M p κ lpsOf S Ok k')
+theorem fire_ordinaryGNT (H : FundHypsKS strict M p κ lpsOf S Ok) {k' : Nat}
+    (ih : AllPS strict M p κ lpsOf S Ok k') (ihT : NoTrapPS strict M p κ lpsOf S Ok k')
     {r : CId} {sf kk' : Bool} {lvls np nmot nmin : Nat} {ind : CId} {rules : List IxCC.Src.Rule}
     {ty : Term} (hkind : p.table.recKindOf r = some .ordinary)
     (hd : p.decl? r = some (.recr sf kk' lvls np nmot nmin 0 ind rules ty))
@@ -702,7 +719,7 @@ theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     {ls : Levels} {args : List Slot} {φ : LevelParam → Nat} {T : KExpr}
     {ρ σ : BVarIdx → V} {R : KExpr} {As : List V}
     (hrun : IxCC.Src.fire p (k' + 1) (.recr r) ls args = .trap)
-    (hargs : RelSlots M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
+    (hargs : RelSlotsS strict M p κ lpsOf S Ok args As) (hh : HeadAt M p κ lpsOf S Ok (.recr r) ls φ (κ r) T)
     (hfit : Fits M.cval env φ ρ T As σ R) (hlen : args.length = p.headArity (.recr r))
     (hlast : LastSiteOk (M.cval (κ r) φ) As) : False := by
   have hN := H.natBasis
@@ -825,7 +842,7 @@ theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
       Denotes M.cval env φ ρ (.const krl.ctor ls0) K →
       Fits M.cval env φ ρ (cvC.type.instantiateLevelParams cvC.levelParams ls0) ys σC RC →
       ys.length = np + krl.nfields → Tm = ys.foldl app K →
-      RelSlots M p κ lpsOf S Ok fields (ys.drop np) →
+      RelSlotsS strict M p κ lpsOf S Ok fields (ys.drop np) →
       (∀ t', IxCC.Src.peelLams (args.take (np + nmot + nmin) ++ fields).length rl.rhs = some t' →
         IxCC.Src.eval p k' ls (args.take (np + nmot + nmin) ++ fields).reverse t' = .trap) →
       False := by
@@ -849,12 +866,14 @@ theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     have hden : DenotesIn M φ [] krl.rhs := fun ρ' _ => ⟨Hs, den_closed (hclosed krl hkm) hH⟩
     have hsites := ruleSites_ok H.laws hN hlv hrels hpwd hreg hden (hrefs j rl krl hrl hkrl)
     -- the recursive call: the recursor at its own levels, the head's `Ok` instance
-    have hruns : Runs M κ Ok (lpsOf r) ls φ (idσ 0) [] rl.rhs krl.rhs :=
-      runs_of_corr (termCorrS_of_termCorr hcorr (hclosed krl hkm)) hden hsites (fun d us hdu => by
+    have hruns : RunsS strict M κ Ok (lpsOf r) ls φ (idσ 0) [] rl.rhs krl.rhs :=
+      runs_of_corrS (termCorrS_of_termCorr hcorr (hclosed krl hkm)) hden hsites (fun d us hdu => by
         rw [evalConsts_peel ls _ rl.rhs t' ht'] at hdu
         obtain ⟨rfl, hid⟩ := selfCalls_evalConsts ls hself hdu
         rw [idUnivs_eval hid (hO.1 ls hOkr)]
         exact hOkr) (fun A h => by rw [witDoms_of_termCorr hcorr] at h; cases h)
+        (fun _ => ⟨fun v h => (by simp [strictDeads_of_termCorr hcorr] at h),
+          fun A h => (by simp [strictCloDoms_of_termCorr hcorr] at h)⟩)
     rw [hrhs] at hruns
     have hpeel : IxCC.Src.peelLams bs.length rl.rhs = some t' := by
       rw [show bs.length = np + nmot + nmin + rl.fields by omega]; exact ht'
@@ -864,7 +883,7 @@ theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
       rw [List.length_append, ← relSlots_length hrelF]; simp only [List.length_take,
         List.length_drop]; omega
     have hev' := hev t' (by rw [hslen]; exact hpeel)
-    have henv : RelEnv M p κ lpsOf S Ok φ (args.take (np + nmot + nmin) ++ fields).reverse
+    have henv : RelEnvS strict M p κ lpsOf S Ok φ (args.take (np + nmot + nmin) ++ fields).reverse
         (idσ (0 + bs.length)) (pushAll (As.take (np + nmot + nmin) ++ ys.drop np) ρ) := by
       rw [Nat.zero_add, ← hslen]
       exact relEnv_pushAll (relSlots_append (relSlots_take (np + nmot + nmin) hargs) hrelF)
@@ -990,9 +1009,9 @@ theorem fire_ordinaryGNT (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
 (no arguments fit an empty eliminator), F6a's in-range read by `ArrayNoTrap`; every other trap is a
 forced argument's, a rule body's or a minor premise's application's, at this clock or the one
 below. -/
-theorem fire_stepNT (H : FundHypsK M p κ lpsOf S Ok) (hO : TrapOrigins M p κ lpsOf S Ok)
-    {k : Nat} (ih : ∀ k' < k, NoTrapP M p κ lpsOf S Ok k')
-    (hfa : ForceAllNT M p κ lpsOf S Ok k) : FireNT M p κ lpsOf S Ok k := by
+theorem fire_stepNT (H : FundHypsKS strict M p κ lpsOf S Ok) (hO : TrapOrigins M p κ lpsOf S Ok)
+    {k : Nat} (ih : ∀ k' < k, NoTrapPS strict M p κ lpsOf S Ok k')
+    (hfa : ForceAllNTS strict M p κ lpsOf S Ok k) : FireNTS strict M p κ lpsOf S Ok k := by
   intro h ls args φ kk T ρ σ R As hargs hh hfit hlen hlast hrun
   have hAll := allPK H
   have hAsl0 : As.length = p.headArity h := (relSlots_length hargs).trans hlen
@@ -1258,8 +1277,8 @@ theorem fire_stepNT (H : FundHypsK M p κ lpsOf S Ok) (hO : TrapOrigins M p κ l
     | some pair =>
       rcases pair with ⟨sα, toForce⟩
       rw [hfs] at hrun
-      have hsplit : ∃ A toForceAs, RelSlot M p κ lpsOf S Ok sα A ∧
-          RelSlots M p κ lpsOf S Ok toForce toForceAs ∧ ArrayForceAs op A As toForceAs := by
+      have hsplit : ∃ A toForceAs, RelSlotS strict M p κ lpsOf S Ok sα A ∧
+          RelSlotsS strict M p κ lpsOf S Ok toForce toForceAs ∧ ArrayForceAs op A As toForceAs := by
         cases hargs with
         | nil => simp [Program.arrayForceSlots] at hfs
         | @cons s0 ss0 A0 As0 hs0 hss0 =>
@@ -1308,7 +1327,7 @@ theorem fire_stepNT (H : FundHypsK M p κ lpsOf S Ok) (hO : TrapOrigins M p κ l
       rcases Result.bind_eq_trap_iff.mp hrun with h1 | ⟨vs, hvs, h2⟩
       · exact hfa _ _ htf h1
       · exact hO.arrays c op thm hSc hres ls φ ci ρ σ R sα A As toForceAs vs hlv hfind hlps hfit
-          ((hAll k).forceAll _ _ _ hvs htf) hAs h2
+          ((hAll k).forceAll _ _ _ hvs htf).lax hAs h2
   | @limb _ op _ _ _ _ _ _ _ _ _ =>
     -- F6l
     rw [IxCC.Src.fire_limb] at hrun
@@ -1316,7 +1335,7 @@ theorem fire_stepNT (H : FundHypsK M p κ lpsOf S Ok) (hO : TrapOrigins M p κ l
     | none => rw [hfs] at hrun; exact absurd hrun (by simp)
     | some toForce =>
       rw [hfs] at hrun
-      have hsplit : ∃ toForceAs, RelSlots M p κ lpsOf S Ok toForce toForceAs ∧
+      have hsplit : ∃ toForceAs, RelSlotsS strict M p κ lpsOf S Ok toForce toForceAs ∧
           LimbForceAs op As toForceAs := by
         cases op <;> simp only [Program.limbForceSlots, Option.some.injEq] at hfs
         case divWide64 =>
@@ -1352,11 +1371,13 @@ not relate where SrcEval evaluates it.** A relevant dead `let` (`zcopy b e = non
 term for its value, so nothing about the value is known (`hDead` asks that it never traps); a
 relevant closure-captured `let` relates its value only in the λ's context `A :: Γ`, so the value is
 reached from the `let`'s own context only through a member of `A`'s set (`hClo`, at `letClo` and
-`letCloDen`). Every other trap is a sub-result's, at this clock. -/
-theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
-    (hforce : ForceNT M p κ lpsOf S Ok k) (happly : ApplyNT M p κ lpsOf S Ok k)
-    (hec : EvalConstNT p lpsOf S Ok k) (hDead : DeadLetsNT M p κ lpsOf S Ok k)
-    (hClo : CloLetsInhabited M κ Ok) : EvalNT M p κ lpsOf S Ok k := by
+`letCloDen`). Every other trap is a sub-result's, at this clock.
+At strict, `RunsS` itself gives both: the dead value is inert (`eval_inert_ne_trap`) and the λ's domain
+is inhabited; the premises are asked only when lax. -/
+theorem eval_stepNTS (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
+    (hforce : ForceNTS strict M p κ lpsOf S Ok k) (happly : ApplyNTS strict M p κ lpsOf S Ok k)
+    (hec : EvalConstNT p lpsOf S Ok k) (hDead : strict = false → DeadLetsNT M p κ lpsOf S Ok k)
+    (hClo : strict = false → CloLetsInhabited M κ Ok) : EvalNTS strict M p κ lpsOf S Ok k := by
   have hEv := (allPK H k).eval
   intro lps ls φ σ Γ t e hruns
   induction hruns with
@@ -1381,7 +1402,7 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     simp only [hr, ↓reduceIte]
     obtain ⟨Y, hY⟩ := hdv ρk hctx
     exact ihb _ ρk (mentions_let_body hcs) hlv (.some (.val (.irr hlv henv htc hY)) hY henv) hctx
-  | @letDead σ Γ nonDep m r ty v b e hz hb _ ihb =>
+  | @letDead σ Γ nonDep m r ty v b e hz hb hin ihb =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     split
@@ -1390,9 +1411,11 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       have hi' : r.irrAt ls = false := by simpa using hi
       intro htrap
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨x, _, hb'⟩
-      · exact hDead _ _ _ _ _ _ _ _ _ _ _ _ ρ ρk hz hb hi' hcs hlv henv hctx h
+      · cases strict with
+        | true => exact eval_inert_ne_trap (hin rfl hi') h
+        | false => exact hDead rfl _ _ _ _ _ _ _ _ _ _ _ _ ρ ρk hz hb hi' hcs hlv henv hctx h
       · exact ihb _ ρk (mentions_let_body hcs) hlv (.none henv) hctx hb'
-  | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam _ ihv _ =>
+  | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam hin ihv _ =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
@@ -1403,9 +1426,12 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       simp only [Bool.false_eq_true, ↓reduceIte]
       intro htrap
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨_, _, hb⟩
-      · obtain ⟨XA, x, hA, hx⟩ :=
-          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
-            (.letClo hsub hrv hiv hlam (fun h => nomatch h)) hr hctx
+      · obtain ⟨XA, x, hA, hx⟩ : ∃ XA x, Denotes M.cval env φ ρk A XA ∧ x ∈ˢ XA := by
+          cases strict with
+          | true => exact hin rfl hr ρk hctx
+          | false =>
+            exact hClo rfl _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
+              (.letClo hsub hrv hiv hlam hin) hr hctx
         exact ihv hr ρ (push x ρk) (mentions_let_val hcs) hlv (relEnv_liftAll x henv)
           (hctx' XA x hA hx) h
       · rw [IxCC.Src.eval_lam] at hb
@@ -1478,7 +1504,7 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     simp only [hr, ↓reduceIte]
     obtain ⟨Y, hY⟩ := hdv ρk hctx
     exact ihb _ ρk (mentions_let_body hcs) hlv (.some (.val (.irrDen hY)) hY henv) hctx
-  | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hlam _ ihv _ =>
+  | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hlam hin ihv _ =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
@@ -1489,9 +1515,12 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       simp only [Bool.false_eq_true, ↓reduceIte]
       intro htrap
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨_, _, hb⟩
-      · obtain ⟨XA, x, hA, hx⟩ :=
-          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
-            (.letCloDen hsub hrv hlam (fun h => nomatch h)) hr hctx
+      · obtain ⟨XA, x, hA, hx⟩ : ∃ XA x, Denotes M.cval env φ ρk A XA ∧ x ∈ˢ XA := by
+          cases strict with
+          | true => exact hin rfl hr ρk hctx
+          | false =>
+            exact hClo rfl _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
+              (.letCloDen hsub hrv hlam hin) hr hctx
         exact ihv hr ρ (push x ρk) (mentions_let_val hcs) hlv (relEnv_liftAll x henv)
           (hctx' XA x hA hx) h
       · rw [IxCC.Src.eval_lam] at hb
@@ -1594,6 +1623,13 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     · exact ihe ρ ρk hcse hlv henv hctx h
     · exact projectField_ne_trap _ _ _ h
 
+/-- `eval_stepNTS` lax, with the two `let` premises. -/
+theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
+    (hforce : ForceNT M p κ lpsOf S Ok k) (happly : ApplyNT M p κ lpsOf S Ok k)
+    (hec : EvalConstNT p lpsOf S Ok k) (hDead : DeadLetsNT M p κ lpsOf S Ok k)
+    (hClo : CloLetsInhabited M κ Ok) : EvalNT M p κ lpsOf S Ok k :=
+  eval_stepNTS H hforce happly hec (fun _ => hDead) (fun _ => hClo)
+
 /-- **The no-trap induction with the two unrelated `let` values as premises**: under `FundHypsK`
 and `TrapOrigins`, all eight statements at every clock, given that relevant dead `let` values never
 trap (`DeadLetsNT`) and relevant closure-captured `let`s have inhabited λ domains
@@ -1614,6 +1650,43 @@ theorem noTrapK_of_lets (H : FundHypsK M p κ lpsOf S Ok) (hO : TrapOrigins M p 
     have hec := evalConst_stepNT H ih hhv
     have heval := eval_stepNT_of H hforce happly hec (hDead k) hClo
     exact ⟨hforce, hforceAll, hfire, hhv, happly, happlyAll, hec, heval⟩
+
+/-- **SrcEval never traps at strict**: under `FundHypsKS true` and `TrapOrigins` (the A1 and A2
+checks), all eight no-trap statements at every clock, with no premise on `let`s: `RunsS true`
+asks of a relevant dead `let` an inert value and of a relevant closure-capture `let` an inhabited
+λ domain. -/
+theorem noTrapK (H : FundHypsKS true M p κ lpsOf S Ok) (hO : TrapOrigins M p κ lpsOf S Ok) :
+    ∀ k, NoTrapPS true M p κ lpsOf S Ok k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    have hAll := allPK H k
+    have hforce := force_stepNT ih
+    have hforceAll := forceAll_stepNT hforce hAll.force
+    have hfire := fire_stepNT H hO ih hforceAll
+    have hhv := headValue_stepNT hfire
+    have happly := apply_stepNT H ih hfire
+    have happlyAll := applyAll_stepNT happly hAll.apply
+    have hec := evalConst_stepNT H ih hhv
+    have heval := eval_stepNTS H hforce happly hec (fun h => nomatch h) (fun h => nomatch h)
+    exact ⟨hforce, hforceAll, hfire, hhv, happly, happlyAll, hec, heval⟩
+
+/-- **A term with a strict derivation never traps**, at every clock, in an environment related at
+strict. -/
+theorem noTrap_term (H : FundHypsKS true M p κ lpsOf S Ok) (hO : TrapOrigins M p κ lpsOf S Ok)
+    {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat} {σ : Sig} {Γ : List KExpr} {t : Term}
+    {e : KExpr} {ρ : IxCC.Src.Env} {ρk : BVarIdx → V}
+    (hruns : RunsS true M κ Ok lps ls φ σ Γ t e) (hcs : ConstsIn S t) (hlv : LvAt φ lps ls)
+    (henv : RelEnvS true M p κ lpsOf S Ok φ ρ σ ρk) (hctx : CtxSat M φ Γ ρk) :
+    ∀ k, IxCC.Src.eval p k ls ρ t ≠ .trap :=
+  fun k => (noTrapK H hO k).eval lps ls φ σ Γ t e hruns ρ ρk hcs hlv henv hctx
+
+/-- **A constant never traps** at an instance `Ok` admits, at every clock. -/
+theorem noTrap_const (H : FundHypsKS true M p κ lpsOf S Ok) (hO : TrapOrigins M p κ lpsOf S Ok)
+    {ls : Levels} {c : CId} {φ : LevelParam → Nat} (hSc : S c) (hOk : Ok c ls)
+    (hlv : LvAt φ (lpsOf c) ls) : ∀ k, IxCC.Src.evalConst p k ls c ≠ .trap :=
+  fun k => (noTrapK H hO k).evalConst ls c φ hSc hOk hlv
+
 
 end NoTrap
 
