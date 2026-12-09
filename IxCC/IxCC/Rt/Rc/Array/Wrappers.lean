@@ -280,7 +280,9 @@ def wrapAppend (t : ArrWrapperFns) : Func where
       term := .ret [v 8] }]
 
 /-- `arrExtract(a, start, stop) -> extractList a start stop`:
-returns `1` when `a` is empty or the slice is empty; otherwise delegates to `Ops.extract .boxed`. -/
+returns `1` when `a` is empty or the slice is empty; otherwise delegates to `Ops.extract .boxed`.
+`start` and `stop` are decoded by `ror (w - 1), 1`: a natural held in a leaf cell decodes to a word
+`≥ 2^63`, which the clamp and the comparison treat as any bound past the end. -/
 def wrapExtract (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_extract"
   params := [0, 1, 2]
@@ -290,8 +292,10 @@ def wrapExtract (t : ArrWrapperFns) : Func where
     { term := .ret [i 1] },
     { body := #[
         .call [3] t.size [v 0],
-        .assign 4 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 5 (.bin .shr .w64 (v 2) (i 1)),
+        .assign 8 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 4 (.bin .ror .w64 (v 8) (i 1)),
+        .assign 9 (.bin .sub .w64 (v 2) (i 1)),
+        .assign 5 (.bin .ror .w64 (v 9) (i 1)),
         .assign 6 (.select .ult .w64 (v 5) (v 3) (v 5) (v 3))]
       term := .br .ult .w64 (v 4) (v 6) (to 3) (to 4) },
     { body := #[.call [7] t.extract [v 0, v 4, v 5]]

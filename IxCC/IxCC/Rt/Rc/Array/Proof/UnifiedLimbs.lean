@@ -168,6 +168,28 @@ theorem natIn_word {H : Heap nc} {addresses : AddressMap} {mem : Memory} {extern
           exact Or.inr ⟨l, refs, slot, cap, limbs, rfl, hc, hsm, hsk, ha,
             (Option.some.inj hw).symm, hleaf⟩
 
+/-- **The decode of a natural operand** `ror (w - 1), 1` on a ready unified heap, as a natural `m`:
+below `2^63` it is the operand's value; a natural held in a leaf cell (an aligned, so even,
+address) decodes to some `m ≥ 2^63`. -/
+theorem natDecode_word {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    {v : RVal} {w : Word} {n : Nat}
+    (hw : valueWord addresses v = some w) (hn : v.natIn H = some n) :
+    ∃ x m, BinOp.eval .sub .w64 w (UInt64.ofNat 1) = some x ∧
+      BinOp.eval .ror .w64 x (UInt64.ofNat 1) = some (UInt64.ofNat m) ∧ m < 2 ^ 64 ∧
+      (n < 2 ^ 63 → m = n) ∧ (2 ^ 63 ≤ n → 2 ^ 63 ≤ m) := by
+  rcases natIn_word h hw hn with ⟨hlt, rfl⟩ | ⟨_, _, slot, cap, limbs, _, _, _, _, _, rfl, hleaf⟩
+  · obtain ⟨h1, h2⟩ := natDecode_small hlt
+    exact ⟨_, n, h1, h2, by omega, fun _ => rfl, fun hge => absurd hge (by omega)⟩
+  · have heven : slot.address.toNat % 2 = 0 := by have := hleaf.cell.shell.aligned; omega
+    have hge : 2 ^ 63 ≤ n := hleaf.ge
+    obtain ⟨h1, d, h2, hd⟩ := natDecode_even heven
+    refine ⟨_, d.toNat, h1, by rw [UInt64.ofNat_toNat]; exact h2, d.toNat_lt, fun hlt => ?_,
+      fun _ => hd⟩
+    exact absurd hge (by omega)
+
+
 /-- The external counts after an allocating array result: one more reference to the fresh
 location. -/
 private theorem balance_fresh_arr {H : Heap nc} {external : Nat → Nat}
