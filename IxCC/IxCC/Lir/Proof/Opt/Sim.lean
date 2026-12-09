@@ -3269,9 +3269,10 @@ private theorem buildIfConvFunc_iface (F : Func) (b : Label) (armT armF : Diamon
       cases (armT.failRes?.orElse fun _ => armF.failRes?) <;> exact ⟨rfl, rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl⟩
 
-theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
-    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi := by
-  unfold ifConvDiamondSite at h
+theorem ifConvDiamondSiteWith_sameIfaceAt {avail : Func → Array (List VReg)} {p q : Program}
+    {fi : FunId} {b : Label}
+    (h : ifConvDiamondSiteWith avail p fi b = some q) : SameIfaceAt p q fi := by
+  unfold ifConvDiamondSiteWith at h
   cases hpfi : p.funcs[fi]? with
   | none => simp [hpfi] at h
   | some F =>
@@ -3296,6 +3297,10 @@ theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
                         exact sameIfaceAt_of_set hpfi hc hp hr
                       · cases h
           | _ => simp [ht] at h
+
+theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
+    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi :=
+  ifConvDiamondSiteWith_sameIfaceAt (avail := computeAvail) h
 
 theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
     (h : unrollLoopSite p fi hLbl U = some q) : SameIfaceAt p q fi := by
@@ -4776,12 +4781,13 @@ theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
               dsimp only
               split <;> rfl
 
-theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
-    ifConvDiamondSite { p with main := g } fi b =
-      (ifConvDiamondSite p fi b).map fun q => { q with main := g } := by
+theorem ifConvDiamondSiteWith_withMain (avail : Func → Array (List VReg)) (p : Program) (g fi : FunId)
+    (b : Label) :
+    ifConvDiamondSiteWith avail { p with main := g } fi b =
+      (ifConvDiamondSiteWith avail p fi b).map fun q => { q with main := g } := by
   cases p with
   | mk funcs main =>
-      unfold ifConvDiamondSite
+      unfold ifConvDiamondSiteWith
       dsimp only
       cases funcs[fi]? with
       | none => rfl
@@ -4803,6 +4809,11 @@ theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
                           dsimp only
                           split <;> rfl
               | _ => rfl
+
+theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
+    ifConvDiamondSite { p with main := g } fi b =
+      (ifConvDiamondSite p fi b).map fun q => { q with main := g } :=
+  ifConvDiamondSiteWith_withMain computeAvail p g fi b
 
 theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
     unrollLoopSite { p with main := g } fi hLbl U =

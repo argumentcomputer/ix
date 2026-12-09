@@ -12,7 +12,7 @@ By induction on the trace, one case per step kind, each reusing the step's simul
 | `inlineTail` | `inlineTailSite_sim` |
 | `versionOddFunc` | `versionOddFuncSite_sim` |
 | `versionOddLoop` | `versionOddLoopSite_sim` |
-| `ifConv` | `ifConvDiamondSite_sim` |
+| `ifConv` | `ifConvDiamondSiteWith_sim` |
 | `unroll` | `unrollLoopSite_sim` |
 | `stripMine` | `stripMine4LoopSite_sim` |
 | `mergeJump` | `mergeJumpSite_sim` |
@@ -50,7 +50,7 @@ theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
   | inlineTail fi blk => exact inlineTailSite_withMain p g fi blk
   | versionOddFunc fi odd => exact versionOddFuncSite_withMain p g fi odd
   | versionOddLoop fi h idxs outers => exact versionOddLoopSite_withMain p g fi h idxs outers
-  | ifConv fi b => exact ifConvDiamondSite_withMain p g fi b
+  | ifConv fi b av => exact ifConvDiamondSiteWith_withMain (fun _ => av) p g fi b
   | unroll fi h U =>
       simp only [applyStep]
       split
@@ -93,7 +93,7 @@ theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
   | inlineTail fi blk => exact inlineTailSite_sim h args mem ctx
   | versionOddFunc fi odd => exact versionOddFuncSite_sim h args mem ctx
   | versionOddLoop fi hl idxs outers => exact versionOddLoopSite_sim h args mem ctx
-  | ifConv fi b => exact ifConvDiamondSite_sim h args mem ctx
+  | ifConv fi b av => exact ifConvDiamondSiteWith_sim h args mem ctx
   | unroll fi hl U =>
       simp only [applyStep] at h
       split at h
@@ -126,7 +126,7 @@ theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some
   | inlineTail fi blk => exact (inlineTailSite_sameIfaceAt h).1
   | versionOddFunc fi odd => exact (versionOddFuncSite_sameIfaceAt h).1
   | versionOddLoop fi hl idxs outers => exact (versionOddLoopSite_sameIfaceAt h).1
-  | ifConv fi b => exact (ifConvDiamondSite_sameIfaceAt h).1
+  | ifConv fi b av => exact (ifConvDiamondSiteWith_sameIfaceAt h).1
   | unroll fi hl U =>
       simp only [applyStep] at h
       split at h

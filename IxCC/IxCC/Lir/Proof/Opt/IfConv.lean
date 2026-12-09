@@ -988,7 +988,7 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                       have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx =
                           some (ρO, mem) := by
                         rw [Stmt.exec, Rhs.eval, hcfvL]
-                        simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
+                        simp [Arg.eval, BinOp.eval, hρL_f, ρO]
                       have hexO : execList ρ₂ mem ctx
                           (acc ++ st.body.map (loopMapStmt armDefs off k) ++
                             [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
@@ -1279,7 +1279,7 @@ private theorem emitSpeculativeArm_flag_stays_nonzero {arm : DiamondArm} {armDef
                   let ρO := ρL.insert (nextReg + 1) (cfv ||| fv)
                   have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx = some (ρO, mem) := by
                     rw [Stmt.exec, Rhs.eval, hcfvL]
-                    simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
+                    simp [Arg.eval, BinOp.eval, hρL_f, ρO]
                   have hexO : execList ρ₂ mem ctx
                       (acc ++ st.body.map (loopMapStmt armDefs off k) ++
                         [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
@@ -1495,7 +1495,7 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
                   split at hp
                   · rename_i hou_ovf
                     simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hou_ovf
-                    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr_rest
+                    simp only [Option.bind_eq_some_iff] at hr_rest
                     obtain ⟨rG, hevalG, hr_g⟩ := hr_rest
                     let av2 := match g.def? with | some x => av1.insert x | none => av1
                     have hargAgree : ∀ u ∈ g.uses, ∀ v, ρ₁1[u]? = some v → ρ₂1[loopMapReg armDefs off k u]? = some v := by
@@ -1543,7 +1543,7 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
                     let ρO := ρL.insert (nextReg + 1) (0 ||| fv)
                     have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx = some (ρO, mem) := by
                       rw [Stmt.exec, Rhs.eval, hcf0L]
-                      simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
+                      simp [Arg.eval, BinOp.eval, hρL_f, ρO]
                     have hexO : execList ρ₂ mem ctx
                         (acc ++ st.body.map (loopMapStmt armDefs off k) ++
                           [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
@@ -1851,7 +1851,7 @@ private theorem ifConvRemap_b (b : Label) (hasGuard : Bool) :
     ifConvRemap b hasGuard b = b := by
   unfold ifConvRemap; simp
 
-/-- Soundness specification extracted from `ifConvDiamondOk F b armT armF off = true`. -/
+/-- Soundness specification extracted from `ifConvDiamondOkWith avail F b armT armF off = true`. -/
 private structure IfConvData (p q : Program) (fi : FunId) (b : Label) where
   F : Func
   G : Func
@@ -1872,7 +1872,8 @@ private structure IfConvData (p q : Program) (fi : FunId) (b : Label) where
   hMain : q.main = p.main
   hb : F.blocks[b]? = some blk
   hTerm : blk.term = .br c w a bArg eT eF
-  hOk : ifConvDiamondOk F b armT armF off = true
+  avail : Array (List VReg)
+  hOk : ifConvDiamondOkWith avail F b armT armF off = true
 
 /-! ## Lazy-Arm-Sync simulation relation (`IfConvFrameRel`, `IfConvStateRel`) -/
 
@@ -1928,9 +1929,6 @@ private theorem bindParams_agreeOuter {off : VReg} {tDefs fDefs : Src.NatSet} :
           rw [hnot _ _ xs vs hb htail, env_insert_self]; rfl
       · exact hmem y hy
   | [], _ :: _, _, _, _, _, hb | _ :: _, [], _, _, _, _, hb => by cases hb
-
-private def IfConvData.avail {p q : Program} {fi : FunId} {b : Label} (d : IfConvData p q fi b) : Array (List VReg) :=
-  computeAvail d.F
 
 private def IfConvData.guarList {p q : Program} {fi : FunId} {b : Label} (d : IfConvData p q fi b) : List VReg :=
   d.avail.getD b [] ++ d.F.params ++ d.blk.params ++
@@ -2724,7 +2722,7 @@ private theorem ifConv_unpack {p q : Program} {fi : FunId} {b : Label} (d : IfCo
     IfConvUnpacked d := by
   have hbLt : b < d.F.blocks.size := (Array.getElem?_eq_some_iff.1 d.hb).1
   have hok := d.hOk
-  unfold ifConvDiamondOk ifConvDiamondOkWith at hok
+  unfold ifConvDiamondOkWith at hok
   rw [d.hb] at hok
   dsimp only at hok
   rw [d.hTerm] at hok
@@ -3329,7 +3327,7 @@ private theorem runArmConcrete_preserves_nonDefs {armDefs : Src.NatSet} {mem : X
           exact ⟨fun x hn => by rw [h1 x hn, hbody.1 x hn], fun u hu => h2 u (hbody.2 u hu)⟩
       | some g =>
           rw [hov] at hr
-          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+          simp only [Option.bind_eq_some_iff] at hr
           obtain ⟨rG, hevG, hro⟩ := hr
           cases rG with
           | inl _ => cases hro
@@ -3382,7 +3380,7 @@ private theorem runArmConcrete_inl_commonRes {F : Func} {b start join : Label}
             obtain ⟨_, _, _, _, _, hcn, g, hgSome, hcr, _⟩ :=
               verifyArmMatches_step_at (pre := []) (rem := nxt :: tail) hlt0 hv0
             rw [hgSome] at hrest
-            simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hrest
+            simp only [Option.bind_eq_some_iff] at hrest
             obtain ⟨rG, hevG, hov⟩ := hrest
             cases rG with
             | inl res =>
@@ -5510,11 +5508,11 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                 all_goals (try unfold takeEdge at hst1; repeat (split at hst1 <;> try cases hst1))
 
 /-- Exact clocked simulation (`id` clock bound!) for single-site diamond if-conversion. -/
-theorem ifConvDiamondSite_sim {p q : Program} {fi : FunId} {b : Label}
-    (h : ifConvDiamondSite p fi b = some q)
+theorem ifConvDiamondSiteWith_sim {avail : Func → Array (List VReg)} {p q : Program} {fi : FunId}
+    {b : Label} (h : ifConvDiamondSiteWith avail p fi b = some q)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx) := by
-  unfold ifConvDiamondSite at h
+  unfold ifConvDiamondSiteWith at h
   cases hpfi : p.funcs[fi]? with
   | none => rw [hpfi] at h; cases h
   | some F =>
@@ -5548,7 +5546,7 @@ theorem ifConvDiamondSite_sim {p q : Program} {fi : FunId} {b : Label}
                             hG := by simp [Array.set!_eq_setIfInBounds, hfiLt],
                             hGEq := rfl,
                             hOtherF := fun g hg => by simp [Array.set!_eq_setIfInBounds, Ne.symm hg],
-                            hMain := rfl, hb, hTerm := ht, hOk := hok }
+                            hMain := rfl, hb, hTerm := ht, avail := avail F, hOk := hok }
                         have hdiag := ifConvDiamondSite_forward d
                         have u := ifConv_unpack d
                         cases hinit1 : Lir.State.initial p args mem ctx with
@@ -5570,6 +5568,12 @@ theorem ifConvDiamondSite_sim {p q : Program} {fi : FunId} {b : Label}
                               (runs_eval (by rw [Lir.State.initial, hent₁]; rfl))
                               (runs_eval hinit2)
                       · cases h
+
+theorem ifConvDiamondSite_sim {p q : Program} {fi : FunId} {b : Label}
+    (h : ifConvDiamondSite p fi b = some q)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx) :=
+  ifConvDiamondSiteWith_sim (avail := computeAvail) h args mem ctx
 
 /-- Checked single-site diamond if-conversion preserves semantics with `id` clock bound. -/
 theorem ifConvDiamondSiteChecked_sim (p : Program) (fi : FunId) (b : Label)

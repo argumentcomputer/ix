@@ -184,7 +184,7 @@ inductive Step where
   | inlineTail (fi blk : Nat)
   | versionOddFunc (fi : FunId) (oddParams : List VReg)
   | versionOddLoop (fi h : Nat) (idxs : List Nat) (outers : List VReg)
-  | ifConv (fi b : Nat)
+  | ifConv (fi b : Nat) (avail : Array (List VReg))
   | unroll (fi h U : Nat)
   | stripMine (fi ph h b ivIdx step : Nat)
   | mergeJump (fi a b : Nat)
@@ -230,7 +230,7 @@ def applyStep (p : Program) : Step → Option Program
   | .inlineTail fi blk => inlineTailSite p fi blk
   | .versionOddFunc fi oddParams => versionOddFuncSite p fi oddParams
   | .versionOddLoop fi h idxs outers => versionOddLoopSite p fi h idxs outers
-  | .ifConv fi b => ifConvDiamondSite p fi b
+  | .ifConv fi b avail => ifConvDiamondSiteWith (fun _ => avail) p fi b
   | .unroll fi h U => if U ≤ 4 then unrollLoopSite p fi h U else none
   | .stripMine fi ph h b ivIdx step => stripMine4LoopSite p fi ph h b ivIdx step
   | .mergeJump fi a b => mergeJumpSite p fi a b

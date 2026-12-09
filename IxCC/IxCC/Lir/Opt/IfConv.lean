@@ -448,8 +448,11 @@ def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
           { F with blocks := (before ++ [blk', hopBlk] ++ after ++ [failBlk]).toArray }
   | _ => F
 
-/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold. -/
-def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
+/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold, with `avail F` as
+the registers available at each block entry of the function `F` at `fi` (checked by
+`checkAvailMap` inside `ifConvDiamondOkWith`). -/
+def ifConvDiamondSiteWith (avail : Func → Array (List VReg)) (p : Program) (fi : FunId) (b : Label) :
+    Option Program :=
   match p.funcs[fi]? with
   | none => none
   | some F =>
@@ -461,12 +464,17 @@ def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
               match extractDiamondArm F b b 5 eT.target, extractDiamondArm F b b 5 eF.target with
               | some armT, some armF =>
                   let off := nextFreshVReg F
-                  if ifConvDiamondOk F b armT armF off then
+                  if ifConvDiamondOkWith (avail F) F b armT armF off then
                     let F' := buildIfConvFunc F b armT armF off
                     some { p with funcs := p.funcs.set! fi F' }
                   else none
               | _, _ => none
           | _ => none
+
+/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold, computing the
+available registers (`computeAvail`). -/
+def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
+  ifConvDiamondSiteWith computeAvail p fi b
 
 /-- Checked single-site diamond if-conversion preserving `WellFormed`. -/
 def ifConvDiamondSiteChecked (p : Program) (fi : FunId) (b : Label) : Program × Bool :=

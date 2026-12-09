@@ -494,13 +494,17 @@ private def tamperFirst (f : Lir.Opt.Step → Option Lir.Opt.Step) (t : Lir.Opt.
       | some s' => some (s' :: rest)
       | none => (tamperFirst f rest).map (s :: ·)
 
-/-- Tampered variants of a trace, each named: a moved site, a wrong plan, a wrong patch. -/
+/-- Tampered variants of a trace, each named: a moved site, a wrong availability map, a wrong plan,
+a wrong patch. -/
 private def tamperTraces (t : Lir.Opt.Trace) : List (String × Option Lir.Opt.Trace) :=
   [("a moved site", tamperFirst (fun
       | .mergeJump fi a b => some (.mergeJump fi (a + 100000) b)
       | .inlineCall fi blk pos => some (.inlineCall fi blk (pos + 100000))
-      | .ifConv fi b => some (.ifConv fi (b + 100000))
+      | .ifConv fi b av => some (.ifConv fi (b + 100000) av)
       | .unroll fi h U => some (.unroll fi (h + 100000) U)
+      | _ => none) t),
+   ("a wrong availability map", tamperFirst (fun
+      | .ifConv fi b av => some (.ifConv fi b (av.map (· ++ [999999])))
       | _ => none) t),
    ("a wrong plan", tamperFirst (fun
       | .check fi pt _ => some (.check fi pt { blocks := #[] })

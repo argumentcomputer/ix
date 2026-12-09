@@ -313,13 +313,15 @@ def ifConvFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
           match findIfConvDiamondSite F with
           | none => (p, acc)
           | some b =>
-              match applyStep p (.ifConv fi b) with
+              let s := Step.ifConv fi b (computeAvail F)
+              match applyStep p s with
               | none => (p, acc)
-              | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push (.ifConv fi b))
+              | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push s)
 
 /-- `ifConvDiamondStep` with its steps; `none` when the step is rolled back. -/
 def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program × Steps) :=
-  match applyStep p (.ifConv fi b) with
+  let s := Step.ifConv fi b ((p.funcs[fi]?.map computeAvail).getD #[])
+  match applyStep p s with
   | none => none
   | some q0 =>
       let (a1, s1) := ifConvFuncLoopT ifConvFuel q0 fi #[]
@@ -328,7 +330,7 @@ def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program 
       let (b2, s4) := localAtT b1 fi
       let (b3, s5) := mergeJumpOnlyAtT b2 fi
       let (q2, s6) := compactAtT b3 fi
-      if checkFuncWf q2 fi then some (q2, #[.ifConv fi b] ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6)
+      if checkFuncWf q2 fi then some (q2, #[s] ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6)
       else none
 
 /-- `ifConvLoop` with its steps. -/
