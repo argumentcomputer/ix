@@ -663,6 +663,8 @@ import IxCC.Exe.Plain.OptTrap
 import IxCC.Recheck.Rc.RawOptReplay
 import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Array.Sound
+import IxCC.Cfg.Rc.Proof.Array.Reentry
+import IxCC.Recheck.Rc.Proof.UnifiedDrop
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape

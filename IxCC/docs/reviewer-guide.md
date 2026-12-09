@@ -64,7 +64,7 @@ Start with the modules that state what `IxCC` proves from serialized source byte
 Verify the axiom footprint and specification boundaries of `IxCC`:
 
 1. **Axiom Discipline & Supply-Chain Fences**:
-   - **Program-level soundness theorems** (`Recheck.sound`, `RcReplay.sound`, `verifyProgram_*_sound`, `verifyRing0Sip_sound`, `recycled_session`) depend **only** on the 3 standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).
+   - **Program-level soundness theorems** (`Recheck.sound`, `RcReplay.sound`, `verifyProgram_*_sound`, `verifyRing0Sip_sound`, `arr_recycled_session`) depend **only** on the 3 standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).
    - **Byte-level soundness theorems** that call `Recheck.ingress` (`verifyBytes_*_sound`, `verifyBytesRing0Sip_sound`, `Compiler.compile_sound`, `Recheck.compileWithContracts_sound`, `checkClaim_ok_iff`) depend on the same three axioms: every address IxCC computes is pure BLAKE3, so none reaches the Blake3 package's `native_decide` length proof ([`docs/compile-boundary.md`](compile-boundary.md)).
    - Zero `sorry` and zero `native_decide` in `IxCC/`.
    - [`IxCCTests/Fences.lean`](../IxCCTests/Fences.lean) (aggregating `Front`, `BackHalf`, `Compile`, `OwnPlain`, `RcPromotion`, `X86`, `IxMP*`, etc.), [`IxCCGrounding/Fence.lean`](../IxCCGrounding/Fence.lean), and [`IxCCCorrect/Fence.lean`](../IxCCCorrect/Fence.lean): **`9,437`** proof + **`641`** grounding + **`339`** target-statement exact `#guard_msgs in #print axioms` assertions, counted and digested in [`nix/ci-coverage.json`](../nix/ci-coverage.json) and checked by `.lake/build/bin/check-build-graph`.
@@ -126,8 +126,8 @@ The changes on `jcb/ixck-ixcc-merge` span eight functional areas:
    - 38 additional x86-64 instruction rows (`mul`, `not`, `neg`, `mov .w8/.w16`, `movzx .w64`, `movsx`, `movsxd`, `bswap`, `rol`, `ror`), `Decode.memory_canonical`, `Driver.CanonicalOk`, and `runCalls_validTrace`.
 5. **Ownership Lowering, Zero-RC Policy Selection & Narrowed RC Clobbers**
    - `Own.Plain` contract-domain checking (`checkContractPlainMap`), static zero-RC policy selection (`zeroRcProgram`), terminal move-transfer (`transferActions`), `.prim`/`.proj` immediate RC elision (`imm`), and narrowed RC runtime clobbers.
-6. **Single-Pass `RcReplay.produce`, `--rc auto|on|off`, `recycled_session` & `Compiler.Proof`**
-   - Single-pass `RcReplay.produce`, automatic RC policy selection with immortal fallback, Lir-level multi-call heap-recycling session soundness (`recycled_session`), and top-level `Compiler.Proof` theorems.
+6. **Single-Pass `RcReplay.produce`, `--rc auto|on|off`, `arr_recycled_session` & `Compiler.Proof`**
+   - Single-pass `RcReplay.produce`, automatic RC policy selection with immortal fallback, Lir-level multi-call heap-recycling session soundness (`arr_recycled_session`), and top-level `Compiler.Proof` theorems.
 7. **`CompileClaim` (Tag 13) & Byte-Level ELF64 Soundness Theorems**
    - `CompileClaim` in `Ix/Claim.lean` and program/byte-level ELF64 verification and soundness theorems in `IxCC/CompileClaim.lean` and `IxCC/CompileClaim/Proof.lean`.
 8. **Ring-0 Admission & Model-Level Multi-SIP Frame Preservation**

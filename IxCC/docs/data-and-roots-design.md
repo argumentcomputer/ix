@@ -968,8 +968,8 @@ for programs that must interleave effects within one computation.
 
 **Proof obligation.** (a): a session theorem in which each call's state
 argument is the previous call's owned result. The per-call release and re-entry operations
-(`Returned.release_public`, `recycled_entry`) were proved only for the retired shallow lowering
-and must be restated over `Cfg.Rc.Public.lowerUnifiedAuto`.
+are proved over `Cfg.Rc.ArrayPublic.lower` (`ArrReturned.release_public`, `arr_recycled_entry`,
+`arr_recycled_session` in `Cfg.Rc.Proof.Array.Reentry`); a session passing results back as arguments is not.
 They need a heap argument (DR6) and an induction over the session. (b): the
 traced simulation through every level, an oracle-indexed source semantics,
 and an event-preserving x86 call into the host.
