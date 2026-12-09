@@ -17,7 +17,7 @@ kernel's acceptance, the derived hints, the deterministic producer, the certific
 checker, the seed-closure check, the executable), then the **untrusted shape
 producer** (`Shape2.Produce.produceAll`) on the checked source the replay made, then
 the **shape decision** of the hook (`IxCCCorrect.ShapeHook`: `certOk` and `rootOk`,
-or `natRootOk` on the reference-counted path). Production may not import this library,
+or `rcDataRootOk` on the reference-counted path). Production may not import this library,
 so the function is assembled here. It has `compile`'s arguments and output; it only
 refuses more (`compileCertified_refines`).
 
@@ -56,7 +56,7 @@ The decision is the hook's own condition: on the zero-RC-format path,
 `shapeZero a n = .ok ()` with `Recheck.run cfg P cert = .ok a` is exactly
 `ShapeHook.runShaped cfg P cert sc [n] = .ok a` (`runShaped_of_shapeZero`), so
 `runShaped_sound` (the object with no escape) holds too; on the plain-RC path, likewise
-`rcRunShaped` (`rcRunShaped_of_shapeRc`).
+`rcRunShapedTree` under the entry map `treeMapOn` proposes (`rcRunShaped_of_shapeRc`).
 -/
 
 set_option autoImplicit false
@@ -113,13 +113,13 @@ def shapeZero (a : Recheck.Artifact) (n : Nat) : Except Decline Unit :=
   else .error .shapeCert
 
 /-- **The shape decision on what the plain-RC replay made**, at `n` parameters: the
-producer's certificate checks and root 0 is a `Nat` root of it at `n` parameters
-(`ShapeHook.natRootOk`; the reference-counted corollaries cover `Nat` results). -/
+producer's certificate checks and root 0 is a `Nat`, enumeration or tree root of it at `n`
+parameters (`SrcShape.rcDataRootOk`, the check `compile` itself makes on this path). -/
 def shapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Decline Unit :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then .error (.shapeLarge sc.insts.length)
   else if certOk a.front.src sc then
-    if natRootOk a.front.src sc 0 n then .ok () else .error (.shapeRoot n)
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok () else .error (.shapeRoot n)
   else .error .shapeCert
 
 /-- The shape decision on what the checker accepted. -/
@@ -209,7 +209,7 @@ theorem shapeZero_checks {a : Recheck.Artifact} {n : Nat} (h : shapeZero a n = .
 /-- What `shapeRc` checked. -/
 theorem shapeRc_checks {a : Recheck.RcReplay.Artifact} {n : Nat} (h : shapeRc a n = .ok ()) :
     certOk a.front.src (shapeCertOf a.front.src) = true ∧
-      natRootOk a.front.src (shapeCertOf a.front.src) 0 n = true := by
+      SrcShape.rcDataRootOk a.front (shapeCertOf a.front.src) 0 n = true := by
   unfold shapeRc at h
   try simp only at h
   split at h
@@ -241,7 +241,7 @@ theorem shapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} (h : shapeRc 
     (ns : List Nat) (hns : ns.length = n) : ¬ a.front.GoesWrong (0, ns) := by
   obtain ⟨hc, hr⟩ := shapeRc_checks h
   rw [← hns] at hr
-  exact rc_not_goesWrong_iff.2 (rc_neverWrong_of_check hc ns hr)
+  exact rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_dataRoot hc ns hr)
 
 /-- **The decision is the hook's acceptance** (zero-RC-format path): with the replay's
 acceptance, `shapeZero` accepting is `ShapeHook.runShaped` accepting at the arities
@@ -256,16 +256,22 @@ theorem runShaped_of_shapeZero {cfg : Recheck.Config} {P : Src.Program} {c : Rec
   rw [hrun]
   simp only [hb, ↓reduceIte]
 
-/-- **The decision is the hook's acceptance** (plain-RC path). -/
+/-- **The decision is the hook's acceptance** (plain-RC path), under the entry map
+`SrcShape.treeMapOn` proposes for root 0. -/
 theorem rcRunShaped_of_shapeRc {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
     (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} (h : shapeRc a n = .ok ()) :
-    rcRunShaped cfg P c (shapeCertOf a.front.src) [n] = .ok a := by
+    SrcShape.rcRunShapedTree cfg P c (shapeCertOf a.front.src)
+      [SrcShape.treeMapOn a.front.src a.front.checked a.front.anf.ctors a.front.tys
+        (shapeCertOf a.front.src) 0 n] [n] = .ok a := by
   obtain ⟨hc, hr⟩ := shapeRc_checks h
-  have hb : (certOk a.front.src (shapeCertOf a.front.src) &&
-      rootsOk a.front.src (shapeCertOf a.front.src) 0 [n]) = true := by
-    simp only [rootsOk, hc, hr, Bool.and_self]
-  unfold rcRunShaped
+  unfold SrcShape.rcDataRootOk at hr
+  have hb : SrcShape.rcCheckShaped a (shapeCertOf a.front.src)
+      [SrcShape.treeMapOn a.front.src a.front.checked a.front.anf.ctors a.front.tys
+        (shapeCertOf a.front.src) 0 n] [n] = true := by
+    simp only [SrcShape.rcCheckShaped, SrcShape.rcRootsOk, List.getD_cons_zero, hc, hr,
+      Bool.and_self]
+  unfold SrcShape.rcRunShapedTree
   rw [hrun]
   simp only [hb, ↓reduceIte]
 

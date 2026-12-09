@@ -976,16 +976,11 @@ def checkArtifactShape (a : Recheck.Artifact) (arity : Nat) :
       some (.array, scT)
     else none
 
-/-- Check a root at index `r` and `arity` on the reference-counted front for plain
-executable result types (`Nat` or enumeration, checked against the RC front's
-actual `treeViewOf` rather than the immortal `viewOf`). -/
-def rcPlainRootOk (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (r arity : Nat) : Bool :=
-  SrcShape.natRootOk f.src sc r arity || SrcShape.rcEnumRootOk f sc r arity
-
 /-- Check the `SrcShape` discipline (`certOk` or `certOkT`, plus the route-accurate
 root check at `arity`) on an already-replayed `Exe.Cert.VerifiedReplay`:
 * On `.zero` / `.opt`: checks `SrcShape.frontRootsOk front sc 0 [arity]` (immortal `viewOf`).
-* On `.plainRc` / `.rcOpt`: checks `rcPlainRootOk rcFront sc 0 arity` (RC `treeViewOf`).
+* On `.plainRc` / `.rcOpt`: checks `SrcShape.rcDataRootOk rcFront sc 0 arity` (a `Nat`,
+  enumeration or tree root, against the RC `treeViewOf`).
 * On `.bigNat`: refuses (`none`, fail closed). -/
 def checkReplayShape (rep : Exe.Cert.VerifiedReplay) (arity : Nat) :
     Option (ShapeMode × SrcShape.Cert) :=
@@ -1013,21 +1008,21 @@ def checkReplayShape (rep : Exe.Cert.VerifiedReplay) (arity : Nat) :
   | .plainRc _ rcArt _ =>
     let roots := rcArt.front.src.roots.map Prod.snd
     let sc := SrcShape.Produce.produceAll rcArt.front.src roots
-    if SrcShape.certOk rcArt.front.src sc && rcPlainRootOk rcArt.front sc 0 arity then
+    if SrcShape.certOk rcArt.front.src sc && SrcShape.rcDataRootOk rcArt.front sc 0 arity then
       some (.scalar, sc)
     else
       let scT := SrcShape.Produce.produceAllT rcArt.front.src roots
-      if SrcShape.certOkT rcArt.front.src scT && rcPlainRootOk rcArt.front scT 0 arity then
+      if SrcShape.certOkT rcArt.front.src scT && SrcShape.rcDataRootOk rcArt.front scT 0 arity then
         some (.array, scT)
       else none
   | .rcOpt _ rcOptArt =>
     let roots := rcOptArt.front.src.roots.map Prod.snd
     let sc := SrcShape.Produce.produceAll rcOptArt.front.src roots
-    if SrcShape.certOk rcOptArt.front.src sc && rcPlainRootOk rcOptArt.front sc 0 arity then
+    if SrcShape.certOk rcOptArt.front.src sc && SrcShape.rcDataRootOk rcOptArt.front sc 0 arity then
       some (.scalar, sc)
     else
       let scT := SrcShape.Produce.produceAllT rcOptArt.front.src roots
-      if SrcShape.certOkT rcOptArt.front.src scT && rcPlainRootOk rcOptArt.front scT 0 arity then
+      if SrcShape.certOkT rcOptArt.front.src scT && SrcShape.rcDataRootOk rcOptArt.front scT 0 arity then
         some (.array, scT)
       else none
   | .bigNat _ _ _ => none
@@ -1048,7 +1043,7 @@ Runs `Exe.Cert.verifyExeBytesTyped` with fail-closed empty `BigNatTrust := {}`
 kernel admission, canonical relevance, `DefAsserts`, full replay, core rebuild,
 and trailer binding, AND additionally verifies a route-accurate `SrcShape`
 certificate (`SrcShape.certOk` or `SrcShape.certOkT`, plus `frontRootsOk` on
-immortal/zero-RC fronts and `rcPlainRootOk` on plain-RC fronts) so W3 is
+immortal/zero-RC fronts and `SrcShape.rcDataRootOk` on plain-RC fronts) so W3 is
 discharged across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`)
 at the CLI boundary. -/
 def verifyExeBytesShapeChecked (exeBytes : ByteArray)
@@ -1158,27 +1153,19 @@ theorem front_neverStuck_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
   · exact SrcShape.neverStuck_of_checkT_nat hc ns hn
   · exact SrcShape.neverStuck_of_checkT_enum hc ns hn
 
-/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `rcPlainRootOk`. -/
+/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `SrcShape.rcDataRootOk`. -/
 theorem rcFront_neverWrong_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
     (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
-    (hr : rcPlainRootOk f sc 0 ns.length = true) :
-    Progress.NeverWrong f.source (0, ns) := by
-  unfold rcPlainRootOk at hr
-  simp only [Bool.or_eq_true] at hr
-  rcases hr with hn | hn
-  · exact SrcShape.rc_neverWrong_of_check hc ns hn
-  · exact SrcShape.rc_neverWrong_of_enumRoot hc ns hn
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverWrong f.source (0, ns) :=
+  SrcShape.rc_neverWrong_of_dataRoot hc ns hr
 
-/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `rcPlainRootOk`. -/
+/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `SrcShape.rcDataRootOk`. -/
 theorem rcFront_neverStuck_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
     (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
-    (hr : rcPlainRootOk f sc 0 ns.length = true) :
-    Progress.NeverStuck f.source (0, ns) := by
-  unfold rcPlainRootOk at hr
-  simp only [Bool.or_eq_true] at hr
-  rcases hr with hn | hn
-  · exact SrcShape.rc_neverStuck_of_checkT_nat hc ns hn
-  · exact SrcShape.rc_neverStuck_of_checkT_enum hc ns hn
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverStuck f.source (0, ns) :=
+  SrcShape.rc_neverStuck_of_dataRootT hc ns hr
 
 /-- Generic value soundness + zero-stuck discharge from `Sem.RefinesOn` and `NeverStuck`. -/
 theorem refines_sound_of_neverStuck {Dm : Nat × List Nat → Prop}
@@ -1241,11 +1228,11 @@ def ReplayShapeOk (arity : Nat) (mode : ShapeMode) (sc : SrcShape.Cert) :
       (mode = .scalar → SrcShape.certOk a.front.src sc = true) ∧
       (mode = .array → SrcShape.certOkT a.front.src sc = true)
   | .plainRc _ rcArt _ =>
-      rcPlainRootOk rcArt.front sc 0 arity = true ∧
+      SrcShape.rcDataRootOk rcArt.front sc 0 arity = true ∧
       (mode = .scalar → SrcShape.certOk rcArt.front.src sc = true) ∧
       (mode = .array → SrcShape.certOkT rcArt.front.src sc = true)
   | .rcOpt _ rcOptArt =>
-      rcPlainRootOk rcOptArt.front sc 0 arity = true ∧
+      SrcShape.rcDataRootOk rcOptArt.front sc 0 arity = true ∧
       (mode = .scalar → SrcShape.certOk rcOptArt.front.src sc = true) ∧
       (mode = .array → SrcShape.certOkT rcOptArt.front.src sc = true)
   | .bigNat _ _ _ => False
@@ -1349,7 +1336,7 @@ def GroundedReplaySound (cfg : Recheck.Config) (P : Src.Program) (arity : Nat)
   | .plainRc cert rcArt a =>
       Recheck.RcReplay.runUnified cfg P cert = .ok rcArt ∧
       rcArt.toRecheckArtifact cert = .ok a ∧
-      rcPlainRootOk rcArt.front sc 0 arity = true ∧
+      SrcShape.rcDataRootOk rcArt.front sc 0 arity = true ∧
       (mode = .scalar →
         SrcShape.certOk rcArt.front.src sc = true ∧
         ∀ (D : X86.Driver), D.Ok rcArt.backend.encoded.text.size →
@@ -1368,7 +1355,7 @@ def GroundedReplaySound (cfg : Recheck.Config) (P : Src.Program) (arity : Nat)
         (∀ k, Sem.Lang.run (rcArt.linked D) (0, ns) k ≠ .stuck))
   | .rcOpt cert rcOptArt =>
       Recheck.OptReplay.runOptRc cfg P cert = .ok rcOptArt ∧
-      rcPlainRootOk rcOptArt.front sc 0 arity = true ∧
+      SrcShape.rcDataRootOk rcOptArt.front sc 0 arity = true ∧
       (mode = .scalar →
         SrcShape.certOk rcOptArt.front.src sc = true ∧
         ∀ (D : X86.Driver), D.Ok rcOptArt.backend.encoded.text.size →
@@ -1394,7 +1381,7 @@ when `verifyExeBytesShapeChecked` accepts an executable (`exeBytes`), establishe
 2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
    `checkCertDefAsserts = true`, and hardened `.ix.cert` trailer invariants;
 3. Route-accurate certified `SrcShape` verification (`ReplayShapeOk`:
-   `frontRootsOk` on zero-RC/immortal fronts, `rcPlainRootOk` against RC
+   `frontRootsOk` on zero-RC/immortal fronts, `SrcShape.rcDataRootOk` against RC
    `treeViewOf` on plain-RC fronts);
 4. **All-routes (`8/8`) semantic soundness + W3 discharge (`GroundedReplaySound`)**:
    across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
@@ -1495,7 +1482,7 @@ when `verifyExeBytesShapeChecked` accepts an executable (`exeBytes`), establishe
 2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
    `checkCertDefAsserts = true`, and hardened `.ix.cert` trailer invariants;
 3. Route-accurate certified `SrcShape` verification (`ReplayShapeOk`:
-   `frontRootsOk` on zero-RC/immortal fronts, `rcPlainRootOk` against RC
+   `frontRootsOk` on zero-RC/immortal fronts, `SrcShape.rcDataRootOk` against RC
    `treeViewOf` on plain-RC fronts);
 4. **All-routes (`8/8`) semantic soundness + W3 discharge (`GroundedReplaySound`)**:
    across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
