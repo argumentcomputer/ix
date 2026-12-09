@@ -452,6 +452,13 @@ def isNarrowMaskedBy (a : SymExpr) (k : Word) : Bool :=
   | .load _ bw .zero _ | .bin _ bw _ _ => bw != .w64 && (bw.mask &&& k) == bw.mask
   | _ => false
 
+/-- Fold `(x ||| m) &&& k` to `k` when every bit of `k` is set in `m` (as left behind when an
+outer low-bit mask meets an inner tag `||| 1`). -/
+def foldOrCover : SymExpr → SymExpr
+  | .bin .and .w64 (.bin .or .w64 x (.imm m)) (.imm k) =>
+      if (m &&& k) == k then .imm k else .bin .and .w64 (.bin .or .w64 x (.imm m)) (.imm k)
+  | e => e
+
 /-- Single-step normalizer for `.bin o w a b` on already ordered, normalized operands `a, b`. -/
 def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
   -- Constant folding
@@ -488,6 +495,7 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
         match a, b with
         | _, .imm 0 => .imm 0
         | a, .imm k =>
+            foldOrCover <|
             if w == .w64 && (k == w.mask || isNarrowMaskedBy a k) then a
             else if w == .w64 && k == 0xffffffff then
               match matchRotateMasked32 a with

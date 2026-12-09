@@ -1,6 +1,7 @@
 import IxCCTests.Lir.Opt.Tests
 import IxCCTests.Lir.Opt.TagUnswitch
 import IxCCTests.Lir.Opt.GuardPeel
+import IxCCTests.Lir.Opt.LinTests
 
 /-! Standalone test & benchmark runner for `Lir.Opt`. -/
 

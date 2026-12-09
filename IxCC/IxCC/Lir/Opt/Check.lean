@@ -1,4 +1,5 @@
 import IxCC.Lir.Opt.Sym
+import IxCC.Lir.Opt.Lin
 import IxCC.Lir.Graph
 import IxCC.Src.NatMap
 
@@ -281,9 +282,9 @@ def ultTransFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
     let loF := lo.normFacts facts; let hiF := hi.normFacts facts
     (loF != lo || hiF != hi) && ultTrans facts loF hiF)
 
-/-- Extended fact decision procedure: `condFromFacts` plus narrow-width ALU upper bounds and
-1-hop unsigned / tagged-to-raw transitivity (`ultTrans`) for preheader BCE. -/
-def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
+/-- `condFromFacts` plus narrow-width ALU upper bounds and 1-hop unsigned / tagged-to-raw
+transitivity (`ultTrans`) for preheader BCE. -/
+def condFromFactsExCore (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
   match condFromFacts facts c w a b with
   | some r => some r
   | none =>
@@ -301,6 +302,13 @@ def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) 
         | .ugt, _ => if ultTransFacts facts b' a' then some true else none
         | .ule, _ => if ultTransFacts facts b' a' then some false else none
         | _, _ => none
+
+/-- Extended fact decision procedure: `condFromFactsExCore`, then the difference-bound walk
+(`linCond`) for unsigned 64-bit orders that chain facts through constant offsets. -/
+def condFromFactsEx (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
+  match condFromFactsExCore facts c w a b with
+  | some r => some r
+  | none => if w == .w64 then linCond facts c a.norm b.norm else none
 
 /-- Structural equivalence closure extending `exprEquiv` with little-endian byte-load widening
 leaves (`isWideLoadMatch snap w base e1`). -/
@@ -2069,19 +2077,58 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
     match e with
     | .reg z => !(z < x && srcEq0.contains (z, .reg x))
     | _ => true
+  -- Second chance for computed registers the ordered pass skipped because an operand follows
+  -- them in `ltOrder`: an equation over registers that have no equation of their own cannot
+  -- close a cycle, so it is added (and later ones may not refer to it). A register of known
+  -- parity is skipped: the parity and range facts the edge carries are keyed by its name.
+  let srcEqOrd := srcEq0
+  let srcEq0 := orderedDefs.foldl (init := srcEq0) fun acc x =>
+    if acc.any (·.1 == x) || parityOf facts (srcLookup srcEnv1 x).norm != .unknown then acc
+    else
+      let sx := (srcLookup srcEnv1 x).norm
+      let leafOk (v : VReg) : Bool := v != x && srcDef1.contains v && !(acc.any (·.1 == v))
+      let cand? : Option SymExpr :=
+        match sx with
+        | .select c w a b t f =>
+            match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+            | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
+            | _, _, _, _ => none
+        | .bin o w a b =>
+            if binOpIsTotal o then
+              match rewriteExpr 4 a, rewriteExpr 4 b with
+              | some a', some b' => some (mkBin o w a' b')
+              | _, _ => none
+            else none
+        | _ => none
+      match cand? with
+      | some en =>
+          if en.isMemFree && en.isTotal && (symSmall 24 en).isSome && en.vars.all leafOk &&
+             exprEquivFactsEx facts sx (en.subst (srcLookup srcEnv1)) then
+            acc ++ [(x, en)]
+          else acc
+      | none => acc
+  -- `SegState.ofInv` substitutes `srcEq` one step, so an alias `x ↦ .reg z` left beside an
+  -- equation for `z` names one value two ways (`.reg z` through `x`, the expansion through `z`).
+  -- Aliases are therefore flattened up to a larger size than computed equations.
   let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
     if xs.length ≤ 1 then xs
     else
       let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
       xs.map fun (x, e) =>
         let e' := (e.subst (srcLookup m)).norm
-        if (symSmall 16 e').isSome && e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e') else (x, e)
+        if ((symSmall 16 e').isSome || (e matches .reg _) && (symSmall 96 e').isSome) &&
+            e'.isTotal && e'.isMemFree && !e'.vars.contains x then (x, e')
+        else (x, e)
   let srcEq :=
     let s1 := flatStep srcEq0
     if s1 == srcEq0 then s1
     else
       let s2 := flatStep s1
       if s2 == s1 then s2 else flatStep s2
+  -- A second-chance equation that flattening could not inline into an equation referring to it
+  -- would leave that equation stated over a register `SegState.ofInv` does not expand.
+  let srcEq := srcEq.filter fun (x, _) =>
+    srcEqOrd.any (·.1 == x) || !(srcEq.any fun (_, e) => e.vars.contains x)
   -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
   -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
   let isTrivialFact (f : PFact) : Bool :=
