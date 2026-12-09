@@ -20,6 +20,10 @@ inductive SourceTree (table : List Lam.CtorInfo) (sig : Sig) :
       sig.ctor? i c.tag = some types → c.arity = values.length →
       SourceForest table sig types values source target →
       SourceTree table sig (.ind i) (.ctor c values) (.ctor cid source) (.ctor c.tag target)
+  /-- An array (a constructor with the reserved key `.arr`) of `t`s, any tag. -/
+  | arr {t : FoTy} {c : Fir.CtorInfo} {values : List Fir.Val} {source target : List Sem.Obs} :
+      c.key = .arr → SourceForest table sig (List.replicate values.length t) values source target →
+      SourceTree table sig (.arr t) (.ctor c values) (.arr source) (.arr target)
 
 inductive SourceForest (table : List Lam.CtorInfo) (sig : Sig) :
     List FoTy → List Fir.Val → List Sem.Obs → List Sem.Obs → Prop
@@ -68,6 +72,9 @@ theorem SourceTree.observations {table : List Lam.CtorInfo} {sig : Sig}
   | ctor key row signature arity fields =>
     obtain ⟨hs, ht⟩ := SourceForest.observations fields
     simp [Fir.obsV, Fir.readback, key, arity, hs, ht]
+  | arr key fields =>
+    obtain ⟨hs, ht⟩ := SourceForest.observations fields
+    simp [Fir.obsV, Fir.readback, key, hs, ht]
 termination_by sizeOf value
 
 theorem SourceForest.observations {table : List Lam.CtorInfo} {sig : Sig}
@@ -125,6 +132,9 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
       | ctor key row signature arity forest =>
         cases forest
         exact .ctor0 signature (by simp [key])
+      | arr key forest =>
+        cases forest
+        exact .arr0 key
   | succ fuel ih =>
     intro v value ty source target den tree
     cases v with
@@ -144,6 +154,9 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
       | ctor key row signature arity forest =>
         cases forest
         exact .ctor0 signature (by simp [key])
+      | arr key forest =>
+        cases forest
+        exact .arr0 key
     | loc location =>
       simp only [Own.toFir] at den
       split at den
@@ -157,6 +170,13 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
           intro j ty v ht hv'
           obtain ⟨logical, hl, hd⟩ := rel.get hv'
           obtain ⟨s, t, subtree⟩ := forest.get j ty logical ht hl
+          exact ih hd subtree
+        | @arr t _ _ _ _ key forest =>
+          have rel := toFirList_rel hv
+          refine .arr cell key fun j v hv' => ?_
+          obtain ⟨logical, hl, hd⟩ := rel.get hv'
+          have hlen : j < values.length := (List.getElem?_eq_some_iff.mp hl).1
+          obtain ⟨s, t', subtree⟩ := forest.get j t logical (by simp [hlen]) hl
           exact ih hd subtree
       · cases den
 

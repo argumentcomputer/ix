@@ -238,6 +238,50 @@ theorem arrCell_ctor {m : X86.Memory} {a h : Word} {t : FoTy} {rd : FoTy → Wor
   unfold arrCell
   rw [hk]
 
+/-- Every element kind's header tag names that kind. -/
+theorem arrayKindOfTag_tag (k : Rc.Array.ElemKind) : arrayKindOfTag k.tag = some k := by
+  cases k with
+  | boxed => rfl
+  | packed w => cases w <;> rfl
+
+/-- A boxed array cell: its `size` elements, one tagged word each from the payload. -/
+theorem arrCell_boxed {m : X86.Memory} {a h size : Word} {t : FoTy}
+    {rd : FoTy → Word → Option Obs}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = some .boxed)
+    (hs : m.read64? (a + 8) = .ok size) :
+    arrCell m a h t rd =
+      (wordElems m a Rc.Array.arrayPayloadOffset rd (List.replicate size.toNat t)).map .arr := by
+  unfold arrCell
+  rw [hk]
+  simp only [hs]
+
+/-- A packed array cell read at `Nat` elements: its `size` raw values. -/
+theorem arrCell_packed {m : X86.Memory} {a h size : Word} {width : X86.Width}
+    {rd : FoTy → Word → Option Obs}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = some (.packed width))
+    (hs : m.read64? (a + 8) = .ok size) :
+    arrCell m a h .nat rd = (packedElems m a width 0 size.toNat).map .arr := by
+  unfold arrCell
+  rw [hk]
+  simp only [hs]
+
+/-- Packed elements from `j` on are the raw values the reads return. -/
+theorem packedElems_of_reads {m : X86.Memory} {a : Word} {width : X86.Width} :
+    ∀ (xs : List Word) (j : Nat),
+      (∀ (i : Nat) (hi : i < xs.length),
+        m.read? width (a + UInt64.ofNat (Rc.Array.arrayPayloadOffset + width.bytes * (j + i))) =
+          .ok xs[i]) →
+      packedElems m a width j xs.length = some (xs.map fun x => .nat x.toNat)
+  | [], _, _ => rfl
+  | x :: xs, j, h => by
+    have h0 := h 0 (by simp)
+    simp only [Nat.add_zero, List.getElem_cons_zero] at h0
+    have rest := packedElems_of_reads xs (j + 1) fun i hi => by
+      rw [show j + 1 + i = j + (i + 1) by omega]
+      have hh := h (i + 1) (by simp; omega)
+      rwa [List.getElem_cons_succ] at hh
+    simp only [List.length_cons, packedElems, h0, rest, Option.map_some, List.map_cons]
+
 /-- A field-less array (an odd word) reads back as the empty array. -/
 theorem readback_arr_odd {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w : Word}
     (hw : w &&& 1 = 1) : readback sig fuel m (.arr t) w = some (.arr []) := by
@@ -249,6 +293,14 @@ theorem readback_arr_zero {sig : Sig} {m : X86.Memory} {t : FoTy} {w : Word}
     (hw : w &&& 1 ≠ 1) : readback sig 0 m (.arr t) w = none := by
   unfold readback
   simp [hw]
+
+/-- An array cell (an even word with fuel) reads back through `arrCell` at its header. -/
+theorem readback_arr_even {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w h : Word}
+    (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .ok h) :
+    readback sig (fuel + 1) m (.arr t) w = arrCell m w h t (fun t' v => readback sig fuel m t' v) := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  rw [readback.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
 
 /-- A constructor-layout cell read at an array type: its `n` fields are the elements, read back
 at the element type. -/

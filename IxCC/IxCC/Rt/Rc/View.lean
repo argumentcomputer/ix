@@ -7,7 +7,8 @@ open IxCC.Sem (Obs)
 
 mutual
 /-- Complete source-ID to runtime-tag view. A mismatch declines, exactly as
-the existing scalar view does; every accepted constructor field is retained. -/
+the existing scalar view does; every accepted constructor field is retained.
+An array of `t`s views every element at `t`. -/
 def treeView (table : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (source : Obs) : Option Obs :=
   match ty, source with
   | .nat, .nat n => some (.nat n)
@@ -16,6 +17,9 @@ def treeView (table : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (source : Obs) 
     let types ← sig.ctor? i c.tag
     let values ← fieldsView table sig types fields
     return .ctor c.tag values
+  | .arr t, .arr elems => do
+    let values ← fieldsView table sig (List.replicate elems.length t) elems
+    return .arr values
   | _, _ => none
 termination_by sizeOf source
 
