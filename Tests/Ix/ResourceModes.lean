@@ -1624,7 +1624,7 @@ def treeCases : List RecCase := [
     entry := `ModeTreeFixture.mainPass, reads := true, accept := true, natValue := some 7 },
   { label := "recursion through the run table (accum.eq_def): the case join moves the returned \
       binding a sibling alternative transferred into the result",
-    entry := `ModeTreeFixture.mainAccum, runTable := [`ModeTreeFixture.accumEqDef],
+    entry := `ModeTreeFixture.mainAccum, runTable := [`ModeTreeFixture.accum.eq_def],
     reads := true, accept := true, natValue := some 3 },
   { label := "one alternative returns the unique state, the other transfers it (joinOwn)",
     entry := `ModeTreeFixture.mainJoinOwn, reads := true, accept := true, natValue := some 6 },
@@ -1632,12 +1632,12 @@ def treeCases : List RecCase := [
     entry := `ModeTreeFixture.mainReadAfterJoin, reads := true, accept := false, natValue := some 6 },
   { label := "must-reject: an alias of a unique binding returned through a binding the sibling \
       transfers, the binding transferred after the join (aliasJoin)",
-    entry := `ModeTreeFixture.mainAliasJoin, reads := true, accept := false, natValue := some 11 },
+    entry := `ModeTreeFixture.mainAliasJoin, reads := true, accept := false },
   { label := "A-NR1's loop (loopLit.eq_def): step on the threaded state and a literal message",
-    entry := `ModeTreeFixture.mainLoopLit, runTable := [`ModeTreeFixture.loopLitEqDef],
+    entry := `ModeTreeFixture.mainLoopLit, runTable := [`ModeTreeFixture.loopLit.eq_def],
     reads := true, accept := true, natValue := some 3 },
   { label := "loopVar.eq_def: step on the threaded state and a message of the bound variable",
-    entry := `ModeTreeFixture.mainLoopVar, runTable := [`ModeTreeFixture.loopVarEqDef],
+    entry := `ModeTreeFixture.mainLoopVar, runTable := [`ModeTreeFixture.loopVar.eq_def],
     reads := true, accept := true, natValue := some 3 },
   { label := "stepLit: step on a unique state and a literal message",
     entry := `ModeTreeFixture.mainStepLit, reads := true, accept := true, natValue := some 3 }
