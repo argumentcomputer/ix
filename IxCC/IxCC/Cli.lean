@@ -31,7 +31,7 @@ ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -
     [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
-    [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
+    [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
     [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
     [-o OUT.o] [--signatures FILE] [--stats]
@@ -194,7 +194,9 @@ name an input (a usage error).
   `"ixcc/bignat-compiled/1"` library JSON (under `compile --bignat`, falling back to
   `IX_BIGNAT_LIB` or on-demand freezing via `ix`).
 
-**`--embed-cert`** writes the executable only once the executable verifier (`verify-exe`'s,
+**`--exe`** embeds the `.ix.cert` certificate by default (`--embed-cert` names the default;
+`--no-embed-cert` writes the bare executable, with no certificate and no end-to-end claim) and
+writes the executable only once the executable verifier (`verify-exe`'s,
 `Exe.Cert.verifyExeBytes`, under the same kernel limits) has accepted the bytes about to be
 written and returned the claim built; the policy the claim binds comes from
 `Exe.Cert.policyOfArtifact`, whose contract recheck refusing is a rejection, not a weaker label.
@@ -299,8 +301,12 @@ structure Options where
   expectEnv : Option Ixon.Address := none
   /-- `--exe FILE`: also write a standalone executable of the first root. -/
   exe : Option FilePath := none
-  /-- `--embed-cert`: package a hardened `.ix.cert` trailer into `--exe`. -/
+  /-- Package a hardened `.ix.cert` trailer into `--exe`: the default for `compile --exe`
+  (`--embed-cert` names it), off under `--no-embed-cert`. Set by `validateClosureOptions`. -/
   embedCert : Bool := false
+  /-- `--no-embed-cert`: write the trailer-less executable, which carries no certificate and no
+  end-to-end claim. -/
+  noEmbedCert : Bool := false
   /-- `--cert-mode 01|02`: `.ix.cert` packaging mode (`0x01` replay, default;
   `0x02` succinct envelope with `CertMode02Payload`). -/
   certMode : UInt8 := X86.Exe.Cert.modeRecheck
@@ -338,7 +344,7 @@ def usage : String :=
     "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|v3]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
-    "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
+    "      [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
     "      [--isa base|v3]",
@@ -369,7 +375,7 @@ def usage : String :=
     "--isa base|v3 selects for the x86-64 baseline (the default) or x86-64-v3 (BMI2/ADX) and refuses a",
     "      certificate whose replayed program runs an instruction outside the target; routes that do not",
     "      select for a target (plain RC without --opt, --stdin, --bignat) are refused past an explicit",
-    "      --isa base, noted on standard error by default; --isa v3 does not combine with --embed-cert;",
+    "      --isa base, noted on standard error by default; --isa v3 --exe needs --no-embed-cert;",
     "      every command reports the tier the replayed program requires (requires: x86-64 base or",
     "      x86-64-v3); verify-exe --isa base|v3 refuses an executable that requires more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
@@ -377,8 +383,10 @@ def usage : String :=
     "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
     "      --uncertified / --replay-only; check-cert and verify-exe fail closed without --bignat-lib or",
     "      --expect-bignat-digest);",
-    "--embed-cert records the certification level in .ix.cert and writes the executable only once",
-    "      verify-exe's verifier accepts its bytes at that level; verify-exe refuses downgrades below",
+    "--exe embeds the .ix.cert certificate by default (--embed-cert names the default): it records the",
+    "      certification level and writes the executable only once verify-exe's verifier accepts its",
+    "      bytes at that level; --no-embed-cert writes the bare executable, with no certificate and no",
+    "      end-to-end claim; verify-exe refuses downgrades below",
     "      the requested or embedded level; --expect-target/--expect-env ADDR (64 hex digits) reject another",
     "outputs (-o, --exe, --emit-cert, --signatures) are written together once everything is computed;",
     "      a failed run writes none and removes the files they name",
@@ -472,6 +480,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--level-budget" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.levelBudget, v)] } rest
   | "--exe" :: f :: rest => parseRest { o with exe := some f } rest
   | "--embed-cert" :: rest => parseRest { o with embedCert := true } rest
+  | "--no-embed-cert" :: rest => parseRest { o with noEmbedCert := true } rest
   | "--cert-mode" :: m :: rest =>
     match m with
     | "01" | "1" | "0x01" =>
@@ -541,8 +550,12 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw "--split-recheck and --check-ct are experimental (advisory, not covered by the certificate); pass --experimental"
   if o.experimental && !(o.splitRecheck || o.checkCt) then
     throw "--experimental applies to --split-recheck or --check-ct"
-  if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
-  if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
+  if o.embedCert && o.noEmbedCert then throw "cannot combine --embed-cert with --no-embed-cert"
+  if (o.embedCert || o.noEmbedCert) && (cmd != Command.compile || o.exe.isNone) then
+    throw "--embed-cert and --no-embed-cert apply to compile --exe"
+  let o := { o with embedCert := cmd == Command.compile && o.exe.isSome && !o.noEmbedCert }
+  if o.certModeExplicit && !o.embedCert then
+    throw "--cert-mode applies to an executable with a certificate (not --no-embed-cert)"
   if o.optExplicit && cmd == .checkCert then throw "--opt and --no-opt apply only to compile"
   if o.optExplicit && o.cert.isSome then throw "cannot combine --opt/--no-opt with --cert"
   if o.certLevelExplicit && cmd == .checkCert then
@@ -557,8 +570,9 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.bignat && o.machine then throw "cannot combine --bignat with --machine"
   if o.bignat && o.rcExplicit && o.rc != .off then throw "--bignat requires --rc off"
   if o.isa == some .v3 && o.embedCert then
-    throw "cannot combine --isa v3 with --embed-cert (the .ix.cert trailer does not record the \
-      target, and verify-exe replays for the base target)"
+    throw "--isa v3 cannot embed a certificate in --exe (the .ix.cert trailer does not record the \
+      target, and verify-exe replays for the base target); pass --no-embed-cert for an executable \
+      with no certificate and no end-to-end claim"
   let o := if o.bignat then { o with rc := .off } else o
   if o.bignatLib.isSome && !o.bignat && o.cert.isNone then
     throw "--bignat-lib applies to --bignat or --cert"
@@ -1844,6 +1858,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (hooks : PipelineHooks := {}) : ExceptT Failure IO Plan := do
   if o.command == "compile" && o.machine && !o.certLevelExplicit then
     IO.eprintln (groundFallbackNote "--machine")
+  if o.noEmbedCert then
+    IO.eprintln "ixcc: note: --no-embed-cert: the executable carries no certificate and no \
+      end-to-end claim"
   if o.checkCt then
     IO.eprintln "ixcc: note: --check-ct is experimental: its result is advisory and not covered by \
       the certificate, the claim or the .ix.cert trailer"

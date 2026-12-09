@@ -281,7 +281,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
     if ← f.pathExists then IO.FS.removeFile f
   let base := ["compile", c.closure.toString, "--root", toString c.target, "--no-opt", "--rc", modeName opts.rc,
     "--uncertified"]
-  let code ← ixcc (base ++ ["--exe", exe.toString, "-o", obj.toString, "--emit-cert", cert.toString] ++
+  let code ← ixcc (base ++ ["--exe", exe.toString, "--no-embed-cert", "-o", obj.toString, "--emit-cert", cert.toString] ++
     kindArgs opts ++ layoutArgs opts)
   n.modify fun k => { k with cli := k.cli + 1 }
   match first with
@@ -354,7 +354,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
       let side := work / "cli.sidecar"
       if ← side.pathExists then IO.FS.removeFile side
       let code ← ixcc (["compile", c.closure.toString, "--equations", eqs.toString, "--root", c.root,
-        "--no-opt", "--rc", modeName opts.rc, "--uncertified", "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
+        "--no-opt", "--rc", modeName opts.rc, "--uncertified", "--exe", side.toString, "--no-embed-cert"] ++ kindArgs opts ++ layoutArgs opts)
       match first, code == 0 with
       | .ok out, true =>
         let sideExe ← IO.FS.readBinFile side

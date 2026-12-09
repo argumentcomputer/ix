@@ -191,6 +191,8 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
 | `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
 | `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
+| `--isa v3` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer does not record the target. |
+| `--no-embed-cert` together with `--embed-cert` or `--cert-mode` | Refused, exit 2. |
 
 When `verify-exe` accepts a BigNat file, it prints `executable replayed, NOT verified` and
 names the trust flag the acceptance relied on. BigNat's `lowerRepBig` refinement is unproved,
@@ -296,23 +298,26 @@ The theorems hold under the following assumptions.
   `compileCore` once, then prints and writes what it returned. The following theorems are
   stated about that function (`IxCCCorrect/CliCompile.lean`, fenced in
   `IxCCCorrect/Fence.lean`):
-  - **`--exe --embed-cert` at the grounded level** (`compileCore_embedded_grounded`). The
-    returned executable carries the executable verifier's acceptance of its exact bytes.
-    `compileCore` builds the file, runs `Exe.Cert.verifyExeBytesCertified` on it, and returns
-    it only on acceptance with the claim it built. Through `verifyExeBytesCertified_grounded`
-    and the three shipped-file theorems (§3), the written file meets `LayoutIs ∧ Tier1 ∧ Tier2`
-    (`Tier1Stdin` for `--stdin`). These hold over the verified claim, whenever that claim names
-    a role table.
-  - **`--exe` without `--embed-cert`** (`buildExecutable_plain`). The bytes written are the
-    `Exe.build` image of the artifact the certificate checker and the grounding check accepted.
-    `--embed-cert` wraps that same image in its trailer. No theorem states `Tier1`/`Tier2` of
-    the trailer-less image on the optimised routes the default compile takes. The missing piece
-    is a bridge from the CLI's `checkText` + `checkArtifactGrounded(T)` acceptance to
-    `Recheck.run` + `groundShapeCheck`, plus a core-image `Tier1` theorem for those routes.
-    `compileCertifiedGrounded_sound` covers only the unoptimised `Compile.build` route
-    (`--no-opt` without a sidecar).
-  - **`-o`.** The object is `artifact.object` of the same accepted artifact. An object file
-    carries no end-to-end claim: what it does depends on the program it is linked into, and
+  - **`--exe` at the grounded level: the default output, covered end to end**
+    (`compileCore_embedded_grounded`). `compile --exe` embeds the `.ix.cert` certificate by
+    default; `--embed-cert` names the default. `compileCore` builds the file, runs
+    `Exe.Cert.verifyExeBytesCertified` on it, and returns it only on acceptance with the claim
+    it built, so the returned executable carries the verifier's acceptance of its exact bytes.
+    Through `verifyExeBytesCertified_grounded` and the three shipped-file theorems (§3), the
+    written file meets `LayoutIs ∧ Tier1 ∧ Tier2` (`Tier1Stdin` for `--stdin`). These hold over
+    the verified claim, whenever that claim names a role table.
+
+    Under `--no-opt` without a sidecar, the embedded file comes from `Cli.defaultPlan?`
+    instead. That route runs the same verifier on its output, and
+    `compileCertifiedGrounded_sound` covers the core it wraps.
+  - **`--exe --no-embed-cert`: not covered** (`buildExecutable_plain`). The bytes written are
+    the `Exe.build` image of the artifact the certificate checker and the grounding check
+    accepted, the same image the default wraps in its trailer. No theorem states
+    `Tier1`/`Tier2` of the trailer-less image on the optimised routes. `compile` notes on
+    standard error that such an executable carries no certificate and no end-to-end claim.
+    `--isa v3 --exe` needs `--no-embed-cert`, because the trailer does not record the target.
+  - **`-o`: not covered.** The object is `artifact.object` of the same accepted artifact. An
+    object file carries no end-to-end claim: what it does depends on the program it is linked into, and
     linking is outside the model.
 
   Outside every theorem:
@@ -322,6 +327,19 @@ The theorems hold under the following assumptions.
     established by reading.
 
   `verify-exe` (`Cli.verifyPlan`) applies the file-level theorems to the bytes it accepted.
+
+  **Cost of the default.** Embedding means every `compile --exe` builds the trailer and runs the
+  executable verifier on the result, roughly the cost of a `verify-exe`. Measured wall clock,
+  two runs each on one machine:
+
+  | Fixture | `--no-embed-cert` | default (embedded) |
+  |---|---|---|
+  | `fixtures/corpus/grounding/decide.ixe` | 0.5–0.6 s | 0.9 s |
+  | `fixtures/corpus/phase1-scalar/scalar.ixe` (`Scalar.factorial`) | 7.3–8.6 s | 10.6–17.2 s |
+
+  On `scalar.ixe`, peak memory rose from about 300 MB to about 410 MB. The trailered file
+  carries the certificate and the environment: 121 KB against 3 KB for `decide`, and 2.7 MB
+  against 4 KB for `Scalar.factorial`.
 - **IxCK.**
   - Its reader and admission.
   - Its model-existence theorem, from which `HasModel` comes.

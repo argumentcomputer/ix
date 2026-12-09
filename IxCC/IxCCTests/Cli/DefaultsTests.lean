@@ -56,6 +56,18 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectOk (base ++ ["--rc", "off", "--no-opt"]) fun o =>
   o.rc == .off && o.rcExplicit && !o.opt && o.defaultPath
 
+/-! ## `--exe` embeds the certificate by default -/
+
+#guard expectOk (base ++ ["--exe", "a.out"]) fun o => o.embedCert && !o.noEmbedCert
+#guard expectOk (base ++ ["--exe", "a.out", "--embed-cert"]) fun o => o.embedCert
+#guard expectOk (base ++ ["--exe", "a.out", "--no-embed-cert"]) fun o => !o.embedCert && o.noEmbedCert
+#guard expectOk base fun o => !o.embedCert
+#guard expectErr (base ++ ["--exe", "a.out", "--embed-cert", "--no-embed-cert"])
+#guard expectErr (base ++ ["--no-embed-cert"])
+#guard expectErr (base ++ ["--embed-cert"])
+#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert", "--cert-mode", "02"])
+#guard expectOk (base ++ ["--exe", "a.out", "--cert-mode", "02"]) fun o => o.embedCert
+
 /-! ## `--bignat` implicit RC resolution & explicit conflict rejection -/
 
 -- `--bignat` needs `--uncertified` (the certified levels refuse it)
