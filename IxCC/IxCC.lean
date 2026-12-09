@@ -675,6 +675,7 @@ import IxCC.Rt.Rc.Proof.LayListRc
 import IxCC.Recheck.Rc.Proof.ByteSound
 import IxCC.Recheck.Codec.Prim
 import IxCC.Recheck.Codec.Cert
+import IxCC.Recheck.Codec.Blob
 import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 import IxCC.Shape.Src.ByteCheckT
