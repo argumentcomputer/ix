@@ -1,4 +1,5 @@
 import IxCC.X86.Encode
+import IxCC.Xv.Select.IsaTarget
 
 /-!
 # Platform code: the program instructions, the system call, calls of exports
@@ -169,5 +170,58 @@ def syscallOffsets (p : Program) (e : Encoded) : List Nat := Id.run do
       if i == .syscall then out := out ++ [pos]
       pos := pos + (encodeInstr i).bytes.size
   return out
+
+/-! ## The x86-64 tier of a shell
+
+`verify-exe`'s tier check reads the replayed backend program; the shell around it is
+rebuilt byte for byte from the replay, so a theorem over the shell builders covers every
+shipped shell. `Program.allows` is `IsaTarget.blockAllows` over shell rows: every table
+row and every branch's flag producer is admitted by the target. -/
+
+open IxCC.Xv.Select (IsaTarget)
+
+/-- Whether a shell operation's rows are admitted by `t` (`syscall`, `ud2` and a
+`call rel32` to an export are base rows). -/
+def Instr.allows (t : IsaTarget) : Instr → Bool
+  | .instr i => t.instrAllows i
+  | .syscall | .ud2 | .callExport _ => true
+
+/-- Whether a terminator's flag producer is admitted by `t`. -/
+def termAllows (t : IsaTarget) : Terminator → Bool
+  | .branch producer .. => t.allowsOp producer
+  | _ => true
+
+/-- Whether every row of a shell is admitted by `t`. -/
+def Program.allows (t : IsaTarget) (p : Program) : Bool :=
+  p.blocks.toList.all fun b =>
+    b.instructions.toList.all (Instr.allows t) && termAllows t b.terminator
+
+/-- Every row `mov r, src` may select (`mov r32, imm32`, `mov r/m64, imm32`, `movabs`,
+`mov r, r`) is a base row. -/
+theorem allows_mov_base (w : Width) (r : GPR) (src : MoveSource) :
+    Instr.allows .base (.instr (X86.Instr.mov w r src)) = true := by
+  cases src with
+  | reg => cases w <;> rfl
+  | imm v =>
+    cases w <;> simp only [Instr.allows, X86.Instr.mov, X86.Instr.ofRow, movImmRow] <;>
+      (repeat' split) <;> rfl
+
+/-- Every ALU row with a register or an imm8/imm32 source is a base row. -/
+theorem allows_alu_base (op : AluOp) (w : Width) (r : GPR) (src : AluSource) :
+    Instr.allows .base (.instr (X86.Instr.alu op w r src)) = true := by
+  cases src with
+  | reg => cases op <;> cases w <;> rfl
+  | imm v =>
+    cases op <;> cases w <;> simp only [Instr.allows, X86.Instr.alu, X86.Instr.ofRow, aluImmRow] <;>
+      split <;> rfl
+
+/-- A compare-and-branch's `cmp` row is a base row. -/
+theorem termAllows_compare_base (c : Compare) (cond : Condition) (t f : BlockId) :
+    termAllows .base (Terminator.compare c cond t f) = true := by
+  rcases c with ⟨w, l, r⟩
+  cases r with
+  | reg => cases w <;> rfl
+  | imm v =>
+    cases w <;> simp only [termAllows, Terminator.compare, Compare.row, aluImmRow] <;> split <;> rfl
 
 end IxCC.X86.Exe.Shell
