@@ -450,36 +450,15 @@ def parseEquationsJson (eqRaw : ByteArray) : Except Err Lean.Json :=
     | .ok j => .ok j
     | .error e => .error (Exe.err "exe.cert.eq" s!"invalid equations JSON: {e}")
 
-/-- Name of a compile policy in verifier messages. -/
-def policyLabel : CompilePolicy → String
-  | .immortal => "immortal"
-  | .zeroRc => "zero-RC"
-  | .plainRc => "plain-RC"
-
-/-- Message for a certificate route the claim's policy does not admit: the immortal and zero-RC
-policies admit the `plain` and `opt` routes, plain RC admits `rc` and `rcOpt`. -/
-def routeMismatchText (route : Route) (policy : CompilePolicy) : String :=
-  s!"certificate route {route.render} does not match the claim's {policyLabel policy} policy"
-
-/-- Refusal of a certificate route the claim's policy does not admit (`routeMismatchText`). -/
+/-- Refusal of a certificate route the claim's policy does not admit
+(`CompileClaim.routeMismatchText`). -/
 def routeMismatch (route : Route) (policy : CompilePolicy) : Err :=
-  Exe.err "exe.cert.route" (routeMismatchText route policy)
+  Exe.err "exe.cert.route" (CompileClaim.routeMismatchText route policy)
 
-/-- Extract the `TableCert` from the certificate of `route` (`ixcc/cert/1`, `ixcc/rc-cert/2`,
-`ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`). -/
+/-- Extract the `TableCert` from the certificate of `route` (`CompileClaim.tableCertOfText`). -/
 def tableCertOfText (policy : CompilePolicy) (route : Route) (certText : String) :
     Except String Src.Table.TableCert :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .opt => (·.base.table) <$> OptReplay.OptReplayCert.ofText certText
-    | .plain => CompileClaim.tableCertOfText policy certText
-    | .rc | .rcOpt => .error (routeMismatchText route policy)
-  | .plainRc =>
-    match route with
-    | .rcOpt => (·.rc.base.table) <$> OptReplay.RcOptReplayCert.ofText certText
-    | .rc => CompileClaim.tableCertOfText policy certText
-    | .plain | .opt => .error (routeMismatchText route policy)
+  CompileClaim.tableCertOfText policy route certText
 
 /-- Verify the seed closure `S = {target} ∪ theorems(table)` for the certificate of `route`. -/
 def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
@@ -490,54 +469,18 @@ def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
   let acc ← CompileClaim.checkSeedClosure inp target tc limits
   pure ⟨tc, acc⟩
 
-/-- Verify canonical relevance (`Stage A`) for the certificate of `route`. -/
+/-- Verify canonical relevance (`Stage A`) for the certificate of `route`
+(`CompileClaim.checkCertCanonicalRelevance`). -/
 def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .opt =>
-      match OptReplay.OptReplayCert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-      | .error _ => false
-    | .plain => CompileClaim.checkCertCanonicalRelevance cfg inp policy certText
-    | .rc | .rcOpt => false
-  | .plainRc =>
-    match route with
-    | .rcOpt =>
-      match OptReplay.RcOptReplayCert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
-      | .error _ => false
-    | .rc => CompileClaim.checkCertCanonicalRelevance cfg inp policy certText
-    | .plain | .opt => false
+  CompileClaim.checkCertCanonicalRelevance cfg inp policy route certText
 
 /-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) and written `@borrowed`/`@unique`
-ownership contracts (`Own.Plain.writtenHonouredE`, O1) for the certificate of `route`. -/
+ownership contracts (`Own.Plain.writtenHonouredE`, O1) for the certificate of `route`
+(`CompileClaim.checkCertDefAsserts`). -/
 def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .opt =>
-      match OptReplay.OptReplayCert.ofText certText with
-      | .ok cert =>
-        match OptReplay.runOpt cfg inp.program cert with
-        | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .plain => CompileClaim.checkCertDefAsserts cfg inp policy certText
-    | .rc | .rcOpt => false
-  | .plainRc =>
-    match route with
-    | .rcOpt =>
-      match OptReplay.RcOptReplayCert.ofText certText with
-      | .ok cert =>
-        match OptReplay.runOptRc cfg inp.program cert with
-        | .ok a => (OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .rc => CompileClaim.checkCertDefAsserts cfg inp policy certText
-    | .plain | .opt => false
+  CompileClaim.checkCertDefAsserts cfg inp policy route certText
 
 /-- Verify a `CompileClaim` against `P` for the certificate of `route` (`"ixcc/cert/1"`,
 `"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`). -/

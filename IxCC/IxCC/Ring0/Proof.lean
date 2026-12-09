@@ -1160,12 +1160,12 @@ theorem ring0Safety_of_parts {sip : Ring0Sip} {Covered : (Nat × List Nat) → P
 `sip.verifiedTextSize? P`. -/
 theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
     sip.verifyProgram P = true ↔
-      CompileClaim.verifyProgram sip.cfg P sip.claim sip.certText = true ∧
+      CompileClaim.verifyProgram sip.cfg P sip.claim sip.claim.policy.stdRoute sip.certText = true ∧
       (match sip.verifiedTextSize? P with
        | some textSize => sip.driver.checkCanonical textSize
        | none => false) = true := by
   unfold Ring0Sip.verifyProgram Ring0Sip.verifyProgramWithTextSize?
-    CompileClaim.verifyProgram Ring0Sip.verifiedTextSize?
+    CompileClaim.verifyProgram CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
   cases hwf : sip.claim.checkWellFormed
   · simp
   · simp only [Bool.true_and, ite_true]
@@ -1252,7 +1252,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
         hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_immortal_sound_std hpol hcert hclaimVer
+        CompileClaim.verifyProgram_immortal_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1270,7 +1270,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront,
         hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert hclaimVer
+        CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1289,7 +1289,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
         hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_plainRc_sound_std hpol hcert hclaimVer
+        CompileClaim.verifyProgram_plainRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1352,14 +1352,14 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
       inp.env.bindingAddress = sip.claim.roleTable ∧
       (∃ (tc : Src.Table.TableCert)
          (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-        CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+        CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
           Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
         Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
           Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
         CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
         CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-      CompileClaim.checkCertCanonicalRelevance sip.cfg inp sip.claim.policy sip.certText = true ∧
-      CompileClaim.checkCertDefAsserts sip.cfg inp sip.claim.policy sip.certText = true ∧
+      CompileClaim.checkCertCanonicalRelevance sip.cfg inp sip.claim.policy sip.claim.policy.stdRoute sip.certText = true ∧
+      CompileClaim.checkCertDefAsserts sip.cfg inp sip.claim.policy sip.claim.policy.stdRoute sip.certText = true ∧
       (match sip.claim.policy with
        | .immortal | .zeroRc =>
          ∃ (cert : Recheck.Cert) (table : Src.Table),
@@ -1383,13 +1383,13 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
     have hkf4 :
         ∃ (tc : Src.Table.TableCert)
           (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-          CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+          CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
             Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
           Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
             Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
           CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
           CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
-      cases hcl : CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+      cases hcl : CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
           Src.KernelFront.defaultLimits with
       | error _ => rw [hcl] at hseed; cases hseed
       | ok pair =>
@@ -1828,13 +1828,13 @@ theorem verifyRing0Sip_rootShape {sip : Ring0Sip} {P : Src.Program}
     | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
     | ok cert =>
       obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
-        CompileClaim.verifyProgram_immortal_rootShape_std h hcert hclaim
+        CompileClaim.verifyProgram_immortal_rootShape_std h hcert (by rwa [h] at hclaim)
       exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
   · cases hcert : Recheck.Cert.ofText sip.certText with
     | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
     | ok cert =>
       obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
-        CompileClaim.verifyProgram_zeroRc_rootShape_std h hcert hclaim
+        CompileClaim.verifyProgram_zeroRc_rootShape_std h hcert (by rwa [h] at hclaim)
       exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
 
 /-- **Admitted Two-SIP Coexistence & Frame Theorem**:

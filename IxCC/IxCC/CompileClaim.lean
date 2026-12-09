@@ -6,6 +6,7 @@ import IxCC.Recheck.Rc.Bytes
 import IxCC.Recheck.OptReplayCore
 import IxCC.Ixon.PureHash
 import IxCC.CompileClaim.Closure
+import IxCC.X86.Exe.Cert
 
 /-! # `CompileClaim`: End-to-End `Ixon.Address` ↔ ELF64 Hash Bridge
 
@@ -98,6 +99,19 @@ def ofUInt8? : UInt8 → Option CompilePolicy
     ofUInt8? p.toUInt8 = some p := by
   cases p <;> rfl
 
+/-- Name of a compile policy in verifier messages. -/
+def label : CompilePolicy → String
+  | .immortal => "immortal"
+  | .zeroRc => "zero-RC"
+  | .plainRc => "plain-RC"
+
+/-- The route of a policy's unoptimised certificate: `plain` (`ixcc/cert/1`) under the
+immortal and zero-RC policies, `rc` (`ixcc/rc-cert/2`) under plain RC. Each policy admits this
+route and its LIR-optimised form (`opt`, `rcOpt`). -/
+def stdRoute : CompilePolicy → X86.Exe.Cert.Route
+  | .immortal | .zeroRc => .plain
+  | .plainRc => .rc
+
 end CompilePolicy
 
 /-- Certified compilation claim connecting an Ixon environment Merkle root `env`,
@@ -115,6 +129,13 @@ structure CompileClaim where
   deriving BEq, Repr, Inhabited, DecidableEq
 
 namespace CompileClaim
+
+open X86.Exe.Cert (Route)
+
+/-- Message for a certificate route the claim's policy does not admit: the immortal and zero-RC
+policies admit the `plain` and `opt` routes, plain RC admits `rc` and `rcOpt`. -/
+def routeMismatchText (route : Route) (policy : CompilePolicy) : String :=
+  s!"certificate route {route.render} does not match the claim's {policy.label} policy"
 
 /-- Well-formedness predicate for a `CompileClaim`: `abiArity < 2 ^ 64`, the range of
 ix's `UInt64` field and of its `N0` code (`Ixon.Address` fields already carry
@@ -382,101 +403,108 @@ caller-supplied `Src.Program` without checking the certified kernel acceptance
 of the program's theorems. Do NOT use on untrusted `Src.Program`s (bogus theorem
 proofs are not checked here); prefer `verifyBytes` or `verifyProgramChecked`
 (which requires a `KernelAccepted` witness backed by `Ix.Kernel.Admission.checkBytes`). -/
-def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (certText : String) : Bool :=
+def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (route : Route)
+    (certText : String) : Bool :=
   c.checkWellFormed &&
     match P.roots.head? with
     | some (rootAddr, _) =>
       if rootAddr == c.target then
         match c.policy with
         | .immortal =>
-          match Recheck.Cert.ofText certText with
-          | .ok cert =>
-            match Recheck.run cfg P cert with
-            | .ok a =>
-              match a.roots.head? with
-              | some root =>
-                checkImmortalRoot a.src root &&
-                  (root.params == c.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-              | none => false
-            | .error _ => false
-          | .error _ =>
-            if Recheck.OptReplay.isOptCertText certText then
-              match Recheck.OptReplay.OptReplayCert.ofText certText with
-              | .ok cert =>
-                match Recheck.OptReplay.runOpt cfg P cert with
-                | .ok a =>
-                  match a.roots.head? with
-                  | some root =>
-                    checkImmortalRoot a.front.src root &&
-                      (root.params == c.abiArity) &&
-                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                  | none => false
-                | .error _ => false
+          match route with
+          | .plain =>
+            match Recheck.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.run cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkImmortalRoot a.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
               | .error _ => false
-            else false
+            | .error _ => false
+          | .opt =>
+            match Recheck.OptReplay.OptReplayCert.ofText certText with
+            | .ok cert =>
+              match Recheck.OptReplay.runOpt cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkImmortalRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          | .rc | .rcOpt => false
         | .zeroRc =>
-          match Recheck.Cert.ofText certText with
-          | .ok cert =>
-            match Recheck.runWithContracts cfg P cert with
-            | .ok a =>
-              match a.roots.head? with
-              | some root =>
-                checkImmortalRoot a.src root &&
-                  (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
-                  (root.params == c.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-              | none => false
-            | .error _ => false
-          | .error _ =>
-            if Recheck.OptReplay.isOptCertText certText then
-              match Recheck.OptReplay.OptReplayCert.ofText certText with
-              | .ok cert =>
-                match Recheck.OptReplay.runOptWithContracts cfg P cert with
-                | .ok a =>
-                  match a.roots.head? with
-                  | some root =>
-                    checkImmortalRoot a.front.src root &&
-                      (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
-                      (root.params == c.abiArity) &&
-                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                  | none => false
-                | .error _ => false
+          match route with
+          | .plain =>
+            match Recheck.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.runWithContracts cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkImmortalRoot a.src root &&
+                    (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
               | .error _ => false
-            else false
+            | .error _ => false
+          | .opt =>
+            match Recheck.OptReplay.OptReplayCert.ofText certText with
+            | .ok cert =>
+              match Recheck.OptReplay.runOptWithContracts cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkImmortalRoot a.front.src root &&
+                    (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          | .rc | .rcOpt => false
         | .plainRc =>
-          match Recheck.RcReplay.Cert.ofText certText with
-          | .ok cert =>
-            match Recheck.RcReplay.runUnified cfg P cert with
-            | .ok a =>
-              match a.roots.head? with
-              | some root =>
-                checkPlainRcRoot a.front.src root &&
-                  (root.params == c.abiArity) &&
-                  (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-              | none => false
-            | .error _ => false
-          | .error _ =>
-            if Recheck.OptReplay.isRcOptCertText certText then
-              match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-              | .ok cert =>
-                match Recheck.OptReplay.runOptRc cfg P cert with
-                | .ok a =>
-                  match a.roots.head? with
-                  | some root =>
-                    checkPlainRcRoot a.front.src root &&
-                      (root.params == c.abiArity) &&
-                      (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                  | none => false
-                | .error _ => false
+          match route with
+          | .rc =>
+            match Recheck.RcReplay.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.RcReplay.runUnified cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkPlainRcRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
               | .error _ => false
-            else false
+            | .error _ => false
+          | .rcOpt =>
+            match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+            | .ok cert =>
+              match Recheck.OptReplay.runOptRc cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  checkPlainRcRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          | .plain | .opt => false
       else false
     | none => false
 
@@ -499,96 +527,103 @@ output of the relevance annotator over the kernel's acceptance
 (`inp.kernel.annotateChecked`) on the validated table (`Stage A`,
 `Recheck.checkCanonicalRelevance`). -/
 def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (certText : String) : Bool :=
+    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
   match policy with
   | .immortal | .zeroRc =>
-    match Recheck.Cert.ofText certText with
-    | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance
-    | .error _ =>
-      if Recheck.OptReplay.isOptCertText certText then
-        match Recheck.OptReplay.OptReplayCert.ofText certText with
-        | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-        | .error _ => false
-      else false
+    match route with
+    | .plain =>
+      match Recheck.Cert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance
+      | .error _ => false
+    | .opt =>
+      match Recheck.OptReplay.OptReplayCert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
+      | .error _ => false
+    | .rc | .rcOpt => false
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText certText with
-    | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-    | .error _ =>
-      if Recheck.OptReplay.isRcOptCertText certText then
-        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-        | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
-        | .error _ => false
-      else false
+    match route with
+    | .rc =>
+      match Recheck.RcReplay.Cert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
+      | .error _ => false
+    | .rcOpt =>
+      match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
+      | .error _ => false
+    | .plain | .opt => false
 
 /-- Verify that any decoded Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`,
 `@[bounded_stack]`) in `inp.kernel.rd` and written `@borrowed`/`@unique` ownership contracts
 (`Own.Plain.writtenHonouredE`, O1) hold on the verified artifact (`EM-0`). -/
 def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (certText : String) : Bool :=
+    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
   match policy with
   | .immortal | .zeroRc =>
-    match Recheck.Cert.ofText certText with
-    | .ok cert =>
-      match Recheck.run cfg inp.program cert with
-      | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
-      | .error _ => false
-    | .error _ =>
-      if Recheck.OptReplay.isOptCertText certText then
-        match Recheck.OptReplay.OptReplayCert.ofText certText with
-        | .ok cert =>
-          match Recheck.OptReplay.runOpt cfg inp.program cert with
-          | .ok a => (Recheck.OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
+    match route with
+    | .plain =>
+      match Recheck.Cert.ofText certText with
+      | .ok cert =>
+        match Recheck.run cfg inp.program cert with
+        | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
-      else false
+      | .error _ => false
+    | .opt =>
+      match Recheck.OptReplay.OptReplayCert.ofText certText with
+      | .ok cert =>
+        match Recheck.OptReplay.runOpt cfg inp.program cert with
+        | .ok a => (Recheck.OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
+        | .error _ => false
+      | .error _ => false
+    | .rc | .rcOpt => false
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText certText with
-    | .ok cert =>
-      match Recheck.RcReplay.runUnified cfg inp.program cert with
-      | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
-      | .error _ => false
-    | .error _ =>
-      if Recheck.OptReplay.isRcOptCertText certText then
-        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-        | .ok cert =>
-          match Recheck.OptReplay.runOptRc cfg inp.program cert with
-          | .ok a => (Recheck.OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
+    match route with
+    | .rc =>
+      match Recheck.RcReplay.Cert.ofText certText with
+      | .ok cert =>
+        match Recheck.RcReplay.runUnified cfg inp.program cert with
+        | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
-      else false
+      | .error _ => false
+    | .rcOpt =>
+      match Recheck.OptReplay.RcOptReplayCert.ofText certText with
+      | .ok cert =>
+        match Recheck.OptReplay.runOptRc cfg inp.program cert with
+        | .ok a => (Recheck.OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
+        | .error _ => false
+      | .error _ => false
+    | .plain | .opt => false
 
-/-- Extract the `TableCert` from a serialized certificate text according to policy. -/
-def tableCertOfText (policy : CompilePolicy) (certText : String) :
+/-- Extract the `TableCert` from the certificate of `route` (`ixcc/cert/1`, `ixcc/rc-cert/2`,
+`ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`). -/
+def tableCertOfText (policy : CompilePolicy) (route : Route) (certText : String) :
     Except String Src.Table.TableCert :=
   match policy with
   | .immortal | .zeroRc =>
-    match Recheck.Cert.ofText certText with
-    | .ok cert => .ok cert.table
-    | .error e =>
-      if Recheck.OptReplay.isOptCertText certText then
-        match Recheck.OptReplay.OptReplayCert.ofText certText with
-        | .ok cert => .ok cert.base.table
-        | .error oe => .error oe
-      else .error e.render
+    match route with
+    | .plain =>
+      match Recheck.Cert.ofText certText with
+      | .ok cert => .ok cert.table
+      | .error e => .error e.render
+    | .opt => (·.base.table) <$> Recheck.OptReplay.OptReplayCert.ofText certText
+    | .rc | .rcOpt => .error (routeMismatchText route policy)
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText certText with
-    | .ok cert => .ok cert.base.table
-    | .error e =>
-      if Recheck.OptReplay.isRcOptCertText certText then
-        match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-        | .ok cert => .ok cert.rc.base.table
-        | .error oe => .error oe
-      else .error e
+    match route with
+    | .rc =>
+      match Recheck.RcReplay.Cert.ofText certText with
+      | .ok cert => .ok cert.base.table
+      | .error e => .error e
+    | .rcOpt => (·.rc.base.table) <$> Recheck.OptReplay.RcOptReplayCert.ofText certText
+    | .plain | .opt => .error (routeMismatchText route policy)
 
 /-- Verify the seed closure `S = {target} ∪ theorems(table)` for `certText` via
 the pure logical certified kernel entry `Ix.Kernel.Admission.checkBytes` under
 committed `preludeFor` and committed `defaultBinding`, plus `N5` mode checking
 (`KF-4` + `SP-0`). -/
 def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
-    (policy : CompilePolicy) (certText : String)
+    (policy : CompilePolicy) (route : Route) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except String (Σ tc : Src.Table.TableCert, ClosureAccepted inp target tc limits) := do
-  let tc ← tableCertOfText policy certText
+  let tc ← tableCertOfText policy route certText
   let acc ← checkSeedClosure inp target tc limits
   pure ⟨tc, acc⟩
 
@@ -602,7 +637,7 @@ annotation is canonical over the kernel (`Stage A`), and whose Ixon v5
 
 Cannot be constructed for a fabricated `Src.Program` carrying bogus theorem proofs. -/
 structure KernelAccepted (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (certText : String) where
+    (route : Route) (certText : String) where
   envBytes : ByteArray
   equations : Lean.Json
   inp : Recheck.Input
@@ -612,25 +647,25 @@ structure KernelAccepted (cfg : Recheck.Config) (P : Src.Program) (c : CompileCl
   roleEq : inp.env.bindingAddress = c.roleTable
   tableCert : Src.Table.TableCert
   closure : ClosureAccepted inp c.target tableCert Src.KernelFront.defaultLimits
-  closureOk : checkCertSeedClosure inp c.target c.policy certText = .ok ⟨tableCert, closure⟩
-  canonRel : checkCertCanonicalRelevance cfg inp c.policy certText = true
-  defAsserts : checkCertDefAsserts cfg inp c.policy certText = true
+  closureOk : checkCertSeedClosure inp c.target c.policy route certText = .ok ⟨tableCert, closure⟩
+  canonRel : checkCertCanonicalRelevance cfg inp c.policy route certText = true
+  defAsserts : checkCertDefAsserts cfg inp c.policy route certText = true
 
 /-- Construct a `KernelAccepted` witness from raw `.ixe` environment bytes,
 sidecar equations JSON, claim, and serialized certificate (`KF-4` + `FE-4`). -/
 def kernelAcceptedOfBytes (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
-    (c : CompileClaim) (certText : String) :
-    Except String (Σ inp : Recheck.Input, KernelAccepted cfg inp.program c certText) :=
+    (c : CompileClaim) (route : Route) (certText : String) :
+    Except String (Σ inp : Recheck.Input, KernelAccepted cfg inp.program c route certText) :=
   match hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
   | .error e => .error e.render
   | .ok inp =>
     if henv : inp.env.root = c.env then
       if hrole : inp.env.bindingAddress = c.roleTable then
-        match hcl : checkCertSeedClosure inp c.target c.policy certText with
+        match hcl : checkCertSeedClosure inp c.target c.policy route certText with
         | .error e => .error e
         | .ok ⟨tc, acc⟩ =>
-          if hrel : checkCertCanonicalRelevance cfg inp c.policy certText = true then
-            if hass : checkCertDefAsserts cfg inp c.policy certText = true then
+          if hrel : checkCertCanonicalRelevance cfg inp c.policy route certText = true then
+            if hass : checkCertDefAsserts cfg inp c.policy route certText = true then
               .ok ⟨inp, {
                 envBytes, equations, inp
                 ingressOk := hing
@@ -652,14 +687,15 @@ def kernelAcceptedOfBytes (cfg : Recheck.Config) (envBytes : ByteArray) (equatio
 witness (`FE-4`), gating program-level verification on certified logical kernel
 acceptance of `S = {target} ∪ theorems(table)`. -/
 def verifyProgramChecked (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (certText : String) (_hk : KernelAccepted cfg P c certText) : Bool :=
-  verifyProgram cfg P c certText
+    (route : Route) (certText : String) (_hk : KernelAccepted cfg P c route certText) : Bool :=
+  verifyProgram cfg P c route certText
 
 /-- Check a `CompileClaim` against a `Src.Program` backed by a `KernelAccepted`
 witness (`FE-4`). -/
 def checkClaimProgramChecked (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (certText : String) (hk : KernelAccepted cfg P c certText) : Except String Unit := do
-  unless verifyProgramChecked cfg P c certText hk do
+    (route : Route) (certText : String) (hk : KernelAccepted cfg P c route certText) :
+    Except String Unit := do
+  unless verifyProgramChecked cfg P c route certText hk do
     throw "CompileClaim.checkClaimProgramChecked: claim verification failed"
 
 /-- Verify a `CompileClaim` from raw `.ixe` environment bytes, sidecar equations
@@ -673,15 +709,15 @@ committed `defaultBinding`, and `N5` `IxCK.Resource.check`;
 `checkCertCanonicalRelevance` validates canonical relevance (`Stage A`); and
 `checkCertDefAsserts` enforces decoded Ixon v5 `Definition.asserts` (`EM-0`). -/
 def verifyBytes (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
-    (c : CompileClaim) (certText : String) : Bool :=
+    (c : CompileClaim) (route : Route) (certText : String) : Bool :=
   let roots := selectTargetRoots cfg equations c.target
   match Recheck.ingress envBytes equations roots with
   | .ok inp =>
     (inp.env.root == c.env && inp.env.bindingAddress == c.roleTable) &&
-      (checkCertSeedClosure inp c.target c.policy certText).isOk &&
-      checkCertCanonicalRelevance cfg inp c.policy certText &&
-      checkCertDefAsserts cfg inp c.policy certText &&
-      verifyProgram cfg inp.program c certText
+      (checkCertSeedClosure inp c.target c.policy route certText).isOk &&
+      checkCertCanonicalRelevance cfg inp c.policy route certText &&
+      checkCertDefAsserts cfg inp c.policy route certText &&
+      verifyProgram cfg inp.program c route certText
   | .error _ => false
 
 /-- Produce `(claim, certText, elfBytes)` from `Recheck.Input` and `Compiler.RcMode`
@@ -771,23 +807,23 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
 /-- Check a `CompileClaim` against a `Src.Program` (precondition: ingested, or passed
 `Recheck.checkSrc`, as for `Recheck.run`) and serialized certificate. -/
 def checkClaimProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (certText : String) : Except String Unit := do
-  unless verifyProgram cfg P c certText do
+    (route : Route) (certText : String) : Except String Unit := do
+  unless verifyProgram cfg P c route certText do
     throw "CompileClaim.checkClaimProgram: claim verification failed"
 
 /-- Check a `CompileClaim` from raw `.ixe` environment bytes, sidecar equations JSON,
 and serialized certificate `certText`. -/
 def checkClaim (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
-    (c : CompileClaim) (certText : String) : Except String Unit := do
-  unless verifyBytes cfg envBytes equations c certText do
+    (c : CompileClaim) (route : Route) (certText : String) : Except String Unit := do
+  unless verifyBytes cfg envBytes equations c route certText do
     throw "CompileClaim.checkClaim: byte-level claim verification failed"
 
 theorem checkClaim_ok_iff {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String} :
-    checkClaim cfg envBytes equations c certText = .ok () ↔
-      verifyBytes cfg envBytes equations c certText = true := by
+    {equations : Lean.Json} {c : CompileClaim} {route : Route} {certText : String} :
+    checkClaim cfg envBytes equations c route certText = .ok () ↔
+      verifyBytes cfg envBytes equations c route certText = true := by
   unfold checkClaim
-  cases verifyBytes cfg envBytes equations c certText <;> simp [pure, Except.pure]
+  cases verifyBytes cfg envBytes equations c route certText <;> simp [pure, Except.pure]
 
 /-- Construct a `CompileClaim` from raw `.ixe` environment bytes and sidecar equations JSON
 in a single ingress + compilation pass without redundant re-ingress or double recheck. -/

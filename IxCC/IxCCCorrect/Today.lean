@@ -78,7 +78,8 @@ theorem LoadedFile.toLoaded {f : Frame} {object : ByteArray} (c : Checked f obje
 /-- `CompileClaim.verifyProgram` accepts only a program whose first root is the
 claim's target. -/
 theorem verifyProgram_target {cfg : Recheck.Config} {P : Src.Program} {c : CompileClaim}
-    {certText : String} (h : CompileClaim.verifyProgram cfg P c certText = true) :
+    {route : X86.Exe.Cert.Route} {certText : String}
+    (h : CompileClaim.verifyProgram cfg P c route certText = true) :
     ∃ rootId, P.roots.head? = some (c.target, rootId) := by
   unfold CompileClaim.verifyProgram at h
   rw [Bool.and_eq_true] at h

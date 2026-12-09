@@ -243,8 +243,8 @@ def verifierSidecar (a : Assert) : IO (Array String) := do
   let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
   let (claim, cert, _) ← IO.ofExcept ((CompileClaim.produce {} inp).mapError (·.render))
   expect a (contains cert "\"eqn\"") "verifier's sidecar: the certificate has no eqn entry (the test would show nothing)"
-  expect a (CompileClaim.verifyBytes {} bs json claim cert) "verifier's sidecar: refused under its own sidecar"
-  expect a (!CompileClaim.verifyBytes {} bs (json.setObjVal! "equations" (.arr #[])) claim cert)
+  expect a (CompileClaim.verifyBytes {} bs json claim claim.policy.stdRoute cert) "verifier's sidecar: refused under its own sidecar"
+  expect a (!CompileClaim.verifyBytes {} bs (json.setObjVal! "equations" (.arr #[])) claim claim.policy.stdRoute cert)
     "verifier's sidecar: accepted under a sidecar without the proposals its eqn entries need"
   return #["verifier's sidecar: a claim with eqn entries refused under a sidecar without their proposals"]
 
@@ -337,8 +337,8 @@ def tamperedSidecar (a : Assert) : IO (Array String) := do
   let some c2 := inpO.program.lookup main | throw (IO.userError "tampered sidecar: no main")
   expect a (c1 != c2) "tampered sidecar: the numbering did not move (the test would show nothing)"
   let (claim, cert, _) ← IO.ofExcept ((CompileClaim.produce {} inp).mapError (·.render))
-  expect a (CompileClaim.verifyBytes {} bs mine claim cert) "tampered sidecar: the claim is refused under its own sidecar"
-  expect a (!CompileClaim.verifyBytes {} bs other claim cert)
+  expect a (CompileClaim.verifyBytes {} bs mine claim claim.policy.stdRoute cert) "tampered sidecar: the claim is refused under its own sidecar"
+  expect a (!CompileClaim.verifyBytes {} bs other claim claim.policy.stdRoute cert)
     "tampered sidecar: the claim is accepted under a sidecar that reaches other records"
   return #[s!"tampered sidecar: main is constant {c1} under its sidecar, {c2} under the other"]
 

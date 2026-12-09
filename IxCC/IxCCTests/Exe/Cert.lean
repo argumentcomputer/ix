@@ -839,14 +839,14 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a (Recheck.OptReplay.isOptCertText optCertText)
     "default --opt fib executable carries ixcc/opt-cert/1 certificate"
   let cfgOpt : Recheck.Config := ({ names := vFib.rootNames } : Recheck.Config).forInput inp
-  expect a (CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim optCertText)
+  expect a (CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim payload.route optCertText)
     "CompileClaim.verifyBytes accepts default --opt fib claim with KF-4 + SP-0 + N5"
-  let hkOpt := CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim optCertText
+  let hkOpt := CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim payload.route optCertText
   expect a hkOpt.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on default --opt fib"
   let bogusOptCert := optCertText ++ " bogus"
-  expect a (!CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim bogusOptCert)
+  expect a (!CompileClaim.verifyBytes cfgOpt envBytes eqJson vFib.claim payload.route bogusOptCert)
     "FE-4: tampered --opt certText refused by verifyBytes"
-  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim bogusOptCert).isOk)
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgOpt envBytes eqJson vFib.claim payload.route bogusOptCert).isOk)
     "FE-4: tampered --opt certText yields no KernelAccepted witness"
   -- 6b. Default `--opt` + `--rc on` executable (`fibRcBytes`, `"ixcc/rc-opt-cert/1"`)
   let (_, rcOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibRcBytes).mapError (·.render))
@@ -855,14 +855,14 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a (Recheck.OptReplay.isRcOptCertText rcOptCertText)
     "default --opt --rc on fib executable carries ixcc/rc-opt-cert/1 certificate"
   let cfgRcOpt : Recheck.Config := ({ names := vFibRc.rootNames } : Recheck.Config).forInput inp
-  expect a (CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptCertText)
+  expect a (CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route rcOptCertText)
     "CompileClaim.verifyBytes accepts default --opt --rc on fib claim with KF-4 + SP-0 + N5"
-  let hkRcOpt := CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptCertText
+  let hkRcOpt := CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route rcOptCertText
   expect a hkRcOpt.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on --opt --rc on fib"
   let bogusRcOptCert := rcOptCertText ++ " bogus"
-  expect a (!CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim bogusRcOptCert)
+  expect a (!CompileClaim.verifyBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route bogusRcOptCert)
     "FE-4: tampered --rc on --opt certText refused by verifyBytes"
-  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim bogusRcOptCert).isOk)
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route bogusRcOptCert).isOk)
     "FE-4: tampered --rc on --opt certText yields no KernelAccepted witness"
   -- 6c. Unoptimized `--no-opt` executable (`fibNoOptBytes`, `"ixcc/cert/1"`)
   let fibNoOptExe := work / "fib_noopt_cert"
@@ -879,15 +879,15 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a (!Recheck.OptReplay.isOptCertText certText)
     "--no-opt fib executable carries standard ixcc/cert/1 certificate"
   let cfg : Recheck.Config := ({ names := vFibNoOpt.rootNames } : Recheck.Config).forInput inp
-  expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim certText)
+  expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route certText)
     "CompileClaim.verifyBytes accepts --no-opt fib claim with KF-4 + SP-0 + N5"
-  let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim certText
+  let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route certText
   expect a hk.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on --no-opt fib"
   -- FE-4 negative control: tampered certText with bogus theorem / corrupted proof cannot pass verifyBytes!
   let bogusCert := certText ++ " bogus"
-  expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert)
+  expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route bogusCert)
     "FE-4: tampered --no-opt certText refused by verifyBytes"
-  expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim bogusCert).isOk)
+  expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route bogusCert).isOk)
     "FE-4: tampered --no-opt certText yields no KernelAccepted witness"
   -- KF-4 negative control: tampered role table binding a role to a non-default address is refused!
   let defBinding ← IO.ofExcept (Ix.Kernel.Admission.defaultBinding.mapError fun _ => "defaultBinding")

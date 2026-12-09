@@ -652,9 +652,12 @@ def verifyBytes (sip : Ring0Sip) (envBytes : ByteArray) (equations : Lean.Json) 
   | .error _ => false
   | .ok input =>
     (input.env.root == sip.claim.env && input.env.bindingAddress == sip.claim.roleTable) &&
-    (CompileClaim.checkCertSeedClosure input sip.claim.target sip.claim.policy sip.certText).isOk &&
-    CompileClaim.checkCertCanonicalRelevance sip.cfg input sip.claim.policy sip.certText &&
-    CompileClaim.checkCertDefAsserts sip.cfg input sip.claim.policy sip.certText &&
+    (CompileClaim.checkCertSeedClosure input sip.claim.target sip.claim.policy
+      sip.claim.policy.stdRoute sip.certText).isOk &&
+    CompileClaim.checkCertCanonicalRelevance sip.cfg input sip.claim.policy
+      sip.claim.policy.stdRoute sip.certText &&
+    CompileClaim.checkCertDefAsserts sip.cfg input sip.claim.policy
+      sip.claim.policy.stdRoute sip.certText &&
     sip.verifyProgram input.program
 
 end Ring0Sip

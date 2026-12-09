@@ -1946,12 +1946,12 @@ theorem fuelMetered_terminates {text : ByteArray} {R : SipRegion}
 `.text` size. -/
 theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
     u.verifyProgram P = true ↔
-      CompileClaim.verifyProgram u.cfg P u.claim u.certText = true ∧
+      CompileClaim.verifyProgram u.cfg P u.claim u.claim.policy.stdRoute u.certText = true ∧
       (match u.toRing0Sip.verifiedTextSize? P with
        | some textSize => checkUpperCanonical (u.sipRegion textSize)
        | none => false) = true := by
   unfold UpperHalfSip.verifyProgram UpperHalfSip.toRing0Sip Ring0Sip.verifyProgramWithTextSize?
-    CompileClaim.verifyProgram Ring0Sip.verifiedTextSize?
+    CompileClaim.verifyProgram CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
   cases hwf : u.claim.checkWellFormed
   · simp
   · simp only [Bool.true_and, ite_true]
@@ -2086,7 +2086,7 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
         simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
       | ok cert =>
         obtain ⟨a, _, _, _, _, _, _, hrun, _⟩ :=
-          CompileClaim.verifyProgram_immortal_sound_std hpol hcert hclaimVer
+          CompileClaim.verifyProgram_immortal_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
@@ -2099,7 +2099,7 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
         simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
       | ok cert =>
         obtain ⟨a, _, _, _, _, _, _, hrunC, hrun, _⟩ :=
-          CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert hclaimVer
+          CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
@@ -2112,7 +2112,7 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
         simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
       | ok cert =>
         obtain ⟨a, _, _, _, _, _, _, hrun, _⟩ :=
-          CompileClaim.verifyProgram_plainRc_sound_std hpol hcert hclaimVer
+          CompileClaim.verifyProgram_plainRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun

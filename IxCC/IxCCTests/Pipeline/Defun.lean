@@ -264,8 +264,8 @@ def certifiedBoth (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) (root
         s!"{l}: a specialisation decision or an inline round with both disabled"
       expect a changed s!"{l}: the closures step left the program unchanged"
     let (claim, certText, _) ← ofErr s!"{l}: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
-    expect a (CompileClaim.verifyProgram cfg inp.program claim certText) s!"{l}: verifyProgram refuses the claim"
-    expect a (CompileClaim.verifyBytes cfg bytes json claim certText) s!"{l}: verifyBytes refuses the claim"
+    expect a (CompileClaim.verifyProgram cfg inp.program claim claim.policy.stdRoute certText) s!"{l}: verifyProgram refuses the claim"
+    expect a (CompileClaim.verifyBytes cfg bytes json claim claim.policy.stdRoute certText) s!"{l}: verifyBytes refuses the claim"
     line := line ++ s!" {sched}: certified, {if changed then "P8 ran" else "first order before P8"}, \
       claim ({policyName claim.policy}) verified;"
     if let some nt := native then
@@ -464,11 +464,11 @@ def certified (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO Stri
   let cfg : Config := {}
   let (claim, certText, _) ← ofErr "composeClosure: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
   expect a (claim.abiArity == 2) s!"composeClosure: the claim's arity is {claim.abiArity}"
-  expect a (CompileClaim.verifyProgram cfg inp.program claim certText)
+  expect a (CompileClaim.verifyProgram cfg inp.program claim claim.policy.stdRoute certText)
     "composeClosure: verifyProgram refuses the claim"
   let bytes ← IO.FS.readBinFile declineIxe
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile declineEqs))
-  expect a (CompileClaim.verifyBytes cfg bytes json claim certText)
+  expect a (CompileClaim.verifyBytes cfg bytes json claim claim.policy.stdRoute certText)
     "composeClosure: verifyBytes refuses the claim"
   return line ++ "; its compile claim (arity 2) verifies on the program and on the bytes"
 
@@ -611,8 +611,8 @@ def applyArgSurfaces (a : Assert) (t : Compiler.Tools) : IO String := do
     { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal,
       abiArity := r.params, elfHash := Ixon.Address.blake3Pure art.object }
   let text := cert.toText
-  expect a (!CompileClaim.verifyProgram {} inp.program claim text) "applyArg: verifyProgram accepts the claim"
-  expect a (!CompileClaim.verifyBytes {} bytes json claim text) "applyArg: verifyBytes accepts the claim"
+  expect a (!CompileClaim.verifyProgram {} inp.program claim claim.policy.stdRoute text) "applyArg: verifyProgram accepts the claim"
+  expect a (!CompileClaim.verifyBytes {} bytes json claim claim.policy.stdRoute text) "applyArg: verifyBytes accepts the claim"
   return s!"applyArg: refused with rt.fnparam by ixcc compile (with and without --exe), the producer and \
     CompileClaim.produce under each RC mode; with an unchecked producer's certificate the recheck path builds \
     the object, the executables refuse it (exe.params) and verifyProgram and verifyBytes refuse a claim naming it"

@@ -195,7 +195,7 @@ def aloneCases (a : Assert) : IO (Array String) := do
         { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal
           abiArity := 0
           elfHash := Ixon.Address.blake3Pure art.object }
-      expect a (CompileClaim.verifyBytes cfg bs json claim cert.toText)
+      expect a (CompileClaim.verifyBytes cfg bs json claim claim.policy.stdRoute cert.toText)
         s!"{label}: verifyBytes refused the claim"
   return lines
 
@@ -252,7 +252,7 @@ def illTyped (a : Assert) : IO String := do
   let claim : CompileClaim :=
     { env := decoded.root, roleTable := decoded.bindingAddress, target := main
       policy := .immortal, abiArity := 0, elfHash := Ixon.Address.blake3Pure (ByteArray.mk #[0]) }
-  expect a (!CompileClaim.verifyBytes {} bs json claim "") "ill-typed: verifyBytes accepted a claim"
+  expect a (!CompileClaim.verifyBytes {} bs json claim claim.policy.stdRoute "") "ill-typed: verifyBytes accepted a claim"
   return "ill-typed main : E := F.c₁: the kernel declines the closure at ingress, and verifyBytes \
     refuses a claim naming it"
 

@@ -175,14 +175,14 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
       cases h
       have hkf4 : checkCertSeedClosure inp claim.target .immortal .opt certText limits =
           .ok ⟨cert.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText
+        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
         simp only [hcert, Functor.map, Except.map]
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .immortal .opt certText = true := by
-        unfold checkCertCanonicalRelevance
+        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
         simp only [hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .immortal .opt certText = true := by
-        unfold checkCertDefAsserts
+        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
         simp only [hcert, hrun]
         exact hass
       have hrep : replayArtifact cfg inp.program .immortal .opt certText = .ok optArt.toRecheckArtifact := by
@@ -234,7 +234,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
       obtain ⟨optArt, hrun, hpure⟩ := except_bind_ok hrep'
       cases hpure
       have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText at hkf4
+        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
         simp only [hcert, Functor.map, Except.map] at hkf4
         obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
         cases h1
@@ -242,10 +242,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         exact ⟨cl', hcl'⟩
       obtain ⟨cl', hcl⟩ := hclEx
       have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
-        unfold checkCertCanonicalRelevance at hrel
+        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
         simp only [hcert] at hrel; exact hrel
       have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
-        unfold checkCertDefAsserts at hass
+        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
         simp only [hcert, hrun] at hass
         exact hass
       have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
@@ -440,13 +440,13 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
       have hrun := (OptReplay.runOptWithContracts_parts hrunW).1
       have hkf4 : checkCertSeedClosure inp claim.target .zeroRc .opt certText limits =
           .ok ⟨cert.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText
+        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
         simp only [hcert, Functor.map, Except.map]
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .zeroRc .opt certText = true := by
-        unfold checkCertCanonicalRelevance; simp only [hcert]; exact hrel
+        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance; simp only [hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .zeroRc .opt certText = true := by
-        unfold checkCertDefAsserts
+        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
         simp only [hcert, hrun]
         exact hass
       have hrep : replayArtifact cfg inp.program .zeroRc .opt certText = .ok optArt.toRecheckArtifact := by
@@ -512,7 +512,7 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         subst hrep''
         have hrun := (OptReplay.runOptWithContracts_parts hrunW).1
         have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
-          unfold checkCertSeedClosure tableCertOfText at hkf4
+          unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
           simp only [hcert, Functor.map, Except.map] at hkf4
           obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
           cases h1
@@ -520,10 +520,10 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
           exact ⟨cl', hcl'⟩
         obtain ⟨cl', hcl⟩ := hclEx
         have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
-          unfold checkCertCanonicalRelevance at hrel
+          unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
           simp only [hcert] at hrel; exact hrel
         have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
-          unfold checkCertDefAsserts at hass
+          unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
           simp only [hcert, hrun] at hass
           exact hass
         have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
@@ -744,13 +744,13 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
       cases h
       have hkf4 : checkCertSeedClosure inp claim.target .plainRc .rcOpt certText limits =
           .ok ⟨cert.rc.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText
+        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
         simp only [hcert, Functor.map, Except.map]
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .plainRc .rcOpt certText = true := by
-        unfold checkCertCanonicalRelevance; simp only [hcert]; exact hrel
+        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance; simp only [hcert]; exact hrel
       have hass' : checkCertDefAsserts cfg inp .plainRc .rcOpt certText = true := by
-        unfold checkCertDefAsserts
+        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
         simp only [hcert, hrunR]
         exact hass
       have hrep : replayArtifact cfg inp.program .plainRc .rcOpt certText = .ok rcOptArt.toRecheckArtifact := by
@@ -802,7 +802,7 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
       obtain ⟨rcOptArt, hrunR, hpure⟩ := except_bind_ok hrep'
       cases hpure
       have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText at hkf4
+        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
         simp only [hcert, Functor.map, Except.map] at hkf4
         obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
         cases h1
@@ -810,10 +810,10 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
         exact ⟨cl', hcl'⟩
       obtain ⟨cl', hcl⟩ := hclEx
       have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance = true := by
-        unfold checkCertCanonicalRelevance at hrel
+        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
         simp only [hcert] at hrel; exact hrel
       have hass' : (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk = true := by
-        unfold checkCertDefAsserts at hass
+        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
         simp only [hcert, hrunR] at hass
         exact hass
       have hfld : checkRcOptClaimFields inp.program claim rcOptArt = true := by

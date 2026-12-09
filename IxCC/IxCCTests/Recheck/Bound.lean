@@ -38,9 +38,9 @@ def run (a : Assert) : IO (Array String) := do
     expect a (benv.isBound && !uenv.isBound && bc.env == benv.root && uenv.root == benv.root &&
         bc.roleTable == benv.bindingAddress && bc.roleTable.isSome)
       s!"{label}: the claim names the closure's root and its role table"
-    expect a (CompileClaim.verifyBytes cfg bb bj bc bcert)
+    expect a (CompileClaim.verifyBytes cfg bb bj bc bc.policy.stdRoute bcert)
       s!"{label}: verifyBytes refused the role-bound claim"
-    expect a ((CompileClaim.checkClaim cfg bb bj bc bcert).toOption.isSome)
+    expect a ((CompileClaim.checkClaim cfg bb bj bc bc.policy.stdRoute bcert).toOption.isSome)
       s!"{label}: checkClaim refused the role-bound claim"
     -- the unbound envelope: refused at ingress by the kernel, as unbound
     let r := Recheck.ingress ub bj [root]
@@ -53,9 +53,9 @@ def run (a : Assert) : IO (Array String) := do
     expect a (CompileClaim.makeClaim cfg ub bj matches .error _)
       s!"{label}: makeClaim accepted the unbound envelope"
     let unboundClaim := { bc with roleTable := none }
-    expect a (!CompileClaim.verifyBytes cfg bb bj unboundClaim bcert &&
-      !CompileClaim.verifyBytes cfg ub bj bc bcert &&
-      !CompileClaim.verifyBytes cfg ub bj unboundClaim bcert)
+    expect a (!CompileClaim.verifyBytes cfg bb bj unboundClaim unboundClaim.policy.stdRoute bcert &&
+      !CompileClaim.verifyBytes cfg ub bj bc bc.policy.stdRoute bcert &&
+      !CompileClaim.verifyBytes cfg ub bj unboundClaim unboundClaim.policy.stdRoute bcert)
       s!"{label}: a claim naming no role table, or the unbound envelope, was accepted"
     lines := lines.push s!"{label}: root {benv.root}, role table {(bc.roleTable.map toString).getD "-"}, \
       object {bobj.size} bytes; the unbound envelope refused at ingress"
