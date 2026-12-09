@@ -7,6 +7,7 @@ import IxCC.Lir.Opt.IfConv
 import IxCC.Lir.Opt.MergeJump
 import IxCC.Lir.Opt.SinkLoad
 import IxCC.Lir.Opt.GuardPeel
+import IxCC.Lir.Opt.Trace
 import IxCC.Lir.WellFormed
 
 /-!
@@ -359,12 +360,6 @@ def mergeJumpFuncLoop : Nat → Program → FunId → Program
               match mergeJumpSite p fi a b with
               | none => p
               | some p1 => mergeJumpFuncLoop fuel p1 fi
-
-/-- Split critical edges in function `fi` only (preserving exact clock and interface). -/
-def splitCriticalEdgesAt (p : Program) (fi : FunId) : Program :=
-  match p.funcs[fi]? with
-  | none => p
-  | some F => { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
 
 /-- Coalesce forward jump chains in function `fi`, split any temporary critical edges, prune dead
 stubs via `runPruneAt`, and return `p` unchanged if the result is not well-formed. -/

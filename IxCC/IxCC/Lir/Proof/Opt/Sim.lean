@@ -2459,7 +2459,7 @@ theorem SameIfaceAt.trans {p q r : Program} {fi : FunId}
     (h1 : SameIfaceAt p q fi) (h2 : SameIfaceAt q r fi) : SameIfaceAt p r fi :=
   ⟨h1.1.trans h2.1, fun fj hne => (h2.2 fj hne).trans (h1.2 fj hne)⟩
 
-private theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
+theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
     (hF : p.funcs[fi]? = some F)
     (hc : F'.conv = F.conv) (hp : F'.params = F.params) (hr : F'.results = F.results) :
     SameIface p { p with funcs := p.funcs.set! fi F' } := by
@@ -2824,6 +2824,10 @@ private theorem localOptPair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size
   · exact .inl h.1
   · exact .inr h
 
+private theorem getElem?_map_range {α : Type} (n : Nat) (f : Nat → α) {i : Nat} (h : i < n) :
+    ((List.range n).toArray.map f)[i]? = some (f i) := by
+  rw [Array.getElem?_map, List.getElem?_toArray, List.getElem?_range h]; rfl
+
 /-- `runLocal p` passes the trusted validator under `localPlan p`. -/
 theorem runLocal_check (p : Program) :
     checkProgramWithPlan p (Lir.Opt.runLocal p) (Lir.Opt.localPlan p) = true := by
@@ -2834,9 +2838,9 @@ theorem runLocal_check (p : Program) :
   have hlt := List.mem_range.1 hfi
   have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hlt
   have hq : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1)[fi]? =
-      some (localOptPair p fi).1 := by simp [hlt]
+      some (localOptPair p fi).1 := getElem?_map_range _ _ hlt
   have hpl : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2)[fi]? =
-      some (localOptPair p fi).2 := by simp [hlt]
+      some (localOptPair p fi).2 := getElem?_map_range _ _ hlt
   rw [hpf, hq, hpl]
   rcases localOptPair_cases p fi hlt with ⟨h1, h2⟩ | ⟨pl, h2, hc, _⟩
   · rw [h2, h1]; exact beq_self_eq_true _
@@ -3177,7 +3181,7 @@ private theorem unrollClock_ge : ∀ n k, k ≤ unrollClock n k
 
 /-! ## Single-function `SameIfaceAt` helpers for all structural sites -/
 
-private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
+theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
     (h : inlineTailSite p fi blk = some q) : SameIfaceAt p q fi := by
   unfold inlineTailSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3200,7 +3204,7 @@ private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : L
                   · cases h
           | _ => simp [ht] at h
 
-private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
+theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
     (h : inlineCallSite p fi blk pos = some q) : SameIfaceAt p q fi := by
   unfold inlineCallSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3226,7 +3230,7 @@ private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos
               | _ => cases h
           | none => simp [hpos] at h
 
-private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
+theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
     {oddParams : List VReg} (h : versionOddFuncSite p fi oddParams = some q) : SameIfaceAt p q fi := by
   unfold versionOddFuncSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3237,7 +3241,7 @@ private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
       · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
       · cases h
 
-private theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
+theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
     {idxs : List Nat} {outers : List VReg}
     (h : versionOddLoopSite p fi hLbl idxs outers = some q) : SameIfaceAt p q fi := by
   unfold versionOddLoopSite at h
@@ -3265,7 +3269,7 @@ private theorem buildIfConvFunc_iface (F : Func) (b : Label) (armT armF : Diamon
       cases (armT.failRes?.orElse fun _ => armF.failRes?) <;> exact ⟨rfl, rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl⟩
 
-private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
+theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
     (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi := by
   unfold ifConvDiamondSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3293,7 +3297,7 @@ private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : 
                       · cases h
           | _ => simp [ht] at h
 
-private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
+theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
     (h : unrollLoopSite p fi hLbl U = some q) : SameIfaceAt p q fi := by
   unfold unrollLoopSite at h
   split at h
@@ -3310,7 +3314,7 @@ private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : 
             · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
             · cases h
 
-private theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
+theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
     (h : mergeJumpSite p fi a b = some q) : SameIfaceAt p q fi := by
   unfold mergeJumpSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3405,7 +3409,7 @@ theorem mergeJumpFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
                 (mergeJumpSite_sim hm args mem ctx)
                 (mergeJumpFuncLoop_sim fuel p1 fi args mem ctx)
 
-private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
+theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (splitCriticalEdgesAt p fi) fi := by
   unfold splitCriticalEdgesAt
   cases hF : p.funcs[fi]? with
@@ -3420,7 +3424,7 @@ private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
         unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
       exact sameIfaceAt_of_set hF hconv hparams hres
 
-private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
+theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id
       (fun k => eval p k args mem ctx)
@@ -3486,7 +3490,7 @@ private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
               hruns₂.eq (hlock.reaches (hruns₁ k) hst hrel0)
             exact Or.inl (heq.trans hk)
 
-private theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
+theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
     splitCriticalEdgesAt { p with main := g } fi = { splitCriticalEdgesAt p fi with main := g } := by
   unfold splitCriticalEdgesAt
   cases p.funcs[fi]? <;> rfl
@@ -3608,7 +3612,7 @@ theorem mergeJumpPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Pro
           (mergeJumpAt_sim p fi args mem ctx)
           (mergeJumpPassLoop_sim fuel (doneFns.insert fi) (mergeJumpAt p fi) args mem ctx)
 
-private theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
+theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
     {x : VReg} {w : Width} {ext : Ext} {addr : Addr} {t1 : Label} {inSub1 : Array Bool}
     {t2? : Option (Label × VReg)} {inSub2 : Array Bool}
     (h : sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2 = some q) :
@@ -4411,7 +4415,7 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
           · exact SameIface.refl p
         · exact SameIface.refl p
 
-private theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
+theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
     (hsm : stripMine4LoopSite p fi ph h b ivIdx step = some q) : SameIface p q := by
   unfold stripMine4LoopSite at hsm
   cases hpfi : p.funcs[fi]? with
@@ -4687,7 +4691,7 @@ private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
               rw [hck, hwf]
               split <;> rfl
 
-private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
+theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
     inlineTailSite { p with main := g } fi blk =
       (inlineTailSite p fi blk).map fun q => { q with main := g } := by
   cases p with
@@ -4712,7 +4716,7 @@ private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Labe
                       split <;> rfl
               | _ => rfl
 
-private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
+theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
     inlineCallSite { p with main := g } fi blk pos =
       (inlineCallSite p fi blk pos).map fun q => { q with main := g } := by
   cases p with
@@ -4740,7 +4744,7 @@ private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : 
                   | _ => rfl
               | none => rfl
 
-private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
+theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
     (oddParams : List VReg) :
     versionOddFuncSite { p with main := g } fi oddParams =
       (versionOddFuncSite p fi oddParams).map fun q => { q with main := g } := by
@@ -4754,7 +4758,7 @@ private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
           dsimp only
           split <;> rfl
 
-private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
+theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
     (idxs : List Nat) (outers : List VReg) :
     versionOddLoopSite { p with main := g } fi hLbl idxs outers =
       (versionOddLoopSite p fi hLbl idxs outers).map fun q => { q with main := g } := by
@@ -4772,7 +4776,7 @@ private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl :
               dsimp only
               split <;> rfl
 
-private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
+theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
     ifConvDiamondSite { p with main := g } fi b =
       (ifConvDiamondSite p fi b).map fun q => { q with main := g } := by
   cases p with
@@ -4800,7 +4804,7 @@ private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Lab
                           split <;> rfl
               | _ => rfl
 
-private theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
+theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
     unrollLoopSite { p with main := g } fi hLbl U =
       (unrollLoopSite p fi hLbl U).map fun q => { q with main := g } := by
   cases p with
@@ -4855,7 +4859,7 @@ private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program)
     findNextUnrollSite doneFns { p with main := g } = findNextUnrollSite doneFns p := by
   cases p; unfold findNextUnrollSite; rfl
 
-private theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
+theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
     mergeJumpSite { p with main := g } fi a b =
       (mergeJumpSite p fi a b).map fun q => { q with main := g } := by
   cases p with
@@ -5183,7 +5187,7 @@ private theorem sameFuncs_withMain (p q : Program) (g : FunId) :
 private theorem diffFuncs_withMain (p q : Program) (g : FunId) :
     diffFuncs { p with main := g } { q with main := g } = diffFuncs p q := rfl
 
-private theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
+theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
     stripMine4LoopSite { p with main := g } fi ph h b ivIdx step =
       (stripMine4LoopSite p fi ph h b ivIdx step).map fun q => { q with main := g } := by
   unfold stripMine4LoopSite

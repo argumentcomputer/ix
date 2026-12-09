@@ -1818,7 +1818,7 @@ theorem runOptSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.OptRep
   | error _ => rfl
   | ok f =>
       simp only [bind, Except.bind]
-      cases OptReplay.checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+      cases OptReplay.optStage f.lowered.program cert.trace with
       | error _ => rfl
       | ok optLir =>
           dsimp only
@@ -1850,7 +1850,7 @@ theorem runOptSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
   | error _ => exact ⟨rfl, hm⟩
   | ok f =>
       dsimp only [bind, Except.bind]
-      cases OptReplay.checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+      cases OptReplay.optStage f.lowered.program cert.trace with
       | error _ => exact ⟨rfl, hm⟩
       | ok optLir =>
           dsimp only
@@ -1874,7 +1874,7 @@ theorem runOptRcSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOp
   | error _ => rfl
   | ok f =>
       simp only [bind, Except.bind]
-      cases OptReplay.checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+      cases OptReplay.optStage f.lowered.program cert.trace with
       | error _ => rfl
       | ok optLir =>
           dsimp only
@@ -1906,7 +1906,7 @@ theorem runOptRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
   | error _ => exact ⟨rfl, hm⟩
   | ok f =>
       dsimp only [bind, Except.bind]
-      cases OptReplay.checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+      cases OptReplay.optStage f.lowered.program cert.trace with
       | error _ => exact ⟨rfl, hm⟩
       | ok optLir =>
           dsimp only

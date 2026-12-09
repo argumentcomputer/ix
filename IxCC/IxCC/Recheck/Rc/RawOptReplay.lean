@@ -8,12 +8,10 @@ plain-RC ownership certificate is the algebraic `RcReplay.RcRawCert`, replayed b
 `RcReplay.runFrontRaw`. This module gives the same for the plain-RC `--opt` certificate
 (`OptReplay.RcOptReplayCert`, whose ownership part is JSON):
 
-* `RcOptRawCert`: the algebraic ownership certificate, the optimised program and its optional plan.
+* `RcOptRawCert`: the algebraic ownership certificate and the optimisation trace.
 * `runOptRcRaw`: `runOptRc` with the algebraic front half (`RcReplay.runFrontRaw`); the rest is
-  `runOptRc`'s own back half (`runOptRcFrom`), unchanged: the certified `Lir.Opt.run` pipeline, the
-  proved validator `checkOptCert` on the certificate's optimised program (with its plan, or
-  `Lir.Opt.validateCert`, which infers the plan, when it carries none, as the pointer-tag
-  unswitching producer leaves it), selection, allocation and emission.
+  `runOptRc`'s own back half (`runOptRcFrom`), unchanged: the optimisation trace checked by
+  `optStage`, selection, allocation and emission.
 * `runOptRcRaw_to_runOptRc`: whatever `runOptRcRaw` returns, `runOptRc` returns on the proof-only
   JSON certificate `c.toCert`, so every theorem about `runOptRc` applies unchanged.
 
@@ -24,24 +22,21 @@ set_option autoImplicit false
 namespace IxCC.Recheck.OptReplay
 
 /-- **Algebraic certified `--opt` plain-RC certificate**: the algebraic ownership certificate
-(`RcReplay.RcRawCert`, no `Lean.Json`), the optimised `Lir` program and its optional plan. -/
+(`RcReplay.RcRawCert`, no `Lean.Json`) and the optimisation trace. -/
 structure RcOptRawCert where
   rc : RcReplay.RcRawCert
-  optLir : Lir.Program
-  optPlan : Option Lir.Opt.ProgPlan := none
+  trace : Lir.Opt.Trace
   deriving Inhabited
 
 /-- The proof-only `RcOptReplayCert` corresponding to `c` (its ownership part as JSON). -/
 def RcOptRawCert.toCert (c : RcOptRawCert) : RcOptReplayCert :=
-  { rc := c.rc.toCert, optLir := c.optLir, optPlan := c.optPlan }
+  { rc := c.rc.toCert, trace := c.trace }
 
-/-- `runOptRc`'s back half after the front: the certified `Lir.Opt.run` pipeline, the validator
-on the certificate's optimised program, selection, allocation and emission, with the certificate's
-backend decisions `base`, optimised program `lir` and plan `plan`. -/
-def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (lir : Lir.Program)
-    (plan : Option Lir.Opt.ProgPlan) : Except Err RcOptArtifact := do
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← checkOptCert structLir lir plan
+/-- `runOptRc`'s back half after the front: the optimisation trace checked by `optStage`,
+selection, allocation and emission, with the certificate's backend decisions `base` and trace. -/
+def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (trace : Lir.Opt.Trace) :
+    Except Err RcOptArtifact := do
+  let optLir ← optStage f.lowered.program trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -60,7 +55,7 @@ def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (lir 
 /-- `runOptRc` is its front half followed by `runOptRcFrom`. -/
 theorem runOptRc_eq (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     runOptRc cfg P cert = (RcReplay.runFrontUnified cfg P cert.rc >>= fun f =>
-      runOptRcFrom cfg f cert.rc.base cert.optLir cert.optPlan) := by
+      runOptRcFrom cfg f cert.rc.base cert.trace) := by
   rfl
 
 /-- The refusal `runOptRcRaw` reports when the algebraic front half refuses. -/
@@ -71,7 +66,7 @@ def rawFrontErr : Err := { stage := .cert, code := "rc.raw", message := "" }
 def runOptRcRaw (cfg : Config) (P : Src.Program) (c : RcOptRawCert) :
     Except Err RcOptArtifact :=
   (RcReplay.runFrontRaw cfg P c.rc).mapError (fun _ => rawFrontErr) >>= fun f =>
-    runOptRcFrom cfg f c.rc.base c.optLir c.optPlan
+    runOptRcFrom cfg f c.rc.base c.trace
 
 /-- **Bridge**: any artifact `runOptRcRaw` returns is the one `runOptRc` returns on the proof-only
 JSON certificate `c.toCert`. -/
