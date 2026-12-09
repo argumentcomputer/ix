@@ -339,10 +339,10 @@ private theorem structUnitHeadFinal_eq {env : Env md} {ctx : FinalEnv md}
     structUnitHeadFinal ctx wta = structUnitHeadIdx (mkTrieOfEnv env) 0 wta := by
   unfold structUnitHeadFinal structUnitHeadIdx
   dsimp only
-  have hsp := collectAppSpineAcc_eq wta []
+  have hsp := collectAppSpineRev_eq wta
   have hfn := constsResolve_getAppFn hw
   rw [← hsp.1] at hfn
-  cases hf : (collectAppSpineAcc wta []).fn with
+  cases hf : (collectAppSpineRev wta).fn with
   | const n us =>
     rw [hf] at hfn
     dsimp only [exprAsConst?]
@@ -1221,29 +1221,30 @@ private theorem matchNatOffsetPairFO_res {env : Env md} {a b : Expr md}
             exact ⟨hrb.1, hrb.2 ((Bool.and_eq_true _ _).mp hzb).2⟩
           · rw [if_neg hzb]; trivial
 
-private theorem classifyProjHeadFO_res {env : Env md} {fn' : Expr md} {args : List (Expr md)}
-    (hfn : fn'.constsResolve env = true) (hargs : ∀ a ∈ args, a.constsResolve env = true) :
-    match classifyProjHeadFO fn' args with
+private theorem classifyProjHeadFO_res {env : Env md} {fn' : Expr md} {argsRev : List (Expr md)}
+    (hfn : fn'.constsResolve env = true) (hargs : ∀ a ∈ argsRev, a.constsResolve env = true) :
+    match classifyProjHeadFO fn' argsRev with
     | .beta lamFn bArgs =>
       lamFn.constsResolve env = true ∧ ∀ a ∈ bArgs, a.constsResolve env = true
-    | .constSpine n _ cArgs =>
-      (env.find? n).isSome = true ∧ ∀ a ∈ cArgs, a.constsResolve env = true
+    | .constSpine n _ cArgsRev =>
+      (env.find? n).isSome = true ∧ ∀ a ∈ cArgsRev, a.constsResolve env = true
     | .stuck => True := by
   cases fn' with
-  | lam ty body mb => exact ⟨hfn, hargs⟩
+  | lam ty body mb =>
+    exact ⟨hfn, fun x hx => hargs x (List.mem_reverse.mp (listRevFast_eq argsRev ▸ hx))⟩
   | const n us => exact ⟨hfn, hargs⟩
   | app f a =>
     unfold classifyProjHeadFO; dsimp only
-    have hsp := collectAppSpineAcc_eq (.app f a) args
-    have hfnR : (collectAppSpineAcc (.app f a) args).fn.constsResolve env = true := by
+    have hsp := collectAppSpineRev_eq (.app f a)
+    have hfnR : (collectAppSpineRev (.app f a)).fn.constsResolve env = true := by
       rw [hsp.1]; exact constsResolve_getAppFn hfn
-    have hargsR : ∀ x ∈ (collectAppSpineAcc (.app f a) args).args, x.constsResolve env = true := by
-      rw [hsp.2]
+    have hargsR : ∀ x ∈ argsRev ++ (collectAppSpineRev (.app f a)).argsRev,
+        x.constsResolve env = true := by
       intro x hx
       rcases List.mem_append.mp hx with h1 | h2
-      · exact constsResolve_getAppArgs hfn x h1
-      · exact hargs x h2
-    cases hhd : (collectAppSpineAcc (.app f a) args).fn with
+      · exact hargs x h1
+      · rw [hsp.2] at h2; exact constsResolve_getAppArgs hfn x (List.mem_reverse.mp h2)
+    cases hhd : (collectAppSpineRev (.app f a)).fn with
     | const n us =>
       rw [hhd] at hfnR
       exact ⟨hfnR, hargsR⟩
@@ -1268,11 +1269,15 @@ private theorem peelBetaNeverFO_res {env : Env md} :
       by_cases hnev : mb.pw.isNever = true
       · rw [if_pos hnev]
         simp only [Expr.constsResolve, Bool.and_eq_true] at he
-        refine peelBetaNeverFO_res body (arg :: subsRev) rest he.2 ?_
-          (fun a ha => hargs a (List.mem_cons_of_mem arg ha))
-        intro s hs; rcases List.mem_cons.mp hs with rfl | h1
-        · exact hargs s List.mem_cons_self
-        · exact hsubs s h1
+        have hsubs' : ∀ s ∈ arg :: subsRev, s.constsResolve env = true := by
+          intro s hs; rcases List.mem_cons.mp hs with rfl | h1
+          · exact hargs s List.mem_cons_self
+          · exact hsubs s h1
+        cases rest with
+        | nil => exact ⟨he.2, hsubs', fun _ hx => nomatch hx⟩
+        | cons r rs =>
+          exact peelBetaNeverFO_res body (arg :: subsRev) (r :: rs) he.2 hsubs'
+            (fun a ha => hargs a (List.mem_cons_of_mem arg ha))
       · rw [if_neg hnev]; exact ⟨he, hsubs, hargs⟩
     | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => dsimp only [peelBetaNeverFO]; exact ⟨he, hsubs, hargs⟩
@@ -1288,8 +1293,11 @@ private theorem peelBetaNeverFO_closed :
     | lam _ body mb =>
       unfold peelBetaNeverFO; dsimp only
       split
-      · exact peelBetaNeverFO_closed body (arg :: subsRev) rest
-          (by simp only [allBVarClosedFO, ha.1, hs, Bool.and_self]) ha.2
+      · have hs' : allBVarClosedFO (arg :: subsRev) = true := by
+          simp only [allBVarClosedFO, ha.1, hs, Bool.and_self]
+        cases rest with
+        | nil => exact hs'
+        | cons r rs => exact peelBetaNeverFO_closed body (arg :: subsRev) (r :: rs) hs' ha.2
       · exact hs
     | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => dsimp only [peelBetaNeverFO]; exact hs
@@ -1347,9 +1355,9 @@ private theorem iotaApplyRhsFO_res {env : Env md} {rhsInst : Expr md} {rhsArgs :
   · rw [if_neg hc]; exact constsResolve_mkAppN _ _ hrhs hargs
 
 private theorem recHeadIdx_res {env : Env md} {n : Key md} {us : List Level}
-    {args : List (Expr md)} {h : IotaRecHead md}
-    (hargs : ∀ a ∈ args, a.constsResolve env = true)
-    (hrh : recHeadIdx (mkTrieOfEnv env) 0 n us args = some h) :
+    {argsRev : List (Expr md)} {h : IotaRecHead md}
+    (hargs : ∀ a ∈ argsRev, a.constsResolve env = true)
+    (hrh : recHeadIdx (mkTrieOfEnv env) 0 n us argsRev = some h) :
     env.find? h.recName = some (.recInfo h.cv h.majorIdx h.ruleParams h.rules) ∧
     (∀ a ∈ h.args, a.constsResolve env = true) := by
   unfold recHeadIdx at hrh
@@ -1364,10 +1372,12 @@ private theorem recHeadIdx_res {env : Env md} {n : Key md} {us : List Level}
       split at hrh
       · obtain rfl := Option.some.inj hrh
         dsimp only
+        have hrev : ∀ a ∈ listRevFast argsRev, a.constsResolve env = true :=
+          fun a ha => hargs a (List.mem_reverse.mp (listRevFast_eq argsRev ▸ ha))
         refine ⟨hf, ?_⟩
         split
-        · exact hargs
-        · exact take_constsResolve _ hargs
+        · exact hrev
+        · exact take_constsResolve _ hrev
       · exact nomatch hrh
     | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _
     | projInfo _ => exact nomatch hrh
@@ -1398,13 +1408,13 @@ private theorem allBVarClosedFO_of_bvarBound_app (e : Expr md)
       exact ⟨hx x List.mem_cons_self, ih fun y hy => hx y (List.mem_cons_of_mem x hy)⟩
   exact hof e.getAppArgs (hall e hb0)
 
-private theorem classifyProjHeadFO_beta_args {fn' lamFn : Expr md} {args bArgs : List (Expr md)}
-    (h : classifyProjHeadFO fn' args = .beta lamFn bArgs) : bArgs = args := by
+private theorem classifyProjHeadFO_beta_args {fn' lamFn : Expr md} {argsRev bArgs : List (Expr md)}
+    (h : classifyProjHeadFO fn' argsRev = .beta lamFn bArgs) : bArgs = argsRev.reverse := by
   cases fn' with
-  | lam _ _ _ => obtain ⟨_, rfl⟩ := ProjHeadAction.beta.inj h; rfl
+  | lam _ _ _ => obtain ⟨_, rfl⟩ := ProjHeadAction.beta.inj h; exact listRevFast_eq _
   | app f a =>
     unfold classifyProjHeadFO at h; dsimp only at h
-    cases hhd : exprAsConst? (collectAppSpineAcc (.app f a) args).fn with
+    cases hhd : exprAsConst? (collectAppSpineRev (.app f a)).fn with
     | none => simp only [hhd] at h; exact nomatch h
     | some hd => simp only [hhd] at h; exact nomatch h
   | bvar _ | fvar _ _ | sort _ | const _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
@@ -1420,33 +1430,33 @@ private theorem sameHeadMatchFO_res {env : Env md} {a' b' : Expr md}
     | .none => True := by
   unfold sameHeadMatchFO
   dsimp only
-  have hspA := collectAppSpineAcc_eq a' []
-  have hspB := collectAppSpineAcc_eq b' []
-  have hargsA : ∀ x ∈ (collectAppSpineAcc a' []).args, x.constsResolve env = true := by
-    rw [hspA.2, List.append_nil]; exact constsResolve_getAppArgs ha
-  have hargsB : ∀ y ∈ (collectAppSpineAcc b' []).args, y.constsResolve env = true := by
-    rw [hspB.2, List.append_nil]; exact constsResolve_getAppArgs hb
-  cases (collectAppSpineAcc a' []).fn with
+  have hspA := collectAppSpineRev_eq a'
+  have hspB := collectAppSpineRev_eq b'
+  have hargsA : ∀ x ∈ (collectAppSpineRev a').argsRev, x.constsResolve env = true := by
+    rw [hspA.2]; intro x hx; exact constsResolve_getAppArgs ha x (List.mem_reverse.mp hx)
+  have hargsB : ∀ y ∈ (collectAppSpineRev b').argsRev, y.constsResolve env = true := by
+    rw [hspB.2]; intro y hy; exact constsResolve_getAppArgs hb y (List.mem_reverse.mp hy)
+  cases (collectAppSpineRev a').fn with
   | const n us =>
     try dsimp only
-    cases exprAsConst? (collectAppSpineAcc b' []).fn with
+    cases exprAsConst? (collectAppSpineRev b').fn with
     | none => trivial
     | some hd =>
       try dsimp only
       by_cases hc : (keyEqFO n hd.name &&
-          Nat.beq (collectAppSpineAcc a' []).args.length
-            (collectAppSpineAcc b' []).args.length) = true
+          Nat.beq (collectAppSpineRev a').argsRev.length
+            (collectAppSpineRev b').argsRev.length) = true
       · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
       · rw [if_neg hc]; trivial
   | fvar i _ =>
     try dsimp only
-    cases exprAsFvarIdx? (collectAppSpineAcc b' []).fn with
+    cases exprAsFvarIdx? (collectAppSpineRev b').fn with
     | none => trivial
     | some j =>
       try dsimp only
       by_cases hc : (Nat.beq i j &&
-          Nat.beq (collectAppSpineAcc a' []).args.length
-            (collectAppSpineAcc b' []).args.length) = true
+          Nat.beq (collectAppSpineRev a').argsRev.length
+            (collectAppSpineRev b').argsRev.length) = true
       · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
       · rw [if_neg hc]; trivial
   | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
@@ -1628,16 +1638,18 @@ private theorem classifyStuckFO_res {env : Env md} {a' b' : Expr md}
               · rw [if_neg hc]; trivial
     | app f₂ a₂ =>
       try dsimp only
-      by_cases hlen : Nat.beq (collectAppSpineRev (.app f₁ a₁)).argsRev.length
+      by_cases hlen : Nat.beq (a₁ :: (collectAppSpineRev f₁).argsRev).length
           (collectAppSpineRev (.app f₂ a₂)).argsRev.length = true
       · rw [if_pos hlen]
         have hsp1 := collectAppSpineRev_eq (.app f₁ a₁)
         have hsp2 := collectAppSpineRev_eq (.app f₂ a₂)
         refine ⟨?_, ?_, ?_, ?_⟩
-        · rw [hsp1.1]; exact constsResolve_getAppFn ha
-        · rw [hsp2.1]; exact constsResolve_getAppFn hb
-        · rw [hsp1.2]; intro x hx; exact constsResolve_getAppArgs ha x (List.mem_reverse.mp hx)
-        · rw [hsp2.2]; intro y hy; exact constsResolve_getAppArgs hb y (List.mem_reverse.mp hy)
+        · exact hsp1.1 ▸ constsResolve_getAppFn ha
+        · exact hsp2.1 ▸ constsResolve_getAppFn hb
+        · intro x hx
+          exact constsResolve_getAppArgs ha x (List.mem_reverse.mp (hsp1.2 ▸ hx))
+        · intro y hy
+          exact constsResolve_getAppArgs hb y (List.mem_reverse.mp (hsp2.2 ▸ hy))
       · rw [if_neg hlen]; trivial
     | lam ty₂ body₂ _ => simp only [Expr.constsResolve, Bool.and_eq_true] at hb; exact hb
     | bvar _ | fvar _ _ | sort _ | const _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
@@ -4361,21 +4373,24 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               · obtain rfl := SilentM.ok.inj hout; exact hwRes o (hwEq.trans hw)
               · exact nomatch hout
           · simp only [hreb, Bool.false_eq_true, ↓reduceIte]; try dsimp only
-            have hsp := collectAppSpineAcc_app_singleton f a
-            have hfnRes : (collectAppSpineAcc f [a]).fn.constsResolve env = true := by
+            have hsp := collectAppSpineRev_eq (.app f a)
+            have hfnRes : (collectAppSpineRev (.app f a)).fn.constsResolve env = true := by
               rw [hsp.1]; exact constsResolve_getAppFn he
-            have hargsRes : ∀ x ∈ (collectAppSpineAcc f [a]).args, x.constsResolve env = true := by
-              rw [hsp.2]; exact constsResolve_getAppArgs he
-            cases hfn : (collectAppSpineAcc f [a]).fn with
+            have hargsRevRes : ∀ x ∈ (collectAppSpineRev (.app f a)).argsRev, x.constsResolve env = true := by
+              rw [hsp.2]; intro x hx; exact constsResolve_getAppArgs he x (List.mem_reverse.mp hx)
+            have hargsFwdRes : ∀ x ∈ listRevFast (collectAppSpineRev (.app f a)).argsRev, x.constsResolve env = true := by
+              rw [listRevFast_eq, hsp.2, List.reverse_reverse]; exact constsResolve_getAppArgs he
+            cases hfn : (collectAppSpineRev (.app f a)).fn with
             | lam ty body mb =>
               try dsimp only
               rw [hfn] at hfnRes
               by_cases hbb : Nat.beq (bvarBoundFO (.app f a)) 0 = true
               · (rw [if_pos hbb] <;> try rw [if_pos hbb])
-                have hargsC : allBVarClosedFO (collectAppSpineAcc f [a]).args = true := by
-                  rw [hsp.2]; exact allBVarClosedFO_of_bvarBound_app (.app f a) hbb
-                have hbpRes := runBetaPeelNeverFO_res hfnRes hargsC hargsRes
-                cases hact : runBetaPeelNeverFO (.lam ty body mb) (collectAppSpineAcc f [a]).args with
+                have hargsC : allBVarClosedFO (listRevFast (collectAppSpineRev (.app f a)).argsRev) = true := by
+                  rw [listRevFast_eq, hsp.2, List.reverse_reverse]
+                  exact allBVarClosedFO_of_bvarBound_app (.app f a) hbb
+                have hbpRes := runBetaPeelNeverFO_res hfnRes hargsC hargsFwdRes
+                cases hact : runBetaPeelNeverFO (.lam ty body mb) (listRevFast (collectAppSpineRev (.app f a)).argsRev) with
                 | done e' =>
                   try dsimp only
                   rw [hact] at hbpRes
@@ -4393,16 +4408,16 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   rw [hact] at hbpRes
                   exact ih.whnfBetaSpine d lamFn subsRev rest hbpRes.1 hbpRes.2.1 hbpRes.2.2.1 hbpRes.2.2.2
               · (rw [if_neg hbb] <;> try rw [if_neg hbb])
-                exact ih.whnfBetaSpine d (.lam ty body mb) [] _ hfnRes rfl (fun _ hx => nomatch hx) hargsRes
+                exact ih.whnfBetaSpine d (.lam ty body mb) [] _ hfnRes rfl (fun _ hx => nomatch hx) hargsFwdRes
             | const n us =>
               try dsimp only
               rw [hfn] at hfnRes
               rw [recHeadFinal_eq hfa hfnRes]
-              cases hrh : recHeadIdx (mkTrieOfEnv env) 0 n us (collectAppSpineAcc f [a]).args with
+              cases hrh : recHeadIdx (mkTrieOfEnv env) 0 n us (collectAppSpineRev (.app f a)).argsRev with
               | none => exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact he⟩
               | some hd =>
                 try dsimp only
-                obtain ⟨hrecF, hdArgsRes⟩ := recHeadIdx_res hargsRes hrh
+                obtain ⟨hrecF, hdArgsRes⟩ := recHeadIdx_res hargsRevRes hrh
                 obtain ⟨hiEq, hiRes⟩ := ih.iotaRec d hd hrecF hdArgsRes
                 rw [hiEq]
                 cases hi : iotaRecFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d hd with
@@ -4414,7 +4429,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   | some r =>
                     try dsimp only
                     have hrRes := hiRes r (hiEq.trans hi)
-                    by_cases hlen : Nat.beq (collectAppSpineAcc f [a]).args.length (hd.majorIdx + 1) = true
+                    by_cases hlen : Nat.beq (collectAppSpineRev (.app f a)).argsRev.length (hd.majorIdx + 1) = true
                     · (rw [if_pos hlen] <;> try rw [if_pos hlen])
                       by_cases hnw : exprNeedsWhnfCoreFO r = true
                       · (rw [if_pos hnw] <;> try rw [if_pos hnw])
@@ -4422,7 +4437,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                       · (rw [if_neg hnw] <;> try rw [if_neg hnw])
                         exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hrRes⟩
                     · (rw [if_neg hlen] <;> try rw [if_neg hlen])
-                      exact ih.whnfCore d _ (constsResolve_mkAppN _ _ hrRes (drop_constsResolve _ hargsRes))
+                      exact ih.whnfCore d _ (constsResolve_mkAppN _ _ hrRes (drop_constsResolve _ hargsFwdRes))
             | proj sn i pe =>
               try dsimp only
               rw [hfn] at hfnRes
@@ -4433,13 +4448,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               | ok fn' =>
                 try dsimp only
                 have hfn'Res := hwRes fn' (hwEq.trans hw)
-                have hclRes := classifyProjHeadFO_res hfn'Res hargsRes
-                cases hcl : classifyProjHeadFO fn' (collectAppSpineAcc f [a]).args with
+                have hclRes := classifyProjHeadFO_res hfn'Res hargsRevRes
+                cases hcl : classifyProjHeadFO fn' (collectAppSpineRev (.app f a)).argsRev with
                 | stuck =>
                   try dsimp only
                   exact ⟨rfl, fun out h => by
                     obtain rfl := SilentM.ok.inj h
-                    exact constsResolve_mkAppN _ _ hfn'Res hargsRes⟩
+                    exact constsResolve_mkAppN _ _ hfn'Res hargsFwdRes⟩
                 | beta lamFn bArgs =>
                   try dsimp only
                   rw [hcl] at hclRes
@@ -4447,7 +4462,8 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   by_cases hbb : Nat.beq (bvarBoundFO (.app f a)) 0 = true
                   · (rw [if_pos hbb] <;> try rw [if_pos hbb])
                     have hargsC : allBVarClosedFO bArgs = true := by
-                      rw [hbEq, hsp.2]; exact allBVarClosedFO_of_bvarBound_app (.app f a) hbb
+                      rw [hbEq, hsp.2, List.reverse_reverse]
+                      exact allBVarClosedFO_of_bvarBound_app (.app f a) hbb
                     have hbpRes := runBetaPeelNeverFO_res hclRes.1 hargsC hclRes.2
                     cases hact : runBetaPeelNeverFO lamFn bArgs with
                     | done e' =>
@@ -4468,16 +4484,16 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                       exact ih.whnfBetaSpine d lamFn' subsRev rest hbpRes.1 hbpRes.2.1 hbpRes.2.2.1 hbpRes.2.2.2
                   · (rw [if_neg hbb] <;> try rw [if_neg hbb])
                     exact ih.whnfBetaSpine d lamFn [] bArgs hclRes.1 rfl (fun _ hx => nomatch hx) hclRes.2
-                | constSpine n us cArgs =>
+                | constSpine n us cArgsRev =>
                   try dsimp only
                   rw [hcl] at hclRes
                   rw [recHeadFinal_eq hfa hclRes.1]
-                  cases hrh : recHeadIdx (mkTrieOfEnv env) 0 n us cArgs with
+                  cases hrh : recHeadIdx (mkTrieOfEnv env) 0 n us cArgsRev with
                   | none =>
                     try dsimp only
                     exact ⟨rfl, fun out h => by
                       obtain rfl := SilentM.ok.inj h
-                      exact constsResolve_mkAppN _ _ hfn'Res hargsRes⟩
+                      exact constsResolve_mkAppN _ _ hfn'Res hargsFwdRes⟩
                   | some hd =>
                     try dsimp only
                     obtain ⟨hrecF, hdArgsRes⟩ := recHeadIdx_res hclRes.2 hrh
@@ -4492,11 +4508,11 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                         try dsimp only
                         exact ⟨rfl, fun out h => by
                           obtain rfl := SilentM.ok.inj h
-                          exact constsResolve_mkAppN _ _ hfn'Res hargsRes⟩
+                          exact constsResolve_mkAppN _ _ hfn'Res hargsFwdRes⟩
                       | some r =>
                         try dsimp only
                         have hrRes := hiRes r (hiEq.trans hi)
-                        by_cases hlen : Nat.beq cArgs.length (hd.majorIdx + 1) = true
+                        by_cases hlen : Nat.beq cArgsRev.length (hd.majorIdx + 1) = true
                         · (rw [if_pos hlen] <;> try rw [if_pos hlen])
                           by_cases hnw : exprNeedsWhnfCoreFO r = true
                           · (rw [if_pos hnw] <;> try rw [if_pos hnw])
@@ -4504,7 +4520,9 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                           · (rw [if_neg hnw] <;> try rw [if_neg hnw])
                             exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hrRes⟩
                         · (rw [if_neg hlen] <;> try rw [if_neg hlen])
-                          exact ih.whnfCore d _ (constsResolve_mkAppN _ _ hrRes (drop_constsResolve _ hclRes.2))
+                          have hcFwd : ∀ x ∈ listRevFast cArgsRev, x.constsResolve env = true :=
+                            fun x hx => hclRes.2 x (List.mem_reverse.mp (listRevFast_eq _ ▸ hx))
+                          exact ih.whnfCore d _ (constsResolve_mkAppN _ _ hrRes (drop_constsResolve _ hcFwd))
             | fvar _ _ | sort _ | forallE _ _ _ | lit _ | app _ _ =>
               try dsimp only
               exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact he⟩
@@ -4540,12 +4558,12 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 match finalFindProj? ctx.trie sn i with
                 | none => .ok (.proj sn i e₀)
                 | some entry =>
-                  let sp := collectAppSpineAcc e₁ []
+                  let sp := collectAppSpineRev e₁
                   match exprAsConst? sp.fn with
                   | none => .ok (.proj sn i e₀)
                   | some hd =>
                     if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                        Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
+                        Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
                         Nat.beq hd.levels.length entry.levelParams.length &&
                         entry.fireOkPure hd.levels then
                       match finalFind? ctx.trie hd.name with
@@ -4562,13 +4580,14 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                 exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                               if slotsNeverFO ctorTyInst ctorArity then .ok true
                               else
-                                iotaCertsSpineFinal fuel ctx d true ctorTyInst [] sp.args
+                                iotaCertsSpineFinal fuel ctx d true ctorTyInst []
+                                  (listRevFast sp.argsRev)
                           match okicStep with
                           | .error _ => .error ()
                           | .ok okic =>
                             match okic with
                             | true =>
-                              let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                              let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
                               if exprNeedsWhnfCoreFO projOut then
                                 whnfCoreFinal fuel ctx d projOut
                               else .ok projOut
@@ -4578,12 +4597,12 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 match indexedFindProj? (mkTrieOfEnv env) 0 sn i with
                 | none => .ok (.proj sn i e₀)
                 | some entry =>
-                  let sp := collectAppSpineAcc e₁ []
+                  let sp := collectAppSpineRev e₁
                   match exprAsConst? sp.fn with
                   | none => .ok (.proj sn i e₀)
                   | some hd =>
                     if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                        Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
+                        Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
                         Nat.beq hd.levels.length entry.levelParams.length &&
                         entry.fireOkPure hd.levels then
                       match indexedFind? (mkTrieOfEnv env) 0 hd.name with
@@ -4600,13 +4619,14 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                                 exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                               if slotsNeverFO ctorTyInst ctorArity then .ok true
                               else
-                                iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ctorTyInst [] sp.args
+                                iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true ctorTyInst []
+                                  (listRevFast sp.argsRev)
                           match okicStep with
                           | .error _ => .error ()
                           | .ok okic =>
                             match okic with
                             | true =>
-                              let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                              let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
                               if exprNeedsWhnfCoreFO projOut then
                                 whnfCoreFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d projOut
                               else .ok projOut
@@ -4626,18 +4646,20 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨he.1, he₀⟩⟩
                 | some entry =>
                   try dsimp only
-                  have hsp := collectAppSpineAcc_eq e₁ []
-                  have hfnRes : (collectAppSpineAcc e₁ []).fn.constsResolve env = true := by
+                  have hsp := collectAppSpineRev_eq e₁
+                  have hfnRes : (collectAppSpineRev e₁).fn.constsResolve env = true := by
                     rw [hsp.1]; exact constsResolve_getAppFn he₁
-                  have hargsRes : ∀ x ∈ (collectAppSpineAcc e₁ []).args, x.constsResolve env = true := by
-                    rw [hsp.2, List.append_nil]; exact constsResolve_getAppArgs he₁
-                  cases hfn : (collectAppSpineAcc e₁ []).fn with
+                  have hargsRevRes : ∀ x ∈ (collectAppSpineRev e₁).argsRev, x.constsResolve env = true := by
+                    rw [hsp.2]; intro x hx; exact constsResolve_getAppArgs he₁ x (List.mem_reverse.mp hx)
+                  have hargsFwdRes : ∀ x ∈ listRevFast (collectAppSpineRev e₁).argsRev, x.constsResolve env = true := by
+                    rw [listRevFast_eq, hsp.2, List.reverse_reverse]; exact constsResolve_getAppArgs he₁
+                  cases hfn : (collectAppSpineRev e₁).fn with
                   | const cn cus =>
                     try dsimp only
                     rw [hfn] at hfnRes
                     dsimp only [exprAsConst?]
                     by_cases hcond : (keyEqFO cn entry.ctor && i < entry.numFields &&
-                        Nat.beq (collectAppSpineAcc e₁ []).args.length (entry.numParams + entry.numFields) &&
+                        Nat.beq (collectAppSpineRev e₁).argsRev.length (entry.numParams + entry.numFields) &&
                         Nat.beq cus.length entry.levelParams.length &&
                         entry.fireOkPure cus) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
@@ -4656,20 +4678,20 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                           have hctRes : (exprInstLevelParamsFO cvC.levelParams cus cvC.type).constsResolve env = true := by
                             rw [exprInstLevelParamsFO_eq]
                             exact constsResolve_const_type hwf hf cus
-                          rw [ih.iotaCertsSpine d true _ [] _ hctRes rfl (fun _ hx => nomatch hx) hargsRes]
+                          rw [ih.iotaCertsSpine d true _ [] _ hctRes rfl (fun _ hx => nomatch hx) hargsFwdRes]
                           cases (if slotsNeverFO cvC.type (entry.numParams + entry.numFields) then SilentM.ok true
                               else if slotsNeverFO (exprInstLevelParamsFO cvC.levelParams cus cvC.type)
                                   (entry.numParams + entry.numFields) then .ok true
                               else iotaCertsSpineFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true
                                 (exprInstLevelParamsFO cvC.levelParams cus cvC.type) []
-                                (collectAppSpineAcc e₁ []).args) with
+                                (listRevFast (collectAppSpineRev e₁).argsRev)) with
                           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
                           | ok okic =>
                             try dsimp only
                             cases okic with
                             | true =>
-                              have hpo := getD_constsResolve (entry.numParams + i) hargsRes
-                              by_cases hnw : exprNeedsWhnfCoreFO ((collectAppSpineAcc e₁ []).args.getD (entry.numParams + i) (.bvar 0)) = true
+                              have hpo := getD_constsResolve (entry.numFields - 1 - i) hargsRevRes
+                              by_cases hnw : exprNeedsWhnfCoreFO ((collectAppSpineRev e₁).argsRev.getD (entry.numFields - 1 - i) (.bvar 0)) = true
                               · (rw [if_pos hnw] <;> try rw [if_pos hnw])
                                 exact ih.whnfCore d _ hpo
                               · (rw [if_neg hnw] <;> try rw [if_neg hnw])
@@ -4794,11 +4816,11 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               · obtain rfl := SilentM.ok.inj hout; exact hiRes o (hiEq.trans hi)
               · exact nomatch hout
           · simp only [hreb, Bool.false_eq_true, ↓reduceIte]; try dsimp only
-            have hsp := collectAppSpineAcc_app_singleton f a
-            have hfnRes : (collectAppSpineAcc f [a]).fn.constsResolve env = true := by
+            have hsp := collectAppSpineRev_eq (.app f a)
+            have hfnRes : (collectAppSpineRev (.app f a)).fn.constsResolve env = true := by
               rw [hsp.1]; exact constsResolve_getAppFn he
-            have hargsRes : ∀ x ∈ (collectAppSpineAcc f [a]).args, x.constsResolve env = true := by
-              rw [hsp.2]; exact constsResolve_getAppArgs he
+            have hargsRes : ∀ x ∈ listRevFast (collectAppSpineRev (.app f a)).argsRev, x.constsResolve env = true := by
+              rw [listRevFast_eq, hsp.2, List.reverse_reverse]; exact constsResolve_getAppArgs he
             obtain ⟨hiEq, hiRes⟩ := ih.inferIO d _ hfnRes
             rw [hiEq]
             cases hi : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
@@ -4958,13 +4980,13 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               | ok wt =>
                 try dsimp only
                 have hwtRes := hwRes wt (hwEq.trans hw)
-                have hsp := collectAppSpineAcc_eq wt []
-                have hfnRes : (collectAppSpineAcc wt []).fn.constsResolve env = true := by
+                have hsp := collectAppSpineRev_eq wt
+                have hfnRes : (collectAppSpineRev wt).fn.constsResolve env = true := by
                   rw [hsp.1]; exact constsResolve_getAppFn hwtRes
-                have hargsRes : ∀ x ∈ (collectAppSpineAcc wt []).args, x.constsResolve env = true := by
-                  rw [hsp.2, List.append_nil]; exact constsResolve_getAppArgs hwtRes
+                have hargsRes : ∀ x ∈ wt.getAppArgs, x.constsResolve env = true :=
+                  constsResolve_getAppArgs hwtRes
                 try dsimp only
-                cases hfn : (collectAppSpineAcc wt []).fn with
+                cases hfn : (collectAppSpineRev wt).fn with
                 | const T us =>
                   try dsimp only
                   rw [hfn] at hfnRes
@@ -4975,18 +4997,19 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   | some entry =>
                     try dsimp only
                     by_cases hcond : (keyEqFO T sn &&
-                        Nat.beq (collectAppSpineAcc wt []).args.length entry.numParams &&
+                        Nat.beq (collectAppSpineRev wt).argsRev.length entry.numParams &&
                         Nat.beq us.length entry.levelParams.length &&
                         entry.fireOkPure us) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
                       refine ⟨by close_at0, fun out hout => ?_⟩
-                      cases hpe : projEntryTypeAtClosedFO? entry us (collectAppSpineAcc wt []).args sub with
+                      cases hpe : projEntryTypeAtClosedRevFO? entry us (collectAppSpineRev wt).argsRev sub with
                       | none => (try simp only [hpe] at hout); exact nomatch hout
                       | some r =>
                         try dsimp only
                         try simp only [hpe] at hout
                         obtain rfl := SilentM.ok.inj hout
-                        rw [projEntryTypeAtClosedFO?_eq_some hpe]
+                        rw [hsp.2] at hpe
+                        rw [projEntryTypeAtClosedRevFO?_eq_some hpe]
                         exact constsResolve_projEntry_typeAt hwf hfp us _ sub hargsRes he.2
                     · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
                 | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -5014,7 +5037,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               have hmeta : h.cvT.type.constsResolve env = true ∧
                   ∀ x ∈ h.wArgs, x.constsResolve env = true := by
                 unfold structUnitHeadIdx at hhd; dsimp only at hhd
-                cases hfn : exprAsConst? (collectAppSpineAcc wta []).fn with
+                cases hfn : exprAsConst? (collectAppSpineRev wta).fn with
                 | none => simp only [hfn] at hhd; exact nomatch hhd
                 | some hd =>
                   try dsimp only
@@ -5030,9 +5053,11 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                       split at hhd
                       · obtain rfl := Option.some.inj hhd
                         rw [hag] at hft
-                        have hsp := collectAppSpineAcc_eq wta []
-                        have hwA := constsResolve_getAppArgs hwtaRes
-                        rw [← List.append_nil wta.getAppArgs, ← hsp.2] at hwA
+                        have hsp := collectAppSpineRev_eq wta
+                        have hwA : ∀ x ∈ listRevFast (collectAppSpineRev wta).argsRev,
+                            x.constsResolve env = true := by
+                          rw [listRevFast_eq, hsp.2, List.reverse_reverse]
+                          exact constsResolve_getAppArgs hwtaRes
                         exact ⟨(hwf _ (List.mem_of_find?_eq_some hft)).2.2.1, hwA⟩
                       · exact nomatch hhd
                     | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _
@@ -6207,11 +6232,11 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
               · obtain rfl := SilentM.ok.inj hout; exact hiRes o (hiEq.trans hi)
               · exact nomatch hout
           · simp only [hreb, Bool.false_eq_true, ↓reduceIte]; try dsimp only
-            have hsp := collectAppSpineAcc_app_singleton f a
-            have hfnRes : (collectAppSpineAcc f [a]).fn.constsResolve env = true := by
+            have hsp := collectAppSpineRev_eq (.app f a)
+            have hfnRes : (collectAppSpineRev (.app f a)).fn.constsResolve env = true := by
               rw [hsp.1]; exact constsResolve_getAppFn he
-            have hargsRes : ∀ x ∈ (collectAppSpineAcc f [a]).args, x.constsResolve env = true := by
-              rw [hsp.2]; exact constsResolve_getAppArgs he
+            have hargsRes : ∀ x ∈ listRevFast (collectAppSpineRev (.app f a)).argsRev, x.constsResolve env = true := by
+              rw [listRevFast_eq, hsp.2, List.reverse_reverse]; exact constsResolve_getAppArgs he
             obtain ⟨hiEq, hiRes⟩ := ih.infer d _ hfnRes
             rw [hiEq]
             cases hi : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d _ with
@@ -6386,13 +6411,13 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
               | ok wt =>
                 try dsimp only
                 have hwtRes := hwRes wt (hwEq.trans hw)
-                have hsp := collectAppSpineAcc_eq wt []
-                have hfnRes : (collectAppSpineAcc wt []).fn.constsResolve env = true := by
+                have hsp := collectAppSpineRev_eq wt
+                have hfnRes : (collectAppSpineRev wt).fn.constsResolve env = true := by
                   rw [hsp.1]; exact constsResolve_getAppFn hwtRes
-                have hargsRes : ∀ x ∈ (collectAppSpineAcc wt []).args, x.constsResolve env = true := by
-                  rw [hsp.2, List.append_nil]; exact constsResolve_getAppArgs hwtRes
+                have hargsRes : ∀ x ∈ wt.getAppArgs, x.constsResolve env = true :=
+                  constsResolve_getAppArgs hwtRes
                 try dsimp only
-                cases hfn : (collectAppSpineAcc wt []).fn with
+                cases hfn : (collectAppSpineRev wt).fn with
                 | const T us =>
                   try dsimp only
                   rw [hfn] at hfnRes
@@ -6403,18 +6428,19 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                   | some entry =>
                     try dsimp only
                     by_cases hcond : (keyEqFO T sn &&
-                        Nat.beq (collectAppSpineAcc wt []).args.length entry.numParams &&
+                        Nat.beq (collectAppSpineRev wt).argsRev.length entry.numParams &&
                         Nat.beq us.length entry.levelParams.length &&
                         entry.fireOkPure us) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
                       refine ⟨by close_at0, fun out hout => ?_⟩
-                      cases hpe : projEntryTypeAtClosedFO? entry us (collectAppSpineAcc wt []).args sub with
+                      cases hpe : projEntryTypeAtClosedRevFO? entry us (collectAppSpineRev wt).argsRev sub with
                       | none => (try simp only [hpe] at hout); exact nomatch hout
                       | some r =>
                         try dsimp only
                         try simp only [hpe] at hout
                         obtain rfl := SilentM.ok.inj hout
-                        rw [projEntryTypeAtClosedFO?_eq_some hpe]
+                        rw [hsp.2] at hpe
+                        rw [projEntryTypeAtClosedRevFO?_eq_some hpe]
                         exact constsResolve_projEntry_typeAt hwf hfp us _ sub hargsRes he.2
                     · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
                 | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _

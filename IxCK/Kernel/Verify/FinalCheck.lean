@@ -1046,11 +1046,12 @@ theorem checkConstantValFinal_rulesJ_natOpt {J : Judgements md} (hJ : RulesPack 
   | error _ => simp only [hann] at h; exact nomatch h
   | ok type' =>
     simp only [hann] at h
-    by_cases hlp : (cv.type.allLevelParamsDefined cv.levelParams &&
-        type'.allLevelParamsDefined cv.levelParams) = true
+    by_cases hlp : (type'.allLevelParamsDefined cv.levelParams &&
+        Bool.casesOn (motive := fun _ => Bool) pre
+          (cv.type.allLevelParamsDefined cv.levelParams) true) = true
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, hlp2⟩ := Bool.and_eq_true _ _ |>.mp hlp
+    obtain ⟨hlp2, _⟩ := Bool.and_eq_true _ _ |>.mp hlp
     obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hann
     cases hinf : inferFinal fuel ctx 0 type' with
     | error _ => simp only [hinf] at h; exact nomatch h
@@ -1338,11 +1339,12 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
         | error _ => simp only [hannv] at hdef; exact nomatch hdef
         | ok jv =>
           simp only [hannv] at hdef
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
@@ -1531,11 +1533,12 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
               | error _ => simp only [hannv] at h; exact nomatch h
               | ok jv =>
                 simp only [hannv] at h
-                by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-                    jv.allLevelParamsDefined cv.levelParams) = true
+                by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+                    Bool.casesOn (motive := fun _ => Bool) pre
+                      (value.allLevelParamsDefined cv.levelParams) true) = true
                 case neg => simp [hlpv] at h
                 simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+                obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
                 obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
                 cases hinfv : inferFinal fuel ctx 0 jv with
                 | error _ => simp only [hinfv] at h; exact nomatch h
@@ -1645,11 +1648,12 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
         | error _ => simp only [hannv] at h; exact nomatch h
         | ok jv =>
           simp only [hannv] at h
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at h; exact nomatch h
@@ -2271,7 +2275,8 @@ private theorem f55_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
   dsimp only
   have hblt : Nat.blt 0 0 = false := rfl
   rw [hblt, hbv]
-  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, Nat.beq,
+  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineRev, listRevFast,
+    List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, Nat.beq,
     runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
     PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
   rfl
@@ -2350,7 +2355,7 @@ private theorem f55_stuck_zero_succ :
     rw [hcp]
     dsimp only
     rw [hblt]
-    simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, hinfSucc]
+    simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineRev, listRevFast, hinfSucc]
     exact hsp
   have hwh := f55_whnf_nat 4
   have hse1 : structEtaCertWithFinal 6 f55AddCtx 1 (.const natZeroName [])
@@ -2472,7 +2477,8 @@ theorem negControl_f55_site4_matchNatOffset_zeroL :
   have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 0))) =
       .ok (.const natZeroName []) := by
     unfold whnfCoreFinal
-    simp only [clampDepthFO, Nat.blt, collectAppSpineAcc, bvarBoundFO, Nat.beq,
+    simp only [clampDepthFO, Nat.blt, collectAppSpineRev, listRevFast,
+      List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, bvarBoundFO, Nat.beq,
       runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
       PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
     rfl
@@ -2514,7 +2520,8 @@ theorem negControl_f55_site4_matchNatOffset_eq :
   have hbeta9 : whnfCoreFinal 9 f55AddCtx 1 (.app (.app f55ZeroBody (.fvar 0 f55NatTy)) (.lit (.natVal 1))) =
       .ok (.const natZeroName []) := by
     unfold whnfCoreFinal
-    simp only [clampDepthFO, Nat.blt, collectAppSpineAcc, bvarBoundFO, Nat.beq,
+    simp only [clampDepthFO, Nat.blt, collectAppSpineRev, listRevFast,
+      List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, bvarBoundFO, Nat.beq,
       runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
       PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
     rfl
@@ -2601,7 +2608,8 @@ private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
   dsimp only
   have hblt : Nat.blt 0 0 = false := rfl
   rw [hblt, hbv]
-  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineAcc, Nat.beq,
+  simp only [Bool.false_eq_true, ↓reduceIte, collectAppSpineRev, listRevFast,
+    List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, Nat.beq,
     runBetaPeelNeverFO, peelBetaNeverFO, f55ZeroBody, BinderMeta.leanNever,
     PropWhen.isNever_never, exprIsLamFO, exprNeedsWhnfCoreFO]
   rfl

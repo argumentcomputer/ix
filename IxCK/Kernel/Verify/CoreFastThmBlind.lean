@@ -448,7 +448,7 @@ private theorem structUnitHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     structUnitHeadFinal ctx₁ wta = structUnitHeadFinal ctx₂ wta := by
   unfold structUnitHeadFinal
   dsimp only
-  cases exprAsConst? (collectAppSpineAcc wta []).fn with
+  cases exprAsConst? (collectAppSpineRev wta).fn with
   | none => rfl
   | some hd =>
     dsimp only
@@ -664,7 +664,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
                 | none => rfl
                 | some entry =>
                   try dsimp only
-                  cases exprAsConst? (collectAppSpineAcc e₀ []).fn with
+                  cases exprAsConst? (collectAppSpineRev e₀).fn with
                   | none => rfl
                   | some hd =>
                     try dsimp only
@@ -683,7 +683,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
                   | none => rfl
                   | some entry =>
                     try dsimp only
-                    cases exprAsConst? (collectAppSpineAcc eStr []).fn with
+                    cases exprAsConst? (collectAppSpineRev eStr).fn with
                     | none => rfl
                     | some hd =>
                       try dsimp only
@@ -703,7 +703,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
                     | none => rfl
                     | some entry =>
                       try dsimp only
-                      cases exprAsConst? (collectAppSpineAcc e' []).fn with
+                      cases exprAsConst? (collectAppSpineRev e').fn with
                       | none => rfl
                       | some hd =>
                         try dsimp only
@@ -1487,11 +1487,12 @@ theorem checkConstantValFinal_rulesJND_natOpt
   | error _ => simp only [hann] at h; exact nomatch h
   | ok type' =>
     simp only [hann] at h
-    by_cases hlp : (cv.type.allLevelParamsDefined cv.levelParams &&
-        type'.allLevelParamsDefined cv.levelParams) = true
+    by_cases hlp : (type'.allLevelParamsDefined cv.levelParams &&
+        Bool.casesOn (motive := fun _ => Bool) pre
+          (cv.type.allLevelParamsDefined cv.levelParams) true) = true
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, hlp2⟩ := Bool.and_eq_true _ _ |>.mp hlp
+    obtain ⟨hlp2, _⟩ := Bool.and_eq_true _ _ |>.mp hlp
     obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hann
     cases hinf : inferFinal fuel ctx 0 type' with
     | error _ => simp only [hinf] at h; exact nomatch h
@@ -1773,11 +1774,12 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
         | error _ => simp only [hannv] at hdef; exact nomatch hdef
         | ok jv =>
           simp only [hannv] at hdef
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
@@ -1963,11 +1965,12 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
             | error _ => simp only [hannv] at h; exact nomatch h
             | ok jv =>
               simp only [hannv] at h
-              by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-                  jv.allLevelParamsDefined cv.levelParams) = true
+              by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+                  Bool.casesOn (motive := fun _ => Bool) pre
+                    (value.allLevelParamsDefined cv.levelParams) true) = true
               case neg => simp [hlpv] at h
               simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-              obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+              obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
               obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
               cases hinfv : inferFinal fuel ctx 0 jv with
               | error _ => simp only [hinfv] at h; exact nomatch h
@@ -2072,11 +2075,12 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
         | error _ => simp only [hannv] at h; exact nomatch h
         | ok jv =>
           simp only [hannv] at h
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at h; exact nomatch h

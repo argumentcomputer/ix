@@ -519,236 +519,248 @@ theorem holds_substPWListFO (φ : LevelParam → Nat) (ks : List LevelParam) (vs
   | .proj s _ e => by
     simp only [exprMentionsConstFO, Expr.mentionsConst, keyEqFO_eq, exprMentionsConstFO_eq T e]
 
+private theorem levelParamsRangeFrom_spec :
+    ∀ (i : Nat) (ps : List LevelParam) (n : Nat),
+      levelParamsRangeFrom i ps = some n →
+      i ≤ n ∧ ∀ (p : Nat), p ∈ ps ↔ i ≤ p ∧ p < n
+  | i, [], n, h => by
+    obtain rfl := Option.some.inj h
+    refine ⟨Nat.le_refl i, fun p => ?_⟩
+    constructor
+    · intro hp; exact nomatch hp
+    · intro ⟨h1, h2⟩; omega
+  | i, (p : Nat) :: ps, n, h => by
+    unfold levelParamsRangeFrom at h
+    by_cases hpi : Nat.beq p i = true
+    · rw [if_pos hpi] at h
+      have hpeq : p = i := Nat.eq_of_beq_eq_true hpi
+      subst hpeq
+      obtain ⟨hle, hrest⟩ := levelParamsRangeFrom_spec (p + 1) ps n h
+      refine ⟨by omega, fun q => ?_⟩
+      simp only [List.mem_cons, hrest q]
+      constructor
+      · intro hq
+        rcases hq with rfl | ⟨h1, h2⟩
+        · exact ⟨Nat.le_refl _, by omega⟩
+        · exact ⟨by omega, h2⟩
+      · intro ⟨h1, h2⟩
+        by_cases heq : q = p
+        · exact Or.inl heq
+        · exact Or.inr ⟨by omega, h2⟩
+    · rw [if_neg hpi] at h; exact nomatch h
+
+private theorem levelParamsRangeLen_spec {params : List LevelParam} {n : Nat}
+    (h : levelParamsRangeLen params = some n) :
+    ∀ (p : Nat), p ∈ params ↔ p < n := by
+  unfold levelParamsRangeLen at h
+  cases params with
+  | nil =>
+    obtain rfl := Option.some.inj h
+    intro p; simp
+  | cons p ps =>
+    change (if Nat.beq (p : Nat) 0 then levelParamsRangeFrom 1 ps else _) = some n at h
+    have hpNat : ∃ p' : Nat, p' = p := ⟨p, rfl⟩
+    obtain ⟨p', hp'⟩ := hpNat
+    rw [← hp'] at h ⊢
+    by_cases hp0 : Nat.beq p' 0 = true
+    · rw [if_pos hp0] at h
+      have hpeq : p' = 0 := Nat.eq_of_beq_eq_true hp0
+      subst hpeq
+      obtain ⟨hle, hrest⟩ := levelParamsRangeFrom_spec 1 ps n h
+      intro q
+      simp only [List.mem_cons, hrest q]
+      constructor
+      · intro hq
+        rcases hq with rfl | ⟨_, h2⟩
+        · omega
+        · exact h2
+      · intro hq
+        by_cases hz : q = 0
+        · exact Or.inl hz
+        · exact Or.inr ⟨by omega, hq⟩
+    · rw [if_neg hp0] at h
+      cases hrf : levelParamsRangeFrom 0 ps with
+      | none => simp only [hrf] at h; exact nomatch h
+      | some m =>
+        simp only [hrf] at h
+        by_cases hpm : Nat.beq p' m = true
+        · rw [if_pos hpm] at h
+          obtain rfl := Option.some.inj h
+          have hpeq : p' = m := Nat.eq_of_beq_eq_true hpm
+          subst hpeq
+          obtain ⟨_, hrest⟩ := levelParamsRangeFrom_spec 0 ps p' hrf
+          intro q
+          simp only [List.mem_cons, hrest q]
+          constructor
+          · intro hq
+            rcases hq with rfl | ⟨_, h2⟩
+            · omega
+            · omega
+          · intro hq
+            by_cases heq : q = p'
+            · exact Or.inl heq
+            · exact Or.inr ⟨Nat.zero_le _, by omega⟩
+        · rw [if_neg hpm] at h; exact nomatch h
+
 private theorem exprAllLevelParamsDefinedGoFO_eq (params : List LevelParam) :
     ∀ e : Expr md, exprAllLevelParamsDefinedGoFO params e = e.allLevelParamsDefined params := by
   intro e
   induction e with
-  | bvar _ => unfold exprAllLevelParamsDefinedGoFO; simp [exprHasLevelParamFO, Expr.allLevelParamsDefined]
-  | lit _ => unfold exprAllLevelParamsDefinedGoFO; simp [exprHasLevelParamFO, Expr.allLevelParamsDefined]
+  | bvar _ => unfold exprAllLevelParamsDefinedGoFO; simp [exprMaxLevelParamFO, Expr.allLevelParamsDefined]
+  | lit _ => unfold exprAllLevelParamsDefinedGoFO; simp [exprMaxLevelParamFO, Expr.allLevelParamsDefined]
   | fvar idx t iht =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.fvar idx t)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.fvar idx t)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.fvar idx t).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.fvar idx t).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; exact iht
   | sort u =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.sort u : Expr md)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.sort u : Expr md)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.sort u : Expr md).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.sort u : Expr md).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; exact levelAllParamsDefinedFO_eq params u
   | const n us =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.const n us)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.const n us)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.const n us).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.const n us).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; exact levelListAllParamsDefinedFO_eq params us
   | app f a ihf iha =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.app f a)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.app f a)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.app f a).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.app f a).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; simp only [Expr.allLevelParamsDefined, ihf, iha]
   | lam t b m iht ihb =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.lam t b m)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.lam t b m)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.lam t b m).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.lam t b m).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; simp only [Expr.allLevelParamsDefined, iht, ihb, pwParamsDefinedFO_eq]
   | forallE t b m iht ihb =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.forallE t b m)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.forallE t b m)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.forallE t b m).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.forallE t b m).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; simp only [Expr.allLevelParamsDefined, iht, ihb, pwParamsDefinedFO_eq]
   | letE t v b l iht ihv ihb =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.letE t v b l)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.letE t v b l)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.letE t v b l).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.letE t v b l).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; simp only [Expr.allLevelParamsDefined, iht, ihv, ihb]
   | proj s i sub ihs =>
     unfold exprAllLevelParamsDefinedGoFO
-    by_cases hp : (!exprHasLevelParamFO (.proj s i sub)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.proj s i sub)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.proj s i sub).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.proj s i sub).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; exact ihs
-
-private theorem level_allParamsDefined_nil_false_of_hasParam {u : Level}
-    (h : u.hasParam = true) : u.allParamsDefined [] = false := by
-  induction u with
-  | zero => exact nomatch h
-  | succ _ ih => exact ih h
-  | max _ _ ihu ihv =>
-    simp only [Level.hasParam, Bool.or_eq_true] at h
-    rcases h with hu | hv
-    · simp only [Level.allParamsDefined, ihu hu, Bool.false_and]
-    · simp only [Level.allParamsDefined, ihv hv, Bool.and_false]
-  | imax _ _ ihu ihv =>
-    simp only [Level.hasParam, Bool.or_eq_true] at h
-    rcases h with hu | hv
-    · simp only [Level.allParamsDefined, ihu hu, Bool.false_and]
-    · simp only [Level.allParamsDefined, ihv hv, Bool.and_false]
-  | param _ => rfl
-
-private theorem levelList_allParamsDefined_nil_false_of_any :
-    ∀ {us : List Level}, us.any Level.hasParam = true → us.all (Level.allParamsDefined []) = false
-  | [], h => nomatch h
-  | _ :: _, h => by
-    simp only [List.any_cons, Bool.or_eq_true] at h
-    rcases h with hu | hr
-    · simp only [List.all_cons, level_allParamsDefined_nil_false_of_hasParam hu, Bool.false_and]
-    · simp only [List.all_cons, levelList_allParamsDefined_nil_false_of_any hr, Bool.and_false]
-
-private theorem pw_paramsDefined_nil_false_of_hasParams {pw : PropWhen}
-    (hp : pw.hasParams = true) : pw.paramsDefined [] = false := by
-  cases pw with
-  | never => simp only [PropWhen.hasParams_never] at hp; exact nomatch hp
-  | ifAllZero ps =>
-    simp only [PropWhen.hasParams_ifAllZero, Bool.not_eq_true'] at hp
-    cases ps with
-    | nil => exact nomatch hp
-    | cons _ _ => rw [PropWhen.paramsDefined_ifAllZero]; rfl
-
-private theorem expr_allLevelParamsDefined_nil_false_of_hasLevelParam {e : Expr md}
-    (h : e.hasLevelParam = true) : e.allLevelParamsDefined [] = false := by
-  induction e with
-  | bvar _ => exact nomatch h
-  | lit _ => exact nomatch h
-  | fvar _ _ iht => exact iht h
-  | sort _ => exact level_allParamsDefined_nil_false_of_hasParam h
-  | const _ _ => exact levelList_allParamsDefined_nil_false_of_any h
-  | app _ _ ihf iha =>
-    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
-    rcases h with hf | ha
-    · simp only [Expr.allLevelParamsDefined, ihf hf, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined, iha ha, Bool.and_false]
-  | lam _ _ _ iht ihb =>
-    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
-    rcases h with (ht | hb) | hm
-    · simp only [Expr.allLevelParamsDefined, iht ht, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined, ihb hb, Bool.and_false, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined,
-        pw_paramsDefined_nil_false_of_hasParams hm, Bool.and_false]
-  | forallE _ _ _ iht ihb =>
-    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
-    rcases h with (ht | hb) | hm
-    · simp only [Expr.allLevelParamsDefined, iht ht, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined, ihb hb, Bool.and_false, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined,
-        pw_paramsDefined_nil_false_of_hasParams hm, Bool.and_false]
-  | letE _ _ _ _ iht ihv ihb =>
-    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
-    rcases h with (ht | hv) | hb
-    · simp only [Expr.allLevelParamsDefined, iht ht, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined, ihv hv, Bool.and_false, Bool.false_and]
-    · simp only [Expr.allLevelParamsDefined, ihb hb, Bool.and_false]
-  | proj _ _ _ ihs => exact ihs h
 
 @[simp] theorem exprAllLevelParamsDefinedFO_eq (params : List LevelParam) (e : Expr md) :
     exprAllLevelParamsDefinedFO params e = e.allLevelParamsDefined params := by
   unfold exprAllLevelParamsDefinedFO
-  by_cases hp : (!exprHasLevelParamFO e) = true
+  dsimp only
+  by_cases hp : Nat.beq (exprMaxLevelParamFO e) 0 = true
   · rw [if_pos hp]
-    have h0 : e.hasLevelParam = false := by
-      rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+    have h0 : e.hasLevelParam = false :=
+      (exprMaxLevelParamFO_eq_zero_iff e).mp (Nat.eq_of_beq_eq_true hp)
     exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
   · rw [if_neg hp]
-    cases params with
-    | nil =>
-      have h1 : e.hasLevelParam = true := by
-        rw [← exprHasLevelParamFO_eq]
-        cases hlp : exprHasLevelParamFO e
-        · exact absurd (by rw [hlp]; rfl) hp
-        · rfl
-      exact (expr_allLevelParamsDefined_nil_false_of_hasLevelParam h1).symm
-    | cons p rest =>
-      exact exprAllLevelParamsDefinedGoFO_eq (p :: rest) e
+    cases hr : levelParamsRangeLen params with
+    | some n =>
+      dsimp only
+      rw [Bool.eq_iff_iff]
+      exact ⟨fun hle => (exprMaxLevelParamFO_le_iff (levelParamsRangeLen_spec hr) e).mp (Nat.le_of_ble_eq_true hle),
+        fun hd => Nat.ble_eq_true_of_le ((exprMaxLevelParamFO_le_iff (levelParamsRangeLen_spec hr) e).mpr hd)⟩
+    | none =>
+      dsimp only
+      exact exprAllLevelParamsDefinedGoFO_eq params e
 
 private theorem exprInstLevelParamsGoFO_eq (ks : List LevelParam) (us : List Level) :
     ∀ e : Expr md, exprInstLevelParamsGoFO ks us e = e.instantiateLevelParams ks us := by
   intro e
   induction e with
-  | bvar _ => unfold exprInstLevelParamsGoFO; simp [exprHasLevelParamFO, Expr.instantiateLevelParams]
-  | lit _ => unfold exprInstLevelParamsGoFO; simp [exprHasLevelParamFO, Expr.instantiateLevelParams]
+  | bvar _ => unfold exprInstLevelParamsGoFO; simp [exprMaxLevelParamFO, Expr.instantiateLevelParams]
+  | lit _ => unfold exprInstLevelParamsGoFO; simp [exprMaxLevelParamFO, Expr.instantiateLevelParams]
   | fvar idx ty iht =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.fvar idx ty)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.fvar idx ty)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.fvar idx ty).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.fvar idx ty).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, iht]
   | sort u =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.sort u : Expr md)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.sort u : Expr md)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.sort u : Expr md).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.sort u : Expr md).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, levelSubstFO_eq]
   | const n vs =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.const n vs)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.const n vs)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.const n vs).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.const n vs).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, levelSubstListFO_eq]
   | app f a ihf iha =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.app f a)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.app f a)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.app f a).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.app f a).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, ihf, iha]
   | lam ty body m iht ihb =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.lam ty body m)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.lam ty body m)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.lam ty body m).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.lam ty body m).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, iht, ihb, substPWFO_eq]
   | forallE ty body m iht ihb =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.forallE ty body m)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.forallE ty body m)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.forallE ty body m).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.forallE ty body m).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, iht, ihb, substPWFO_eq]
   | letE ty val body l iht ihv ihb =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.letE ty val body l)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.letE ty val body l)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.letE ty val body l).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.letE ty val body l).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, iht, ihv, ihb]
   | proj s i sub ihs =>
     unfold exprInstLevelParamsGoFO
-    by_cases hp : (!exprHasLevelParamFO (.proj s i sub)) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO (.proj s i sub)) 0 = true
     · rw [if_pos hp]
-      have h0 : (Expr.proj s i sub).hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : (Expr.proj s i sub).hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff _).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, ihs]
 
@@ -758,10 +770,10 @@ private theorem exprInstLevelParamsGoFO_eq (ks : List LevelParam) (us : List Lev
   cases ks with
   | nil => exact (exprInstLevelParams_nil us e).symm
   | cons k ks' =>
-    by_cases hp : (!exprHasLevelParamFO e) = true
+    by_cases hp : Nat.beq (exprMaxLevelParamFO e) 0 = true
     · rw [if_pos hp]
-      have h0 : e.hasLevelParam = false := by
-        rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+      have h0 : e.hasLevelParam = false :=
+        (exprMaxLevelParamFO_eq_zero_iff e).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]
       exact exprInstLevelParamsGoFO_eq (k :: ks') us e
@@ -899,6 +911,12 @@ theorem projEntryTypeAtClosedFO?_eq_some {entry : ProjEntry md} {us : List Level
     rw [instantiateListClosedFO_eq _ _ hc 0, exprInstLevelParamsFO_eq]
     rfl
   · rw [if_neg hc] at h; exact nomatch h
+
+theorem projEntryTypeAtClosedRevFO?_eq_some {entry : ProjEntry md} {us : List Level}
+    {targs : List (Expr md)} {pe r : Expr md}
+    (h : projEntryTypeAtClosedRevFO? entry us targs.reverse pe = some r) :
+    r = entry.typeAt us targs pe :=
+  projEntryTypeAtClosedFO?_eq_some h
 
 @[simp] theorem recRuleFireIsInertFO_eq (f : RecRuleFire md) :
     recRuleFireIsInertFO f = (f == .inert) := by

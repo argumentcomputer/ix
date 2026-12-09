@@ -921,25 +921,26 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
     | .lit _ => .ok e
     | .letE _ _ _ _ => .error ()
     | .bvar _ => .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match whnfCoreFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match sp.fn with
         | .lam _ _ _ =>
+          let args := listRevFast sp.argsRev
           if Nat.beq (bvarBoundFO e) 0 then
-            match runBetaPeelNeverFO sp.fn sp.args with
+            match runBetaPeelNeverFO sp.fn args with
             | .done e' => .ok e'
             | .cont e' =>
               if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth e' else .ok e'
             | .cert lamFn subsRev rest => whnfBetaSpineFastP prim fuel final limit depth lamFn subsRev rest
-          else whnfBetaSpineFastP prim fuel final limit depth sp.fn [] sp.args
+          else whnfBetaSpineFastP prim fuel final limit depth sp.fn [] args
         | .const n us =>
-          match recHeadIdx final limit n us sp.args with
+          match recHeadIdx final limit n us sp.argsRev with
           | none => .ok e
           | some h =>
             match iotaRecFastP prim fuel final limit depth h with
@@ -949,15 +950,15 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
               | none => .ok e
               | some r =>
                 let need := h.majorIdx + 1
-                if Nat.beq sp.args.length need then
+                if Nat.beq sp.argsRev.length need then
                   if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                 else
-                  whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r (sp.args.drop need))
+                  whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
         | .proj _ _ _ =>
           match whnfCoreFastP prim fuel final limit depth sp.fn with
           | .error _ => .error ()
           | .ok fn' =>
-            match classifyProjHeadFO fn' sp.args with
+            match classifyProjHeadFO fn' sp.argsRev with
             | .beta lamFn bArgs =>
               if Nat.beq (bvarBoundFO e) 0 then
                 match runBetaPeelNeverFO lamFn bArgs with
@@ -967,22 +968,22 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
                 | .cert lamFn' subsRev rest =>
                   whnfBetaSpineFastP prim fuel final limit depth lamFn' subsRev rest
               else whnfBetaSpineFastP prim fuel final limit depth lamFn [] bArgs
-            | .constSpine n us cArgs =>
-              match recHeadIdx final limit n us cArgs with
-              | none => .ok (Expr.mkAppN fn' sp.args)
+            | .constSpine n us cArgsRev =>
+              match recHeadIdx final limit n us cArgsRev with
+              | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
               | some h =>
                 match iotaRecFastP prim fuel final limit depth h with
                 | .error _ => .error ()
                 | .ok opt =>
                   match opt with
-                  | none => .ok (Expr.mkAppN fn' sp.args)
+                  | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
                   | some r =>
                     let need := h.majorIdx + 1
-                    if Nat.beq cArgs.length need then
+                    if Nat.beq cArgsRev.length need then
                       if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                     else
-                      whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r (cArgs.drop need))
-            | .stuck => .ok (Expr.mkAppN fn' sp.args)
+                      whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
+            | .stuck => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
         | .forallE _ _ _ => .ok e
@@ -1013,12 +1014,12 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
             match indexedFindProj? final limit sn i with
             | none => .ok (.proj sn i e₀)
             | some entry =>
-              let sp := collectAppSpineAcc e' []
+              let sp := collectAppSpineRev e'
               match exprAsConst? sp.fn with
               | none => .ok (.proj sn i e₀)
               | some hd =>
                 if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                    Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
+                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
                   match indexedFind? final limit hd.name with
@@ -1035,13 +1036,14 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
                             exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                           if slotsNeverFO ctorTyInst ctorArity then .ok true
                           else
-                            iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst [] sp.args
+                            iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst []
+                              (listRevFast sp.argsRev)
                       match okicStep with
                       | .error _ => .error ()
                       | .ok okic =>
                         match okic with
                         | true =>
-                          let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                          let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
                           if exprNeedsWhnfCoreFO projOut then
                             whnfCoreFastP prim fuel final limit depth projOut
                           else .ok projOut
@@ -1131,17 +1133,17 @@ def inferIOFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
                     if pwEqFO (Level.zeronessOf vb) mb.pw then
                       .ok (.forallE ty (abstract1FO bt depth 0) mb)
                     else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferIOFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferIOFastP prim fuel final limit depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferIOAppSpineFastP prim fuel final limit depth tf [] sp.args
+        | .ok tf => inferIOAppSpineFastP prim fuel final limit depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1155,16 +1157,16 @@ def inferIOFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
           match whnfFastP prim fuel final limit depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match indexedFindProj? final limit hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
 
@@ -1914,17 +1916,17 @@ def inferFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md
                           if pwEqFO (Level.zeronessOf vb) mb.pw then
                             .ok (.forallE ty (abstract1FO bt depth 0) mb)
                           else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferFastP prim fuel final limit depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferAppSpineFastP prim fuel final limit depth tf [] sp.args
+        | .ok tf => inferAppSpineFastP prim fuel final limit depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1938,16 +1940,16 @@ def inferFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md
           match whnfFastP prim fuel final limit depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match indexedFindProj? final limit hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
 
