@@ -27,6 +27,7 @@ import IxCCCorrect.Unique
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
 import IxCCCorrect.CliCompile
+import IxCCCorrect.ShapedT
 import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
@@ -1145,3 +1146,17 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.buildExecutable_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.buildExecutable_plain
+
+/-! ## `IxCCCorrect.ShapedT` -/
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_shaped
+
+/-- info: 'IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped
+

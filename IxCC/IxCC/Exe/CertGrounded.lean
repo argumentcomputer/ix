@@ -56,4 +56,46 @@ theorem verifyExeBytesCertified_grounded {exeBytes : ByteArray}
               exact ⟨vg, rfl, .inr (.inl rfl)⟩
           · cases h
 
+/-- An acceptance by `verifyExeBytesCertified` of a file whose trailer records the shaped level
+is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),
+`verifyExeBytesShapedT` (trap-allowing array shape) or `verifyExeBytesShapedBytes` (standard
+input), with the same verified record. -/
+theorem verifyExeBytesCertified_shaped {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc)
+    (hl : trailerCertLevel exeBytes = .ok .shaped) :
+    ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧
+      (verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs ∨
+       verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs ∨
+       verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits = .ok vs) := by
+  unfold verifyExeBytesCertified at h
+  rw [hl] at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  · split at h
+    · cases hb : verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits with
+      | error e => rw [hb] at h; cases h
+      | ok vs =>
+        rw [hb] at h
+        cases h
+        exact ⟨vs, rfl, .inr (.inr rfl)⟩
+    · cases hs : verifyExeBytesShaped exeBytes extEnv? extEq? limits with
+      | ok vs =>
+        rw [hs] at h
+        cases h
+        exact ⟨vs, rfl, .inl rfl⟩
+      | error e =>
+        rw [hs] at h
+        dsimp only at h
+        split at h
+        · cases hT : verifyExeBytesShapedT exeBytes extEnv? extEq? limits with
+          | error eT => rw [hT] at h; cases h
+          | ok vs =>
+            rw [hT] at h
+            cases h
+            exact ⟨vs, rfl, .inr (.inl rfl)⟩
+        · cases h
+
 end IxCC.Exe.Cert

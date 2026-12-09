@@ -138,11 +138,18 @@ below it.
   - no kernel-meaning statement;
   - SrcEval's adequacy to the kernel is assumed, not proved;
   - the certificate is bound existentially (`SourceToday`, `IxCCCorrect/Today.lean`, weakness W1).
-- On the array route (`trap-allowing`), the verifier is `verifyExeBytesShapedT`
-  (`verifyExeBytesShapedT_sound_at`; `checkArtifactShapeT` gives `NeverStuck`), and the file
-  theorem is `IxCC.verifyExeBytesCertified_plain_trailer_sound_at` (`IxCC/Exe/Plain/OptTrap.lean`)
-  at shape mode `.array`: `PlainExeOutcomeT` against SrcEval, a trap reported rather than
-  printed, and `¬ Unspecified` and `Kept`.
+- On the array route (`trap-allowing`), the verifier is `verifyExeBytesShapedT`;
+  `checkArtifactShapeT` gives `NeverStuck`. The file theorem is
+  `IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT`
+  (`IxCCCorrect/ShapedT.lean`). Its conclusion, `CorrectTodayShippedNoStuckAt`, has:
+  - `PlainExeOutcomeT` against SrcEval with an empty escape: a trap is reported where the
+    source traps, never printed as an answer;
+  - `Kept`, unconditionally.
+- `shipped_of_verifyExeBytesCertified_shaped` connects the verifier that `verify-exe` and
+  `compile` actually run (`Exe.Cert.verifyExeBytesCertified`) to these theorems. For a plain
+  file at the shaped level, its acceptance gives the scalar conclusion or the trap-allowing
+  one. A standard-input file at the shaped level is accepted by `verifyExeBytesShapedBytes`,
+  which has no file-level theorem here.
 - For `--machine`, the theorem is `machine_shippedNoWrong_of_verifyExeBytesShaped` (same file).
 - With several roots, the file theorems speak about the claim's target (root 0). At compile
   time, `checkAllRootsShape` checks the shape of every root.

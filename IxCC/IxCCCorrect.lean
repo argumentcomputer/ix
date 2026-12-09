@@ -36,6 +36,7 @@ import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
 import IxCCCorrect.CliCompile
+import IxCCCorrect.ShapedT
 import IxCCCorrect.TrapTiers
 import IxCCCorrect.GroundArray
 import IxCCCorrect.GroundArrayL
