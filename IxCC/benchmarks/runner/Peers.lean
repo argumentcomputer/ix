@@ -10,6 +10,7 @@ computation, the fixture's Lean `entry` ([fixtures](../fixtures/README.md)):
 
 | Row | Memory policy | Build |
 | --- | --- | --- |
+| `ixcc-default` | compile's default (`--rc auto`, `--opt`) | `ixcc compile` with no policy, optimisation, level, ISA or certificate-format flag (only inputs, outputs, `--root`, `--stack`, `--region`); a fixture the defaults refuse is declined |
 | `ixcc` | RC (auto, fallback immortal) | certified: `ixcc compile --rc auto --no-opt` (`--embed-cert` on standalone `--exe`) |
 | `ixcc-off` | immortal bump (zero free) | certified: `ixcc compile --rc off --no-opt` |
 | `ixcc-opt` | RC (auto, fallback immortal) | certified: `ixcc compile --rc auto --opt` (`OptReplay`) |
@@ -39,7 +40,9 @@ shell and `comparisons/shell.nix` (which export the `BENCH_*` compilers):
   level `ixcc` stated (`cert_level`) and the explicit level flag the fixture table
   gave it with the reason (`level_flag`, `level_reason`; `fixtureLevel?`). A build
   the default level does not cover is built only with such a flag; one built
-  below grounded without a flag is recorded as `failed (level)`.
+  below grounded without a flag is recorded as `failed (level)`. A binary counts as certified (and is
+  re-verified by `check`) only when `ixcc` printed its `certification:` line, never from the exit
+  code alone. Timed compiles run without `--stats`.
 - `check OUT [--bench]`: verifies standalone `--embed-cert` binaries via
   `ixcc verify-exe` at the recorded level and checks every program at test (and with `--bench`, bench)
   size against its oracle; writes `OUT/check.json`.
@@ -86,11 +89,18 @@ structure RowDef where
   name : String
   kind : Kind
   diagnostic : Bool := false
+  /-- Built with `ixcc compile`'s defaults only: no policy, optimisation, level, ISA or
+  certificate-format flag from the row, the fixture table (`fixtureLevel?`) or the command line
+  (`--ixcc-flag`). A fixture the defaults refuse is recorded as declined. -/
+  flagless : Bool := false
   memoryPolicy : String
   note : String
   deriving Inhabited
 
 def rowDefs : List RowDef := [
+  { name := "ixcc-default", kind := .ixcc [] false, flagless := true,
+    memoryPolicy := "compile's default (--rc auto, --opt)",
+    note := "ixcc compile with no flag beyond its inputs and outputs: the out-of-the-box policy, optimiser and certification level (grounded); a fixture the defaults refuse is declined, never built at a lower level" },
   { name := "ixcc", kind := .ixcc ["--rc", "auto", "--no-opt"] false,
     memoryPolicy := "RC (auto, fallback immortal)",
     note := "certified: ixcc compile --rc auto --no-opt (explicitly passed; plain RC where accepted, immortal bump arena on decline)" },
@@ -150,14 +160,14 @@ def rowDefs : List RowDef := [
     note := "the Rust twin, rustc 1.98.1, rustc -C opt-level=3" }]
 
 def defaultRows : List String :=
-  ["ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt", "ixcc-bignat", "ixcc-bignat-opt",
+  ["ixcc-default", "ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt", "ixcc-bignat", "ixcc-bignat-opt",
    "lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3",
    "compcert", "ocaml", "oxcaml", "cakeml", "koka", "rustc"]
 
 def rowDef? (name : String) : Option RowDef := rowDefs.find? (·.name == name)
 
 def isUnstratifiedAutoRow (row : String) : Bool :=
-  row == "ixcc" || row == "ixcc-opt"
+  row == "ixcc" || row == "ixcc-opt" || row == "ixcc-default"
 
 def isCTwinRow (row : String) : Bool :=
   row.startsWith "clang-" || row.startsWith "gcc-"
@@ -580,7 +590,8 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
   let eqExists ← eqs.pathExists
   let eqFlags := if eqExists then ["--equations", eqs.toString] else []
   let libFlags := if bignat then (match c.o.bignatLib with | some l => ["--bignat-lib", l] | none => []) else []
-  let level? := if (flags ++ c.o.ixccFlags).any levelFlagNames.contains then none
+  let extraFlags := if rd.flagless then [] else c.o.ixccFlags
+  let level? := if rd.flagless || (flags ++ extraFlags).any levelFlagNames.contains then none
     else fixtureLevel? f flags
   let levelFlags := (level?.map fun (flag, _) => [flag]).getD []
   let wantEmbed := macro?.isNone && !rd.diagnostic && c.o.embedCert
@@ -589,13 +600,14 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
     let exeFlags :=
       if macro?.isNone then
         ["--exe", bin.toString, "--stack", toString c.o.stack, "--region", toString c.o.region] ++
-        (if embed then ["--embed-cert", "--cert-mode", c.o.certMode]
+        (if rd.flagless then []
+         else if embed then ["--embed-cert", "--cert-mode", c.o.certMode]
          else if c.o.embedCert then [] else ["--no-embed-cert"])
       else if emitCert then
         ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
-      exeFlags ++ flags ++ c.o.ixccFlags ++ levelFlags ++ libFlags ++ ["--stats"]
+      exeFlags ++ flags ++ extraFlags ++ levelFlags ++ libFlags
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
     let (o, ms) ← timed (exec c.o.ixcc args (env := #[("IX_BIGNAT_LIB", c.o.bignatLib)]))
@@ -608,7 +620,8 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
       let (o2, ms2, args2) ← runCompile false false
       pure (o2, ms2, args2, false, false)
     else
-      pure (o1, ms1, args1, wantEmbed && o1.exitCode == 0, wantEmitCert && o1.exitCode == 0)
+      let certified := o1.exitCode == 0 && (certLevelOf o1.stdout).isSome
+      pure (o1, ms1, args1, wantEmbed && certified, wantEmitCert && certified)
   IO.FS.writeFile (od / "compile.stdout") o.stdout
   IO.FS.writeFile (od / "compile.stderr") o.stderr
   let closureReal ← try pure (some (← IO.FS.realPath closure).toString) catch _ => pure none
@@ -630,7 +643,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
     | 2 => "failed (usage)" | _ => s!"failed (exit {o.exitCode})"
   if o.exitCode != 0 then
     return [{ rec0 with status, detail := firstLines o.stderr 20, embedCert := false, certPath := none }]
-  let explicitLevel := level?.isSome || (flags ++ c.o.ixccFlags).any levelFlagNames.contains
+  let explicitLevel := level?.isSome || (flags ++ extraFlags).any levelFlagNames.contains
   if o.exitCode == 0 && !explicitLevel && !(rec0.certLevel.any (·.startsWith "grounded")) then
     let built := rec0.certLevel.getD "an unstated level"
     let detail := s!"built at {built} without a level flag; the default must be grounded"
@@ -1619,9 +1632,12 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
     let mut s := "## Code size and compile time (process programs)\n\nNote: `ixcc` `.text` includes IxCC's entire LIR runtime (`rt_rc_*`, `rt_bignat_*`) linked inside `f.o`, whereas `lean-clang` `.text` measures `f.o` alone (excluding shared `libleanrt`).\n\n| Fixture | Row | `.text` B | file B | compile ms | cert verification |\n|---|---|---:|---:|---:|---|\n"
     for r in (recs.filter fun r => r.status == "built" && r.profile == "process") do
       let certCol :=
-        if r.embedCert then "verify-exe"
-        else if r.certPath.isSome then "check-cert"
-        else "no"
+        match r.certLevel with
+        | none => "no (no certification line)"
+        | some l =>
+          if r.embedCert then s!"{l}, verify-exe"
+          else if r.certPath.isSome then s!"{l}, check-cert"
+          else s!"{l}, not re-verified"
       s := s ++ s!"| {r.fixture} | {r.row} | {(r.textBytes.map toString).getD "—"} | {(r.fileBytes.map toString).getD "—"} | {(r.compileMs.map (fmt · 0)).getD "—"} | {certCol} |\n"
     return s
   let build ← readJson (out / "build.json")
