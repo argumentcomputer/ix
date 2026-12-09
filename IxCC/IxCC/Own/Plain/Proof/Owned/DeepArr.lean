@@ -2435,7 +2435,11 @@ theorem deep_jump_body {functions : Signatures} {H : Heap nc} {external : Nat �
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
       IsoClosed.empty H, fun _ h => False.elim h,
       fun _ h => False.elim h, .nil _ _ _ _, .nil _,
-      fun _ hy => by simp [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hy⟩
+      fun y hy => by
+        simp only [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith, contains_interSet,
+          Bool.and_eq_true] at hy
+        obtain ⟨v, _, hv, _, _, himmU, _, _⟩ := entry.imm y hy.1
+        exact ⟨hy.1, v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, himmU hy.2⟩⟩
     · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
         decide_eq_true_eq] at hy
       rcases hy with ((hi | hp) | hb) | hpb

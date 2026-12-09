@@ -112,9 +112,10 @@ def setImm (Γ : Ctx) (x : Var) : Ctx :=
            dun := Γ.dun.erase x }
 
 /-- `x` is a table-valid immediate (literal, erased, prim/bool, or valid 0-arity ctor),
-safe to pass to `@[unique]` parameters and return from `@[unique]` functions. -/
+safe to pass to `@[unique]` parameters and return from `@[unique]` functions. Such an immediate
+reaches no heap cell, so it is also deeply unique. -/
 def setImmUniq (Γ : Ctx) (x : Var) : Ctx :=
-  { Γ.setImm x with uniq := Γ.uniq.insert x }
+  { Γ.setImm x with uniq := Γ.uniq.insert x, dun := Γ.dun.insert x }
 
 def setBorrow (Γ : Ctx) (x : Var) : Ctx := { Γ with brw := Γ.brw.insert x Γ.epoch }
 
@@ -387,13 +388,14 @@ def entryUniqueParams : List Var → List Bool → List Var
   | _, [] => []
 
 /-- The context a join body starts from, inheriting `imm`, valid immediate `uniq`, caller-backed
-`pbrw`, and any join parameters certified `@[unique]` by `uniqParams`. Specializes definitionally to
-`enter` when `uniqParams = []`. -/
+`pbrw`, and any join parameters certified `@[unique]` by `uniqParams`. A valid (unique) immediate
+is deeply unique, so the inherited unique immediates also start in `dun`. Specializes
+definitionally to `enter` when `uniqParams = []`. -/
 def enterWith (Γ : Ctx) (captured params : List Var) (uniqParams : List Bool := []) : Ctx :=
   let owned := Γ.entered captured params
   let baseUniq := interSet Γ.imm Γ.uniq
   let uniq := (entryUniqueParams params uniqParams).foldl (fun m p => Src.NatSet.insert m p) baseUniq
-  { imm := Γ.imm, pbrw := Γ.pbrw, uniq,
+  { imm := Γ.imm, pbrw := Γ.pbrw, uniq, dun := baseUniq,
     own := Src.NatMap.ofList (owned.map (·, 1)), total := owned.length }
 
 /-- The context a join body starts from (inheriting `imm`, valid immediate `uniq`, and caller-backed `pbrw`). -/

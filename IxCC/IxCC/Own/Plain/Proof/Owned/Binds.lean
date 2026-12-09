@@ -667,7 +667,17 @@ theorem OwnedPre.bindImmUniq (pre : OwnedPre functions H external live Γ ρf ρ
   refine { st with
     roots := ⟨toks, htok.same rfl rfl, hr⟩
     slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
-    uniqOk := fun y hy => ?_ }
+    uniqOk := fun y hy => ?_
+    dunImm := fun y hy => by
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hy
+      by_cases he : y = x
+      · subst he
+        exact ⟨by simp [Ctx.isImm_setImmUniq], v, Src.NatMap.get?_insert_self .., himm⟩
+      · rcases hy with hy | hy
+        · exact absurd hy he
+        obtain ⟨hi, hv⟩ := pre.dunImm y hy
+        exact ⟨by rw [Ctx.isImm_setImmUniq, hi, Bool.or_true],
+          by rw [Src.NatMap.get?_insert_ne _ _ he]; exact hv⟩ }
   rw [Ctx.isUniq_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hy
   rcases hy with rfl | hy
   · refine ⟨fun hc => by simp [Ctx.isImm_setImmUniq] at hc, v,
@@ -850,9 +860,11 @@ theorem OwnedPre.setImmUniqVar (pre : OwnedPre functions H external live Γ ρf 
     fun l hl z hz => pre.privNoVar l hl z (hav' z hz), pre.privNoSlot,
     pre.stack, pre.scope,
     fun z hz => by
-      obtain ⟨_, hz⟩ := (Ctx.contains_erase_iff _ _ _).1 hz
-      obtain ⟨hi, hv⟩ := pre.dunImm z hz
-      exact ⟨by rw [Ctx.isImm_setImmUniq, hi, Bool.or_true], hv⟩⟩, hs⟩
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hz
+      rcases hz with rfl | hz
+      · exact ⟨by simp [Ctx.isImm_setImmUniq], u, hu, himm⟩
+      · obtain ⟨hi, hv⟩ := pre.dunImm z hz
+        exact ⟨by rw [Ctx.isImm_setImmUniq, hi, Bool.or_true], hv⟩⟩, hs⟩
   · by_cases he : z = y
     · subst he; exact Ctx.avail_known hy
     · simp only [Ctx.known_eq, Ctx.isImm_setImmUniq, Ctx.ownHas_setImmUniq, Ctx.brw_setImmUniq,

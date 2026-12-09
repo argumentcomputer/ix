@@ -373,7 +373,10 @@ theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ �
     st.privClosed, fun l hl y hy => ?_,
     fun _ _ s hs => by simp [Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
     entry.after_stack tail hnlex escope.1 vs ws, StackScope.after escope tscope,
-    fun y hy => by simp [Ctx.isDun, Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hy⟩,
+    fun y hy => by
+      simp only [Ctx.isDun, Ctx.enterWith, contains_interSet, Bool.and_eq_true] at hy
+      obtain ⟨v, _, hv, _, _, himmU, _⟩ := entry.imm y hy.1
+      exact ⟨hy.1, v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, himmU hy.2⟩⟩,
     entry.typed, entry.erases, by rw [stackArities_after]; exact escope.2, hrefs,
     fun p hp => by
       simp only [Ctx.isUniq, Ctx.enterWith, Ctx.contains_foldl_insert_unit]

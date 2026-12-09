@@ -267,7 +267,11 @@ theorem isUniq_clearUniq : (Γ.clearUniq x).isUniq y = (!decide (y = x) && Γ.is
 @[simp] theorem dun_setProj (z : Var) (key : Key.CtorKey) (idx : Nat) :
     (Γ.setProj x z key idx).dun = Γ.dun := rfl
 theorem dun_setImm : (Γ.setImm x).dun = Γ.dun.erase x := rfl
-theorem dun_setImmUniq : (Γ.setImmUniq x).dun = Γ.dun.erase x := rfl
+theorem dun_setImmUniq : (Γ.setImmUniq x).dun = Γ.dun.insert x := rfl
+theorem isDun_setImmUniq : (Γ.setImmUniq x).isDun y = (decide (y = x) || Γ.isDun y) := by
+  simp only [isDun, setImmUniq, setImm, Src.NatSet.insert, Src.NatMap.contains,
+    Src.NatMap.get?_insert]
+  split <;> simp_all
 theorem dun_clearUniq : (Γ.clearUniq x).dun = interSet Γ.imm (Γ.dun.erase x) := rfl
 
 theorem borrowed_eq : Γ.borrowed y = (Γ.brw.get? y == some Γ.epoch) := rfl
