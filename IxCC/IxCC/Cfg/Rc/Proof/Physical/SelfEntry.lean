@@ -36,8 +36,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
         (uniqs.getD source.fn ([], false)).1 fields →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
     (arity : fields.length = sourceFunction.params.length)
     (running : target.dsts = []) (mem : X86.Memory) (context : Lir.Word)
@@ -129,7 +128,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
           (by simpa using arity) fresh balance hbrw borrows uniqs
           (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
           (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
-          huniq hprivB hprivE hprivArgs
+          huniq hprivC hprivArgs
           (jUniqs := Own.Plain.effectiveJUniq sourceFunction body borrows (borrows.getD source.fn []) uniqs
             (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc),
         typed, entryAt', ⟨frame.lookup, entered, registers, raws,
@@ -171,8 +170,7 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
         (uniqs.getD source.fn ([], false)).1 fields →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
     (arity : fields.length = sourceFunction.params.length)
     (running : target.dsts = []) (mem : X86.Memory) (context : Lir.Word)
@@ -197,6 +195,6 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
         {mem, ctx := context, stack := final :: callers} ∧ 1 ≤ cost) ∨
     Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} :=
   self_entry_activationN checked consuming rawChecked sourceLookup sourceState frame arguments den
-    balance hbrw huniq hprivB hprivE hprivArgs arity running mem context sourceCallers callers
+    balance hbrw huniq hprivC hprivArgs arity running mem context sourceCallers callers
 
 end IxCC.Cfg.Rc.Native.Spec

@@ -2560,7 +2560,7 @@ theorem arr_argument_result
       exact ArrResultAt.prefix
         (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
         (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
         (by omega)
         (next H addresses external retUniq priv rslots slotVals jUniqs
@@ -2710,7 +2710,7 @@ theorem arr_fieldless_result
         exact ArrResultAt.prefix
           (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
           (Own.Plain.ReachablePreserved.refl H external)
-          (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+          (Own.Plain.PrivPreserved.refl)
           (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
           (by omega)
           (next H addresses external retUniq priv rslots slotVals jUniqs
@@ -3216,7 +3216,7 @@ theorem arr_scalar_prim_result
           ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
             heap.extent⟩
         exact ArrResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-          (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+          (Own.Plain.PrivPreserved.refl)
           (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
           (by omega)
           (next H addresses external retUniq priv rslots slotVals jUniqs
@@ -3962,8 +3962,7 @@ theorem arr_allocation_result
               obtain ⟨_, _, _, _, hr0⟩ := hvu0; exact hr0
             rw [refsIn_append, refs l, refsIn_append] at hrefs0; rw [refsIn_append] at hrefs; omega
         have hprivLoc : Own.Plain.PrivPreserved H allocated.2 pre₁.localPriv :=
-          Own.Plain.PrivPreserved.alloc (fun l hl => (pre₁.localPriv_facts hl).1)
-            (fun l hl => (pre₁.localPriv_facts hl).2) hloc_vs
+          Own.Plain.PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
         have hpresDen : ∀ v w, Own.Proof.Den H v w → Own.Proof.Den allocated.2 v w :=
           fun _ _ hd => hd.ext (Own.Proof.Ext.alloc .rc H { ctor, fields })
         have pre₂ := pre₁.transport hpresDen (fun v hv => hv.alloc _) hreach
@@ -3994,7 +3993,7 @@ theorem arr_allocation_result
           exact ⟨{ ctor, fields }, hcell', by omega, hedge', by simp [refsIn, hown0]⟩
         have hnoPrivNew : ∀ l, pre₂.localPriv l → allocated.1 ≠ .loc l := fun l hl hEq => by
           rw [Own.Proof.alloc_fst] at hEq; cases hEq
-          have := (pre₁.localPriv_facts hl).1; omega
+          have := (pre₁.localPriv_closed.1 _ hl); omega
         have state : Own.Plain.OwnedState (Own.Plain.signatures F) allocated.2 external (live ++ [x])
             (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex Δ sourceJoins ownedJoins
@@ -4195,39 +4194,6 @@ private theorem arr_proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : O
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem arr_proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {priv : Nat → Prop}
-    (he : ∀ l, priv l → Own.Rc.edgeCount H l = 0) {parent v : Own.RVal} {key : Key.CtorKey}
-    {fields : List Own.RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
-    ∀ l, priv l → v ≠ .loc l := by
-  intro l hl hEq; subst hEq
-  cases parent with
-  | loc k =>
-    cases hk : H.cell? k with
-    | none => simp [Own.RVal.asCtor, hk] at hc
-    | some cell =>
-      cases cell with
-      | dead => simp [Own.RVal.asCtor, hk] at hc
-      | live rc m b =>
-        have hbf : b.fields = fields :=
-          (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor, hk] using hc))).2
-        rw [← hbf] at hm
-        exact Own.Rc.fields_avoid (he l hl) hk hm
-  | lit lit =>
-    cases lit with
-    | str _ => simp [Own.RVal.asCtor] at hc
-    | nat n =>
-      cases n with
-      | zero =>
-        cases hk : K.natZero <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-      | succ n =>
-        cases hk : K.natSucc <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-  | ctor0 c =>
-    have hbf : [] = fields := (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor] using hc))).2
-    rw [← hbf] at hm; simp at hm
-  | erased => simp [Own.RVal.asCtor] at hc
-
 private theorem valsRepOk_get {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal} :
     ∀ {fl : List Shape.Shape} {fs : List Own.RVal},
       ValsRepOk cert rep fl fs →
@@ -4329,11 +4295,14 @@ theorem arr_projection_result
               obtain ⟨parent, parentLookup, hreach⟩ := before.owned.pbrwOk y pbrwY
               have : parent = vy := Option.some.inj (parentLookup.symm.trans hvy); subst this
               exact (before.owned.pre.bindPbrw fresh den (hreach.asCtor_field hview hm)
-                before.owned.counts (arr_proj_asCtor_field_noPriv before.owned.privNoEdge hview hm)).setProj
+                before.owned.counts (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy)))).setProj
                 hxlive hylive' hvy' hview hget hvx'
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               exact (before.owned.pre.bindBorrow fresh den (Own.Plain.BorrowVal.asCtor_field hview hm)
+                (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy)))
                 before.owned.counts).setProj hxlive hylive' hvy' hview hget hvx'
         -- Prove `hfitRes`, `hvalOk`, `hresRep`, and the two-branch `hproj` for `CursorRaw.step_proj`!
         have hparts := admission.arrLayoutParts
@@ -4718,7 +4687,7 @@ theorem arr_projection_result
           exact ArrResultAt.prefix
             (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
             (Own.Plain.ReachablePreserved.refl H external)
-            (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+            (Own.Plain.PrivPreserved.refl)
             (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
             (by omega)
             (next H addresses external retUniq priv rslots slotVals jUniqs

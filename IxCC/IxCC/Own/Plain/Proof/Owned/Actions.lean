@@ -157,13 +157,13 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
     ExternalPreserved.of_values (fun root _ => hvals root)
   have hreach : ReachablePreserved H H' external := ReachablePreserved.inc hinc
   have hprivBase : PrivPreserved H H' priv :=
-    PrivPreserved.inc st.privNoEdge (fun l hl hEq => st.privNoVar l hl x havail (hEq ▸ hv)) hinc
+    PrivPreserved.inc st.privClosed (fun l hl hEq => st.privNoVar l hl x havail (hEq ▸ hv)) hinc
   rcases hcase with ⟨hi, rfl⟩ | ⟨hi, hp, rfl⟩ | ⟨hi, h0, _, hb, rfl⟩
   · -- Immediate: a no-op
     obtain ⟨v', hv', himm⟩ := st.immOk x hi
     have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
     have hprivLoc : PrivPreserved H H' st.pre.localPriv :=
-      PrivPreserved.inc (fun l hl => (st.pre.localPriv_facts hl).2) (fun l _ hEq => himm l hEq) hinc
+      PrivPreserved.inc st.pre.localPriv_closed (fun l _ hEq => himm l hEq) hinc
     have pre := st.pre.transport (H' := H')
       (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
       (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
@@ -209,7 +209,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
           have : u'' = .loc l := Option.some.inj (hu''.symm.trans hv); subst this
           exact ReachableFrom.not_of_zero hext hedge hrx
     have hprivLoc : PrivPreserved H H' pre₁.localPriv :=
-      PrivPreserved.inc (fun l hl => (pre₁.localPriv_facts hl).2) hneLoc hinc
+      PrivPreserved.inc pre₁.localPriv_closed hneLoc hinc
     have pre := pre₁.transport (H' := H')
       (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
       (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
@@ -234,7 +234,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun y key hy hc' => pre.ctorOfOk y key (hav' y hy) hc',
       fun u y key idx hy hu hp' => pre.projOfOk u y key idx (hav' y hy) (hav' u hu) hp',
       fun y hy => ?_, fun s cls u hrs => ?_,
-      pre.privBound, pre.privNoEdge,
+      pre.privClosed,
       fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
@@ -271,11 +271,10 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
   · -- Epoch-borrowed: `BorrowVal H v` excludes every `localPriv l` directly!
     obtain ⟨v', hv', hbv⟩ := st.borrowed x hb
     have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
-    have hneLoc : ∀ l, st.pre.localPriv l → v' ≠ .loc l := fun l hl hEq => by
-      subst hEq; change 0 < edgeCount H l at hbv
-      have := (st.pre.localPriv_facts hl).2; omega
+    have hneLoc : ∀ l, st.pre.localPriv l → v' ≠ .loc l :=
+      st.pre.localPriv_avoid_of_borrow hbv (fun l hl hEq => st.privNoVar l hl x havail (hEq ▸ hv))
     have hprivLoc : PrivPreserved H H' st.pre.localPriv :=
-      PrivPreserved.inc (fun l hl => (st.pre.localPriv_facts hl).2) hneLoc hinc
+      PrivPreserved.inc st.pre.localPriv_closed hneLoc hinc
     have pre := st.pre.transport (H' := H')
       (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
       (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
@@ -300,7 +299,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun y key hy hc' => pre.ctorOfOk y key (hav' y hy) hc',
       fun u y key idx hy hu hp' => pre.projOfOk u y key idx (hav' y hy) (hav' u hu) hp',
       fun y hy => ?_, fun s cls u hrs => ?_,
-      pre.privBound, pre.privNoEdge,
+      pre.privClosed,
       fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
@@ -408,7 +407,7 @@ theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       rw [refsIn_append] at hrefs
       omega
   have hprivLoc : PrivPreserved H H' pre₁r.localPriv :=
-    PrivPreserved.dropAll H [v] (fun l hl => (pre₁r.localPriv_facts hl).2)
+    PrivPreserved.dropAll H [v] pre₁r.localPriv_closed
       (fun l hl => by simp [refsIn, hvNe l hl]) hdrop
   have pre' := pre₁r.call hnb hreachHold hprivLoc
   exact ⟨v, H', owned₁, hv, hs, hact, pre'.toState hb', ExternalPreserved.of_values hext,

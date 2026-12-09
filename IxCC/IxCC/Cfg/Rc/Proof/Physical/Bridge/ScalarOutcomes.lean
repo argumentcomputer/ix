@@ -83,7 +83,7 @@ theorem argument_resultN {natCells : Bool}
         ⟨by rw [holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
           heap.extent⟩
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (by omega)
         (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x]) Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
@@ -180,7 +180,7 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
         ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
           heap.extent⟩
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (by omega)
         (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x])
           ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ

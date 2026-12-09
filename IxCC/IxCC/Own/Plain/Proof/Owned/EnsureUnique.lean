@@ -102,7 +102,7 @@ theorem ensureUnique_step {F : Fir.Program}
       | loc l => exact absurd rfl (himmV l)
       | lit _ | ctor0 _ | erased => simp [evalEnsureUnique, hvo]
     refine ⟨w, v', H, owned, hfir, hev, ?_, ReachablePreserved.refl H external,
-      PrivPreserved.refl st.privNoEdge⟩
+      PrivPreserved.refl⟩
     cases hu : Γ.isUniq src with
     | true =>
       simp only [↓reduceIte]
@@ -145,7 +145,7 @@ theorem ensureUnique_step {F : Fir.Program}
         simpa [List.cons_append] using hbal₀
       refine ⟨w, .lit litv, H, .lit litv :: owned₁, hfir, hev,
         pre₁.release.bindUniqOwned hdst hden hbal₁ trivial (fun _ _ h => by cases h),
-        ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+        ReachablePreserved.refl H external, PrivPreserved.refl⟩
     | erased =>
       have hev : evalEnsureUnique ρo H src = .ok (.erased, H) := by
         simp [evalEnsureUnique, hvo]
@@ -153,7 +153,7 @@ theorem ensureUnique_step {F : Fir.Program}
         simpa [List.cons_append] using hbal₀
       refine ⟨w, .erased, H, .erased :: owned₁, hfir, hev,
         pre₁.release.bindUniqOwned hdst hden hbal₁ trivial (fun _ _ h => by cases h),
-        ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+        ReachablePreserved.refl H external, PrivPreserved.refl⟩
     | ctor0 c =>
       have hev : evalEnsureUnique ρo H src = .ok (.ctor0 c, H) := by
         simp [evalEnsureUnique, hvo]
@@ -163,7 +163,7 @@ theorem ensureUnique_step {F : Fir.Program}
         fun h => by cases h
       refine ⟨w, .ctor0 c, H, .ctor0 c :: owned₁, hfir, hev,
         pre₁.release.bindUniqOwned hdst hden hbal₁ hvu (fun _ _ h => by cases h),
-        ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+        ReachablePreserved.refl H external, PrivPreserved.refl⟩
     | loc l =>
       obtain ⟨rc, m, b, hcl, hwcase⟩ := Own.Proof.den_locN hden
       by_cases hisU : rc = 1 ∧ m = .dyn
@@ -181,9 +181,9 @@ theorem ensureUnique_step {F : Fir.Program}
           all_goals (simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte] at hd1 ⊢; omega)
         refine ⟨w, .loc l, H, .loc l :: owned₁, hfir, hev,
           pre₁.release.bindUniqOwned hdst hden hbal₁ hvu (fun k hk => hvNoLocPriv k hk),
-          ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+          ReachablePreserved.refl H external, PrivPreserved.refl⟩
       · -- Subcase 2b: shared (`rc > 1`) or static (`.rodata`) — clone via `incList` + `alloc .rc` + `dropAll`!
-        have hlocLt : ∀ k, pre₁.localPriv k → k < H.size := fun k hk => (pre₁.localPriv_facts hk).1
+        have hlocLt : ∀ k, pre₁.localPriv k → k < H.size := fun k hk => (pre₁.localPriv_closed.1 _ hk)
         have hfresh0 := st.counts H.size
         rw [dynCount_fresh] at hfresh0
         have hfreshExt : external H.size = 0 := by omega
@@ -212,17 +212,14 @@ theorem ensureUnique_step {F : Fir.Program}
         have hbfLoc : ∀ k, pre₁.localPriv k → refsIn k b.fields = 0 := fun k hk =>
           refsIn_zero_of_avoid (fun z hz hEq => by
             subst hEq
-            have h1 := refsIn_fields_le hcl k
-            have h2 := refsIn_pos hz
-            have h3 := (pre₁.localPriv_facts hk).2
-            omega)
+            exact pre₁.localPriv_closed.field_avoid (fun hk' => hvNoLocPriv l hk' rfl) hcl hz k hk rfl)
         have hfreshBf : refsIn H.size b.fields = 0 := by
           have h1 := refsIn_fields_le hcl H.size
           omega
         -- 1. `incList H b.fields`
         obtain ⟨H₁, hinc, hb₁, hrp₁, hedge₁, hpriv₁, hval₁, hsz₁, hbrw₁, hac₁⟩ :=
           incList_held (P := pre₁.localPriv) b.fields hbal₀ hbfHeld
-            (fun k hk => (pre₁.localPriv_facts hk).2) hbfLoc
+            pre₁.localPriv_closed hbfLoc
         -- 2. `H₁.alloc .rc b`
         have hb₂ : Balance (H₁.alloc .rc b).2 external
             ((H₁.alloc .rc b).1 :: (.loc l :: (owned₁ ++ slotVals))) :=
@@ -230,9 +227,7 @@ theorem ensureUnique_step {F : Fir.Program}
         have hrpH₂ : ReachablePreserved H (H₁.alloc .rc b).2 external :=
           (hrp₁ external).trans (ReachablePreserved.alloc H₁ external b)
         have hprivH₂ : PrivPreserved H (H₁.alloc .rc b).2 pre₁.localPriv :=
-          hpriv₁.trans (PrivPreserved.alloc
-            (fun k hk => by rw [hsz₁]; exact hlocLt k hk)
-            (fun k hk => by rw [hedge₁]; exact (pre₁.localPriv_facts hk).2)
+          hpriv₁.trans (PrivPreserved.alloc (pre₁.localPriv_closed.of_privPreserved hpriv₁)
             (fun k hk => hbfLoc k hk))
         have pre₂ := pre₁.transport
           (fun u w' hd => by
@@ -261,9 +256,8 @@ theorem ensureUnique_step {F : Fir.Program}
           rw [← hsz₁]; simpa [AllocPol.mode] using Proof.alloc_cell .rc H₁ b
         have hedge₂ : edgeCount (H₁.alloc .rc b).2 H.size = 0 := by
           rw [edgeCount_alloc, hedge₁, hfreshEdge, hfreshBf]
-        obtain ⟨hcell₃, hedge₃⟩ := PrivPreserved.dropAll _ _ (priv := (· = H.size))
-          (fun k hk => by subst hk; exact hedge₂)
-          (fun k hk => by subst hk; exact hfreshParts.1) hd₃ H.size rfl
+        obtain ⟨hcell₃, hedge₃⟩ := PrivPreserved.dropAll_noEdge (Proof.cell?_some hcell₂) hedge₂
+          hfreshParts.1 hd₃
         have hden₂ : Proof.Den (H₁.alloc .rc b).2 (H₁.alloc .rc b).1 w := by
           rcases hwcase with ⟨n, hn, rfl⟩ | ⟨hn, ws, rfl, hdbf⟩
           · rw [Proof.alloc_fst]

@@ -287,7 +287,7 @@ theorem call_resultN {natCells : Bool}
       entered, traceEntry, _, activation⟩ :=
       entry_activationN admission.gate admission.consuming admission.lowering main
         calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq
-        (fun l hl => (pre₂.localPriv_facts hl).1) (fun l hl => (pre₂.localPriv_facts hl).2)
+        pre₂.localPriv_closed
         hprivArgs represented compatible fieldsArity
         (({source with rest := sourceTail}, x) :: []) memory context (saved :: callers)
     have calledStep := Lir.step_call (mem := memory) (ctx := context) (rest := callers)

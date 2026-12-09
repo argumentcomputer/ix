@@ -105,8 +105,7 @@ structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → 
        (∃ l b, sv = .loc l ∧ H.cell? l = some (.live 1 .dyn b) ∧
          Ctx.validReuseCtor b.ctor = some cls ∧ b.fields = List.replicate b.ctor.arity .erased ∧
          external l = 0 ∧ edgeCount H l = 0 ∧ refsIn l (owned ++ slotVals) = 1))
-  privBound : ∀ l, priv l → l < H.size
-  privNoEdge : ∀ l, priv l → edgeCount H l = 0
+  privClosed : IsoClosed H priv
   privNoVar : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l)
   privNoSlot : ∀ l, priv l → ∀ s, Γ.rset.contains s = true → slots.get? s ≠ some (.loc l)
   stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
@@ -123,7 +122,7 @@ def AtClockOwned (F : Fir.Program) (candidate : Src.NatMap Code) (k : Nat)
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 →
     scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true →
     checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 natCells = .ok () →
-    ResultRelFull H external priv F.ctors retUniq strictCtor0 (Fir.eval F k ρf Jf (eraseCode c))
+    ResultRelFull H external priv F.ctors retUniq strictCtor0 false (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots)
 
 /-! ## The stack under bindings, declarations and jumps -/

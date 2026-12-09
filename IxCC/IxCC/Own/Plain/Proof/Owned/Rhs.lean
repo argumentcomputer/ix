@@ -257,9 +257,10 @@ private theorem asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Heap nc} {
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem asCtor_field_noPriv {H : Heap nc} {K : Lam.Known} {priv : Nat → Prop}
-    (he : ∀ l, priv l → edgeCount H l = 0) {parent v : RVal} {key : Key.CtorKey}
-    {fields : List RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
+theorem asCtor_field_noPriv {H : Heap nc} {K : Lam.Known} {priv : Nat → Prop}
+    (hiso : IsoClosed H priv) {parent v : RVal} {key : Key.CtorKey}
+    {fields : List RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields)
+    (hpar : ∀ l, priv l → parent ≠ .loc l) :
     ∀ l, priv l → v ≠ .loc l := by
   intro l hl hEq; subst hEq
   cases parent with
@@ -268,7 +269,7 @@ private theorem asCtor_field_noPriv {H : Heap nc} {K : Lam.Known} {priv : Nat �
     · obtain ⟨_, he'⟩ := Proof.asCtor_lit_fields hpeel _ hm
       cases he'
     · rw [← hbf] at hm
-      exact fields_avoid (he l hl) hk hm
+      exact hiso.field_avoid (fun hk' => hpar k hk' rfl) hk hm l hl rfl
   | lit lit =>
     cases lit with
     | str _ => simp [RVal.asCtor] at hc
@@ -388,7 +389,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
       cases v with
       | loc l => exact absurd rfl (himm l)
       | lit _ | ctor0 _ | erased => trivial
-    exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw hbal, hs⟩
+    exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw (fun l _ h => himm l h) hbal, hs⟩
 
 /-- A binding that calls nothing and is not a primitive, against the source's step, in either
 mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
@@ -405,7 +406,7 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
-  have sameP : PrivPreserved H H priv := PrivPreserved.refl st.privNoEdge
+  have sameP : PrivPreserved H H priv := PrivPreserved.refl
   cases r with
   | call f args => exact absurd rfl (hn f args)
   | arg a =>
@@ -595,8 +596,7 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
               exact hfind args vs Γ Γ₁ hvs ht (Ctx.Weaker.refl Γ) hmem
           have hloc_vs := taken_avoids_localPriv st hwk inv₁.roots hs hpriv_vs
           have hprivLoc : PrivPreserved H (H.alloc .rc { ctor := c, fields := vs }).2 pre₁.localPriv :=
-            PrivPreserved.alloc (fun l hl => (pre₁.localPriv_facts hl).1)
-              (fun l hl => (pre₁.localPriv_facts hl).2) hloc_vs
+            PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
           have pre₂ := pre₁.transport hpreserve (fun v hv => hv.alloc _) hreach
             (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
           have hbal' : Balance (H.alloc .rc { ctor := c, fields := vs }).2 external
@@ -624,7 +624,7 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
           have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc { ctor := c, fields := vs }).1 ≠ .loc l := by
             intro l hl hEq
-            have hlt : l < H.size := (pre₁.localPriv_facts hl).1
+            have hlt : l < H.size := (pre₁.localPriv_closed.1 _ hl)
             simp only [Heap.alloc, Heap.size] at hEq hlt
             cases hEq; omega
           exact ⟨(H.alloc .rc { ctor := c, fields := vs }).1, (H.alloc .rc { ctor := c, fields := vs }).2,
@@ -653,6 +653,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
         obtain ⟨vs, hview, hfields⟩ := (Values.asCtor_den F.known hdy).1 key' fields hcw
         obtain ⟨v, hget, hv⟩ := hfields.get' hi
         have hm : v ∈ vs := List.mem_of_getElem? hget
+        have hvNP : ∀ l, priv l → v ≠ .loc l :=
+          asCtor_field_noPriv st.privClosed hview hm (fun l hl h => st.privNoVar l hl y hy (h ▸ hvy))
         have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y key' i) = .ok (v, H) := by
           simp [evalRhs, Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map]
         refine ⟨v, H, owned, hev, ?_, same, sameP⟩
@@ -677,11 +679,11 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             obtain ⟨u', hu', hreach⟩ := st.pbrwOk y hpb'
             have : u' = vy := Option.some.inj (hu'.symm.trans hvy); subst this
             exact (st.pre.bindPbrw hx hv (hreach.asCtor_field hview hm) st.counts
-              (asCtor_field_noPriv st.privNoEdge hview hm)).setProj
+              hvNP).setProj
               hxlive hylive' hvy' hview hget hvx'
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
-            exact (st.pre.bindBorrow hx hv (BorrowVal.asCtor_field hview hm) st.counts).setProj
+            exact (st.pre.bindBorrow hx hv (BorrowVal.asCtor_field hview hm) hvNP st.counts).setProj
               hxlive hylive' hvy' hview hget hvx'
       · simp only [hk, ↓reduceIte] at hw; cases hw
   | prim op args => exact absurd rfl (hp op args)
@@ -700,7 +702,7 @@ theorem rhs_step_scalar {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
-  have sameP : PrivPreserved H H priv := PrivPreserved.refl st.privNoEdge
+  have sameP : PrivPreserved H H priv := PrivPreserved.refl
   by_cases hpr : ∃ op args, r = .prim op args
   · obtain ⟨op, args, rfl⟩ := hpr
     -- under the primitive's signature: the step is `primStep`, the facts are its contract's

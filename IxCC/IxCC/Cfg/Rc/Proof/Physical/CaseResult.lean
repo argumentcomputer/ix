@@ -145,7 +145,7 @@ theorem case_resultN {natCells : Bool}
             omega
           rw [← erased]
           exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-            (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+            (Own.Plain.PrivPreserved.refl)
             (HeapHistory.refl _ _) (by omega)
             (next body smaller H addresses external retUniq priv rslots slotVals jUniqs live Γb Δ
               sourceEnv ownedEnv roots lex ownedJoins

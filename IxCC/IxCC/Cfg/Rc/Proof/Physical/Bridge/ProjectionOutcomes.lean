@@ -58,48 +58,6 @@ private theorem proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {strictCto
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {priv : Nat → Prop}
-    (he : ∀ l, priv l → Own.Rc.edgeCount H l = 0) {parent v : Own.RVal} {key : Key.CtorKey}
-    {fields : List Own.RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
-    ∀ l, priv l → v ≠ .loc l := by
-  intro l hl hEq; subst hEq
-  cases parent with
-  | loc k =>
-    cases hk : H.cell? k with
-    | none => simp [Own.RVal.asCtor, hk] at hc
-    | some cell =>
-      cases cell with
-      | dead => simp [Own.RVal.asCtor, hk] at hc
-      | live rc m b =>
-        have hbf : b.fields = fields :=
-          (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor, hk] using hc))).2
-        rw [← hbf] at hm
-        exact Own.Rc.fields_avoid (he l hl) hk hm
-  | lit lit =>
-    cases lit with
-    | str _ => simp [Own.RVal.asCtor] at hc
-    | nat n =>
-      cases n with
-      | zero =>
-        cases hk : K.natZero <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-      | succ n =>
-        cases hk : K.natSucc <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-  | ctor0 c =>
-    have hbf : [] = fields := (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor] using hc))).2
-    rw [← hbf] at hm; simp at hm
-  | erased => simp [Own.RVal.asCtor] at hc
-
-/-- `proj_asCtor_field_noPriv` in either mode, on a heap with no natural's cell (its default
-reading). -/
-private theorem proj_asCtor_field_noPrivN {nc : Bool} {H : Own.Heap nc} (hno : Own.NoNatCell H)
-    {K : Lam.Known} {priv : Nat → Prop}
-    (he : ∀ l, priv l → Own.Rc.edgeCount H l = 0) {parent v : Own.RVal} {key : Key.CtorKey}
-    {fields : List Own.RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
-    ∀ l, priv l → v ≠ .loc l :=
-  proj_asCtor_field_noPriv (H := H.toDefault) he (by rw [← hno.asCtor_eq]; exact hc) hm
-
 /-- **`x := C`**, a constructor without fields: an immediate. -/
 theorem fieldless_resultN {natCells : Bool}
     (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
@@ -172,7 +130,7 @@ theorem fieldless_resultN {natCells : Bool}
           borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, continuation (.ctor0 ctor), frame, bodyScope, running, fused⟩
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (by omega)
         (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x])
           (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x) Δ
@@ -274,12 +232,15 @@ theorem projection_resultN {natCells : Bool}
               have : parent = vy := Option.some.inj (parentLookup.symm.trans hvy); subst this
               exact (before.owned.pre.bindPbrw fresh den (hreach.asCtor_field hview hm)
                 before.owned.counts
-                (proj_asCtor_field_noPrivN heap.compatible.noNatCell before.owned.privNoEdge hview hm)).setProj
+                (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy)))).setProj
                 hxlive hylive' hvy' hview hget hvx'
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               exact (before.owned.pre.bindBorrow fresh den
-                (Own.Plain.BorrowVal.asCtor_field hview hm) before.owned.counts).setProj
+                (Own.Plain.BorrowVal.asCtor_field hview hm)
+                (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy))) before.owned.counts).setProj
                 hxlive hylive' hvy' hview hget hvx'
         rcases projection_frame admission.consuming admission.rawOk before.frame
             heap.ready.idle.live.toDefault heap.compatible.toDefault heap.ordered.toDefault head real
@@ -295,7 +256,7 @@ theorem projection_resultN {natCells : Bool}
               after borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
             ⟨state, typed, continuation value, frame, bodyScope, running, fused⟩
           exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-            (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+            (Own.Plain.PrivPreserved.refl)
             (HeapHistory.refl _ _) (by omega)
             (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x]) Γnext
               Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) roots lex ownedJoins

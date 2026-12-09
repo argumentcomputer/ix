@@ -147,7 +147,7 @@ theorem incList_sound {H : Heap nc} {external : Nat → Nat} {roots : List RVal}
     ∀ (vs : List RVal),
       Balance H external roots →
       (∀ u, u ∈ vs → BorrowVal H u) →
-      (∀ l, P l → edgeCount H l = 0) →
+      IsoClosed H P →
       (∀ l, P l → refsIn l vs = 0) →
       ∃ H', incList H vs = some H' ∧
         Balance H' external (vs ++ roots) ∧
@@ -155,7 +155,7 @@ theorem incList_sound {H : Heap nc} {external : Nat → Nat} {roots : List RVal}
         (∀ k, edgeCount H' k = edgeCount H k) ∧
         PrivPreserved H H' P
   | [], hb, _, hpe, _ =>
-    ⟨H, rfl, hb, fun ext => ReachablePreserved.refl H ext, fun _ => rfl, PrivPreserved.refl hpe⟩
+    ⟨H, rfl, hb, fun ext => ReachablePreserved.refl H ext, fun _ => rfl, PrivPreserved.refl⟩
   | u :: us, hb, hbrw, hpe, hpv => by
     have hbu : BorrowVal H u := hbrw u List.mem_cons_self
     obtain ⟨H₁, hi, hb₁, _⟩ := inc_root hb (hbu.canDup hb)
@@ -169,7 +169,7 @@ theorem incList_sound {H : Heap nc} {external : Nat → Nat} {roots : List RVal}
     have hus_priv : ∀ l, P l → refsIn l us = 0 := fun l hl => by
       have h0 := hpv l hl; simp only [refsIn] at h0; omega
     obtain ⟨H₂, hinc, hb₂, hrp₂, hedge₂, hpriv₂⟩ :=
-      incList_sound us hb₁ hus_brw (fun l hl => by rw [hedge₁]; exact hpe l hl) hus_priv
+      incList_sound us hb₁ hus_brw (hpe.of_privPreserved hpriv₁) hus_priv
     refine ⟨H₂, by simp only [incList, hi]; exact hinc, ?_, ?_, ?_,
       hpriv₁.trans hpriv₂⟩
     · refine (SameRefs.balance ?_ hb₂)
@@ -697,8 +697,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
         exact ⟨vy, fs, uv, hvy, (htransAvail y vy hy hvy).2 key fs hac', hget', huv⟩,
       fun z hz => ?_,
       fun s' cls' u' hrs' => ?_,
-      fun l hl => Nat.lt_of_lt_of_le (st.privBound l hl) hrpExt.1,
-      fun l hl => (hprivLoc l (Or.inl hl)).2,
+      st.privClosed.of_privPreserved (hprivLoc.mono fun _ h => Or.inl h),
       fun l hl y hy => st.privNoVar l hl y (hav' y hy),
       fun l hl s' hs' => ?_,
       by simpa [Γ', Ctx.pbrw_release, hpbrw₂, hwk₁.pbrw] using st.stack, st.scope⟩
@@ -722,11 +721,11 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
             have : u = .loc k := Option.some.inj (hu.symm.trans hv); subst this
             exact absurd rfl (himm k)
           | false =>
-            obtain ⟨bz, hcz, hextz, _, hrefsz⟩ := hvu₁
+            obtain ⟨bz, hcz, hextz, hez, hrefsz⟩ := hvu₁
             have hloc : pre₁.localPriv k := Or.inr (Or.inr ⟨z, hz₁, hiz, hv⟩)
             obtain ⟨hcell', hedge'⟩ := hprivLoc k hloc
             obtain ⟨hnprom, hnsv⟩ := hlocDisj k hloc
-            refine ⟨bz, hcell'.trans hcz, hextz, hedge', ?_⟩
+            refine ⟨bz, hcell'.trans hcz, hextz, hedge'.trans hez, ?_⟩
             simp only [refsIn_append, refsIn, hnsv, ↓reduceIte, Nat.zero_add, hnprom]
             rw [refsIn_append] at hrefsz; exact hrefsz
     · simp only [Γ', Src.NatMap.get?_insert] at hrs'
@@ -739,12 +738,12 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
         have hrs₁ : Γ₁.rset.get? s' = some (cls', u') := by rw [← hrs₂]; exact hrs'
         obtain ⟨sv', hsv', hcase⟩ := pre₁.rsetOk s' cls' u' hrs₁
         refine ⟨sv', by rw [Src.NatMap.get?_insert_ne _ _ hss]; exact hsv', ?_⟩
-        rcases hcase with h0 | ⟨k, bk, rfl, hck, hvck, hbfk, hextk, _, hrefsk⟩
+        rcases hcase with h0 | ⟨k, bk, rfl, hck, hvck, hbfk, hextk, hek, hrefsk⟩
         · exact Or.inl h0
         · have hloc : pre₁.localPriv k := Or.inr (Or.inl ⟨s', cls', u', hrs₁, hsv'⟩)
           obtain ⟨hcell', hedge'⟩ := hprivLoc k hloc
           obtain ⟨hnprom, hnsv⟩ := hlocDisj k hloc
-          refine Or.inr ⟨k, bk, rfl, hcell'.trans hck, hvck, hbfk, hextk, hedge', ?_⟩
+          refine Or.inr ⟨k, bk, rfl, hcell'.trans hck, hvck, hbfk, hextk, hedge'.trans hek, ?_⟩
           simp only [refsIn_append, refsIn, hnsv, ↓reduceIte, Nat.zero_add, hnprom]
           rw [refsIn_append] at hrefsk; exact hrefsk
     · by_cases hss : s' = s
@@ -835,11 +834,11 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
     refine ⟨.erased, H, promVals ++ owned₁, .erased :: slotVals, hev,
       finish .erased H hbal' (ReachablePreserved.refl H external)
         (fun _ _ _ _ => ⟨fun _ h => h, fun _ _ h => h⟩)
-        (PrivPreserved.refl (fun l hl => (pre₁.localPriv_facts hl).2))
+        PrivPreserved.refl
         (fun k _ => ⟨by simp [hpromNil, refsIn], fun h => by cases h⟩)
         (Or.inl ⟨rfl, huqF⟩),
       ReachablePreserved.refl H external,
-      PrivPreserved.refl st.privNoEdge⟩
+      PrivPreserved.refl⟩
   | loc l =>
     cases hcl : H.cell? l with
     | none => simp [RVal.asCtor_loc, hcl] at hac
@@ -889,33 +888,28 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
             hrp₁.of_holdRoots.trans hrp₂.of_holdRoots
           -- `localPriv` avoids `l` and `b.fields`
           obtain ⟨hextL, hrestL, hedgeL, hbfL, hrestSz, hedgeSz, hbfSz⟩ := reuse_exclusive hcl hb_loc
-          have hlocFacts : ∀ k, pre₁.localPriv k →
-              k < H.size ∧ l ≠ k ∧ edgeCount H k = 0 ∧ refsIn k b.fields = 0 := by
-            intro k hk
-            obtain ⟨hlt, hed⟩ := pre₁.localPriv_facts hk
-            have hbf0 : refsIn k b.fields = 0 := by
-              have := refsIn_fields_le hcl k; omega
-            have hneL : l ≠ k := by
-              intro hEq; subst hEq
-              rcases hk with hp | ⟨s', cls', u', hrs', hsl'⟩ | ⟨z, huz, hiz, hvz⟩
-              · exact st.privNoVar l hp x havy hvx
-              · obtain ⟨sv', hsv', _⟩ := pre₁.rsetOk s' cls' u' hrs'
-                have : sv' = .loc l := Option.some.inj (hsv'.symm.trans hsl')
-                have hm : RVal.loc l ∈ slotVals :=
-                  this ▸ hsroots.member ((hsk.mem s').mpr (by rw [← hwk₁.rset]; simp [Src.NatMap.contains, hrs'])) hsv'
-                have hp := refsIn_pos hm
-                rw [refsIn_append] at hrestL; omega
-              · obtain ⟨hmeta, v', hv', _⟩ := pre₁.uniqOk z huz
-                have : v' = .loc l := Option.some.inj (hv'.symm.trans hvz)
-                have hm : RVal.loc l ∈ owned₁ :=
-                  this ▸ hroots₁.member (htok₁.mem (by rw [(hmeta hiz).1]; omega)) hv'
-                have hp := refsIn_pos hm
-                rw [refsIn_append] at hrestL; omega
-            exact ⟨hlt, hneL, hed, hbf0⟩
+          have hnotL : ¬ pre₁.localPriv l := by
+            intro hk
+            rcases hk with hp | ⟨s', cls', u', hrs', hsl'⟩ | ⟨z, huz, hiz, hvz⟩
+            · exact st.privNoVar l hp x havy hvx
+            · obtain ⟨sv', hsv', _⟩ := pre₁.rsetOk s' cls' u' hrs'
+              have : sv' = .loc l := Option.some.inj (hsv'.symm.trans hsl')
+              have hm : RVal.loc l ∈ slotVals :=
+                this ▸ hsroots.member ((hsk.mem s').mpr (by rw [← hwk₁.rset]; simp [Src.NatMap.contains, hrs'])) hsv'
+              have hp := refsIn_pos hm
+              rw [refsIn_append] at hrestL; omega
+            · obtain ⟨hmeta, v', hv', _⟩ := pre₁.uniqOk z huz
+              have : v' = .loc l := Option.some.inj (hv'.symm.trans hvz)
+              have hm : RVal.loc l ∈ owned₁ :=
+                this ▸ hroots₁.member (htok₁.mem (by rw [(hmeta hiz).1]; omega)) hv'
+              have hp := refsIn_pos hm
+              rw [refsIn_append] at hrestL; omega
+          have hlocFacts : ∀ k, pre₁.localPriv k → k < H.size ∧ l ≠ k ∧ refsIn k b.fields = 0 :=
+            fun k hk => ⟨pre₁.localPriv_closed.1 k hk, fun hEq => hnotL (hEq ▸ hk),
+              refsIn_zero_of_avoid (fun _ hz hEq => pre₁.localPriv_closed.field_avoid hnotL hcl hz k hk hEq)⟩
           have hpriv₁ : PrivPreserved H H₁ pre₁.localPriv :=
             PrivPreserved.reuseCell hcl hreuse
-              (fun k hk => (hlocFacts k hk).1) (fun k hk => (hlocFacts k hk).2.1)
-              (fun k hk => (hlocFacts k hk).2.2.1)
+              pre₁.localPriv_closed (fun k hk => (hlocFacts k hk).2.1)
               (fun k _ => by simp [resetShell, refsIn_replicate_erased])
           -- Also preserve the new shell location `H.size` across `dropAll H₁ deadFields`
           have hnewCell₁ : H₁.cell? H.size = some (.live 1 .dyn (resetShell ctor)) := by
@@ -930,21 +924,20 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
             intro k hk
             have hbf0 : refsIn k b.fields = 0 := by
               rcases hk with h | rfl
-              · exact (hlocFacts k h).2.2.2
+              · exact (hlocFacts k h).2.2
               · exact hbfSz
             have := hpart k; omega
           have hprivExt₂ : PrivPreserved H₁ H₂ (fun k => pre₁.localPriv k ∨ k = H.size) :=
             PrivPreserved.dropAll H₁ deadFields
-              (fun k hk => by
-                rcases hk with h | rfl
-                · exact (hpriv₁ k h).2
-                · exact hnewEdge₁)
+              (IsoClosed.union (pre₁.localPriv_closed.of_privPreserved hpriv₁)
+                (IsoClosed.of_noEdge (fun k hk => by subst hk; exact Proof.cell?_some hnewCell₁)
+                  (fun k hk => by subst hk; exact hnewEdge₁)))
               hdeadZero hdrop
           have hprivLoc : PrivPreserved H H₂ pre₁.localPriv :=
             hpriv₁.trans (hprivExt₂.mono (fun _ h => Or.inl h))
           have hlocDisj : ∀ k, pre₁.localPriv k → refsIn k promVals = 0 ∧ RVal.loc H.size ≠ .loc k := by
             intro k hk
-            have ⟨hlt, _, _, hbf0⟩ := hlocFacts k hk
+            have ⟨hlt, _, hbf0⟩ := hlocFacts k hk
             refine ⟨by have := hpart k; omega, fun hEq => by cases hEq; omega⟩
           have hfreshExt : external H.size = 0 := by
             have h0 := st.counts H.size; rw [dynCount_fresh] at h0; omega
@@ -958,7 +951,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
               refsIn l' ((promVals ++ owned₁) ++ (.loc H.size :: slotVals)) = 1 := by
             obtain ⟨hcell2, hedge2⟩ := hprivExt₂ H.size (Or.inr rfl)
             exact ⟨H.size, resetShell ctor, rfl, hcell2.trans hnewCell₁, hvc, rfl,
-              hfreshExt, hedge2, hnewRefs⟩
+              hfreshExt, hedge2.trans hnewEdge₁, hnewRefs⟩
           -- `htransAvail`: every available variable in `Γ'` is imm, pbrw, or in `promVals ++ owned₁`
           have htransAvail : ∀ y v, Γ'.avail y = true → ρo.get? y = some v →
               (∀ w, Proof.Den H v w → Proof.Den H₂ v w) ∧
@@ -1016,14 +1009,17 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
           have hlive_brw : ∀ u, u ∈ liveFields → BorrowVal H u :=
             fun u hm => BorrowVal.asCtor_field hac_loc (hlive_mem u hm)
           have hloc_bf : ∀ k, pre₁.localPriv k → refsIn k b.fields = 0 := fun k hk => by
-            have hed := (pre₁.localPriv_facts hk).2
-            have hle := refsIn_fields_le hcl k; omega
+            rcases hk with hp | hloc
+            · exact refsIn_zero_of_avoid (fun _ hz hEq =>
+                st.privClosed.field_avoid (fun hl => st.privNoVar l hl x havy hvx) hcl hz k hp hEq)
+            · have hed := (pre₁.localPriv_local_facts hloc).2
+              have hle := refsIn_fields_le hcl k; omega
           have hlive_priv : ∀ k, pre₁.localPriv k → refsIn k liveFields = 0 := fun k hk => by
             have hpart := refsIn_zipIdx_partition (fieldsMask fields) b.fields 0 k
             have := hloc_bf k hk; dsimp only [liveFields] at hpart ⊢; omega
           obtain ⟨H₁, hinc, hb₁, hrp₁, hedge₁, hpriv₁⟩ :=
             incList_sound liveFields st.counts hlive_brw
-              (fun k hk => (pre₁.localPriv_facts hk).2) hlive_priv
+              pre₁.localPriv_closed hlive_priv
           have hb₁_split : Balance H₁ external ([.loc l] ++ ((promVals ++ owned₁) ++ slotVals)) := by
             refine SameRefs.balance ?_ hb₁
             intro k
@@ -1061,7 +1057,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
                 exact hisU ⟨hrc, hm⟩
             simp [refsIn, hne]
           have hpriv₂ : PrivPreserved H₁ H₂ pre₁.localPriv :=
-            PrivPreserved.dropAll H₁ [.loc l] (fun k hk => (hpriv₁ k hk).2) hlocNeL hdrop
+            PrivPreserved.dropAll H₁ [.loc l] (pre₁.localPriv_closed.of_privPreserved hpriv₁) hlocNeL hdrop
           have hprivLoc : PrivPreserved H H₂ pre₁.localPriv := hpriv₁.trans hpriv₂
           have htransAvail : ∀ y v, Γ'.avail y = true → ρo.get? y = some v →
               (∀ w, Proof.Den H v w → Proof.Den H₂ v w) ∧
@@ -1225,7 +1221,7 @@ theorem reuse_step {F : Fir.Program}
       fun v y key idx hp => st.projOfKnown v y key idx (by rw [← hwk₂.projOf]; exact hp),
       fun y key hy hc => st.ctorOfOk y key (hwk₂.avail hy) (by rw [← hwk₂.ctorOf]; exact hc),
       fun v y key idx hy hv hp => st.projOfOk v y key idx (hwk₂.avail hy) (hwk₂.avail hv) (by rw [← hwk₂.projOf]; exact hp),
-      huniq₂, hrset₂, st.privBound, st.privNoEdge,
+      huniq₂, hrset₂, st.privClosed,
       fun l hl y hy => st.privNoVar l hl y (hwk₂.avail hy),
       fun l hl s' hs' => by
         rw [hwk₂.rset] at hs'
@@ -1298,8 +1294,7 @@ theorem reuse_step {F : Fir.Program}
         (natCellAt_of_table (b := { ctor, fields := vs }) hct)
     have hreach := ReachablePreserved.alloc H external { ctor, fields := vs }
     have hprivLoc : PrivPreserved H (H.alloc .rc { ctor, fields := vs }).2 pre₂.localPriv :=
-      PrivPreserved.alloc (fun k hk => (pre₂.localPriv_facts hk).1)
-        (fun k hk => (pre₂.localPriv_facts hk).2) hloc_vs
+      PrivPreserved.alloc pre₂.localPriv_closed hloc_vs
     have pre₃ := pre₂.transport hpreserve (fun v hv => hv.alloc _) hreach
       (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
     have hbal' : Balance (H.alloc .rc { ctor, fields := vs }).2 external
@@ -1320,7 +1315,7 @@ theorem reuse_step {F : Fir.Program}
       · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
     have hpvNew : ∀ k, pre₃.localPriv k → (H.alloc .rc { ctor, fields := vs }).1 ≠ .loc k := by
       intro k hk hEq
-      have hlt : k < H.size := (pre₂.localPriv_facts hk).1
+      have hlt : k < H.size := (pre₂.localPriv_closed.1 _ hk)
       simp only [Heap.alloc, Heap.size] at hEq hlt
       cases hEq; omega
     have hev : evalReuseVal ρo H .erased ctor args uniq =
@@ -1375,9 +1370,7 @@ theorem reuse_step {F : Fir.Program}
         have hp := refsIn_pos (this ▸ hroots₂.member (htok₂.mem (by rw [(hmeta hiz).1]; omega)) hv')
         omega
     have hprivLoc : PrivPreserved H H' pre₂.localPriv :=
-      PrivPreserved.reuseCell hcl hrc
-        (fun k hk => (pre₂.localPriv_facts hk).1) hlocNeL
-        (fun k hk => (pre₂.localPriv_facts hk).2) hloc_vs
+      PrivPreserved.reuseCell hcl hrc pre₂.localPriv_closed hlocNeL hloc_vs
     -- Every variable available in `Γ₂` is distinct from `.loc l`
     have havailNeL : ∀ y v, Γ₂.avail y = true → ρo.get? y = some v → v ≠ .loc l := by
       intro y v hy hv hEq; subst hEq
@@ -1429,18 +1422,17 @@ theorem reuse_step {F : Fir.Program}
               have : u = .loc k := Option.some.inj (hu.symm.trans hv); subst this
               exact absurd rfl (himm k)
             | false =>
-              obtain ⟨bz, hcz, hextz, _, hrefsz⟩ := hvu
+              obtain ⟨bz, hcz, hextz, hz0, hrefsz⟩ := hvu
               obtain ⟨hcell, hedge⟩ := hprivLoc k (Or.inr (Or.inr ⟨z, hz, hi, hv⟩))
-              exact ⟨bz, hcell.trans hcz, hextz, hedge, hrefsz⟩
+              exact ⟨bz, hcell.trans hcz, hextz, hedge.trans hz0, hrefsz⟩
         rsetOk := fun s' cls' u' hrs' => by
           obtain ⟨sv', hsv', hcase⟩ := pre₂.rsetOk s' cls' u' hrs'
           refine ⟨sv', hsv', ?_⟩
-          rcases hcase with h0 | ⟨k, bk, rfl, hck, hvck, hbfk, hextk, _, hrefsk⟩
+          rcases hcase with h0 | ⟨k, bk, rfl, hck, hvck, hbfk, hextk, hz0, hrefsk⟩
           · exact Or.inl h0
           · obtain ⟨hcell, hedge⟩ := hprivLoc k (Or.inr (Or.inl ⟨s', cls', u', hrs', hsv'⟩))
-            exact Or.inr ⟨k, bk, rfl, hcell.trans hck, hvck, hbfk, hextk, hedge, hrefsk⟩
-        privBound := fun k hk => Nat.lt_of_lt_of_le (pre₂.privBound k hk) hrpExt.1
-        privNoEdge := fun k hk => (hprivLoc k (Or.inl hk)).2 }
+            exact Or.inr ⟨k, bk, rfl, hcell.trans hck, hvck, hbfk, hextk, hedge.trans hz0, hrefsk⟩
+        privClosed := pre₂.privClosed.of_privPreserved (hprivLoc.mono fun _ h => Or.inl h) }
     have hvU : UniqVal F.ctors H' external ((.loc H.size :: owned₁) ++ slotVals₁) (.loc H.size) strictCtor0 := by
       obtain ⟨_, rfl⟩ := reuseCell_of_some hcl hrc
       refine ⟨{ ctor, fields := vs }, reusedHeap_new H l _, hfreshExt, ?_, ?_⟩
@@ -1450,7 +1442,7 @@ theorem reuse_step {F : Fir.Program}
       · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
     have hpvNew : ∀ k, pre₃.localPriv k → RVal.loc H.size ≠ .loc k := by
       intro k hk hEq
-      have hlt : k < H.size := (pre₂.localPriv_facts hk).1
+      have hlt : k < H.size := (pre₂.localPriv_closed.1 _ hk)
       cases hEq; omega
     have hev : evalReuseVal ρo H (.loc l) ctor args uniq = .ok (.loc H.size, H') := by
       simp [evalReuseVal, hvs, hnotfl, hvlen, hrc, Result.ofOption]
@@ -1553,7 +1545,7 @@ theorem dropSlot_step (st : OwnedState functions H external live Γ ρf ρo owne
               rw [refsIn_append] at hrefsk
               have h2 := hleSlot k
               exact Or.inr ⟨k, bk, rfl, hck, hvck, hbfk, hextk, hedgek, by rw [refsIn_append]; omega⟩,
-        st.privBound, st.privNoEdge,
+        st.privClosed,
         fun l hl y hy => st.privNoVar l hl y (hav' y hy),
         fun l hl s' hs' => by
           by_cases hss : s' = s
@@ -1590,7 +1582,7 @@ theorem dropSlot_step (st : OwnedState functions H external live Γ ρf ρo owne
             simp only [refsIn, ↓reduceIte] at hrefsL; omega
         simp [refsIn, hne]
     have hprivLoc : PrivPreserved H H' pre₁.localPriv :=
-      PrivPreserved.dropAll H [sv] (fun k hk => (pre₁.localPriv_facts hk).2) hsv_priv hd
+      PrivPreserved.dropAll H [sv] pre₁.localPriv_closed hsv_priv hd
     have pre₂ := pre₁.call hnb' hrp hprivLoc
     have hev : evalDropVal H sv = .ok H' := by simp [evalDropVal, hd, Result.ofOption]
     exact ⟨sv, H', slotVals₁, hsv, hev, pre₂.toState hb', hrp.of_holdRoots,

@@ -648,37 +648,368 @@ theorem UniqVal.sameRefs {ctors : List Lam.CtorInfo} {H : Heap nc} {external : N
     exact ⟨body, hc, he, hed, by rw [← hs l]; exact hr⟩
   | ctor0 _ | lit _ | erased => exact h
 
-/-- Locations hidden from the current call stay untouched with zero incoming heap edges. -/
+/-! ## Reachability from a value and `DeepUniqVal` -/
+
+/-! ## Section 1: Reachability from a value and `DeepUniqVal` -/
+
+/-- Location `k` is reachable from runtime value `v` by zero or more live-cell field edges in `H`.
+`v` is a parameter so induction on `ReachFromVal H v k` works directly on concrete values `.loc l`. -/
+inductive ReachFromVal (H : Heap nc) (v : RVal) : Nat → Prop where
+  | root {l : Nat} (hv : v = .loc l) : ReachFromVal H v l
+  | step {l rc : Nat} {m : OMode} {b : Body} {k : Nat}
+      (hr : ReachFromVal H v l)
+      (hc : H.cell? l = some (.live rc m b))
+      (hm : .loc k ∈ b.fields) : ReachFromVal H v k
+
+namespace ReachFromVal
+
+theorem of_loc (H : Heap nc) (l : Nat) : ReachFromVal H (.loc l) l :=
+  .root rfl
+
+theorem imm_false {H : Heap nc} {v : RVal} {k : Nat} (hv : ImmVal v)
+    (hr : ReachFromVal H v k) : False := by
+  induction hr with
+  | root heq => exact hv _ heq
+  | step _ _ _ ih => exact ih
+
+theorem step_field {H : Heap nc} {l rc : Nat} {m : OMode} {b : Body} {u : RVal} {k : Nat}
+    (hc : H.cell? l = some (.live rc m b)) (hm : u ∈ b.fields)
+    (hr : ReachFromVal H u k) : ReachFromVal H (.loc l) k := by
+  induction hr with
+  | root hu =>
+    subst hu
+    exact .step (.root rfl) hc hm
+  | step _ hcell hmem ih => exact .step ih hcell hmem
+
+theorem of_loc_inv {H : Heap nc} {l k : Nat} (hr : ReachFromVal H (.loc l) k) :
+    k = l ∨ ∃ rc m b k', H.cell? l = some (.live rc m b) ∧ .loc k' ∈ b.fields ∧
+      ReachFromVal H (.loc k') k := by
+  induction hr with
+  | root heq =>
+    cases heq
+    exact Or.inl rfl
+  | @step l' rc' m' b' k'' _ hc' hm' ih =>
+    rcases ih with rfl | ⟨rc, m, b, k0, hc0, hm0, hr0⟩
+    · exact Or.inr ⟨rc', m', b', k'', hc', hm', .root rfl⟩
+    · exact Or.inr ⟨rc, m, b, k0, hc0, hm0, .step hr0 hc' hm'⟩
+
+theorem trans {H : Heap nc} {v : RVal} {l k : Nat}
+    (h1 : ReachFromVal H v l) (h2 : ReachFromVal H (.loc l) k) : ReachFromVal H v k := by
+  induction h2 with
+  | root heq =>
+    cases heq
+    exact h1
+  | step _ hc hm ih => exact .step ih hc hm
+
+theorem map_heap {H₁ H₂ : Heap nc} {v : RVal} {k : Nat}
+    (hr : ReachFromVal H₁ v k)
+    (hagree : ∀ m, ReachFromVal H₁ v m → H₂.cell? m = H₁.cell? m) :
+    ReachFromVal H₂ v k := by
+  induction hr with
+  | root hv => exact .root hv
+  | step hr0 hc hm ih =>
+    have hc2 : H₂.cell? _ = some (.live _ _ _) := (hagree _ hr0).trans hc
+    exact .step ih hc2 hm
+
+/-- Path splitting across freeing cell `l`: any path from `u` to `k` in `H` either ends at `l`,
+stays valid in `setCell H l .dead`, or has a suffix in `setCell H l .dead` starting from some
+field of `l`. -/
+theorem split_free {H : Heap nc} {l rc : Nat} {m : OMode} {b : Body}
+    (hc : H.cell? l = some (.live rc m b)) {u : RVal} {k : Nat}
+    (hr : ReachFromVal H u k) :
+    k = l ∨ ReachFromVal (setCell H l .dead) u k ∨
+      ∃ f, f ∈ b.fields ∧ ReachFromVal (setCell H l .dead) f k := by
+  have hl : l < H.size := Proof.cell?_some hc
+  induction hr with
+  | root hv => exact Or.inr (Or.inl (.root hv))
+  | @step p rc0 m0 b0 q _ hcp hmq ih =>
+    by_cases hpl : p = l
+    · subst hpl
+      rw [hc] at hcp
+      obtain ⟨-, -, rfl⟩ := Cell.live.inj (Option.some.inj hcp)
+      exact Or.inr (Or.inr ⟨.loc q, hmq, .root rfl⟩)
+    · have hcp1 : (setCell H l .dead).cell? p = some (.live rc0 m0 b0) := by
+        rw [setCell_cell H l .dead hl p, ite_eq_right (Ne.symm hpl)]
+        exact hcp
+      rcases ih with rfl | h1 | ⟨f, hf, h2⟩
+      · exact absurd rfl hpl
+      · exact Or.inr (Or.inl (.step h1 hcp1 hmq))
+      · exact Or.inr (Or.inr ⟨f, hf, .step h2 hcp1 hmq⟩)
+
+end ReachFromVal
+
+/-- **Deep uniqueness (`OwnTreeUnique`)**: `v` is statically unique (`UniqVal`) AND every cell
+reachable from `v` in `H` is `.live 1 .dyn` with zero external owners and valid zero-arity leaves.
+Combined with `Balance H external owned`, this forces `v`'s reachable subgraph to be a uniquely
+owned tree disjoint from `external`, from all other owned roots, and from all other heap cells. -/
+def DeepUniqVal (ctors : List Lam.CtorInfo) (H : Heap nc) (external : Nat → Nat)
+    (owned : List RVal) (v : RVal) (strictCtor0 : Bool := true) : Prop :=
+  UniqVal ctors H external owned v strictCtor0 ∧
+  ∀ k, ReachFromVal H v k →
+    ∃ b, H.cell? k = some (.live 1 .dyn b) ∧
+      external k = 0 ∧
+      (∀ c, .ctor0 c ∈ b.fields →
+        strictCtor0 = true → ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)
+
+theorem DeepUniqVal.toUniqVal {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
+    {owned : List RVal} {v : RVal} {strictCtor0 : Bool}
+    (h : DeepUniqVal ctors H external owned v strictCtor0) :
+    UniqVal ctors H external owned v strictCtor0 := h.1
+
+theorem ImmUniq.toDeepUniqVal {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
+    {owned : List RVal} {v : RVal} {strictCtor0 : Bool}
+    (h : ImmUniq ctors v strictCtor0) :
+    DeepUniqVal ctors H external owned v strictCtor0 :=
+  ⟨h.toUniqVal, fun _ hr => False.elim (ReachFromVal.imm_false h.1 hr)⟩
+
+theorem DeepUniqVal.sameRefs {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
+    {a b : List RVal} {v : RVal} {strictCtor0 : Bool}
+    (hs : ∀ k, refsIn k a = refsIn k b)
+    (h : DeepUniqVal ctors H external a v strictCtor0) :
+    DeepUniqVal ctors H external b v strictCtor0 :=
+  ⟨h.1.sameRefs hs, h.2⟩
+
+/-! ## Closed location sets and their preservation -/
+
+/-- A location predicate `iso` is isolated in heap `H` when every location in `iso` is in bounds
+and no live cell outside `iso` holds a reference into `iso`. -/
+def IsoClosed (H : Heap nc) (iso : Nat → Prop) : Prop :=
+  (∀ k, iso k → k < H.size) ∧
+  (∀ l rc m b, ¬ iso l → H.cell? l = some (.live rc m b) → ∀ k, iso k → refsIn k b.fields = 0)
+
+namespace IsoClosed
+
+theorem empty (H : Heap nc) : IsoClosed H (fun _ => False) :=
+  ⟨fun _ h => False.elim h, fun _ _ _ _ _ _ _ h => False.elim h⟩
+
+theorem union {H : Heap nc} {p q : Nat → Prop}
+    (hp : IsoClosed H p) (hq : IsoClosed H q) : IsoClosed H (fun k => p k ∨ q k) := by
+  refine ⟨fun k hk => hk.elim (hp.1 k) (hq.1 k), fun l rc m b hnl hc k hk => ?_⟩
+  rcases hk with hpk | hqk
+  · exact hp.2 l rc m b (fun h => hnl (Or.inl h)) hc k hpk
+  · exact hq.2 l rc m b (fun h => hnl (Or.inr h)) hc k hqk
+
+theorem iUnion {ι : Type} {H : Heap nc} {P : ι → Nat → Prop}
+    (h : ∀ i, IsoClosed H (P i)) : IsoClosed H (fun k => ∃ i, P i k) := by
+  refine ⟨fun k ⟨i, hi⟩ => (h i).1 k hi, fun l rc m b hnl hc k ⟨i, hi⟩ => ?_⟩
+  exact (h i).2 l rc m b (fun hl => hnl ⟨i, hl⟩) hc k hi
+
+theorem of_noEdge {H : Heap nc} {p : Nat → Prop}
+    (hbound : ∀ k, p k → k < H.size) (hedge : ∀ k, p k → edgeCount H k = 0) :
+    IsoClosed H p := by
+  refine ⟨hbound, fun l rc m b _ hc k hk => ?_⟩
+  have hle := refsIn_fields_le hc k
+  have h0 := hedge k hk
+  omega
+
+/-- Starting from a value outside `iso`, no location in `iso` is reachable. -/
+theorem not_reach {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
+    {u : RVal} (hu : ∀ k, iso k → u ≠ .loc k) :
+    ∀ k, iso k → ¬ ReachFromVal H u k := by
+  intro k hk hr
+  induction hr with
+  | root hv => exact hu _ hk hv
+  | @step p rc m b q _ hcp hmq ih =>
+    by_cases hp : iso p
+    · exact ih hp
+    · have h0 := hiso.2 p rc m b hp hcp q hk
+      have hpos := refsIn_pos hmq
+      omega
+
+theorem field_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
+    {l rc : Nat} {m : OMode} {b : Body} (hnl : ¬ iso l)
+    (hc : H.cell? l = some (.live rc m b)) {u : RVal} (hu : u ∈ b.fields) :
+    ∀ k, iso k → u ≠ .loc k := by
+  intro k hk hEq
+  subst hEq
+  have h0 := hiso.2 l rc m b hnl hc k hk
+  have hpos := refsIn_pos hu
+  omega
+
+theorem asArr_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
+    {a : RVal} {fs : List RVal} (ha : ∀ k, iso k → a ≠ .loc k)
+    (h : a.asArr H = some fs) {u : RVal} (hu : u ∈ fs) :
+    ∀ k, iso k → u ≠ .loc k := by
+  cases a with
+  | loc l =>
+    rw [RVal.asArr_loc] at h
+    split at h
+    · next rc m b hc =>
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        exact hiso.field_avoid (fun hl => ha l hl rfl) hc hu
+      · cases h
+    · cases h
+  | ctor0 c =>
+    simp only [RVal.asArr] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; cases hu
+    · cases h
+  | lit _ | erased => simp [RVal.asArr] at h
+
+theorem asListAux_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
+    {nilC consC : Fir.CtorInfo} :
+    ∀ (fuel : Nat) {v : RVal} {fs : List RVal},
+      (∀ k, iso k → v ≠ .loc k) →
+      RVal.asListAux nilC consC H fuel v = some fs →
+      ∀ u, u ∈ fs → ∀ k, iso k → u ≠ .loc k
+  | _, .ctor0 _, _, _, h, _, hu => by
+    simp only [RVal.asListAux] at h
+    split at h
+    · cases h; cases hu
+    · cases h
+  | _, .lit _, _, _, h, _, _ => by simp [RVal.asListAux] at h
+  | _, .erased, _, _, h, _, _ => by simp [RVal.asListAux] at h
+  | 0, .loc _, _, _, h, _, _ => by simp [RVal.asListAux] at h
+  | fuel + 1, .loc l, fs, hv, h, u, hu => by
+    simp only [RVal.asListAux] at h
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some cell =>
+      cases cell with
+      | dead => simp [hc] at h
+      | live rc m b =>
+        simp only [hc] at h
+        split at h
+        · cases h; cases hu
+        · split at h
+          · cases hbf : b.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf, Option.map_eq_some_iff] at h
+                  obtain ⟨fs', hfs', rfl⟩ := h
+                  have hnl : ¬ iso l := fun hl => hv l hl rfl
+                  rcases List.mem_cons.mp hu with rfl | hu'
+                  · exact hiso.field_avoid hnl hc (by rw [hbf]; exact List.mem_cons_self)
+                  · exact hiso.asListAux_avoid fuel
+                      (hiso.field_avoid hnl hc (by rw [hbf]; exact List.mem_cons_of_mem _ List.mem_cons_self))
+                      hfs' u hu'
+          · cases h
+
+theorem asList_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
+    {nilC consC : Fir.CtorInfo} {v : RVal} {fs : List RVal}
+    (hv : ∀ k, iso k → v ≠ .loc k) (h : v.asList nilC consC H = some fs) :
+    ∀ u, u ∈ fs → ∀ k, iso k → u ≠ .loc k :=
+  hiso.asListAux_avoid (H.size + 1) hv h
+
+private theorem fieldRefs_two_le_total (q : Nat) :
+    ∀ (cs : List Cell) (i j : Nat) (ci cj : Cell),
+      i ≠ j → cs[i]? = some ci → cs[j]? = some cj →
+      fieldRefs q ci + fieldRefs q cj ≤ total (fieldRefs q) cs
+  | [], _, _, _, _, _, hi, _ => by simp at hi
+  | c :: cs, 0, 0, _, _, hij, _, _ => absurd rfl hij
+  | c :: cs, 0, j' + 1, ci, cj, hij, hi, hj => by
+    simp at hi; subst ci
+    have hj' : cs[j']? = some cj := by simpa using hj
+    have hle : fieldRefs q cj ≤ total (fieldRefs q) cs := by
+      clear hij hj c
+      induction cs generalizing j' with
+      | nil => simp at hj'
+      | cons d ds ihd =>
+        cases j' with
+        | zero => simp at hj'; subst cj; simp [total]
+        | succ k' =>
+          have hj'' : ds[k']? = some cj := hj'
+          have hle' := ihd k' hj''
+          simp only [total]; omega
+    simp only [total]; omega
+  | c :: cs, i' + 1, 0, ci, cj, hij, hi, hj => by
+    simp at hj; subst cj
+    have hi' : cs[i']? = some ci := by simpa using hi
+    have hle : fieldRefs q ci ≤ total (fieldRefs q) cs := by
+      clear hij hi c
+      induction cs generalizing i' with
+      | nil => simp at hi'
+      | cons d ds ihd =>
+        cases i' with
+        | zero => simp at hi'; subst ci; simp [total]
+        | succ k' =>
+          have hi'' : ds[k']? = some ci := hi'
+          have hle' := ihd k' hi''
+          simp only [total]; omega
+    simp only [total]; omega
+  | c :: cs, i' + 1, j' + 1, ci, cj, hij, hi, hj => by
+    have := fieldRefs_two_le_total q cs i' j' ci cj (by omega) (by simpa using hi) (by simpa using hj)
+    simp [total]; omega
+
+/-- Every `DeepUniqVal` value induces an `IsoClosed` subtree `ReachFromVal H v`. -/
+theorem of_deepUniqVal {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
+    {owned : List RVal} {v : RVal} {strictCtor0 : Bool}
+    (hb : Balance H external owned)
+    (hd : DeepUniqVal ctors H external owned v strictCtor0) :
+    IsoClosed H (ReachFromVal H v) := by
+  refine ⟨fun k hr => ?_, fun l rc m b hnl hc k hr => ?_⟩
+  · obtain ⟨bk, hck, _, _⟩ := hd.2 k hr
+    exact Proof.cell?_some hck
+  · cases hr with
+    | root hv =>
+      subst hv
+      obtain ⟨_, _, _, hedge, _⟩ := hd.1
+      have hle := refsIn_fields_le hc k
+      omega
+    | @step p rc' m' b' _ hrp hcp hmk =>
+      have hne : l ≠ p := fun heq => hnl (heq ▸ hrp)
+      obtain ⟨bk, hck, _, _⟩ := hd.2 k (.step hrp hcp hmk)
+      have hdynK : dynCount H k = 1 := by simp [dynCount, hck]
+      have hbalK := hb k
+      have hedge2 := fieldRefs_two_le_total k H.cells.toList l p (.live rc m b) (.live rc' m' b')
+        hne (by simpa [Heap.cell?] using hc) (by simpa [Heap.cell?] using hcp)
+      change refsIn k b.fields + refsIn k b'.fields ≤ edgeCount H k at hedge2
+      have hpos := refsIn_pos hmk
+      omega
+
+end IsoClosed
+
+theorem refsIn_zero_of_avoid {l : Nat} : ∀ {xs : List RVal}, (∀ v, v ∈ xs → v ≠ .loc l) →
+    refsIn l xs = 0
+  | [], _ => rfl
+  | x :: xs, h => by
+    have hx := h x List.mem_cons_self
+    simp only [refsIn, hx, ↓reduceIte, Nat.zero_add]
+    exact refsIn_zero_of_avoid (fun v hv => h v (List.mem_cons_of_mem _ hv))
+
+theorem avoid_of_refsIn_zero {priv : Nat → Prop} {vs : List RVal}
+    (h : ∀ l, priv l → refsIn l vs = 0) : ∀ u, u ∈ vs → ∀ k, priv k → u ≠ .loc k := by
+  intro u hu k hk hEq
+  subst hEq
+  have := refsIn_pos hu
+  have := h k hk
+  omega
+
+/-- Every location in `priv` keeps its exact cell (including exact `rc` and mode) and incoming
+edge count across a heap step `before → after`. -/
 def PrivPreserved (before after : Heap nc) (priv : Nat → Prop) : Prop :=
-  ∀ l, priv l → after.cell? l = before.cell? l ∧ edgeCount after l = 0
+  ∀ k, priv k → after.cell? k = before.cell? k ∧ edgeCount after k = edgeCount before k
 
 namespace PrivPreserved
 
-theorem refl {H : Heap nc} {priv : Nat → Prop} (he : ∀ l, priv l → edgeCount H l = 0) :
-    PrivPreserved H H priv :=
-  fun l hl => ⟨rfl, he l hl⟩
+theorem refl {H : Heap nc} {iso : Nat → Prop} : PrivPreserved H H iso :=
+  fun _ _ => ⟨rfl, rfl⟩
 
-theorem trans {H₀ H₁ H₂ : Heap nc} {priv : Nat → Prop}
-    (h₁ : PrivPreserved H₀ H₁ priv) (h₂ : PrivPreserved H₁ H₂ priv) :
-    PrivPreserved H₀ H₂ priv :=
-  fun l hl => ⟨(h₂ l hl).1.trans (h₁ l hl).1, (h₂ l hl).2⟩
+theorem trans {H₀ H₁ H₂ : Heap nc} {iso : Nat → Prop}
+    (h₁ : PrivPreserved H₀ H₁ iso) (h₂ : PrivPreserved H₁ H₂ iso) : PrivPreserved H₀ H₂ iso :=
+  fun k hk => ⟨(h₂ k hk).1.trans (h₁ k hk).1, (h₂ k hk).2.trans (h₁ k hk).2⟩
 
-theorem mono {H₀ H₁ : Heap nc} {p₁ p₂ : Nat → Prop} (hsub : ∀ l, p₁ l → p₂ l)
-    (hp : PrivPreserved H₀ H₁ p₂) : PrivPreserved H₀ H₁ p₁ :=
-  fun l hl => hp l (hsub l hl)
+theorem mono {H₀ H₁ : Heap nc} {p q : Nat → Prop} (hsub : ∀ k, p k → q k)
+    (hp : PrivPreserved H₀ H₁ q) : PrivPreserved H₀ H₁ p :=
+  fun k hk => hp k (hsub k hk)
 
-theorem inc {H H' : Heap nc} {priv : Nat → Prop} {u : RVal}
-    (he : ∀ l, priv l → edgeCount H l = 0) (hne : ∀ l, priv l → u ≠ .loc l)
-    (hi : Rc.inc H u 1 = some H') : PrivPreserved H H' priv := by
-  intro l hl
-  refine ⟨?_, by rw [inc_edgeCount hi l]; exact he l hl⟩
+theorem inc_closed {H H' : Heap nc} {iso : Nat → Prop} {u : RVal}
+    (hiso : IsoClosed H iso) (hu : ∀ k, iso k → u ≠ .loc k)
+    (hi : Rc.inc H u 1 = some H') :
+    PrivPreserved H H' iso ∧ IsoClosed H' iso := by
   cases u with
   | lit _ | ctor0 _ | erased =>
     simp only [Rc.inc, changeCount, Option.some.injEq] at hi
-    subst hi; rfl
-  | loc k =>
-    have hkl : k ≠ l := fun h => hne l hl (by rw [h])
-    cases hc : H.cell? k with
+    subst hi; exact ⟨refl, hiso⟩
+  | loc l =>
+    cases hc : H.cell? l with
     | none => simp [Rc.inc, changeCount, hc] at hi
     | some cell =>
       cases cell with
@@ -687,41 +1018,80 @@ theorem inc {H H' : Heap nc} {priv : Nat → Prop} {u : RVal}
         cases m with
         | static =>
           simp only [Rc.inc, changeCount, hc, Option.some.injEq] at hi
-          subst hi; rfl
+          subst hi; exact ⟨refl, hiso⟩
         | dyn =>
           by_cases hz : rc = 0
           · simp [Rc.inc, changeCount, hc, hz] at hi
           · rw [inc_dyn hc (by omega) 1] at hi
             cases hi
-            have hk : k < H.size := Proof.cell?_some hc
-            rw [setCell_cell H k _ hk l, ite_eq_right hkl]
+            have hl : l < H.size := Proof.cell?_some hc
+            have hnl : ¬ iso l := fun h => hu l h rfl
+            have hsz : (setCell H l (.live (rc + 1) .dyn b)).size = H.size := setCell_size H l _
+            have hpres : PrivPreserved H (setCell H l (.live (rc + 1) .dyn b)) iso := by
+              intro k hk
+              have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
+              refine ⟨by rw [setCell_cell H l _ hl k, ite_eq_right hne], ?_⟩
+              exact inc_edgeCount (inc_dyn hc (by omega) 1) k
+            refine ⟨hpres, fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩
+            intro p rc' m' b' hnp hcp k hk
+            rw [setCell_cell H l _ hl p] at hcp
+            by_cases hlp : l = p
+            · subst hlp
+              simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcp
+              obtain ⟨_, _, rfl⟩ := hcp
+              exact hiso.2 l rc .dyn b hnl hc k hk
+            · rw [ite_eq_right hlp] at hcp
+              exact hiso.2 p rc' m' b' hnp hcp k hk
 
-theorem alloc {H : Heap nc} {priv : Nat → Prop} {b : Body}
-    (hlt : ∀ l, priv l → l < H.size) (he : ∀ l, priv l → edgeCount H l = 0)
-    (hbf : ∀ l, priv l → refsIn l b.fields = 0) :
-    PrivPreserved H (H.alloc .rc b).2 priv := by
-  intro l hl
-  have hne : l ≠ H.cells.size := Nat.ne_of_lt (hlt l hl)
-  refine ⟨?_, ?_⟩
-  · simp only [Heap.alloc, Heap.cell?, Array.getElem?_push, hne, ↓reduceIte]
-  · rw [edgeCount_alloc, he l hl, hbf l hl]
+theorem incList_closed {H H' : Heap nc} {iso : Nat → Prop} :
+    ∀ {vs : List RVal},
+      IsoClosed H iso →
+      (∀ u, u ∈ vs → ∀ k, iso k → u ≠ .loc k) →
+      Own.Plain.incList H vs = some H' →
+      PrivPreserved H H' iso ∧ IsoClosed H' iso
+  | [], hiso, _, h => by
+    simp only [Own.Plain.incList, Option.some.injEq] at h
+    subst h; exact ⟨refl, hiso⟩
+  | u :: us, hiso, hav, h => by
+    simp only [Own.Plain.incList] at h
+    cases hi : Rc.inc H u 1 with
+    | none => simp [hi] at h
+    | some H₁ =>
+      simp only [hi] at h
+      obtain ⟨hp₁, hc₁⟩ := inc_closed hiso (hav u List.mem_cons_self) hi
+      obtain ⟨hp₂, hc₂⟩ := incList_closed hc₁ (fun z hz => hav z (List.mem_cons_of_mem _ hz)) h
+      exact ⟨hp₁.trans hp₂, hc₂⟩
 
-theorem releaseOne {H H' : Heap nc} {priv : Nat → Prop} {v : RVal} {pending pending' : List RVal}
-    (he : ∀ l, priv l → edgeCount H l = 0) (hv : ∀ l, priv l → v ≠ .loc l)
-    (hop : Rc.releaseOne H v pending = some (H', pending')) :
-    PrivPreserved H H' priv ∧ ∀ l, priv l → ∀ u, u ∈ pending' → u ≠ .loc l → u ∈ pending ∨ True := by
-  refine ⟨fun l hl => ?_, fun _ _ _ _ _ => Or.inr trivial⟩
-  have hedge' : edgeCount H' l = 0 := by
-    have := releaseOne_edgeCount_le hop l
-    have := he l hl; omega
-  refine ⟨?_, hedge'⟩
+theorem alloc_closed {H : Heap nc} {iso : Nat → Prop} {b : Body}
+    (hiso : IsoClosed H iso) (hbf : ∀ k, iso k → refsIn k b.fields = 0) :
+    PrivPreserved H (H.alloc .rc b).2 iso ∧ IsoClosed (H.alloc .rc b).2 iso := by
+  have hsz : (H.alloc .rc b).2.size = H.size + 1 := by simp [Heap.alloc, Heap.size]
+  refine ⟨fun k hk => ?_, fun k hk => by rw [hsz]; have := hiso.1 k hk; omega, ?_⟩
+  · have hne : k ≠ H.cells.size := Nat.ne_of_lt (hiso.1 k hk)
+    refine ⟨by simp [Heap.alloc, Heap.cell?, Array.getElem?_push, hne], ?_⟩
+    rw [edgeCount_alloc, hbf k hk]; omega
+  · intro p rc' m' b' hnp hcp k hk
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push] at hcp
+    split at hcp
+    · simp only [Option.some.injEq, Cell.live.injEq] at hcp
+      obtain ⟨_, _, rfl⟩ := hcp
+      exact hbf k hk
+    · exact hiso.2 p rc' m' b' hnp hcp k hk
+
+theorem releaseOne_closed {H H' : Heap nc} {iso : Nat → Prop} {v : RVal} {ps ps' : List RVal}
+    (hiso : IsoClosed H iso)
+    (hv : ∀ k, iso k → v ≠ .loc k)
+    (hps : ∀ u, u ∈ ps → ∀ k, iso k → u ≠ .loc k)
+    (hop : Rc.releaseOne H v ps = some (H', ps')) :
+    PrivPreserved H H' iso ∧ IsoClosed H' iso ∧ (∀ u, u ∈ ps' → ∀ k, iso k → u ≠ .loc k) := by
   cases v with
   | lit _ | ctor0 _ | erased =>
     simp only [Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hop
-    obtain ⟨rfl, rfl⟩ := hop; rfl
-  | loc k =>
-    have hkl : k ≠ l := fun h => hv l hl (by rw [h])
-    cases hc : H.cell? k with
+    obtain ⟨rfl, rfl⟩ := hop
+    exact ⟨refl, hiso, hps⟩
+  | loc l =>
+    have hnl : ¬ iso l := fun h => hv l h rfl
+    cases hc : H.cell? l with
     | none => simp [Rc.releaseOne, hc] at hop
     | some cell =>
       cases cell with
@@ -730,92 +1100,275 @@ theorem releaseOne {H H' : Heap nc} {priv : Nat → Prop} {v : RVal} {pending pe
         cases m with
         | static =>
           simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
-          obtain ⟨rfl, rfl⟩ := hop; rfl
+          obtain ⟨rfl, rfl⟩ := hop
+          exact ⟨refl, hiso, hps⟩
         | dyn =>
           cases rc with
           | zero => simp [Rc.releaseOne, hc] at hop
           | succ rc =>
+            have hl : l < H.size := Proof.cell?_some hc
             cases rc with
             | zero =>
               simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
               obtain ⟨rfl, rfl⟩ := hop
-              rw [setCell_cell H k .dead (Proof.cell?_some hc) l, ite_eq_right hkl]
-            | succ rc =>
+              have hsz : (setCell H l .dead).size = H.size := setCell_size H l .dead
+              refine ⟨fun k hk => ?_, ⟨fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩, ?_⟩
+              · have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
+                refine ⟨by rw [setCell_cell H l .dead hl k, ite_eq_right hne], ?_⟩
+                have hfree := edgeCount_free hc k
+                have hbf0 := hiso.2 l 1 .dyn b hnl hc k hk
+                omega
+              · intro p rc' m' b' hnp hcp k hk
+                rw [setCell_cell H l .dead hl p] at hcp
+                by_cases hlp : l = p
+                · subst hlp; simp at hcp
+                · rw [ite_eq_right hlp] at hcp
+                  exact hiso.2 p rc' m' b' hnp hcp k hk
+              · intro u hu k hk
+                rcases List.mem_append.mp hu with hbf | hmem
+                · exact hiso.field_avoid hnl hc hbf k hk
+                · exact hps u hmem k hk
+            | succ rc' =>
               simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
               obtain ⟨rfl, rfl⟩ := hop
-              rw [setCell_cell H k _ (Proof.cell?_some hc) l, ite_eq_right hkl]
+              have hsz : (setCell H l (.live (rc' + 1) .dyn b)).size = H.size := setCell_size H l _
+              have hedgeEq : ∀ k, edgeCount (setCell H l (.live (rc' + 1) .dyn b)) k = edgeCount H k :=
+                edgeCount_set_count hc
+              refine ⟨fun k hk => ?_, ⟨fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩, hps⟩
+              · have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
+                exact ⟨by rw [setCell_cell H l _ hl k, ite_eq_right hne], hedgeEq k⟩
+              · intro p rc'' m'' b'' hnp hcp k hk
+                rw [setCell_cell H l _ hl p] at hcp
+                by_cases hlp : l = p
+                · subst hlp
+                  simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcp
+                  obtain ⟨_, _, rfl⟩ := hcp
+                  exact hiso.2 l (rc' + 2) .dyn b hnl hc k hk
+                · rw [ite_eq_right hlp] at hcp
+                  exact hiso.2 p rc'' m'' b'' hnp hcp k hk
 
-theorem dropAll (H : Heap nc) (pending : List RVal) {priv : Nat → Prop} {H' : Heap nc}
-    (he : ∀ l, priv l → edgeCount H l = 0) (hp : ∀ l, priv l → refsIn l pending = 0)
-    (hd : Rc.dropAll H pending = some H') : PrivPreserved H H' priv := by
+theorem dropAll_closed (H : Heap nc) (pending : List RVal) {H' : Heap nc} {iso : Nat → Prop}
+    (hiso : IsoClosed H iso)
+    (hp : ∀ u, u ∈ pending → ∀ k, iso k → u ≠ .loc k)
+    (hd : Rc.dropAll H pending = some H') :
+    PrivPreserved H H' iso ∧ IsoClosed H' iso := by
   match pending with
   | [] =>
     simp only [Rc.dropAll, Option.some.injEq] at hd
-    subst hd; exact refl he
+    subst hd; exact ⟨refl, hiso⟩
   | v :: ps =>
+    rw [Rc.dropAll] at hd
     cases hstep : Rc.releaseOne H v ps with
-    | none => rw [Rc.dropAll, hstep] at hd; cases hd
-    | some pair =>
-      obtain ⟨H₁, ps₁⟩ := pair
-      rw [Rc.dropAll, hstep] at hd
-      have hv : ∀ l, priv l → v ≠ .loc l := fun l hl h => by
-        have := hp l hl; subst h; simp [refsIn] at this
-      have hps : ∀ l, priv l → refsIn l ps = 0 := fun l hl => by
-        have := hp l hl; simp [refsIn] at this; omega
-      have hp1 := (releaseOne he hv hstep).1
-      have hps1 : ∀ l, priv l → refsIn l ps₁ = 0 := fun l hl => by
-        cases v with
-        | lit _ | ctor0 _ | erased =>
-          simp only [Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hstep
-          obtain ⟨_, rfl⟩ := hstep; exact hps l hl
-        | loc k =>
-          cases hc : H.cell? k with
-          | none => simp [Rc.releaseOne, hc] at hstep
-          | some cell =>
-            cases cell with
-            | dead => simp [Rc.releaseOne, hc] at hstep
-            | live rc m b =>
-              cases m with
-              | static =>
-                simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hstep
-                obtain ⟨_, rfl⟩ := hstep; exact hps l hl
-              | dyn =>
-                cases rc with
-                | zero => simp [Rc.releaseOne, hc] at hstep
-                | succ rc =>
-                  cases rc with
-                  | zero =>
-                    simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hstep
-                    obtain ⟨_, rfl⟩ := hstep
-                    rw [refsIn_append]
-                    have hbf := refsIn_fields_le hc l
-                    have := he l hl; have := hps l hl; omega
-                  | succ rc =>
-                    simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hstep
-                    obtain ⟨_, rfl⟩ := hstep; exact hps l hl
-      exact hp1.trans (dropAll H₁ ps₁ (fun l hl => (hp1 l hl).2) hps1 hd)
+    | none => rw [hstep] at hd; cases hd
+    | some p =>
+      obtain ⟨H₁, ps₁⟩ := p
+      rw [hstep] at hd
+      obtain ⟨hpr₁, hcl₁, hps₁⟩ := releaseOne_closed hiso (hp v List.mem_cons_self)
+        (fun u hu => hp u (List.mem_cons_of_mem _ hu)) hstep
+      have hdec := releaseOne_decreases hstep
+      obtain ⟨hpr₂, hcl₂⟩ := dropAll_closed H₁ ps₁ hcl₁ hps₁ hd
+      exact ⟨hpr₁.trans hpr₂, hcl₂⟩
 termination_by (mass H, pending.length)
 decreasing_by
-  have hdec := Prod.lex_def.mp (releaseOne_decreases hstep)
-  apply Prod.lex_def.mpr
-  rcases hdec with hdec | ⟨he, hdec⟩
-  · exact Or.inl (by omega)
-  · exact Or.inr ⟨he, by omega⟩
+  exact hdec
+
+theorem reuseCell_closed {H H' : Heap nc} {iso : Nat → Prop} {s : Nat} {b : Body}
+    (hiso : IsoClosed H iso) (hns : ¬ iso s)
+    (hbf : ∀ k, iso k → refsIn k b.fields = 0)
+    (hreuse : Rc.reuseCell H s b = some (.loc H.size, H')) :
+    PrivPreserved H H' iso ∧ IsoClosed H' iso := by
+  unfold Rc.reuseCell at hreuse
+  cases hc : H.cell? s with
+  | none => simp [hc] at hreuse
+  | some cell =>
+    cases cell with
+    | dead => simp [hc] at hreuse
+    | live rc m shell =>
+      cases m with
+      | static => simp [hc] at hreuse
+      | dyn =>
+        cases rc with
+        | zero => simp [hc] at hreuse
+        | succ rc =>
+          cases rc with
+          | succ _ => simp [hc] at hreuse
+          | zero =>
+            simp only [hc, Option.some.injEq] at hreuse
+            have hEq := (Prod.mk.inj hreuse).2
+            rw [← hEq]
+            have hsLt : s < H.size := Proof.cell?_some hc
+            have hfreeIso : PrivPreserved H (setCell H s .dead) iso ∧ IsoClosed (setCell H s .dead) iso := by
+              have hsz : (setCell H s .dead).size = H.size := setCell_size H s .dead
+              refine ⟨fun k hk => ?_, fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩
+              · have hne : s ≠ k := fun heq => hns (heq ▸ hk)
+                refine ⟨by rw [setCell_cell H s .dead hsLt k, ite_eq_right hne], ?_⟩
+                have hf := edgeCount_free hc k
+                have hb0 := hiso.2 s 1 .dyn shell hns hc k hk
+                omega
+              · intro p rc' m' b' hnp hcp k hk
+                rw [setCell_cell H s .dead hsLt p] at hcp
+                by_cases hsp : s = p
+                · subst hsp; simp at hcp
+                · rw [ite_eq_right hsp] at hcp
+                  exact hiso.2 p rc' m' b' hnp hcp k hk
+            obtain ⟨halP, halC⟩ := alloc_closed hfreeIso.2 hbf
+            exact ⟨hfreeIso.1.trans halP, halC⟩
+
+theorem inc {H H' : Heap nc} {priv : Nat → Prop} {u : RVal}
+    (hiso : IsoClosed H priv) (hne : ∀ l, priv l → u ≠ .loc l)
+    (hi : Rc.inc H u 1 = some H') : PrivPreserved H H' priv :=
+  (inc_closed hiso hne hi).1
+
+theorem alloc {H : Heap nc} {priv : Nat → Prop} {b : Body}
+    (hiso : IsoClosed H priv) (hbf : ∀ l, priv l → refsIn l b.fields = 0) :
+    PrivPreserved H (H.alloc .rc b).2 priv :=
+  (alloc_closed hiso hbf).1
+
+theorem dropAll (H : Heap nc) (pending : List RVal) {priv : Nat → Prop} {H' : Heap nc}
+    (hiso : IsoClosed H priv) (hp : ∀ l, priv l → refsIn l pending = 0)
+    (hd : Rc.dropAll H pending = some H') : PrivPreserved H H' priv :=
+  (dropAll_closed H pending hiso (avoid_of_refsIn_zero hp) hd).1
 
 theorem reuseCell {H H' : Heap nc} {priv : Nat → Prop} {l0 : Nat} {b b' : Body} {r : RVal}
     (hc : H.cell? l0 = some (.live 1 .dyn b)) (hr : Rc.reuseCell H l0 b' = some (r, H'))
-    (hlt : ∀ l, priv l → l < H.size) (hne : ∀ l, priv l → l0 ≠ l)
-    (he : ∀ l, priv l → edgeCount H l = 0) (hbf : ∀ l, priv l → refsIn l b'.fields = 0) :
+    (hiso : IsoClosed H priv) (hne : ∀ l, priv l → l0 ≠ l)
+    (hbf : ∀ l, priv l → refsIn l b'.fields = 0) :
     PrivPreserved H H' priv := by
-  obtain ⟨_, rfl⟩ := reuseCell_of_some hc hr
-  have hl0 : l0 < H.size := Proof.cell?_some hc
-  intro l hl
-  refine ⟨?_, ?_⟩
-  · rw [reusedHeap_cell hl0 b' l, ite_eq_right (Nat.ne_of_lt (hlt l hl)), ite_eq_right (hne l hl)]
-  · rw [reusedHeap, edgeCount_alloc]
-    have hfree := edgeCount_free hc l
-    have := he l hl; have := hbf l hl; omega
+  obtain ⟨hrEq, -⟩ := reuseCell_of_some hc hr
+  subst hrEq
+  exact (reuseCell_closed hiso (fun h => hne l0 h rfl) hbf hr).1
+
+/-- Dropping values that do not reference a cell with no incoming edges keeps that cell and
+leaves it without incoming edges. -/
+theorem dropAll_noEdge {H H' : Heap nc} {pending : List RVal} {l : Nat}
+    (hlt : l < H.size) (he : edgeCount H l = 0) (hp : refsIn l pending = 0)
+    (hd : Rc.dropAll H pending = some H') :
+    H'.cell? l = H.cell? l ∧ edgeCount H' l = 0 := by
+  have h := dropAll H pending (priv := (· = l))
+    (IsoClosed.of_noEdge (fun k hk => hk ▸ hlt) (fun k hk => hk ▸ he)) (fun k hk => hk ▸ hp) hd l rfl
+  exact ⟨h.1, h.2.trans he⟩
+
+theorem edge_zero {H H' : Heap nc} {priv : Nat → Prop} (hp : PrivPreserved H H' priv)
+    (he : ∀ l, priv l → edgeCount H l = 0) : ∀ l, priv l → edgeCount H' l = 0 :=
+  fun l hl => (hp l hl).2.trans (he l hl)
 
 end PrivPreserved
+
+private theorem total_le_of_agree (k : Nat) :
+    ∀ (q : Nat → Prop) (cs cs' : List Cell),
+      (∀ j, q j → cs'[j]? = cs[j]?) →
+      (∀ j c, ¬ q j → cs[j]? = some c → fieldRefs k c = 0) →
+      total (fieldRefs k) cs ≤ total (fieldRefs k) cs'
+  | _, [], _, _, _ => Nat.zero_le _
+  | q, c :: cs, cs', hagree, hzero => by
+    have ih := total_le_of_agree k (fun j => q (j + 1)) cs cs'.tail
+      (fun j hj => by
+        have := hagree (j + 1) hj
+        cases cs' with
+        | nil => simpa using this
+        | cons _ _ => simpa using this)
+      (fun j c' hj hc => hzero (j + 1) c' hj (by simpa using hc))
+    cases cs' with
+    | nil =>
+      by_cases hq : q 0
+      · have := hagree 0 hq
+        simp at this
+      · have h0 := hzero 0 c hq rfl
+        have ih' : total (fieldRefs k) cs ≤ 0 := ih
+        show fieldRefs k c + total (fieldRefs k) cs ≤ 0
+        omega
+    | cons c' cs'' =>
+      have hhead : fieldRefs k c ≤ fieldRefs k c' := by
+        by_cases hq : q 0
+        · have := hagree 0 hq
+          simp at this
+          rw [this]
+          exact Nat.le_refl _
+        · rw [hzero 0 c hq rfl]
+          exact Nat.zero_le _
+      have ih' : total (fieldRefs k) cs ≤ total (fieldRefs k) cs'' := ih
+      show fieldRefs k c + total (fieldRefs k) cs ≤ fieldRefs k c' + total (fieldRefs k) cs''
+      omega
+
+private theorem total_add_le_of_agree (k : Nat) :
+    ∀ (q : Nat → Prop) (cs cs' : List Cell) (j : Nat) (c' : Cell),
+      (∀ j, q j → cs'[j]? = cs[j]?) →
+      (∀ j c, ¬ q j → cs[j]? = some c → fieldRefs k c = 0) →
+      ¬ q j → cs'[j]? = some c' →
+      total (fieldRefs k) cs + fieldRefs k c' ≤ total (fieldRefs k) cs'
+  | _, _, [], _, _, _, _, _, h => by simp at h
+  | q, cs, d :: cs', j, c', hagree, hzero, hj, hc' => by
+    have hshift : ∀ j, q (j + 1) → cs'[j]? = cs.tail[j]? := fun j hq => by
+      have := hagree (j + 1) hq
+      cases cs with
+      | nil => simpa using this
+      | cons _ _ => simpa using this
+    have hzero' : ∀ j c, ¬ q (j + 1) → cs.tail[j]? = some c → fieldRefs k c = 0 :=
+      fun j c hq hc => hzero (j + 1) c hq (by
+        cases cs with
+        | nil => simp at hc
+        | cons _ _ => simpa using hc)
+    have hhead : ∀ c cs₀, cs = c :: cs₀ → fieldRefs k c ≤ fieldRefs k d := by
+      intro c cs₀ hcs
+      subst hcs
+      by_cases hq : q 0
+      · have := hagree 0 hq
+        simp at this
+        rw [this]
+        exact Nat.le_refl _
+      · rw [hzero 0 c hq rfl]
+        exact Nat.zero_le _
+    have htot : total (fieldRefs k) (d :: cs') = fieldRefs k d + total (fieldRefs k) cs' := rfl
+    cases j with
+    | zero =>
+      have hd : d = c' := by simpa using hc'
+      subst hd
+      have hle := total_le_of_agree k (fun j => q (j + 1)) cs.tail cs' hshift hzero'
+      cases cs with
+      | nil =>
+        have h0 : total (fieldRefs k) ([] : List Cell) = 0 := rfl
+        omega
+      | cons c cs₀ =>
+        have hc0 := hzero 0 c hj rfl
+        have hle' : total (fieldRefs k) cs₀ ≤ total (fieldRefs k) cs' := hle
+        show fieldRefs k c + total (fieldRefs k) cs₀ + fieldRefs k d ≤ _
+        omega
+    | succ j =>
+      have ih := total_add_le_of_agree k (fun j => q (j + 1)) cs.tail cs' j c' hshift hzero' hj
+        (by simpa using hc')
+      cases cs with
+      | nil =>
+        have ih' : total (fieldRefs k) ([] : List Cell) + fieldRefs k c' ≤ total (fieldRefs k) cs' := ih
+        have h0 : total (fieldRefs k) ([] : List Cell) = 0 := rfl
+        omega
+      | cons c cs₀ =>
+        have hh := hhead c cs₀ rfl
+        have ih' : total (fieldRefs k) cs₀ + fieldRefs k c' ≤ total (fieldRefs k) cs' := ih
+        show fieldRefs k c + total (fieldRefs k) cs₀ + fieldRefs k c' ≤ _
+        omega
+
+/-- A closed set stays closed across any step that preserves it: its cells are unchanged, and
+since its incoming edge counts are unchanged too, no cell outside it gained a reference into it. -/
+theorem IsoClosed.of_privPreserved {H H' : Heap nc} {p : Nat → Prop} (hc : IsoClosed H p)
+    (hp : PrivPreserved H H' p) : IsoClosed H' p := by
+  have hagree : ∀ j, p j → H'.cells.toList[j]? = H.cells.toList[j]? := fun j hj => by
+    simpa [Heap.cell?] using (hp j hj).1
+  have hzero : ∀ j c, ¬ p j → H.cells.toList[j]? = some c → ∀ k, p k → fieldRefs k c = 0 :=
+    fun j c hj hcj k hk => by
+      cases c with
+      | dead => rfl
+      | live rc m b => exact hc.2 j rc m b hj (by simpa [Heap.cell?] using hcj) k hk
+  refine ⟨fun k hk => ?_, fun l rc m b hnl hcl k hk => ?_⟩
+  · have hlt := hc.1 k hk
+    have hk' : H'.cell? k = H.cell? k := (hp k hk).1
+    have hget : H.cell? k = some (H.cells[k]'hlt) := Array.getElem?_eq_getElem hlt
+    rw [hget] at hk'
+    exact Proof.cell?_some hk'
+  · have hle := total_add_le_of_agree k p H.cells.toList H'.cells.toList l (.live rc m b) hagree
+      (fun j c hj hcj => hzero j c hj hcj k hk) hnl (by simpa [Heap.cell?] using hcl)
+    have heq := (hp k hk).2
+    simp only [edgeCount] at heq
+    simp only [fieldRefs] at hle
+    omega
 
 end IxCC.Own.Plain

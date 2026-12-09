@@ -56,7 +56,7 @@ theorem physical_returnN {natCells : Bool}
       preserved := fun _ _ _ h => h
       reachable := Own.Plain.ReachablePreserved.refl H external
       history := ⟨Nat.le_refl _, fun _ _ => rfl⟩
-      privPreserved := Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+      privPreserved := Own.Plain.PrivPreserved.refl
       retNoPriv := retNoPriv
       uniqRet := uniqRet }
     exact .inl ⟨returned, 0, .refl _⟩

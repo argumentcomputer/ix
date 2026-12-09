@@ -104,7 +104,7 @@ theorem primitive_result_true
         ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
           heap.extent⟩
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (by omega)
         (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x]) Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins

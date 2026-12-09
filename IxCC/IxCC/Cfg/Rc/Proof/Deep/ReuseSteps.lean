@@ -1615,7 +1615,7 @@ theorem deep_physical_reset
                     (show RVal.asCtor F.known H (.loc l) = some (b.ctor.key, b.fields) by
                       simp [RVal.asCtor, hcl]) hmem
                 obtain ⟨H₁', hi'', hb₁', _, _, _⟩ := Own.Plain.incList_sound (P := fun _ => False) _
-                  before.owned.flat.counts hliveBrw (fun _ h => False.elim h) (fun _ h => False.elim h)
+                  before.owned.flat.counts hliveBrw (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
                 rw [hi] at hi''; cases hi''
                 refine Own.Plain.SameRefs.balance ?_ hb₁'
                 intro k; have h1 := hrefsX k

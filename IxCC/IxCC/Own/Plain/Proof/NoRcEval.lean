@@ -1333,7 +1333,7 @@ private theorem noRc_jump_of_entry {nc : Bool} {functions : Signatures} {H : Hea
       fun _ _ _ hc => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hc,
       fun _ _ _ _ _ _ hp => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hp,
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
-      fun _ h => False.elim h, fun _ h => False.elim h, fun _ h => False.elim h,
+      IsoClosed.empty _, fun _ h => False.elim h,
       fun _ h => False.elim h, .nil _ _ _ _, .nil _⟩
     · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
         decide_eq_true_eq] at hy
@@ -1901,8 +1901,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                   let isoC : Nat → Prop := fun l => st.localIso keepDun l ∨ pre₂.localPriv l
                   have hisoC_closed : IsoClosed H isoC :=
                     IsoClosed.union (st.localIso_closed keepDun)
-                      (IsoClosed.of_noEdge (fun l hl => (pre₂.localPriv_facts hl).1)
-                        (fun l hl => (pre₂.localPriv_facts hl).2))
+                      pre₂.localPriv_closed
                   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
                     intro l hl v hv hEq; subst hEq
                     rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
@@ -2067,7 +2066,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                           simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hfC] at hnonstuck
                           exact hnonstuck
                         have hpriv' : PrivPreserved H H' pre₂.localPriv := fun l hl =>
-                          ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2.trans (pre₂.localPriv_facts hl).2⟩
+                          ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2⟩
                         have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
                         have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
                           have hr' := balance_resume hb'

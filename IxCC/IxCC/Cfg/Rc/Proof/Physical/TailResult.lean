@@ -105,7 +105,7 @@ theorem tail_resultN {natCells : Bool}
   have hreach : Own.Plain.ReachablePreserved H H external :=
     Own.Plain.ReachablePreserved.refl H external
   have hpriv : Own.Plain.PrivPreserved H H priv :=
-    Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+    Own.Plain.PrivPreserved.refl
   have history : HeapHistory H.size addresses H.size addresses := ⟨Nat.le_refl _, fun _ _ => rfl⟩
   rw [Fir.eval_tcall, sourceArgs]
   simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
@@ -130,7 +130,7 @@ theorem tail_resultN {natCells : Bool}
     subst calleeSource
     rcases self_entry_activationN admission.gate admission.consuming admission.rawOk sourceLookup
         entryLayout before.frame ownArgs den balance hbrw huniq
-        before.owned.privBound before.owned.privNoEdge hprivArgs fieldsArity before.running
+        before.owned.privClosed hprivArgs fieldsArity before.running
         memory context [] callers with entered | failure
     · obtain ⟨after, final, cost, body, erased, activation, sameFn, trace, charged⟩ := entered
       apply ResultAt.charge trace charged hreach hpriv history
@@ -180,7 +180,7 @@ theorem tail_resultN {natCells : Bool}
         calleeBlockLookup, erased, entered, traceEntry, _, activation⟩ :=
         entry_activationN admission.gate admission.consuming admission.lowering main
           calleeLookup (priv := priv) den balance hbrw huniq
-          before.owned.privBound before.owned.privNoEdge hprivArgs represented compatible
+          before.owned.privClosed hprivArgs represented compatible
           fieldsArity [] memory context callers
       have called := Lir.step_tail (mem := memory) (ctx := context) (rest := callers)
         functionLookup outputLookup pos term evaluated entered

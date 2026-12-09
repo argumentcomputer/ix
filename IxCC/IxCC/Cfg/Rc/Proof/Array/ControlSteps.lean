@@ -420,7 +420,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
       fun y key _ hc => by simp [Ctx.enterWith, Src.NatMap.get?] at hc,
       fun v y key idx _ _ hp => by simp [Ctx.enterWith, Src.NatMap.get?] at hp,
       fun y hy => ?_, fun s cls u hrs => by simp [Ctx.enterWith, Src.NatMap.get?] at hrs,
-      st.privBound, st.privNoEdge, fun l hl y hy => ?_,
+      st.privClosed, fun l hl y hy => ?_,
       fun _ _ s hs => by simp [Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
       entry.after_stack tail hnlex escope.1 vs ws, Own.Plain.StackScope.after escope tscope⟩,
     entry.typed, entry.erases, by rw [Own.Plain.stackArities_after]; exact escope.2, hrefs,
@@ -699,7 +699,7 @@ theorem arr_physical_return
       preserved := fun _ _ _ h => h
       reachable := Own.Plain.ReachablePreserved.refl H external
       history := ⟨Nat.le_refl _, fun _ _ => rfl⟩
-      privPreserved := Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+      privPreserved := Own.Plain.PrivPreserved.refl
       retNoPriv := retNoPriv
       uniqRet := uniqRet
       liveBack := LiveBack.refl H
@@ -789,8 +789,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l)
     (represented : RawW.SlotsRelW addresses ((source.params.map Prod.fst).map ((arrLayoutOf F).varWidth f))
       values words)
@@ -874,7 +873,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
   refine ⟨Own.Plain.ownedState_entryFull_exact (Own.Plain.signatures F) H external _
       (borrows.getD f []) (uniqs.getD f ([], false)).1 values logical den (by simpa using arity)
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
-      (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivB hprivE hprivArgs
+      (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
       (Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
         (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
     typed, atEntry,
@@ -1821,7 +1820,7 @@ theorem arr_case_result
             lists callers (by simpa only [sameFn] using sourceLookup) activation heap
           rw [sameFn] at hnext
           exact ArrResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-            (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+            (Own.Plain.PrivPreserved.refl)
             (HeapHistory.refl _ _) (LiveBack.refl H)
             ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) hnext
         · exact ArrResultAt.of_fails failure
@@ -2189,7 +2188,7 @@ theorem arr_jump_result
         have hreach : Own.Plain.ReachablePreserved H H external :=
           Own.Plain.ReachablePreserved.refl H external
         have hpriv : Own.Plain.PrivPreserved H H priv :=
-          Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+          Own.Plain.PrivPreserved.refl
         have history : HeapHistory H.size addresses H.size addresses :=
           ⟨Nat.le_refl _, fun _ _ => rfl⟩
         simp only [Fir.jumpTo, ite_eq_left length]
@@ -2255,8 +2254,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         (uniqs.getD source.fn ([], false)).1 fields →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
     (hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
       ((arrLayoutOf F).cert.fn source.fn).params logical)
@@ -2361,7 +2359,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         (borrows.getD source.fn []) (uniqs.getD source.fn ([], false)).1 fields logical den
         (by simpa using arity) fresh balance hbrw borrows uniqs
         (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
-        (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivB hprivE hprivArgs
+        (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
         (Own.Plain.effectiveJUniq sourceFunction body borrows (borrows.getD source.fn []) uniqs
           (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
       typed, entryAt', ⟨frame.lookup, ⟨entryBody, entryMapping, nextCursor⟩, nextWords, nextRaws,
@@ -2700,7 +2698,7 @@ theorem arr_call_result
       entered, traceEntry, _, activation⟩ :=
       arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
         calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq
-        (fun l hl => (pre₂.localPriv_facts hl).1) (fun l hl => (pre₂.localPriv_facts hl).2)
+        pre₂.localPriv_closed
         hprivArgs represented compatible hvalsOk hrepsOk fieldsArity
         (({ source with rest := sourceTail }, x) :: []) context (saved :: callers) ll
     have calledStep : Lir.step (arrSourceStage P (arrRawSource config F P pairs) main ll)
@@ -3100,7 +3098,7 @@ theorem arr_tail_result
   have hreach : Own.Plain.ReachablePreserved H H external :=
     Own.Plain.ReachablePreserved.refl H external
   have hpriv : Own.Plain.PrivPreserved H H priv :=
-    Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+    Own.Plain.PrivPreserved.refl
   have history : HeapHistory H.size addresses H.size addresses := ⟨Nat.le_refl _, fun _ _ => rfl⟩
   have hparts := admission.arrLayoutParts
   obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
@@ -3138,7 +3136,7 @@ theorem arr_tail_result
     subst calleeSource
     rcases arr_self_entry_activation admission.scopedProgram hparts admission.consuming sourceLookup
         entryLayout before.frame ownArgs den balance hbrw huniq
-        before.owned.privBound before.owned.privNoEdge hprivArgs hvalsOk hrepsOk fieldsArity
+        before.owned.privClosed hprivArgs hvalsOk hrepsOk fieldsArity
         before.running context [] callers with entered | failure
     · obtain ⟨after, final, cost, body, erased, activation, sameFn, trace, charged⟩ := entered
       cases clock with
@@ -3218,7 +3216,7 @@ theorem arr_tail_result
         calleeBlockLookup, erased, entered, traceEntryDirect, _, activationDirect⟩ :=
         arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
           calleeLookup (priv := priv) den balance hbrw huniq
-          before.owned.privBound before.owned.privNoEdge hprivArgs represented compatible
+          before.owned.privClosed hprivArgs represented compatible
           hvalsOk hrepsOk fieldsArity [] context callers ll
       rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
       · -- Case 1: Direct tail call (same raw-ness of return widths)
@@ -3301,7 +3299,7 @@ theorem arr_tail_result
           entered', traceEntry, _, activation⟩ :=
           arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
             calleeLookup (priv := priv) den balance hbrw huniq
-            before.owned.privBound before.owned.privNoEdge hprivArgs represented compatible
+            before.owned.privClosed hprivArgs represented compatible
             hvalsOk hrepsOk fieldsArity [] context (callerFrame :: callers) ll
         have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
         subst hce

@@ -526,7 +526,7 @@ theorem arr_entry_eval_sim
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
       entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram hparts
       admission.consuming admission.lowering root sourceLookup den balance hbrw huniq'
-      (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
+      (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
@@ -559,7 +559,7 @@ theorem arr_entry_eval_sim
     exact ArrResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
       (ArrResultAt.prefix (originMem₀ := some memory) trace
         (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl (fun _ h => False.elim h))
+        Own.Plain.PrivPreserved.refl
         (HeapHistory.refl _ _) (LiveBack.refl H)
         ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
       (.inl rfl) (.inl rfl)

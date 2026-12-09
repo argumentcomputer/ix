@@ -52,7 +52,7 @@ theorem entry_resultN {natCells : Bool}
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
     entered, trace, sourceStep, activation⟩ := entry_activationN admission.gate
       admission.consuming admission.lowering main sourceLookup den balance hbrw huniqW
-      (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
+      (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       (SlotsRel.of_tagged entry represented) compatible arity [] memory context callers
   have body := complete [] code H addresses external (uniqs.getD f ([], false)).2 (fun _ => False)
     .leaf []
@@ -76,7 +76,7 @@ theorem entry_resultN {natCells : Bool}
   simp only [Sem.later]
   exact ResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
     (ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-      (Own.Plain.PrivPreserved.refl (fun _ h => False.elim h))
+      Own.Plain.PrivPreserved.refl
       (HeapHistory.refl _ _) (by omega) body)
 
 theorem entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}

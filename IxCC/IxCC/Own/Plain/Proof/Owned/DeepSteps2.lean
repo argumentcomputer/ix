@@ -741,8 +741,7 @@ theorem deep_reset_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         projOfOk := by rw [hEqCtx]; exact flat_c'.projOfOk
         uniqOk := huniq'
         rsetOk := by rw [hEqCtx]; exact flat_c'.rsetOk
-        privBound := flat_c'.privBound
-        privNoEdge := flat_c'.privNoEdge
+        privClosed := flat_c'.privClosed
         privNoVar := by rw [hEqCtx]; exact flat_c'.privNoVar
         privNoSlot := by rw [hEqCtx]; exact flat_c'.privNoSlot
         stack := .nil _ _ _ _

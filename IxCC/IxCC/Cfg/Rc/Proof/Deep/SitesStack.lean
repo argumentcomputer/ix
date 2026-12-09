@@ -504,7 +504,7 @@ theorem deep_jump_body_of_entry {functions : Signatures} {H : Own.Heap}
       fun _ _ _ hc => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hc,
       fun _ _ _ _ _ _ hp => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hp,
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
-      fun _ h => False.elim h, fun _ h => False.elim h, fun _ h => False.elim h,
+      Own.Plain.IsoClosed.empty _, fun _ h => False.elim h,
       fun _ h => False.elim h, .nil _ _ _ _, .nil _⟩
     · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
         decide_eq_true_eq] at hy

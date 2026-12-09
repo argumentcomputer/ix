@@ -76,8 +76,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l)
     (represented : SlotsRel addresses ((tablesOf P pairs).rawParams f 0) values words)
     (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
@@ -133,7 +132,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
       (borrows.getD f []) (uniqs.getD f ([], false)).1 values logical den (by simpa using arity)
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
       (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
-      huniq hprivB hprivE hprivArgs
+      huniq hprivC hprivArgs
       (jUniqs := Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
         (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc),
     typed, atEntry, ⟨consumedLookup, cursor, registers, raws,
@@ -156,7 +155,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
   simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at bodyRun
   have bodyNil : body' = [] := bodyRun.symm
   obtain ⟨x, op, alts, default, actualBody, _⟩ := Rt.Proof.fusable_some fused
-  simp only [bodyNil, List.length_append, List.length_cons, List.length_nil] at actualBody
+  simp only [bodyNil] at actualBody
   have lengths := congrArg List.length actualBody
   simp at lengths
 
@@ -179,8 +178,7 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
         (!Own.Plain.mapHasEnsureUnique bodies))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
+    (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l)
     (represented : SlotsRel addresses ((tablesOf P pairs).rawParams f 0) values words)
     (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
@@ -214,7 +212,7 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
         (Own.Plain.effectiveJUniq source body borrows bs uniqs (uniqs.getD f ([], false))
           F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
         (!Own.Plain.mapHasEnsureUnique bodies) :=
-  entry_activationN checked consuming lowered main sourceLookup den balance hbrw huniq hprivB hprivE
+  entry_activationN checked consuming lowered main sourceLookup den balance hbrw huniq hprivC
     hprivArgs represented compatible arity sourceCallers mem context callers
 
 

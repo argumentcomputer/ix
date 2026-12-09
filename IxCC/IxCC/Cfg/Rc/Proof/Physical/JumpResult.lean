@@ -92,7 +92,7 @@ theorem jump_resultN {natCells : Bool}
         have hreach : Own.Plain.ReachablePreserved H H external :=
           Own.Plain.ReachablePreserved.refl H external
         have hpriv : Own.Plain.PrivPreserved H H priv :=
-          Own.Plain.PrivPreserved.refl before.owned.privNoEdge
+          Own.Plain.PrivPreserved.refl
         have history : HeapHistory H.size addresses H.size addresses :=
           ⟨Nat.le_refl _, fun _ _ => rfl⟩
         simp only [Fir.jumpTo, ite_eq_left length]

@@ -179,8 +179,7 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (exter
     (priv : Nat → Prop := fun _ => False)
     (strictCtor0 : Bool := true)
     (huniq : ∀ v, v ∈ selectUniqueVals bs us vs → UniqVal ctors H external (selectOwnedVals bs vs) v strictCtor0)
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → edgeCount H l = 0)
+    (hprivC : IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l)
     (jUniqs : JUniq := .leaf) :
     OwnedState functions H external params (Ctx.entryWith params bs us)
@@ -207,7 +206,7 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (exter
     fun _ _ _ _ _ _ hp => by simp [Ctx.entryWith, Src.NatMap.get?] at hp,
     fun y hy => ?_,
     fun _ _ _ hrs => by simp [Ctx.entryWith, Src.NatMap.get?] at hrs,
-    hprivB, hprivE, fun l hl' y hy hEq => ?_,
+    hprivC, fun l hl' y hy hEq => ?_,
     fun _ _ _ hs => by simp [Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
     .nil _ _ _ _, .nil _⟩
   · simp only [Ctx.avail_eq, himm, Ctx.borrowed_eq, hbrw0, Bool.false_or, Bool.or_eq_true,
@@ -262,7 +261,7 @@ theorem ownedState_entryWith_exact (functions : Signatures) (H : Heap nc) (exter
       [] .leaf [] [] borrows :=
   ownedState_entryFull_exact functions H external params bs [] vs ws hd hl hf hb hbrw borrows
     (huniq := fun _ hm => by simp [selectUniqueVals_all_false _ [] _ rfl] at hm)
-    (hprivB := fun _ h => False.elim h) (hprivE := fun _ h => False.elim h)
+    (hprivC := IsoClosed.empty H)
     (hprivArgs := fun _ h => False.elim h)
 
 /-- Function entry: parameters own one token each, and the tokens are the arguments' values. -/
@@ -328,10 +327,9 @@ theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap C
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
     (huniq : ∀ v, v ∈ selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 vs →
       UniqVal F.ctors H external (selectOwnedVals (borrows.getD f []) vs) v allowUniqReset)
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → edgeCount H l = 0)
+    (hprivC : IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l) :
-    ResultRelFull H external priv F.ctors (uniqs.getD f ([], false)).2 allowUniqReset
+    ResultRelFull H external priv F.ctors (uniqs.getD f ([], false)).2 allowUniqReset false
       (Fir.evalCall F k f ws)
       (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) := by
   cases hfd : F.fun? f with
@@ -350,7 +348,7 @@ theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap C
       have st := ownedState_entryFull_exact (signatures F) H external (fd.params.map (·.1))
         (borrows.getD f []) (uniqs.getD f ([], false)).1 vs ws hd (by simpa using hl')
         freshParams hb hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
-        allowUniqReset huniq hprivB hprivE hprivArgs jUniqs
+        allowUniqReset huniq hprivC hprivArgs jUniqs
       have := ih j hj body st (by rw [herase]; exact scopeBody) htyped
       rwa [herase] at this
     · have hl' : ¬vs.length = fd.params.length := by rw [hd.length]; exact hl
@@ -367,13 +365,12 @@ theorem owned_call_of_smaller_full {F : Fir.Program} {candidate : Src.NatMap Cod
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
     (huniq : ∀ v, v ∈ selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 vs →
       UniqVal F.ctors H external (selectOwnedVals (borrows.getD f []) vs) v (!mapHasEnsureUnique candidate))
-    (hprivB : ∀ l, priv l → l < H.size)
-    (hprivE : ∀ l, priv l → edgeCount H l = 0)
+    (hprivC : IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l) :
-    ResultRelFull H external priv F.ctors (uniqs.getD f ([], false)).2 (!mapHasEnsureUnique candidate)
+    ResultRelFull H external priv F.ctors (uniqs.getD f ([], false)).2 (!mapHasEnsureUnique candidate) false
       (Fir.evalCall F k f ws)
       (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) :=
-  owned_call_of_smaller_full_J domain bodies.toJ ih hf hd hb hbrw huniq hprivB hprivE hprivArgs
+  owned_call_of_smaller_full_J domain bodies.toJ ih hf hd hb hbrw huniq hprivC hprivArgs
 
 theorem owned_call_of_smaller_with_J {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {allowUniqReset : Bool} {k : Nat}
@@ -389,7 +386,7 @@ theorem owned_call_of_smaller_with_J {F : Fir.Program} {candidate : Src.NatMap C
     ResultRel H external (Fir.evalCall F k f ws)
       (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) :=
   (owned_call_of_smaller_full_J domain bodies ih hf hd hb hbrw huniq
-    (priv := fun _ => False) (fun _ h => False.elim h) (fun _ h => False.elim h)
+    (priv := fun _ => False) (IsoClosed.empty H)
     (fun _ h => False.elim h)).toResultRel
 
 theorem owned_call_of_smaller_with {F : Fir.Program} {candidate : Src.NatMap Code}
@@ -500,11 +497,12 @@ private theorem checkCallBorrowed_zip {Γ : Ctx} :
       · exact checkCallBorrowed_zip h x hm'
 
 private theorem ResultRelFull.weakenRetUniq {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {r₁ r₂ strictCtor0 : Bool} {s : Result Fir.Val} {t : Result (RVal × Heap nc)}
-    (himp : r₂ = true → r₁ = true) (h : ResultRelFull H external priv ctors r₁ strictCtor0 s t) :
-    ResultRelFull H external priv ctors r₂ strictCtor0 s t := by
+    {ctors : List Lam.CtorInfo} {r₁ r₂ strictCtor0 retDun : Bool} {s : Result Fir.Val} {t : Result (RVal × Heap nc)}
+    (himp : r₂ = true → r₁ = true) (h : ResultRelFull H external priv ctors r₁ strictCtor0 retDun s t) :
+    ResultRelFull H external priv ctors r₂ strictCtor0 retDun s t := by
   cases h with
-  | ok hd hb hp hr hpriv hret hru => exact .ok hd hb hp hr hpriv hret (fun h2 => hru (himp h2))
+  | ok hd hb hp hr hpriv hret hru hrd =>
+    exact .ok hd hb hp hr hpriv hret (fun h2 => hru (himp h2)) hrd
   | timeout => exact .timeout
   | trap => exact .trap
   | resource r => exact .resource r
@@ -526,7 +524,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset)
     (scope : scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true)
     (typed : checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ()) :
-    ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf (eraseCode c))
+    ResultRelFull H external priv F.ctors retUniq allowUniqReset false (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots) := by
   match c with
   | .act (.inc x n) c' =>
@@ -550,7 +548,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       simpa [eraseCode, scopeOk, Bool.and_eq_true, and_assoc] using scope
     obtain ⟨hx, _, hc'⟩ := parts
     obtain ⟨Γ', hreuse, typed'⟩ := checkCode_reuse typed
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
       (Fir.eval F k ρf Jf (.bind x (.ctor ctor args) (eraseCode c'))) _
     rw [Fir.eval_bindRhs F k ρf Jf x (.ctor ctor args) (eraseCode c') (fun _ _ h => by cases h)]
     rcases fir_rhs_pure F ρf (.ctor ctor args) with hstuck | ⟨w, hw⟩
@@ -571,7 +569,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
     obtain ⟨hdst, _, hc'⟩ := parts
     obtain ⟨hallow, Γ', heu, typed'⟩ := checkCode_ensureUnique typed
     obtain ⟨w, v, H', owned', hfir, hev, st', hreach, hpriv⟩ := ensureUnique_step st hdst heu hallow
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
       (Fir.eval F k ρf Jf (.bind dst (.arg (.var src)) (eraseCode c'))) _
     rw [Fir.eval_bindRhs F k ρf Jf dst (.arg (.var src)) (eraseCode c') (fun _ _ h => by cases h),
       hfir, Result.bind_ok, eval_ensureUnique, hev, Result.bind_ok]
@@ -697,15 +695,14 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
                 rw [refsIn_append] at hrefsL; omega
       have hcall := owned_call_of_smaller_full_J domain bodies smaller hf hds hbal_call hbrw huniq
         (priv := pre₂.localPriv)
-        (fun l hl => (pre₂.localPriv_facts hl).1)
-        (fun l hl => (pre₂.localPriv_facts hl).2)
+        pre₂.localPriv_closed
         hprivArgs
-      show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+      show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
         (Fir.eval F k ρf Jf (.bind x (.call f args) (eraseCode c'))) _
       rw [Fir.eval_bindCall, hws, eval_bindCall, hvs]
       simp only [Result.ofOption, Result.bind_ok]
       apply ResultRelFull.bind_frame_full hcall
-      intro w v H' hd' hb' _ hreach' hpriv' hretNoPriv' hretU'
+      intro w v H' hd' hb' _ hreach' hpriv' hretNoPriv' hretU' _
       have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
       have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
         have hr' := balance_resume hb'
@@ -732,7 +729,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
     · have hn : ∀ f args, r ≠ .call f args := fun f args h => call ⟨f, args, h⟩
-      show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+      show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
         (Fir.eval F k ρf Jf (.bind x r (eraseCode c'))) _
       rw [Fir.eval_bindRhs F k ρf Jf x r (eraseCode c') hn,
         eval_bindRhs _ k ρo Jo H x r c' hn]
@@ -747,7 +744,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
             exact hr.1.1.2
           obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_stepN pins st hx hn hns hbs hw
           rw [hw, Result.bind_ok]
-          change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
+          change ResultRelFull H external priv F.ctors retUniq allowUniqReset false _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
           rw [hev, Result.bind_ok]
           exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
@@ -758,12 +755,12 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
             ⟨w, v, H', owned', hw, hev, st', hreach, hpriv⟩
         · rw [hstuck]; exact .stuck
         · rw [hft]
-          change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
+          change ResultRelFull H external priv F.ctors retUniq allowUniqReset false _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args)).bind _)
           rw [hot]
           exact .trap
         · rw [hw, Result.bind_ok]
-          change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
+          change ResultRelFull H external priv F.ctors retUniq allowUniqReset false _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args)).bind _)
           rw [hev, Result.bind_ok]
           exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach hpriv
@@ -776,7 +773,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       simpa [eraseCode, scopeOk, Bool.and_eq_true, decide_eq_true_eq, and_assoc] using scope
     obtain ⟨hnone, hf, hb, hc'⟩ := parts
     have st' := st.declare hnd hneed htb hnone hf hb
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
       (Fir.eval F k ρf Jf (.jp j ps rec (eraseCode body) (eraseCode c'))) _
     rw [Fir.eval_jp, eval_jp]
     exact owned_eval domain pins bodies smaller c' st' (by simpa [stackArities] using hc') htk
@@ -790,7 +787,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
     obtain ⟨ef, restf, hl, _⟩ := Fir.lookupJ_of_arity hs
     obtain ⟨vs, ws, eo, resto, hvs, hws, hlen', hlo, hpar, hch, hbody⟩ :=
       jump_body_with st hΔ h1 h2 h3 hl
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf (.jmp j args)) _
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false (Fir.eval F k ρf Jf (.jmp j args)) _
     rw [Fir.eval_jmp_of F k ρf Jf hl hws, eval_jmp, hlo, hvs]
     simp only [Result.ofOption, Result.bind_ok]
     unfold Fir.jumpTo jumpTo
@@ -818,7 +815,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
         scopeOpt (signatures F) live (stackArities Jf) (eraseOpt d) = true := by
       simpa [eraseCode, scopeOk, Bool.and_eq_true, and_assoc] using scope
     obtain ⟨v, w, hv, hw, hd⟩ := st.den x (Ctx.need_avail hneed)
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false
       (Fir.eval F k ρf Jf (.case x (eraseAlts alts) (eraseOpt d))) _
     rw [Fir.eval_case, hw, eval_case, hv]
     simp only [Result.ofOption, Result.bind_ok]
@@ -842,12 +839,12 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
     subst hsnil
     have hsv := EnvRoots.nil_inv hsr
     subst hsv
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf (.ret a)) _
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false (Fir.eval F k ρf Jf (.ret a)) _
     rw [Fir.eval_ret, hfa, eval_ret, hev]
     simp only [Result.ofOption, Result.bind_ok]
     refine .ok hd (hs.balance (by simpa using st.counts))
       (fun _ _ _ h => h) (ReachablePreserved.refl H external)
-      (PrivPreserved.refl st.privNoEdge) ?_ ?_
+      PrivPreserved.refl ?_ ?_ nofun
     · intro l hl hEq; subst hEq
       cases a with
       | lit _ | erased => simp [Own.evalArg] at hev
@@ -890,15 +887,15 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       cases a with
       | lit _ | erased => simp [Own.evalArg] at ha
       | var y => exact st.privNoVar l hl y (havArgs y hma) ha
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf (.tcall f args)) _
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false (Fir.eval F k ρf Jf (.tcall f args)) _
     rw [Fir.eval_tcall, hws, eval_tcall, hvs]
     simp only [Result.ofOption, Result.bind_ok]
     exact (owned_call_of_smaller_full_J domain bodies smaller hf hds
       ((by simpa using hs₁ : SameRefs owned (selectOwnedVals (borrows.getD f []) vs)).balance
         (by simpa using st.counts))
-      hbrw huniq st.privBound st.privNoEdge hprivArgs).weakenRetUniq hretU
+      hbrw huniq st.privClosed hprivArgs).weakenRetUniq hretU
   | .trap =>
-    show ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf .trap) _
+    show ResultRelFull H external priv F.ctors retUniq allowUniqReset false (Fir.eval F k ρf Jf .trap) _
     rw [Fir.eval_trap, eval_trap]
     exact .trap
 termination_by c.size + jweight Jo
@@ -925,7 +922,7 @@ theorem owned_evalAlts (domain : contractProgramDomain F = true) (pins : BoolPin
     (hd : scopeOpt (signatures F) live (stackArities Jf) (eraseOpt d) = true)
     (typedAlts : checkAlts Δ Γ x alts borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ())
     (typedOpt : checkOpt Δ Γ d borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ()) :
-    ResultRelFull H external priv F.ctors retUniq allowUniqReset
+    ResultRelFull H external priv F.ctors retUniq allowUniqReset false
       (Fir.evalAlts F k ρf Jf key (eraseAlts alts) (eraseOpt d))
       (evalAlts { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H key alts d slots) := by
   match alts, d with

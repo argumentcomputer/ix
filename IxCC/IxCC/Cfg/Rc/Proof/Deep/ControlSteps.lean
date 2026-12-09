@@ -1511,8 +1511,7 @@ theorem deep_call_result
   let isoC : Nat → Prop := fun l => before.owned.localIso keepDun l ∨ pre₂.localPriv l
   have hisoC_closed : Own.Plain.IsoClosed H isoC :=
     Own.Plain.IsoClosed.union (before.owned.localIso_closed keepDun)
-      (Own.Plain.IsoClosed.of_noEdge (fun l hl => (pre₂.localPriv_facts hl).1)
-        (fun l hl => (pre₂.localPriv_facts hl).2))
+      pre₂.localPriv_closed
   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ fields → v ≠ .loc l := by
     intro l hl v hv hEq; subst hEq
     rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
@@ -1745,7 +1744,7 @@ theorem deep_call_result
         · have reachCallee := returned.reachable
           have hpriv' : Own.Plain.PrivPreserved H returned.heap pre₂.localPriv := fun l hl =>
             ⟨(returned.isoPreserved l (Or.inr hl)).1,
-             (returned.isoPreserved l (Or.inr hl)).2.trans (pre₂.localPriv_facts hl).2⟩
+             (returned.isoPreserved l (Or.inr hl)).2⟩
           have pre₃ := pre₂.call (Own.Plain.release_borrowed pre₁.epochs) reachCallee hpriv'
           have hbalAfter : Balance returned.heap external ((returned.value :: owned₁) ++ slotVals) := by
             have hr' := Own.Plain.balance_resume returned.balance

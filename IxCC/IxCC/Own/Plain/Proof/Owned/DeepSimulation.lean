@@ -498,7 +498,7 @@ theorem deepOwnedState_entry_exact (functions : Signatures) (H : Heap nc) (exter
   have hn : params.Nodup := by simpa using fresh_nodup_append List.nodup_nil hf
   have hflat := ownedState_entryFull_exact functions H external params bs us vs ws hd hl hf hb hbrw
     borrows uniqs retUniq ctors K (fun _ => False) strictCtor0 huniq
-    (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h) jUniqs
+    (IsoClosed.empty H) (fun _ h => False.elim h) jUniqs
   have hownSub := Ctx.entryOwned_sublist params bs
   have hbrwSub := Ctx.entryBorrowed_sublist params bs
   have htok := Ctx.Tokens.entryWith params bs us hn
@@ -1048,8 +1048,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       let isoC : Nat → Prop := fun l => st.localIso keepDun l ∨ pre₂.localPriv l
       have hisoC_closed : IsoClosed H isoC :=
         IsoClosed.union (st.localIso_closed keepDun)
-          (IsoClosed.of_noEdge (fun l hl => (pre₂.localPriv_facts hl).1)
-            (fun l hl => (pre₂.localPriv_facts hl).2))
+          pre₂.localPriv_closed
       -- Every argument `v ∈ vs` avoids `isoC`.
       have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
@@ -1192,7 +1191,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       apply ResultRelDeep.bind_frame (fun _ h => Or.inl (Or.inl h)) hcall
       intro w v H' hd' hb' _ hreach' hisoP' hisoC' hretNoIso' hretU' hretD'
       have hpriv' : PrivPreserved H H' pre₂.localPriv := fun l hl =>
-        ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2.trans (pre₂.localPriv_facts hl).2⟩
+        ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2⟩
       have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
       have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
         have hr' := balance_resume hb'

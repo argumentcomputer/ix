@@ -370,7 +370,7 @@ theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ �
     fun y key _ hc => by simp [Ctx.enterWith, Src.NatMap.get?] at hc,
     fun v y key idx _ _ hp => by simp [Ctx.enterWith, Src.NatMap.get?] at hp,
     fun y hy => ?_, fun s cls u hrs => by simp [Ctx.enterWith, Src.NatMap.get?] at hrs,
-    st.privBound, st.privNoEdge, fun l hl y hy => ?_,
+    st.privClosed, fun l hl y hy => ?_,
     fun _ _ s hs => by simp [Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
     entry.after_stack tail hnlex escope.1 vs ws, StackScope.after escope tscope⟩,
     entry.typed, entry.erases, by rw [stackArities_after]; exact escope.2, hrefs,

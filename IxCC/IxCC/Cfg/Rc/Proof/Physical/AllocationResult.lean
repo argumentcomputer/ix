@@ -190,8 +190,7 @@ theorem allocation_resultN {natCells : Bool}
         rw [refsIn_append] at hrefs
         omega
     have hprivLoc : Own.Plain.PrivPreserved H allocated.2 pre₁.localPriv :=
-      Own.Plain.PrivPreserved.alloc (fun l hl => (pre₁.localPriv_facts hl).1)
-        (fun l hl => (pre₁.localPriv_facts hl).2) hloc_vs
+      Own.Plain.PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
     have pre₂ := pre₁.transport preserve (fun v hv => hv.alloc _) hreach
       (fun _ _ _ _ _ _ hac => Own.Plain.asCtor_alloc hac) hprivLoc
     have hbal' : Balance allocated.2 external ((allocated.1 :: owned₁) ++ slotVals) := by
@@ -217,7 +216,7 @@ theorem allocation_resultN {natCells : Bool}
       · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
     have hpvNew : ∀ l, pre₂.localPriv l → allocated.1 ≠ .loc l := by
       intro l hl hEq
-      have hlt : l < H.size := (pre₁.localPriv_facts hl).1
+      have hlt : l < H.size := (pre₁.localPriv_closed.1 _ hl)
       simp only [allocated, Own.Heap.alloc, Own.Heap.size] at hEq hlt
       cases hEq; omega
     have state := pre₂.bindUniqOwned fresh result hbal' hvU hpvNew
