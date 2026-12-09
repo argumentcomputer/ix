@@ -1,5 +1,6 @@
 import IxCC.Ground.LetTyped
 import IxCC.Ground.StrictLetsL
+import IxCC.Ground.StrictCheck
 import IxCCGrounding.Direct.Sound
 import IxCCGrounding.GradedHead
 import IxCCGrounding.BigNatRoot
@@ -2053,15 +2054,18 @@ private theorem not_isCtorDecl_of_eqn {p : Program} {c thm : CId} {body : Term}
     isCtorDecl p c = false := by
   simp [isCtorDecl, hr]
 
-private theorem runs_of_checkBigNatL_ctor (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+/-- **Route M's run terms run**, strictly where the strict check holds at the constant
+(`strictLetsLB`): the run pair of a constant of `Sl` under the Route M check, at an instance of
+`OkInCtor`. -/
+theorem runs_of_sitesLS {strict : Bool} (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {Inst : List (CId × Levels)}
     (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
     (hT : SitesOkL M p κ lpsOf ann (· ∈ Sl)) (hI : InstClosed p Inst)
     {c : CId} {ls : Levels} {t : Term} {e : KExpr} {φ : LevelParam → Nat}
     (hc : c ∈ Sl) (hOk : OkInCtor p ann Inst c ls) (hrp : RunPair p env κ c t e)
-    (hlv : LvAt φ (lpsOf c) ls) :
-    Runs M κ (OkInCtor p ann Inst) (lpsOf c) ls φ [] [] t e := by
+    (hlv : LvAt φ (lpsOf c) ls) (hstr : strict = true → strictLetsLB p env κ c = true) :
+    RunsS strict M κ (OkInCtor p ann Inst) (lpsOf c) ls φ [] [] t e := by
   have hOk0 : Ok p ann c ls := by
     rcases hOk.2.1 with h | hct
     · exact h
@@ -2116,25 +2120,31 @@ private theorem runs_of_checkBigNatL_ctor (hL : LawsCore M) {p : Program} {κ : 
       simp only [letWitLB, hr, hd] at h1
       rw [eqnShape_body hsh hsh'] at hA
       exact witness_of_check (List.all_eq_true.mp h1 A hA)
-  exact runs_of_corrL hcorr hP hden
+  exact runs_of_corrLS hcorr hP hden
     (fun s hs => hT c ls t e hc hOk0 hrp φ hlv s hs)
     (fun d us hmem =>
       let hokD := hokCl c ls hc hOk0 t hrt d us hmem
       ⟨hokD.1, .inl hokD, hI c ls hOk.2.2 t (by simp [hrt]) d us hmem⟩)
     hwit (fun site hsm hpr => (hltS site hsm hpr).1)
+    (fun hs => strictLetsL_of_check (hstr hs) hrp fun thm body hr =>
+      let ⟨d, hd, hsh', _⟩ := heqnSh c thm body hc hr
+      ⟨d, hd, hsh'⟩)
 
-/-- **`AllP` from production `groundCheckArrL` + `arrOkCtorPB` at `OkInCtor`**: allows
-uncalled data constructors (like `List.{nil,cons}`, `Array.mk` on input `ByteArray` values)
-whose level instance `[0]` is recorded in `Inst` even when `ann.constRel?` omits them. -/
-theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+/-- **The fundamental lemma's hypotheses from production `groundCheckArrL` + `arrOkCtorPB` at
+`OkInCtor`**, strict where the strict check holds on `Sl` (`strictLetsLB`): allows uncalled data
+constructors (like `List.{nil,cons}`, `Array.mk` on input `ByteArray` values) whose level instance
+`[0]` is recorded in `Inst` even when `ann.constRel?` omits them. -/
+theorem fundHypsKS_of_groundCheckArrL_ctor {strict : Bool} {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
     {seeds : List CId} {Inst : List (CId × Levels)}
     (hchk : groundCheckArrL p env κ lpsOf ann Sl arrAux = true)
     (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf seeds Inst = true)
     (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
-    (harr : arrOkCtorPB p ann Inst = true) :
-    ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) k := by
+    (harr : arrOkCtorPB p ann Inst = true)
+    (hstr : strict = true → Sl.all (strictLetsLB p env κ) = true) :
+    FundHypsKS strict M p κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) := by
   let dummyLimb : LimbAuxKeys :=
     { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
               cond := natName },
@@ -2162,7 +2172,9 @@ theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf :
   have hT := sitesOkL_of_headRegimeL (M := M) hLN.core hN hsans
     (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkBigNatL hbn)
   have hAF := arrayFacts_of_check (array_of_checkBigNatL hbn)
-  refine allPK {
+  have hstrc : ∀ c ∈ Sl, strict = true → strictLetsLB p env κ c = true :=
+    fun c hc hs => List.all_eq_true.mp (hstr hs) c hc
+  exact {
     laws := hLN.core
     canon := .inr hNC.recs
     ordinary := fun r hr hk => ⟨fun _ hOk => hOk.1.trans (hfaith.lvls r hr),
@@ -2217,10 +2229,24 @@ theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf :
     eqn := fun c thm body hS hr => by
       obtain ⟨d, _, hsh, _⟩ := heqnSh c thm body hS hr
       exact ⟨d.body, fun φ ρ X hX => Denotes_functional (eqn_den M hsh φ ρ) hX,
-        fun ls φ hOk hlv => runs_of_checkBigNatL_ctor hLN.core hbn hT hI hS hOk (.eqn hr hsh) hlv⟩
+        fun ls φ hOk hlv =>
+          runs_of_sitesLS hLN.core hbn hT hI hS hOk (.eqn hr hsh) hlv (hstrc c hS)⟩
     value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
-      runs_of_checkBigNatL_ctor hLN.core hbn hT hI hS hOk (.value hr hd hf) hlv
+      runs_of_sitesLS hLN.core hbn hT hI hS hOk (.value hr hd hf) hlv (hstrc c hS)
   }
+
+/-- **`AllP` from production `groundCheckArrL` + `arrOkCtorPB` at `OkInCtor`**: lax
+`fundHypsKS_of_groundCheckArrL_ctor`. -/
+theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
+    {seeds : List CId} {Inst : List (CId × Levels)}
+    (hchk : groundCheckArrL p env κ lpsOf ann Sl arrAux = true)
+    (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
+    (hinst : instCheckB p env κ lpsOf seeds Inst = true)
+    (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
+    (harr : arrOkCtorPB p ann Inst = true) :
+    ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) k :=
+  allPK (fundHypsKS_of_groundCheckArrL_ctor (strict := false) hchk hnc hld hinst hhr harr nofun)
 
 end AllPL
 
@@ -2251,3 +2277,9 @@ end IxCC.Grounding
 
 /-- info: 'IxCC.Grounding.runs_of_corrLS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.runs_of_corrLS
+
+/-- info: 'IxCC.Grounding.runs_of_sitesLS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_sitesLS
+
+/-- info: 'IxCC.Grounding.fundHypsKS_of_groundCheckArrL_ctor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fundHypsKS_of_groundCheckArrL_ctor
