@@ -140,7 +140,7 @@ private theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
       Γ.rset.get? s = some (cls, slotUniq) ∧
       (uniq = true → slotUniq = true) ∧
       ∃ Γ₂, ({ Γ with rset := Γ.rset.erase s } : Ctx).takeArgs args = .ok Γ₂ ∧
-        Γ' = Γ₂.addUniqOwn x) := by
+        Γ' = (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)) := by
   unfold Ctx.reuse at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hkn : Γ.known x with
@@ -753,7 +753,7 @@ theorem arr_physical_reuse
     have hsrSlots := reuse_slotVals_erase_sameRefs before.owned.slotRoots state.slotRoots hsv hscont
       (by
         rw [hΓ'eq]
-        simpa [Γ₁, Ctx.addUniqOwn] using hweaker₂.rset)
+        simpa [Γ₁, Ctx.markDun, Ctx.addUniqOwn] using hweaker₂.rset)
     have huok' : ArrayUniq.UOk Γ' ((ArrayUniq.eraseArgs uniqVars args).insert x) := by
       rw [hΓ'eq]
       exact (before.uok.takeArgs ht).addUniqOwn x
@@ -840,7 +840,7 @@ theorem arr_physical_reuse
           Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
         have hdenNew : Own.Proof.Den H' (.loc H.size) (.ctor ctor logical) := by
           have hxAv : Γ'.avail x = true := by
-            rw [hΓ'eq]; simp [Ctx.avail_eq, Ctx.addUniqOwn, Ctx.addOwn, Ctx.tokens,
+            rw [hΓ'eq]; simp [Ctx.avail_eq, Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Ctx.tokens,
               Src.NatMap.getD, Src.NatMap.get?_insert_self]
           obtain ⟨v', w', hv', hw', hd'⟩ := state.den x hxAv
           rw [Src.NatMap.get?_insert_self] at hv' hw'
@@ -964,7 +964,7 @@ theorem arr_physical_reuse
             huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk, hpnu',
             before.slotsNonArr.of_erase before.owned hlb (fun s' hne hs' => by
               rw [hΓ'eq] at hs'
-              simp only [Ctx.addUniqOwn, Ctx.addOwn, hweaker₂.rset, Γ₁, Src.NatMap.contains,
+              simp only [Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, hweaker₂.rset, Γ₁, Src.NatMap.contains,
                 Src.NatMap.get?_erase, ite_eq_right hne] at hs'
               exact hs')⟩
         have htrace : Sem.Star (Lir.semStep lp)

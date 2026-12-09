@@ -380,7 +380,8 @@ def reset (Γ : Ctx) (ctors : List Lam.CtorInfo) (s : Nat) (x : Var) (ctor : Fir
   return { Γ₂.release with rset := Γ₂.rset.insert s (cls, uniq) }
 
 /-- Check `.reuse x s ctor args uniq`: consumes slot `s` (matching size class and static
-uniqueness flag) and `args`, binds fresh statically unique `x`. -/
+uniqueness flag) and `args`, binds fresh statically unique `x`. `x` is deeply unique when the
+slot is statically unique and every argument is (`allDun`, read before the takes). -/
 def reuse (Γ : Ctx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor : Fir.CtorInfo)
     (args : List Arg) (uniq : Bool) (known : Lam.Known := {}) : Except String Ctx := do
   if Γ.known x then throw s!"v{x} rebound"
@@ -398,7 +399,7 @@ def reuse (Γ : Ctx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor : Fir
     throw s!"reuse v{x}: static unique reuse on non-unique slot s{s}"
   let Γ₁ := { Γ with rset := Γ.rset.erase s }
   let Γ₂ ← Γ₁.takeArgs args
-  return Γ₂.addUniqOwn x
+  return (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)
 
 /-- Check `.dropSlot s`: consumes and releases unused reset slot `s`. -/
 def dropSlot (Γ : Ctx) (s : Nat) : Except String Ctx := do
@@ -1318,7 +1319,8 @@ def reuse (Γ : DeepCtx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor :
     throw s!"reuse v{x}: static unique reuse on non-unique slot s{s}"
   let Γ₁ : DeepCtx := { Γ with ctx := { Γ.ctx with rset := Γ.ctx.rset.erase s } }
   let (Γ₂, allDun) ← takeArgsCheckDun Γ₁ args
-  return if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x
+  return { (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) with
+    ctx := (Γ₂.ctx.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args) }
 
 def dropSlot (Γ : DeepCtx) (s : Nat) : Except String DeepCtx := do
   let c' ← Γ.ctx.dropSlot s

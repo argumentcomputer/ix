@@ -252,78 +252,6 @@ theorem DeepOwnedState.pbrw_avoid_dun {functions : Signatures} {H : Heap nc}
   exact (IsoClosed.of_deepUniqVal st.flat.counts hd).not_reachableFrom
     (fun j hrj => by obtain ⟨_, _, hext, _⟩ := hd.2 j hrj; exact hext) hreach k hrk rfl
 
-/-- Reusing a unique cell `l` (`Rc.reuseCell H l b = some (r, H')`) with `DeepUniqVal` fields
-that cannot reach `l` produces a `DeepUniqVal` root cell in `H'`. -/
-theorem DeepUniqVal.of_reuse_fields {ctors : List Lam.CtorInfo} {H H' : Heap nc}
-    {external : Nat → Nat} {owned' : List RVal} {l : Nat} {b : Body} {r : RVal} {strictCtor0 : Bool}
-    (hreuse : Rc.reuseCell H l b = some (r, H'))
-    (hu : UniqVal ctors H' external owned' r strictCtor0)
-    (hfields : ∀ u, u ∈ b.fields →
-      (∀ c, u = .ctor0 c → strictCtor0 = true →
-        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
-      (¬ ReachFromVal H u l) ∧
-      ∀ k, ReachFromVal H u k →
-        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
-          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
-            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)) :
-    DeepUniqVal ctors H' external owned' r strictCtor0 := by
-  unfold Rc.reuseCell at hreuse
-  cases hc : H.cell? l with
-  | none => simp [hc] at hreuse
-  | some cell =>
-    cases cell with
-    | dead => simp [hc] at hreuse
-    | live rc m shell =>
-      cases m with
-      | static => simp [hc] at hreuse
-      | dyn =>
-        cases rc with
-        | zero => simp [hc] at hreuse
-        | succ rc' =>
-          cases rc' with
-          | succ _ => simp [hc] at hreuse
-          | zero =>
-            simp only [hc, Option.some.injEq] at hreuse
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj hreuse
-            have hl : l < H.size := Proof.cell?_some hc
-            have hszDead : (setCell H l .dead).cells.size = H.cells.size := setCell_size H l .dead
-            have hloc : ((setCell H l .dead).alloc .rc b).1 = .loc H.size := by
-              simp [Heap.alloc, Heap.size, hszDead]
-            change DeepUniqVal ctors (reusedHeap H l b) external owned'
-              ((setCell H l .dead).alloc .rc b).1 strictCtor0
-            change UniqVal ctors (reusedHeap H l b) external owned'
-              ((setCell H l .dead).alloc .rc b).1 strictCtor0 at hu
-            rw [hloc] at hu ⊢
-            refine ⟨hu, ?_⟩
-            obtain ⟨_, _, hextNew, _, _⟩ := hu
-            have hcNew : (reusedHeap H l b).cell? H.size = some (.live 1 .dyn b) := by
-              rw [reusedHeap_cell hl b H.size]; simp
-            have hcell_lt : ∀ k, k < H.size → k ≠ l → (reusedHeap H l b).cell? k = H.cell? k := by
-              intro k hlt hne
-              rw [reusedHeap_cell hl b k, ite_eq_right (Nat.ne_of_lt hlt), ite_eq_right hne.symm]
-            have hsplit : ∀ q, ReachFromVal (reusedHeap H l b) (.loc H.size) q →
-                q = H.size ∨ ∃ u, u ∈ b.fields ∧ ReachFromVal H u q := by
-              intro q hrq
-              induction hrq with
-              | root hv => cases hv; exact Or.inl rfl
-              | @step p' rc'' m'' b'' q' hrp' hcp' hmq' ih =>
-                rcases ih with rfl | ⟨u, hu', hru⟩
-                · rw [hcNew] at hcp'
-                  obtain ⟨-, -, rfl⟩ := Cell.live.inj (Option.some.inj hcp')
-                  exact Or.inr ⟨.loc q', hmq', .root rfl⟩
-                · obtain ⟨bp', hcp0', _, _⟩ := (hfields u hu').2.2 p' hru
-                  have hlt' : p' < H.size := Proof.cell?_some hcp0'
-                  have hne' : p' ≠ l := fun he => (hfields u hu').2.1 (he ▸ hru)
-                  rw [hcell_lt p' hlt' hne'] at hcp'
-                  exact Or.inr ⟨u, hu', .step hru hcp' hmq'⟩
-            intro k hrk
-            rcases hsplit k hrk with rfl | ⟨u, hu', hruk⟩
-            · refine ⟨b, hcNew, hextNew, fun c hc' => (hfields (.ctor0 c) hc').1 c rfl⟩
-            · obtain ⟨bk, hck, hextk, hleaf⟩ := (hfields u hu').2.2 k hruk
-              have hlt : k < H.size := Proof.cell?_some hck
-              have hne : k ≠ l := fun he => (hfields u hu').2.1 (he ▸ hruk)
-              exact ⟨bk, (hcell_lt k hlt hne).trans hck, hextk, hleaf⟩
-
 /-- Immediate-fill array allocation (`Array.replicate n fill` with immediate `fill` satisfying
 `ImmUniq`) yields a `DeepUniqVal` cell. -/
 theorem DeepUniqVal.of_imm_fields_alloc {ctors : List Lam.CtorInfo} {H : Heap nc}
@@ -1237,8 +1165,8 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
   have ht1 : Γ₁.takeArgsCheckDun args = .ok (Γ₂, allDun) := ht
   obtain ⟨htc, hsub2⟩ := DeepCtx.takeArgsCheckDun_ctx ht1
   have hwk2 : Ctx.Weaker Γ₂.ctx Γ₁.ctx := Ctx.takeArgs_weaker htc
-  have hctxEq' : Γ'.ctx = Γ₂.ctx.addUniqOwn x := by
-    rw [hEq']; cases (slotUniq && allDun) <;> rfl
+  have hctxEq' : Γ'.ctx = (Γ₂.ctx.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args) := by
+    rw [hEq']
   let isoReuse : Nat → Prop := fun k =>
     iso k ∨
     (∃ s' cls' u', s' ≠ s ∧ Γ.ctx.rset.get? s' = some (cls', u') ∧ slots.get? s' = some (.loc k)) ∨
@@ -1324,7 +1252,7 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
     have hvNewUniq : UniqVal F.ctors H' external (owned' ++ slotVals') v strictCtor0 := by
       have huX : Γ'.ctx.isUniq x = true := by
         rw [hctxEq']
-        simp [Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
+        simp [Ctx.markDun, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
       obtain ⟨_, v', hv', hvu'⟩ := flat'.uniqOk x huX
       rw [Src.NatMap.get?_insert_self] at hv'
       have : v' = v := (Option.some.inj hv').symm; subst v'
@@ -1409,7 +1337,7 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
     rw [hctxEq']
     by_cases hyx : y = x
     · subst y
-      simp [Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
+      simp [Ctx.markDun, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
     · have hy2 : Γ₂.isDun y = true := by
         rw [hEq'] at hy
         cases hbd : (slotUniq && allDun) with
@@ -1420,7 +1348,7 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         | false =>
           simp only [hbd, Bool.false_eq_true, ↓reduceIte, DeepCtx.addUniqOwn] at hy
           exact hy
-      simp only [Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains,
+      simp only [Ctx.markDun, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains,
         Src.NatMap.get?_insert_ne _ _ hyx]
       exact hsub2U y hy2
   have hdun' : ∀ y, Γ'.isDun y = true →
@@ -1500,7 +1428,7 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
          rw [hctxEq'] at hy
          have havy2 : Γ₂.ctx.avail y = true := by
            simp only [Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq, Ctx.borrowed_eq, Ctx.isPbrw,
-             Ctx.addUniqOwn, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
+             Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
            exact hy
          exact hwk2.avail havy2,
      fun k hk s' hs' => by
@@ -1513,7 +1441,7 @@ theorem deep_reuse_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
          simp only [Γ₁, Src.NatMap.get?_erase, hss, ↓reduceIte] at hs2
          exact st.isoNoSlot k hk s' (by simpa [Src.NatMap.contains] using hs2),
      hsub', hdun',
-     by rw [hctxEq']; simp only [Ctx.addUniqOwn, Ctx.addOwn, hwk2.pbrw, Γ₁]
+     by rw [hctxEq']; simp only [Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, hwk2.pbrw, Γ₁]
         exact st.stack.bind x v w hx,
      st.scope.bind x⟩,
     hreach, hiso⟩

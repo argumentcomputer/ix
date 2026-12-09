@@ -471,7 +471,8 @@ theorem reuse_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {x : Var} {s : 
       Γ.ctx.rset.get? s = some (cls, slotUniq) ∧
       ({ Γ with ctx := { Γ.ctx with rset := Γ.ctx.rset.erase s } } : DeepCtx).takeArgsCheckDun args =
         .ok (Γ₂, allDun) ∧
-      Γ' = (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) := by
+      Γ' = { (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) with
+        ctx := (Γ₂.ctx.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args) } := by
   unfold reuse at h
   cases hk : Γ.ctx.known x with
   | true => simp [hk, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
@@ -513,17 +514,14 @@ theorem reuse_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {x : Var} {s : 
                     simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
                     subst h
                     obtain ⟨htc, _⟩ := takeArgsCheckDun_ctx ht
-                    have hctxEq : (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x).ctx =
-                        Γ₂.ctx.addUniqOwn x := by
-                      cases (slotUniq && allDun) <;> rfl
                     have hclEq : slotCls = cls := eq_of_beq hcm
                     subst hclEq
                     refine ⟨?_, slotCls, slotUniq, Γ₂, allDun, rfl, rfl, rfl⟩
-                    rw [hctxEq]
                     unfold Ctx.reuse
                     simp only [hk, Bool.false_eq_true, ↓reduceIte, hct,
                       hnat, hvc, halen, hrs, hcm, huq, bind, Except.bind]
-                    change (({ Γ.ctx with rset := Γ.ctx.rset.erase s } : Ctx).takeArgs args >>= fun Γ₂ => Except.ok (Γ₂.addUniqOwn x)) = _
+                    change (({ Γ.ctx with rset := Γ.ctx.rset.erase s } : Ctx).takeArgs args >>= fun Γ₂ =>
+                      Except.ok ((Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args))) = _
                     rw [htc]; rfl
 
 theorem promoteResetFieldsDun_false_ctx :

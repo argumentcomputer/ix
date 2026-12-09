@@ -306,7 +306,7 @@ private theorem reuse_inv_deep {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ :
       Γ.rset.get? s = some (cls, slotUniq) ∧
       (uniq = true → slotUniq = true) ∧
       ∃ Γ₂, ({ Γ with rset := Γ.rset.erase s } : Ctx).takeArgs args = .ok Γ₂ ∧
-        Γ' = Γ₂.addUniqOwn x) := by
+        Γ' = (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)) := by
   unfold Ctx.reuse at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hkn : Γ.known x with
@@ -767,9 +767,9 @@ theorem deep_physical_reuse
   obtain ⟨freshBool, _, bodyScope⟩ := scopeFacts
   have fresh : x ∉ live := by simpa using freshBool
   obtain ⟨Γ', hreuse, typed⟩ := Own.Plain.checkDeepCode_reuse before.typed
-  obtain ⟨hreuseC, _, _, Γ₂_deep, allDun, _, ht_deep, hΓ'deep⟩ := Own.Plain.DeepCtx.reuse_ctx hreuse
-  have hctxEq' : Γ'.ctx = Γ₂_deep.ctx.addUniqOwn x := by
-    rw [hΓ'deep]; cases (_ && allDun) <;> rfl
+  obtain ⟨hreuseC, _, slotUniqD, Γ₂_deep, _, _, ht_deep, hΓ'deep⟩ := Own.Plain.DeepCtx.reuse_ctx hreuse
+  have hctxEq' : Γ'.ctx = (Γ₂_deep.ctx.addUniqOwn x).markDun x (slotUniqD && Γ.ctx.allDun args) := by
+    rw [hΓ'deep]
   obtain ⟨_, hct, hnz, hns, cls, slotUniq, hvc, halen, hrs, huq, Γ₂, ht, hΓ'eq⟩ :=
     reuse_inv_deep hreuseC
   have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
@@ -891,7 +891,7 @@ theorem deep_physical_reuse
       rw [hctxEq']
       obtain ⟨htc, _⟩ := Own.Plain.DeepCtx.takeArgsCheckDun_ctx ht_deep
       have hr2 := (Own.Plain.Ctx.takeArgs_weaker htc).rset
-      simpa [Own.Plain.Ctx.addUniqOwn] using hr2
+      simpa [Own.Plain.Ctx.markDun, Own.Plain.Ctx.addUniqOwn] using hr2
     have hsrSlots := slotVals_erase_sameRefs_deep before.owned.flat.slotRoots state.flat.slotRoots
       hsv hscont hrset'
     obtain ⟨sv0, hsv0, hsvCase⟩ := before.owned.flat.rsetOk s cls slotUniq hrs

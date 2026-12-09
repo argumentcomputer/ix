@@ -1787,12 +1787,10 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                 obtain ⟨sv, v, H', owned', slotVals', hsv, hev, st', _, _⟩ :=
                   deep_reuse_step st hfresh' hreu hevF
                 have hpbrw : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-                  obtain ⟨_, _, slotUniq, Γ₂, allDun, _, htad, hEq⟩ := DeepCtx.reuse_ctx hreu
+                  obtain ⟨_, _, _, Γ₂, _, _, htad, hEq⟩ := DeepCtx.reuse_ctx hreu
                   have htc := (DeepCtx.takeArgsCheckDun_ctx htad).1
                   have hp2 : Γ₂.ctx.pbrw = Γ.ctx.pbrw := (Ctx.takeArgs_weaker htc).pbrw
-                  rw [hEq]
-                  cases slotUniq && allDun <;>
-                    simpa [DeepCtx.addDunOwn, DeepCtx.addUniqOwn, Ctx.addUniqOwn] using hp2
+                  rw [hEq]; exact hp2
                 unfold NoRcEval
                 refine ⟨rfl, ?_⟩
                 simp only [hsv, hev]

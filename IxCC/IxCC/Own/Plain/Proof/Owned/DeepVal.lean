@@ -825,6 +825,78 @@ theorem DeepUniqVal.of_alloc_fields {ctors : List Lam.CtorInfo} {H : Heap nc}
       simp [Heap.alloc, Heap.cell?, Array.getElem?_push, hne]
     exact ⟨bk, hcellEq.trans hck, hextk, hleaf⟩
 
+/-- Reusing a unique cell `l` (`Rc.reuseCell H l b = some (r, H')`) with `DeepUniqVal` fields
+that cannot reach `l` produces a `DeepUniqVal` root cell in `H'`. -/
+theorem DeepUniqVal.of_reuse_fields {ctors : List Lam.CtorInfo} {H H' : Heap nc}
+    {external : Nat → Nat} {owned' : List RVal} {l : Nat} {b : Body} {r : RVal} {strictCtor0 : Bool}
+    (hreuse : Rc.reuseCell H l b = some (r, H'))
+    (hu : UniqVal ctors H' external owned' r strictCtor0)
+    (hfields : ∀ u, u ∈ b.fields →
+      (∀ c, u = .ctor0 c → strictCtor0 = true →
+        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
+      (¬ ReachFromVal H u l) ∧
+      ∀ k, ReachFromVal H u k →
+        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
+          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
+            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)) :
+    DeepUniqVal ctors H' external owned' r strictCtor0 := by
+  unfold Rc.reuseCell at hreuse
+  cases hc : H.cell? l with
+  | none => simp [hc] at hreuse
+  | some cell =>
+    cases cell with
+    | dead => simp [hc] at hreuse
+    | live rc m shell =>
+      cases m with
+      | static => simp [hc] at hreuse
+      | dyn =>
+        cases rc with
+        | zero => simp [hc] at hreuse
+        | succ rc' =>
+          cases rc' with
+          | succ _ => simp [hc] at hreuse
+          | zero =>
+            simp only [hc, Option.some.injEq] at hreuse
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj hreuse
+            have hl : l < H.size := Proof.cell?_some hc
+            have hszDead : (setCell H l .dead).cells.size = H.cells.size := setCell_size H l .dead
+            have hloc : ((setCell H l .dead).alloc .rc b).1 = .loc H.size := by
+              simp [Heap.alloc, Heap.size, hszDead]
+            change DeepUniqVal ctors (reusedHeap H l b) external owned'
+              ((setCell H l .dead).alloc .rc b).1 strictCtor0
+            change UniqVal ctors (reusedHeap H l b) external owned'
+              ((setCell H l .dead).alloc .rc b).1 strictCtor0 at hu
+            rw [hloc] at hu ⊢
+            refine ⟨hu, ?_⟩
+            obtain ⟨_, _, hextNew, _, _⟩ := hu
+            have hcNew : (reusedHeap H l b).cell? H.size = some (.live 1 .dyn b) := by
+              rw [reusedHeap_cell hl b H.size]; simp
+            have hcell_lt : ∀ k, k < H.size → k ≠ l → (reusedHeap H l b).cell? k = H.cell? k := by
+              intro k hlt hne
+              rw [reusedHeap_cell hl b k, ite_eq_right (Nat.ne_of_lt hlt), ite_eq_right hne.symm]
+            have hsplit : ∀ q, ReachFromVal (reusedHeap H l b) (.loc H.size) q →
+                q = H.size ∨ ∃ u, u ∈ b.fields ∧ ReachFromVal H u q := by
+              intro q hrq
+              induction hrq with
+              | root hv => cases hv; exact Or.inl rfl
+              | @step p' rc'' m'' b'' q' hrp' hcp' hmq' ih =>
+                rcases ih with rfl | ⟨u, hu', hru⟩
+                · rw [hcNew] at hcp'
+                  obtain ⟨-, -, rfl⟩ := Cell.live.inj (Option.some.inj hcp')
+                  exact Or.inr ⟨.loc q', hmq', .root rfl⟩
+                · obtain ⟨bp', hcp0', _, _⟩ := (hfields u hu').2.2 p' hru
+                  have hlt' : p' < H.size := Proof.cell?_some hcp0'
+                  have hne' : p' ≠ l := fun he => (hfields u hu').2.1 (he ▸ hru)
+                  rw [hcell_lt p' hlt' hne'] at hcp'
+                  exact Or.inr ⟨u, hu', .step hru hcp' hmq'⟩
+            intro k hrk
+            rcases hsplit k hrk with rfl | ⟨u, hu', hruk⟩
+            · refine ⟨b, hcNew, hextNew, fun c hc' => (hfields (.ctor0 c) hc').1 c rfl⟩
+            · obtain ⟨bk, hck, hextk, hleaf⟩ := (hfields u hu').2.2 k hruk
+              have hlt : k < H.size := Proof.cell?_some hck
+              have hne : k ≠ l := fun he => (hfields u hu').2.1 (he ▸ hruk)
+              exact ⟨bk, (hcell_lt k hlt hne).trans hck, hextk, hleaf⟩
+
 /-- A deeply unique value whose reachable cells form a closed island of the heap: no cell outside
 the island points into it. The closure follows from `DeepUniqVal` under a `Balance`
 (`DunVal.of_balance`); it is kept explicitly so that it survives while tokens are in flight. -/
@@ -854,6 +926,23 @@ theorem of_alloc_fields {owned' : List RVal} {b : Body}
             ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)) :
     DunVal ctors (H.alloc .rc b).2 external owned' (H.alloc .rc b).1 strictCtor0 :=
   of_balance hb (DeepUniqVal.of_alloc_fields hu hfields)
+
+/-- A unique cell reused in place whose fields cannot reach it and reach only `.live 1 .dyn`
+cells with no external owner. -/
+theorem of_reuse_fields {owned' : List RVal} {l : Nat} {b : Body} {r : RVal} {H' : Heap nc}
+    (hreuse : Rc.reuseCell H l b = some (r, H'))
+    (hb : Balance H' external owned')
+    (hu : UniqVal ctors H' external owned' r strictCtor0)
+    (hfields : ∀ u, u ∈ b.fields →
+      (∀ c, u = .ctor0 c → strictCtor0 = true →
+        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
+      (¬ ReachFromVal H u l) ∧
+      ∀ k, ReachFromVal H u k →
+        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
+          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
+            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)) :
+    DunVal ctors H' external owned' r strictCtor0 :=
+  of_balance hb (DeepUniqVal.of_reuse_fields hreuse hu hfields)
 
 theorem of_immUniq {owned : List RVal} {v : RVal} (h : ImmUniq ctors v strictCtor0) :
     DunVal ctors H external owned v strictCtor0 :=

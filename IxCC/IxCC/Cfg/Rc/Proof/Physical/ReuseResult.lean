@@ -290,7 +290,7 @@ private theorem reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
       Γ.rset.get? s = some (cls, slotUniq) ∧
       (uniq = true → slotUniq = true) ∧
       ∃ Γ₂, ({ Γ with rset := Γ.rset.erase s } : Ctx).takeArgs args = .ok Γ₂ ∧
-        Γ' = Γ₂.addUniqOwn x) := by
+        Γ' = (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)) := by
   unfold Ctx.reuse at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hkn : Γ.known x with
@@ -674,7 +674,7 @@ theorem physical_reuseN {natCells : Bool}
       (by
         rw [hΓ'eq]
         have hr2 := (Own.Plain.Ctx.takeArgs_weaker ht).rset
-        simpa [Γ₁, Own.Plain.Ctx.addUniqOwn] using hr2)
+        simpa [Γ₁, Own.Plain.Ctx.markDun, Own.Plain.Ctx.addUniqOwn] using hr2)
     -- Split on `before.owned.rsetOk s cls slotUniq hrs` (`sv = .erased` vs `sv = .loc l`).
     obtain ⟨sv0, hsv0, hsvCase⟩ := before.owned.rsetOk s cls slotUniq hrs
     have hEqSv : sv0 = sv := Option.some.inj (hsv0.symm.trans hsv)

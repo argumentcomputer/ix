@@ -493,7 +493,7 @@ private theorem reuse_inv {x : Var} {s : Nat} {ctor : Fir.CtorInfo}
       Γ.rset.get? s = some (cls, slotUniq) ∧
       (uniq = true → slotUniq = true) ∧
       ∃ Γ₂, ({ Γ with rset := Γ.rset.erase s } : Ctx).takeArgs args = .ok Γ₂ ∧
-        Γ' = Γ₂.addUniqOwn x) := by
+        Γ' = (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)) := by
   unfold Ctx.reuse at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hkn : Γ.known x with
@@ -1382,7 +1382,8 @@ theorem reuse_step {F : Fir.Program}
       simp [evalReuseVal, hvs, hnotfl, hvlen, huqF]
     exact ⟨.erased, (H.alloc .rc { ctor, fields := vs }).1, (H.alloc .rc { ctor, fields := vs }).2,
       (H.alloc .rc { ctor, fields := vs }).1 :: owned₁, slotVals₁, hsv, hev,
-      pre₃.bindUniqOwned hx hresult hbal' hvU hpvNew, hreach,
+      (pre₃.bindUniqOwned hx hresult hbal' hvU hpvNew).markDun (fun hd => by
+        simp [hsluF] at hd), hreach,
       hprivLoc.mono (fun _ h => Or.inl h)⟩
   · -- In-place `reuseCell` on `.loc l`
     have hb_loc : Balance H external (.loc l :: (vs ++ owned₁ ++ slotVals₁)) := by
@@ -1515,8 +1516,26 @@ theorem reuse_step {F : Fir.Program}
       cases hEq; omega
     have hev : evalReuseVal ρo H (.loc l) ctor args uniq = .ok (.loc H.size, H') := by
       simp [evalReuseVal, hvs, hnotfl, hvlen, hrc, Result.ofOption]
+    have hdun : (slotUniq && Γ.allDun args) = true →
+        ((Γ₂.addUniqOwn x).isUniq x = true ∧ ∃ v, (ρo.insert x (.loc H.size)).get? x = some v ∧
+          DunVal F.ctors H' external ((.loc H.size :: owned₁) ++ slotVals₁) v strictCtor0) := by
+      intro hd
+      have hall : Γ.allDun args = true := (Bool.and_eq_true_iff.mp hd).2
+      refine ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+        DunVal.of_reuse_fields hrc hbal' hvU (fun u hu => ?_)⟩
+      obtain ⟨hleaf, hreachU⟩ := st.pre.allDun_fields hvs hall u hu
+      refine ⟨hleaf, fun hrL => ?_, hreachU⟩
+      cases hrL with
+      | root he =>
+        subst he
+        have := refsIn_pos (l := l) (vs := vs) hu
+        omega
+      | @step p rc' m' b' _ _ hcp hml =>
+        have h1 := refsIn_fields_le hcp l
+        have h2 := refsIn_pos hml
+        omega
     exact ⟨.loc l, .loc H.size, H', .loc H.size :: owned₁, slotVals₁, hsv, hev,
-      pre₃.bindUniqOwned hx hresult hbal' hvU hpvNew, hrpExt,
+      (pre₃.bindUniqOwned hx hresult hbal' hvU hpvNew).markDun hdun, hrpExt,
       hprivLoc.mono (fun _ h => Or.inl h)⟩
 
 /-! ## `dropSlot_step` -/
