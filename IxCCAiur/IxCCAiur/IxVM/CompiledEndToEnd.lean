@@ -2068,16 +2068,32 @@ theorem shipped_ixvm_rowCap_2p30_fuel_2p55_ok :
 #guard checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 0 == true
 
 /-- **Live Rotated Stage 2 Shipped `ixvm-c` Artifact Parameter Witness (`tools/ixvm-c.pin.json`):**
-Verifies with `by decide` at the exact live rotated constants (`inlineFuse = false`,
-`constFold = true`, `inlinedFnCount = 3708`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepth = 56264758772367360`,
-`romDepthPerRow = 102345`, `rowCap = 2^39`, `fuelEraseMin = 2^61`). -/
+Verifies with `by decide` at the exact live rotated constants (`inlineFuse = true`, `u32D = 16`,
+`constFold = true`, `inlinedFnCount = 2696`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepth = 51495627086888960`,
+`romDepthPerRow = 93670`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 theorem shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-    groupedCallDepth (2 ^ 39) 3708 5 ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 3708 5 false 0 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 56264758772367360 (some 102345) = true ∧
-    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 3708 5 63 256 1 45 56264758772367360 0 true = true := by
+    groupedCallDepth (2 ^ 39) 2696 5 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2696 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 51495627086888960 (some 93670) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2696 5 63 256 1 45 51495627086888960 16 true = true := by
+  decide
+
+/-- **Live Rotated Stage 2 Shipped Fused `ixvm-c` Parameter Witness (`tools/ixvm-c.pin.json`):**
+Explicitly verifies the live fused `inlineFuse = true, u32D = 16, fuelEraseMin = 2^62 - 1,
+inlinedFnCount = 2696, maxExpandDepth = 5, romDepth = 51495627086888960, romDepthPerRow = 93670`
+`8×` depth bound (`inlineFuseDepthBound 16 (groupedCallDepth ...) ≤ 2^56`), fused and unfused
+`checkStaticHfuelParametric`, and `checkRomDepthPerRow` by kernel `decide`. -/
+theorem shipped_ixvm_c_rowCap_2p39_fuel_2p62m1_fused_ok :
+    2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth (2 ^ 39) 2696 5) ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2696 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 51495627086888960 (some 93670) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2696 5 63 256 1 45 51495627086888960 16 true = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2696 5 63 256 1 45 51495627086888960 0 true = true := by
   decide
 
 /-! ## Section 4d: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Parametric `rowCap` Headlines -/
@@ -2588,6 +2604,10 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok
+
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.shipped_ixvm_c_rowCap_2p39_fuel_2p62m1_fused_ok' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shipped_ixvm_c_rowCap_2p39_fuel_2p62m1_fused_ok
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

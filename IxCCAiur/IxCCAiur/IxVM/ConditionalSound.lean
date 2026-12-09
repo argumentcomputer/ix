@@ -6596,21 +6596,17 @@ private theorem checkConstantValFinal_name {fuel : Nat} {pre : Bool} {ctx : Fina
                 | error _ => rw [han] at h; exact nomatch h
                 | ok type' =>
                   rw [han] at h; dsimp only at h
-                  cases h8 : (!(exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
-                      exprAllLevelParamsDefinedFO cv.levelParams type')) with
-                  | true => simp only [h8, ↓reduceIte] at h; exact nomatch h
-                  | false =>
-                    simp only [h8, Bool.false_eq_true, ↓reduceIte] at h
-                    cases hinf : inferFinal fuel ctx 0 type' with
-                    | error _ => rw [hinf] at h; exact nomatch h
-                    | ok stype =>
-                      rw [hinf] at h; dsimp only at h
-                      cases hens : ensureSortFinal fuel ctx 0 stype with
-                      | error _ => rw [hens] at h; exact nomatch h
-                      | ok _ =>
-                        rw [hens] at h
-                        have hEq := SilentM.ok.inj h
-                        rw [← hEq]
+                  split at h; · exact nomatch h
+                  cases hinf : inferFinal fuel ctx 0 type' with
+                  | error _ => rw [hinf] at h; exact nomatch h
+                  | ok stype =>
+                    rw [hinf] at h; dsimp only at h
+                    cases hens : ensureSortFinal fuel ctx 0 stype with
+                    | error _ => rw [hens] at h; exact nomatch h
+                    | ok _ =>
+                      rw [hens] at h
+                      have hEq := SilentM.ok.inj h
+                      rw [← hEq]
 
 private theorem checkDefnValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : FinalEnv .anon}
     {limit limit1 : Nat} {env env1 : Env .anon} {cv : ConstantVal .anon}
@@ -6635,29 +6631,25 @@ private theorem checkDefnValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : Fin
         | error _ => rw [han] at h; exact nomatch h
         | ok jv =>
           rw [han] at h; dsimp only at h
-          cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams val &&
-              exprAllLevelParamsDefinedFO cv.levelParams jv)) with
-          | true => simp only [h4, ↓reduceIte] at h; exact nomatch h
-          | false =>
-            simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
-            cases hinf : inferFinal fuel ctx 0 jv with
-            | error _ => rw [hinf] at h; exact nomatch h
-            | ok vt =>
-              rw [hinf] at h; dsimp only at h
-              cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
-              | error _ => rw [hdeq] at h; exact nomatch h
-              | ok b =>
-                rw [hdeq] at h; dsimp only at h
-                cases b with
-                | false => exact nomatch h
-                | true =>
-                  dsimp only at h
-                  cases hs : slotAdvance? ctx.trie limit (.defnInfo cv jv hint) with
-                  | none => rw [hs] at h; exact nomatch h
-                  | some l1 =>
-                    rw [hs] at h
-                    obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
-                    exact ⟨rfl, .defnInfo cv val' hint, hs, rfl⟩
+          split at h; · exact nomatch h
+          cases hinf : inferFinal fuel ctx 0 jv with
+          | error _ => rw [hinf] at h; exact nomatch h
+          | ok vt =>
+            rw [hinf] at h; dsimp only at h
+            cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
+            | error _ => rw [hdeq] at h; exact nomatch h
+            | ok b =>
+              rw [hdeq] at h; dsimp only at h
+              cases b with
+              | false => exact nomatch h
+              | true =>
+                dsimp only at h
+                cases hs : slotAdvance? ctx.trie limit (.defnInfo cv jv hint) with
+                | none => rw [hs] at h; exact nomatch h
+                | some l1 =>
+                  rw [hs] at h
+                  obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+                  exact ⟨rfl, .defnInfo cv val' hint, hs, rfl⟩
 
 private theorem checkThmValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : FinalEnv .anon}
     {limit limit1 : Nat} {env env1 : Env .anon} {cv : ConstantVal .anon} {val : Expr .anon}
@@ -6693,29 +6685,25 @@ private theorem checkThmValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : Fina
               | error _ => rw [han] at h; exact nomatch h
               | ok jv =>
                 rw [han] at h; dsimp only at h
-                cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams val &&
-                    exprAllLevelParamsDefinedFO cv.levelParams jv)) with
-                | true => simp only [h4, ↓reduceIte] at h; exact nomatch h
-                | false =>
-                  simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
-                  cases hinfV : inferFinal fuel ctx 0 jv with
-                  | error _ => rw [hinfV] at h; exact nomatch h
-                  | ok vt =>
-                    rw [hinfV] at h; dsimp only at h
-                    cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
-                    | error _ => rw [hdeq] at h; exact nomatch h
-                    | ok b =>
-                      rw [hdeq] at h; dsimp only at h
-                      cases b with
-                      | false => exact nomatch h
-                      | true =>
-                        dsimp only at h
-                        cases hs : slotAdvance? ctx.trie limit (.thmInfo cv jv) with
-                        | none => rw [hs] at h; exact nomatch h
-                        | some l1 =>
-                          rw [hs] at h
-                          obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
-                          exact ⟨rfl, .thmInfo cv jv, hs, rfl⟩
+                split at h; · exact nomatch h
+                cases hinfV : inferFinal fuel ctx 0 jv with
+                | error _ => rw [hinfV] at h; exact nomatch h
+                | ok vt =>
+                  rw [hinfV] at h; dsimp only at h
+                  cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
+                  | error _ => rw [hdeq] at h; exact nomatch h
+                  | ok b =>
+                    rw [hdeq] at h; dsimp only at h
+                    cases b with
+                    | false => exact nomatch h
+                    | true =>
+                      dsimp only at h
+                      cases hs : slotAdvance? ctx.trie limit (.thmInfo cv jv) with
+                      | none => rw [hs] at h; exact nomatch h
+                      | some l1 =>
+                        rw [hs] at h
+                        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+                        exact ⟨rfl, .thmInfo cv jv, hs, rfl⟩
 
 private theorem checkOpaqueValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : FinalEnv .anon}
     {limit limit1 : Nat} {env env1 : Env .anon} {cv : ConstantVal .anon} {val : Expr .anon}
@@ -6739,25 +6727,21 @@ private theorem checkOpaqueValFinal_slot {fuel : Nat} {pre : Bool} {ctx ctx1 : F
         | error _ => rw [han] at h; exact nomatch h
         | ok jv =>
           rw [han] at h; dsimp only at h
-          cases h4 : (!(exprAllLevelParamsDefinedFO cv.levelParams val &&
-              exprAllLevelParamsDefinedFO cv.levelParams jv)) with
-          | true => simp only [h4, ↓reduceIte] at h; exact nomatch h
-          | false =>
-            simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
-            cases hinfV : inferFinal fuel ctx 0 jv with
-            | error _ => rw [hinfV] at h; exact nomatch h
-            | ok vt =>
-              rw [hinfV] at h; dsimp only at h
-              cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
-              | error _ => rw [hdeq] at h; exact nomatch h
-              | ok b =>
-                rw [hdeq] at h; dsimp only at h
-                cases b with
-                | false => exact nomatch h
-                | true =>
-                  dsimp only at h
-                  cases hs : slotAdvance? ctx.trie limit (.axiomInfo cv) with
-                  | none => rw [hs] at h; exact nomatch h
+          split at h; · exact nomatch h
+          cases hinfV : inferFinal fuel ctx 0 jv with
+          | error _ => rw [hinfV] at h; exact nomatch h
+          | ok vt =>
+            rw [hinfV] at h; dsimp only at h
+            cases hdeq : isDefEqFinal fuel ctx 0 vt cv.type with
+            | error _ => rw [hdeq] at h; exact nomatch h
+            | ok b =>
+              rw [hdeq] at h; dsimp only at h
+              cases b with
+              | false => exact nomatch h
+              | true =>
+                dsimp only at h
+                cases hs : slotAdvance? ctx.trie limit (.axiomInfo cv) with
+                | none => rw [hs] at h; exact nomatch h
                   | some l1 =>
                     rw [hs] at h
                     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
@@ -8032,40 +8016,23 @@ private theorem buildAssumedMutsRecsCis_no_projInfo
 private theorem checkConstantValFast_name {trie : FinalTrie .anon} {cv cvA : ConstantVal .anon}
     {natOps : Bool} (h : checkConstantValFast trie cv natOps = .ok cvA) : cvA.name = cv.name := by
   unfold checkConstantValFast at h
-  by_cases h1 : (indexedFind? trie 0 cv.name).isSome = true
-  · simp only [h1, ↓reduceIte] at h; exact nomatch h
-  simp only [h1] at h
-  by_cases h2 : keyListContainsFO reservedBasisNames cv.name = true
-  · simp only [h2, ↓reduceIte] at h; exact nomatch h
-  simp only [h2] at h
-  by_cases h3 : keyIsProjFnShapeFO cv.name = true
-  · simp only [h3, ↓reduceIte] at h; exact nomatch h
-  simp only [h3] at h
-  by_cases h4 : (!natListNodupFO cv.levelParams) = true
-  · simp only [h4, ↓reduceIte] at h; exact nomatch h
-  simp only [h4] at h
-  by_cases h5 : (!looseBVarsBoundedFO 0 cv.type) = true
-  · simp only [h5, ↓reduceIte] at h; exact nomatch h
-  simp only [h5] at h
-  by_cases h6 : hasFvarFO cv.type = true
-  · simp only [h6, ↓reduceIte] at h; exact nomatch h
-  simp only [h6] at h
-  cases han : annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trie) false 0 cv.type with
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases han : annotateFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) false 0 cv.type with
   | error _ => rw [han] at h; exact nomatch h
   | ok type' =>
     rw [han] at h; dsimp only at h
-    by_cases h7 : (!(exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
-        exprAllLevelParamsDefinedFO cv.levelParams type')) = true
-    · simp only [h7, ↓reduceIte] at h; exact nomatch h
-    simp only [h7] at h
-    by_cases h8 : (!constsResolveIdx trie 0 type') = true
-    · simp only [h8, ↓reduceIte] at h; exact nomatch h
-    simp only [h8] at h
-    cases hinf : inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 type' with
+    split at h; · exact nomatch h
+    split at h; · exact nomatch h
+    cases hinf : inferFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) 0 type' with
     | error _ => rw [hinf] at h; exact nomatch h
     | ok stype =>
       rw [hinf] at h; dsimp only at h
-      cases hens : ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 stype with
+      cases hens : ensureSortFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) 0 stype with
       | error _ => rw [hens] at h; exact nomatch h
       | ok _ =>
         rw [hens] at h

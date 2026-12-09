@@ -478,11 +478,11 @@ def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes :
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedSingleJpNodes : Nat := 320
+def maxUnmarkedSingleJpNodes : Nat := 384
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedTwoCallJpNodes : Nat := 192
+def maxUnmarkedTwoCallJpNodes : Nat := 224
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive 3–4-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
@@ -503,17 +503,17 @@ def maxUnmarkedManyMultiJpNodes : Nat := 48
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
 outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedSingleFunNodes : Nat := 256
+def maxUnmarkedSingleFunNodes : Nat := 384
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive two-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
 outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedTwoCallFunNodes : Nat := 144
+def maxUnmarkedTwoCallFunNodes : Nat := 192
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive 3–4-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)
 outside wide (`≥ 4`-arm) switch arm tail-calls. -/
-def maxUnmarkedFewCallFunNodes : Nat := 96
+def maxUnmarkedFewCallFunNodes : Nat := 128
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive 5–8-call `f*` helper (excluding root `"f0"`, `*_slow`, and `*_fallback`)

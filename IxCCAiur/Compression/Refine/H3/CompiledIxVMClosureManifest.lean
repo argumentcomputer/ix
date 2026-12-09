@@ -342,7 +342,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "5e423737697261bc8f34635e9c4d8167625edd100b127722a3cb284d8a987de5"
+def pinnedDigest : String := "050213610d07f98ab49da9eb3c4f38339bb4973cedbcddd673a451bce50f18f1"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

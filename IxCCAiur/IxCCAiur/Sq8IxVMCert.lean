@@ -302,7 +302,7 @@ theorem checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le
 
 /-- **Parametric `hfuel` + `constFold` + Depth-Cap Discharge (Live Stage 2 Parametric `ptrSlope/ptrSlack/romDepth`):**
 Supports arbitrary `ptrSlope, ptrSlack, romDepth` (both `ptrSlope = 0` AND live `ptrSlope = 1,
-ptrSlack = 45, romDepth = 56264758772367360`) and arbitrary `constFold : Bool` (accounting for
+ptrSlack = 45, romDepth = 51495627086888960`) and arbitrary `constFold : Bool` (accounting for
 `ConstFoldProof.constFoldFuelSlack constFold = +1024` when `constFold = true`). -/
 theorem checkStaticHfuelParametric_constFold_implies_bounds
     {moduleProg : Aiur.Modules.Program GF} {prepared : Aiur.Modules.Prepared moduleProg}
@@ -410,51 +410,68 @@ theorem ixvm_parametric_hfuel_nonvacuous_500 :
   decide
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim`
-(`inlinedFnCount = 3708`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^61`,
-`bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 45`,
-`romDepth = 56264758772367360`, `romDepthPerRow? = some 102345`, `constFold = true`). -/
+(`inlinedFnCount = 2696`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+`inlineFuse = true`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
+`ptrSlack = 45`, `romDepth = 51495627086888960`, `romDepthPerRow? = some 93670`,
+`constFold = true`). -/
 def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 39
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
     inlinedFnCount := Translate.s6PureVerifyCertManifest.inlinedFnCount
     maxExpandDepth := Translate.s6PureVerifyCertManifest.maxExpandDepth
-    inlineFuse := false
+    inlineFuse := Translate.s6PureVerifyCertManifest.inlineFuse
     bindSlope := 63
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 45
-    romDepth := 56264758772367360
+    romDepth := 51495627086888960
+    u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 102345 }
+    romDepthPerRow? := some 93670 }
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
-headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `ptrSlope = 1`, `ptrSlack = 45`,
-`romDepth = 2^30 * 102345`, `constFold = true`). -/
+headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepth = 2^30 * 93670`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
     inlinedFnCount := Translate.s6PureVerifyCertManifest.inlinedFnCount
     maxExpandDepth := Translate.s6PureVerifyCertManifest.maxExpandDepth
-    inlineFuse := false
+    inlineFuse := Translate.s6PureVerifyCertManifest.inlineFuse
     bindSlope := 500
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 45
-    romDepth := (2 ^ 30) * 102345
+    romDepth := (2 ^ 30) * 93670
+    u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 102345 }
+    romDepthPerRow? := some 93670 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 3708`, `maxExpandDepth = 5`, `fuelEraseMin = 2^61`, `constFold = true`,
-`ptrSlope = 1`, `ptrSlack = 45`, `romDepthPerRow = 102345`) at BOTH
-`(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND `(rowCap = 2^30, bindSlope = 500, bindSlack = 4096)`,
-verifying `RowCapPin.isValid`, `checkRomDepthPerRow`, `checkStaticHfuelParametric`,
-`groupedCallDepth + 1 ≤ natLimit`, and `2^61 < (bindSlope + 1) * natLimit` headroom witnesses. -/
+(`inlinedFnCount = 2696`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
+`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepthPerRow = 93670`,
+`romDepth = 51495627086888960`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
+`(rowCap = 2^30, bindSlope = 500, bindSlack = 4096)`, verifying `RowCapPin.isValid`,
+`checkGroupedCallDepthCap`, `checkStaticHfuelParametric` (both fused and unfused),
+`groupedCallDepth + 1 ≤ natLimit`, and `2^62 - 1 < (bindSlope + 1) * natLimit` headroom witnesses. -/
 theorem ixvm_parametric_hfuel_nonvacuous :
     CertifiedBuild.checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 = true ∧
     CertifiedBuild.checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 500 4096 0 0 0 = true ∧
     ixvmParametricHfuelPin_blake3.isValid = true ∧
     ixvmParametricHfuelPin_headroom500.isValid = true ∧
+    CertifiedBuild.checkStaticHfuelParametric
+      Translate.s6PureVerifyCertManifest.inlineFuse
+      ixvmParametricHfuelPin_blake3.rowCap
+      Translate.s6PureVerifyCertManifest.fuelEraseMin
+      Translate.s6PureVerifyCertManifest.inlinedFnCount
+      Translate.s6PureVerifyCertManifest.maxExpandDepth
+      ixvmParametricHfuelPin_blake3.bindSlope
+      ixvmParametricHfuelPin_blake3.bindSlack
+      ixvmParametricHfuelPin_blake3.ptrSlope
+      ixvmParametricHfuelPin_blake3.ptrSlack
+      ixvmParametricHfuelPin_blake3.romDepth
+      ixvmParametricHfuelPin_blake3.u32D
+      Translate.s6PureVerifyCertManifest.constFold = true ∧
     CertifiedBuild.checkStaticHfuelParametric false
       ixvmParametricHfuelPin_blake3.rowCap
       Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -466,6 +483,19 @@ theorem ixvm_parametric_hfuel_nonvacuous :
       ixvmParametricHfuelPin_blake3.ptrSlack
       ixvmParametricHfuelPin_blake3.romDepth
       0 Translate.s6PureVerifyCertManifest.constFold = true ∧
+    CertifiedBuild.checkStaticHfuelParametric
+      Translate.s6PureVerifyCertManifest.inlineFuse
+      ixvmParametricHfuelPin_headroom500.rowCap
+      Translate.s6PureVerifyCertManifest.fuelEraseMin
+      Translate.s6PureVerifyCertManifest.inlinedFnCount
+      Translate.s6PureVerifyCertManifest.maxExpandDepth
+      ixvmParametricHfuelPin_headroom500.bindSlope
+      ixvmParametricHfuelPin_headroom500.bindSlack
+      ixvmParametricHfuelPin_headroom500.ptrSlope
+      ixvmParametricHfuelPin_headroom500.ptrSlack
+      ixvmParametricHfuelPin_headroom500.romDepth
+      ixvmParametricHfuelPin_headroom500.u32D
+      Translate.s6PureVerifyCertManifest.constFold = true ∧
     CertifiedBuild.checkStaticHfuelParametric false
       ixvmParametricHfuelPin_headroom500.rowCap
       Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -477,9 +507,10 @@ theorem ixvm_parametric_hfuel_nonvacuous :
       ixvmParametricHfuelPin_headroom500.ptrSlack
       ixvmParametricHfuelPin_headroom500.romDepth
       0 Translate.s6PureVerifyCertManifest.constFold = true ∧
-    groupedCallDepth (2 ^ 39) 3708 5 + 1 ≤ natLimit ∧
-    2 ^ 61 < (63 + 1) * natLimit ∧
-    2 ^ 61 < (500 + 1) * natLimit := by
+    CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2696 5 true 16 = true ∧
+    groupedCallDepth (2 ^ 39) 2696 5 + 1 ≤ natLimit ∧
+    2 ^ 62 - 1 < (63 + 1) * natLimit ∧
+    2 ^ 62 - 1 < (500 + 1) * natLimit := by
   decide
 
 end ParametricHfuel

@@ -1612,9 +1612,9 @@ creating lockstep join-point chips. Validated fail-closed via `checkSplitProgram
 Returns `(P', outlinedRegionCount)`. -/
 def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
     (coldMinSize : Nat := 32)
-    (autoSplitFunSize : Nat := 4800)
+    (autoSplitFunSize : Nat := 6000)
     (maxCaseAlts : Nat := 48)
-    (maxChunkNodes : Nat := 4800) : Program × Nat :=
+    (maxChunkNodes : Nat := 6000) : Program × Nat :=
   let targets := P.funList.filter fun (fid, fd) =>
     let fs := sched.forFun fid
     fs.intrinsic.isNone &&

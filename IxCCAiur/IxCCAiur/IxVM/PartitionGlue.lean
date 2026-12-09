@@ -13045,17 +13045,17 @@ private theorem checkConstantValFast_props {trie : FinalTrie .anon} {cv cvA : Co
           split at h; · exact nomatch h
           split at h; · exact nomatch h
           split at h; · exact nomatch h
-          cases han : annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trie) false 0 cv.type with
+          cases han : annotateFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) false 0 cv.type with
           | error _ => rw [han] at h; exact nomatch h
           | ok ty' =>
             rw [han] at h; dsimp only at h
             split at h; · exact nomatch h
             split at h; · exact nomatch h
-            cases hinf : inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 ty' with
+            cases hinf : inferFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) 0 ty' with
             | error _ => rw [hinf] at h; exact nomatch h
             | ok st =>
               rw [hinf] at h; dsimp only at h
-              cases hens : ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 st with
+              cases hens : ensureSortFinal fastCheckFuel (mkFinalEnvAt0With natOps trie) 0 st with
               | error _ => rw [hens] at h; exact nomatch h
               | ok _ =>
                 rw [hens] at h
@@ -13293,15 +13293,15 @@ private theorem checkNativeRecFast_props {env₂ : Env .anon} {p : NativeParts .
     | some recTy =>
       rw [hst] at h; dsimp only at h
       split at h; swap; · exact nomatch h
-      cases hinf : inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 recTy with
+      cases hinf : inferFinal fastCheckFuel (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 recTy with
       | error _ => rw [hinf] at h; exact nomatch h
       | ok sty =>
         rw [hinf] at h; dsimp only at h
-        cases hens : ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 sty with
+        cases hens : ensureSortFinal fastCheckFuel (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 sty with
         | error _ => rw [hens] at h; exact nomatch h
         | ok _ =>
           rw [hens] at h; dsimp only at h
-          cases hdeq : isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 cvRa0.type recTy with
+          cases hdeq : isDefEqFinal fastCheckFuel (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 cvRa0.type recTy with
           | error _ => rw [hdeq] at h; exact nomatch h
           | ok b =>
             rw [hdeq] at h; dsimp only at h
