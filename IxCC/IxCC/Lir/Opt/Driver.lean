@@ -32,6 +32,15 @@ namespace IxCC.Lir.Opt
 
 open IxCC.Lir (FunId Label Func Program)
 
+/-- Unreachable-block pruning of `F` with its validated `FuncPlan` (`(F, none)` if nothing is
+pruned or the plan is rejected). -/
+def pruneFuncWithPlan (F : Func) : Func × Option FuncPlan :=
+  let P := pruneUnreachable F
+  if P == F then (F, none)
+  else
+    let pl := inferFuncPlan F P
+    if checkFuncWithPlan F P pl then (P, some pl) else (F, none)
+
 /-- Untrusted optimization pipeline on a single function, returning `(G, some pl)` with the
 already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged). -/
 def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
@@ -53,17 +62,14 @@ def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
           let pl1 := inferFuncPlan F F1
           if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
           else
-            let P := pruneUnreachable F
-            if P == F then (F, none) else (P, some (inferFuncPlan F P))
+            pruneFuncWithPlan F
       else if F1 != G then
         let pl1 := inferFuncPlan F F1
-        if checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+        if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
         else
-          let P := pruneUnreachable F
-          if P == F then (F, none) else (P, some (inferFuncPlan F P))
+          pruneFuncWithPlan F
       else
-        let P := pruneUnreachable F
-        if P == F then (F, none) else (P, some (inferFuncPlan F P))
+        pruneFuncWithPlan F
 
 /-- Untrusted optimization pipeline on a single function:
 1. GVN/CSE + algebraic simplification + div strength reduction + branch/brOvf fold +
@@ -113,23 +119,25 @@ def localOptPair (p : Program) (fi : Nat) : Func × Option FuncPlan :=
       else match optimizeFuncWithPlan F with
       | (_, none) => (F, none)
       | (G, some pl) =>
-          if checkFuncWithPlan F G pl &&
-             (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
+          if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
           else (F, none)
 
 /-- Validated per-function local optimization: optimizes each non-trivial function within
-`maxLocalOptBlocks` independently, reusing its inferred `FuncPlan` in a single
-`checkProgramWithPlan` pass and verifying per-function shape/SSA without redundant whole-program
-re-checks. -/
+`maxLocalOptBlocks` independently. Each function keeps the strongest tier `optimizeFuncWithPlan`
+validated for it (one `checkFuncWithPlan` per tier tried), or stays unchanged; a rejected function
+does not affect the others. The result passes `checkProgramWithPlan` against `localPlan p` by
+construction (`runLocal_check`), so that pass is not repeated at run time. -/
 def runLocal (p : Program) : Program :=
-  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (localOptPair p)
-  let cand : Program := { p with funcs := pairs.map Prod.fst }
-  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
-  if checkProgramWithPlan p cand plan then cand else p
+  { p with funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1 }
+
+/-- The `ProgPlan` under which `runLocal p` is validated. -/
+def localPlan (p : Program) : ProgPlan :=
+  { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
 
 /-- Validated single-function local optimization: optimizes only function `fi` and
-validates it with a singleton `ProgPlan` + `checkFuncWf` (`O(|F|)` on all untouched functions,
-avoiding `O(N²)` work across large RC/`--bignat` programs). -/
+keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan`, then checks only that
+function's shape and SSA (`checkFuncWf`); the singleton-plan `checkProgramWithPlan` holds by
+construction (`runLocalAt_check`), so untouched functions are never re-compared. -/
 def runLocalAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
@@ -137,11 +145,9 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
       if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
       else match optimizeFuncWithPlan F with
       | (_, none) => p
-      | (G, some pl) =>
+      | (G, some _) =>
           let cand : Program := { p with funcs := p.funcs.set! fi G }
-          let plan : ProgPlan :=
-            { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) }
-          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+          if checkFuncWf cand fi then cand else p
 
 /-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
 `IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
