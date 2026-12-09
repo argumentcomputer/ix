@@ -19,6 +19,7 @@ import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
 import IxCCGrounding.ArrayLt
 import IxCCGrounding.EmptyRec
+import IxCCGrounding.NoTrap
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -2525,3 +2526,18 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.emptyCases_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.emptyCases_unfit
+
+/-- info: 'IxCC.Grounding.fire_noParamsNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_noParamsNT
+
+/-- info: 'IxCC.Grounding.fire_ordinaryGNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_ordinaryGNT
+
+/-- info: 'IxCC.Grounding.fire_stepNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_stepNT
+
+/-- info: 'IxCC.Grounding.eval_stepNT_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_stepNT_of
+
+/-- info: 'IxCC.Grounding.noTrapK_of_lets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrapK_of_lets
