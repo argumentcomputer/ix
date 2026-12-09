@@ -49,7 +49,7 @@ pub struct FixedIxvmKeyInfo {
   /// decoded from `FixedIxvmKey::assert_vk_digest` (`DIGEST_0..7`).
   pub vk_digest: [u8; 32],
   /// 32-byte internal Multi-STARK `system.vk_digest` baked into
-  /// `FixedIxvmKey::tlimb_values[13..17]`.
+  /// `FixedIxvmKey::tlimb_values[14..18]`.
   pub system_vk_digest: [u8; 32],
   /// Baked-in Protocol v6 parameters:
   /// `[log_blowup, cap_height, log_final_poly_len, max_log_arity, num_queries,
@@ -100,12 +100,12 @@ impl FixedIxvmKeyInfo {
     let (_, prep_cap_vals) = find_indexed_map(program, MAP_PREP_CAP, Some(8))?;
 
     let circuit_count = circuit_vals.rows.len();
-    let expected_tlimbs = 18usize
+    let expected_tlimbs = 19usize
       .checked_add(circuit_count.saturating_mul(7))
       .ok_or("fixed ixvm vk: tlimb count overflow")?;
     if tlimb_vals.rows.len() != expected_tlimbs {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values has {} rows, expected 18 + 7 * {circuit_count} = {expected_tlimbs}",
+        "fixed ixvm vk: tlimb_values has {} rows, expected 19 + 7 * {circuit_count} = {expected_tlimbs}",
         tlimb_vals.rows.len()
       ));
     }
@@ -137,16 +137,16 @@ impl FixedIxvmKeyInfo {
     }
 
     let mut system_vk_digest = [0u8; 32];
-    for (limb_idx, row) in tlimb_vals.rows[13..17].iter().enumerate() {
+    for (limb_idx, row) in tlimb_vals.rows[14..18].iter().enumerate() {
       let limb = decode_u64_limb(row, "system_vk_digest")?;
       system_vk_digest[limb_idx * 8..(limb_idx + 1) * 8]
         .copy_from_slice(&limb.to_le_bytes());
     }
 
-    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[17], "circuits")?;
+    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[18], "circuits")?;
     if baked_circuits != circuit_count as u64 {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values[17] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
+        "fixed ixvm vk: tlimb_values[18] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
       ));
     }
 
@@ -630,6 +630,7 @@ mod tests {
       u64_limb(fp.num_queries as u64),
       u64_limb(fp.commit_proof_of_work_bits as u64),
       u64_limb(fp.query_proof_of_work_bits as u64),
+      u64_limb(1),
       u64_limb(3),
       u64_limb(2),
     ];
@@ -881,7 +882,7 @@ mod tests {
     assert_eq!(info.vk_digest, expected_digest);
     assert!(info.circuit_count > 0);
     assert!(info.node_count > 0);
-    assert_eq!(info.tlimb_count, 18 + 7 * info.circuit_count);
+    assert_eq!(info.tlimb_count, 19 + 7 * info.circuit_count);
 
     // Honest VK & digest checks pass.
     info.verify_digest(&expected_digest).unwrap();
@@ -992,7 +993,7 @@ mod tests {
 
     // 7. Tampered `tlimb_values` circuit count or `system_vk_digest` rejected.
     let mut bad_tlimb = base;
-    bad_tlimb.tables[9].rows[13][0] ^= 1;
+    bad_tlimb.tables[9].rows[14][0] ^= 1;
     let info = FixedIxvmKeyInfo::detect(&bad_tlimb).unwrap().unwrap();
     let err = info.verify_against_vk(grouping.key()).unwrap_err();
     assert!(err.contains("system vk_digest"), "{err}");
