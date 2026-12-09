@@ -202,6 +202,19 @@ never-goes-wrong premise for `rcOpt_sound_of_neverWrong` (`IxCCCorrect/VerifySou
 There is no file-level theorem for `-o` (§9): what the harness reads from the heap object is
 its own decoding of the view.
 
+The trap-allowing shape check on the plain-RC route (`checkShapeRcT`, `--no-opt`;
+`checkArtifactShapeT`, `--opt`) accepts the same roots: `rcDataRootOk`, a `Nat` or a
+first-order data root. Its object statement is `Compile.checkShapeRcT_object_sound`. On every
+covered input:
+- a value `w` the linked object returns is the root's view of a value SrcEval returns, **or**
+  SrcEval traps on that input;
+- the object is stuck at no clock.
+
+`Exe.Cert.checkArtifactShapeT_plainRc_notStuck` gives the `NeverStuck` premise on the `--opt`
+route. A data root still has no executable. The trap-allowing executable theorems keep their
+form, and `IxCCCorrect/ShapedT.lean` now takes its premise from
+`checkArtifactShapeT_plainRc_notStuck`.
+
 The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the default level
 (`--rc on --opt`):
 
