@@ -232,7 +232,19 @@ The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the 
 | `const_fold` | `Nat × Nat` | grounded (data result) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
-| `blake3` | `ByteArray` | replay-only | the readback has no bytes leaf |
+| `blake3` | `ByteArray` | shaped, trap-allowing with `--shape-only` (measured); the default (grounding) level not yet measured | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
+
+Array results on plain RC are read as arrays only when the program's unfolding table has an
+array primitive (`Recheck.Readback.hasArray`, the gate erasure uses to lower `Array.mk`).
+The checks cover `Array Nat`, `Array` of a pinned word (elements read as numbers), `ByteArray`, and
+arrays of arrays or of constructor trees, at the root or as a constructor field. Of these, only
+`ByteArray` roots are measured end to end (`blake3` `entry`, `Blake3Bench.mkInput`). Refused:
+- a one-field wrapper of an array whose elements are not numbers or words;
+- a wrapper read through a wrapper (a structure whose one field is a `ByteArray`);
+- a wrapper as an array element (`Array ByteArray`);
+- an `Array` result of a program with no array primitive. Erasure keeps `Array.mk` as a
+  constructor there, so no array readback type is found. For example,
+  `Blake3Bench.sched0 : Array Nat` as its own root is refused at `shape.root` (measured).
 
 The theorems of §1 say nothing about these fixtures. For the grounded and shaped ones, the
 statements are the object-level ones above. A `List Nat` result is grounded only when the
