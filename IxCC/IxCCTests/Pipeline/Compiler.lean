@@ -790,12 +790,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
   let mut out := #[]
-  -- A. certification levels: default `--shape-only` on the optimised route and `--grounded` on
-  -- `--no-opt`; `--grounded` grounds zero-RC `--opt` but fails closed on `--opt` under `--rc on`,
-  -- `--machine`, and `--bignat`; `--bignat` needs `--uncertified`
+  -- A. certification levels: `--grounded` by default with and without `--opt`; `--grounded`
+  -- fails closed on `--machine` and `--bignat`; `--bignat` needs `--uncertified`
   for (flags, needle) in [
-      (["--grounded", "--rc", "on"], "refuses --opt"),
-      (["--opt", "--grounded", "--rc", "on"], "refuses --opt"),
       (["--opt", "--grounded", "--machine", "--exe", (w / "refused.exe").toString], "refuses --machine"),
       (["--opt", "--grounded", "--bignat"], "refuses --bignat"),
       (["--bignat"], "refuses --bignat"),
@@ -807,13 +804,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  let gOptExe := w / "fib.opt.grounded.exe"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--opt", "--grounded",
-    "--exe", gOptExe.toString, "--embed-cert"])
-  expectEq a code 0 s!"fib --opt --grounded (zero-RC): exit code ({msg})"
-  expect a (has msg "certification: grounded") s!"fib --opt --grounded: status line must state grounded: {msg}"
-  let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
-  expectEq a code 0 s!"fib --opt --grounded verify-exe --grounded: exit code ({msg})"
+  for (label, flags) in [("zero-RC", ["--opt", "--grounded"]), ("plain-RC", ["--opt", "--grounded", "--rc", "on"])] do
+    let gOptExe := w / "fib.opt.grounded.exe"
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
+    expectEq a code 0 s!"fib {flags} ({label}): exit code ({msg})"
+    expect a (has msg "certification: grounded") s!"fib {flags}: status line must state grounded: {msg}"
+    let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
+    expectEq a code 0 s!"fib {flags} verify-exe --grounded: exit code ({msg})"
   let certObj := w / "fib.noopt.o"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
   expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
@@ -824,20 +821,29 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let optCert := w / "fib.opt.cert.json"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", optObj.toString,
     "--exe", optExe.toString, "--embed-cert", "--emit-cert", optCert.toString])
-  expectEq a code 0 s!"fib (default opt, default shaped) --embed-cert: exit code ({msg})"
+  expectEq a code 0 s!"fib (default opt, default grounded) --embed-cert: exit code ({msg})"
   expect a (!has msg "uncertified") s!"fib (default opt): certified compile printed uncertified line: {msg}"
-  expect a (has msg "certification: shaped" && has msg "grounding not run")
-    s!"fib (default opt): status line must state shaped and grounding not run: {msg}"
+  expect a (has msg "certification: grounded" && !has msg "grounding not run")
+    s!"fib (default opt): status line must state grounded: {msg}"
   let (chkCode, chkMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", optCert.toString])
   expectEq a chkCode 0 s!"fib (default opt) check-cert: exit code ({chkMsg})"
   let (verCode, verMsg) ← cliCapture t ["verify-exe", optExe.toString]
   expectEq a verCode 0 s!"fib (default opt) verify-exe: exit code ({verMsg})"
-  expect a (has verMsg "grounding not run") s!"fib (default opt) verify-exe status: {verMsg}"
-  let (verDownCode, _) ← cliCapture t ["verify-exe", optExe.toString, "--grounded"]
-  expectEq a verDownCode 3 "fib --opt verify-exe --grounded rejects .shaped exe (anti-downgrade, exit 3)"
+  expect a (has verMsg "certification: grounded") s!"fib (default opt) verify-exe status: {verMsg}"
+  let (verGCode, verGMsg) ← cliCapture t ["verify-exe", optExe.toString, "--grounded"]
+  expectEq a verGCode 0 s!"fib (default opt) verify-exe --grounded: exit code ({verGMsg})"
   let (verShCode, verShMsg) ← cliCapture t ["verify-exe", optExe.toString, "--shape-only"]
   expectEq a verShCode 0 s!"fib --opt verify-exe --shape-only: exit code ({verShMsg})"
-  expect a (has verShMsg "grounding not run") s!"fib --opt verify-exe --shape-only status: {verShMsg}"
+  expect a (has verShMsg "certification: grounded")
+    s!"fib --opt verify-exe --shape-only enforces the recorded grounded level: {verShMsg}"
+  let shOptExe := w / "fib.opt.shaped.exe"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--shape-only", "--exe", shOptExe.toString, "--embed-cert"])
+  expectEq a code 0 s!"fib --shape-only --embed-cert: exit code ({msg})"
+  let (verDownCode, _) ← cliCapture t ["verify-exe", shOptExe.toString, "--grounded"]
+  expectEq a verDownCode 3 "fib --shape-only verify-exe --grounded rejects .shaped exe (anti-downgrade, exit 3)"
+  let (verShDefCode, verShDefMsg) ← cliCapture t ["verify-exe", shOptExe.toString]
+  expect a (verShDefCode == 0 && has verShDefMsg "certification: shaped" && has verShDefMsg "grounding not run")
+    s!"fib --shape-only default verify-exe reports shaped: {verShDefMsg}"
   let certNote := notePolicy (← IO.FS.readBinFile certObj)
   let optNote := notePolicy (← IO.FS.readBinFile optObj)
   expect a (certNote.map (·.2) == some (1, 1)) s!"fib --no-opt: the certified note's words are {certNote.map (·.2)}"
@@ -910,8 +916,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a verBnOptUnpinned 3 "fib --bignat --opt verify-exe --uncertified (unpinned fail-closed): exit code"
   let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe --uncertified (mode 0x02): exit code ({verBnOptMsg})"
-  out := out.push "certification levels: --grounded grounds zero-RC --opt and refuses --opt under --rc on, \
-    --machine, --bignat; --bignat refused without --uncertified; \
+  out := out.push "certification levels: grounded by default (zero-RC and plain-RC --opt), --grounded \
+    refuses --machine, --bignat; --bignat refused without --uncertified; \
     --no-opt grounded (1,1), default opt shaped (1,2), --uncertified --bignat --no-opt (4,1) & --bignat (4,2) \
     pass --emit-cert/check-cert (fail-closed unpinned & mismatched --bignat-lib exit 3) and --exe --embed-cert \
     (Mode 01/02)/verify-exe with honest level reporting"
@@ -1067,7 +1073,7 @@ def reports (a : Assert) : IO (Array String) := do
   match IxCC.Cli.parse (base ++ ["--root", "A", "--root", "B", "--dump-ir", "all", "--stats"]) with
   | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats &&
       o.rc == .auto && !o.rcExplicit && o.opt && !o.optExplicit && !o.bignat &&
-      !o.splitRecheck && !o.checkCt && o.effectiveCertLevel == .shaped && !o.certLevelExplicit) "parse"
+      !o.splitRecheck && !o.checkCt && o.effectiveCertLevel == .grounded && !o.certLevelExplicit) "parse"
   | .error e => expect a false s!"parse: {e}"
   match IxCC.Cli.parse (base ++ ["--no-opt"]) with
   | .ok o => expect a (!o.opt && o.optExplicit && o.effectiveCertLevel == .grounded) "parse --no-opt"
@@ -1076,7 +1082,7 @@ def reports (a : Assert) : IO (Array String) := do
   | .ok o => expect a (o.splitRecheck && o.checkCt) "parse --split-recheck --check-ct"
   | .error e => expect a false s!"parse --split-recheck --check-ct: {e}"
   match IxCC.Cli.parse (base ++ ["--opt"]) with
-  | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped) "parse --opt"
+  | .ok o => expect a (o.opt && o.effectiveCertLevel == .grounded) "parse --opt"
   | .error e => expect a false s!"parse --opt: {e}"
   match IxCC.Cli.parse (base ++ ["--opt", "--shape-only"]) with
   | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped) "parse --opt --shape-only"
