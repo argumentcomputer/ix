@@ -13,14 +13,16 @@ variable {F : Type} [Field F] [DecidableEq F]
 stores, and only for the calls `guard` allows. The first is the invariant
 supplied by finite entrypoint derivations; the second lets a caller answer
 only the calls a static analysis of the body describes. -/
-def CallsSound (decls : Declarations) (rom : WireROM F)
+def CallsSound (program : Program F) (rom : WireROM F)
     (calls : Circuit.CallRelation F) (sourceCalls : Aiur.CallRelation F)
-    (guard : CallGuard decls (rom.decode decls) sourceCalls) : Prop :=
-  ∀ name args result, calls name args result → ∀ values,
-    DecodesValues decls args values →
-    (∀ v ∈ values, (rom.decode decls).Provenance v) →
+    (guard : CallGuard program.enums (rom.decode program.enums) sourceCalls) : Prop :=
+  ∀ name args result, calls name args result →
+    (∀ sig, program.findSignature? name = some sig → result.type = sig.result) →
+    ∀ values,
+    DecodesValues program.enums args values →
+    (∀ v ∈ values, (rom.decode program.enums).Provenance v) →
     guard.allowed name values →
-    ∃ value, result.decode decls = some value ∧ sourceCalls name values value
+    ∃ value, result.decode program.enums = some value ∧ sourceCalls name values value
 
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 8192
@@ -149,7 +151,7 @@ mutual
       {calls : Circuit.CallRelation F} {sourceCalls : Aiur.CallRelation F}
       {rom : WireROM F} (romValid : rom.Valid)
       {guard : CallGuard program.enums (rom.decode program.enums) sourceCalls}
-      (callSound : CallsSound program.enums rom calls sourceCalls guard)
+      (callSound : CallsSound program rom calls sourceCalls guard)
       (callProvenance : ∀ name args result, sourceCalls name args result →
         (∀ v ∈ args, (rom.decode program.enums).Provenance v) →
         (rom.decode program.enums).Provenance result)
@@ -630,7 +632,12 @@ mutual
                 obtain ⟨values, argsDecode, argsEval⟩ := argsEval active environment decoded trusted
                   (fun arg member => guard.sub guarded (.callArg member))
                 obtain ⟨value, resultDecode, calleeEval⟩ :=
-                  callSound name _ _ (callValid (beforeCall.active active)) values argsDecode
+                  callSound name _ _ (callValid (beforeCall.active active))
+                  (by
+                    intro sig hsig
+                    obtain rfl := Option.some.inj (found.symm.trans hsig)
+                    simpa only [Call.message, WireValue.type_map] using (destination_spec destRun).2.2)
+                  values argsDecode
                   (argsEval.provenance (WireROM.decode_valid romValid) callProvenance trusted)
                   (guard.call guarded argsEval)
                 exact ⟨value, by simpa only [WireValue.map_map, Function.comp_def, Scalar.Circuit.ArithExpr.denote, Call.message] using resultDecode, .call argsEval calleeEval⟩
@@ -664,8 +671,8 @@ mutual
           obtain ⟨_, bindings, body, selected, value, valueDecode, bodyEval⟩ :=
             armsEval environment decoded trusted inputValue inputDecode
               (evaluated.provenance (WireROM.decode_valid romValid) callProvenance trusted)
-              (fun arm armMember bindings matched =>
-                guard.sub guarded (.matchArm evaluated armMember matched)) branch member enabled
+              (fun _ bindings body selected =>
+                guard.sub guarded (.matchArm evaluated selected)) branch member enabled
           exact ⟨value, by simpa only [WireValue.map_map, Function.comp_def, Scalar.Circuit.ArithExpr.denote, Call.message] using valueDecode,
             .matchValue evaluated selected bodyEval⟩
     refine ⟨body.1.trans finishExtension, fun assignment root valid => ?_⟩
@@ -681,7 +688,7 @@ mutual
       {calls : Circuit.CallRelation F} {sourceCalls : Aiur.CallRelation F}
       {rom : WireROM F} (romValid : rom.Valid)
       {guard : CallGuard program.enums (rom.decode program.enums) sourceCalls}
-      (callSound : CallsSound program.enums rom calls sourceCalls guard)
+      (callSound : CallsSound program rom calls sourceCalls guard)
       (callProvenance : ∀ name args result, sourceCalls name args result →
         (∀ v ∈ args, (rom.decode program.enums).Provenance v) →
         (rom.decode program.enums).Provenance result)
@@ -723,7 +730,7 @@ mutual
       {calls : Circuit.CallRelation F} {sourceCalls : Aiur.CallRelation F}
       {rom : WireROM F} (romValid : rom.Valid)
       {guard : CallGuard program.enums (rom.decode program.enums) sourceCalls}
-      (callSound : CallsSound program.enums rom calls sourceCalls guard)
+      (callSound : CallsSound program rom calls sourceCalls guard)
       (callProvenance : ∀ name args result, sourceCalls name args result →
         (∀ v ∈ args, (rom.decode program.enums).Provenance v) →
         (rom.decode program.enums).Provenance result)
@@ -738,8 +745,9 @@ mutual
           environment.Provenance (rom.decode program.enums) → ∀ input,
           (scrutinee.map (Circuit.ArithExpr.denote assignment)).decode program.enums = some input →
           (rom.decode program.enums).Provenance input →
-          (∀ arm ∈ arms, ∀ bindings, arm.1.bindings input = some bindings →
-            guard.holds (bindings ++ environment) arm.2) →
+          ((∀ earlier ∈ previous, ¬AllZero earlier assignment) →
+            ∀ bindings body, selectArm input arms = some (bindings, body) →
+              guard.holds (bindings ++ environment) body) →
           ∀ scope ∈ scopes, (before.activation scope).denote assignment = 1 →
             (∀ earlier ∈ previous, ¬AllZero earlier assignment) ∧ ∃ bindings body,
               selectArm input arms = some (bindings, body) ∧
@@ -782,8 +790,9 @@ mutual
                   environment.Provenance (rom.decode program.enums) → ∀ input,
                   (scrutinee.map (Circuit.ArithExpr.denote assignment)).decode program.enums = some input →
                   (rom.decode program.enums).Provenance input →
-                  (∀ values, pat.bindings input = some values →
-                    guard.holds (values ++ environment) body) →
+                  ((∀ earlier ∈ previous, ¬AllZero earlier assignment) →
+                    ∀ values, pat.bindings input = some values →
+                      guard.holds (values ++ environment) body) →
                   (before.activation scope).denote assignment = 1 →
                   (∀ earlier ∈ previous, ¬AllZero earlier assignment) ∧ ∃ values,
                     pat.bindings input = some values ∧
@@ -795,7 +804,9 @@ mutual
               refine ⟨beforeValid, fun environment decoded trusted input inputDecoded inputTrusted guarded active => ?_⟩
               have allZero : AllZero conditions assignment := fun condition member => by
                 simpa only [active, one_mul] using equations condition member
-              refine ⟨failed (guardExtension.active active), ?_⟩
+              have hprev : ∀ earlier ∈ previous, ¬AllZero earlier assignment :=
+                failed (guardExtension.active active)
+              refine ⟨hprev, ?_⟩
               rcases patternMeaning assignment input inputDecoded with
                 ⟨values, matched, _, bindingsDecoded⟩ | ⟨_, unmatched⟩
               · refine ⟨values, matched, ?_⟩
@@ -806,7 +817,7 @@ mutual
                     rcases List.mem_append.mp member with member | member
                     · exact Pattern.bindings_provenance inputTrusted matched binding member
                     · exact trusted binding member)
-                  (guarded values matched)
+                  (guarded hprev values matched)
                 simpa only [lower_target bodyRun, WireValue.map_map, Function.comp_def, Scalar.Circuit.ArithExpr.denote] using resultMeaning
               · exact (unmatched allZero).elim
             split at rest
@@ -821,7 +832,7 @@ mutual
               refine ⟨beforeValid, fun environment decoded trusted input inputDecoded inputTrusted guarded selectedScope member active => ?_⟩
               obtain rfl := List.mem_singleton.mp member
               obtain ⟨failed, values, matched, evaluated⟩ := selected environment decoded trusted input inputDecoded inputTrusted
-                (guarded (pat, body) List.mem_cons_self) active
+                (fun hprev values matched => guarded hprev values body (by simp [selectArm, matched])) active
               exact ⟨failed, values, body, by simp [selectArm, matched], evaluated⟩
             · rename_i refutable
               simp only [pure_bind] at rest
@@ -834,11 +845,20 @@ mutual
               refine ⟨beforeValid, fun environment decoded trusted input inputDecoded inputTrusted guarded selected member active => ?_⟩
               rcases List.mem_cons.mp member with rfl | member
               · obtain ⟨failed, values, matched, evaluated⟩ := head environment decoded trusted input inputDecoded inputTrusted
-                  (guarded (pat, body) List.mem_cons_self) active
+                  (fun hprev values matched => guarded hprev values body (by simp [selectArm, matched])) active
                 exact ⟨failed, values, body, by simp [selectArm, matched], evaluated⟩
               · obtain ⟨failed, values, selectedBody, matched, evaluated⟩ :=
                   tails environment decoded trusted input inputDecoded inputTrusted
-                    (fun other otherMember => guarded other (List.mem_cons_of_mem _ otherMember))
+                    (fun hprev' values selectedBody selectedTail => by
+                      have hprev : ∀ earlier ∈ previous, ¬AllZero earlier assignment :=
+                        fun e he => hprev' e (List.mem_append_left _ he)
+                      have hcond : ¬AllZero conditions assignment := hprev' conditions (by simp)
+                      have hnoMatch : pat.bindings input = none := by
+                        rcases patternMeaning assignment input inputDecoded with
+                          ⟨_, _, conditionsZero, _⟩ | ⟨noMatch, _⟩
+                        · exact (hcond conditionsZero).elim
+                        · exact noMatch
+                      exact guarded hprev values selectedBody (by simpa [selectArm, hnoMatch] using selectedTail))
                     selected member (headExtension.active active)
                 have conditionFailed : ¬AllZero conditions assignment := failed conditions (by simp)
                 have noMatch : pat.bindings input = none := by

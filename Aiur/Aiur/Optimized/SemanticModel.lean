@@ -63,7 +63,9 @@ theorem ArtifactValid.semanticModel {program : Program F} {entries : List String
         have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
           simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
         obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
-          Compiler.function_sound declarations hvalid.tags lowered romValid (sourceCalls := calls)
+          Compiler.function_sound declarations hvalid.tags lowered
+            (typecheck_function hvalid.typechecked (List.mem_of_find?_eq_some found))
+            romValid (sourceCalls := calls)
             (CallGuard.all _ _ _) logicalValid (by
             intro premise member values argumentDecode trusted _
             exact premises premise (by simpa only [requires, Circuit.RuleInstance.premises] using member) values argumentDecode trusted)

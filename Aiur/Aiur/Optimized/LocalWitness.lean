@@ -97,7 +97,9 @@ theorem function_complete {program : Program F} (declarations : checkDeclaration
       have candidateEq : candidate = output := (Option.some.inj same).symm
       subst candidate
       simpa only [WireValue.map_map, Function.comp_def, Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote] using e₃.decoded_value outputBound outputDecodeB
-    · exact evaluated
+    · exact SimplifyExpr.simplify_complete typed (WireROM.decode_wellFormed program.enums rom)
+        (parameter_wellFormed formed) (by rw [parameter_types fn.params args types]; exact checked)
+        evaluated
   obtain ⟨e, e₅, _, _⟩ := bodyWitness
   have finalValid := e₅.validAssignment
   refine ⟨e, ?_, ?_, ?_, ?_⟩

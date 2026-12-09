@@ -467,7 +467,8 @@ def guard (decls : Declarations) (rom : ROM F) (calls : CallRelation F) (params 
     | callArg member =>
         exact ⟨static, ok, fun site present => inside site (by
           simp only [scan, List.mem_append]; exact .inl (item member present))⟩
-    | matchArm evaluated member matched =>
+    | matchArm evaluated selected =>
+        obtain ⟨arm, member, matched, rfl⟩ := selectArm_some selected
         exact ⟨_, EnvOK.append (bind_aligned _ _ _ _ (scan_sound evaluated static ok).1 matched) ok,
           fun site present => inside site (by
             simp only [scan, List.mem_append]
