@@ -264,10 +264,8 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
         (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) := by
   unfold Compile.checkGroundReplayExt at hg
   dsimp only at hg
-  have hg' : groundCheckExtRes inp.kernel a.front.src c.base.relevance n target = .ok sig := by
-    cases h : groundCheckExtRes inp.kernel a.front.src c.base.relevance n target with
-    | error e => rw [h] at hg; simp [Except.mapError] at hg
-    | ok s => rw [h] at hg; simpa [Except.mapError] using hg
+  have hg' : groundCheckExtRes inp.kernel a.front.src c.base.relevance n target = .ok sig :=
+    (groundCheckExtResR_ok (mapError_eq_ok hg)).1
   obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
   refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnw⟩ := Compile.checkShapeRc_object_sound hrun hs D hD ns hns hi
@@ -314,7 +312,7 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
       | ok ann =>
         refine ⟨ann, ?_⟩
         simp only [hp, hb, hr, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-        exact mapError_eq_ok h
+        exact (groundCheckExtResR_ok (mapError_eq_ok h)).1
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 private theorem kind_plain_of_beq {kind : X86.Exe.Cert.ExeKind} (h : (kind == .plain) = true) :

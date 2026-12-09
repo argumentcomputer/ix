@@ -5,7 +5,7 @@ import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Shape.Src.ByteCheckT
 import IxCC.Ground.Pipeline
-import IxCC.Ground.ExtRes
+import IxCC.Ground.ExtRead
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -613,7 +613,7 @@ def relevanceOfCertText (policy : CompilePolicy) (certText : String) :
         (·.base.relevance)
 
 /-- **HOOK (b) for a data result** (plain-RC objects, with or without `--opt`): the data-result
-grounding gate `IxCC.Correct.groundCheckExtRes` on the replayed artifact's source at `n` `Nat`
+grounding gate `IxCC.Correct.groundCheckExtResR` on the replayed artifact's source at `n` `Nat`
 parameters, under the certificate's relevance annotation. Executables are refused: they render
 a `Nat` or a field-less constructor only. -/
 def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
@@ -625,12 +625,13 @@ def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
   if BigNatReplay.isBigNatCertText certText then
     throw (Exe.err "exe.cert.bignat" "HOOK (b) grounding refuses BigNat certificates")
   let ann ← relevanceOfCertText policy certText
-  (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
+  (IxCC.Correct.groundCheckExtResR inp.kernel a.src ann n target
+      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for a data result on the array route** (plain-RC objects under the trap-allowing
 shape check, with or without `--opt`): the array grounding gate
-`IxCC.Correct.groundCheckAExtRes` on the replayed artifact's source at `n` `Nat` parameters,
+`IxCC.Correct.groundCheckAExtResR` on the replayed artifact's source at `n` `Nat` parameters,
 under the certificate's relevance annotation. Executables are refused, as for
 `checkArtifactGroundedExt`. -/
 def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
@@ -642,7 +643,8 @@ def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
   if BigNatReplay.isBigNatCertText certText then
     throw (Exe.err "exe.cert.bignat" "HOOK (b) grounding refuses BigNat certificates")
   let ann ← relevanceOfCertText policy certText
-  (IxCC.Correct.groundCheckAExtRes inp.kernel a.src ann n target).mapError
+  (IxCC.Correct.groundCheckAExtResR inp.kernel a.src ann n target
+      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:

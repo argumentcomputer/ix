@@ -1,5 +1,6 @@
 import IxCCCorrect.GroundExtRes
 import IxCCCorrect.GroundArrayExt
+import IxCCCorrect.ExtRead
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
 import IxCCCorrect.Claim
@@ -1234,3 +1235,14 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.checkGroundReplayT_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkGroundReplayT_rc_object_sound
+
+/-! ## `IxCCCorrect.ExtRead` -/
+
+/-- info: 'IxCC.Correct.groundCheckExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtResR_ok
+
+/-- info: 'IxCC.Correct.groundCheckAExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResR_ok
+
+/-- info: 'IxCC.Correct.ExtRead.kreadExt_of_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtRead.kreadExt_of_view

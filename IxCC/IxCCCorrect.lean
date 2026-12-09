@@ -42,6 +42,7 @@ import IxCCCorrect.TrapTiers
 import IxCCCorrect.GroundArray
 import IxCCCorrect.GroundArrayL
 import IxCCCorrect.GroundArrayExt
+import IxCCCorrect.ExtRead
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
 import IxCCCorrect.OptTiers
