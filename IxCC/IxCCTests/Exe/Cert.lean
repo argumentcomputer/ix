@@ -647,12 +647,15 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
 
   -- 1d. Array-valued roots at `--rc on --shape-only` (readback type `.arr .nat`): an array of
-  --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`) and a `ByteArray`
-  --     (`Blake3Bench.mkInput : Nat → ByteArray`). The object's certificate is re-checked by
-  --     `check-cert`; the executable shell renders no array, so `--exe` declines the root.
+  --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`), a `ByteArray`
+  --     (`Blake3Bench.mkInput : Nat → ByteArray`), and an `Array Nat` that calls no array
+  --     primitive (`Blake3Bench.sched0 : Array Nat`), read as an array all the same. The
+  --     object's certificate is re-checked by `check-cert`; the executable shell renders no
+  --     array, so `--exe` declines the root.
   let arrRoots : List (String × String × String) :=
     [("array-qsort", "ArrayQsortBench.mkArray", "mk_array_shaped"),
-     ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped")]
+     ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_shaped")]
   for (closure, root, name) in arrRoots do
     let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations", s!"{arrFx}/{closure}.equations.json",
       "--root", root]
@@ -672,15 +675,6 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     expect a (eCode != 0 && (eOut.splitOn "exe.result").length > 1 && !(← exe.pathExists))
       s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
     out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
-
-  -- An `Array Nat` root whose closure has no array primitive (`Blake3Bench.sched0`) is refused at
-  -- the root shape check.
-  let (sOut, sCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", s!"{arrFx}/blake3.ixe", "--equations", s!"{arrFx}/blake3.equations.json",
-     "--root", "Blake3Bench.sched0", "--rc", "on", "--shape-only",
-     "-o", (work / "blake3_sched0.o").toString])
-  expect a (sCode != 0 && (sOut.splitOn "shape.root").length > 1)
-    s!"Blake3Bench.sched0: refused at shape.root (exit {sCode}): {sOut}"
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"

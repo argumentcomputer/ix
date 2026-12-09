@@ -52,9 +52,8 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 mutual
 
 /-- **An observation of a ground first-order shape**: a natural number at
-`Nat`; at an array shape (`Readback.arrElem?`: an `Array` instance when
-erasure lowers `Array.mk` to arrays, or a one-field wrapper of an array of
-numbers or words), an array whose elements are observations of the element
+`Nat`; at an array shape (`Readback.arrElem?`: an `Array` instance, or a one-field wrapper of an
+array of numbers or words), an array whose elements are observations of the element
 shape (a word element as a number); at an instance of any other inductive
 `ind` with constructors `keys`, its constructor `k` (at index `tag`) whose
 fields are observations of the shapes of `k`'s field types at the instance. -/

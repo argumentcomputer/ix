@@ -189,14 +189,16 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
           resolve := resolve.insert c (.array op c)
           stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
         | .error _ => pure ()
-    if !stats.arrayAccepted.isEmpty then
-      if let some cMk := p.known.arrayMk then
-        if (resolve.get? cMk).isNone then
-          match checkArrayPrim ArrayPins.fixed p cMk .mk with
-          | .ok () =>
-            resolve := resolve.insert cMk (.array .mk cMk)
-            stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
-          | .error _ => pure ()
+    -- `Array.mk`'s entry whenever its pin checks, whether or not another array primitive was
+    -- accepted: erasure then lowers every `Array` value to a native array, so an `Array` result
+    -- has one observation (`.arr`) on every route with array lowering.
+    if let some cMk := p.known.arrayMk then
+      if (resolve.get? cMk).isNone then
+        match checkArrayPrim ArrayPins.fixed p cMk .mk with
+        | .ok () =>
+          resolve := resolve.insert cMk (.array .mk cMk)
+          stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
+        | .error _ => pure ()
   -- limb: pinned `IxCC.BigNat.LimbOps` proposals (`checkLimb`).
   if cfg.words then
     for prop in hints do

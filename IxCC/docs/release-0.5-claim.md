@@ -234,17 +234,18 @@ The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the 
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
 | `blake3` | `ByteArray` | shaped, trap-allowing with `--shape-only` (measured); refused at the default level (`ground.tier1: root: rootEnums`, measured): `Ground.resTy` reads `ByteArray` as an enumeration (`FoTy.enum`), which it is not | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
 
-Array results on plain RC are read as arrays only when the program's unfolding table has an
-array primitive (`Recheck.Readback.hasArray`, the gate erasure uses to lower `Array.mk`).
+Array results on plain RC are read as arrays (`.arr`) whether or not the closure calls an array
+primitive: the table admits `Array.mk` whenever its pin checks, so erasure lowers every `Array`
+value to an array (`Recheck.Readback.hasArray`). `discover` refuses an array position on a route
+without array lowering by name; the immortal route (`--rc off`) refuses such roots earlier, at its
+Nat-or-enumeration root check.
 The checks cover `Array Nat`, `Array` of a pinned word (elements read as numbers), `ByteArray`, and
-arrays of arrays or of constructor trees, at the root or as a constructor field. Of these, only
-`ByteArray` roots are measured end to end (`blake3` `entry`, `Blake3Bench.mkInput`). Refused:
+arrays of arrays or of constructor trees, at the root or as a constructor field. Measured at `--shape-only`:
+`ByteArray` (`blake3` `entry`, `Blake3Bench.mkInput`), `Array UInt32`
+(`ArrayQsortBench.mkArray`) and `Array Nat` with no array primitive (`Blake3Bench.sched0`). Refused:
 - a one-field wrapper of an array whose elements are not numbers or words;
 - a wrapper read through a wrapper (a structure whose one field is a `ByteArray`);
 - a wrapper as an array element (`Array ByteArray`);
-- an `Array` result of a program with no array primitive. Erasure keeps `Array.mk` as a
-  constructor there, so no array readback type is found. For example,
-  `Blake3Bench.sched0 : Array Nat` as its own root is refused at `shape.root` (measured).
 
 The theorems of §1 say nothing about these fixtures. For the grounded and shaped ones, the
 statements are the object-level ones above. A `List Nat` result is grounded only when the

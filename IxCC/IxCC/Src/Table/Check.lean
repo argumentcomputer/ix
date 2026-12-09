@@ -22,12 +22,12 @@ structure Config where
   words : Bool := true
   /-- Whether `Table.build` automatically accepts pinned `Array` primitive operations
   (`emptyWithCapacity`, `size`, `getInternal`, `getD`, `set`, `setIfInBounds`, `push`, `pop`, and
-  `Array.mk`) without requiring sidecar array equation theorems (`Table.Array.checkArrayPrim`:
-  trusted, not proved). Off by default; the RC front end (`RcReplay.produceFir`) turns it on, so
-  `--rc on` and both outcomes of `--rc auto` (its zero-RC certificate included) may carry
-  theorem-free array entries, and only the immortal producer (`--rc off`) writes none. It gates the
-  producer only: the certificate reader (`Table.ofCert`) and the validator (`Table.validate`)
-  accept a theorem-free array entry whatever it says. The certified levels refuse a root that
+  `Array.mk`, whose entry is added whenever its pin checks) without requiring sidecar array
+  equation theorems (`Table.Array.checkArrayPrim`: trusted, not proved). Off by default;
+  the RC front end (`RcReplay.produceFir`) turns it on, so `--rc on` and both outcomes
+  of `--rc auto` (its zero-RC certificate included) may carry theorem-free array entries, and
+  only the immortal producer (`--rc off`) writes none. It gates the producer only: the
+  certificate reader (`Table.ofCert`) and the validator (`Table.validate`) accept a theorem-free array entry whatever it says. The certified levels refuse a root that
   reaches one (shape and grounding checks). It also gates the sidecar's `array` proposals
   (see `arrayHints`). -/
   autoArrays : Bool := false

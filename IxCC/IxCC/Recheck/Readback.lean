@@ -131,17 +131,19 @@ def fieldShapes (p : Src.Program) (shape : Shape) (c : Src.CId) : Except String 
 
 /-- Whether the program's unfolding table has an array primitive entry
 (`Lam.Erase.Input.hasArray` of the program's input): only then does erasure
-lower the pinned `Array.mk` to a native array instead of a constructor. -/
+lower the pinned `Array.mk` to a native array. On the routes that lower arrays
+(`Table.Config.autoArrays`) it holds whenever the closure pins `Array.mk` and the pin checks. -/
 def hasArray (p : Src.Program) : Bool :=
   p.table.resolve.toList.any fun (_, r) =>
     match r with
     | .array .. => true
     | _ => false
 
-/-- Whether `A` is the inductive of the pinned `Array.mk`, in a program whose
-erasure lowers it to a native array. -/
+/-- Whether `A` is the inductive of the pinned `Array.mk`. Its values are observed as arrays
+(`.arr`); `discover` refuses an array position in a program whose erasure does not lower
+`Array.mk` to arrays (`hasArray p = false`). -/
 def isArrayHead (p : Src.Program) (A : Src.CId) : Bool :=
-  hasArray p && p.known.arrayMk.any fun mk =>
+  p.known.arrayMk.any fun mk =>
     match p.decl? mk with
     | some (.ctor _ _ parent _ _ _ _) => parent == A
     | _ => false
@@ -177,8 +179,8 @@ def isLeafWrapper (p : Src.Program) : Shape → Bool
       | _ => false
     | _ => false
 
-/-- The observed element shape of an array shape: of an `Array e` instance
-(when erasure lowers `Array.mk` to arrays), `e` with words as numbers; of a
+/-- The observed element shape of an array shape: of an `Array e` instance,
+`e` with words as numbers; of a
 leaf wrapper, `nat`. `none` for any other shape. -/
 def arrElem? (p : Src.Program) : Shape → Option Shape
   | .nat => none
@@ -196,6 +198,8 @@ def lower (p : Src.Program) (ctors : List Lam.CtorInfo) : Nat → Shape → M Rt
     match shape with
     | .nat => return .nat
     | .ind ind _ args =>
+      if (arrElem? p shape).isSome && !hasArray p then
+        fail "array result on a route without array lowering (no array entry in the table)"
       if isArrayHead p ind then
         match args with
         | [e] =>
