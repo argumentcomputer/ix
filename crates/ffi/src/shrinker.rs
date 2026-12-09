@@ -241,19 +241,27 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
       claims: inner_claims.as_bytes(),
       proof: inner_proof.as_bytes(),
     };
-    let output = if hop1_str.is_empty() {
-      shrink_aiur_1hop_with_package(&outer, inner, &config)?
+    let run_shrink = || {
+      if hop1_str.is_empty() {
+        shrink_aiur_1hop_with_package(&outer, inner, &config)
+      } else {
+        let hop1 = read_package(Path::new(&hop1_str), None)
+          .map_err(|e| format!("Hop-1 artifact: {e}"))?;
+        let hop1_layout = load_hop1_layout(&layout_str)?;
+        shrink_aiur_2hop_with_packages(
+          &hop1,
+          hop1_layout.as_ref(),
+          &outer,
+          inner,
+          &config,
+        )
+      }
+    };
+    let output = if crate::texray::enabled() {
+      tracing_texray::examine(tracing::info_span!("aiur/shrink"))
+        .in_scope(run_shrink)?
     } else {
-      let hop1 = read_package(Path::new(&hop1_str), None)
-        .map_err(|e| format!("Hop-1 artifact: {e}"))?;
-      let hop1_layout = load_hop1_layout(&layout_str)?;
-      shrink_aiur_2hop_with_packages(
-        &hop1,
-        hop1_layout.as_ref(),
-        &outer,
-        inner,
-        &config,
-      )?
+      run_shrink()?
     };
     eprintln!("{}", output.report.banner());
     eprintln!("  Breakdown : {}", output.breakdown.summary_line());

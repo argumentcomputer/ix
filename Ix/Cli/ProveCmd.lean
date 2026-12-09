@@ -3,6 +3,7 @@ public import Cli
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CompressCmd
+public import Ix.TracingTexray
 
 /-!
   `ix prove`: generate a STARK proof against an `Ix.Claim`. Mirrors
@@ -23,6 +24,22 @@ namespace Ix.Cli.ProveCmd
 /-- Flags the aggregation pipeline does not read. -/
 private def nonAggregateFlags : Array String :=
   #["shards-only", "assume-binding", "keep-going", "claim", "cells"]
+
+/-- Install the texray subscriber when `IX_TEXRAY=1` or `IX_TEXRAY_JSON` is
+    set; a no-op when neither is configured. -/
+private def initTexray : IO Unit := do
+  let streaming ← TracingTexray.enabled
+  let jsonPath? ← match ← IO.getEnv "IX_TEXRAY_JSON" with
+    | some path => pure (if path.isEmpty then none else some path)
+    | none => pure none
+  if !streaming && jsonPath?.isNone then return
+  TracingTexray.init {
+    namePrefixes := "aiur/,stark/,cuda/"
+    trackRam := streaming
+    streaming := streaming
+  }
+  if let some path := jsonPath? then
+    TracingTexray.jsonSink path
 
 def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
   try
@@ -63,6 +80,7 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
     FormalAiur.checkDevKeysIxvmGuard p (allowOuterDevKeys := compress?.isSome)
   catch e =>
     IO.eprintln s!"{e}"; return 1
+  initTexray
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
     let onRoot : Address → IO Unit := match compress? with
       | none => fun _ => pure ()
