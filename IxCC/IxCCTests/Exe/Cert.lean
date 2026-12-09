@@ -189,15 +189,15 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
 private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let mut out : Array String := #[]
   -- Certified `--exe --stdin --embed-cert` (`fixtures/stdin/xor.ixe`, `XorZero.lean`):
-  -- 1. Default grounded (zero-RC / immortal, Mode 0x01)
+  -- 1. Grounded immortal (`--rc off`, Mode 0x01); `--rc auto` takes the plain-RC route of 2.
   let stdinDir := "fixtures/stdin"
   let xorExe := work / "xor_stdin_cert"
   let xorCertFile := work / "xor_stdin.cert.json"
   let xorTarget := "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f"
   let (cXorOut, cXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", s!"{stdinDir}/xor.ixe",
-     "--root", s!"entry={xorTarget}", "--exe", xorExe.toString, "--stdin", "--embed-cert",
-     "--emit-cert", xorCertFile.toString])
+     "--root", s!"entry={xorTarget}", "--rc", "off", "--exe", xorExe.toString, "--stdin",
+     "--embed-cert", "--emit-cert", xorCertFile.toString])
   expectEq a cXor 0 s!"default grounded ixcc compile --exe --stdin --embed-cert (XorZero): {cXorOut}"
   let (ccXorOut, ccXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["check-cert", s!"{stdinDir}/xor.ixe",
