@@ -436,6 +436,17 @@ routes and the progress targets are definitions and have no fence. -/
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded
 
+/-- info: 'IxCC.Correct.correctGroundedShippedA_of_verifyExeBytesGroundedT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShippedA_of_verifyExeBytesGroundedT
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcA_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcA_sound
+
+/-- info: 'IxCC.Correct.GroundOkRAL.toS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundOkRAL.toS
+
 /-! ## `IxCCCorrect.CompileAdmitted` -/
 
 /-- info: 'IxCC.Correct.seedClosure_of_obligation' depends on axioms: [propext, Classical.choice, Quot.sound] -/

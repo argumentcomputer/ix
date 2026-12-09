@@ -64,3 +64,15 @@ import IxCC.Exe.CertShaped
 
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesGrounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGrounded_sound
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesShapedT_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesShapedT_sound_at
+
+/-- info: 'IxCC.Exe.Cert.checkArtifactShapeT_immortal_notStuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.checkArtifactShapeT_immortal_notStuck
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedT_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedT_sound
