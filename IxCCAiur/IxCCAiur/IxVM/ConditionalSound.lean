@@ -3538,7 +3538,7 @@ private theorem wSingleton_witness3 :
     intro rctx hlb hu
     unfold convertRootSlotCtx
     rw [hlb, hfw]
-    dsimp only [annotateWExprSlotFuel, annotateWExprSlotColdFuel, wBinderNodeToMetaWith?]
+    dsimp only [annotateWExprSlotFuel, annotateWExprSlotAppFuel, annotateWExprSlotBinderFuel, annotateWExprSlotColdFuel, wBinderNodeToMetaWith?]
     rw [hu]
     rfl
   have hv : ∀ rctx : RootConvCtx,
@@ -3548,7 +3548,7 @@ private theorem wSingleton_witness3 :
     intro rctx hlb hu
     unfold convertRootSlotCtx
     rw [hlb, hfw]
-    dsimp only [annotateWExprSlotFuel, annotateWExprSlotColdFuel, wBinderNodeToMetaWith?]
+    dsimp only [annotateWExprSlotFuel, annotateWExprSlotAppFuel, annotateWExprSlotBinderFuel, annotateWExprSlotColdFuel, wBinderNodeToMetaWith?]
     rw [hu]
     rfl
   rw [ht _ rfl rfl, hv _ rfl rfl]

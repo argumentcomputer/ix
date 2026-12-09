@@ -2253,10 +2253,15 @@ def usedRefIdxsOfWConst (c : WConstant) : WConstRefs :=
   | .muts ms => collectWMutsRefs a0 ms
   | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => a0
 
-/-- Build a raw `IdxWExprTree` over `c.sharing` in one pass (`0 .. S-1`). -/
-def buildRawWExprTreeAux (idx : Nat) (acc : IdxWExprTree) : List WExpr → IdxWExprTree
+/-- Build a 4-slot block raw `IdxWExprTree` over `c.sharing` in one pass (`0 .. S-1`). -/
+def buildRawWExprTreeAux (q : Nat) (acc : IdxWExprTree) : List WExpr → IdxWExprTree
   | [] => acc
-  | se :: rest => buildRawWExprTreeAux (Nat.succ idx) (idxWExprInsert acc idx se) rest
+  | [e0] => idxWExprBlockInsertFuel 17 acc q (.mk (some e0) none none none)
+  | [e0, e1] => idxWExprBlockInsertFuel 17 acc q (.mk (some e0) (some e1) none none)
+  | [e0, e1, e2] => idxWExprBlockInsertFuel 17 acc q (.mk (some e0) (some e1) (some e2) none)
+  | e0 :: e1 :: e2 :: e3 :: rest =>
+    buildRawWExprTreeAux (Nat.succ q)
+      (idxWExprBlockInsertFuel 17 acc q (.mk (some e0) (some e1) (some e2) (some e3))) rest
 
 def buildRawWExprTree : List WExpr → IdxWExprTree
   | [] => .empty

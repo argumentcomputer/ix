@@ -820,110 +820,184 @@ def idxBoolInsertFuel : Nat → IdxBoolTree → Nat → IdxBoolTree
 def idxBoolInsert (t : IdxBoolTree) (idx : Nat) : IdxBoolTree :=
   idxBoolInsertFuel 17 t idx
 
-/-- 4-way radix index map `Nat → DigestWords` (`O(log_4 N)` via `splitQuad`). -/
-inductive IdxDigestTree where
-  | empty
-  | node (hasVal : Bool) (val : DigestWords) (c0 c1 c2 c3 : IdxDigestTree)
+/-- 4-slot block of `Option DigestWords` boxed behind 1 pointer word (`4` pointers on heap),
+shrinking `IdxDigestTree.node` from 14 → 6 words, cutting `buildIdxDigestTree` inserts by 4×,
+and enabling 2-arg global memoization on `(tree, idx / 4)` across 4 consecutive indices. -/
+inductive Digest4 where
+  | mk (v0 v1 v2 v3 : Option DigestWords)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-def idxDigestLookup : IdxDigestTree → Nat → Option DigestWords
-  | .empty, _ => none
-  | .node hv v c0 c1 c2 c3, idx =>
-    match idx with
-    | 0 => match hv with | true => some v | false => none
-    | idx' + 1 =>
-      let sp := splitQuad idx'
-      match sp.r with
-      | .q0 => idxDigestLookup c0 sp.q
-      | .q1 => idxDigestLookup c1 sp.q
-      | .q2 => idxDigestLookup c2 sp.q
-      | .q3 => idxDigestLookup c3 sp.q
+def emptyDigest4 : Digest4 := .mk none none none none
 
-def idxDigestInsertFuel : Nat → IdxDigestTree → Nat → DigestWords → IdxDigestTree
+def digest4Get (b : Digest4) (r : Quad) : Option DigestWords :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => v0
+    | .q1 => v1
+    | .q2 => v2
+    | .q3 => v3
+
+def digest4Set (b : Digest4) (r : Quad) (v : DigestWords) : Digest4 :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => .mk (some v) v1 v2 v3
+    | .q1 => .mk v0 (some v) v2 v3
+    | .q2 => .mk v0 v1 (some v) v3
+    | .q3 => .mk v0 v1 v2 (some v)
+
+/-- 4-way radix 4-slot block index map `Nat → DigestWords` (`O(log_4 (N/4))` via `splitQuad`). -/
+inductive IdxDigestTree where
+  | empty
+  | node (vals : Digest4) (c0 c1 c2 c3 : IdxDigestTree)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def idxDigestBlockLookup : IdxDigestTree → Nat → Digest4
+  | .empty, _ => emptyDigest4
+  | .node vals c0 c1 c2 c3, q =>
+    match q with
+    | 0 => vals
+    | q' + 1 =>
+      let sp := splitQuad q'
+      match sp.r with
+      | .q0 => idxDigestBlockLookup c0 sp.q
+      | .q1 => idxDigestBlockLookup c1 sp.q
+      | .q2 => idxDigestBlockLookup c2 sp.q
+      | .q3 => idxDigestBlockLookup c3 sp.q
+
+def idxDigestLookup (t : IdxDigestTree) (idx : Nat) : Option DigestWords :=
+  let sp := splitQuad idx
+  digest4Get (idxDigestBlockLookup t sp.q) sp.r
+
+def idxDigestBlockInsertFuel : Nat → IdxDigestTree → Nat → Digest4 → IdxDigestTree
   | 0, t, _, _ => t
-  | fuel + 1, t, idx, v =>
+  | fuel + 1, t, q, b =>
     match t with
     | .empty =>
-      match idx with
-      | 0 => .node true v .empty .empty .empty .empty
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b .empty .empty .empty .empty
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node false zeroDigestWords (idxDigestInsertFuel fuel .empty sp.q v) .empty .empty .empty
-        | .q1 => .node false zeroDigestWords .empty (idxDigestInsertFuel fuel .empty sp.q v) .empty .empty
-        | .q2 => .node false zeroDigestWords .empty .empty (idxDigestInsertFuel fuel .empty sp.q v) .empty
-        | .q3 => .node false zeroDigestWords .empty .empty .empty (idxDigestInsertFuel fuel .empty sp.q v)
-    | .node hv ev c0 c1 c2 c3 =>
-      match idx with
-      | 0 => .node true v c0 c1 c2 c3
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+        | .q0 => .node emptyDigest4 (idxDigestBlockInsertFuel fuel .empty sp.q b) .empty .empty .empty
+        | .q1 => .node emptyDigest4 .empty (idxDigestBlockInsertFuel fuel .empty sp.q b) .empty .empty
+        | .q2 => .node emptyDigest4 .empty .empty (idxDigestBlockInsertFuel fuel .empty sp.q b) .empty
+        | .q3 => .node emptyDigest4 .empty .empty .empty (idxDigestBlockInsertFuel fuel .empty sp.q b)
+    | .node ev c0 c1 c2 c3 =>
+      match q with
+      | 0 => .node b c0 c1 c2 c3
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node hv ev (idxDigestInsertFuel fuel c0 sp.q v) c1 c2 c3
-        | .q1 => .node hv ev c0 (idxDigestInsertFuel fuel c1 sp.q v) c2 c3
-        | .q2 => .node hv ev c0 c1 (idxDigestInsertFuel fuel c2 sp.q v) c3
-        | .q3 => .node hv ev c0 c1 c2 (idxDigestInsertFuel fuel c3 sp.q v)
+        | .q0 => .node ev (idxDigestBlockInsertFuel fuel c0 sp.q b) c1 c2 c3
+        | .q1 => .node ev c0 (idxDigestBlockInsertFuel fuel c1 sp.q b) c2 c3
+        | .q2 => .node ev c0 c1 (idxDigestBlockInsertFuel fuel c2 sp.q b) c3
+        | .q3 => .node ev c0 c1 c2 (idxDigestBlockInsertFuel fuel c3 sp.q b)
 
 def idxDigestInsert (t : IdxDigestTree) (idx : Nat) (v : DigestWords) : IdxDigestTree :=
-  idxDigestInsertFuel 17 t idx v
+  let sp := splitQuad idx
+  idxDigestBlockInsertFuel 17 t sp.q (digest4Set (idxDigestBlockLookup t sp.q) sp.r v)
 
-def buildIdxDigestTreeAux (idx : Nat) (acc : IdxDigestTree) : List DigestWords → IdxDigestTree
+def buildIdxDigestTreeAux (q : Nat) (acc : IdxDigestTree) : List DigestWords → IdxDigestTree
   | [] => acc
-  | d :: rest => buildIdxDigestTreeAux (Nat.succ idx) (idxDigestInsert acc idx d) rest
+  | [d0] => idxDigestBlockInsertFuel 17 acc q (.mk (some d0) none none none)
+  | [d0, d1] => idxDigestBlockInsertFuel 17 acc q (.mk (some d0) (some d1) none none)
+  | [d0, d1, d2] => idxDigestBlockInsertFuel 17 acc q (.mk (some d0) (some d1) (some d2) none)
+  | d0 :: d1 :: d2 :: d3 :: rest =>
+    buildIdxDigestTreeAux (Nat.succ q)
+      (idxDigestBlockInsertFuel 17 acc q (.mk (some d0) (some d1) (some d2) (some d3))) rest
 
 def buildIdxDigestTree (ds : List DigestWords) : IdxDigestTree :=
   buildIdxDigestTreeAux 0 .empty ds
 
-/-- 4-way radix index map `Nat → Key .anon` (`O(log_4 N)` via `splitQuad`). -/
-inductive IdxKeyTree where
-  | empty
-  | node (val : Option (Key .anon)) (c0 c1 c2 c3 : IdxKeyTree)
+/-- 4-slot block of `Option (Key .anon)` boxed behind 1 pointer word, shrinking `IdxKeyTree.node`
+from 7 → 6 words, cutting `buildIdxKeyTree` / `buildRefKeysTree*` inserts by 4×, and enabling
+2-arg global memoization on `(tree, idx / 4)` across 4 consecutive indices. -/
+inductive Key4 where
+  | mk (v0 v1 v2 v3 : Option (Key .anon))
   deriving BEq, DecidableEq, Repr, Inhabited
 
-def idxKeyLookup : IdxKeyTree → Nat → Option (Key .anon)
-  | .empty, _ => none
-  | .node v c0 c1 c2 c3, idx =>
-    match idx with
-    | 0 => v
-    | idx' + 1 =>
-      let sp := splitQuad idx'
-      match sp.r with
-      | .q0 => idxKeyLookup c0 sp.q
-      | .q1 => idxKeyLookup c1 sp.q
-      | .q2 => idxKeyLookup c2 sp.q
-      | .q3 => idxKeyLookup c3 sp.q
+def emptyKey4 : Key4 := .mk none none none none
 
-def idxKeyInsertFuel : Nat → IdxKeyTree → Nat → Key .anon → IdxKeyTree
+def key4Get (b : Key4) (r : Quad) : Option (Key .anon) :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => v0
+    | .q1 => v1
+    | .q2 => v2
+    | .q3 => v3
+
+def key4Set (b : Key4) (r : Quad) (v : Key .anon) : Key4 :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => .mk (some v) v1 v2 v3
+    | .q1 => .mk v0 (some v) v2 v3
+    | .q2 => .mk v0 v1 (some v) v3
+    | .q3 => .mk v0 v1 v2 (some v)
+
+/-- 4-way radix 4-slot block index map `Nat → Key .anon` (`O(log_4 (N/4))` via `splitQuad`). -/
+inductive IdxKeyTree where
+  | empty
+  | node (vals : Key4) (c0 c1 c2 c3 : IdxKeyTree)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def idxKeyBlockLookup : IdxKeyTree → Nat → Key4
+  | .empty, _ => emptyKey4
+  | .node vals c0 c1 c2 c3, q =>
+    match q with
+    | 0 => vals
+    | q' + 1 =>
+      let sp := splitQuad q'
+      match sp.r with
+      | .q0 => idxKeyBlockLookup c0 sp.q
+      | .q1 => idxKeyBlockLookup c1 sp.q
+      | .q2 => idxKeyBlockLookup c2 sp.q
+      | .q3 => idxKeyBlockLookup c3 sp.q
+
+def idxKeyLookup (t : IdxKeyTree) (idx : Nat) : Option (Key .anon) :=
+  let sp := splitQuad idx
+  key4Get (idxKeyBlockLookup t sp.q) sp.r
+
+def idxKeyBlockInsertFuel : Nat → IdxKeyTree → Nat → Key4 → IdxKeyTree
   | 0, t, _, _ => t
-  | fuel + 1, t, idx, v =>
+  | fuel + 1, t, q, b =>
     match t with
     | .empty =>
-      match idx with
-      | 0 => .node (some v) .empty .empty .empty .empty
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b .empty .empty .empty .empty
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node none (idxKeyInsertFuel fuel .empty sp.q v) .empty .empty .empty
-        | .q1 => .node none .empty (idxKeyInsertFuel fuel .empty sp.q v) .empty .empty
-        | .q2 => .node none .empty .empty (idxKeyInsertFuel fuel .empty sp.q v) .empty
-        | .q3 => .node none .empty .empty .empty (idxKeyInsertFuel fuel .empty sp.q v)
+        | .q0 => .node emptyKey4 (idxKeyBlockInsertFuel fuel .empty sp.q b) .empty .empty .empty
+        | .q1 => .node emptyKey4 .empty (idxKeyBlockInsertFuel fuel .empty sp.q b) .empty .empty
+        | .q2 => .node emptyKey4 .empty .empty (idxKeyBlockInsertFuel fuel .empty sp.q b) .empty
+        | .q3 => .node emptyKey4 .empty .empty .empty (idxKeyBlockInsertFuel fuel .empty sp.q b)
     | .node ev c0 c1 c2 c3 =>
-      match idx with
-      | 0 => .node (some v) c0 c1 c2 c3
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b c0 c1 c2 c3
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node ev (idxKeyInsertFuel fuel c0 sp.q v) c1 c2 c3
-        | .q1 => .node ev c0 (idxKeyInsertFuel fuel c1 sp.q v) c2 c3
-        | .q2 => .node ev c0 c1 (idxKeyInsertFuel fuel c2 sp.q v) c3
-        | .q3 => .node ev c0 c1 c2 (idxKeyInsertFuel fuel c3 sp.q v)
+        | .q0 => .node ev (idxKeyBlockInsertFuel fuel c0 sp.q b) c1 c2 c3
+        | .q1 => .node ev c0 (idxKeyBlockInsertFuel fuel c1 sp.q b) c2 c3
+        | .q2 => .node ev c0 c1 (idxKeyBlockInsertFuel fuel c2 sp.q b) c3
+        | .q3 => .node ev c0 c1 c2 (idxKeyBlockInsertFuel fuel c3 sp.q b)
 
 def idxKeyInsert (t : IdxKeyTree) (idx : Nat) (v : Key .anon) : IdxKeyTree :=
-  idxKeyInsertFuel 17 t idx v
+  let sp := splitQuad idx
+  idxKeyBlockInsertFuel 17 t sp.q (key4Set (idxKeyBlockLookup t sp.q) sp.r v)
 
-def buildIdxKeyTreeAux (idx : Nat) (acc : IdxKeyTree) : List (Key .anon) → IdxKeyTree
+def buildIdxKeyTreeAux (q : Nat) (acc : IdxKeyTree) : List (Key .anon) → IdxKeyTree
   | [] => acc
-  | k :: rest => buildIdxKeyTreeAux (Nat.succ idx) (idxKeyInsert acc idx k) rest
+  | [k0] => idxKeyBlockInsertFuel 17 acc q (.mk (some k0) none none none)
+  | [k0, k1] => idxKeyBlockInsertFuel 17 acc q (.mk (some k0) (some k1) none none)
+  | [k0, k1, k2] => idxKeyBlockInsertFuel 17 acc q (.mk (some k0) (some k1) (some k2) none)
+  | k0 :: k1 :: k2 :: k3 :: rest =>
+    buildIdxKeyTreeAux (Nat.succ q)
+      (idxKeyBlockInsertFuel 17 acc q (.mk (some k0) (some k1) (some k2) (some k3))) rest
 
 def buildIdxKeyTree (ks : List (Key .anon)) : IdxKeyTree :=
   buildIdxKeyTreeAux 0 .empty ks
@@ -1030,53 +1104,84 @@ def idxExprInsertFuel : Nat → IdxExprTree → Nat → Ix.Kernel.Expr .anon →
 def idxExprInsert (t : IdxExprTree) (idx : Nat) (v : Ix.Kernel.Expr .anon) : IdxExprTree :=
   idxExprInsertFuel 17 t idx v
 
-/-- 4-way radix index map `Nat → WExpr` storing binder-bearing raw sharing entries for
-exact Ixon v5 `BinderBlock` pre-annotation (`O(log_4 S)` lookup). -/
-inductive IdxWExprTree where
-  | empty
-  | node (val : Option WExpr) (c0 c1 c2 c3 : IdxWExprTree)
+/-- 4-slot block of `Option WExpr` boxed behind 1 pointer word, shrinking `IdxWExprTree.node`
+from 7 → 6 words, cutting `buildRawWExprTree` inserts by 4×, and enabling 2-arg global
+memoization on `(tree, idx / 4)` across 4 consecutive indices. -/
+inductive WExpr4 where
+  | mk (v0 v1 v2 v3 : Option WExpr)
   deriving BEq, DecidableEq, Inhabited
 
-def idxWExprLookup : IdxWExprTree → Nat → Option WExpr
-  | .empty, _ => none
-  | .node v c0 c1 c2 c3, idx =>
-    match idx with
-    | 0 => v
-    | idx' + 1 =>
-      let sp := splitQuad idx'
-      match sp.r with
-      | .q0 => idxWExprLookup c0 sp.q
-      | .q1 => idxWExprLookup c1 sp.q
-      | .q2 => idxWExprLookup c2 sp.q
-      | .q3 => idxWExprLookup c3 sp.q
+def emptyWExpr4 : WExpr4 := .mk none none none none
 
-def idxWExprInsertFuel : Nat → IdxWExprTree → Nat → WExpr → IdxWExprTree
+def wExpr4Get (b : WExpr4) (r : Quad) : Option WExpr :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => v0
+    | .q1 => v1
+    | .q2 => v2
+    | .q3 => v3
+
+def wExpr4Set (b : WExpr4) (r : Quad) (v : WExpr) : WExpr4 :=
+  match b with
+  | .mk v0 v1 v2 v3 =>
+    match r with
+    | .q0 => .mk (some v) v1 v2 v3
+    | .q1 => .mk v0 (some v) v2 v3
+    | .q2 => .mk v0 v1 (some v) v3
+    | .q3 => .mk v0 v1 v2 (some v)
+
+/-- 4-way radix 4-slot block index map `Nat → WExpr` (`O(log_4 (S/4))` lookup). -/
+inductive IdxWExprTree where
+  | empty
+  | node (vals : WExpr4) (c0 c1 c2 c3 : IdxWExprTree)
+  deriving BEq, DecidableEq, Inhabited
+
+def idxWExprBlockLookup : IdxWExprTree → Nat → WExpr4
+  | .empty, _ => emptyWExpr4
+  | .node vals c0 c1 c2 c3, q =>
+    match q with
+    | 0 => vals
+    | q' + 1 =>
+      let sp := splitQuad q'
+      match sp.r with
+      | .q0 => idxWExprBlockLookup c0 sp.q
+      | .q1 => idxWExprBlockLookup c1 sp.q
+      | .q2 => idxWExprBlockLookup c2 sp.q
+      | .q3 => idxWExprBlockLookup c3 sp.q
+
+def idxWExprLookup (t : IdxWExprTree) (idx : Nat) : Option WExpr :=
+  let sp := splitQuad idx
+  wExpr4Get (idxWExprBlockLookup t sp.q) sp.r
+
+def idxWExprBlockInsertFuel : Nat → IdxWExprTree → Nat → WExpr4 → IdxWExprTree
   | 0, t, _, _ => t
-  | fuel + 1, t, idx, v =>
+  | fuel + 1, t, q, b =>
     match t with
     | .empty =>
-      match idx with
-      | 0 => .node (some v) .empty .empty .empty .empty
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b .empty .empty .empty .empty
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node none (idxWExprInsertFuel fuel .empty sp.q v) .empty .empty .empty
-        | .q1 => .node none .empty (idxWExprInsertFuel fuel .empty sp.q v) .empty .empty
-        | .q2 => .node none .empty .empty (idxWExprInsertFuel fuel .empty sp.q v) .empty
-        | .q3 => .node none .empty .empty .empty (idxWExprInsertFuel fuel .empty sp.q v)
+        | .q0 => .node emptyWExpr4 (idxWExprBlockInsertFuel fuel .empty sp.q b) .empty .empty .empty
+        | .q1 => .node emptyWExpr4 .empty (idxWExprBlockInsertFuel fuel .empty sp.q b) .empty .empty
+        | .q2 => .node emptyWExpr4 .empty .empty (idxWExprBlockInsertFuel fuel .empty sp.q b) .empty
+        | .q3 => .node emptyWExpr4 .empty .empty .empty (idxWExprBlockInsertFuel fuel .empty sp.q b)
     | .node ev c0 c1 c2 c3 =>
-      match idx with
-      | 0 => .node (some v) c0 c1 c2 c3
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b c0 c1 c2 c3
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node ev (idxWExprInsertFuel fuel c0 sp.q v) c1 c2 c3
-        | .q1 => .node ev c0 (idxWExprInsertFuel fuel c1 sp.q v) c2 c3
-        | .q2 => .node ev c0 c1 (idxWExprInsertFuel fuel c2 sp.q v) c3
-        | .q3 => .node ev c0 c1 c2 (idxWExprInsertFuel fuel c3 sp.q v)
+        | .q0 => .node ev (idxWExprBlockInsertFuel fuel c0 sp.q b) c1 c2 c3
+        | .q1 => .node ev c0 (idxWExprBlockInsertFuel fuel c1 sp.q b) c2 c3
+        | .q2 => .node ev c0 c1 (idxWExprBlockInsertFuel fuel c2 sp.q b) c3
+        | .q3 => .node ev c0 c1 c2 (idxWExprBlockInsertFuel fuel c3 sp.q b)
 
 def idxWExprInsert (t : IdxWExprTree) (idx : Nat) (v : WExpr) : IdxWExprTree :=
-  idxWExprInsertFuel 17 t idx v
+  let sp := splitQuad idx
+  idxWExprBlockInsertFuel 17 t sp.q (wExpr4Set (idxWExprBlockLookup t sp.q) sp.r v)
 
 /-- Cold blob-ref & literal-kind sub-record boxed behind 1 pointer word in `WConstRefs`,
 shrinking `WConstRefs` from 10 → 5 words on the hot `.ref` path. -/
@@ -1374,7 +1479,6 @@ def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
         match t.flag with
         | 0 => { ok := true, val := .sort t.lo32, refs := acc, rest := t.rest }
         | 1 => { ok := true, val := .var t.lo32, refs := acc, rest := t.rest }
-        | 2 => parseWRef t.lo32 acc t.rest
         | 7 =>
           match t.lo32 with
           | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -1395,12 +1499,15 @@ def parseWAppHeadFuel : Nat → Nat → WConstRefs → ByteList → ParseWExpr
       | .app _ _ => { ok := false, val := .sort 0, refs := acc, rest := s }
       | _ => parseWAppFoldFuel fuel n pBase.refs pBase.val pBase.rest
 
-/-- Warm expression decoder handling `.lam` (`8`) and `.all` (`9`), delegating ice-cold
-arms (`3` `.recur`, `4` `.prj`, `5` `.str`, `6` `.nat`, `10` `.letE`) to `parseWExprColdFuel`. -/
+/-- Warm expression decoder handling `.ref` (`2`), `.lam` (`8`), and `.all` (`9`), delegating
+ice-cold arms (`3` `.recur`, `4` `.prj`, `5` `.str`, `6` `.nat`, `10` `.letE`) to
+`parseWExprColdFuel`. Keeping `.ref` out of `parseWExprFuel` shrinks the hottest decoder chip
+and prevents `InlineFuse` from re-inlining `parseWRef`/`parseWExprWarmFuel` into `parseWExprFuel`. -/
 def parseWExprWarmFuel : Nat → Nat → Nat → WConstRefs → ByteList → ParseWExpr
   | 0, _, _, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
   | fuel + 1, flag, lo32, acc, s =>
     match flag with
+    | 2 => parseWRef lo32 acc s
     | 8 =>
       match lo32 with
       | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -2238,30 +2345,40 @@ def parseWBinderNodeIfAllZero (modeCode : Nat) (rest : ByteList) : ParseWBinderN
     | true => { ok := true, val := .ifAllZero pPs.vals modeCode, rest := pPs.rest }
     | false => { ok := false, val := .never 0, rest := rest }
 
+/-- Out-of-line cold binder-node decoder (`b ∉ {0, 1, 3}`), keeping `splitByte8`,
+`validAllModeCode`, and `.ifAllZero` out of the hot `parseWBinderNodeList` loop. -/
+def parseWBinderNodeCold (b : Nat) (rest : ByteList) : ParseWBinderNode :=
+  let sp := splitByte8 b
+  let modeCode := sp.q
+  let tag := sp.r
+  match validAllModeCode modeCode with
+  | false => { ok := false, val := .never 0, rest := rest }
+  | true =>
+    match tag with
+    | 0 => { ok := true, val := .never modeCode, rest := rest }
+    | 1 => { ok := true, val := .zero modeCode, rest := rest }
+    | 2 => parseWBinderNodeIfAllZero modeCode rest
+    | 4 => { ok := true, val := .undecided modeCode, rest := rest }
+    | _ => { ok := false, val := .never 0, rest := rest }
+
 def parseWBinderNode (s : ByteList) : ParseWBinderNode :=
   let pB := parseU8 s
   match pB.ok with
   | false => { ok := false, val := .never 0, rest := s }
   | true =>
-    match Nat.beq pB.val 3 with
-    | true =>
-      let pV := parseTagN0Small pB.rest
-      match pV.ok with
-      | true => { ok := true, val := .share pV.val, rest := pV.rest }
-      | false => { ok := false, val := .never 0, rest := pB.rest }
+    match Nat.beq pB.val 0 with
+    | true => { ok := true, val := .never 0, rest := pB.rest }
     | false =>
-      let sp := splitByte8 pB.val
-      let modeCode := sp.q
-      let tag := sp.r
-      match validAllModeCode modeCode with
-      | false => { ok := false, val := .never 0, rest := pB.rest }
-      | true =>
-        match tag with
-        | 0 => { ok := true, val := .never modeCode, rest := pB.rest }
-        | 1 => { ok := true, val := .zero modeCode, rest := pB.rest }
-        | 2 => parseWBinderNodeIfAllZero modeCode pB.rest
-        | 4 => { ok := true, val := .undecided modeCode, rest := pB.rest }
-        | _ => { ok := false, val := .never 0, rest := pB.rest }
+      match Nat.beq pB.val 1 with
+      | true => { ok := true, val := .zero 0, rest := pB.rest }
+      | false =>
+        match Nat.beq pB.val 3 with
+        | true =>
+          let pV := parseTagN0Small pB.rest
+          match pV.ok with
+          | true => { ok := true, val := .share pV.val, rest := pV.rest }
+          | false => { ok := false, val := .never 0, rest := pB.rest }
+        | false => parseWBinderNodeCold pB.val pB.rest
 
 structure ParseWBinderNodeList where
   ok : Bool
@@ -4323,22 +4440,47 @@ def keyOfAddrWith (roleTable : WRoleTable) (modelKeys : AddrModelTrie)
   | some entry => entry.key
   | none => keyOfAddr roleTable addr
 
-/-- Build `IdxKeyTree` directly from `c.refs : List DigestWords` in one pass. -/
-def buildRefKeysTreeAux (rt : WRoleTable) (idx : Nat) (acc : IdxKeyTree) :
+/-- Build 4-slot block `IdxKeyTree` directly from `c.refs : List DigestWords` in one pass. -/
+def buildRefKeysTreeAux (rt : WRoleTable) (q : Nat) (acc : IdxKeyTree) :
     List DigestWords → IdxKeyTree
   | [] => acc
-  | a :: rest => buildRefKeysTreeAux rt (Nat.succ idx) (idxKeyInsert acc idx (keyOfAddr rt a)) rest
+  | [a0] =>
+    idxKeyBlockInsertFuel 17 acc q (.mk (some (keyOfAddr rt a0)) none none none)
+  | [a0, a1] =>
+    idxKeyBlockInsertFuel 17 acc q
+      (.mk (some (keyOfAddr rt a0)) (some (keyOfAddr rt a1)) none none)
+  | [a0, a1, a2] =>
+    idxKeyBlockInsertFuel 17 acc q
+      (.mk (some (keyOfAddr rt a0)) (some (keyOfAddr rt a1)) (some (keyOfAddr rt a2)) none)
+  | a0 :: a1 :: a2 :: a3 :: rest =>
+    buildRefKeysTreeAux rt (Nat.succ q)
+      (idxKeyBlockInsertFuel 17 acc q
+        (.mk (some (keyOfAddr rt a0)) (some (keyOfAddr rt a1))
+             (some (keyOfAddr rt a2)) (some (keyOfAddr rt a3))))
+      rest
 
 def buildRefKeysTree (rt : WRoleTable) (refs : List DigestWords) : IdxKeyTree :=
   buildRefKeysTreeAux rt 0 .empty refs
 
-/-- Build `IdxKeyTree` from `c.refs` with optional channel-7 model key overrides. -/
+/-- Build 4-slot block `IdxKeyTree` from `c.refs` with optional channel-7 model key overrides. -/
 def buildRefKeysTreeWithAux (rt : WRoleTable) (modelKeys : AddrModelTrie)
-    (idx : Nat) (acc : IdxKeyTree) : List DigestWords → IdxKeyTree
+    (q : Nat) (acc : IdxKeyTree) : List DigestWords → IdxKeyTree
   | [] => acc
-  | a :: rest =>
-    buildRefKeysTreeWithAux rt modelKeys (Nat.succ idx)
-      (idxKeyInsert acc idx (keyOfAddrWith rt modelKeys a)) rest
+  | [a0] =>
+    idxKeyBlockInsertFuel 17 acc q (.mk (some (keyOfAddrWith rt modelKeys a0)) none none none)
+  | [a0, a1] =>
+    idxKeyBlockInsertFuel 17 acc q
+      (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1)) none none)
+  | [a0, a1, a2] =>
+    idxKeyBlockInsertFuel 17 acc q
+      (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1))
+           (some (keyOfAddrWith rt modelKeys a2)) none)
+  | a0 :: a1 :: a2 :: a3 :: rest =>
+    buildRefKeysTreeWithAux rt modelKeys (Nat.succ q)
+      (idxKeyBlockInsertFuel 17 acc q
+        (.mk (some (keyOfAddrWith rt modelKeys a0)) (some (keyOfAddrWith rt modelKeys a1))
+             (some (keyOfAddrWith rt modelKeys a2)) (some (keyOfAddrWith rt modelKeys a3))))
+      rest
 
 def buildRefKeysTreeWith (rt : WRoleTable) (modelKeys : AddrModelTrie)
     (refs : List DigestWords) : IdxKeyTree :=
@@ -4516,55 +4658,104 @@ inductive ShareSlot where
   | multi (entries : VariantExprs)
   deriving BEq, DecidableEq, Inhabited
 
-/-- 4-way radix index map `Nat → ShareSlot` (`O(log_4 S)` via Tier-2 `splitQuad`), replacing
-`exprTree` + `rawTree` + `hasBinderTree` with one 7-word radix tree and zero DAG re-walks. -/
-inductive IdxShareSlotTree where
-  | empty
-  | node (slot : ShareSlot) (c0 c1 c2 c3 : IdxShareSlotTree)
+/-- 4-slot block of `ShareSlot` boxed behind 1 pointer word (`8` words on heap), shrinking
+`IdxShareSlotTree.node` from 7 → 6 words, cutting bottom-up flush inserts by 4×, and enabling
+2-arg global memoization on `(base, idx / 4)` across 4 consecutive indices and tail updates. -/
+inductive ShareSlot4 where
+  | mk (s0 s1 s2 s3 : ShareSlot)
   deriving BEq, DecidableEq, Inhabited
 
-/-- 4-way radix lookup `idx ↦ ShareSlot` (2-word unboxed return, zero `Option` wrapper). -/
-def idxShareSlotLookup : IdxShareSlotTree → Nat → ShareSlot
-  | .empty, _ => .none
-  | .node v c0 c1 c2 c3, idx =>
-    match idx with
-    | 0 => v
-    | idx' + 1 =>
-      let sp := splitQuad idx'
-      match sp.r with
-      | .q0 => idxShareSlotLookup c0 sp.q
-      | .q1 => idxShareSlotLookup c1 sp.q
-      | .q2 => idxShareSlotLookup c2 sp.q
-      | .q3 => idxShareSlotLookup c3 sp.q
+def emptyShareSlot4 : ShareSlot4 := .mk .none .none .none .none
 
-/-- Fuel-bounded 4-way radix insert (`fuel = 17` covers every `< 2^32` Ixon index). -/
-def idxShareSlotInsertFuel : Nat → IdxShareSlotTree → Nat → ShareSlot → IdxShareSlotTree
+def shareSlot4Get (b : ShareSlot4) (r : Quad) : ShareSlot :=
+  match b with
+  | .mk s0 s1 s2 s3 =>
+    match r with
+    | .q0 => s0
+    | .q1 => s1
+    | .q2 => s2
+    | .q3 => s3
+
+def shareSlot4Set (b : ShareSlot4) (r : Quad) (v : ShareSlot) : ShareSlot4 :=
+  match b with
+  | .mk s0 s1 s2 s3 =>
+    match r with
+    | .q0 => .mk v s1 s2 s3
+    | .q1 => .mk s0 v s2 s3
+    | .q2 => .mk s0 s1 v s3
+    | .q3 => .mk s0 s1 s2 v
+
+def shareSlotIsNone : ShareSlot → Bool
+  | .none => true
+  | .plain _ | .v0 _ | .multi _ => false
+
+/-- 4-way radix 4-slot block index map `Nat → ShareSlot` with O(1) `.withTail` write buffer,
+cutting tree inserts by 4×, shrinking tree depth by 1 radix level, and hitting recent `.share`
+entries in O(1) without descending `base`. -/
+inductive IdxShareSlotTree where
+  | empty
+  | node (vals : ShareSlot4) (c0 c1 c2 c3 : IdxShareSlotTree)
+  | withTail (tailQ : Nat) (tail : ShareSlot4) (base : IdxShareSlotTree)
+  deriving BEq, DecidableEq, Inhabited
+
+/-- Pure 2-arg radix-4 block lookup `(t, q) ↦ ShareSlot4`, globally memoized across 4 consecutive
+sharing indices (`4q..4q+3`) and across all 4 write-buffer steps of `.withTail`. -/
+def idxShareSlotBlockLookup : IdxShareSlotTree → Nat → ShareSlot4
+  | .empty, _ => emptyShareSlot4
+  | .node vals c0 c1 c2 c3, q =>
+    match q with
+    | 0 => vals
+    | q' + 1 =>
+      let sp := splitQuad q'
+      match sp.r with
+      | .q0 => idxShareSlotBlockLookup c0 sp.q
+      | .q1 => idxShareSlotBlockLookup c1 sp.q
+      | .q2 => idxShareSlotBlockLookup c2 sp.q
+      | .q3 => idxShareSlotBlockLookup c3 sp.q
+  | .withTail tailQ tail base, q =>
+    match Nat.beq q tailQ with
+    | true => tail
+    | false => idxShareSlotBlockLookup base q
+
+/-- 4-way radix block lookup `idx ↦ ShareSlot` with O(1) `.withTail` fast path. -/
+def idxShareSlotLookup (t : IdxShareSlotTree) (idx : Nat) : ShareSlot :=
+  let sp := splitQuad idx
+  let blk :=
+    match t with
+    | .withTail tailQ tail base =>
+      match Nat.beq sp.q tailQ with
+      | true => tail
+      | false => idxShareSlotBlockLookup base sp.q
+    | .empty => emptyShareSlot4
+    | .node .. => idxShareSlotBlockLookup t sp.q
+  shareSlot4Get blk sp.r
+
+/-- Fuel-bounded 4-way radix block insert (`fuel = 17` covers every `< 2^34` Ixon index). -/
+def idxShareSlotBlockInsertFuel : Nat → IdxShareSlotTree → Nat → ShareSlot4 → IdxShareSlotTree
   | 0, t, _, _ => t
-  | fuel + 1, t, idx, v =>
+  | fuel + 1, t, q, b =>
     match t with
     | .empty =>
-      match idx with
-      | 0 => .node v .empty .empty .empty .empty
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b .empty .empty .empty .empty
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node .none (idxShareSlotInsertFuel fuel .empty sp.q v) .empty .empty .empty
-        | .q1 => .node .none .empty (idxShareSlotInsertFuel fuel .empty sp.q v) .empty .empty
-        | .q2 => .node .none .empty .empty (idxShareSlotInsertFuel fuel .empty sp.q v) .empty
-        | .q3 => .node .none .empty .empty .empty (idxShareSlotInsertFuel fuel .empty sp.q v)
+        | .q0 => .node emptyShareSlot4 (idxShareSlotBlockInsertFuel fuel .empty sp.q b) .empty .empty .empty
+        | .q1 => .node emptyShareSlot4 .empty (idxShareSlotBlockInsertFuel fuel .empty sp.q b) .empty .empty
+        | .q2 => .node emptyShareSlot4 .empty .empty (idxShareSlotBlockInsertFuel fuel .empty sp.q b) .empty
+        | .q3 => .node emptyShareSlot4 .empty .empty .empty (idxShareSlotBlockInsertFuel fuel .empty sp.q b)
     | .node ev c0 c1 c2 c3 =>
-      match idx with
-      | 0 => .node v c0 c1 c2 c3
-      | idx' + 1 =>
-        let sp := splitQuad idx'
+      match q with
+      | 0 => .node b c0 c1 c2 c3
+      | q' + 1 =>
+        let sp := splitQuad q'
         match sp.r with
-        | .q0 => .node ev (idxShareSlotInsertFuel fuel c0 sp.q v) c1 c2 c3
-        | .q1 => .node ev c0 (idxShareSlotInsertFuel fuel c1 sp.q v) c2 c3
-        | .q2 => .node ev c0 c1 (idxShareSlotInsertFuel fuel c2 sp.q v) c3
-        | .q3 => .node ev c0 c1 c2 (idxShareSlotInsertFuel fuel c3 sp.q v)
-
-def idxShareSlotInsert (t : IdxShareSlotTree) (idx : Nat) (v : ShareSlot) : IdxShareSlotTree :=
-  idxShareSlotInsertFuel 17 t idx v
+        | .q0 => .node ev (idxShareSlotBlockInsertFuel fuel c0 sp.q b) c1 c2 c3
+        | .q1 => .node ev c0 (idxShareSlotBlockInsertFuel fuel c1 sp.q b) c2 c3
+        | .q2 => .node ev c0 c1 (idxShareSlotBlockInsertFuel fuel c2 sp.q b) c3
+        | .q3 => .node ev c0 c1 c2 (idxShareSlotBlockInsertFuel fuel c3 sp.q b)
+    | .withTail _ _ base => idxShareSlotBlockInsertFuel fuel base q b
 
 /-- First-match lookup in `VariantExprs`. -/
 def lookupVariantExprs (variant : Nat) : VariantExprs → Option (Ix.Kernel.Expr .anon)
@@ -4824,6 +5015,19 @@ inductive AnnotRes where
   | ok (expr : Ix.Kernel.Expr .anon) (restNodes : List WBinderNode)
   deriving BEq, DecidableEq
 
+/-- Out-of-line variant-0 `.share` slot lookup for `annotateWExprSlotFuel`, keeping the
+4-level binder-node match out of hot `annotateWExprSlotFuel` (`Q=2` instead of `Q=4`). -/
+def annotShareV0Slot (ke : Ix.Kernel.Expr .anon) (nodes : List WBinderNode) : AnnotRes :=
+  match nodes with
+  | [] => .fail
+  | nd :: n1 =>
+    match nd with
+    | .share v =>
+      match v with
+      | 0 => .ok ke n1
+      | _ + 1 => .fail
+    | .never _ | .zero _ | .ifAllZero .. | .undecided _ => .fail
+
 /-- Out-of-line multi-variant `.share` slot lookup for `annotateWExprSlotFuel`. -/
 def annotShareMultiSlot (ves : VariantExprs) (nodes : List WBinderNode) : AnnotRes :=
   match nodes with
@@ -4836,14 +5040,26 @@ def annotShareMultiSlot (ves : VariantExprs) (nodes : List WBinderNode) : AnnotR
       | none => .fail
     | .never _ | .zero _ | .ifAllZero .. | .undecided _ => .fail
 
+/-- Out-of-line `.ref` arm for `annotateWExprSlotFuel`, keeping `actx.conv` loads,
+`idxKeyLookup`, and `resolveUnivIdxsTree` out of the hot `.var`/`.share`/`.app` dispatcher. -/
+def annotateWExprSlotRef (actx : AnnotSlotCtx) (rIdx : Nat) (us : NatList)
+    (nodes : List WBinderNode) : AnnotRes :=
+  let conv := actx.conv
+  match idxKeyLookup conv.refKeysTree rIdx with
+  | none => .fail
+  | some k =>
+    match resolveUnivIdxsTree conv.univsTree us with
+    | some ls => .ok (.const k ls) nodes
+    | none => .fail
+
 mutual
 
 /-- Pre-order `BinderBlock` attachment against bottom-up pre-annotated `actx.slots`:
 - 3-word unboxed `AnnotRes` (zero per-call ROM boxing),
 - 1 single `idxShareSlotLookup` per `.share idx` with zero recursion and zero DAG re-walks
-  (`.plain ke` reuses binder-free exprs, `.v0 ke` handles 99.9% of binder-bearing shares in O(1),
-  `.multi ves` delegates to cold `annotShareMultiSlot`),
-- cold arms (`.sort`, `.recur`, `.prj`, `.nat`, `.str`, `.letE`) out-of-lined. -/
+  (`.plain ke` reuses binder-free exprs inline; `.v0`/`.multi` delegate out-of-line),
+- `.ref`, `.app`, `.lam`/`.all`, and cold arms all out-of-lined so `annotateWExprSlotFuel`
+  stays minimal-width (`Q=2`). -/
 def annotateWExprSlotFuel
     (actx : AnnotSlotCtx) :
     Nat → WExpr → List WBinderNode → AnnotRes
@@ -4851,63 +5067,54 @@ def annotateWExprSlotFuel
   | fuel + 1, e, nodes =>
     match e with
     | .var i => .ok (.bvar i) nodes
-    | .ref rIdx us =>
-      let conv := actx.conv
-      match idxKeyLookup conv.refKeysTree rIdx with
-      | none => .fail
-      | some k =>
-        match resolveUnivIdxsTree conv.univsTree us with
-        | some ls => .ok (.const k ls) nodes
-        | none => .fail
-    | .app f a =>
-      match annotateWExprSlotFuel actx fuel f nodes with
-      | .fail => .fail
-      | .ok kf n1 =>
-        match annotateWExprSlotFuel actx fuel a n1 with
-        | .fail => .fail
-        | .ok ka n2 => .ok (.app kf ka) n2
-    | .lam ty body =>
-      match nodes with
-      | [] => .fail
-      | nd :: n0 =>
-        match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
-        | none => .fail
-        | some mb =>
-          match annotateWExprSlotFuel actx fuel ty n0 with
-          | .fail => .fail
-          | .ok kt n1 =>
-            match annotateWExprSlotFuel actx fuel body n1 with
-            | .fail => .fail
-            | .ok kb n2 => .ok (.lam kt kb mb) n2
-    | .all ty body =>
-      match nodes with
-      | [] => .fail
-      | nd :: n0 =>
-        match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
-        | none => .fail
-        | some mb =>
-          match annotateWExprSlotFuel actx fuel ty n0 with
-          | .fail => .fail
-          | .ok kt n1 =>
-            match annotateWExprSlotFuel actx fuel body n1 with
-            | .fail => .fail
-            | .ok kb n2 => .ok (.forallE kt kb mb) n2
+    | .ref rIdx us => annotateWExprSlotRef actx rIdx us nodes
+    | .app f a => annotateWExprSlotAppFuel actx fuel f a nodes
+    | .lam ty body => annotateWExprSlotBinderFuel actx true fuel ty body nodes
+    | .all ty body => annotateWExprSlotBinderFuel actx false fuel ty body nodes
     | .share idx =>
       match idxShareSlotLookup actx.slots idx with
       | .plain ke => .ok ke nodes
-      | .v0 ke =>
-        match nodes with
-        | [] => .fail
-        | nd :: n1 =>
-          match nd with
-          | .share v =>
-            match v with
-            | 0 => .ok ke n1
-            | _ + 1 => .fail
-          | .never _ | .zero _ | .ifAllZero .. | .undecided _ => .fail
+      | .v0 ke => annotShareV0Slot ke nodes
       | .multi ves => annotShareMultiSlot ves nodes
       | .none => .fail
     | _ => annotateWExprSlotColdFuel actx fuel e nodes
+
+/-- Out-of-line application arm (`.app`) for `annotateWExprSlotFuel`, keeping `annotateWExprSlotFuel`
+strictly non-recursive on hot leaf/ref/share hits while `.app` runs in its own narrow 2-call chip. -/
+def annotateWExprSlotAppFuel
+    (actx : AnnotSlotCtx) :
+    Nat → WExpr → WExpr → List WBinderNode → AnnotRes
+  | 0, _, _, _ => .fail
+  | fuel + 1, f, a, nodes =>
+    match annotateWExprSlotFuel actx fuel f nodes with
+    | .fail => .fail
+    | .ok kf n1 =>
+      match annotateWExprSlotFuel actx fuel a n1 with
+      | .fail => .fail
+      | .ok ka n2 => .ok (.app kf ka) n2
+
+/-- Out-of-line binder arms (`.lam` / `.all`) for `annotateWExprSlotFuel`, keeping
+`wBinderNodeToMetaWith?` and binder-node destructuring out of the hot `.app` fast path. -/
+def annotateWExprSlotBinderFuel
+    (actx : AnnotSlotCtx) (isLam : Bool) :
+    Nat → WExpr → WExpr → List WBinderNode → AnnotRes
+  | 0, _, _, _ => .fail
+  | fuel + 1, ty, body, nodes =>
+    match nodes with
+    | [] => .fail
+    | nd :: n0 =>
+      match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
+      | none => .fail
+      | some mb =>
+        match annotateWExprSlotFuel actx fuel ty n0 with
+        | .fail => .fail
+        | .ok kt n1 =>
+          match annotateWExprSlotFuel actx fuel body n1 with
+          | .fail => .fail
+          | .ok kb n2 =>
+            match isLam with
+            | true => .ok (.lam kt kb mb) n2
+            | false => .ok (.forallE kt kb mb) n2
 
 /-- Out-of-line cold arms (`.sort`, `.recur`, `.prj`, `.nat`, `.str`, `.letE`) for
 `annotateWExprSlotFuel`. -/
@@ -4977,94 +5184,107 @@ def annotShareVariants (actx : AnnotSlotCtx) (se : WExpr) : VariantNodes → Var
     | .ok ke [] => .cons v ke tail
     | .ok _ (_ :: _) | .fail => tail
 
-/-- Build `IdxShareSlotTree` in ONE bottom-up pass over `sharing` (`0 .. S - 1`) against
-`sharedTree` (`binders.sharedTree`):
-- Binder-free entries (`vns = .nil`): converted ONCE via `convPlainSlotFuel` → `.plain ke`.
-- Single-variant `v = 0` binder-bearing entries (99.9%): annotated ONCE via
-  `annotateWExprSlotFuel` → `.v0 ke` (zero unannotated pass, zero `rawTree`, zero `hasBinderTree`).
-- Multi-variant or `v > 0` entries: annotated ONCE per variant → `.multi ves`. -/
-def buildShareSlotTreeAux
-    (conv : ConvCtx) (sharedTree : IdxBinderTree) (remapLarge : Bool) (indLvls : Nat)
-    (idx : Nat) (acc : IdxShareSlotTree) : List WExpr → IdxShareSlotTree
-  | [] => acc
-  | se :: rest =>
-    let slot : ShareSlot :=
-      match idxBinderLookup sharedTree idx with
-      | .nil =>
+/-- Convert one sharing entry `se` at `idx` into its `ShareSlot` against `acc`. -/
+def evalShareSlot
+    (acc : IdxShareSlotTree) (conv : ConvCtx) (sharedTree : IdxBinderTree)
+    (remapLarge : Bool) (indLvls : Nat) (idx : Nat) (se : WExpr) : ShareSlot :=
+  match idxBinderLookup sharedTree idx with
+  | .nil =>
+    match convPlainSlotFuel acc conv wExprDepthFuel se with
+    | some ke => .plain ke
+    | none => .none
+  | .cons v0 ns0 tail =>
+    match tail with
+    | .nil =>
+      match ns0 with
+      | [] =>
         match convPlainSlotFuel acc conv wExprDepthFuel se with
         | some ke => .plain ke
         | none => .none
-      | .cons v0 ns0 tail =>
-        match tail with
-        | .nil =>
-          match ns0 with
-          | [] =>
-            match convPlainSlotFuel acc conv wExprDepthFuel se with
-            | some ke => .plain ke
-            | none => .none
-          | _ :: _ =>
-            let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
-            match annotateWExprSlotFuel actx wExprDepthFuel se ns0 with
-            | .ok ke [] =>
-              match v0 with
-              | 0 => .v0 ke
-              | _ + 1 => .multi (.cons v0 ke .nil)
-            | .ok _ (_ :: _) | .fail => .none
-        | .cons _ _ _ =>
-          let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
-          let ves := annotShareVariants actx se (.cons v0 ns0 tail)
-          match ves with
-          | .nil => .none
-          | .cons _ _ _ => .multi ves
-    let nextAcc := match slot with
-      | .none => acc
-      | .plain _ | .v0 _ | .multi _ => idxShareSlotInsert acc idx slot
-    buildShareSlotTreeAux conv sharedTree remapLarge indLvls (Nat.succ idx) nextAcc rest
+      | _ :: _ =>
+        let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
+        match annotateWExprSlotFuel actx wExprDepthFuel se ns0 with
+        | .ok ke [] =>
+          match v0 with
+          | 0 => .v0 ke
+          | _ + 1 => .multi (.cons v0 ke .nil)
+        | .ok _ (_ :: _) | .fail => .none
+    | .cons _ _ _ =>
+      let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
+      let ves := annotShareVariants actx se (.cons v0 ns0 tail)
+      match ves with
+      | .nil => .none
+      | .cons _ _ _ => .multi ves
 
-/-- Filtered bottom-up `IdxShareSlotTree` builder converting ONLY sharing entries marked in
-`usedShare` (`O(|d.typ|)` for assumed `.thm`/`.opaq`/`.rPrj`/`.dPrj` constants). -/
+/-- Filtered `evalShareSlot`: skips sharing entries absent from `usedShare`. -/
+def evalShareSlotFiltered
+    (usedShare : IdxBoolTree) (acc : IdxShareSlotTree) (conv : ConvCtx) (sharedTree : IdxBinderTree)
+    (remapLarge : Bool) (indLvls : Nat) (idx : Nat) (se : WExpr) : ShareSlot :=
+  match idxBoolLookup usedShare idx with
+  | false => .none
+  | true => evalShareSlot acc conv sharedTree remapLarge indLvls idx se
+
+/-- Build 4-slot block `IdxShareSlotTree` in ONE bottom-up pass over `sharing` (`0 .. S - 1`),
+buffering up to 4 consecutive entries in `.withTail` and flushing ONE radix block every 4 entries. -/
+def buildShareSlotTreeAux
+    (conv : ConvCtx) (sharedTree : IdxBinderTree) (remapLarge : Bool) (indLvls : Nat)
+    (q idx : Nat) (rem : Quad) (tail : ShareSlot4) (base : IdxShareSlotTree) :
+    List WExpr → IdxShareSlotTree
+  | [] =>
+    match rem with
+    | .q0 => base
+    | .q1 | .q2 | .q3 => .withTail q tail base
+  | se :: rest =>
+    let acc :=
+      match rem with
+      | .q0 => base
+      | .q1 | .q2 | .q3 => .withTail q tail base
+    let slot := evalShareSlot acc conv sharedTree remapLarge indLvls idx se
+    match rem with
+    | .q3 =>
+      let tail' := shareSlot4Set tail .q3 slot
+      let base' := idxShareSlotBlockInsertFuel 17 base q tail'
+      buildShareSlotTreeAux conv sharedTree remapLarge indLvls
+        (Nat.succ q) (Nat.succ idx) .q0 emptyShareSlot4 base' rest
+    | .q0 | .q1 | .q2 =>
+      let tail' := shareSlot4Set tail rem slot
+      let rem' := match rem with | .q0 => .q1 | .q1 => .q2 | .q2 | .q3 => .q3
+      buildShareSlotTreeAux conv sharedTree remapLarge indLvls
+        q (Nat.succ idx) rem' tail' base rest
+
+/-- Filtered bottom-up 4-slot block `IdxShareSlotTree` builder converting ONLY sharing entries
+marked in `usedShare` (`O(|d.typ|)` for assumed `.thm`/`.opaq`/`.rPrj`/`.dPrj` constants). -/
 def buildShareSlotTreeFilteredAux
     (usedShare : IdxBoolTree)
     (conv : ConvCtx) (sharedTree : IdxBinderTree) (remapLarge : Bool) (indLvls : Nat)
-    (idx : Nat) (acc : IdxShareSlotTree) : List WExpr → IdxShareSlotTree
-  | [] => acc
+    (q idx : Nat) (rem : Quad) (hasAny : Bool) (tail : ShareSlot4) (base : IdxShareSlotTree) :
+    List WExpr → IdxShareSlotTree
+  | [] =>
+    match hasAny with
+    | false => base
+    | true => .withTail q tail base
   | se :: rest =>
-    let nextAcc : IdxShareSlotTree :=
-      match idxBoolLookup usedShare idx with
-      | false => acc
-      | true =>
-        let slot : ShareSlot :=
-          match idxBinderLookup sharedTree idx with
-          | .nil =>
-            match convPlainSlotFuel acc conv wExprDepthFuel se with
-            | some ke => .plain ke
-            | none => .none
-          | .cons v0 ns0 tail =>
-            match tail with
-            | .nil =>
-              match ns0 with
-              | [] =>
-                match convPlainSlotFuel acc conv wExprDepthFuel se with
-                | some ke => .plain ke
-                | none => .none
-              | _ :: _ =>
-                let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
-                match annotateWExprSlotFuel actx wExprDepthFuel se ns0 with
-                | .ok ke [] =>
-                  match v0 with
-                  | 0 => .v0 ke
-                  | _ + 1 => .multi (.cons v0 ke .nil)
-                | .ok _ (_ :: _) | .fail => .none
-            | .cons _ _ _ =>
-              let actx : AnnotSlotCtx := { slots := acc, conv, remapLarge, indLvls }
-              let ves := annotShareVariants actx se (.cons v0 ns0 tail)
-              match ves with
-              | .nil => .none
-              | .cons _ _ _ => .multi ves
-        match slot with
-        | .none => acc
-        | .plain _ | .v0 _ | .multi _ => idxShareSlotInsert acc idx slot
-    buildShareSlotTreeFilteredAux usedShare conv sharedTree remapLarge indLvls (Nat.succ idx) nextAcc rest
+    let acc :=
+      match hasAny with
+      | false => base
+      | true => .withTail q tail base
+    let slot := evalShareSlotFiltered usedShare acc conv sharedTree remapLarge indLvls idx se
+    let isSome := !shareSlotIsNone slot
+    let hasAny' := hasAny || isSome
+    let tail' := match isSome with
+      | true => shareSlot4Set tail rem slot
+      | false => tail
+    match rem with
+    | .q3 =>
+      let base' := match hasAny' with
+        | false => base
+        | true => idxShareSlotBlockInsertFuel 17 base q tail'
+      buildShareSlotTreeFilteredAux usedShare conv sharedTree remapLarge indLvls
+        (Nat.succ q) (Nat.succ idx) .q0 false emptyShareSlot4 base' rest
+    | .q0 | .q1 | .q2 =>
+      let rem' := match rem with | .q0 => .q1 | .q1 => .q2 | .q2 | .q3 => .q3
+      buildShareSlotTreeFilteredAux usedShare conv sharedTree remapLarge indLvls
+        q (Nat.succ idx) rem' hasAny' tail' base rest
 
 /-- Unboxed 2-word result of converting one root expression `r` of a `WConstant` with optional
 `BinderBlock` pre-annotation (3 constructors, `w = 2 ≤ 3`, zero ROM allocation):
@@ -5102,7 +5322,9 @@ def mkRootConvCtx (conv : ConvCtx) (blocks : List WBinderBlock)
   let binders := buildBinderTables blocks
   let slots := match sharing with
     | [] => .empty
-    | _ :: _ => buildShareSlotTreeAux conv binders.sharedTree remapLarge indLvls 0 .empty sharing
+    | _ :: _ =>
+      buildShareSlotTreeAux conv binders.sharedTree remapLarge indLvls
+        0 0 .q0 emptyShareSlot4 .empty sharing
   { actx := { slots, conv, remapLarge, indLvls }, rootTree := binders.rootTree, sharing }
 
 /-- Build filtered `RootConvCtx` once per assumed constant (`usedShare`-restricted bottom-up slots). -/
@@ -5112,7 +5334,8 @@ def mkRootConvCtxFiltered (usedShare : IdxBoolTree) (conv : ConvCtx) (blocks : L
   let slots := match sharing with
     | [] => .empty
     | _ :: _ =>
-      buildShareSlotTreeFilteredAux usedShare conv binders.sharedTree remapLarge indLvls 0 .empty sharing
+      buildShareSlotTreeFilteredAux usedShare conv binders.sharedTree remapLarge indLvls
+        0 0 .q0 false emptyShareSlot4 .empty sharing
   { actx := { slots, conv, remapLarge, indLvls }, rootTree := binders.rootTree, sharing }
 
 /-- Cold unannotated fallback (only reached when a binder-bearing root has no valid decided

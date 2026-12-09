@@ -1841,159 +1841,287 @@ private theorem splitQuad_eq_imp {a b : Nat}
   rw [hq, hr] at ha
   exact ha.symm.trans hb
 
-private theorem idxKeyLookup_node_succ (ev : Option (Key .anon)) (c0 c1 c2 c3 : IdxKeyTree) (j' : Nat) :
-    idxKeyLookup (.node ev c0 c1 c2 c3) (j' + 1) =
+private theorem idxKeyBlockLookup_node_succ (ev : Key4) (c0 c1 c2 c3 : IdxKeyTree) (j' : Nat) :
+    idxKeyBlockLookup (.node ev c0 c1 c2 c3) (j' + 1) =
       match (splitQuad j').r with
-      | .q0 => idxKeyLookup c0 (splitQuad j').q
-      | .q1 => idxKeyLookup c1 (splitQuad j').q
-      | .q2 => idxKeyLookup c2 (splitQuad j').q
-      | .q3 => idxKeyLookup c3 (splitQuad j').q := rfl
+      | .q0 => idxKeyBlockLookup c0 (splitQuad j').q
+      | .q1 => idxKeyBlockLookup c1 (splitQuad j').q
+      | .q2 => idxKeyBlockLookup c2 (splitQuad j').q
+      | .q3 => idxKeyBlockLookup c3 (splitQuad j').q := rfl
 
-private theorem idxKeyInsertFuel_empty_succ (fuel i' : Nat) (v : Key .anon) :
-    idxKeyInsertFuel (fuel + 1) .empty (i' + 1) v =
+private theorem idxKeyBlockInsertFuel_empty_succ (fuel i' : Nat) (b : Key4) :
+    idxKeyBlockInsertFuel (fuel + 1) .empty (i' + 1) b =
       match (splitQuad i').r with
-      | .q0 => .node none (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty .empty .empty
-      | .q1 => .node none .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty .empty
-      | .q2 => .node none .empty .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty
-      | .q3 => .node none .empty .empty .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) := rfl
+      | .q0 => .node emptyKey4 (idxKeyBlockInsertFuel fuel .empty (splitQuad i').q b) .empty .empty .empty
+      | .q1 => .node emptyKey4 .empty (idxKeyBlockInsertFuel fuel .empty (splitQuad i').q b) .empty .empty
+      | .q2 => .node emptyKey4 .empty .empty (idxKeyBlockInsertFuel fuel .empty (splitQuad i').q b) .empty
+      | .q3 => .node emptyKey4 .empty .empty .empty (idxKeyBlockInsertFuel fuel .empty (splitQuad i').q b) := rfl
 
-private theorem idxKeyInsertFuel_node_succ (fuel : Nat) (ev : Option (Key .anon))
-    (c0 c1 c2 c3 : IdxKeyTree) (i' : Nat) (v : Key .anon) :
-    idxKeyInsertFuel (fuel + 1) (.node ev c0 c1 c2 c3) (i' + 1) v =
+private theorem idxKeyBlockInsertFuel_node_succ (fuel : Nat) (ev : Key4)
+    (c0 c1 c2 c3 : IdxKeyTree) (i' : Nat) (b : Key4) :
+    idxKeyBlockInsertFuel (fuel + 1) (.node ev c0 c1 c2 c3) (i' + 1) b =
       match (splitQuad i').r with
-      | .q0 => .node ev (idxKeyInsertFuel fuel c0 (splitQuad i').q v) c1 c2 c3
-      | .q1 => .node ev c0 (idxKeyInsertFuel fuel c1 (splitQuad i').q v) c2 c3
-      | .q2 => .node ev c0 c1 (idxKeyInsertFuel fuel c2 (splitQuad i').q v) c3
-      | .q3 => .node ev c0 c1 c2 (idxKeyInsertFuel fuel c3 (splitQuad i').q v) := rfl
+      | .q0 => .node ev (idxKeyBlockInsertFuel fuel c0 (splitQuad i').q b) c1 c2 c3
+      | .q1 => .node ev c0 (idxKeyBlockInsertFuel fuel c1 (splitQuad i').q b) c2 c3
+      | .q2 => .node ev c0 c1 (idxKeyBlockInsertFuel fuel c2 (splitQuad i').q b) c3
+      | .q3 => .node ev c0 c1 c2 (idxKeyBlockInsertFuel fuel c3 (splitQuad i').q b) := rfl
 
-private theorem idxKeyLookup_idxKeyInsertFuel_same :
-    ∀ (fuel : Nat) (t : IdxKeyTree) (i : Nat) (v : Key .anon),
+private theorem idxKeyBlockLookup_idxKeyBlockInsertFuel_same :
+    ∀ (fuel : Nat) (t : IdxKeyTree) (i : Nat) (b : Key4),
       i < 4 ^ fuel →
-      idxKeyLookup (idxKeyInsertFuel (fuel + 1) t i v) i = some v
-  | 0, t, i, v, hi => by
+      idxKeyBlockLookup (idxKeyBlockInsertFuel (fuel + 1) t i b) i = b
+  | 0, t, i, b, hi => by
     have hi0 : i = 0 := by omega
     subst hi0
     cases t <;> rfl
-  | fuel + 1, t, 0, v, _ => by
+  | fuel + 1, t, 0, b, _ => by
     cases t <;> rfl
-  | fuel + 1, t, i' + 1, v, hi => by
+  | fuel + 1, t, i' + 1, b, hi => by
     have hqLt : (splitQuad i').q < 4 ^ fuel := by
       change i' / 4 < 4 ^ fuel
       have hpow : 4 ^ (fuel + 1) = 4 * 4 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
       omega
     cases t with
     | empty =>
-      rw [idxKeyInsertFuel_empty_succ]
+      rw [idxKeyBlockInsertFuel_empty_succ]
       cases hr : (splitQuad i').r <;>
-        (dsimp only; rw [idxKeyLookup_node_succ, hr]; dsimp only;
-         exact idxKeyLookup_idxKeyInsertFuel_same fuel .empty (splitQuad i').q v hqLt)
+        (dsimp only; rw [idxKeyBlockLookup_node_succ, hr]; dsimp only;
+         exact idxKeyBlockLookup_idxKeyBlockInsertFuel_same fuel .empty (splitQuad i').q b hqLt)
     | node ev c0 c1 c2 c3 =>
-      rw [idxKeyInsertFuel_node_succ]
+      rw [idxKeyBlockInsertFuel_node_succ]
       cases hr : (splitQuad i').r <;>
-        (dsimp only; rw [idxKeyLookup_node_succ, hr]; dsimp only;
-         exact idxKeyLookup_idxKeyInsertFuel_same fuel _ (splitQuad i').q v hqLt)
+        (dsimp only; rw [idxKeyBlockLookup_node_succ, hr]; dsimp only;
+         exact idxKeyBlockLookup_idxKeyBlockInsertFuel_same fuel _ (splitQuad i').q b hqLt)
 
-private theorem idxKeyLookup_idxKeyInsertFuel_ne :
-    ∀ (fuel : Nat) (t : IdxKeyTree) (i j : Nat) (v : Key .anon),
+private theorem idxKeyBlockLookup_idxKeyBlockInsertFuel_ne :
+    ∀ (fuel : Nat) (t : IdxKeyTree) (i j : Nat) (b : Key4),
       i ≠ j →
-      idxKeyLookup (idxKeyInsertFuel fuel t i v) j = idxKeyLookup t j
+      idxKeyBlockLookup (idxKeyBlockInsertFuel fuel t i b) j = idxKeyBlockLookup t j
   | 0, _, _, _, _, _ => rfl
   | fuel + 1, _, 0, 0, _, hne => absurd rfl hne
-  | fuel + 1, t, 0, j' + 1, v, _ => by
+  | fuel + 1, t, 0, j' + 1, b, _ => by
     cases t with
     | empty =>
-      change idxKeyLookup (.node (some v) .empty .empty .empty .empty) (j' + 1) = none
-      rw [idxKeyLookup_node_succ]
+      change idxKeyBlockLookup (.node b .empty .empty .empty .empty) (j' + 1) = emptyKey4
+      rw [idxKeyBlockLookup_node_succ]
       cases (splitQuad j').r <;> rfl
     | node ev c0 c1 c2 c3 =>
-      change idxKeyLookup (.node (some v) c0 c1 c2 c3) (j' + 1) =
-        idxKeyLookup (.node ev c0 c1 c2 c3) (j' + 1)
-      rw [idxKeyLookup_node_succ, idxKeyLookup_node_succ]
-  | fuel + 1, t, i' + 1, 0, v, _ => by
+      change idxKeyBlockLookup (.node b c0 c1 c2 c3) (j' + 1) =
+        idxKeyBlockLookup (.node ev c0 c1 c2 c3) (j' + 1)
+      rw [idxKeyBlockLookup_node_succ, idxKeyBlockLookup_node_succ]
+  | fuel + 1, t, i' + 1, 0, b, _ => by
     cases t with
     | empty =>
-      rw [idxKeyInsertFuel_empty_succ]
+      rw [idxKeyBlockInsertFuel_empty_succ]
       cases (splitQuad i').r <;> rfl
     | node ev c0 c1 c2 c3 =>
-      rw [idxKeyInsertFuel_node_succ]
+      rw [idxKeyBlockInsertFuel_node_succ]
       cases (splitQuad i').r <;> rfl
-  | fuel + 1, t, i' + 1, j' + 1, v, hne => by
+  | fuel + 1, t, i' + 1, j' + 1, b, hne => by
     have hne' : i' ≠ j' := fun h => hne (congrArg Nat.succ h)
     cases t with
     | empty =>
-      rw [idxKeyInsertFuel_empty_succ]
-      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyLookup_node_succ]; cases hj : (splitQuad j').r)
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      rw [idxKeyBlockInsertFuel_empty_succ]
+      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyBlockLookup_node_succ]; cases hj : (splitQuad j').r)
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel .empty _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel .empty _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel .empty _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel .empty _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
     | node ev c0 c1 c2 c3 =>
-      rw [idxKeyInsertFuel_node_succ, idxKeyLookup_node_succ]
-      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyLookup_node_succ]; cases hj : (splitQuad j').r)
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c0 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      rw [idxKeyBlockInsertFuel_node_succ, idxKeyBlockLookup_node_succ]
+      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyBlockLookup_node_succ]; cases hj : (splitQuad j').r)
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel c0 _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c1 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel c1 _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c2 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel c2 _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
       · rfl
       · rfl
       · rfl
       · rfl
-      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c3 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne fuel c3 _ _ b (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
 
-private theorem idxKeyLookup_buildRefKeysTreeWithAux_lt (rt : WRoleTable) (mk : AddrModelTrie) :
-    ∀ (base : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (j : Nat),
-      j < base →
-      idxKeyLookup (buildRefKeysTreeWithAux rt mk base acc refs) j = idxKeyLookup acc j
+private theorem splitQuad_four_mul_q (q : Nat) : (splitQuad (4 * q)).q = q := by
+  change (4 * q) / 4 = q; omega
+
+private theorem splitQuad_four_mul_r (q : Nat) : (splitQuad (4 * q)).r = Quad.q0 := by
+  have hm : (4 * q) % 4 = 0 := by omega
+  change (match (4 * q) % 4 with | 0 => Quad.q0 | 1 => Quad.q1 | 2 => Quad.q2 | _ => Quad.q3) = Quad.q0
+  rw [hm]; rfl
+
+private theorem splitQuad_four_mul_add1_q (q : Nat) : (splitQuad (4 * q + 1)).q = q := by
+  change (4 * q + 1) / 4 = q; omega
+
+private theorem splitQuad_four_mul_add1_r (q : Nat) : (splitQuad (4 * q + 1)).r = Quad.q1 := by
+  have hm : (4 * q + 1) % 4 = 1 := by omega
+  change (match (4 * q + 1) % 4 with | 0 => Quad.q0 | 1 => Quad.q1 | 2 => Quad.q2 | _ => Quad.q3) = Quad.q1
+  rw [hm]; rfl
+
+private theorem splitQuad_four_mul_add2_q (q : Nat) : (splitQuad (4 * q + 2)).q = q := by
+  change (4 * q + 2) / 4 = q; omega
+
+private theorem splitQuad_four_mul_add2_r (q : Nat) : (splitQuad (4 * q + 2)).r = Quad.q2 := by
+  have hm : (4 * q + 2) % 4 = 2 := by omega
+  change (match (4 * q + 2) % 4 with | 0 => Quad.q0 | 1 => Quad.q1 | 2 => Quad.q2 | _ => Quad.q3) = Quad.q2
+  rw [hm]; rfl
+
+private theorem splitQuad_four_mul_add3_q (q : Nat) : (splitQuad (4 * q + 3)).q = q := by
+  change (4 * q + 3) / 4 = q; omega
+
+private theorem splitQuad_four_mul_add3_r (q : Nat) : (splitQuad (4 * q + 3)).r = Quad.q3 := by
+  have hm : (4 * q + 3) % 4 = 3 := by omega
+  change (match (4 * q + 3) % 4 with | 0 => Quad.q0 | 1 => Quad.q1 | 2 => Quad.q2 | _ => Quad.q3) = Quad.q3
+  rw [hm]; rfl
+
+private theorem idxKeyBlockLookup_buildRefKeysTreeWithAux_lt (rt : WRoleTable) (mk : AddrModelTrie) :
+    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (j : Nat),
+      j < q →
+      idxKeyBlockLookup (buildRefKeysTreeWithAux rt mk q acc refs) j = idxKeyBlockLookup acc j
   | _, _, [], _, _ => rfl
-  | base, acc, a :: rest, j, hlt => by
+  | q, acc, [_], j, hlt => by
     unfold buildRefKeysTreeWithAux
-    rw [idxKeyLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ base) _ rest j (by omega)]
-    exact idxKeyLookup_idxKeyInsertFuel_ne 17 acc base j _ (by omega)
+    exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne 17 acc q j _ (by omega)
+  | q, acc, [_, _], j, hlt => by
+    unfold buildRefKeysTreeWithAux
+    exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne 17 acc q j _ (by omega)
+  | q, acc, [_, _, _], j, hlt => by
+    unfold buildRefKeysTreeWithAux
+    exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne 17 acc q j _ (by omega)
+  | q, acc, _ :: _ :: _ :: _ :: rest, j, hlt => by
+    unfold buildRefKeysTreeWithAux
+    rw [idxKeyBlockLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ q) _ rest j (by omega)]
+    exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne 17 acc q j _ (by omega)
 
 private theorem idxKeyLookup_buildRefKeysTreeWithAux (rt : WRoleTable) (mk : AddrModelTrie) :
-    ∀ (base : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (k : Nat) (a : DigestWords),
-      refs[k]? = some a → base + k < 4 ^ 16 →
-      idxKeyLookup (buildRefKeysTreeWithAux rt mk base acc refs) (base + k) =
+    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (k : Nat) (a : DigestWords),
+      refs[k]? = some a → q + k / 4 < 4 ^ 16 →
+      idxKeyLookup (buildRefKeysTreeWithAux rt mk q acc refs) (4 * q + k) =
         some (keyOfAddrWith rt mk a)
   | _, _, [], _, _, h, _ => nomatch h
-  | base, acc, hd :: tl, 0, a, h, hlt => by
+  | q, acc, [a0], 0, a, h, hlt => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
     subst h
     rw [Nat.add_zero]
-    unfold buildRefKeysTreeWithAux
-    rw [idxKeyLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ base) _ tl base (Nat.lt_succ_self base)]
-    exact idxKeyLookup_idxKeyInsertFuel_same 16 acc base _ (by omega)
-  | base, acc, hd :: tl, k + 1, a, h, hlt => by
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_q, splitQuad_four_mul_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | _, _, [_], _ + 1, _, h, _ => nomatch h
+  | q, acc, [a0, a1], 0, a, h, hlt => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    rw [Nat.add_zero]
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_q, splitQuad_four_mul_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, [a0, a1], 1, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add1_q, splitQuad_four_mul_add1_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | _, _, [_, _], _ + 2, _, h, _ => nomatch h
+  | q, acc, [a0, a1, a2], 0, a, h, hlt => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    rw [Nat.add_zero]
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_q, splitQuad_four_mul_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, [a0, a1, a2], 1, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add1_q, splitQuad_four_mul_add1_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, [a0, a1, a2], 2, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add2_q, splitQuad_four_mul_add2_r]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | _, _, [_, _, _], _ + 3, _, h, _ => nomatch h
+  | q, acc, a0 :: a1 :: a2 :: a3 :: rest, 0, a, h, hlt => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    rw [Nat.add_zero]
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_q, splitQuad_four_mul_r]
+    rw [idxKeyBlockLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ q) _ rest q (Nat.lt_succ_self q)]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, a0 :: a1 :: a2 :: a3 :: rest, 1, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add1_q, splitQuad_four_mul_add1_r]
+    rw [idxKeyBlockLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ q) _ rest q (Nat.lt_succ_self q)]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, a0 :: a1 :: a2 :: a3 :: rest, 2, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add2_q, splitQuad_four_mul_add2_r]
+    rw [idxKeyBlockLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ q) _ rest q (Nat.lt_succ_self q)]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, a0 :: a1 :: a2 :: a3 :: rest, 3, a, h, hlt => by
+    simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    unfold buildRefKeysTreeWithAux idxKeyLookup
+    dsimp only
+    rw [splitQuad_four_mul_add3_q, splitQuad_four_mul_add3_r]
+    rw [idxKeyBlockLookup_buildRefKeysTreeWithAux_lt rt mk (Nat.succ q) _ rest q (Nat.lt_succ_self q)]
+    rw [idxKeyBlockLookup_idxKeyBlockInsertFuel_same 16 acc q _ (by omega)]
+    rfl
+  | q, acc, a0 :: a1 :: a2 :: a3 :: rest, k + 4, a, h, hlt => by
     simp only [List.getElem?_cons_succ] at h
     unfold buildRefKeysTreeWithAux
-    rw [show base + (k + 1) = Nat.succ base + k by omega]
-    exact idxKeyLookup_buildRefKeysTreeWithAux rt mk (Nat.succ base) _ tl k a h (by omega)
+    rw [show 4 * q + (k + 4) = 4 * Nat.succ q + k by omega]
+    exact idxKeyLookup_buildRefKeysTreeWithAux rt mk (Nat.succ q) _ rest k a h (by omega)
 
 private theorem buildRefKeysTreeWithAux_empty (rt : WRoleTable) :
-    ∀ (base : Nat) (acc : IdxKeyTree) (refs : List DigestWords),
-      buildRefKeysTreeWithAux rt .empty base acc refs =
-        buildRefKeysTreeAux rt base acc refs
+    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List DigestWords),
+      buildRefKeysTreeWithAux rt .empty q acc refs =
+        buildRefKeysTreeAux rt q acc refs
   | _, _, [] => rfl
-  | base, _, _ :: rest => buildRefKeysTreeWithAux_empty rt (Nat.succ base) _ rest
+  | _, _, [_] => rfl
+  | _, _, [_, _] => rfl
+  | _, _, [_, _, _] => rfl
+  | q, _, _ :: _ :: _ :: _ :: rest => buildRefKeysTreeWithAux_empty rt (Nat.succ q) _ rest
 
 /-- Exact lookup in `buildRefKeysTreeWith rt mk refs` at any reference index `rIdx < 4 ^ 16`. -/
 theorem idxKeyLookup_buildRefKeysTreeWith (rt : WRoleTable) (mk : AddrModelTrie)
@@ -2008,7 +2136,7 @@ theorem idxKeyLookup_buildRefKeysTreeWith (rt : WRoleTable) (mk : AddrModelTrie)
     | leaf _ _ | branch _ _ _ _ | bucket _ => rfl
   rw [hEq]
   have h := idxKeyLookup_buildRefKeysTreeWithAux rt mk 0 .empty refs rIdx a hMem (by omega)
-  simpa only [Nat.zero_add] using h
+  simpa only [Nat.mul_zero, Nat.zero_add] using h
 
 private theorem convertRootUnannotFallback_ref_nil (conv : ConvCtx) (sharing : List WExpr)
     {rIdx : Nat} {k : Key .anon} (hRef : idxKeyLookup conv.refKeysTree rIdx = some k) :
@@ -2039,7 +2167,7 @@ private theorem convertRootSlotCtx_ref_nil_cases (rctx : RootConvCtx) (rootIdx r
   | some rootNodes =>
     dsimp only
     rw [hf]
-    unfold annotateWExprSlotFuel
+    unfold annotateWExprSlotFuel annotateWExprSlotRef
     dsimp only
     rw [hRef]
     dsimp only [resolveUnivIdxsTree]
@@ -2843,7 +2971,7 @@ theorem consumer_no_False_hyps_satisfiable :
     intro lvls hlt
     unfold witnessFalseConstBytes
     rw [byteListOfByteArray_ofByteList (witnessFalseConstBytes_ok hlt)]
-    obtain ⟨f, hf⟩ : ∃ f, wireParseFuel = f + 1 := ⟨wireParseFuel - 1, by decide⟩
+    obtain ⟨f, hf⟩ : ∃ f, wireParseFuel = f + 2 := ⟨wireParseFuel - 2, by decide⟩
     unfold parseWConstantWithRefs
     dsimp only
     rw [hf]
@@ -2865,7 +2993,7 @@ theorem consumer_no_False_hyps_satisfiable :
       unfold parseAddrWordsList
       rw [parseAddrWords_prependDigestWords hZeroOk]
       rfl
-    have hExpr : parseWExprFuel (f + 1) emptyWConstRefs
+    have hExpr : parseWExprFuel (f + 2) emptyWConstRefs
         (.cons 32 (.cons 0 (.cons 0 (.cons 1
           (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))))))) =
         { ok := true, val := .ref 0 .nil,
@@ -2878,10 +3006,10 @@ theorem consumer_no_False_hyps_satisfiable :
         fun _ => rfl
       rw [hT32]
       dsimp only
-      unfold parseWRef
+      unfold parseWExprWarmFuel parseWRef
       rw [hN0 0 _ (by decide)]
       rfl
-    have hInfo : parseWConstInfo (f + 1) emptyWConstRefs
+    have hInfo : parseWConstInfo (f + 2) emptyWConstRefs
         (.cons 210 (.cons 0 (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
           (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))))) =
         { ok := true,
@@ -2900,7 +3028,7 @@ theorem consumer_no_False_hyps_satisfiable :
       rw [hExpr]
       rfl
     have hShare : ∀ (rAcc : WConstRefs) (s : ByteList),
-        parseWExprListFuel (f + 1) 0 rAcc s =
+        parseWExprListFuel (f + 2) 0 rAcc s =
         { ok := true, vals := [], refs := rAcc, rest := s } := by
       intro rAcc s
       unfold parseWExprListFuel

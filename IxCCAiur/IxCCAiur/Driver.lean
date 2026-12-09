@@ -2262,6 +2262,7 @@ specialisations and workers of one (and past `fuel` links). -/
 def binderSources : Nat → IxCC.Key.GKey → Nat → Option (List BinderSource × Nat)
   | 0, _, _ => none
   | _ + 1, .const _ _, n | _ + 1, .byName _ _, n => some ((List.range n).map .param, n)
+  | fuel + 1, .spec g [], n => binderSources fuel g n
   | fuel + 1, .spec g args, _ => do
     let (inner, base) ← binderSources fuel g args.length
     let mapped ← inner.mapM fun s =>
