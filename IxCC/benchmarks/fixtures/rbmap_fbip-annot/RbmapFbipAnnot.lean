@@ -66,7 +66,7 @@ def ins (kx : Nat) (vx : Bool) (@[unique] z : Tree.Zipper) : Tree → @[unique] 
      else if kx > ky then ins kx vx (.nodeR c a ky vy z) b
      else rebuild (.node c a kx vx b) z)
 
-def insert (k : Nat) (v : Bool) (t : Tree) : Tree :=
+def insert (k : Nat) (v : Bool) (@[unique] t : Tree) : @[unique] Tree :=
   ins k v .done t
 
 def mkMapAux (n : Nat) (@[unique] m : Tree) : @[unique] Tree :=
