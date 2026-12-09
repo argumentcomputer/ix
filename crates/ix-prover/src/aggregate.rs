@@ -3182,7 +3182,7 @@ mod tests {
       node_count: nodes,
       id_count: ids,
       lookup_count: lookups,
-      tlimb_count: 18 + 7 * sys.circuits.len(),
+      tlimb_count: 19 + 7 * sys.circuits.len(),
       preprocessed_commit: sys
         .preprocessed_commit
         .as_ref()

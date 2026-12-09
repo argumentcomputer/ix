@@ -39,6 +39,37 @@ const ASSERT_VK_DIGEST_CALLERS: [&str; 3] = [
   "Aggregation::aggr_range_root",
 ];
 
+/// `tlimb_values` rows whose value `MultiStark.FixedIxvmKey.buildTlimbs` fixes
+/// independently of the verifying key: the seed head `3, 2, 0, 1`, the
+/// stage-1 pinning limb (the only value `SystemDeserialize::read_sys_params`
+/// accepts), and the `observe_shape` prefix `3, 2`.
+const CONST_TLIMBS: [(usize, u64, &str); 7] = [
+  (0, 3, "seed extension degree"),
+  (1, 2, "seed modulus tag"),
+  (2, 0, "seed constant 0"),
+  (3, 1, "seed constant 1"),
+  (11, 1, "stage-1 pinning"),
+  (12, 3, "shape extension degree"),
+  (13, 2, "shape modulus tag"),
+];
+
+/// Index of the first per-circuit shape limb in `tlimb_values`.
+const SHAPE_TLIMB_BASE: usize = 19;
+
+/// Names of the 7 per-circuit shape limbs, in `circuitShapeLimbs` order.
+const SHAPE_LIMB_NAMES: [&str; 7] = [
+  "constraint_count",
+  "max_constraint_degree",
+  "preprocessed_height",
+  "preprocessed_width",
+  "main_width",
+  "stage_2_width",
+  "lookup_group_size",
+];
+
+/// Extension degree baked into every accepted key (`parseIxvmKey` requires 3).
+const EXT_DEGREE: u64 = 3;
+
 const DIGEST_MSG_PREFIX: &str = "fixed ixvm vk: digest word ";
 const DIGEST_MSG_SUFFIX: &str = " mismatch";
 
@@ -63,7 +94,8 @@ pub struct FixedIxvmKeyInfo {
   pub id_count: usize,
   /// Number of flattened lookups baked into `FixedIxvmKey::lookup_values`.
   pub lookup_count: usize,
-  /// Number of transcript seed/shape limbs baked into `FixedIxvmKey::tlimb_values`.
+  /// Number of transcript seed/shape limbs baked into `FixedIxvmKey::tlimb_values`
+  /// (`19 + 7 * circuit_count`).
   pub tlimb_count: usize,
   /// Preprocessed commitment cap root baked into `FixedIxvmKey::prep_cap_values`
   /// (`Some([u8; 32])` when `HAS_COMMIT == 1`, `None` when `HAS_COMMIT == 0`).
@@ -81,6 +113,22 @@ impl FixedIxvmKeyInfo {
   ///   whose tables and all three `assert_vk_digest` sites are mutually consistent.
   /// - `Err(_)` (fail-closed) if any `FixedIxvmKey` marker is present but required
   ///   maps, table shapes, or `DIGEST_0..7` assertions are missing or inconsistent.
+  ///
+  /// `tlimb_values` must have the `buildTlimbs` layout of `19 + 7 * n` rows:
+  /// - rows 0-3 are `3, 2, 0, 1`, row 11 (stage-1 pinning) is `1`, and rows
+  ///   12-13 are `3, 2`;
+  /// - rows 4-10 (parameters) and 14-17 (`system.vk_digest`) are decoded into
+  ///   [`Self::params`] and [`Self::system_vk_digest`] for
+  ///   [`Self::verify_against_vk`];
+  /// - row 18 equals the `circuit_values` row count `n`;
+  /// - rows `19 + 7 * i ..` equal `circuitShapeLimbs` recomputed from
+  ///   `circuit_values[i]` (`constraint_count = zero_count + stage_2_width`,
+  ///   with `stage_2_width = max 1 ⌈lookup_count / k⌉ * 3` also required of
+  ///   the `circuit_values` row itself).
+  ///
+  /// The shape limbs are thereby tied to `circuit_values`, not to a verifying
+  /// key: [`Self`] keeps only aggregate counts of the tables, so
+  /// [`Self::verify_against_vk`] cannot compare individual circuits.
   pub fn detect(program: &Program<u64>) -> Result<Option<Self>, String> {
     let has_marker =
       program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
@@ -150,6 +198,31 @@ impl FixedIxvmKeyInfo {
       ));
     }
 
+    for (row, expected, label) in CONST_TLIMBS {
+      let val = decode_u64_limb(&tlimb_vals.rows[row], label)?;
+      if val != expected {
+        return Err(format!(
+          "fixed ixvm vk: tlimb_values[{row}] ({label}) is {val}, expected {expected}"
+        ));
+      }
+    }
+
+    for (ci, circuit_row) in circuit_vals.rows.iter().enumerate() {
+      let expected = shape_limbs_from_circuit_row(ci, circuit_row)?;
+      let base = SHAPE_TLIMB_BASE + 7 * ci;
+      for (j, (&want, name)) in
+        expected.iter().zip(SHAPE_LIMB_NAMES).enumerate()
+      {
+        let row = base + j;
+        let got = decode_u64_limb(&tlimb_vals.rows[row], name)?;
+        if got != want {
+          return Err(format!(
+            "fixed ixvm vk: tlimb_values[{row}] (circuit {ci} {name}) is {got}, but circuit_values[{ci}] implies {want}"
+          ));
+        }
+      }
+    }
+
     let mut canonical_words: Option<[u32; 8]> = None;
     for caller in ASSERT_VK_DIGEST_CALLERS {
       let words = extract_asserted_digest_words(program, caller)?;
@@ -204,9 +277,16 @@ impl FixedIxvmKeyInfo {
   }
 
   /// Fail-closed verification that `ixvm_vk_bytes` (Protocol v6 serialized
-  /// verifying key) matches both [`Self::vk_digest`] and every baked-in table
-  /// dimension and header field (`system.vk_digest`, parameters, circuit count,
-  /// node count, id count, lookup count, and preprocessed-commit presence).
+  /// verifying key) matches [`Self::vk_digest`], `system.vk_digest`
+  /// (`tlimb_values` rows 14-17), the 7 parameters (rows 4-10), the circuit
+  /// count (row 18 and `circuit_values`), the preprocessed commitment root,
+  /// and the total node, id, and lookup table sizes.
+  ///
+  /// Not compared against the key: the per-circuit `circuit_values` rows and
+  /// the per-circuit shape limbs (rows `19..`), nor the contents of the node,
+  /// id, and lookup tables. [`Self::detect`] only requires those shape limbs to
+  /// agree with `circuit_values`, and the rows that do not depend on the key
+  /// (0-3, 11, 12-13) to hold their fixed values.
   pub fn verify_against_vk(&self, ixvm_vk_bytes: &[u8]) -> Result<(), String> {
     let actual_digest = *blake3::hash(ixvm_vk_bytes).as_bytes();
     if actual_digest != self.vk_digest {
@@ -352,6 +432,65 @@ fn decode_u64_limb(row: &[u64], label: &str) -> Result<u64, String> {
     })?;
   }
   Ok(u64::from_le_bytes(bytes))
+}
+
+/// `SysCircuitData.stage2Width`: `max 1 ⌈lookups / max 1 k⌉ * EXT_DEGREE`.
+fn stage2_width(lookups: u64, group_size: u64) -> Option<u64> {
+  lookups.div_ceil(group_size.max(1)).max(1).checked_mul(EXT_DEGREE)
+}
+
+/// The 7 `circuitShapeLimbs` values implied by one 13-field
+/// `FixedIxvmKey::circuit_values` row
+/// `[node_base, node_count, zero_base, zero_count, max_degree, lookup_base,
+///   lookup_count, lookup_group_size, main_width, preprocessed_width,
+///   preprocessed_height, stage_2_width, prep_index_plus_1]`,
+/// after requiring that its `stage_2_width` matches `stage2Width`.
+fn shape_limbs_from_circuit_row(
+  ci: usize,
+  row: &[u64],
+) -> Result<[u64; 7], String> {
+  let &[
+    _node_base,
+    _node_count,
+    _zero_base,
+    zero_count,
+    max_degree,
+    _lookup_base,
+    lookup_count,
+    group_size,
+    main_width,
+    prep_width,
+    prep_height,
+    s2w,
+    _prep_index_plus_1,
+  ] = row
+  else {
+    return Err(format!(
+      "fixed ixvm vk: circuit_values[{ci}] has width {}, expected 13",
+      row.len()
+    ));
+  };
+  let expected_s2w =
+    stage2_width(lookup_count, group_size).ok_or_else(|| {
+      format!("fixed ixvm vk: circuit_values[{ci}] stage_2_width overflow")
+    })?;
+  if s2w != expected_s2w {
+    return Err(format!(
+      "fixed ixvm vk: circuit_values[{ci}] stage_2_width {s2w} disagrees with {lookup_count} lookups in groups of {group_size} (expected {expected_s2w})"
+    ));
+  }
+  let constraint_count = zero_count.checked_add(s2w).ok_or_else(|| {
+    format!("fixed ixvm vk: circuit_values[{ci}] constraint_count overflow")
+  })?;
+  Ok([
+    constraint_count,
+    max_degree,
+    prep_height,
+    prep_width,
+    main_width,
+    s2w,
+    group_size,
+  ])
 }
 
 fn parse_digest_word_message(msg: &str) -> Option<usize> {
@@ -991,7 +1130,40 @@ mod tests {
     bad_prep.tables[11].rows = vec![vec![0; 8], vec![0; 8]];
     assert!(FixedIxvmKeyInfo::detect(&bad_prep).is_err());
 
-    // 7. Tampered `tlimb_values` circuit count or `system_vk_digest` rejected.
+    // 7. Every key-independent constant row must hold its `buildTlimbs` value.
+    for (row, expected, label) in CONST_TLIMBS {
+      let mut bad_const = base.clone();
+      bad_const.tables[9].rows[row] = u64_limb(expected ^ 4);
+      let err = FixedIxvmKeyInfo::detect(&bad_const).unwrap_err();
+      assert!(err.contains(&format!("tlimb_values[{row}] ({label})")), "{err}");
+    }
+
+    // 8. Stage-1 pinning limb other than 1 (e.g. an unpinned key's 0).
+    let mut unpinned = base.clone();
+    unpinned.tables[9].rows[11] = u64_limb(0);
+    let err = FixedIxvmKeyInfo::detect(&unpinned).unwrap_err();
+    assert!(err.contains("tlimb_values[11] (stage-1 pinning)"), "{err}");
+
+    // 9. Each shape limb of the last circuit must match `circuit_values`.
+    let last = base.tables[7].rows.len() - 1;
+    for (j, name) in SHAPE_LIMB_NAMES.iter().enumerate() {
+      let row = SHAPE_TLIMB_BASE + 7 * last + j;
+      let mut bad_shape = base.clone();
+      bad_shape.tables[9].rows[row][0] ^= 1;
+      let err = FixedIxvmKeyInfo::detect(&bad_shape).unwrap_err();
+      assert!(
+        err.contains(&format!("tlimb_values[{row}] (circuit {last} {name})")),
+        "{err}"
+      );
+    }
+
+    // 10. `circuit_values` stage-2 width inconsistent with its lookup count.
+    let mut bad_s2w = base.clone();
+    bad_s2w.tables[7].rows[0][11] += EXT_DEGREE;
+    let err = FixedIxvmKeyInfo::detect(&bad_s2w).unwrap_err();
+    assert!(err.contains("circuit_values[0] stage_2_width"), "{err}");
+
+    // 11. Tampered `tlimb_values` circuit count or `system_vk_digest` rejected.
     let mut bad_tlimb = base;
     bad_tlimb.tables[9].rows[14][0] ^= 1;
     let info = FixedIxvmKeyInfo::detect(&bad_tlimb).unwrap().unwrap();
