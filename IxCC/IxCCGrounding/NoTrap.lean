@@ -1381,7 +1381,7 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     simp only [hr, ↓reduceIte]
     obtain ⟨Y, hY⟩ := hdv ρk hctx
     exact ihb _ ρk (mentions_let_body hcs) hlv (.some (.val (.irr hlv henv htc hY)) hY henv) hctx
-  | @letDead σ Γ nonDep m r ty v b e hz hb ihb =>
+  | @letDead σ Γ nonDep m r ty v b e hz hb _ ihb =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     split
@@ -1392,7 +1392,7 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨x, _, hb'⟩
       · exact hDead _ _ _ _ _ _ _ _ _ _ _ _ ρ ρk hz hb hi' hcs hlv henv hctx h
       · exact ihb _ ρk (mentions_let_body hcs) hlv (.none henv) hctx hb'
-  | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam ihv _ =>
+  | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam _ ihv _ =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
@@ -1404,7 +1404,8 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       intro htrap
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨_, _, hb⟩
       · obtain ⟨XA, x, hA, hx⟩ :=
-          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk (.letClo hsub hrv hiv hlam) hr hctx
+          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
+            (.letClo hsub hrv hiv hlam (fun h => nomatch h)) hr hctx
         exact ihv hr ρ (push x ρk) (mentions_let_val hcs) hlv (relEnv_liftAll x henv)
           (hctx' XA x hA hx) h
       · rw [IxCC.Src.eval_lam] at hb
@@ -1477,7 +1478,7 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     simp only [hr, ↓reduceIte]
     obtain ⟨Y, hY⟩ := hdv ρk hctx
     exact ihb _ ρk (mentions_let_body hcs) hlv (.some (.val (.irrDen hY)) hY henv) hctx
-  | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hlam ihv _ =>
+  | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hlam _ ihv _ =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]
     have hctx' : ∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA →
@@ -1489,7 +1490,8 @@ theorem eval_stepNT_of (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       intro htrap
       rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨_, _, hb⟩
       · obtain ⟨XA, x, hA, hx⟩ :=
-          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk (.letCloDen hsub hrv hlam) hr hctx
+          hClo _ _ _ σ Γ nonDep m r ty v bz d body A b' mb ρk
+            (.letCloDen hsub hrv hlam (fun h => nomatch h)) hr hctx
         exact ihv hr ρ (push x ρk) (mentions_let_val hcs) hlv (relEnv_liftAll x henv)
           (hctx' XA x hA hx) h
       · rw [IxCC.Src.eval_lam] at hb

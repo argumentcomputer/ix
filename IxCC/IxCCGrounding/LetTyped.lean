@@ -1,4 +1,5 @@
 import IxCC.Ground.LetTyped
+import IxCC.Ground.StrictLetsL
 import IxCCGrounding.Direct.Sound
 import IxCCGrounding.GradedHead
 import IxCCGrounding.BigNatRoot
@@ -1111,7 +1112,23 @@ section RunsL
 
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
 
-theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat}
+/-- What strict mode asks of a Route M run term's `let`s (`IxCC.Ground.StrictLetsL`); nothing when
+lax. -/
+def StrictLetsOkL (env : KEnv) (strict : Bool) (t : Term) (e : KExpr) : Prop :=
+  strict = true → (∀ v ∈ strictDeadsL t e, deadInertB v = true) ∧
+    ∀ A ∈ strictCloDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A
+
+theorem StrictLetsOkL.sub {strict : Bool} {t t' : Term} {e e' : KExpr}
+    (h : StrictLetsOkL env strict t e) (hd : ∀ v ∈ strictDeadsL t' e', v ∈ strictDeadsL t e)
+    (hc : ∀ A ∈ strictCloDomsL t' e', A ∈ strictCloDomsL t e) : StrictLetsOkL env strict t' e' :=
+  fun hs => ⟨fun v hv => (h hs).1 v (hd v hv), fun A hA => (h hs).2 A (hc A hA)⟩
+
+theorem mem_append4 {α : Type _} {a b c d l : List α} {x : α} (h : x ∈ l) :
+    x ∈ a ++ (b ++ (c ++ (d ++ l))) :=
+  List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ h)))
+
+/-- Route M's construction of `RunsS`, strict where the `let`s meet `StrictLetsOkL`. -/
+theorem runs_of_corrLS {strict : Bool} {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat}
     {Ok' : CId → Levels → Prop} {σ : Sig} {t : Term} {e : KExpr} (hc : TermCorrL κ lps σ t e) :
     ∀ {P : List IxCC.Src.Profile} {Γ : List KExpr}, IxCC.Src.profileOf ls ∈ P →
       DenotesIn M φ Γ e →
@@ -1120,21 +1137,23 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
       (∀ A ∈ witDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A) →
       (∀ site ∈ letTypedSitesP P Γ t e, IxCC.Src.profileOf ls ∈ site.profs →
         DenotesIn M φ site.ctx site.expr) →
-      Runs M κ Ok' lps ls φ σ Γ t e := by
+      StrictLetsOkL env strict t e →
+      RunsS strict M κ Ok' lps ls φ σ Γ t e := by
   induction hc with
-  | var h => intro _ _ _ _ _ _ _ _; exact .var h
-  | sort hu => intro _ _ _ _ _ _ _ _; exact .sort hu
+  | var h => intro _ _ _ _ _ _ _ _ _; exact .var h
+  | sort hu => intro _ _ _ _ _ _ _ _ _; exact .sort hu
   | const hlen hu =>
-    intro _ _ _ hd _ hok _ _
+    intro _ _ _ hd _ hok _ _ _
     exact .const (.const hlen hu) (hok _ _ (by simp [evalConsts])) hd
   | @app σ f a m r f' a' hf ha ihf iha =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     refine .appDen
       (ihf hP (denotesIn_app_left hd)
         (fun s h => hs s (by simp [evalSitesL, h]))
         (fun d us h => hok d us (by simp [evalConsts, h]))
         (fun A h => hw A (by simp [witDomsL, h]))
-        (fun site hsm => hlt site (by simp only [letTypedSitesP, List.mem_append]; exact Or.inl hsm)))
+        (fun site hsm => hlt site (by simp only [letTypedSitesP, List.mem_append]; exact Or.inl hsm))
+        (hst.sub (fun v h => List.mem_append_left _ h) (fun A h => List.mem_append_left _ h)))
       (fun hr => by
         obtain ⟨hP', hne⟩ := mem_filter_irr (r := r) hP (by simp [hr])
         exact iha hP' (denotesIn_app_right hd)
@@ -1143,30 +1162,33 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
           (fun A h => hw A (by simp [witDomsL, h]))
           (fun site hsm => hlt site (by
             simp only [letTypedSitesP, List.mem_append, hne, Bool.false_eq_true, ↓reduceIte]
-            exact Or.inr hsm)))
+            exact Or.inr hsm))
+          (hst.sub (fun v h => List.mem_append_right _ h) (fun A h => List.mem_append_right _ h)))
       (fun _ => denotesIn_app_right hd)
       (hs (Γ, f', a') (by simp [evalSitesL]))
   | @lam σ b d body d' body' mb _ _ _ ihb =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     exact .lamDen
       (ihb hP (denotesIn_lam_body hd)
         (fun s h => hs s (by simpa [evalSitesL] using h))
         (fun d us h => hok d us (by simpa [evalConsts] using h))
         (fun A h => hw A (by simpa [witDomsL] using h))
-        (fun site hsm => hlt site (by simpa [letTypedSitesP] using hsm))) hd
-  | pi _ _ => intro _ _ _ hd _ _ _ _; exact .piDen hd
+        (fun site hsm => hlt site (by simpa [letTypedSitesP] using hsm))
+        (hst.sub (fun v h => h) (fun A h => h))) hd
+  | pi _ _ => intro _ _ _ hd _ _ _ _ _; exact .piDen hd
   | @proj σ s i e e' _ ih =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     exact .proj
       (ih hP (denotesIn_proj hd)
         (fun s h => hs s (by simpa [evalSitesL] using h))
         (fun d us h => hok d us (by simpa [evalConsts] using h))
         (fun A h => hw A (by simpa [witDomsL] using h))
-        (fun site hsm => hlt site (by simpa [letTypedSitesP] using hsm))) hd
-  | natLit => intro _ _ _ hd _ _ _ _; exact .natLit hd
-  | strLit => intro _ _ _ hd _ _ _ _; exact .strLit hd
+        (fun site hsm => hlt site (by simpa [letTypedSitesP] using hsm))
+        (hst.sub (fun v h => h) (fun A h => h))) hd
+  | natLit => intro _ _ _ hd _ _ _ _ _; exact .natLit hd
+  | strLit => intro _ _ _ hd _ _ _ _ _; exact .strLit hd
   | @letLive σ nonDep m r ty v b e v' hz hsub _ _ ihv ihb =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     have hdv : DenotesIn M φ Γ v' := denotesIn_of_subAt0 (subAt0_of_check hsub) hd
     have hrb := ihb hP hd
       (fun s h => hs s (by simp [evalSitesL, h]))
@@ -1175,6 +1197,7 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
       (fun site hsm => hlt site (by
         simp only [letTypedSitesP, List.mem_append]
         exact Or.inr (Or.inr (Or.inr (Or.inr hsm)))))
+      (hst.sub (fun v h => mem_append4 h) (fun A h => mem_append4 h))
     cases hr : r.irrAt ls with
     | false =>
       obtain ⟨hP', hne⟩ := mem_filter_irr (r := r) hP (by simp [hr])
@@ -1185,19 +1208,23 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
         (fun site hsm => hlt site (by
           simp only [letTypedSitesP, List.mem_append, hz, hsub, Bool.not_true,
             Bool.false_eq_true, ↓reduceIte, hne]
-          exact Or.inl hsm))) hrb
+          exact Or.inl hsm))
+        (hst.sub (fun v h => by simp [strictDeadsL, hz, hsub, h])
+          (fun A h => by simp [strictCloDomsL, hz, hsub, h]))) hrb
     | true => exact .letIrrDen hr hz hdv hrb
-  | letDead hz _ ihb =>
-    intro P Γ hP hd hs hok hw hlt
+  | @letDead σ nonDep m r ty v b e hz _ ihb =>
+    intro P Γ hP hd hs hok hw hlt hst
     exact .letDead hz (ihb hP hd
       (fun s h => hs s (by simp [evalSitesL, hz, h]))
       (fun d us h => hok d us (by simp [evalConsts, h]))
       (fun A h => hw A (by simp [witDomsL, h]))
       (fun site hsm => hlt site (by
         simp only [letTypedSitesP, List.mem_append]
-        exact Or.inr (Or.inr (Or.inr (Or.inr hsm))))))
+        exact Or.inr (Or.inr (Or.inr (Or.inr hsm)))))
+      (hst.sub (fun v h => mem_append4 h) (fun A h => mem_append4 h)))
+      (fun hS hr => (hst hS).1 v (by simp [strictDeadsL, hz, alwaysIrr_false hr]))
   | @letClo σ nonDep m r ty v bz d body A b' v' mb hz hsub0 hcl _ _ ihv ihlam =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     have hsite : cloSite? (.lam bz d body) (.lam A b' mb) = some (A, v'.liftLooseBVars 1 0) := by
       simp [cloSite?, hz, hsub0, cloShapeB, hcl]
     have hsub := subAt0_of_check hcl
@@ -1210,6 +1237,7 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
       (fun site hsm => hlt site (by
         simp only [letTypedSitesP, List.mem_append]
         exact Or.inr (Or.inr (Or.inr (Or.inr hsm)))))
+      (hst.sub (fun v h => mem_append4 h) (fun A h => mem_append4 h))
     refine .letCloDen hsub (fun hr => by
       obtain ⟨hP', hne⟩ := mem_filter_irr (r := r) hP (by simp [hr])
       exact ihv hP' hdv
@@ -1218,9 +1246,16 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
         (fun A h => hw A (by simp [witDomsL, hsite, h]))
         (fun site hsm => hlt site (by
           simp only [letTypedSitesP, List.mem_append, hsite, Bool.false_eq_true, ↓reduceIte, hne]
-          exact Or.inr (Or.inl hsm)))) hlam
+          exact Or.inr (Or.inl hsm)))
+          (hst.sub (fun v h => by simp [strictDeadsL, hsite, h])
+            (fun A h => by simp [strictCloDomsL, hsite, h]))) hlam
+      (fun hS hr ρ _ => by
+        obtain ⟨ci, hci, hty⟩ := (hst hS).2 A (by simp [strictCloDomsL, hsite, alwaysIrr_false hr])
+        obtain ⟨T, hT, hmem⟩ := M.mem ci hci φ ρ
+        rw [hty] at hT
+        exact ⟨T, _, hT, hmem⟩)
   | @letWit σ nonDep m r ty v b e v' Δ hz hws _ _ ihv ihb =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     obtain ⟨_, _, _, _, _, hu, _⟩ := witSite?_spec hws
     have hdv : DenotesIn M φ (Δ.reverse ++ Γ) (v'.liftLooseBVars Δ.length 0) := denotesIn_under hu hd
     have hext := ctxExt_of_wits (M := M) (φ := φ) (Δ := Δ) (Γ := Γ)
@@ -1232,6 +1267,7 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
       (fun site hsm => hlt site (by
         simp only [letTypedSitesP, List.mem_append]
         exact Or.inr (Or.inr (Or.inr (Or.inr hsm)))))
+      (hst.sub (fun v h => mem_append4 h) (fun A h => mem_append4 h))
     refine .letWitDen hz hext (fun hr => by
       obtain ⟨hP', hne⟩ := mem_filter_irr (r := r) hP (by simp [hr])
       exact ihv hP' hdv
@@ -1240,10 +1276,12 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
         (fun A h => hw A (by simp [witDomsL, hws, h]))
         (fun site hsm => hlt site (by
           simp only [letTypedSitesP, List.mem_append, hws, Bool.false_eq_true, ↓reduceIte, hne]
-          exact Or.inr (Or.inr (Or.inl hsm)))))
+          exact Or.inr (Or.inr (Or.inl hsm))))
+          (hst.sub (fun v h => by simp [strictDeadsL, hws, h])
+            (fun A h => by simp [strictCloDomsL, hws, h])))
       (fun _ => hdv) hrb
   | @letTyped σ nonDep m r ty v b e v' hz hsub hclo hwit _ _ ihv ihb =>
-    intro P Γ hP hd hs hok hw hlt
+    intro P Γ hP hd hs hok hw hlt hst
     have hltS : letTypedSite? b e = some v' := letTypedSite?_of hz hsub hclo hwit
     have hHere : (⟨Γ, v', P, !(P.filter fun prof => !r.irrP prof).isEmpty⟩ : LetTypedSite) ∈
         letTypedSitesP P Γ (.letE nonDep m r ty v b) e := by
@@ -1256,6 +1294,7 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
       (fun site hsm => hlt site (by
         simp only [letTypedSitesP, List.mem_append]
         exact Or.inr (Or.inr (Or.inr (Or.inr hsm)))))
+      (hst.sub (fun v h => mem_append4 h) (fun A h => mem_append4 h))
     cases hr : r.irrAt ls with
     | false =>
       obtain ⟨hP', hne⟩ := mem_filter_irr (r := r) hP (by simp [hr])
@@ -1266,8 +1305,23 @@ theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : L
         (fun site hsm => hlt site (by
           simp only [letTypedSitesP, List.mem_append, hltS, List.mem_cons, hne,
             Bool.false_eq_true, ↓reduceIte]
-          exact Or.inr (Or.inr (Or.inr (Or.inl (Or.inr hsm))))))) hrb
+          exact Or.inr (Or.inr (Or.inr (Or.inl (Or.inr hsm))))))
+        (hst.sub (fun v h => by simp [strictDeadsL, hltS, h])
+          (fun A h => by simp [strictCloDomsL, hltS, h]))) hrb
     | true => exact .letIrrDen hr hz hdv hrb
+
+/-- `runs_of_corrLS` lax: nothing asked of the `let`s. -/
+theorem runs_of_corrL {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat}
+    {Ok' : CId → Levels → Prop} {σ : Sig} {t : Term} {e : KExpr} (hc : TermCorrL κ lps σ t e) :
+    ∀ {P : List IxCC.Src.Profile} {Γ : List KExpr}, IxCC.Src.profileOf ls ∈ P →
+      DenotesIn M φ Γ e →
+      (∀ s ∈ evalSitesL ls Γ t e, SiteOk M φ s.1 s.2.1 s.2.2) →
+      (∀ d us, (d, us) ∈ evalConsts ls t → Ok' d (us.map (IxCC.Src.evalUniv ls))) →
+      (∀ A ∈ witDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A) →
+      (∀ site ∈ letTypedSitesP P Γ t e, IxCC.Src.profileOf ls ∈ site.profs →
+        DenotesIn M φ site.ctx site.expr) →
+      Runs M κ Ok' lps ls φ σ Γ t e :=
+  fun hP hd hs hok hw hlt => runs_of_corrLS hc hP hd hs hok hw hlt (fun h => nomatch h)
 
 end RunsL
 

@@ -39,8 +39,8 @@ variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
 `fields` for a major value related to the major argument's set, the key applied to the arguments
 is the selected minor's set applied to sets related to the fields, through graph-regime sites.
 Per inductive; `NatFire` proves it at `Nat.casesOn`. -/
-def CaseFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (S : CId → Prop) (Ok : CId → Levels → Prop) (c : CId) : Prop :=
+def CaseFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) (c : CId) : Prop :=
   ∀ (r : CId) (sf kk : Bool) (lvls np nmot nmin ni : Nat) (ind : CId)
     (rules : List IxCC.Src.Rule) (ty : Term),
     p.table.resolveOf c = some (.case r) →
@@ -50,10 +50,10 @@ def CaseFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId �
       HeadAt M p κ lpsOf S Ok (.cases c) ls φ (κ c) T → Fits M.cval env φ ρ T As σ R →
       As.length = np + 1 + ni + 1 + nmin → LastSiteOk (M.cval (κ c) φ) As →
       ∀ (Tm : V) (mv : Value) (j : Nat) (fields : List Slot),
-        As[np + 1 + ni]? = some Tm → RelV M p κ lpsOf S Ok mv Tm →
+        As[np + 1 + ni]? = some Tm → RelVS strict M p κ lpsOf S Ok mv Tm →
         p.selectRule ind np mv = some (j, fields) →
         ∃ (Mn : V) (Ys : List V), As[np + 1 + ni + 1 + j]? = some Mn ∧
-          RelSlots M p κ lpsOf S Ok fields Ys ∧
+          RelSlotsS strict M p κ lpsOf S Ok fields Ys ∧
           As.foldl app (M.cval (κ c) φ) = Ys.foldl app Mn ∧ AppChain Mn Ys
 
 /-- **F6w at the word entries of `S`** (step W): the stored constant is a head (stored without level
@@ -61,19 +61,19 @@ parameters, a binder for every argument), and whenever F6w returns a value on fo
 related to sets `As`, the key applied to `As` is related to it. `wordFires_of_facts`
 (`IxCCGrounding.WordFire`) proves it from the checked word facts; in the families landed before
 the word case it is vacuous (`wordFires_of_noWord`). -/
-def WordFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
+def WordFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
   ∀ c w op thm, S c → p.table.resolveOf c = some (.word w op thm) →
     (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧ ci.toConstantVal.levelParams = [] ∧
       op.arity ≤ kPis ci.toConstantVal.type) ∧
     ∀ (φ : LevelParam → Nat) (vs : List Value) (As : List V) (v : Value),
-      RelVs M p κ lpsOf S Ok vs As → p.wordValue w op vs = .ok v →
-      RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
+      RelVsS strict M p κ lpsOf S Ok vs As → p.wordValue w op vs = .ok v →
+      RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
 
 /-- With no word entry in `S`, `WordFires` holds vacuously. -/
-theorem wordFires_of_noWord {M : Model V env} {p : Program} {κ : CId → KKey}
+theorem wordFires_of_noWord {strict : Bool} {M : Model V env} {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoWord p S) :
-    WordFires M p κ lpsOf S Ok :=
+    WordFiresS strict M p κ lpsOf S Ok :=
   fun c w op thm hS hr => absurd hr (h.1 c w op thm hS)
 
 /-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` and `getInternal` have an
@@ -87,8 +87,8 @@ def ArrayForceAs (op : IxCC.Src.ArrayOp) (A : V) (As toForceAs : List V) : Prop 
 1-level-parameter head with a binder for every argument, and whenever F6a returns a value on its
 type-parameter slot `sα` and forced value arguments `vs` (with all arguments `args` related to `As`
 fitting the stored type), the key applied to `As` is related to it. -/
-def ArrayFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
+def ArrayFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
   ∀ c op thm, S c → p.table.resolveOf c = some (.array op thm) →
     (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
       ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
@@ -99,18 +99,18 @@ def ArrayFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId 
       LvAt φ (lpsOf c) ls → env.find? (κ c) = some ci →
       ci.toConstantVal.levelParams = lpsOf c → Ok c ls →
       Fits M.cval env φ ρ ci.toConstantVal.type As σ R →
-      RelSlots M p κ lpsOf S Ok args As →
+      RelSlotsS strict M p κ lpsOf S Ok args As →
       Program.arrayForceSlots op args = some (sα, toForce) →
-      RelSlot M p κ lpsOf S Ok sα A →
-      RelVs M p κ lpsOf S Ok vs toForceAs →
+      RelSlotS strict M p κ lpsOf S Ok sα A →
+      RelVsS strict M p κ lpsOf S Ok vs toForceAs →
       ArrayForceAs op A As toForceAs →
       p.arrayValue op ls sα vs = .ok v →
-      RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
+      RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
 
 /-- With no array entry in `S`, `ArrayFires` holds vacuously. -/
-theorem arrayFires_of_noArray {M : Model V env} {p : Program} {κ : CId → KKey}
+theorem arrayFires_of_noArray {strict : Bool} {M : Model V env} {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoArray p S) :
-    ArrayFires M p κ lpsOf S Ok :=
+    ArrayFiresS strict M p κ lpsOf S Ok :=
   fun c op thm hS hr => absurd hr (h c op thm hS)
 
 /-- Shape relating `As` to `toForceAs` for a `LimbOp` (`divWide64` has a 4th unforced proof arg). -/
@@ -121,8 +121,8 @@ def LimbForceAs (op : IxCC.Src.LimbOp) (As toForceAs : List V) : Prop :=
 level-monomorphic head with a binder for every argument, and whenever F6l returns a value on its
 forced arguments `vs` (with all arguments `args` related to `As` fitting the stored type), the key
 applied to `As` is related to it. -/
-def LimbFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
+def LimbFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
   ∀ c op thm, S c → p.table.resolveOf c = some (.limb op thm) →
     (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
       ci.toConstantVal.levelParams = [] ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
@@ -131,18 +131,23 @@ def LimbFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId �
       (toForce : List Slot) (toForceAs : List V) (vs : List Value) (v : Value),
       env.find? (κ c) = some ci →
       Fits M.cval env φ ρ ci.toConstantVal.type As σ R →
-      RelSlots M p κ lpsOf S Ok args As →
+      RelSlotsS strict M p κ lpsOf S Ok args As →
       Program.limbForceSlots op args = some toForce →
-      RelVs M p κ lpsOf S Ok vs toForceAs →
+      RelVsS strict M p κ lpsOf S Ok vs toForceAs →
       LimbForceAs op As toForceAs →
       p.limbValue op vs = .ok v →
-      RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
+      RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
 
 /-- With no limb entry in `S`, `LimbFires` holds vacuously. -/
-theorem limbFires_of_noLimb {M : Model V env} {p : Program} {κ : CId → KKey}
+theorem limbFires_of_noLimb {strict : Bool} {M : Model V env} {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoLimb p S) :
-    LimbFires M p κ lpsOf S Ok :=
+    LimbFiresS strict M p κ lpsOf S Ok :=
   fun c op thm hS hr => absurd hr (h c op thm hS)
+
+abbrev CaseFires (M : Model V env) := CaseFiresS false M
+abbrev WordFires (M : Model V env) := WordFiresS false M
+abbrev ArrayFires (M : Model V env) := ArrayFiresS false M
+abbrev LimbFires (M : Model V env) := LimbFiresS false M
 
 /-- **Everything the fundamental lemma assumes.** -/
 structure FundHyps (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -214,8 +219,8 @@ constant with an `ordinary` instance (`cases`), and the subsingleton branch's me
 `case` constant with a `subsingleton w []` instance (`subCases`). `FundHyps.toK` gives it from
 `FundHyps`; `PcRoot` gives it at `OkIn` from `pcInstB` (vacuous `subCases`); `PcProp` discharges
 `pcInstB` for `PUnit.casesOn` at `Prop` directly via `CaseSubFires`. -/
-structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop where
+structure FundHypsKS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop where
   laws : LawsCore M
   canon : CtorCanon M ∨ ∀ r, S r →
     (recClassB p env κ r = some .flat ∨ recClassB p env κ r = some .noParams) →
@@ -230,9 +235,9 @@ structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf :
     ∀ ls, Ok r ls → ls.length = (lpsOf r).length
   natBasis : NatBasis env
   faith : FaithWithK (RecFacts p env κ lpsOf S) True (fun _ => True) p env κ lpsOf S
-  words : WordFires M p κ lpsOf S Ok
-  arrays : ArrayFires M p κ lpsOf S Ok
-  limbs : LimbFires M p κ lpsOf S Ok
+  words : WordFiresS strict M p κ lpsOf S Ok
+  arrays : ArrayFiresS strict M p κ lpsOf S Ok
+  limbs : LimbFiresS strict M p κ lpsOf S Ok
   /-- at every `Ok` instance of a `case` entry, its recursor's kind at the instance's levels is
   `ordinary` (SrcEval forces the major and fires F5), `empty` (SrcEval traps), or `subsingleton w []`
   (SrcEval takes minor 0 directly without forcing the major) -/
@@ -242,17 +247,19 @@ structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf :
       ∃ w, (p.table.recKindOf r).map (·.atLevels ls) = some (.subsingleton w [])
   cases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
     (∃ ls, Ok c ls ∧ (p.table.recKindOf r).map (·.atLevels ls) = some .ordinary) →
-    CaseFires M p κ lpsOf S Ok c
+    CaseFiresS strict M p κ lpsOf S Ok c
   subCases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
     (∃ ls w, Ok c ls ∧ (p.table.recKindOf r).map (·.atLevels ls) = some (.subsingleton w [])) →
     CaseSubFires M p κ lpsOf S Ok c
   eqn : ∀ c thm body, S c → p.table.resolveOf c = some (.eqn thm body) → ∃ e : KExpr,
     (∀ φ ρ X, Denotes M.cval env φ ρ e X → M.cval (κ c) φ = X) ∧
-    ∀ ls φ, Ok c ls → LvAt φ (lpsOf c) ls → Runs M κ Ok (lpsOf c) ls φ [] [] body e
+    ∀ ls φ, Ok c ls → LvAt φ (lpsOf c) ls → RunsS strict M κ Ok (lpsOf c) ls φ [] [] body e
   value : ∀ c ls lvls ty v cv val hint, S c → Ok c ls → p.table.resolveOf c = none →
     p.decl? c = some (.defn .defn .safe lvls ty v) →
     env.find? (κ c) = some (.defnInfo cv val hint) →
-    ∀ φ, LvAt φ (lpsOf c) ls → Runs M κ Ok (lpsOf c) ls φ [] [] v val
+    ∀ φ, LvAt φ (lpsOf c) ls → RunsS strict M κ Ok (lpsOf c) ls φ [] [] v val
+
+abbrev FundHypsK (M : Model V env) := FundHypsKS false M
 
 /-- `FundHyps` gives `FundHypsK`: the static kind (`ordinary` or `empty`) is the kind at every
 level. -/
