@@ -741,7 +741,8 @@ theorem AllBoxedHeap.of_evalArr {H H' : Own.Heap} {addresses addresses' : Addres
         cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
         | none => simp [hd, Sem.Result.ofOption] at he
         | some H₁ =>
-          simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at he
+          simp only [hd, Option.map_some, Sem.Result.ofOption,
+            Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨_, rfl⟩ := he
           exact absurd (dropAll_size hd ▸ Own.Proof.cell?_some hc') (Nat.not_lt.mpr hge)
       | list ps =>

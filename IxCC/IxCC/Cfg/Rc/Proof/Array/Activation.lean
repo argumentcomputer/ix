@@ -366,6 +366,29 @@ theorem ArrHeapCtorOk.allocListStep {tables : RTables} {consC : Fir.CtorInfo}
         (acc := (H₁.alloc .rc { ctor := consC, fields := [x, acc] }).1) trivial
         (fun u hu => hxs u (List.mem_cons_of_mem _ hu)) h
 
+/-- Placing a scalar result keeps `ArrHeapCtorOk`: the big-`Nat` mode's `ofLimbs` may add a
+natural's leaf cell, which is an admitted body. -/
+theorem ArrHeapCtorOk.placeVal {tables : RTables} {H : Heap nc} (op : Src.ArrOp) {u : RVal}
+    (before : ArrHeapCtorOk tables H) (hu : ArrValueCtorOk tables u) :
+    ArrHeapCtorOk tables (Own.Plain.placeVal op u H).2 ∧
+      ArrValueCtorOk tables (Own.Plain.placeVal op u H).1 := by
+  unfold Own.Plain.placeVal
+  split
+  · rename_i n
+    cases nc
+    · exact ⟨before, hu⟩
+    · simp only [↓reduceIte, Own.Plain.placeNat]
+      by_cases hlt : n < Own.natCellMin
+      · simp only [hlt, ↓reduceIte]
+        exact ⟨before, trivial⟩
+      · simp only [hlt, ↓reduceIte]
+        refine ⟨before.alloc ⟨Or.inr (Or.inr ⟨n, rfl, Nat.le_of_not_lt hlt⟩), ?_⟩, trivial⟩
+        intro v hv
+        simp only [Own.natBody, List.mem_singleton] at hv
+        subst hv
+        trivial
+  · exact ⟨before, hu⟩
+
 /-- Every `Own.Plain.evalArr` preserves `ArrHeapCtorOk` and returns an `ArrValueCtorOk` value. -/
 theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
@@ -414,15 +437,16 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq,
-          Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl⟩ := he
-        refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
-        · trivial
-        · trivial
-        · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
-        · trivial
+        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
+        have huOk : ArrValueCtorOk tables u := by
+          rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
+          · trivial
+          · trivial
+          · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
+          · trivial
+        have hpl := (before.dropAll H _ hd).placeVal op huOk
+        rw [he] at hpl
+        exact hpl
     | list ps =>
       obtain ⟨hopEq, hlcSome, us, rfl, husOrig⟩ := Own.Plain.eval_list_vals hop
       cases hlcEq : lc with
@@ -2322,6 +2346,18 @@ theorem LiveBack.of_allocList {nilC consC : Fir.CtorInfo} {H H' : Own.Heap nc}
     (h : Own.Plain.allocList nilC consC H vs = some (res, H')) : LiveBack H H' :=
   LiveBack.of_allocListStep h
 
+theorem LiveBack.of_placeVal (op : Src.ArrOp) (u : Own.RVal) (H : Own.Heap nc) :
+    LiveBack H (Own.Plain.placeVal op u H).2 := by
+  unfold Own.Plain.placeVal
+  split
+  · cases nc
+    · exact .refl H
+    · simp only [↓reduceIte, Own.Plain.placeNat]
+      split
+      · exact .refl H
+      · exact LiveBack.of_alloc H .rc _
+  · exact .refl H
+
 theorem LiveBack.of_evalArr {H H' : Own.Heap nc} {op : Src.ArrOp} {vs : List Own.RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {res : Own.RVal}
     (he : Own.Plain.evalArr H op vs lc = .ok (res, H')) : LiveBack H H' := by
@@ -2336,9 +2372,9 @@ theorem LiveBack.of_evalArr {H H' : Own.Heap nc} {op : Src.ArrOp} {vs : List Own
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at he
-        rcases he with ⟨_, rfl⟩
-        exact LiveBack.of_dropAll _ _ hd
+        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
+        rw [← show (Own.Plain.placeVal op u H₁).2 = H' by rw [he]]
+        exact (LiveBack.of_dropAll _ _ hd).trans (LiveBack.of_placeVal op u H₁)
     | list ps =>
       cases hlc : lc with
       | none => simp [hlc] at he

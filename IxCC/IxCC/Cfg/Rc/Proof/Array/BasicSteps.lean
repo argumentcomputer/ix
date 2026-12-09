@@ -6318,7 +6318,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .size).args [v0]) with
       | none => simp [hd, Sem.Result.ofOption] at heval
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+        simp only [hd, Option.map_some, Sem.Result.ofOption,
+          Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
         obtain ⟨rfl, rfl⟩ := heval
         have hlogNat : logical = .lit (.nat ps.length) :=
           (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.lit (.nat ps.length) = logical).symm
@@ -6347,7 +6348,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .get).args [v0, v1]) with
             | none => simp [hd, Sem.Result.ofOption] at heval
             | some H₁ =>
-              simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+              simp only [hd, Option.map_some, Sem.Result.ofOption,
+                Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
               obtain ⟨rfl, rfl⟩ := heval
               have huMem : u ∈ fs0 := List.mem_of_getElem? hget0
               have huBnd : Own.Plain.Bounded H.size u := hElemBnd (hbnd v0 (by simp)) hfs0 u huMem
@@ -7178,7 +7180,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .toList).args [v0]) with
         | none => simp [hd, Sem.Result.ofOption] at heval
         | some H₁ =>
-          simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          simp only [hd, Option.map_some, Sem.Result.ofOption,
+            Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
           have hlogE : logical = .erased :=
             (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.erased = logical).symm

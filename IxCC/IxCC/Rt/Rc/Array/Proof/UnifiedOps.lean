@@ -313,7 +313,7 @@ theorem wrapSize_spec {P : Program} {t : ArrStaticFns}
     | none => simp [hasP] at heval
     | some ps =>
       rw [hasP] at heval
-      simp only [Own.pmodel, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll,
+      simp only [Own.pmodel, Own.Plain.consumedVals, Own.Plain.arrSig, Own.Plain.placeVal, dropAll,
         Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
       obtain ⟨rfl, rfl⟩ := heval
       obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
@@ -414,8 +414,8 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
             rw [List.getElem?_eq_getElem (by simpa using hlt), List.getElem_map] at hget
             exact (Option.some.inj hget).symm
           subst hpv
-          simp only [Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some,
-            Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          simp only [Own.Plain.consumedVals, Own.Plain.arrSig, Own.Plain.placeVal, dropAll,
+            Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
           obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
           have hext : arrNextExternal external .get [a, .lit (.nat idx)] fs[idx] = external :=

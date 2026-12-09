@@ -690,7 +690,7 @@ theorem arr_step_base {F : Fir.Program}
     simp only [Fir.evalRhs, hws]; exact Fir.primResult_arr F op ws
   have hown : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) =
       evalArr H op vs lc := by
-    rw [evalRhs_arr_base _ _ _ hbase, hvs]; rfl
+    rw [evalRhs_arr, hvs]; rfl
   rw [hfir, hown]
   -- the signature: `arrSig`'s uses and release; no argument is an immediate
   change takeConsumed Γ (arrSig op).args args = .ok Γ₁ at htake
@@ -741,7 +741,7 @@ theorem arr_step_base {F : Fir.Program}
     obtain ⟨hnil, hu⟩ : ResultOrigin H lc op vs (.val u) := eval_origin ht
     have hd : Proof.Den H u wf := by cases hp with | val h => exact h
     have hev : evalArr H op vs lc = .ok (u, H) := by
-      rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+      rw [evalArr_val_base hbase ht, hnil]; simp [Rc.dropAll, Result.ofOption]
     rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
       have sound : (primSig F.ctors (.arr .size) args.length nc).PureSound F.ctors vs
@@ -1277,9 +1277,9 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
       Src.ArrOp.eval (Fir.modelOf lc) .ofLimbs ws := by
     simp only [Fir.evalRhs, hws]; exact Fir.primResult_arr F .ofLimbs ws
   have hown : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr .ofLimbs) args) =
-      evalArrN H .ofLimbs vs lc := by
-    rw [evalRhs_arrN, hvs]; rfl
-  rw [hfir, hown, evalArrN_ofLimbs_true]
+      evalArr H .ofLimbs vs lc := by
+    rw [evalRhs_arr, hvs]; rfl
+  rw [hfir, hown]
   have hR := Src.ArrOp.eval_refines
     (Own.Proof.modelRel_pden (lc := lc) (fun n c h => let s := Fir.listCtors_spec h; ⟨s.2.2.1, s.2.2.2.1⟩) H)
     .ofLimbs (Own.Proof.forall2_val_of_dens (lc := lc) hds)
@@ -1311,8 +1311,8 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
   have hd : Proof.Den H (.lit (.nat n)) wf := by cases hp with | val h => exact h
   have hwf : wf = .lit (.nat n) := (Option.some.inj ((Proof.den_lit H _).symm.trans hd)).symm
   subst hwf
-  have hev : evalArr H .ofLimbs vs lc = .ok (.lit (.nat n), H) := by
-    rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+  have hev : evalArr H .ofLimbs vs lc = .ok (placeNat H n) := by
+    rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption, placeVal]
   rw [hev]
   by_cases hlt : n < natCellMin
   · have sound : (primSig F.ctors (.arr .ofLimbs) args.length true).PureSound F.ctors vs

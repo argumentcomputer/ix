@@ -332,8 +332,17 @@ theorem evalArr_val {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
     {vs : List RVal} {u : RVal}
     (he : op.eval (Own.pmodel H lc) (vs.map .val) = .ok (.val u)) :
     evalArr H op vs lc =
-      Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·)) := by
+      Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (placeVal op u)) := by
   unfold evalArr; rw [he]
+
+/-- Outside the big-`Nat` mode's `ofLimbs`, a scalar result is returned as computed. -/
+theorem evalArr_val_base {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
+    (hbase : nc = false ∨ op ≠ .ofLimbs) {vs : List RVal} {u : RVal}
+    (he : op.eval (Own.pmodel H lc) (vs.map .val) = .ok (.val u)) :
+    evalArr H op vs lc =
+      Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·)) := by
+  rw [evalArr_val he]
+  simp only [placeVal_base hbase]
 
 theorem evalArr_arr {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs us : List RVal}
@@ -416,7 +425,8 @@ theorem evalArr_outcome (H : Heap nc) (op : Src.ArrOp) (vs : List RVal)
   · cases p with
     | val u =>
       rw [evalArr_val hp]
-      rcases ofOption_outcome ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
+      rcases ofOption_outcome
+          ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (placeVal op u))
         with h | h
       · exact Or.inl h
       · exact Or.inr (Or.inr h)
@@ -571,6 +581,30 @@ theorem arrBody_ok {n : Nat} {u : RVal} {us : List RVal} (hus : ValuesBounded n 
   ⟨by simp [arrBody, arrInfo_arity], by simp [arrBody, arrInfo_arity],
     fun k hk => hus (.loc k) hk⟩
 
+/-- The heap shape a scalar result's placement keeps: the heap itself, or for the big-`Nat` mode's
+`ofLimbs` a fresh leaf cell. -/
+theorem placeVal_shape {H : Heap nc} (op : Src.ArrOp) {u : RVal} (hh : HeapOk H)
+    (hu : Bounded H.size u) :
+    HeapOk (placeVal op u H).2 ∧ H.size ≤ (placeVal op u H).2.size ∧
+      Bounded (placeVal op u H).2.size (placeVal op u H).1 := by
+  unfold placeVal
+  split
+  · rename_i n
+    cases nc
+    · exact ⟨hh, Nat.le_refl _, hu⟩
+    · simp only [↓reduceIte, placeNat]
+      by_cases hlt : n < natCellMin
+      · simp only [hlt, ↓reduceIte]
+        exact ⟨hh, Nat.le_refl _, trivial⟩
+      · simp only [hlt, ↓reduceIte]
+        have hbody : BodyOk H.size (natBody n) :=
+          ⟨by simp [natBody, natInfo, Fir.CtorInfo.arity],
+            by simp [natBody, natInfo, Fir.CtorInfo.arity],
+            fun l hl => by simp [natBody] at hl⟩
+        refine ⟨heapOk_alloc hh hbody, ?_, by simp [Heap.alloc, Heap.size, Bounded]⟩
+        rw [Proof.alloc_size]; exact Nat.le_succ _
+  · exact ⟨hh, Nat.le_refl _, hu⟩
+
 /-- **The heap shape an array primitive keeps**: the array case of `rhs_shape`. -/
 theorem evalArr_shape {H H' : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hlc : ∀ nilC consC, lc = some (nilC, consC) → consC.arity = 2)
@@ -583,14 +617,16 @@ theorem evalArr_shape {H H' : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInf
       obtain ⟨hnil, hu⟩ : ResultOrigin H lc op vs (.val u) := eval_origin he
       rw [evalArr_val he, hnil] at hop
       have hd : Rc.dropAll H [] = some H := by simp [Rc.dropAll]
-      simp only [hd, Option.map_some, Result.ofOption, Result.ok.injEq, Prod.mk.injEq] at hop
-      obtain ⟨rfl, rfl⟩ := hop
-      refine ⟨hh, Nat.le_refl _, ?_⟩
-      rcases hu with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, _, fs, hfs, hmem⟩ | ⟨_, n, rfl⟩
-      · trivial
-      · trivial
-      · exact asArr_bounded hh hfs u hmem
-      · trivial
+      simp only [hd, Option.map_some, Result.ofOption, Result.ok.injEq] at hop
+      have hub : Bounded H.size u := by
+        rcases hu with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, _, fs, hfs, hmem⟩ | ⟨_, n, rfl⟩
+        · trivial
+        · trivial
+        · exact asArr_bounded hh hfs u hmem
+        · trivial
+      have hpl := placeVal_shape op hh hub
+      rw [hop] at hpl
+      exact hpl
     | arr ps =>
       obtain ⟨us, rfl, hor⟩ := eval_arr_vals he
       rw [evalArr_arr he] at hop

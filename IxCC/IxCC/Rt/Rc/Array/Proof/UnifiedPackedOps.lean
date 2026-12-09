@@ -374,8 +374,8 @@ theorem wrapGetRawK_spec_ok
           simp [hgetM] at heval
         | some v =>
           have hgetM : (fs.map Own.PVal.val)[j]? = some (.val v) := by simp [hget]
-          simp only [hgetM, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some,
-            Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          simp only [hgetM, Own.Plain.consumedVals, Own.Plain.arrSig, Own.Plain.placeVal, dropAll,
+            Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
           rcases packed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hwA has hkIn with
             ⟨_, rfl, _, _⟩ |

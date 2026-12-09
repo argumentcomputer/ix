@@ -13,7 +13,7 @@ in a ready heap extended by the result's cell, or halts with `.resource .heap`.
   a fresh one-limb cell) or as a natural's leaf cell (a fresh copy of its limbs); the result is
   `Own.Plain.evalArr`'s.
 * `ofLimbs` reads a `.packed .w64` array (the empty array immediate, or a live cell of that kind)
-  and returns the natural of its limbs placed as `Own.Plain.evalArrN` places it in the big-`Nat`
+  and returns the natural of its limbs placed as `Own.Plain.evalArr` places it in the big-`Nat`
   mode: an immediate below `2^63`, else a fresh leaf cell holding the significant limbs. The
   result is owned, so the call adds the result's reference to the external counts. -/
 
@@ -99,12 +99,11 @@ theorem evalArr_toLimbs {H H' : Heap nc} {v res : RVal}
       · rw [← hp.2, hms]; rfl
 
 /-- **`ofLimbs` in the big-`Nat` mode**: the natural of the array's limbs, placed by `placeNat`. -/
-theorem evalArrN_ofLimbs {H H' : Heap true} {a res : RVal}
-    (heval : Own.Plain.evalArrN H .ofLimbs [a] none = .ok (res, H')) :
+theorem evalArr_ofLimbs {H H' : Heap true} {a res : RVal}
+    (heval : Own.Plain.evalArr H .ofLimbs [a] none = .ok (res, H')) :
     ∃ fs, a.asArr H = some fs ∧ ∃ ls,
       Src.ArrOp.limbVals (Own.PVal.asNat H) (fs.map .val) = some ls ∧
       (res, H') = Own.Plain.placeNat H (NatRep.natOfLimbs ls) := by
-  rw [Own.Plain.evalArrN_ofLimbs_true] at heval
   cases has : a.asArr H with
   | none =>
     simp [Own.Plain.evalArr, Src.ArrOp.eval, Own.pmodel, Own.PVal.asArr, has] at heval
@@ -116,7 +115,8 @@ theorem evalArrN_ofLimbs {H H' : Heap true} {a res : RVal}
     | some ls =>
       refine ⟨ls, rfl, ?_⟩
       simp [Own.Plain.evalArr, Src.ArrOp.eval, Own.pmodel, Own.PVal.asArr, has, hl,
-        Own.Plain.consumedVals, Own.Plain.arrSig, Own.Rc.dropAll, Sem.Result.ofOption] at heval
+        Own.Plain.consumedVals, Own.Plain.arrSig, Own.Rc.dropAll, Sem.Result.ofOption,
+        Own.Plain.placeVal] at heval
       exact heval.symm
 
 /-- A natural's word on a ready unified heap: the immediate of a natural below `2^63`, or the
@@ -289,7 +289,7 @@ theorem wrapOfLimbsK_spec
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hargs : ArrArgsRel addresses (arrOpParamWidths (.packed .w64) .ofLimbs) vs ws)
     (hkIn : ∀ l, RVal.loc l ∈ vs → LiveArrKind addresses mem l (.packed .w64))
-    (heval : Own.Plain.evalArrN H .ofLimbs vs none = .ok (res, H')) :
+    (heval : Own.Plain.evalArr H .ofLimbs vs none = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .ofLimbs H H' res addresses mem
         (fun k => external k + refsIn k [res]) context base bump limit := by
@@ -302,7 +302,7 @@ theorem wrapOfLimbsK_spec
     rename_i w0
     refine ⟨w0, rfl, ?_⟩
     have hw' : valueWord addresses a = some w0 := hw
-    obtain ⟨fs, has, ls, hls, hres⟩ := evalArrN_ofLimbs heval
+    obtain ⟨fs, has, ls, hls, hres⟩ := evalArr_ofLimbs heval
     rcases arrCell_of_asArr h hHok (hc0 a List.mem_cons_self) hw' has with
       ⟨rfl, rfl, rfl, _⟩ |
       ⟨l, refs, cap, k0, bodyA, slotA, xs, _, rfl, _, _, rfl, _, hsmA, hskA, haA, rfl, _, hacA,

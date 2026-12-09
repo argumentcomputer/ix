@@ -159,7 +159,7 @@ def PrimSig.uniqueIf (ok : Bool) (s : PrimSig) : PrimSig :=
                      | r => r }
 
 /-- The signature of array primitive `a` in the big-`Nat` mode (`natCells`): `ofLimbs`'s result
-is a natural, which may be a fresh leaf cell (`Own.Plain.evalArrN`), so it is owned and statically
+is a natural, which may be a fresh leaf cell (`Own.Plain.placeVal`), so it is owned and statically
 unique, as `PrimSig.bigNat`'s `Nat`-valued result is. Arguments and release are `s`'s. -/
 def PrimSig.natResultIf (s : PrimSig) (a : Src.ArrOp) (natCells : Bool) : PrimSig :=
   { s with result := match a, natCells with

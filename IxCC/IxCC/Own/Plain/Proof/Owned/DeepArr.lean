@@ -1301,7 +1301,7 @@ theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Na
     obtain ⟨vs, ws, hvs, hws, _⟩ := needArgs_sem st.flat.den hav
     let lc := Fir.listCtors F.ctors F.known
     have hownEv : evalArr H op vs lc = .ok (v, H') := by
-      rw [evalRhs_arr_base _ _ _ hbase, hvs] at hev
+      rw [evalRhs_arr, hvs] at hev
       simpa [Result.ofOption, lc] using hev
     rw [hsigArgs] at htcC htcD
     obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htcC
@@ -1375,7 +1375,7 @@ theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Na
       | val u =>
         obtain ⟨hnil, hu⟩ : ResultOrigin H lc op vs (.val u) := eval_origin ht
         have hev' : evalArr H op vs lc = .ok (u, H) := by
-          rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+          rw [evalArr_val_base hbase ht, hnil]; simp [Rc.dropAll, Result.ofOption]
         have hEqVH : v = u ∧ H' = H := Prod.mk.inj (Result.ok.inj (hownEv.symm.trans hev'))
         obtain ⟨rfl, hH'Eq⟩ := hEqVH
         subst H'
@@ -2574,7 +2574,7 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
     simpa [primSig_ofLimbs_true, DeepCtx.arrOpMayShareRead, DeepCtx.arrResultIsDun] using hEq'
   have hPrimHeap : (H' = H ∧ ImmVal v) ∨ ∃ n, (v, H') = H.alloc .rc (Own.natBody n) := by
     cases hvs : Own.evalArgs ρo args with
-    | none => simp [evalRhs_arrN, hvs, Result.ofOption, Result.bind] at hev
+    | none => simp [evalRhs_arr, hvs, Result.ofOption, Result.bind] at hev
     | some vs =>
     let lc := Fir.listCtors F.ctors F.known
     cases ht : Src.ArrOp.eval (Own.pmodel H lc) .ofLimbs (vs.map .val) with
@@ -2594,13 +2594,13 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
           · cases h
           · cases h
           · exact hn
-        have hev0 : evalArr H .ofLimbs vs lc = .ok (.lit (.nat n), H) := by
-          rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+        have hev0 : evalArr H .ofLimbs vs lc = .ok (placeNat H n) := by
+          rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption, placeVal]
         have hcomp : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr .ofLimbs) args) =
             .ok (placeNat H n) := by
-          rw [evalRhs_arrN, hvs]
-          change evalArrN H .ofLimbs vs lc = _
-          rw [evalArrN_ofLimbs_true, hev0]
+          rw [evalRhs_arr, hvs]
+          change evalArr H .ofLimbs vs lc = _
+          exact hev0
         have hp : placeNat H n = (v, H') := Result.ok.inj (hcomp.symm.trans hev)
         by_cases hlt : n < natCellMin
         · simp only [placeNat, hlt, ↓reduceIte, Prod.mk.injEq] at hp
@@ -2609,9 +2609,8 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
         · simp only [placeNat, hlt, ↓reduceIte] at hp
           exact Or.inr ⟨n, hp.symm⟩
     | _ =>
-      rw [evalRhs_arrN, hvs] at hev
-      change evalArrN H .ofLimbs vs lc = _ at hev
-      rw [evalArrN_ofLimbs_true] at hev
+      rw [evalRhs_arr, hvs] at hev
+      change evalArr H .ofLimbs vs lc = _ at hev
       unfold evalArr at hev
       rw [ht] at hev
       simp at hev
