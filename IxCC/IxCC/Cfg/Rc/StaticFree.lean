@@ -68,8 +68,8 @@ def staticFreeProcs (l : Layout) : List Lir.Func :=
     resetDWrappers l
 
 /-- Base index of the boxed-array static-free runtime procedures (appended strictly after
-`ArrayNative.arrayProcs`, whose length is `126`, keeping every `ArrayNative` index identical). -/
-def Layout.arrStaticFreeBase (l : Layout) : Nat := ArrayNative.arrBase l + 126
+`ArrayNative.arrayProcs`, whose length is `128`, keeping every `ArrayNative` index identical). -/
+def Layout.arrStaticFreeBase (l : Layout) : Nat := ArrayNative.arrBase l + 128
 
 /-- Index of `Rt.Rc.Gen.freeDeepArr`. -/
 def Layout.freeDeepArrProc (l : Layout) : Nat := l.arrStaticFreeBase

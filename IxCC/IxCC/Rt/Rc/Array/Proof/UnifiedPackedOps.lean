@@ -272,7 +272,7 @@ private theorem refused_of_not_room' {bump limit : Word} {lists : Nat → List W
   | nil => exact ⟨rfl, Nat.lt_of_not_ge (fun hle => hno (Or.inr hle))⟩
   | cons a as => exact absurd (Or.inl (by simp [hl])) hno
 
-private theorem refused_of_not_can' {bump limit : Word} {lists : Nat → List Word} {k : ElemKind} {n : Nat}
+theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Word} {k : ElemKind} {n : Nat}
     (hno : ¬ (n ≤ k.maxCap ∧ AllocRoom bump limit lists k n)) : Refused bump limit lists k n := by
   by_cases hcap : k.maxCap < n
   · exact Or.inl hcap
@@ -1144,7 +1144,7 @@ theorem wrapPushRawK_spec
               exact star_call1_wrap (c' := 0) hfn' rfl (by body_pos) rfl
                 (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval))
                 (hok.packedPush pw) rfl hpushRet (.refl _) (by omega)
-            · have href := refused_of_not_can' (k := .packed pw) (n := xs.length + 1) (fun ⟨hc, hr⟩ => hcan ⟨by omega, hr⟩)
+            · have href := refused_of_not_can (k := .packed pw) (n := xs.length + 1) (fun ⟨hc, hr⟩ => hcan ⟨by omega, hr⟩)
               refine ⟨slotA.address, wV, rfl, ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨4, fun clock => ?_⟩)⟩
               have hcall := reaches_call (lbl := 2) (pos := 0) (env := env2 slotA.address wV) (rest := rest)
                 (k := clock + 2 + 1) hfn' rfl (by body_pos) rfl
@@ -1688,7 +1688,7 @@ theorem wrapReplicateRawK_spec
           refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs1 (by arg_eval)) rfl rfl ?_
           refine (hrunLoop rest).trans (c' := 0) ?_
           exact star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 he52) (by arg_eval) hwrSz (.refl _)
-        · have href := refused_of_not_can' hcan
+        · have href := refused_of_not_can hcan
           refine ⟨UInt64.ofNat n, wV, rfl, ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨3, fun clock => ?_⟩)⟩
           have hcall := reaches_call (lbl := 2) (pos := 0) (env := env2 (UInt64.ofNat n) wV) (rest := rest)
             (k := clock + 2) hfn rfl (by body_pos) rfl (evalArgs1 (by unfold env2; arg_eval))

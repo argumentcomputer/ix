@@ -60,7 +60,9 @@ structure ArrWrapperOk (P : Program) (t : ArrStaticFns)
     match op with
     | .empty => wrapId (.packed pw) .empty = wrapId .boxed .empty
     | .size => wrapId (.packed pw) .size = wrapId .boxed .size
-    | .toLimbs | .ofLimbs => True
+    | .toLimbs => pw = .w64 → ∃ fn, wrapId (.packed .w64) .toLimbs = some fn ∧
+        P.funcs[fn]? = some (wrapToLimbs (t.forKind (.packed .w64)))
+    | .ofLimbs => True
     | _ => ∃ fn wf, wrapId (.packed pw) op = some fn ∧
         packedOpWrapperFunc (t.forKind (.packed pw)) (.packed pw) ll op = some wf ∧
         P.funcs[fn]? = some wf
@@ -117,7 +119,8 @@ def ArrResKindOk (op : Src.ArrOp) (k : ElemKind) (addresses' : AddressMap) (mem'
     (res : RVal) : Prop :=
   match op, res with
   | .replicate, .loc l | .set, .loc l | .push, .loc l | .pop, .loc l
-  | .append, .loc l | .extract, .loc l | .copySlice, .loc l | .ofList, .loc l =>
+  | .append, .loc l | .extract, .loc l | .copySlice, .loc l | .ofList, .loc l
+  | .toLimbs, .loc l =>
     LiveArrKind addresses' mem' l k
   | _, _ => True
 

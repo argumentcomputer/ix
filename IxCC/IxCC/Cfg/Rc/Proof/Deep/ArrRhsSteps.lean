@@ -1155,6 +1155,7 @@ theorem deepArr_prim_result
     obtain ⟨callee, hcid, hsup, harity, hactEq⟩ := arrConsume_prim_arr hcons
     subst hactEq
     rw [trivialArrLayout_arrOpKind, trivialArrLayout_staticPush, Bool.and_false] at hcid
+    rw [trivialArrLayout_arrOpKind] at hsup
     simp only [Bool.false_eq_true, ↓reduceIte] at hcid
     have frameArgs : Own.evalArgs source.env args = some vs := Cfg.Proof.evalArgs_sub before.lexical.1 hvs
     have hlenVs : vs.length = (arrOpParamWidths .boxed op).length := by
@@ -1269,6 +1270,7 @@ theorem deepArr_prim_result
     obtain ⟨callee, hcid, hsup, harity, hactEq⟩ := arrConsume_prim_arr hcons
     subst hactEq
     rw [trivialArrLayout_arrOpKind, trivialArrLayout_staticPush, Bool.and_false] at hcid
+    rw [trivialArrLayout_arrOpKind] at hsup
     simp only [Bool.false_eq_true, ↓reduceIte] at hcid
     have frameArgs : Own.evalArgs source.env args = some vs := Cfg.Proof.evalArgs_sub before.lexical.1 hvs
     have hlenVs : vs.length = (arrOpParamWidths .boxed op).length := by

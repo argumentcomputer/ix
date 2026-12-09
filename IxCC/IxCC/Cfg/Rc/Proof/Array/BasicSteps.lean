@@ -1101,7 +1101,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
      | .boxed => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
      | .packed _ =>
        match op with
-       | .empty | .size => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
+       | .empty | .size | .toLimbs | .ofLimbs => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
        | _ => (arrRawTablesOf F P pairs).paramWidths callee 0 =
          (arrOpParamWidths k op).map (Option.map ArrayNative.x86ToSrcWidth)) ∧
     (arrRawTablesOf F P pairs).retWidth callee =
@@ -1127,7 +1127,31 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     all_goals omega
   | packed pw =>
     cases op with
-    | toLimbs | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
+    | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
+    | toLimbs =>
+      cases pw <;> simp [ArrayNative.arrStaticOpId, ArrayNative.toLimbsId] at hcid
+      subst callee
+      have hge : P.base.size ≤ ArrayNative.arrBase (layoutOf P) + 126 := by omega
+      rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
+      have hb : ArrayNative.arrBase (layoutOf P) = (layoutOf P).init + 3 := rfl
+      have h3 : ¬ (ArrayUniq.setUniqBase (layoutOf P) + 1 ≤ ArrayNative.arrBase (layoutOf P) + 126 ∧
+          ArrayNative.arrBase (layoutOf P) + 126 < ArrayUniq.setUniqBase (layoutOf P) + 5) := by
+        simp only [ArrayUniq.setUniqBase, Lir.FunId]; omega
+      dsimp only
+      refine ⟨?_, ?_⟩
+      · simp only [ArrayNative.runtimeParamWidths]
+        split
+        · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+        · split
+          · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+          · simp only [ArrayUniq.uniqRuntimeParamWidths]
+            split
+            · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h3 hc
+            · rfl
+      · simp only [ArrayNative.runtimeRetWidth]
+        split
+        · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+        · rfl
     | empty =>
       simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid; subst callee
       have hge : P.base.size ≤ ArrayNative.arrOpWrapperId (layoutOf P) 0 := by
@@ -5412,7 +5436,7 @@ private def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Optio
   | .boxed => []
   | .packed _ =>
     match op with
-    | .empty | .size => []
+    | .empty | .size | .toLimbs | .ofLimbs => []
     | _ => (arrOpParamWidths k op).map (Option.map ArrayNative.x86ToSrcWidth)
 
 private theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
@@ -5492,9 +5516,9 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
     rw [hkk] at habi
     simp only [arrExpectedParamWidths] at habi
     cases op with
-    | empty | size =>
+    | empty | size | toLimbs | ofLimbs =>
       rw [habi] at hsw; simp at hsw
-    | pop | append | ofList | toList | toLimbs | ofLimbs =>
+    | pop | append | ofList | toList =>
       rw [habi] at hsw
       cases i <;> simp [arrOpParamWidths] at hsw
       all_goals rename_i j; cases j <;> simp at hsw
@@ -7602,7 +7626,7 @@ theorem arr_prim_result
         | packed pw =>
           rw [hkk] at habi1
           cases op with
-          | empty | size =>
+          | empty | size | toLimbs | ofLimbs =>
             simp only [arrExpectedParamWidths] at habi1; rw [habi1] at hslots
             exact arrArgsRel_of_slotsRelW_nil (by simp [arrOpParamWidths])
               (by simpa [hkk] using hlenVs) hslots
@@ -7659,7 +7683,7 @@ theorem arr_prim_result
         | packed pw =>
           rw [hkk] at habi1
           cases op with
-          | empty | size =>
+          | empty | size | toLimbs | ofLimbs =>
             simp only [arrExpectedParamWidths] at habi1; rw [habi1] at hslots
             exact arrArgsRel_of_slotsRelW_nil (by simp [arrOpParamWidths])
               (by simpa [hkk] using hlenVs) hslots

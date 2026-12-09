@@ -1,4 +1,4 @@
-import IxCC.Rt.Rc.Array.Proof.UnifiedPackedOps
+import IxCC.Rt.Rc.Array.Proof.UnifiedLimbs
 import IxCC.Rt.Rc.Proof.NoNatCell
 
 /-! # End-to-End Soundness of the Certified Static-Kind RC Array Wrappers (`IxCC.Rt.Rc.Array.Proof.UnifiedOps`)
@@ -159,13 +159,6 @@ private theorem refused_of_not_room {bump limit : Word} {lists : Nat → List Wo
   cases hl : lists (allocClass .boxed n) with
   | nil => exact ⟨rfl, Nat.lt_of_not_ge (fun h => hno (Or.inr h))⟩
   | cons a as => exact absurd (Or.inl (by simp [hl])) hno
-
-private theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Word} {n : Nat}
-    (hno : ¬ (n ≤ ElemKind.boxed.maxCap ∧ AllocRoom bump limit lists .boxed n)) :
-    Refused bump limit lists .boxed n := by
-  by_cases hcap : ElemKind.boxed.maxCap < n
-  · exact Or.inl hcap
-  · exact refused_of_not_room (by omega) (fun hr => hno ⟨by omega, hr⟩)
 
 private theorem boxed_arr_eq_kind
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -3612,9 +3605,9 @@ private theorem arrArgsRel_allNone {addresses : AddressMap} :
     exact .cons h (arrArgsRel_allNone (fun x hx => hall x (List.mem_cons_of_mem _ hx)) ht)
 
 /-- **Master soundness theorem for the certified static-kind RC array wrappers against
-`Own.Plain.evalArr` (12/12 `Src.ArrOp`s × all 5 `ElemKind`s: `.boxed`, `.packed .w8`, `.w16`,
-`.w32`, `.w64`).**
-For any `k : ElemKind` and `op` accepted by `supportedArrOp op = true` installed in `P` via
+`Own.Plain.evalArr` (the 12 list `Src.ArrOp`s × all 5 `ElemKind`s: `.boxed`, `.packed .w8`,
+`.w16`, `.w32`, `.w64`; and `toLimbs` at `.packed .w64`).**
+For any `k : ElemKind` and `op` accepted by `routeArrOp k op = true` installed in `P` via
 `ArrWrapperOk` with matching `ListLayout` (`hll`, `hlc`, `htoListPin` when `op = .toList`):
 1. If `Own.Plain.evalArr H op vs lc = .ok (res, H')`, calling `wrapId k op` either returns a
    machine word representing `res` at `arrOpRetWidth k op` in a `UnifiedAllocatorReady` heap for
@@ -3625,7 +3618,7 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId}
     {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
-    {k : ElemKind} {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+    {k : ElemKind} {op : Src.ArrOp} (hsup : routeArrOp k op = true)
     (htoListPin : op = .toList → lc.isSome = true)
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
@@ -3707,13 +3700,13 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
             | some pr => simp only [hal] at he; exact hofOpt he
   cases k with
   | boxed =>
-    obtain ⟨fn, wf, hwid, hwf, hfn⟩ := hok.wrapperBoxed op hsup
+    obtain ⟨fn, wf, hwid, hwf, hfn⟩ := hok.wrapperBoxed op (hsup : supportedArrOp op = true)
     have hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws :=
       arrArgsRel_allNone (by cases op <;> simp [arrOpParamWidths]) hargs
     refine ⟨fn, wf, hwid, hfn, ?_, ?_⟩
     · intro res H' heval
       cases op with
-      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
+      | toLimbs | ofLimbs => simp [routeArrOp, supportedArrOp] at hsup
       | toList =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         have hsome := htoListPin rfl
@@ -3788,7 +3781,7 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
         exact ⟨env5 w0 w1 w2 w3 w4, bindParams_5, hout⟩
     · intro htrap
       cases op with
-      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
+      | toLimbs | ofLimbs => simp [routeArrOp, supportedArrOp] at hsup
       | empty | replicate | size | push | pop | append | extract | copySlice | ofList | toList =>
         exact absurd htrap (hnoTrap rfl)
       | get =>
@@ -3805,9 +3798,20 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
   | packed pw =>
     cases op with
-    | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
+    | ofLimbs => simp [routeArrOp, supportedArrOp] at hsup
+    | toLimbs =>
+      cases pw with
+      | w64 =>
+        obtain ⟨fn, hwid, hfn⟩ := hok.wrapperPacked .w64 .toLimbs rfl
+        refine ⟨fn, wrapToLimbs (t.forKind (.packed .w64)), hwid, hfn, ?_,
+          fun htrap => absurd htrap (hnoTrap rfl)⟩
+        intro res H' heval
+        rw [evalArr_lc_irrel (by decide) (by decide)] at heval
+        obtain ⟨w0, rfl, hout⟩ := wrapToLimbsK_spec hok hfn h hHok hargs heval
+        exact ⟨env1 w0, bindParams_1, hout⟩
+      | w8 | w16 | w32 => simp [routeArrOp, supportedArrOp] at hsup
     | empty =>
-      obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .empty hsup
+      obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .empty rfl
       have hwid : wrapId (.packed pw) .empty = some fn := (hok.wrapperPacked pw .empty).trans hwidB
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
       have hrel := arrArgsRel_allNone (by simp [arrOpParamWidths]) hargs
@@ -3817,7 +3821,7 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
       obtain ⟨w0, rfl, hout⟩ := wrapEmpty_spec (k := .packed pw) hfn h hrel heval
       exact ⟨env1 w0, bindParams_1, hout⟩
     | size =>
-      obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .size hsup
+      obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .size rfl
       have hwid : wrapId (.packed pw) .size = some fn := (hok.wrapperPacked pw .size).trans hwidB
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
       have hrel := arrArgsRel_allNone (by simp [arrOpParamWidths]) hargs
@@ -4059,7 +4063,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId}
     {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
-    {k : ElemKind} {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+    {k : ElemKind} {op : Src.ArrOp} (hsup : routeArrOp k op = true)
     (htoListPin : op = .toList → lc.isSome = true)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}

@@ -32,17 +32,6 @@ open IxCC.Rt.Rc.Procs (AddressMap valueWord Slot)
 open IxCC.X86 (Memory)
 open Ops
 
-private theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Word} {k : ElemKind}
-    {n : Nat} (hno : ¬ (n ≤ k.maxCap ∧ AllocRoom bump limit lists k n)) :
-    Refused bump limit lists k n := by
-  by_cases hcap : k.maxCap < n
-  · exact Or.inl hcap
-  · right; refine ⟨by omega, ?_⟩
-    cases hl : lists (allocClass k n) with
-    | nil =>
-      refine ⟨rfl, Nat.lt_of_not_ge (fun hle => hno ⟨by omega, Or.inr hle⟩)⟩
-    | cons a as => exact absurd ⟨by omega, Or.inl (by simp [hl])⟩ hno
-
 /-- Canonical limbs as packed `.w64` elements. -/
 theorem listRel_limbs (addresses : AddressMap) :
     ∀ ls : List Nat, (∀ m ∈ ls, m < 2 ^ 64) →
@@ -262,7 +251,8 @@ theorem wrapToLimbsK_spec
           exact Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', 3, hret,
             hready'.congr_external (hext _).symm, placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
-            h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _), trivial, hfr.readable,
+            h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
+            LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
             hfr.writable⟩
         · exact Or.inr ⟨.heap, fun rest => ⟨3, fun clock =>
             wrapToLimbs_small_refuses hfn hf h.toArrayAllocator hpos h63 (refused_of_not_can hroom)
@@ -277,7 +267,8 @@ theorem wrapToLimbsK_spec
           exact Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', _, hret,
             hready'.congr_external (hext _).symm, placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
-            h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _), trivial, hfr.readable,
+            h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
+            LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
             hfr.writable⟩
         · exact Or.inr ⟨.heap, fun rest => ⟨4, fun clock =>
             wrapToLimbs_big_refuses hfn hf hx h.toArrayAllocator hleaf (refused_of_not_can hroom)

@@ -148,6 +148,12 @@ def arrPackedWrapperBase (l : Layout) (pw : X86.Width) : Nat :=
 def arrPackedWrapperId (l : Layout) (pw : X86.Width) (idx : Nat) : Nat :=
   arrPackedWrapperBase l pw + idx
 
+/-- `FunId` of `wrapToLimbs` over the `.packed .w64` table (`arrBase l + 126`). -/
+def toLimbsId (l : Layout) : Lir.FunId := arrBase l + 126
+
+/-- `FunId` of `wrapOfLimbs` over the `.packed .w64` table (`arrBase l + 127`). -/
+def ofLimbsId (l : Layout) : Lir.FunId := arrBase l + 127
+
 /-- Construct the `Ops.Fns` table for packed width `pw`. -/
 def packedOpsFns (l : Layout) (pw : X86.Width) : Ops.Fns where
   inc := l.incProc
@@ -196,6 +202,9 @@ def arrStaticOpId (l : Layout) (k : ElemKind) (op : Src.ArrOp) : Option Nat :=
     match op with
     | .empty => some (arrOpWrapperId l 0)
     | .size => some (arrOpWrapperId l 2)
+    | .toLimbs => match pw with
+      | .w64 => some (toLimbsId l)
+      | _ => none
     | _ => (packedOpIndex op).map (arrPackedWrapperId l pw)
 
 /-- Determine the static `ElemKind` for an array primitive binding `x := op args` in function `f`
@@ -316,8 +325,8 @@ theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqS
 
 /-- Base `FunId` where the constructor reuse runtime procedures (`isUnique`, `reset`/`resetU`,
 `reuse`/`reuseU` wrappers over `Gen.decArr`) start in `ArrayNative.rawProgram`, immediately after
-the 126 procedures of `arrayProcs l ll`. -/
-def arrReuseBase (l : Layout) : Nat := arrBase l + 126
+the 128 procedures of `arrayProcs l ll`. -/
+def arrReuseBase (l : Layout) : Nat := arrBase l + 128
 
 def arrIsUniqueProc (l : Layout) : Lir.FunId := arrReuseBase l
 def arrResetWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + i
@@ -459,12 +468,16 @@ def arrPushUniqProcs (l : Layout) : List Lir.Func :=
 15 boxed `Ops` (`+0..14`) + 12 boxed wrappers (`+15..26`) + 40 packed `Ops` (`+27..66`) +
 40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`)
 + the static drop `Rt.Rc.Gen.freeLeaf` (`+117`, `freeLeafId`)
-+ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`). -/
++ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`)
++ the `Nat` representation wrappers over the `.packed .w64` table: `wrapToLimbs` (`+126`,
+`toLimbsId`) and `wrapOfLimbs` (`+127`, `ofLimbsId`). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
   arrWrapperFuncs (wrapperFns l) ll ++
   arrPackedProcs (staticFns l) ll ++
-  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l)
+  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l ++
+    [wrapToLimbs ((staticFns l).forKind (.packed .w64)),
+      wrapOfLimbs ((staticFns l).forKind (.packed .w64))])
 
 /-- Constructor `reset`/`reuse` runtime procedures appended after `arrayProcs l ll` inside
 `ArrayNative.rawProgram` (`[isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++

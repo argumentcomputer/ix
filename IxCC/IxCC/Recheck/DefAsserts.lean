@@ -972,6 +972,10 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
   let pushUniqProcs : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       [Cfg.Rc.ArrayNative.opsPushUniqId layout pw, Cfg.Rc.ArrayNative.pushUniqWrapId layout pw]
+  -- The `Nat` representation wrappers (`+126..127`) allocate a limb array or a leaf cell through
+  -- the `.packed .w64` `ops.alloc`/`extract` and count nothing: allocation procedures only.
+  let limbProcs : List Lir.FunId :=
+    [Cfg.Rc.ArrayNative.toLimbsId layout, Cfg.Rc.ArrayNative.ofLimbsId layout]
   -- Constructor reset/reuse runtime procedures appended after `arrayProcs` (`arrReuseBase layout`):
   -- `arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`
   -- all perform RC; `arrReuseWrapper` and `arrReuseUWrapper` also allocate/reuse constructor cells.
@@ -997,7 +1001,7 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
      wf.ofList, wf.consCell, wf.toList] ++
     mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers ++
-    pushUniqProcs ++ arrReuseAllocProcs
+    pushUniqProcs ++ limbProcs ++ arrReuseAllocProcs
   (rcProcs, allocProcs)
 
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC

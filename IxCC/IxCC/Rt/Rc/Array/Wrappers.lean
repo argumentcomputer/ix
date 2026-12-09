@@ -50,13 +50,29 @@ def ListLayout.ok (ll : ListLayout) : Bool :=
 
 theorem ListLayout.ok_default : ({} : ListLayout).ok = true := by decide
 
-/-- The 12 list `Src.ArrOp`s are supported on the certified RC array route. The two
-representation primitives of `Nat` (`toLimbs`, `ofLimbs`) are not yet: the lowering refuses them
-(`arrOpIndex` and `packedOpIndex` are `none`), until their native procedures on packed limb cells
-exist (IxMP track 2, stage R-3). -/
+/-- The 12 list `Src.ArrOp`s, which have a wrapper at every kind (`arrOpIndex`). The two
+representation primitives of `Nat` (`toLimbs`, `ofLimbs`) have no table wrapper (`routeArrOp`
+admits `toLimbs` at the packed limb kind). -/
 def supportedArrOp : Src.ArrOp → Bool
   | .toLimbs | .ofLimbs => false
   | _ => true
+
+/-- Whether the certified RC array route lowers `op` at static kind `k`: the twelve list
+operations at every kind, and `toLimbs` at `.packed .w64`, the kind of the limb array it returns. -/
+def routeArrOp : ElemKind → Src.ArrOp → Bool
+  | .packed .w64, .toLimbs => true
+  | _, op => supportedArrOp op
+
+theorem routeArrOp_of_supported {op : Src.ArrOp} (h : supportedArrOp op = true) (k : ElemKind) :
+    routeArrOp k op = true := by
+  cases op <;> simp [supportedArrOp] at h <;> cases k <;> simp [routeArrOp, supportedArrOp]
+  all_goals rename_i pw; cases pw <;> rfl
+
+theorem supportedArrOp_of_route {k : ElemKind} {op : Src.ArrOp} (h : routeArrOp k op = true)
+    (hne : op ≠ .toLimbs) : supportedArrOp op = true := by
+  cases k with
+  | boxed => exact h
+  | packed pw => cases pw <;> cases op <;> first | exact absurd rfl hne | exact h
 
 /-- Ordered list of all 12 supported `Src.ArrOp`s (matches wrapper table indexing). -/
 def supportedArrOps : List Src.ArrOp :=

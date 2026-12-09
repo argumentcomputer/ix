@@ -111,7 +111,7 @@ theorem arrMaskedStage_wrapSetUniq (P : Program) (source : Nat → Lir.Func) (ma
     change (layoutOf P).incProc ≤ (layoutOf P).init + 110 + ArrayUniq.elemKindIndex k
     simp only [Layout.init, Layout.incProc]; omega
   have h2 : ArrayUniq.setUniqId (layoutOf P) k < (layoutOf P).arrStaticFreeBase := by
-    change (layoutOf P).init + 110 + ArrayUniq.elemKindIndex k < (layoutOf P).init + 3 + 126
+    change (layoutOf P).init + 110 + ArrayUniq.elemKindIndex k < (layoutOf P).init + 3 + 128
     omega
   rw [arrMaskedStage_get_unmasked P source main ll (isMaskedArr_of_ge_incProc_lt_sf (layoutOf P) h1 h2)]
   have hlen : ((List.range P.base.size).map source).length = (layoutOf P).sourceCount := by

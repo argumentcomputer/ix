@@ -59,7 +59,7 @@ def inlinedDeepArrPublicProgram (l : Layout) (sites : DropDeep.ProgramSites) (fu
   { p with funcs := p.funcs.push (Public.dropWrapper l.decProc) }
 
 theorem arrayProcs_length (l : Layout) (ll : ListLayout := {}) :
-    (ArrayNative.arrayProcs l ll).length = 126 :=
+    (ArrayNative.arrayProcs l ll).length = 128 :=
   IxCC.Cfg.Rc.Proof.Array.arrProcs_length l
 
 theorem arrStaticFreeProcs_length (l : Layout) :
@@ -183,7 +183,7 @@ theorem rawDeepArrPublic_get_dropWrapper (l : Layout) (sites : DropDeep.ProgramS
 
 /-! ## Section 2: `ArrRuntimeFuncs`, `ArrWrapperOk`, and `ArrStaticFreeRuntime` -/
 
-private theorem arrIdx_lt (l : Layout) {k : Nat} (hk : k < 126) :
+private theorem arrIdx_lt (l : Layout) {k : Nat} (hk : k < 128) :
     ArrayNative.arrBase l + k < l.arrStaticFreeBase := by
   simp only [Layout.arrStaticFreeBase]; omega
 
@@ -283,7 +283,7 @@ theorem arrWrapperOk_of_runtimeEq {p₁ p₂ : Lir.Program} {l : Layout} {ll : L
     ArrWrapperOk p₂ (staticFns l) (arrStaticOpId l) ll := by
   have hgeA : ∀ c, l.incProc ≤ ArrayNative.arrBase l + c := fun c => by
     simp only [ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-  have hltA : ∀ c, c < 126 → ArrayNative.arrBase l + c < l.arrStaticFreeBase := fun c hc =>
+  have hltA : ∀ c, c < 128 → ArrayNative.arrBase l + c < l.arrStaticFreeBase := fun c hc =>
     arrIdx_lt l hc
   have hinc : p₂.funcs[l.incProc]? = p₁.funcs[l.incProc]? :=
     heq l.incProc (Nat.le_refl _) (by simp only [Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega)
@@ -404,7 +404,17 @@ theorem arrWrapperOk_of_runtimeEq {p₁ p₂ : Lir.Program} {l : Layout} {ll : L
     wrapperPacked := fun pw op => by
       have hp := hok.wrapperPacked pw op
       cases op with
-      | empty | size | toLimbs | ofLimbs => exact hp
+      | empty | size | ofLimbs => exact hp
+      | toLimbs =>
+        intro hw
+        obtain ⟨fn, hwid, hget⟩ := hp hw
+        refine ⟨fn, hwid, (heq fn ?_ ?_).trans hget⟩
+        · simp only [arrStaticOpId, toLimbsId, Option.some.injEq] at hwid
+          subst hwid
+          simp only [ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
+        · simp only [arrStaticOpId, toLimbsId, Option.some.injEq] at hwid
+          subst hwid
+          simp only [Layout.arrStaticFreeBase]; omega
       | replicate | get | set | push | pop | append | extract | copySlice | ofList | toList =>
         obtain ⟨fn, wf, hwid, hwf, hget⟩ := hp
         refine ⟨fn, wf, hwid, hwf, (heq fn ?_ ?_).trans hget⟩
@@ -593,7 +603,7 @@ private theorem funcCalls_lt_of_arrayProcs (l : Layout) (ll : ListLayout := {}) 
     simp only [Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
   have hdec : l.decProc < l.arrStaticFreeBase := by
     simp only [Layout.decProc, Layout.arrStaticFreeBase, ArrayNative.arrBase, Layout.init, Layout.incProc]; omega
-  have hbase : ∀ c, c < 126 → arrBase l + c < l.arrStaticFreeBase := fun c hc => arrIdx_lt l hc
+  have hbase : ∀ c, c < 128 → arrBase l + c < l.arrStaticFreeBase := fun c hc => arrIdx_lt l hc
   have hpk : ∀ pw : X86.Width,
       (packedOpsFns l pw).inc < l.arrStaticFreeBase ∧ (packedOpsFns l pw).dec < l.arrStaticFreeBase ∧
       (packedOpsFns l pw).classFor < l.arrStaticFreeBase ∧ (packedOpsFns l pw).classWords < l.arrStaticFreeBase ∧
@@ -626,7 +636,7 @@ private theorem funcCalls_lt_of_arrayProcs (l : Layout) (ll : ListLayout := {}) 
         hpack 6 (by omega), hpack 7 (by omega), hpack 8 (by omega), hbase 13 (by omega),
         hpack 9 (by omega)⟩
   simp only [ArrayNative.arrayProcs, List.mem_append] at hF
-  rcases hF with ((hb | hw) | hp) | ((hu | hfl) | hpu)
+  rcases hF with ((hb | hw) | hp) | (((hu | hfl) | hpu) | hlimb)
   · exact funcCalls_lt_of_opsFns ⟨hinc, hdec, hbase 0 (by omega), hbase 1 (by omega),
       hbase 2 (by omega), hbase 3 (by omega), hbase 4 (by omega), hbase 13 (by omega)⟩ F hb g hg
   · exact funcCalls_lt_of_wrapperFns ⟨hinc, hdec, hbase 0 (by omega), hbase 1 (by omega),
@@ -713,6 +723,13 @@ private theorem funcCalls_lt_of_arrayProcs (l : Layout) (ll : ListLayout := {}) 
       rcases hg with rfl | rfl
       · exact (hwf .w16).2.2.2.2.1
       · exact hbase 121 (by omega)
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hlimb
+    rcases hlimb with rfl | rfl <;>
+      simp [wrapToLimbs, wrapOfLimbs, StaticFree.funcCalls, StaticFree.blockCalls,
+        StaticFree.stmtCalls, StaticFree.termCalls, staticFns, ArrStaticFns.forKind, ArrStaticFns.packed,
+        PackedKindFns.toWrapperFns, u64KindFns, packedKindFns,
+        packedOpsFns, arrPackedOpsBase, packedKindIndex] at hg <;>
+      simp only [Layout.arrStaticFreeBase] <;> omega
 
 theorem postInline_noArrSfCalls (l : Layout) (sites : DropDeep.ProgramSites)
     {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)

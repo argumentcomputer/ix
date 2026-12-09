@@ -661,7 +661,11 @@ theorem arrPackedProcs_length' (t : ArrStaticFns) {ll : ListLayout} :
     (arrPackedProcs t ll).length = 80 := rfl
 
 theorem arrProcs_length (l : Layout) {ll : ListLayout} :
-    (ArrayNative.arrayProcs l ll).length = 126 := rfl
+    (ArrayNative.arrayProcs l ll).length = 128 := by
+  simp only [ArrayNative.arrayProcs, List.length_append, arrBaseProcs_length,
+    arrWrapperFuncs_length', arrPackedProcs_length', ArrayUniq.arrUniqProcs_length,
+    List.length_cons, List.length_nil]
+  rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
@@ -767,7 +771,7 @@ theorem arrRaw_natGcd {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length 
   simpa using arrRaw_after_procs hlen main 2 ll
 
 theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main k : Nat) (hk : k < 117) (ll : ListLayout := {}) :
+    (main k : Nat) (hk : k < 128) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrBase l + k]? =
       (ArrayNative.arrayProcs l ll)[k]? := by
   rw [show ArrayNative.arrBase l + k = l.init + (3 + k) by simp [ArrayNative.arrBase]; omega,
@@ -837,16 +841,16 @@ private theorem arrRaw_reuseProc {l : Layout} {funcs : List Lir.Func}
     (hk : k < (ArrayNative.arrReuseProcs l).length) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrReuseBase l + k]? =
       (ArrayNative.arrReuseProcs l)[k]? := by
-  rw [show ArrayNative.arrReuseBase l + k = l.init + (3 + (126 + k)) by
+  rw [show ArrayNative.arrReuseBase l + k = l.init + (3 + (128 + k)) by
       simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega,
-    arrRaw_after_procs hlen main (3 + (126 + k)) ll]
+    arrRaw_after_procs hlen main (3 + (128 + k)) ll]
   simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (126 + k)]? = _
-  rw [show 3 + (126 + k) =
-      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + (126 + k) from rfl,
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (128 + k)]? = _
+  rw [show 3 + (128 + k) =
+      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + (128 + k) from rfl,
     suffix_at,
-    show 126 + k = (ArrayNative.arrayProcs l ll).length + k by rw [arrProcs_length],
+    show 128 + k = (ArrayNative.arrayProcs l ll).length + k by rw [arrProcs_length],
     suffix_at, List.getElem?_append_left hk]
 
 theorem arrRaw_isUniqueProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
@@ -940,7 +944,7 @@ theorem arrRaw_wrapSetUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.le
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayUniq.setUniqId l k]? =
       some (ArrayUniq.wrapSetUniqFunc l.decProc k) := by
-  have hk : 107 + ArrayUniq.elemKindIndex k < 117 := by
+  have hk : 107 + ArrayUniq.elemKindIndex k < 128 := by
     have := ArrayUniq.elemKindIndex_lt k; omega
   have heq : ArrayUniq.setUniqId l k = ArrayNative.arrBase l + (107 + ArrayUniq.elemKindIndex k) := by
     simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayNative.arrBase, Lir.FunId]; omega
@@ -953,7 +957,7 @@ theorem arrRaw_wrapEnsureUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayUniq.ensureUniqId l k]? =
       some (ArrayUniq.wrapEnsureUniqFunc (ArrayNative.staticFns l) k) := by
-  have hk : 112 + ArrayUniq.elemKindIndex k < 117 := by
+  have hk : 112 + ArrayUniq.elemKindIndex k < 128 := by
     have := ArrayUniq.elemKindIndex_lt k; omega
   have heq : ArrayUniq.ensureUniqId l k = ArrayNative.arrBase l + (112 + ArrayUniq.elemKindIndex k) := by
     simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayNative.arrBase, Lir.FunId]; omega
@@ -1109,7 +1113,9 @@ theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
   wrapperPacked := fun pw op => by
     cases op with
     | empty | size => rfl
-    | toLimbs | ofLimbs => trivial
+    | toLimbs => exact fun _ => ⟨ArrayNative.toLimbsId l, rfl,
+        (arrRaw_arrayProc hlen main 126 (by omega) ll).trans rfl⟩
+    | ofLimbs => trivial
     | replicate =>
       cases pw
       · exact ⟨ArrayNative.arrPackedWrapperId l .w8 0, _, rfl, rfl, (arrRaw_arrayProc hlen main 67 (by omega) ll).trans rfl⟩
@@ -1624,7 +1630,7 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
       (if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
        else if op == .push && ArrayNative.staticPush L uniqSets f x args then ArrayNative.pushUniqId l k
        else ArrayNative.arrStaticOpId l k op) = some callee ∧
-      supportedArrOp op = true ∧ args.length = op.arity ∧
+      routeArrOp k op = true ∧ args.length = op.arity ∧
       out = .bind x (.fir (.call callee args)) := by
   simp only [ArrayNative.consume, reserved, isReuseOp, isEnsureUniqOp, Bool.false_eq_true, ↓reduceIte] at hc
   cases hcid : (if op == .set && uniqSets.isUniqSet f x then
@@ -1639,9 +1645,17 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
     simp only [hcid] at hc
     by_cases har : (args.length == op.arity) = true
     · simp only [har, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-      have hsup : supportedArrOp op = true := by
-        cases op <;> simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
-        all_goals (split at hcid <;> simp at hcid)
+      have hsup : routeArrOp (ArrayNative.arrOpKind L f x op args) op = true := by
+        by_cases hop : op = .toLimbs
+        · subst hop
+          revert hcid
+          cases ArrayNative.arrOpKind L f x .toLimbs args with
+          | boxed => simp [ArrayNative.arrStaticOpId, arrOpIndex]
+          | packed pw => cases pw <;> simp [ArrayNative.arrStaticOpId, routeArrOp]
+        · refine routeArrOp_of_supported ?_ _
+          cases op <;> (try exact absurd rfl hop) <;>
+            simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
+          all_goals (split at hcid <;> simp at hcid)
       exact ⟨callee, hcid, hsup, beq_iff_eq.mp har, hc.symm⟩
     · simp [har, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
 
