@@ -1458,11 +1458,23 @@ def checkArtifactShapeOrT (policy : CompilePolicy) (kind : X86.Exe.Cert.ExeKind)
 grounding (`Compile.checkShape`, `Compile.checkGroundReplay`), else, for a plain executable refused
 on its shape, the trap-allowing shape discipline and the array grounding (`Compile.checkShapeT`,
 `Compile.checkGroundReplayT`). A program the scalar shape check accepts and its grounding refuses
-stays refused. Returns whether the trap-allowing route is the one that accepted. -/
+stays refused, except, when `dataResults` is set (object output; the executable route has no
+data-result reader), a plain build whose result type grounding refuses (`groundResultTypeRefusal`):
+that one is grounded by the data-result gate `Compile.checkGroundReplayExt` when it accepts.
+Returns whether the trap-allowing route is the one that accepted. -/
 def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
-    (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) : Except Err Bool :=
+    (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (dataResults : Bool) :
+    Except Err Bool :=
   match Compile.checkShape rep n with
-  | .ok sc => (Compile.checkGroundReplay inp rep kind target sc).map fun _ => false
+  | .ok sc =>
+    match Compile.checkGroundReplay inp rep kind target sc with
+    | .ok _ => .ok false
+    | .error e =>
+      if dataResults && kind == .plain && groundResultTypeRefusal e then
+        match Compile.checkGroundReplayExt inp rep n target with
+        | .ok _ => .ok false
+        | .error eX => .error { e with message := s!"{e.message}; data-result grounding: {eX.message}" }
+      else .error e
   | .error e =>
     if kind == .plain && e.code.startsWith "shape." then
       match Compile.checkShapeT rep n with
@@ -1472,14 +1484,23 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
 
 /-- HOOK (a) + HOOK (b) on a replayed artifact: `Exe.Cert.checkArtifactShape` and
 `Exe.Cert.checkArtifactGrounded`, else, for a plain executable refused on its shape,
-`Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. Returns whether the
-trap-allowing route is the one that accepted. -/
+`Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. When `dataResults` is set
+(object output only), a plain-RC root whose result type grounding refuses is grounded by
+`Exe.Cert.checkArtifactGroundedExt` when it accepts. Returns whether the trap-allowing route is the
+one that accepted. -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
-    (certText : String) (a : Artifact) : Except Err Bool :=
+    (certText : String) (a : Artifact) (dataResults : Bool) : Except Err Bool :=
   match Exe.Cert.checkArtifactShape policy kind arity a with
   | .ok sc =>
-    (Exe.Cert.checkArtifactGrounded cfg inp policy target kind certText a sc).map fun _ => false
+    match Exe.Cert.checkArtifactGrounded cfg inp policy target kind certText a sc with
+    | .ok _ => .ok false
+    | .error e =>
+      if dataResults && kind == .plain && policy == .plainRc && groundResultTypeRefusal e then
+        match Exe.Cert.checkArtifactGroundedExt inp policy target kind arity certText a with
+        | .ok _ => .ok false
+        | .error eX => .error { e with message := s!"{e.message}; data-result grounding: {eX.message}" }
+      else .error e
   | .error e =>
     if kind == .plain && e.code.startsWith "shape." then
       match Exe.Cert.checkArtifactShapeT policy kind arity a with
@@ -1591,7 +1612,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let params := Compile.paramsOf opts.kind out.claim.arity
     let decided : LevelDecision ← compileStep fun _ => match level with
       | .grounded => groundedFallback levelDefaulted
-          (checkShapeGroundOrT c.inp c.replay params out.claim.options.kind out.claim.target)
+          (checkShapeGroundOrT c.inp c.replay params out.claim.options.kind out.claim.target
+            (dataResults := false))
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
           fun | .ok t => .accept t | .error why => .replay why
@@ -1629,7 +1651,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let params := Compile.paramsOf opts.kind arity
     let decided : LevelDecision ← compileStep fun _ => match level with
       | .grounded => groundedFallback levelDefaulted
-          (checkShapeGroundOrT c.inp c.replay params opts.kind target)
+          (checkShapeGroundOrT c.inp c.replay params opts.kind target true)
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
           fun | .ok t => .accept t | .error why => .replay why
@@ -1940,7 +1962,8 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
         match ← stepE .declined (groundedFallback levelDefaulted
-            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
+            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
+              (dataResults := o.exe.isNone))
             (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)) with
         | .accept t => trapAllowed := t
         | .shaped why t =>

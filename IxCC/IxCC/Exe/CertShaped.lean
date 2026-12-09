@@ -5,6 +5,7 @@ import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Shape.Src.ByteCheckT
 import IxCC.Ground.Pipeline
+import IxCC.Ground.ExtRes
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -610,6 +611,22 @@ def relevanceOfCertText (policy : CompilePolicy) (certText : String) :
     else
       (Recheck.RcReplay.Cert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
         (·.base.relevance)
+
+/-- **HOOK (b) for a data result** (plain-RC objects, with or without `--opt`): the data-result
+grounding gate `IxCC.Correct.groundCheckExtRes` on the replayed artifact's source at `n` `Nat`
+parameters, under the certificate's relevance annotation. Executables are refused: they render
+a `Nat` or a field-less constructor only. -/
+def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (certText : String)
+    (a : Recheck.Artifact) : Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) := do
+  unless policy == .plainRc && kind == .plain do
+    throw { stage := .cert, code := "ground.ext",
+            message := "data-result grounding covers plain-RC objects only" }
+  if BigNatReplay.isBigNatCertText certText then
+    throw (Exe.err "exe.cert.bignat" "HOOK (b) grounding refuses BigNat certificates")
+  let ann ← relevanceOfCertText policy certText
+  (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
+    fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:
 runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across

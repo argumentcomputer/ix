@@ -8,6 +8,7 @@ import IxCC.Shape.Src.Tree
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
+import IxCC.Ground.ExtRes
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -635,6 +636,20 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
   | .bytes, _ =>
     .error { stage := .cert, code := "ground.kind",
              message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b) for a data result on a plain-RC replay** (objects): the data-result grounding gate
+`IxCC.Correct.groundCheckExtRes` on the replayed front's source at `n` `Nat` parameters,
+returning the validated `(args, res)`. Only the plain-RC route, whose shape check types data
+roots (`checkShapeRc`), is covered. -/
+def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckExtRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
 
 /-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
 `IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
