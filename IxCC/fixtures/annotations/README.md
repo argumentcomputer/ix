@@ -23,7 +23,7 @@ build `Fir` programs by hand.
 | ID | Source | Expect |
 | --- | --- | --- |
 | A-NR1 | `@[no_rc] step (@[unique] s) (@[unique] m) : @[unique] State`, `@[no_rc] loop`, `@[no_rc] runLoop` | accepted |
-| A-NR2 | `@[no_rc] loop`/`runLoop` over an unannotated `step` | `assert.no_rc` |
+| A-NR2 | `@[no_rc] loop` that conses its unannotated `State` argument onto an accumulator on every iteration (the list shares it) | `assert.no_rc` naming `loop` |
 | A-NA1 | `@[no_alloc] gcdFuel` on `UInt64` | accepted |
 | A-NA2 | `@[no_alloc]` on A-NR1's `step` (it builds a `State`) | `assert.no_alloc` naming `step` |
 | A-BS1 | `@[bounded_stack] gcdFuel` (tail recursive) | accepted |

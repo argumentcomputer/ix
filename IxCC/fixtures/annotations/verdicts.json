@@ -19,8 +19,7 @@
     {
       "id": "A-NR2", "annotation": "@[no_rc]", "source": "NR2/Source.lean", "consts": ["runLoop"],
       "fixture": "NR2",
-      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["(#", "@[no_rc]: "] },
-      "known_failure": "refused, but not by the @[no_rc] check: `assert.erased: loop (#3f9b…7c): definition carrying assertions was erased or stubbed before Cfg`; the recursive @[no_rc] `loop` does not reach Cfg as a function of its own, so its assertion is never evaluated"
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["loop (#", "@[no_rc]: ", "no_rc: dec of non-deeply-unique"] }
     },
     {
       "id": "A-NA1", "annotation": "@[no_alloc]", "source": "NA1/Source.lean", "consts": ["entry"],

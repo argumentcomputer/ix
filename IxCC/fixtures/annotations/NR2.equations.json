@@ -2,6 +2,8 @@
  "format": "ix/compile-equations/2",
  "failures": [],
  "equations":
- [{"equation": "Nat.add.eq_def", "definition": "Nat.add"},
+ [{"equation": "List.hasDecEq.eq_def", "definition": "List.hasDecEq"},
+  {"equation": "List.length.eq_def", "definition": "List.length"},
+  {"equation": "Nat.add.eq_def", "definition": "Nat.add"},
   {"equation": "Nat.ble.eq_def", "definition": "Nat.ble"},
   {"equation": "loop.eq_def", "definition": "loop"}]}

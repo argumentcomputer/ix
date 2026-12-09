@@ -8,18 +8,10 @@ structure State where
   total : Nat
   count : Nat
 
-structure Msg where
-  amount : Nat
-  tag : Nat
-
-def step (s : State) (m : Msg) : State :=
-  match s, m with
-  | ⟨t, c⟩, ⟨a, _⟩ => ⟨t + a, c + 1⟩
-
-@[no_rc] def loop (k : Nat) (s : State) : State :=
+@[no_rc] def loop (k : Nat) (s : State) (acc : List State) : List State :=
   match k with
-  | 0 => s
-  | k + 1 => loop k (step s ⟨1, 0⟩)
+  | 0 => acc
+  | k + 1 => loop k s (s :: acc)
 
-@[no_rc] def runLoop (n : Nat) : Nat :=
-  (loop n ⟨0, 0⟩).total
+def runLoop (n : Nat) : Nat :=
+  (loop n ⟨n, 0⟩ []).length

@@ -654,6 +654,17 @@ structure CheckCtx where
   checked by `checkPreAnfAsserts` so annotated helpers cannot be erased or `.trap`-stubbed
   before `Cfg` (even when `asserts` is empty). -/
   writtenOrigins : NatSet := .leaf
+  /-- The size of the FIR program `FirOpt` started from (`Fir.lower` of the ANF program) and the
+  functions reachable from its exports, on routes that run `FirOpt`: `checkPreAnfAsserts` lets a
+  stub through when its function is below that size and unreachable there. -/
+  preOptReach : Option (Nat × NatSet) := none
+
+/-- `CheckCtx.preOptReach` of an ANF program: the size of its FIR lowering and the functions
+reachable from the exports there. -/
+def preOptReachOf (anf : Anf.Program) : Option (Nat × NatSet) :=
+  match Fir.lower anf with
+  | .ok P => some (P.size, Own.Plain.SmallInline.reachable P)
+  | .error _ => none
 
 /-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
 def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
@@ -808,10 +819,13 @@ def cfgFunIsTrapStub (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
 
 /-- Verify that every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts`
 or written `@borrowed`/`@unique` contracts still has at least one non-stub surviving
-`Cfg.Fun` in `ctx.cfg.funList` (and no `.trap`-stubbed function) with the same
-originating `Src.CId` whenever the source body is not inherently `.trap`. Fails closed
+`Cfg.Fun` in `ctx.cfg.funList` (and no `.trap`-stubbed function that could have run) with the
+same originating `Src.CId` whenever the source body is not inherently `.trap`. Fails closed
 (`assert.contract.written` / `assert.erased`) if an annotated definition disappeared or
-was stubbed by ANF inlining/pruning or `FirOpt`/`SmallInline` before `Cfg`. -/
+was stubbed by ANF inlining/pruning or `FirOpt`/`SmallInline` before `Cfg`. A stub counts
+unless `ctx.preOptReach` shows its function unreachable in the FIR program `FirOpt` started
+from: such a function ran no code, so no caller can have absorbed its body (a specialised
+copy took its calls before `FirOpt`, and `pruneUnreachable` stubbed the original). -/
 def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
     (writtenOrigins surviving stubbed : NatSet) : List Lam.GlobalId → Except Err Unit
   | [] => pure ()
@@ -845,11 +859,15 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
     let some reach := lamReachable L
       | throw { stage := .rt, code := "assert.reach",
                 message := "pre-ANF call-graph reachability failed" }
+    let couldRun (f : Nat) : Bool := match ctx.preOptReach with
+      | some (size, reach) => size ≤ f || reach.contains f
+      | none => true
     let (surviving, stubbed) : NatSet × NatSet :=
-      ctx.cfg.funList.foldl (fun (surv, stub) (_, fd) =>
+      ctx.cfg.funList.foldl (fun (surv, stub) (f, fd) =>
         match gkeyOrigin? fd.key with
         | some c =>
-          if cfgFunIsTrapStub ctx.cfg.size fd then (surv, NatSet.insert stub c)
+          if cfgFunIsTrapStub ctx.cfg.size fd then
+            (surv, if couldRun f then NatSet.insert stub c else stub)
           else (NatSet.insert surv c, stub)
         | none => (surv, stub)) (.leaf, .leaf)
     checkPreAnfLoop L asserts ctx.writtenOrigins surviving stubbed reach
@@ -1151,7 +1169,8 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
       fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
       own := front.own
       dynRcProcs := dynRcProcIds front }
-    writtenOrigins := writtenContractOrigins front.src }
+    writtenOrigins := writtenContractOrigins front.src
+    preOptReach := preOptReachOf front.anf }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime

@@ -530,6 +530,12 @@ def pruneUnreachable (P : Program) : Program :=
   let fuel := P.funList.length + totalEdges + P.exports.length + 1
   pruneWith (reachDfs edges fuel .leaf P.exports) P
 
+/-- The functions reachable from `P`'s exports through direct calls: the ones `pruneUnreachable`
+keeps. -/
+def reachable (P : Program) : Src.NatSet :=
+  let (edges, _, _, totalEdges) := buildCallGraph P
+  reachDfs edges (P.funList.length + totalEdges + P.exports.length + 1) .leaf P.exports
+
 def run (P : Program) : Program :=
   pruneUnreachable (inlineRound (pruneUnreachable (inlineRound (pruneUnreachable P))))
 
