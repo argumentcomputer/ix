@@ -796,7 +796,7 @@ theorem toList_mem (M : Model V env) (hcv : CvalParams M) (hL : ListBasis env) {
 
 section Canon
 
-variable {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+variable {strict : Bool} {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
   {S : CId → Prop} {Ok : CId → Levels → Prop}
 
 /-- **`list_canon` without `CtorCanon`**: any `List` value read by `asList?` related to `L ∈ˢ List.{0} A`
@@ -810,9 +810,9 @@ theorem list_canon (hL : LawsCore M) (hE : EqBasis env) (hLB : ListBasis env)
       κ c = listConsName ∧ ∃ ci, env.find? listConsName = some ci ∧ lpsOf c = ci.toConstantVal.levelParams)
     {A : V} (hA1 : A ∈ˢ (univ 1 : V)) :
     ∀ {vl : Value} {L : V} {xs : List Value},
-      RelV M p κ lpsOf S Ok vl L → p.asList? vl = some xs →
+      RelVS strict M p κ lpsOf S Ok vl L → p.asList? vl = some xs →
       L ∈ˢ app (M.cval listName (fun _ => 0)) A →
-      ∃ Xs : List V, L = listSet M A Xs ∧ RelVs M p κ lpsOf S Ok xs Xs ∧ ∀ x ∈ Xs, x ∈ˢ A := by
+      ∃ Xs : List V, L = listSet M A Xs ∧ RelVsS strict M p κ lpsOf S Ok xs Xs ∧ ∀ x ∈ Xs, x ∈ˢ A := by
   obtain ⟨ciL, pL, _, hfL, hlpL, _⟩ := hLB.list
   obtain ⟨ciN, pN, mbN, hfN, hlpN, htyN⟩ := hLB.listNil
   obtain ⟨ciK, pK, mbK1, mbK2, mbK3, hfK, hlpK, htyK⟩ := hLB.listCons
@@ -1273,9 +1273,9 @@ theorem array_canon (hL : LawsCore M) (hE : EqBasis env) (hLB : ListBasis env)
     (hPins : ArrayPinsOk p env κ lpsOf S ak)
     {A : V} (hA1 : A ∈ˢ (univ 1 : V))
     {va : Value} {Xa : V} {xs : List Value}
-    (hRel : RelV M p κ lpsOf S Ok va Xa) (has : p.asArray? va = some xs)
+    (hRel : RelVS strict M p κ lpsOf S Ok va Xa) (has : p.asArray? va = some xs)
     (hXa : Xa ∈ˢ app (M.cval ak.array (fun _ => 0)) A) :
-    ∃ Xs : List V, Xa = arraySet M ak A Xs ∧ RelVs M p κ lpsOf S Ok xs Xs ∧ ∀ x ∈ Xs, x ∈ˢ A := by
+    ∃ Xs : List V, Xa = arraySet M ak A Xs ∧ RelVsS strict M p κ lpsOf S Ok xs Xs ∧ ∀ x ∈ Xs, x ∈ˢ A := by
   obtain ⟨cvA, caps, _, hfA, hlpA, _⟩ := hAB.array
   obtain ⟨cvM, mb1, mb2, hfM, hlpM, htyM⟩ := hAB.arrayMk
   obtain ⟨entry, hproj, hPctor, hPnp, hPnf, _, hPlp, hPss⟩ := hAB.proj
@@ -1593,35 +1593,35 @@ noncomputable def listOpsModel_of_stored (M : Model V env) (hcv : CvalParams M) 
 
 section Fire
 
-variable {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+variable {strict : Bool} {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
   {S : CId → Prop} {Ok : CId → Levels → Prop}
 
 theorem relVs_append {v : Value} {X : V} :
     ∀ {xs : List Value} {Xs : List V},
-      RelVs M p κ lpsOf S Ok xs Xs → RelV M p κ lpsOf S Ok v X →
-      RelVs M p κ lpsOf S Ok (xs ++ [v]) (Xs ++ [X])
+      RelVsS strict M p κ lpsOf S Ok xs Xs → RelVS strict M p κ lpsOf S Ok v X →
+      RelVsS strict M p κ lpsOf S Ok (xs ++ [v]) (Xs ++ [X])
   | [], [], .nil, hv => .cons hv .nil
   | _ :: _, _ :: _, .cons hx hrest, hv => .cons hx (relVs_append hrest hv)
 
 theorem relVs_dropLast :
     ∀ {xs : List Value} {Xs : List V},
-      RelVs M p κ lpsOf S Ok xs Xs → RelVs M p κ lpsOf S Ok xs.dropLast Xs.dropLast
+      RelVsS strict M p κ lpsOf S Ok xs Xs → RelVsS strict M p κ lpsOf S Ok xs.dropLast Xs.dropLast
   | [], [], .nil => .nil
   | [_], [_], .cons _ .nil => .nil
   | _ :: _ :: _, _ :: _ :: _, .cons hx hrest => .cons hx (relVs_dropLast hrest)
 
 theorem relVs_set {v : Value} {X : V} :
     ∀ (i : Nat) {xs : List Value} {Xs : List V},
-      RelVs M p κ lpsOf S Ok xs Xs → RelV M p κ lpsOf S Ok v X →
-      RelVs M p κ lpsOf S Ok (xs.set i v) (Xs.set i X)
+      RelVsS strict M p κ lpsOf S Ok xs Xs → RelVS strict M p κ lpsOf S Ok v X →
+      RelVsS strict M p κ lpsOf S Ok (xs.set i v) (Xs.set i X)
   | _, [], [], .nil, _ => .nil
   | 0, _ :: _, _ :: _, .cons _ hrest, hv => .cons hv hrest
   | i + 1, _ :: _, _ :: _, .cons hx hrest, hv => .cons hx (relVs_set i hrest hv)
 
 theorem relV_getD {d : Value} {Xd : V} :
     ∀ (i : Nat) {xs : List Value} {Xs : List V},
-      RelVs M p κ lpsOf S Ok xs Xs → RelV M p κ lpsOf S Ok d Xd →
-      RelV M p κ lpsOf S Ok (xs.getD i d) (Xs.getD i Xd)
+      RelVsS strict M p κ lpsOf S Ok xs Xs → RelVS strict M p κ lpsOf S Ok d Xd →
+      RelVS strict M p κ lpsOf S Ok (xs.getD i d) (Xs.getD i Xd)
   | _, [], [], .nil, hd => hd
   | 0, _ :: _, _ :: _, .cons hx _, _ => hx
   | i + 1, _ :: _, _ :: _, .cons _ hrest, hd => relV_getD i hrest hd
@@ -1630,8 +1630,8 @@ theorem relV_getD {d : Value} {Xd : V} :
 `getInternal`'s firing). -/
 theorem relVs_getElem? {x : Value} :
     ∀ (i : Nat) {xs : List Value} {Xs : List V},
-      RelVs M p κ lpsOf S Ok xs Xs → xs[i]? = some x →
-      ∃ X, Xs[i]? = some X ∧ RelV M p κ lpsOf S Ok x X
+      RelVsS strict M p κ lpsOf S Ok xs Xs → xs[i]? = some x →
+      ∃ X, Xs[i]? = some X ∧ RelVS strict M p κ lpsOf S Ok x X
   | _, [], [], .nil, h => by simp at h
   | 0, _ :: _, _ :: _, .cons hx _, h => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
@@ -1674,13 +1674,13 @@ theorem relV_mkList (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
     (hPins : ArrayPinsOk p env κ lpsOf S ak)
     (hOkArr : ∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨ p.known.listCons = some c) →
       Ok c [0])
-    {sα : Slot} {A : V} (hsα : RelSlot M p κ lpsOf S Ok sα A) (hA1 : A ∈ˢ (univ 1 : V))
+    {sα : Slot} {A : V} (hsα : RelSlotS strict M p κ lpsOf S Ok sα A) (hA1 : A ∈ˢ (univ 1 : V))
     {cvN cvK : ConstantVal .anon}
     (hfN : env.find? listNilName = some (.ctorInfo cvN 1 0))
     (hfK : env.find? listConsName = some (.ctorInfo cvK 1 2)) :
     ∀ {xs : List Value} {Xs : List V} {vl : Value},
-      RelVs M p κ lpsOf S Ok xs Xs → (∀ x ∈ Xs, x ∈ˢ A) →
-      p.mkList? sα xs = some vl → RelV M p κ lpsOf S Ok vl (listSet M A Xs) := by
+      RelVsS strict M p κ lpsOf S Ok xs Xs → (∀ x ∈ Xs, x ∈ˢ A) →
+      p.mkList? sα xs = some vl → RelVS strict M p κ lpsOf S Ok vl (listSet M A Xs) := by
   obtain ⟨ciL, pL, _, hfL, hlpL, _⟩ := hLB.list
   obtain ⟨ciN, pN, mbN, hfN', hlpN, htyN⟩ := hLB.listNil
   obtain ⟨ciK, pK, mbK1, mbK2, mbK3, hfK', hlpK, htyK⟩ := hLB.listCons
@@ -1707,7 +1707,7 @@ theorem relV_mkList (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
           (push A (fun _ => empty)) (.app (.const listName [.param pN]) (.bvar 0)) := by
         rw [htyN]
         exact .cons (by rw [den_sort]; simp [Level.eval]) hA1 .nil
-      have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+      have hCon := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
         (c := cNil) (ls := [0]) (ps := [sα]) (fs := []) (φ := fun _ => 0) (cvC := cvN)
         (np := 1) (nf := 0) (Ps := [A]) (Fs := []) (ρ := fun _ => empty)
         hSc (hlv0 _) (by rw [hkNil]; exact hfN) rfl rfl (.cons hsα .nil) .nil hFit
@@ -1743,7 +1743,7 @@ theorem relV_mkList (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
             exact .cons (by rw [den_sort]; simp [Level.eval]) hA1
               (.cons .bvar hXMem
                 (.cons (.app (den_const_p0 hcv hfL hlpL) .bvar) hTlMem .nil))
-          have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+          have hCon := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
             (c := cCons) (ls := [0]) (ps := [sα]) (fs := [x, vtl]) (φ := fun _ => 0) (cvC := cvK)
             (np := 1) (nf := 2) (Ps := [A]) (Fs := [X, listSet M A Xs']) (ρ := fun _ => empty)
             hSc (hlv0 _) (by rw [hkCons]; exact hfK) rfl rfl (.cons hsα .nil)
@@ -1755,14 +1755,14 @@ theorem relV_mkArray (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
     (hAB : ArrayBasis env ak) (hPins : ArrayPinsOk p env κ lpsOf S ak)
     (hOkArr : ∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨ p.known.listCons = some c) →
       Ok c [0])
-    {sα : Slot} {A : V} (hsα : RelSlot M p κ lpsOf S Ok sα A) (hA1 : A ∈ˢ (univ 1 : V))
+    {sα : Slot} {A : V} (hsα : RelSlotS strict M p κ lpsOf S Ok sα A) (hA1 : A ∈ˢ (univ 1 : V))
     {cvN cvK : ConstantVal .anon}
     (hfN : env.find? listNilName = some (.ctorInfo cvN 1 0))
     (hfK : env.find? listConsName = some (.ctorInfo cvK 1 2))
     {xs : List Value} {Xs : List V} {va : Value}
-    (hRel : RelVs M p κ lpsOf S Ok xs Xs) (hMem : ∀ x ∈ Xs, x ∈ˢ A)
+    (hRel : RelVsS strict M p κ lpsOf S Ok xs Xs) (hMem : ∀ x ∈ Xs, x ∈ˢ A)
     (hmk : p.mkArray? sα xs = some va) :
-    RelV M p κ lpsOf S Ok va (arraySet M ak A Xs) := by
+    RelVS strict M p κ lpsOf S Ok va (arraySet M ak A Xs) := by
   obtain ⟨ciL, pL, _, hfL, hlpL, _⟩ := hLB.list
   obtain ⟨cvM, mb1, mb2, hfM, hlpM, htyM⟩ := hAB.arrayMk
   unfold Program.mkArray? at hmk
@@ -1788,7 +1788,7 @@ theorem relV_mkArray (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
         rw [htyM]
         exact .cons (by rw [den_sort]; simp [Level.eval]) hA1
           (.cons (.app (den_const_p0 hcv hfL hlpL) .bvar) hLMem .nil)
-      have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+      have hCon := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
         (c := cMk) (ls := [0]) (ps := [sα]) (fs := [vl]) (φ := fun _ => 0) (cvC := cvM)
         (np := 1) (nf := 1) (Ps := [A]) (Fs := [listSet M A Xs]) (ρ := fun _ => empty)
         hSc hlv0 (by rw [hkMk]; exact hfM) rfl rfl (.cons hsα .nil) (.cons hRelL .nil) hFit
@@ -1802,7 +1802,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
       (∃ cvK, env.find? listConsName = some (.ctorInfo cvK 1 2)))
     (hOkArr : ∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨ p.known.listCons = some c) →
       Ok c [0]) :
-    ArrayFires M p κ lpsOf S Ok := by
+    ArrayFiresS strict M p κ lpsOf S Ok := by
   obtain ⟨⟨cvN, hfN⟩, ⟨cvK, hfK⟩⟩ := hListCtors
   intro c op thm hSc hr
   obtain ⟨hHead, hE, hLB, hAB, hLC, hLO, hPins, hStmt⟩ := hAF c op thm hSc hr
