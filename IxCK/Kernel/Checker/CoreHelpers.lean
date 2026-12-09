@@ -105,19 +105,22 @@ def peelBetaNeverFO (e : Expr md) (subsRev : List (Expr md))
   | [] => ⟨e, subsRev, []⟩
   | arg :: rest =>
     match e with
-    | .lam ty body mb =>
+    | .lam _ body mb =>
       if mb.pw.isNever then
-        peelBetaNeverFO body (arg :: subsRev) rest
-      else ⟨.lam ty body mb, subsRev, arg :: rest⟩
-    | .bvar _ => ⟨e, subsRev, arg :: rest⟩
-    | .fvar _ _ => ⟨e, subsRev, arg :: rest⟩
-    | .sort _ => ⟨e, subsRev, arg :: rest⟩
-    | .const _ _ => ⟨e, subsRev, arg :: rest⟩
-    | .app _ _ => ⟨e, subsRev, arg :: rest⟩
-    | .forallE _ _ _ => ⟨e, subsRev, arg :: rest⟩
-    | .letE _ _ _ _ => ⟨e, subsRev, arg :: rest⟩
-    | .lit _ => ⟨e, subsRev, arg :: rest⟩
-    | .proj _ _ _ => ⟨e, subsRev, arg :: rest⟩
+        let subs' := arg :: subsRev
+        match rest with
+        | [] => ⟨body, subs', []⟩
+        | _ :: _ => peelBetaNeverFO body subs' rest
+      else ⟨e, subsRev, args⟩
+    | .bvar _ => ⟨e, subsRev, args⟩
+    | .fvar _ _ => ⟨e, subsRev, args⟩
+    | .sort _ => ⟨e, subsRev, args⟩
+    | .const _ _ => ⟨e, subsRev, args⟩
+    | .app _ _ => ⟨e, subsRev, args⟩
+    | .forallE _ _ _ => ⟨e, subsRev, args⟩
+    | .letE _ _ _ _ => ⟨e, subsRev, args⟩
+    | .lit _ => ⟨e, subsRev, args⟩
+    | .proj _ _ _ => ⟨e, subsRev, args⟩
 
 /-- Dispatch action after `runBetaPeelNeverFO` over closed `args`. -/
 inductive BetaPeelAction (md : Mode) where
@@ -134,9 +137,9 @@ def runBetaPeelNeverFO (fn : Expr md) (args : List (Expr md)) : BetaPeelAction m
   | [] =>
     let e' := instantiateListClosedFO bp.expr bp.subsRev 0
     if exprIsLamFO e' then .done e' else .cont e'
-  | arg :: rest =>
-    if exprIsLamFO bp.expr then .cert bp.expr bp.subsRev (arg :: rest)
-    else .cont (Expr.mkAppN (instantiateListClosedFO bp.expr bp.subsRev 0) (arg :: rest))
+  | _ :: _ =>
+    if exprIsLamFO bp.expr then .cert bp.expr bp.subsRev bp.rest
+    else .cont (Expr.mkAppN (instantiateListClosedFO bp.expr bp.subsRev 0) bp.rest)
 
 /-- Pure 2-arg direct ι-rule reduct builder: when `rhsInst` is a `.lam` and all
 `rhsArgs` are bvar-closed, peels leading `.never` λs via `peelBetaNeverFO` and
@@ -148,7 +151,7 @@ def iotaApplyRhsFO (rhsInst : Expr md) (rhsArgs : List (Expr md)) : Expr md :=
     let body' := instantiateListClosedFO bp.expr bp.subsRev 0
     match bp.rest with
     | [] => body'
-    | r :: rs => Expr.mkAppN body' (r :: rs)
+    | _ :: _ => Expr.mkAppN body' bp.rest
   else Expr.mkAppN rhsInst rhsArgs
 
 /-- Cheap O(1) syntactic filter for ALL kernel native ops (`Nat` + 19 non-`Nat` ops):
@@ -534,14 +537,14 @@ inductive ProjHeadAction (md : Mode) where
   | constSpine (n : Key md) (us : List Level) (cArgs : List (Expr md))
   | stuck
 
-def classifyProjHeadFO (fn' : Expr md) (args : List (Expr md)) : ProjHeadAction md :=
+def classifyProjHeadFO (fn' : Expr md) (argsRev : List (Expr md)) : ProjHeadAction md :=
   match fn' with
-  | .lam ty body mb => .beta (.lam ty body mb) args
-  | .const n us => .constSpine n us args
-  | .app f a =>
-    let sp := collectAppSpineAcc (.app f a) args
+  | .lam _ _ _ => .beta fn' (listRevFast argsRev)
+  | .const n us => .constSpine n us argsRev
+  | .app _ _ =>
+    let sp := collectAppSpineRev fn'
     match exprAsConst? sp.fn with
-    | some hd => .constSpine hd.name hd.levels sp.args
+    | some hd => .constSpine hd.name hd.levels (argsRev ++ sp.argsRev)
     | none => .stuck
   | .bvar _ => .stuck | .fvar _ _ => .stuck | .sort _ => .stuck
   | .forallE _ _ _ => .stuck | .letE _ _ _ _ => .stuck | .lit _ => .stuck
@@ -824,9 +827,11 @@ structure IotaMajorHit (md : Mode) where
   mr : IotaMajorRule md
 
 /-- Single-lookup saturated/over-applied recursor head builder (replaces
-separate `recArityIdx` + `Expr.mkAppN` + `iotaRecHeadIdx` double lookup). -/
+separate `recArityIdx` + `Expr.mkAppN` + `iotaRecHeadIdx` double lookup).
+Accepts `argsRev` directly from 1-arg `collectAppSpineRev`, reversing only when
+the head is a saturated recursor. -/
 def recHeadIdx (final : FinalTrie md) (limit : Nat) (n : Key md) (us : List Level)
-    (args : List (Expr md)) : Option (IotaRecHead md) :=
+    (argsRev : List (Expr md)) : Option (IotaRecHead md) :=
   match indexedFind? final limit n with
   | none => none
   | some ci =>
@@ -834,8 +839,9 @@ def recHeadIdx (final : FinalTrie md) (limit : Nat) (n : Key md) (us : List Leve
     | none => none
     | some rp =>
       let need := rp.majorIdx + 1
-      if Nat.ble need args.length && Nat.beq us.length rp.cv.levelParams.length then
-        let recArgs := if Nat.beq args.length need then args else args.take need
+      if Nat.ble need argsRev.length && Nat.beq us.length rp.cv.levelParams.length then
+        let args := listRevFast argsRev
+        let recArgs := if Nat.beq argsRev.length need then args else args.take need
         some ⟨n, us, rp.cv, rp.majorIdx, rp.ruleParams, rp.rules, recArgs⟩
       else none
 
@@ -852,8 +858,8 @@ def closedCtorHeadIdx (final : FinalTrie md) (limit : Nat) (e : Expr md) : Optio
           capsNeverZeroFO info.indLevelParams us info.caps then
         some c
       else none
-  | .app f a =>
-    let sp := collectAppSpineRev (.app f a)
+  | .app _ _ =>
+    let sp := collectAppSpineRev e
     match sp.fn with
     | .const c us =>
       match ctorShortcutHeadIdx final limit c with
@@ -962,7 +968,7 @@ structure StructUnitHead (md : Mode) where
 
 def structUnitHeadIdx (final : FinalTrie md) (limit : Nat) (wta : Expr md) :
     Option (StructUnitHead md) :=
-  let sp := collectAppSpineAcc wta []
+  let sp := collectAppSpineRev wta
   match exprAsConst? sp.fn with
   | none => none
   | some hd =>
@@ -973,9 +979,9 @@ def structUnitHeadIdx (final : FinalTrie md) (limit : Nat) (wta : Expr md) :
       | none => none
       | some ip =>
         if ip.caps.unitlike && !keyListContainsFO reservedBasisNames hd.name &&
-            Nat.beq sp.args.length ip.caps.unitParams &&
+            Nat.beq sp.argsRev.length ip.caps.unitParams &&
             Nat.beq hd.levels.length ip.cv.levelParams.length then
-          some ⟨hd.levels, ip.cv, sp.args⟩
+          some ⟨hd.levels, ip.cv, listRevFast sp.argsRev⟩
         else none
 
 /-- First-order `ReducibilityHint.sameRegular` (nested single-scrutinee `match`,
@@ -997,21 +1003,21 @@ inductive SameHeadAction (md : Mode) where
   | none
 
 def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
-  let spA := collectAppSpineAcc a' []
-  let spB := collectAppSpineAcc b' []
+  let spA := collectAppSpineRev a'
+  let spB := collectAppSpineRev b'
   match spA.fn with
   | .const n us =>
     match exprAsConst? spB.fn with
     | some hd =>
-      if keyEqFO n hd.name && Nat.beq spA.args.length spB.args.length then
-        .constEq us hd.levels spA.args spB.args
+      if keyEqFO n hd.name && Nat.beq spA.argsRev.length spB.argsRev.length then
+        .constEq us hd.levels spA.argsRev spB.argsRev
       else .none
     | none => .none
   | .fvar i _ =>
     match exprAsFvarIdx? spB.fn with
     | some j =>
-      if Nat.beq i j && Nat.beq spA.args.length spB.args.length then
-        .fvarEq spA.args spB.args
+      if Nat.beq i j && Nat.beq spA.argsRev.length spB.argsRev.length then
+        .fvarEq spA.argsRev spB.argsRev
       else .none
     | none => .none
   | .bvar _ => .none | .sort _ => .none | .app _ _ => .none
@@ -1155,11 +1161,12 @@ def classifyStuckAppFO (f₁ a₁ b' : Expr md) : StuckAction md :=
         | _ :: _ => .irrel
       | none => .irrel
     | .strVal st => .strLitR st
-  | .app f₂ a₂ =>
-    let sp1 := collectAppSpineRev (.app f₁ a₁)
-    let sp2 := collectAppSpineRev (.app f₂ a₂)
-    if Nat.beq sp1.argsRev.length sp2.argsRev.length then
-      .appApp sp1.fn sp2.fn sp1.argsRev sp2.argsRev
+  | .app _ _ =>
+    let sp1 := collectAppSpineRev f₁
+    let args1 := a₁ :: sp1.argsRev
+    let sp2 := collectAppSpineRev b'
+    if Nat.beq args1.length sp2.argsRev.length then
+      .appApp sp1.fn sp2.fn args1 sp2.argsRev
     else .irrel
   | .lam ty₂ body₂ m₂ => .etaR ty₂ body₂ m₂
   | .bvar _ => .irrel | .fvar _ _ => .irrel | .sort _ => .irrel

@@ -2993,8 +2993,8 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
   intro d e out h
   unfold whnfCoreFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq, strLitToConstructorFO_eq, keyEqFO_eq,
-    exprInstLevelParamsFO_eq, collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args,
-    collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
+    exprInstLevelParamsFO_eq, collectAppSpineRev_fn, collectAppSpineRev_argsRev,
+    listRevFast_eq, List.reverse_reverse, List.length_reverse] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
         match whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
@@ -3057,11 +3057,12 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
         exact hred
     | const n us =>
       simp only [hfn] at h
-      cases hrh : recHeadIdx final limit n us (Expr.app f a).getAppArgs with
+      cases hrh : recHeadIdx final limit n us (Expr.app f a).getAppArgs.reverse with
       | none => simp only [hrh] at h; obtain rfl := SilentM.ok.inj h; exact .refl
       | some hd =>
         simp only [hrh] at h
         obtain ⟨hrn, hus, hfc, hle, hargsT, halen, husl⟩ := recHeadIdx_spec hag hrh
+        rw [List.reverse_reverse] at hargsT
         have hfc' : X.find? hd.recName = some (.recInfo hd.cv hd.majorIdx hd.ruleParams hd.rules) := by
           rw [hrn]; exact hext.find_rec hfc
         have husl' : hd.us.length = hd.cv.levelParams.length := by rw [hus]; exact husl
@@ -3100,10 +3101,11 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
         have hredFn : Red X d (.app f a) (Expr.mkAppN fn' (Expr.app f a).getAppArgs) := by
           have hr := red_mkAppN_fn (ih.whnfCore d _ fn' hwc) (Expr.app f a).getAppArgs
           rwa [hmk] at hr
-        cases hcl : classifyProjHeadFO fn' (Expr.app f a).getAppArgs with
+        cases hcl : classifyProjHeadFO fn' (Expr.app f a).getAppArgs.reverse with
         | beta lamFn bArgs =>
           simp only [hcl] at h
           obtain ⟨rfl, rfl⟩ := classifyProjHeadFO_beta hcl
+          rw [List.reverse_reverse] at h
           by_cases hbb : (bvarBoundFO (Expr.app f a) == 0) = true
           · rw [if_pos hbb] at h
             have hargsC : allBVarClosedFO (Expr.app f a).getAppArgs = true :=
@@ -3127,10 +3129,11 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
             have hred2 := ih.whnfBetaSpine d lamFn [] (Expr.app f a).getAppArgs out rfl h
             rw [Expr.instantiateList_nil] at hred2
             exact .trans hredFn hred2
-        | constSpine n us cArgs =>
+        | constSpine n us cArgsRev =>
           simp only [hcl] at h
           have hcs := classifyProjHeadFO_constSpine hcl
-          cases hrh : recHeadIdx final limit n us cArgs with
+          rw [List.reverse_reverse] at hcs
+          cases hrh : recHeadIdx final limit n us cArgsRev with
           | none => simp only [hrh] at h; obtain rfl := SilentM.ok.inj h; exact hredFn
           | some hd =>
             simp only [hrh] at h
@@ -3148,16 +3151,18 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
                 dsimp only at h
                 have hred0 := ih.iotaRec d hd r hfc' halen husl' hiota
                 rw [hrn, hus, hargsT] at hred0
-                by_cases hlen : (cArgs.length == hd.majorIdx + 1) = true
+                by_cases hlen : (cArgsRev.length == hd.majorIdx + 1) = true
                 · rw [if_pos hlen] at h
-                  have htake : cArgs.take (hd.majorIdx + 1) = cArgs := by
-                    rw [← eq_of_beq hlen, List.take_length]
+                  have htake : cArgsRev.reverse.take (hd.majorIdx + 1) = cArgsRev.reverse := by
+                    have hlr : cArgsRev.reverse.length = hd.majorIdx + 1 := by
+                      rw [List.length_reverse]; exact eq_of_beq hlen
+                    rw [← hlr, List.take_length]
                   rw [htake, hcs] at hred0
                   by_cases hnw : exprNeedsWhnfCoreFO r = true
                   · rw [if_pos hnw] at h; exact .trans hredFn (.trans hred0 (ih.whnfCore d r out h))
                   · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact .trans hredFn hred0
                 · rw [if_neg hlen] at h
-                  have hredI := red_mkAppN_fn hred0 (cArgs.drop (hd.majorIdx + 1))
+                  have hredI := red_mkAppN_fn hred0 (cArgsRev.reverse.drop (hd.majorIdx + 1))
                   rw [← mkAppN_append_eq, List.take_append_drop, hcs] at hredI
                   exact .trans hredFn (.trans hredI (ih.whnfCore d _ out h))
         | stuck =>
@@ -3202,7 +3207,7 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
                      | .ok okic =>
                        match okic with
                        | true =>
-                         let projOut := e'.getAppArgs.getD (entry.numParams + i) (.bvar 0)
+                         let projOut := e'.getAppArgs.reverse.getD (entry.numFields - 1 - i) (.bvar 0)
                          if exprNeedsWhnfCoreFO projOut then
                            whnfCoreFastP prim fuel final limit d projOut
                          else .ok projOut
@@ -3273,6 +3278,7 @@ private theorem step_whnfCore_ext (hag : EnvAgree final limit env)
                         ((hfireEq _).mp (fireOkPure_sem hfire))
                         hfc' hcerts
                       have hbase := Red.trans (.projArg hredPe) (by simpa only [hnP'] using hprojStep)
+                      rw [getD_reverse_proj hlen hi] at h
                       by_cases hnw : exprNeedsWhnfCoreFO (e'.getAppArgs.getD (entry.numParams + i) (.bvar 0)) = true
                       · rw [if_pos hnw] at h; exact .trans hbase (ih.whnfCore d _ out h)
                       · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact hbase
@@ -3403,8 +3409,8 @@ private theorem step_inferIO_ext (hag : EnvAgree final limit env)
   simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
     exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange,
     exprInstLevelParamsFO_eq, pwEqFO_eq, keyEqFO_eq, instantiate1FO_eq, abstract1FO_eq,
-    collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args,
-    collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
+    collectAppSpineRev_fn, collectAppSpineRev_argsRev,
+    listRevFast_eq, List.reverse_reverse, List.length_reverse] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
         match inferIOFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
@@ -3501,11 +3507,12 @@ private theorem step_inferIO_ext (hag : EnvAgree final limit env)
     dsimp only at h
     refine hrebStep (e₀ := .lam ty body mb) h fun h => ?_
     by_cases htele : ((Expr.lam ty body mb).bvarBound == 0 &&
-        Nat.ble (Expr.lam ty body mb).fvarRange d) = true
+        Nat.ble (fvarBoundDeep (.lam ty body mb)) d) = true
     · rw [if_pos htele] at h
       obtain ⟨hbbB, hfvB⟩ := Bool.and_eq_true _ _ |>.mp htele
       have hbb : (Expr.lam ty body mb).bvarBound ≤ 0 := Nat.le_of_eq (eq_of_beq hbbB)
-      have hfv : (Expr.lam ty body mb).fvarRange ≤ d := Nat.le_of_ble_eq_true hfvB
+      have hfv : (Expr.lam ty body mb).fvarRange ≤ d :=
+        Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hfvB)
       obtain ⟨rawTy, hinf, ht⟩ := ih.inferIOLamTele d 0 (.lam ty body mb) [] t rfl trivial hfv hbb h
       rw [Expr.instantiateList_nil] at hinf
       rw [abstractRange_zero] at ht
@@ -3604,7 +3611,7 @@ private theorem step_inferIO_ext (hag : EnvAgree final limit env)
                 hd.levels.length == entry.levelParams.length &&
                 entry.fireOkPure hd.levels) = true
             · rw [if_pos hcond] at h
-              have hres := projEntryTypeAtClosedFO?_eq_some (liftOptSilent_ok h)
+              have hres := projEntryTypeAtClosedRevFO?_eq_some (liftOptSilent_ok h)
               subst hres
               simp only [Bool.and_eq_true, beq_iff_eq] at hcond
               obtain ⟨⟨⟨hname, hlen⟩, husl⟩, hfire⟩ := hcond
@@ -3810,7 +3817,7 @@ private theorem step_defeqCore_ext (hag : EnvAgree final limit env)
       · rw [if_neg hpc] at hpr; exact nomatch hpr
     | false =>
       try dsimp only at h
-      cases hrl : (if isNativeRedCandidate a' && (a'.fvarRange == 0) then
+      cases hrl : (if isNativeRedCandidate a' && (fvarBoundDeep a' == 0) then
           reduceNatFastP prim fuel final limit 0 a'
         else .ok none) with
       | error _ => simp only [hrl] at h; exact nomatch h
@@ -3820,10 +3827,10 @@ private theorem step_defeqCore_ext (hag : EnvAgree final limit env)
         | some a₂ =>
           dsimp only at h
           have hredD : Red X d a' a₂ := by
-            by_cases hcl : (isNativeRedCandidate a' && (a'.fvarRange == 0)) = true
+            by_cases hcl : (isNativeRedCandidate a' && (fvarBoundDeep a' == 0)) = true
             · rw [if_pos hcl] at hrl
               have ha'F : a'.hasFvar = false :=
-                Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+                Expr.hasFvar_eq_false_iff.mpr ((fvarBoundDeep_eq_zero_iff a').mp (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2))
               exact red_lift_closed hSC ha'F (reduceNatFastP_closed ha'F hrl) (ih.reduceNat 0 a' a₂ hrl)
             · rw [if_neg hcl] at hrl; exact nomatch hrl
           by_cases hlit : exprIsLitFO a₂ = true
@@ -3838,7 +3845,7 @@ private theorem step_defeqCore_ext (hag : EnvAgree final limit env)
                 (ih.defeqCore d true a₂' b' h)
         | none =>
           try dsimp only at h
-          cases hrr : (if isNativeRedCandidate b' && (b'.fvarRange == 0) then
+          cases hrr : (if isNativeRedCandidate b' && (fvarBoundDeep b' == 0) then
               reduceNatFastP prim fuel final limit 0 b'
             else .ok none) with
           | error _ => simp only [hrr] at h; exact nomatch h
@@ -3848,10 +3855,10 @@ private theorem step_defeqCore_ext (hag : EnvAgree final limit env)
             | some b₂ =>
               dsimp only at h
               have hredD : Red X d b' b₂ := by
-                by_cases hcl : (isNativeRedCandidate b' && (b'.fvarRange == 0)) = true
+                by_cases hcl : (isNativeRedCandidate b' && (fvarBoundDeep b' == 0)) = true
                 · rw [if_pos hcl] at hrr
                   have hb'F : b'.hasFvar = false :=
-                    Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+                    Expr.hasFvar_eq_false_iff.mpr ((fvarBoundDeep_eq_zero_iff b').mp (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2))
                   exact red_lift_closed hSC hb'F (reduceNatFastP_closed hb'F hrr) (ih.reduceNat 0 b' b₂ hrr)
                 · rw [if_neg hcl] at hrr; exact nomatch hrr
               by_cases hlit : exprIsLitFO b₂ = true
@@ -3967,14 +3974,14 @@ private theorem step_defeqCore_ext (hag : EnvAgree final limit env)
                             exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
                           | true =>
                             try dsimp only at h
-                            cases hdl : defEqListFastP prim fuel final limit d a'.getAppArgs b'.getAppArgs with
+                            cases hdl : defEqListFastP prim fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
                             | error _ => simp only [hdl] at h; exact nomatch h
                             | ok bsh =>
                               simp only [hdl] at h
                               cases bsh with
                               | true =>
                                 exact .constSpine haf hbf (Level.isEquivListPure_sound hlv)
-                                  (ih.defEqList d _ _ hdl)
+                                  (defEqList_of_reverse (ih.defEqList d _ _ hdl))
                               | false =>
                                 try dsimp only at h
                                 exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
@@ -4781,8 +4788,8 @@ private theorem step_inferFull_ext {prim : PrimEnable} {final : FinalTrie md} {l
   simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
     exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange,
     exprInstLevelParamsFO_eq, pwEqFO_eq, keyEqFO_eq, instantiate1FO_eq, abstract1FO_eq,
-    collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args,
-    collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
+    collectAppSpineRev_fn, collectAppSpineRev_argsRev,
+    listRevFast_eq, List.reverse_reverse, List.length_reverse] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
         match inferFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
@@ -4879,11 +4886,12 @@ private theorem step_inferFull_ext {prim : PrimEnable} {final : FinalTrie md} {l
     dsimp only at h
     refine hrebStep (e₀ := .lam ty body mb) h fun h => ?_
     by_cases htele : ((Expr.lam ty body mb).bvarBound == 0 &&
-        Nat.ble (Expr.lam ty body mb).fvarRange d) = true
+        Nat.ble (fvarBoundDeep (.lam ty body mb)) d) = true
     · rw [if_pos htele] at h
       obtain ⟨hbbB, hfvB⟩ := Bool.and_eq_true _ _ |>.mp htele
       have hbb : (Expr.lam ty body mb).bvarBound ≤ 0 := Nat.le_of_eq (eq_of_beq hbbB)
-      have hfv : (Expr.lam ty body mb).fvarRange ≤ d := Nat.le_of_ble_eq_true hfvB
+      have hfv : (Expr.lam ty body mb).fvarRange ≤ d :=
+        Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hfvB)
       obtain ⟨rawTy, hinf, ht⟩ := ih.inferLamTele d 0 (.lam ty body mb) [] t rfl trivial hfv hbb h
       rw [Expr.instantiateList_nil] at hinf
       rw [abstractRange_zero] at ht
@@ -4998,7 +5006,7 @@ private theorem step_inferFull_ext {prim : PrimEnable} {final : FinalTrie md} {l
                 hd.levels.length == entry.levelParams.length &&
                 entry.fireOkPure hd.levels) = true
             · rw [if_pos hcond] at h
-              have hres := projEntryTypeAtClosedFO?_eq_some (liftOptSilent_ok h)
+              have hres := projEntryTypeAtClosedRevFO?_eq_some (liftOptSilent_ok h)
               subst hres
               simp only [Bool.and_eq_true, beq_iff_eq] at hcond
               obtain ⟨⟨⟨hname, hlen⟩, husl⟩, hfire⟩ := hcond
@@ -5792,11 +5800,12 @@ theorem checkConstantValFinal_rulesJNDIn_natOpt
   | error _ => simp only [hann] at h; exact nomatch h
   | ok type' =>
     simp only [hann] at h
-    by_cases hlp : (cv.type.allLevelParamsDefined cv.levelParams &&
-        type'.allLevelParamsDefined cv.levelParams) = true
+    by_cases hlp : (type'.allLevelParamsDefined cv.levelParams &&
+        Bool.casesOn (motive := fun _ => Bool) pre
+          (cv.type.allLevelParamsDefined cv.levelParams) true) = true
     case neg => simp [hlp] at h
     simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, hlp2⟩ := Bool.and_eq_true _ _ |>.mp hlp
+    obtain ⟨hlp2, _⟩ := Bool.and_eq_true _ _ |>.mp hlp
     obtain ⟨hAnnR, hcr⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hann
     cases hinf : inferFinal fuel ctx 0 type' with
     | error _ => simp only [hinf] at h; exact nomatch h
@@ -6160,11 +6169,12 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
         | error _ => simp only [hannv] at hdef; exact nomatch hdef
         | ok jv =>
           simp only [hannv] at hdef
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at hdef
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hdef
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
@@ -6358,11 +6368,12 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
             | error _ => simp only [hannv] at h; exact nomatch h
             | ok jv =>
               simp only [hannv] at h
-              by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-                  jv.allLevelParamsDefined cv.levelParams) = true
+              by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+                  Bool.casesOn (motive := fun _ => Bool) pre
+                    (value.allLevelParamsDefined cv.levelParams) true) = true
               case neg => simp [hlpv] at h
               simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-              obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+              obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
               obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
               cases hinfv : inferFinal fuel ctx 0 jv with
               | error _ => simp only [hinfv] at h; exact nomatch h
@@ -6471,11 +6482,12 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
         | error _ => simp only [hannv] at h; exact nomatch h
         | ok jv =>
           simp only [hannv] at h
-          by_cases hlpv : (value.allLevelParamsDefined cv.levelParams &&
-              jv.allLevelParamsDefined cv.levelParams) = true
+          by_cases hlpv : (jv.allLevelParamsDefined cv.levelParams &&
+              Bool.casesOn (motive := fun _ => Bool) pre
+                (value.allLevelParamsDefined cv.levelParams) true) = true
           case neg => simp [hlpv] at h
           simp only [hlpv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          obtain ⟨_, hlpv2⟩ := Bool.and_eq_true _ _ |>.mp hlpv
+          obtain ⟨hlpv2, _⟩ := Bool.and_eq_true _ _ |>.mp hlpv
           obtain ⟨hAnnV, hcrv⟩ := annotateFinal_sound_natOpt hfa hwf hrc hnop hcr0 hannv
           cases hinfv : inferFinal fuel ctx 0 jv with
           | error _ => simp only [hinfv] at h; exact nomatch h

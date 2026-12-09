@@ -178,8 +178,9 @@ def checkConstantValFinal (fuel : Nat) (preAnnotated : Bool)
     match annotateFinal fuel ctx preAnnotated 0 cv.type with
     | .error _ => .error ()
     | .ok type' =>
-      if !(exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
-          exprAllLevelParamsDefinedFO cv.levelParams type') then .error ()
+      if !(exprAllLevelParamsDefinedFO cv.levelParams type' &&
+          Bool.casesOn (motive := fun _ => Bool) preAnnotated
+            (exprAllLevelParamsDefinedFO cv.levelParams cv.type) true) then .error ()
       else
         match inferFinal fuel ctx 0 type' with
         | .error _ => .error ()
@@ -201,8 +202,9 @@ def checkDefnValFinal (fuel : Nat) (preAnnotated : Bool)
     match annotateFinal fuel ctx preAnnotated 0 value with
     | .error _ => .error ()
     | .ok jv =>
-      if !(exprAllLevelParamsDefinedFO cv.levelParams value &&
-          exprAllLevelParamsDefinedFO cv.levelParams jv) then .error ()
+      if !(exprAllLevelParamsDefinedFO cv.levelParams jv &&
+          Bool.casesOn (motive := fun _ => Bool) preAnnotated
+            (exprAllLevelParamsDefinedFO cv.levelParams value) true) then .error ()
       else
         match inferFinal fuel ctx 0 jv with
         | .error _ => .error ()
@@ -239,8 +241,9 @@ def checkThmValFinal (fuel : Nat) (preAnnotated : Bool)
         match annotateFinal fuel ctx preAnnotated 0 value with
         | .error _ => .error ()
         | .ok jv =>
-          if !(exprAllLevelParamsDefinedFO cv.levelParams value &&
-              exprAllLevelParamsDefinedFO cv.levelParams jv) then .error ()
+          if !(exprAllLevelParamsDefinedFO cv.levelParams jv &&
+              Bool.casesOn (motive := fun _ => Bool) preAnnotated
+                (exprAllLevelParamsDefinedFO cv.levelParams value) true) then .error ()
           else
             match inferFinal fuel ctx 0 jv with
             | .error _ => .error ()
@@ -270,8 +273,9 @@ def checkOpaqueValFinal (fuel : Nat) (preAnnotated : Bool)
     match annotateFinal fuel ctx preAnnotated 0 value with
     | .error _ => .error ()
     | .ok jv =>
-      if !(exprAllLevelParamsDefinedFO cv.levelParams value &&
-          exprAllLevelParamsDefinedFO cv.levelParams jv) then .error ()
+      if !(exprAllLevelParamsDefinedFO cv.levelParams jv &&
+          Bool.casesOn (motive := fun _ => Bool) preAnnotated
+            (exprAllLevelParamsDefinedFO cv.levelParams value) true) then .error ()
       else
         match inferFinal fuel ctx 0 jv with
         | .error _ => .error ()
