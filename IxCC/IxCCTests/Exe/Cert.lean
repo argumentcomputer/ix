@@ -693,6 +693,17 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
     out := out.push s!"{name} (plain RC, ByteArray root, grounded, trap-allowing): compiled, certificate re-checked"
 
+  -- 1d''. The same `ByteArray` root with no `--equations` sidecar: the array entries come from
+  --       the closure's own theorems (`Src.AutoHints.discover`'s array rule, each checked by
+  --       `Table.checkArrayOp` against the stored statement), so it grounds at the default level.
+  let (nsOut, nsCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{arrFx}/blake3.ixe", "--root", "Blake3Bench.mkInput", "--rc", "on",
+      "-o", (work / "blake3_mk_input_nosidecar.o").toString])
+  expect a (nsCode == 0 &&
+      (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+    s!"Blake3Bench.mkInput without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
+  out := out.push "blake3_mk_input_nosidecar (plain RC, ByteArray root, no sidecar): grounded"
+
   -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
   -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
   -- and the gate refuses at `resultCanon`.
