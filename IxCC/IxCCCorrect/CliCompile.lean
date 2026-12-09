@@ -77,21 +77,18 @@ theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
       correctGroundedShipped_of_verifyExeBytesGroundedBytes.{u} h hrole'
     exact ⟨vg, envBytes, hvg, .inr ⟨addrs, hconv, hc⟩⟩
 
-/-- **`ixcc compile --exe --embed-cert` at the grounded level.** Whatever `Cli.compileCore`
-returns as an embedded executable at the grounded level is accepted by the executable verifier
-and meets the shipped-file theorem (`Embedded.shipped_of_grounded`); `Cli.compilePlan` writes
-exactly `e.bytes` to the `--exe` path. -/
-theorem compileCore_embedded_grounded.{u} {o : IxCC.Cli.Options}
-    {limits : Ix.Kernel.Admission.Limits} {hooks : IxCC.Cli.PipelineHooks}
-    {cfg : Recheck.Config} {inp : Recheck.Input} {bytes eqBytes : ByteArray}
-    {certRoots : List String} {lib? : Option Rt.BigNat.CompiledBigNatLib}
-    {certText? : Option String} {r : IxCC.Cli.Compiled limits _}
-    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots lib? certText? = .ok r)
-    {e : IxCC.Cli.Embedded limits { expectedDigest? := o.expectBigNatDigest, trustedLib? := lib? }}
+/-- **`ixcc compile --exe` at the grounded level.** The executable in a `Cli.Compiled` (what
+`Cli.compileCore` returns, and `Cli.compilePlan` writes to the `--exe` path byte for byte) is,
+when embedded at the grounded level, accepted by the executable verifier and meets the
+shipped-file theorem (`Embedded.shipped_of_grounded`). No fact about how `compileCore` computed
+`r` is needed: the acceptance is a field of `Cli.Embedded`, which `Cli.embedCertified` fills
+with the verifier run it performed. -/
+theorem compileCore_embedded_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
+    {trust : IxCC.Exe.Cert.BigNatTrust} (r : IxCC.Cli.Compiled limits trust)
+    {e : IxCC.Cli.Embedded limits trust}
     (_hexe : r.exe = some (.embedded e)) (hl : e.level = .grounded) :
     ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits
-        { expectedDigest? := o.expectBigNatDigest, trustedLib? := lib? } = .ok vc ∧
+      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits trust = .ok vc ∧
       ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
         ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
           vg.verified = vc.verified ∧
@@ -104,6 +101,7 @@ theorem compileCore_embedded_grounded.{u} {o : IxCC.Cli.Options}
                 e.bytes ∧
               Tier2 (shippedClaim vg.verified vg.abi roleTable limits) e.bytes) :=
   Embedded.shipped_of_grounded.{u} e hl
+
 
 /-- **`ixcc compile --exe` without `--embed-cert`** (neither `--machine` nor `--stdin`): the
 bytes written are those `Exe.build` gives for the artifact the certificate checker accepted,
