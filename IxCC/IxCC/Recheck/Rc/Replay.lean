@@ -344,9 +344,8 @@ def run (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
 
 /-! ## Certified RC Array & Unified Replay
 
-Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnified`):
-* Array-free programs execute the exact unchanged `Cfg.Rc.Public.lower` + `Layout.env` path
-  (100% byte-identical);
+Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnifiedAuto`):
+* Array-free programs execute `Cfg.Rc.Public.lowerAuto` + `Layout.env`
 * Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
   width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
   `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
@@ -430,7 +429,7 @@ array-using programs and preserves `layout.env base` identically on array-free p
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
   if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
 
-/-- Source-level unified plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnified`).
+/-- Source-level unified plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnifiedAuto`).
 Identical to `runFront` on all array-free programs (`Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
 def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Front := do

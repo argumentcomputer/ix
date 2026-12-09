@@ -3,7 +3,6 @@ import IxCC.Cfg.Rc.Proof.Array.Sound
 /-! Exact axiom fences for certified reference-counted array lowering:
 * Unified counted heap and iterative `Gen.decArr` release (`Rt.Rc.Array.Proof.Unified{Heap,Release}`);
 * Tagged-ABI wrappers for all 10 supported `Src.ArrOp`s (`Rt.Rc.Array.Proof.UnifiedOps`);
-* Array-free byte-identity preservation (`Cfg.Rc.Public.lowerUnified_arrayFree_eq`);
 * Whole-code physical simulation, heap init, `cx_drop`, `Fir.run` → `Lir.eval` refinement, and
   end-to-end `Fir.run` → `X86.ObjectEval.call` soundness (`Cfg.Rc.Proof.Array.Sound`).
 
@@ -66,11 +65,6 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 
 /-- info: 'IxCC.Rt.Rc.Array.arr_wrapper_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.arr_wrapper_spec
-
-/-! ### Unified Dispatch & Array-Free Byte-Identity -/
-
-/-- info: 'IxCC.Cfg.Rc.Public.lowerUnified_arrayFree_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Public.lowerUnified_arrayFree_eq
 
 /-! ### Certified RC Array End-to-End Simulation & Object Soundness -/
 

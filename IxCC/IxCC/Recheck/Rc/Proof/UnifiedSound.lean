@@ -562,7 +562,7 @@ theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
 
 end UnifiedReadback
 
-/-! ## Section 4: `ArrayPublic` & `lowerUnified` Export Shape Lemmas -/
+/-! ## Section 4: `ArrayPublic` & `lowerUnifiedAuto` Export Shape Lemmas -/
 
 section UnifiedExports
 

@@ -278,15 +278,5 @@ def lowerArrAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own
   else
     ArrayPublic.lower config F bodies P borrows uniqs ll
 
-/-- Full O2 unified public lowering across both array-free and boxed-array deep-uniqueness routes. -/
-def lowerUnifiedDeepAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {}) : Except String Lowered :=
-  if F.hasArrPrim then
-    Public.lowerArrAuto config F bodies P borrows uniqs ll
-  else
-    Public.lowerAuto config F bodies P borrows uniqs
-
 end Public
 end IxCC.Cfg.Rc

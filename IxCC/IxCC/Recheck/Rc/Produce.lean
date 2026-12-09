@@ -546,7 +546,7 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError
+  let lowered ← (Cfg.Rc.ArrayPublic.lower { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
@@ -748,7 +748,7 @@ def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.P
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
 `ProducedFir` (unified 12/12 array-aware dispatch: array-using programs lower through
-`Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnified`, while array-free programs follow
+`Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnifiedAuto`, while array-free programs follow
 the exact byte-identical liveness/FBIP path). -/
 def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced :=
   withPlainRcProposal front fun own ownJson =>
@@ -856,7 +856,7 @@ def Artifact.toRecheckArtifact (c : Cert) (a : Artifact) : Except Err Recheck.Ar
 
 /-- Produce and independently recheck a certified RC certificate and ELF artifact directly from
 a `Fir.Program` (handling both array-using and array-free FIR programs via
-`Cfg.Rc.Public.lowerUnified`). -/
+`Cfg.Rc.Public.lowerUnifiedAuto`). -/
 def produceArrFir (cfg : Config) (fir : Fir.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (ArrFirCert × ArrFirArtifact) := do
   let ownJson :=
@@ -893,7 +893,7 @@ def produceFirUnified (cfg : Config) (inp : Recheck.Input) : Except Err Produced
 
 /-- Unified plain-RC certificate finisher: dispatches array-free programs identically to
 `finishPlainRcCert` (100% byte-identical), and uses `ArrLive.placeArrMap` +
-`Cfg.Rc.Public.lowerUnified` on array-using programs. -/
+`Cfg.Rc.Public.lowerUnifiedAuto` on array-using programs. -/
 def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced :=
   withPlainRcProposal front fun own ownJson =>

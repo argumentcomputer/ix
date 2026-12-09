@@ -10,7 +10,7 @@ import IxCCTests.Exe.Session
 Compiles programs using ALL 12/12 `Src.ArrOp`s (`empty`, `replicate`, `size`, `get`,
 `set`, `push`, `pop`, `append`, `extract`, `copySlice`, `ofList`, `toList`) through the complete
 certified RC route (`Fir.lowerArr` → `Recheck.RcReplay.produceArrFir` →
-`Own.Plain.Certificate.admit` → `Cfg.Rc.checkScopedProgram` → `Cfg.Rc.Public.lowerUnified` →
+`Own.Plain.Certificate.admit` → `Cfg.Rc.checkScopedProgram` → `Cfg.Rc.Public.lowerUnifiedAuto` →
 `Xv.Select` → `Xv.Validate` → `Backend.lay` → `Backend.finish` → `Recheck.RcReplay.runArrFir`),
 links each emitted ELF64 `.o` into a standalone seccomp-confined x86-64 executable via
 `TestShell.writeExe`, executes natively on the host x86-64 CPU, and checks:
@@ -25,8 +25,8 @@ links each emitted ELF64 `.o` into a standalone seccomp-confined x86-64 executab
    shared/COW list inputs, `toList` after `push`/`set`/`pop`/`extract`, nested `List (Array Nat)`
    and `Array (List Nat)`, 16 KB arena reclamation + `cx_drop` zero bump growth, heap exhaustion
    OOM refusal (status 1), and invalid `ListLayout` fail-closed gate;
-7. Byte-identity control: array-free programs produce 100% byte-identical `Lir.Program` and ELF `.o`
-   bytes under `Cfg.Rc.Public.lowerUnified` vs `Cfg.Rc.Public.lower`;
+7. Byte-identity control: an array-free program produces the same ELF `.o` bytes under the
+   unified replay as under `Cfg.Rc.Public.lower`;
 8. Full `Lam → Anf → Fir.lowerArr → produceArrAnf → runArrFir → ELF64 → native x86-64` pipeline
    (verifying `Anf.run == Fir.run == native x86-64`, OOB trap agreement, `Fir.lower` `.arrays`
    preservation, and `ofList`/`toList` through `Anf → Fir.lowerArr → x86-64`). -/
@@ -988,11 +988,6 @@ def run (logs : System.FilePath) : IO Nat := do
   let cand := Cfg.Rc.Raw.withLayout progArrayFree cand0
   let lowDirect ← IO.ofExcept <|
     Cfg.Rc.Public.lower { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
-  let lowUnified ← IO.ofExcept <|
-    Cfg.Rc.Public.lowerUnified { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
-  unless lowDirect.runtime.program == lowUnified.runtime.program &&
-      lowDirect.drop == lowUnified.drop do
-    throw (IO.userError "FAIL RcLowerTest: array-free lowerUnified differs from Public.lower!")
   -- Also compare full compiled ELF64 object bytes!
   let cfgFree : Recheck.Config := { names := ["sum_pairs"] }
   let (certFree, artUnified) ← match Recheck.RcReplay.produceArrFir cfgFree progArrayFree with

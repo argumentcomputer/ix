@@ -125,14 +125,14 @@ def checkProgram (t : Tally) (label : String) (p : LProgram) (layouts : List Fra
 /-- A program's Lir on the immortal route and on the plain-RC route under `bodies` (when the
 candidate lowering accepts it), with its export passing and clobber sets. Array-using FIR programs
 (`F.hasArrPrim`, enabled by `autoArrays` in `RcReplay.produceFir`) have no Phase-1 immortal lowering
-and instead lower on the unified plain-RC array route (`Cfg.Rc.Public.lowerUnified`). -/
+and instead lower on the plain-RC array route (`Cfg.Rc.ArrayPublic.lower`). -/
 def lirRoutes (names : List String) (env : Xl.Env) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) :
     Except String (List (String × Lir.Program × (FunId → Option (List ArgRep)) × Xl.Env)) := do
   if F.hasArrPrim then
     let (_, _, _, ownJson) := Recheck.RcReplay.ArrLive.proposeArrOwn F
     let admittedOwn ← Own.Plain.Certificate.admit F ownJson
     let some cand := Cfg.Rc.generate F admittedOwn.bodies | return []
-    let pub ← Cfg.Rc.Public.lowerUnified { names } F admittedOwn.bodies cand admittedOwn.borrows admittedOwn.uniqs
+    let pub ← Cfg.Rc.ArrayPublic.lower { names } F admittedOwn.bodies cand admittedOwn.borrows admittedOwn.uniqs
     let layout : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
     return [("plain-RC-array", pub.runtime.program,
       (⟨pub.runtime, pub.drop⟩ : Cfg.Rc.Public.Lowered).reps, layout.arrEnv env)]
