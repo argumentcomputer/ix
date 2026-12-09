@@ -404,7 +404,9 @@ def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   let args := ["compile", "--no-build", "--consts", f.entryName,
     "--equations", "--word-equations",
     "--out", anonIxe.toString, "--equations-out", eqsPath.toString, srcArg]
-  let (o, anonMs) ← timed (exec ix args (cwd := some runDir))
+  -- `LEAN_PATH` (set by `lake exe`) would override the search path of the workspace ix runs in.
+  let env := if f.variant == "annotated" then #[("LEAN_PATH", none)] else #[]
+  let (o, anonMs) ← timed (exec ix args (cwd := some runDir) (env := env))
   IO.FS.writeFile (work / "anon.log") (o.stdout ++ o.stderr)
   if o.exitCode != 0 then
     throw (IO.userError s!"{f.name}: ix compile exited {o.exitCode}:\n{firstLines o.stderr 30}")
