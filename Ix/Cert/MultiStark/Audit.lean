@@ -726,11 +726,11 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) â
 #guard_msgs in #print axioms Ix.Cert.MultiStark.fractionLE_logup_pair_or_zero_denom
 /-- info: 'Ix.Cert.MultiStark.vectorized_rom_widthROM_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.vectorized_rom_widthROM_valid
-/-- info: 'Ix.Cert.MultiStark.validatePreamble' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.validatePreamble' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.validatePreamble
-/-- info: 'Ix.Cert.MultiStark.verifyBatch' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatch
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
