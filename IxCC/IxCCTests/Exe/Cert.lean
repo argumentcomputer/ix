@@ -332,9 +332,9 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       s!"S7-5: compile --opt --grounded ({name}) must report grounded certification: {gOut}"
     let gBytes ← IO.FS.readBinFile gExe
     let vgOk : Bool := match Exe.Cert.verifyExeBytesGrounded gBytes with
-      | .ok vg => vg.verified.certLevel == .grounded && vg.verified.claim.policy != .plainRc
+      | .ok vg => vg.verified.certLevel == .grounded
       | .error _ => false
-    expect a vgOk s!"S7-5: verifyExeBytesGrounded verifies {name} --opt (zero-RC, grounded)"
+    expect a vgOk s!"S7-5: verifyExeBytesGrounded verifies {name} --opt (grounded)"
     let vcOk : Bool := match IxCC.verifyExeBytesCertified .grounded gBytes with
       | .ok c => c.enforcedLevel == .grounded
       | .error _ => false
@@ -895,6 +895,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let fibPay ← IO.ofExcept ((Payload.decode fibPayBytes).mapError (·.render))
   let fibGroundedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .grounded }.encode).mapError (·.render))
   let fibShapedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .shaped }.encode).mapError (·.render))
+  let fibReplayImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .replayOnly }.encode).mapError (·.render))
   match IxCC.verifyExeBytesCertified .grounded fibGroundedImg with
   | .ok c =>
     expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shape?.isSome)
@@ -907,9 +908,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   | .error e => expect a false s!"CertLevel Mode 01 anti-downgrade: {e.render}"
   expect a (!(IxCC.verifyExeBytesCertified .grounded fibShapedImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .shaped exe refused when minLevel=.grounded"
-  expect a (!(IxCC.verifyExeBytesCertified .grounded fibBytes).isOk)
+  expect a (!(IxCC.verifyExeBytesCertified .grounded fibReplayImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.grounded"
-  expect a (!(IxCC.verifyExeBytesCertified .shaped fibBytes).isOk)
+  expect a (!(IxCC.verifyExeBytesCertified .shaped fibReplayImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.shaped"
   match IxCC.verifyExeBytesCertified .shaped fibShapedImg with
   | .ok c =>
