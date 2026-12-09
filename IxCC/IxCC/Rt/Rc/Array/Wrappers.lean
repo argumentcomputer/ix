@@ -679,6 +679,49 @@ def wrapToLimbs (t : ArrWrapperFns) : Func where
     -- 4: zero has no limb
     { term := .ret [i 1] }]
 
+/-- `natOfLimbs(a) -> n`, with `t` the `.packed .w64` table: the natural whose 64-bit limbs,
+least significant first, are the elements of `a` (the empty array immediate `1`, or a
+`.packed .w64` array cell, read, not released). High zero limbs are skipped by a backward scan
+to the count `L` of significant limbs; then
+* `L = 0` is `0`, the immediate `1`;
+* one limb below `2^63` is the immediate `2 · limb + 1`;
+* otherwise the natural is at least `2^63` and its leaf cell is a fresh copy of the first `L`
+  limbs (`extract`), which are canonical. -/
+def wrapOfLimbs (t : ArrWrapperFns) : Func where
+  name := "rt_rc_nat_of_limbs"
+  params := [0]
+  results := 1
+  blocks := #[
+    -- 0: the empty array, or a cell
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    -- 1: no limb
+    { term := .ret [i 1] },
+    -- 2: the size
+    { body := #[.assign 1 (.load .w64 .zero (cellAddr 0 8))]
+      term := .jump (to 3 [v 1]) },
+    -- 3: the scan, at `L` limbs
+    { params := [2]
+      term := .br .eq .w64 (v 2) (i 0) (to 9) (to 4) },
+    -- 4: the limb below `L`; a zero one is skipped
+    { body := #[
+        .assign 3 (.bin .sub .w64 (v 2) (i 1)),
+        .assign 4 (.load .w64 .zero (Ops.elemAt (.packed .w64) 0 3))]
+      term := .br .eq .w64 (v 4) (i 0) (to 3 [v 3]) (to 5) },
+    -- 5: one significant limb?
+    { term := .br .eq .w64 (v 2) (i 1) (to 6) (to 8) },
+    -- 6: below `2^63`?
+    { term := .br .ult .w64 (v 4) (i 9223372036854775808) (to 7) (to 8) },
+    -- 7: the immediate
+    { body := #[
+        .assign 5 (.bin .shl .w64 (v 4) (i 1)),
+        .assign 6 (.bin .or .w64 (v 5) (i 1))]
+      term := .ret [v 6] },
+    -- 8: the leaf cell of the first `L` limbs
+    { body := #[.call [7] t.extract [v 0, i 0, v 2]]
+      term := .ret [v 7] },
+    -- 9: every limb is zero
+    { term := .ret [i 1] }]
+
 /-- The 10 per-kind `Ops` procedures for one packed element kind `k` (reusing shared `classFor`,
 `classWords`, `size`, `allocCell`). -/
 def packedKindProcs (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
