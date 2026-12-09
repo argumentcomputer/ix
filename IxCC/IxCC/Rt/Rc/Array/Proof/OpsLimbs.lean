@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.OpsExtract
+import IxCC.Rt.Rc.Array.Proof.OpsRefuse
 import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Rt.BigNat.LeafCell
 import IxCC.BigNat.Proof.NatEntry
@@ -402,7 +403,7 @@ theorem wrapOfLimbs_empty {P : Program} {fn : FunId} {t : ArrWrapperFns}
   case ha => arg_eval
 
 /-- Blocks 0 to 2 of `wrapOfLimbs` on an array cell, up to the scan. -/
-private theorem wrapOfLimbs_entry {P : Program} {fn : FunId} {t : ArrWrapperFns}
+theorem wrapOfLimbs_entry {P : Program} {fn : FunId} {t : ArrWrapperFns}
     (hfn : P.funcs[fn]? = some (wrapOfLimbs t)) {mem : Memory} {ctx a : Word}
     {refs cls cap : Nat} {xs : List Word} (h : ArrCell mem a refs cls cap (.packed .w64) xs)
     (rest : List Frame) (c : Nat) (s : State)
@@ -497,6 +498,44 @@ theorem wrapOfLimbs_small {P : Program} {fn : FunId} {t : ArrWrapperFns}
       exact .refl _
     case ha => arg_eval
 
+/-- Blocks 5 and 6 of `wrapOfLimbs` for a natural of at least `2^63`: on to the copy of the
+significant limbs (block 8). -/
+theorem wrapOfLimbs_toCopy {P : Program} {fn : FunId} {t : ArrWrapperFns}
+    (hfn : P.funcs[fn]? = some (wrapOfLimbs t)) {mem : Memory} {ctx : Word} {xs : List Word}
+    (hlen : xs.length < 2 ^ 63)
+    (hbig : 2 ^ 63 ≤ IxCC.NatRep.natOfLimbs (xs.map UInt64.toNat))
+    {e' : Env}
+    (h2' : e'[2]? = some (UInt64.ofNat (trimLen xs xs.length)))
+    (h4' : e'[4]? = some (xs.getD (trimLen xs xs.length - 1) 0))
+    (rest : List Frame) {c : Nat} {s : State}
+    (hk : Sem.Star (semStep P) (State.mk mem ctx ({ fn, label := 8, pos := 0, env := e' } :: rest))
+      c s) :
+    Sem.Star (semStep P) (State.mk mem ctx ({ fn, label := 5, pos := 0, env := e' } :: rest)) c s := by
+  have hT := trimLen_le xs xs.length
+  by_cases h1 : trimLen xs xs.length = 1
+  · obtain ⟨hN, hx0⟩ := natOfLimbs_trim_one h1 (by omega)
+    rw [h1] at h2' h4'
+    rw [hx0] at h4'
+    have hc5 : Cond.holds .eq .w64 (UInt64.ofNat 1) (UInt64.ofNat 1) = true := by decide
+    have hc6 : Cond.holds .ult .w64 xs[0] (UInt64.ofNat 9223372036854775808) = false := by
+      rw [cond_ult_w64, u64_toNat_ofNat_lt (by decide)]
+      rw [hN] at hbig
+      exact decide_eq_false (by omega)
+    refine star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc5
+      (evalArgs_nil _) rfl rfl ?_
+    exact star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc6
+      (evalArgs_nil _) rfl rfl hk
+  · have hc5 : Cond.holds .eq .w64 (UInt64.ofNat (trimLen xs xs.length)) (UInt64.ofNat 1) =
+        false := by
+      rw [cond_eq_w64]
+      apply beq_false_of_ne
+      intro heq
+      have := congrArg UInt64.toNat heq
+      rw [u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by decide)] at this
+      exact h1 this
+    exact star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc5
+      (evalArgs_nil _) rfl rfl hk
+
 /-- **`natOfLimbs` at or above `2^63`**: a fresh leaf cell of the significant limbs, after one
 charge per high zero limb and the copy; the array is read, not released, and keeps everything. -/
 theorem wrapOfLimbs_big {P : Program} {fn : FunId} {t : ArrWrapperFns}
@@ -549,39 +588,121 @@ theorem wrapOfLimbs_big {P : Program} {fn : FunId} {t : ArrWrapperFns}
   have htail : ∀ rest : List Frame, Sem.Star (semStep P)
       (State.mk mem ctx ({ fn, label := 5, pos := 0, env := e' } :: rest))
       (copyCharges (.packed .w64) (trimLen xs xs.length) + 5)
-      (State.mk mem' ctx ({ fn, label := 8, pos := 1, env := e'.insert 7 b } :: rest)) := by
-    intro rest
-    have hcall : Sem.Star (semStep P)
-        (State.mk mem ctx ({ fn, label := 8, pos := 0, env := e' } :: rest))
-        (copyCharges (.packed .w64) (trimLen xs xs.length) + 5)
-        (State.mk mem' ctx ({ fn, label := 8, pos := 1, env := e'.insert 7 b } :: rest)) :=
-      star_call1_eq (c' := 0) hfn rfl (by body_pos) rfl
-        (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hx rfl hret (.refl _) (by omega)
-    by_cases h1 : trimLen xs xs.length = 1
-    · obtain ⟨hN, hx0⟩ := natOfLimbs_trim_one h1 (by omega)
-      rw [h1] at h2' h4'
-      rw [hx0] at h4'
-      have hc5 : Cond.holds .eq .w64 (UInt64.ofNat 1) (UInt64.ofNat 1) = true := by decide
-      have hc6 : Cond.holds .ult .w64 xs[0] (UInt64.ofNat 9223372036854775808) = false := by
-        rw [cond_ult_w64, u64_toNat_ofNat_lt (by decide)]
-        rw [hN] at hbig
-        exact decide_eq_false (by omega)
-      refine star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc5
-        (evalArgs_nil _) rfl rfl ?_
-      exact star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc6
-        (evalArgs_nil _) rfl rfl hcall
-    · have hc5 : Cond.holds .eq .w64 (UInt64.ofNat (trimLen xs xs.length)) (UInt64.ofNat 1) =
-          false := by
-        rw [cond_eq_w64]
-        apply beq_false_of_ne
-        intro heq
-        have := congrArg UInt64.toNat heq
-        rw [u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by decide)] at this
-        exact h1 this
-      exact star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hc5
-        (evalArgs_nil _) rfl rfl hcall
+      (State.mk mem' ctx ({ fn, label := 8, pos := 1, env := e'.insert 7 b } :: rest)) :=
+    fun rest => wrapOfLimbs_toCopy hfn hlen hbig h2' h4' rest
+      (star_call1_eq (c' := 0) hfn rfl (by body_pos) rfl
+        (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hx rfl hret (.refl _) (by omega))
   refine returns1_of_star (lbl := 8) (env' := e'.insert 7 b) hfn rfl rfl ?ha
     (fun rest => wrapOfLimbs_entry hfn h rest _ _ ((hst rest).trans (htail rest)))
   case ha => arg_eval
+
+/-! ## Refusals
+
+When the arena cannot hold the result's cell, each allocating path halts with `.resource .heap`:
+the allocation (`alloc_refuses`) or the copy (`extract_packed_refuses`) it calls refuses. -/
+
+/-- **`natToLimbs` of `0 < m < 2^63`, refused**: the one-limb cell does not fit. -/
+theorem wrapToLimbs_small_refuses {P : Program} {fn : FunId} {t : ArrWrapperFns}
+    (hfn : P.funcs[fn]? = some (wrapToLimbs t)) (hf : FnsOk P t.ops (.packed .w64))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {m : Nat} (h0 : 0 < m)
+    (h63 : m < 2 ^ 63) (hno : Refused bump limit lists (.packed .w64) 1)
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P) (State.mk mem ctx
+      ({ fn, label := 0, pos := 0, env := toLimbsEnv (UInt64.ofNat (2 * m + 1)) } :: rest))
+      (clock + 3) (.resource .heap) := by
+  have hshr : BinOp.eval .shr .w64 (UInt64.ofNat (2 * m + 1)) (UInt64.ofNat 1) =
+      some (UInt64.ofNat m) := by
+    rw [binOp_shr64 _ 1 (by decide) (by omega), Nat.shiftRight_eq_div_pow]
+    congr 2; omega
+  have htag : UInt64.ofNat (2 * m + 1) &&& 1 = 1 := by
+    rw [show (1 : Word) = UInt64.ofNat 1 from rfl, u64_and_ofNat (by omega) (by decide),
+      Nat.and_one_is_mod]
+    congr 1; omega
+  have hodd : Cond.holds .tnz .w64 (UInt64.ofNat (2 * m + 1)) (UInt64.ofNat 1) = true := by
+    simp only [Cond.holds, w64_trunc]
+    rw [show UInt64.ofNat 1 = (1 : Word) from rfl, htag]; decide
+  have hne : Cond.holds .eq .w64 (UInt64.ofNat m) (UInt64.ofNat 0) = false := by
+    rw [cond_eq_w64]
+    apply beq_false_of_ne
+    intro heq
+    have := congrArg UInt64.toNat heq
+    rw [u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by decide)] at this
+    omega
+  unfold toLimbsEnv
+  rw [show clock + 3 = clock + 2 + 1 + 0 by omega]
+  refine Sem.Reaches.star (c := 0) (k := clock + 2 + 1)
+    (star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hodd (evalArgs_nil _) rfl rfl
+      (star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval) hshr)
+        (star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne (evalArgs_nil _)
+          rfl rfl (.refl _)))) ?_
+  exact reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.alloc rfl
+    (alloc_refuses hf.alloc hf.classFor hf.classWords halloc (by decide) hno _ clock)
+
+/-- **`natToLimbs` of a natural's leaf cell, refused**: the copy of its limbs does not fit. -/
+theorem wrapToLimbs_big_refuses {P : Program} {fn : FunId} {t : ArrWrapperFns}
+    (hfn : P.funcs[fn]? = some (wrapToLimbs t)) (hf : FnsOk P t.ops (.packed .w64))
+    (hx : P.funcs[t.extract]? = some (extract t.ops (.packed .w64)))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {limbs : List Word} {n : Nat} (h : IxCC.Rt.BigNat.NatLeafCell mem a refs cls cap limbs n)
+    (hno : Refused bump limit lists (.packed .w64) limbs.length)
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P) (State.mk mem ctx ({ fn, label := 0, pos := 0, env := toLimbsEnv a } ::
+      rest)) (clock + 4) (.resource .heap) := by
+  have hlen := h.cell.arrRead.len_lt
+  have hEL : extractLen limbs.length 0 limbs.length = limbs.length := by
+    unfold extractLen; split <;> omega
+  rw [← hEL] at hno
+  have heven : Cond.holds .tnz .w64 a (UInt64.ofNat 1) = false := by
+    simp only [Cond.holds, w64_trunc]
+    rw [show UInt64.ofNat 1 = (1 : Word) from rfl, h.even]; decide
+  unfold toLimbsEnv
+  rw [show clock + 4 = clock + 2 + 1 + 1 + 0 by omega]
+  refine Sem.Reaches.star (c := 0) (k := clock + 2 + 1 + 1)
+    (star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) heven (evalArgs_nil _) rfl rfl
+      (star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_8 (by env_lookup))
+        h.cell.shell.size_load) (.refl _))) ?_
+  exact reaches_call hfn rfl (by body_pos) rfl
+    (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hx rfl
+    (extract_packed_refuses hx hf halloc h.cell.arrRead (start := 0) (stop := limbs.length)
+      (by decide) (by omega) hno _ clock)
+
+/-- **`natOfLimbs` at or above `2^63`, refused**: the leaf cell of the significant limbs does not
+fit. -/
+theorem wrapOfLimbs_big_refuses {P : Program} {fn : FunId} {t : ArrWrapperFns}
+    (hfn : P.funcs[fn]? = some (wrapOfLimbs t)) (hf : FnsOk P t.ops (.packed .w64))
+    (hx : P.funcs[t.extract]? = some (extract t.ops (.packed .w64)))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap (.packed .w64) xs)
+    (hbig : 2 ^ 63 ≤ IxCC.NatRep.natOfLimbs (xs.map UInt64.toNat))
+    (hno : Refused bump limit lists (.packed .w64) (trimLen xs xs.length))
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P) (State.mk mem ctx ({ fn, label := 0, pos := 0, env := toLimbsEnv a } ::
+      rest)) (clock + (4 + (xs.length - trimLen xs xs.length))) (.resource .heap) := by
+  have hT := trimLen_le xs xs.length
+  have hlen := h.arrRead.len_lt
+  have hpos : 0 < trimLen xs xs.length := by
+    apply Nat.pos_of_ne_zero
+    intro h0
+    rw [natOfLimbs_trim, h0] at hbig
+    simp at hbig
+  have hEL : extractLen xs.length 0 (trimLen xs xs.length) = trimLen xs xs.length := by
+    unfold extractLen; simp [Nat.min_eq_left hT, hpos]
+  rw [← hEL] at hno
+  obtain ⟨e', h0', h2', h4', hst⟩ :=
+    (wrapOfLimbs_scan (ctx := ctx) hfn h xs.length
+      (((({} : Env).insert 0 a).insert 1 (UInt64.ofNat xs.length)).insert 2 (UInt64.ofNat xs.length))
+      (Nat.le_refl _) (by env_lookup) (by env_lookup)).2 hpos
+  rw [show clock + (4 + (xs.length - trimLen xs xs.length)) =
+      clock + 2 + 1 + 1 + (xs.length - trimLen xs xs.length + 0) by omega]
+  refine Sem.Reaches.star (k := clock + 2 + 1 + 1)
+    (wrapOfLimbs_entry hfn h rest _ _ ((hst rest).trans
+      (wrapOfLimbs_toCopy hfn hlen hbig h2' h4' rest (.refl _)))) ?_
+  exact reaches_call hfn rfl (by body_pos) rfl
+    (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hx rfl
+    (extract_packed_refuses hx hf halloc h.arrRead (start := 0) (stop := trimLen xs xs.length)
+      (by decide) (by omega) hno _ clock)
 
 end IxCC.Rt.Rc.Array
