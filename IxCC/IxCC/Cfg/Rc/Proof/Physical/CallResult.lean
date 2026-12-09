@@ -168,7 +168,7 @@ theorem call_resultN {natCells : Bool}
     balance_hold.mp (refsAll.balance before.owned.counts)
   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ fields → v ≠ .loc l := by
     intro l hl v hv hEq; subst hEq
-    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
     · obtain ⟨a, hma, ha⟩ := call_evalArgs_mem_arg ownArgs (.loc l) hv
       cases a with
       | lit _ | erased => simp [Own.evalArg] at ha
@@ -249,6 +249,20 @@ theorem call_resultN {natCells : Bool}
             have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
             have h2 := Own.Plain.envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
             rw [refsIn_append] at hrefsL; omega
+    · have hzd₁ : (Γ₁.clearBorrowedUniq bs args).isDun z = true := hzd
+      have hzi₁ : (Γ₁.clearBorrowedUniq bs args).isImm z = false := hzi
+      rcases call_evalArgs_mem_split bs args fields ownArgs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+      · exact before.owned.callArg_avoid_dun (hwkClr.trans weaker)
+          (htok₁.same hownClr.1 hownClr.2) hroots₁
+          (fun k => by have := refs k; rw [refsIn_append] at this; exact this)
+          hzd₁ hzi₁ hvz hrz hownV
+      · cases a with
+        | lit _ | erased => simp [Own.evalArg] at ha
+        | var y =>
+          have hiy := Own.Plain.Ctx.clearBorrowedUniq_dun_imm Γ₁ bs args hzd₁ hzi₁ y hma
+          obtain ⟨u', hu', himm⟩ := before.owned.immOk y (by rw [← weaker.isImm y]; exact hiy)
+          have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+          exact himm l rfl
   have lexical := before.lexical.1
   have frameArgs : Own.evalArgs source.env args = some fields := Cfg.Proof.evalArgs_sub lexical ownArgs
   obtain ⟨sourceTail, callHead, resume⟩ := before.layout.bind_continuation
@@ -393,7 +407,9 @@ theorem call_resultN {natCells : Bool}
                 simp only [holdRoots, refsIn_append] at hextH
                 exact ⟨b, hc, by omega, hedge,
                   by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-            have state := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU returned.retNoPriv
+            have state := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
+              (fun l hl => returned.retNoPriv l
+                (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
             have resumed : Activation F P pairs
                 (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) returned.heap
                 returned.addresses external (live ++ [x])
@@ -414,7 +430,9 @@ theorem call_resultN {natCells : Bool}
                 returned.slots returned.lists callers sourceLookup resumed resumedHeap)
           | false =>
             simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed
-            have state := pre₃.bindOwned fresh returned.den hbalAfter returned.retNoPriv
+            have state := pre₃.bindOwned fresh returned.den hbalAfter
+              (fun l hl => returned.retNoPriv l
+                (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
             have resumed : Activation F P pairs
                 (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) returned.heap
                 returned.addresses external (live ++ [x])

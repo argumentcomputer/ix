@@ -392,12 +392,26 @@ theorem take_weaker {Γ Γ' : Ctx} {x : Var} (h : Γ.take x = .ok Γ') : Weaker 
     · obtain ⟨hne, hy⟩ := (contains_erase_iff _ _ _).1 hy
       exact ⟨hy, fun hu => (contains_erase_iff _ _ _).2 ⟨hne, hu⟩⟩
 
+/-- After `clearUniq`, every deeply unique variable is an immediate. -/
+theorem isImm_of_isDun_clearUniq {Γ : Ctx} {x z : Var} (h : (Γ.clearUniq x).isDun z = true) :
+    Γ.isImm z = true := by
+  simp only [isDun, clearUniq, contains_interSet, Bool.and_eq_true] at h
+  exact h.1
+
 theorem clearUniq_weaker (Γ : Ctx) (x : Var) : Weaker (Γ.clearUniq x) Γ :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ h => h, fun y hy => by
     rw [isUniq_clearUniq, Bool.and_eq_true] at hy; exact hy.2, fun _ _ _ => rfl, fun y hy => by
     simp only [isDun, clearUniq, contains_interSet, Bool.and_eq_true] at hy
     obtain ⟨hne, hy⟩ := (contains_erase_iff _ _ _).1 hy.2
     exact ⟨hy, fun hu => (contains_erase_iff _ _ _).2 ⟨hne, hu⟩⟩⟩
+
+theorem isDun_cutDunIf {Γ : Ctx} {b : Bool} {z : Var} :
+    (Γ.cutDunIf b).isDun z = true ↔ (b = true → Γ.isImm z = true) ∧ Γ.isDun z = true := by
+  cases b <;> simp [isDun, isImm, cutDunIf, contains_interSet]
+
+theorem cutDunIf_weaker (Γ : Ctx) (b : Bool) : Weaker (Γ.cutDunIf b) Γ :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ h => h, fun _ hy => hy,
+    fun _ _ _ => rfl, fun _ hy => ⟨(isDun_cutDunIf.1 hy).2, fun hu => hu⟩⟩
 
 theorem clearBorrowedUniq_weaker (Γ : Ctx) (bs : List Bool) (args : List Arg) :
     Weaker (Γ.clearBorrowedUniq bs args) Γ := by
@@ -483,6 +497,54 @@ theorem clearBorrowedUniq_avoids (Γ : Ctx) (bs : List Bool) (args : List Arg) {
               have huz := hw.isUniq z hu
               simp [isUniq_clearUniq] at huz
             · exact ih (Γ.clearUniq x) bs hu hi a' hm
+
+/-- A heap-valued deeply unique variable survives a call's borrowed arguments only when every
+borrowed variable is an immediate: borrowing a non-immediate cuts `dun` to its immediates. -/
+theorem clearBorrowedUniq_dun_imm (Γ : Ctx) (bs : List Bool) (args : List Arg) {z : Var}
+    (hd : (Γ.clearBorrowedUniq bs args).isDun z = true)
+    (hi : (Γ.clearBorrowedUniq bs args).isImm z = false) :
+    ∀ y, Arg.var y ∈ (bs.zip args).filterMap (fun p => if p.1 then some p.2 else none) →
+      Γ.isImm y = true := by
+  induction args generalizing Γ bs with
+  | nil => intro _ hm; simp at hm
+  | cons a as ih =>
+    cases bs with
+    | nil => intro _ hm; simp at hm
+    | cons b bs =>
+      cases b with
+      | false =>
+        simp only [clearBorrowedUniq] at hd hi
+        intro y hm
+        simp only [List.zip_cons_cons, List.filterMap_cons, Bool.false_eq_true, ↓reduceIte] at hm
+        exact ih Γ bs hd hi y hm
+      | true =>
+        intro y hm
+        simp only [List.zip_cons_cons, List.filterMap_cons, ↓reduceIte, List.mem_cons] at hm
+        cases a with
+        | lit _ =>
+          simp only [clearBorrowedUniq] at hd hi
+          rcases hm with h | hm
+          · cases h
+          · exact ih Γ bs hd hi y hm
+        | erased =>
+          simp only [clearBorrowedUniq] at hd hi
+          rcases hm with h | hm
+          · cases h
+          · exact ih Γ bs hd hi y hm
+        | var x =>
+          simp only [clearBorrowedUniq] at hd hi
+          cases hix : Γ.isImm x with
+          | true =>
+            simp only [hix, ↓reduceIte] at hd hi
+            rcases hm with h | hm
+            · cases h; exact hix
+            · exact ih Γ bs hd hi y hm
+          | false =>
+            simp only [hix, Bool.false_eq_true, ↓reduceIte] at hd hi
+            have hw := clearBorrowedUniq_weaker (Γ.clearUniq x) bs as
+            have hz := isImm_of_isDun_clearUniq (hw.dun z hd).1
+            rw [hw.isImm z, isImm_clearUniq, hz] at hi
+            cases hi
 
 theorem takeArg_weaker {Γ Γ' : Ctx} {a : Arg} (h : Γ.takeArg a = .ok Γ') : Weaker Γ' Γ := by
   cases a with
@@ -1060,6 +1122,41 @@ theorem promoteResetFields_dun {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} :
             intro y hy
             obtain ⟨hy', himm⟩ := promoteResetFields_dun (j := j + 1) h y hy
             exact ⟨((contains_erase_iff _ _ _).1 hy').2, himm⟩
+
+/-- A `reset`'s field promotion keeps the uniqueness of every surviving deeply unique variable. -/
+theorem promoteResetFields_dunUniq {Γ0 : Ctx} {x : Var} {key : Key.CtorKey} :
+    ∀ {j : Nat} {fs : List (Option Var)} {ca cb : Ctx},
+      Ctx.promoteResetFields Γ0 x key j fs ca = .ok cb →
+      ∀ y, cb.isDun y = true → ca.isUniq y = true → cb.isUniq y = true
+  | _, [], ca, cb, h => by
+    simp only [Ctx.promoteResetFields, Except.ok.injEq] at h
+    subst h; exact fun _ _ hu => hu
+  | j, none :: rest, ca, cb, h => promoteResetFields_dunUniq (j := j + 1) h
+  | j, some w :: rest, ca, cb, h => by
+    simp only [Ctx.promoteResetFields] at h
+    cases hwx : (w == x) with
+    | true => simp [hwx, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    | false =>
+      simp only [hwx, Bool.false_eq_true, ↓reduceIte] at h
+      cases hp : (Γ0.projOf.get? w == some (x, key, j)) with
+      | false => simp [hp, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      | true =>
+        simp only [hp, ↓reduceIte] at h
+        cases hav : Γ0.avail w with
+        | false => simp [hav, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        | true =>
+          simp only [hav, ↓reduceIte] at h
+          cases hiw : ca.isImm w with
+          | true =>
+            simp only [hiw, ↓reduceIte] at h
+            exact promoteResetFields_dunUniq (j := j + 1) h
+          | false =>
+            simp only [hiw, Bool.false_eq_true, ↓reduceIte] at h
+            intro y hy hu
+            have hyc := (promoteResetFields_dun (j := j + 1) h y hy).1
+            have hne := ((contains_erase_iff _ _ _).1 hyc).1
+            exact promoteResetFields_dunUniq (j := j + 1) h y hy
+              ((contains_erase_iff _ _ _).2 ⟨hne, hu⟩)
 
 end Ctx
 

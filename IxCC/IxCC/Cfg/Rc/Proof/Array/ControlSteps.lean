@@ -423,10 +423,12 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
       st.privClosed, fun l hl y hy => ?_,
       fun _ _ s hs => by simp [Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
       entry.after_stack tail hnlex escope.1 vs ws, Own.Plain.StackScope.after escope tscope,
+      fun y hy => (Own.Plain.Ctx.contains_foldl_insert_unit _ _ _).2 (Or.inl hy),
       fun y hy => by
         simp only [Ctx.isDun, Ctx.enterWith, Own.Plain.contains_interSet, Bool.and_eq_true] at hy
         obtain ⟨v, _, hv, _, _, himmU, _⟩ := entry.imm y hy.1
-        exact ⟨hy.1, v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, himmU hy.2⟩⟩,
+        exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv,
+          Own.Plain.DunVal.of_immUniq (himmU hy.2)⟩⟩,
     entry.typed, entry.erases, by rw [Own.Plain.stackArities_after]; exact escope.2, hrefs,
     ?_, hsav, fun c hc => Own.Plain.fresh_avoids escope.1 hc,
     fun p hp => by
@@ -2549,7 +2551,7 @@ theorem arr_call_result
     balance_hold.mp (refsAll.balance before.owned.counts)
   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ fields → v ≠ .loc l := by
     intro l hl v hv hEq; subst hEq
-    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
     · obtain ⟨a, hma, ha⟩ := arr_evalArgs_mem_arg ownArgs (.loc l) hv
       cases a with
       | lit _ | erased => simp [Own.evalArg] at ha
@@ -2630,6 +2632,20 @@ theorem arr_call_result
             have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
             have h2 := Own.Plain.envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
             rw [refsIn_append] at hrefsL; omega
+    · have hzd₁ : (Γ₁.clearBorrowedUniq bs args).isDun z = true := hzd
+      have hzi₁ : (Γ₁.clearBorrowedUniq bs args).isImm z = false := hzi
+      rcases arr_evalArgs_mem_split bs args fields ownArgs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+      · exact before.owned.callArg_avoid_dun (hwkClr.trans weaker)
+          (htok₁.same hownClr.1 hownClr.2) hroots₁
+          (fun k => by have := refs k; rw [refsIn_append] at this; exact this)
+          hzd₁ hzi₁ hvz hrz hownV
+      · cases a with
+        | lit _ | erased => simp [Own.evalArg] at ha
+        | var y =>
+          have hiy := Own.Plain.Ctx.clearBorrowedUniq_dun_imm Γ₁ bs args hzd₁ hzi₁ y hma
+          obtain ⟨u', hu', himm⟩ := before.owned.immOk y (by rw [← weaker.isImm y]; exact hiy)
+          have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+          exact himm l rfl
   have frameArgs : Own.evalArgs source.env args = some fields :=
     Cfg.Proof.evalArgs_sub before.lexical.1 ownArgs
   obtain ⟨sourceTail, callHead, resume⟩ := before.layout.bind_continuation
@@ -2876,7 +2892,9 @@ theorem arr_call_result
                   simp only [holdRoots, refsIn_append] at hextH
                   exact ⟨b, hc, by omega, hedge,
                     by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-              have state := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU returned.retNoPriv
+              have state := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
+                (fun l hl => returned.retNoPriv l
+                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
               have hshape' := arrShape_bind_update
                 (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x)
                 before.shape heap.ready heap.ordered
@@ -2945,7 +2963,9 @@ theorem arr_call_result
                   returned.slots returned.lists callers sourceLookup resumed resumedHeap)
             | false =>
               simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed huokAll
-              have state := pre₃.bindOwned fresh returned.den hbalAfter returned.retNoPriv
+              have state := pre₃.bindOwned fresh returned.den hbalAfter
+                (fun l hl => returned.retNoPriv l
+                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
               have hshape' := arrShape_bind_update
                 (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
                 before.shape heap.ready heap.ordered

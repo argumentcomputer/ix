@@ -34,9 +34,9 @@ theorem primStep_eq (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) :
         takeConsumed Γ sig.args args >>= fun Γ₁ =>
           checkRead Γ₁ sig.args args >>= fun _ =>
             pure (bindResult
-              (if sig.release then (markImm Γ₁ sig.args args).release
-                else markImm Γ₁ sig.args args) x sig.result)) := by
-  obtain ⟨uses, result, release⟩ := sig
+              ((if sig.release then (markImm Γ₁ sig.args args).release
+                else markImm Γ₁ sig.args args).cutDunIf sig.shareRead) x sig.result)) := by
+  obtain ⟨uses, result, release, shareRead⟩ := sig
   cases result with
   | imm => rfl
   | fresh unique => cases unique <;> rfl
@@ -145,7 +145,8 @@ theorem primStep_noConsume (Γ : Ctx) {sig : PrimSig} (x : Var) (args : List Arg
     primStep Γ sig x args =
       (Γ.needArgs args >>= fun _ =>
         pure (bindResult
-          (if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args)
+          ((if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args).cutDunIf
+            sig.shareRead)
           x sig.result)) := by
   rw [primStep_eq]
   cases hneed : Γ.needArgs args with

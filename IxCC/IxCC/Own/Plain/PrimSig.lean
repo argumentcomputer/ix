@@ -50,11 +50,14 @@ inductive ResUse where
   deriving DecidableEq, Repr, Inhabited
 
 /-- **A primitive's ownership signature.** `release`: the primitive may free a cell (it drops an
-overwritten element, or the last reference of a consumed array), which ends every epoch borrow. -/
+overwritten element, or the last reference of a consumed array), which ends every epoch borrow.
+`shareRead`: the result may share cells reachable from a read argument (it retains the elements
+of a read array or list), so a cell of a deeply unique value may gain a reference. -/
 structure PrimSig where
   args : List ArgUse
   result : ResUse
   release : Bool
+  shareRead : Bool := false
   deriving Repr, Inhabited
 
 /-- The signature of every primitive today: literals in, an immediate out. -/
@@ -127,12 +130,15 @@ def arrSig : Src.ArrOp → PrimSig
   | .set => { args := [.consume, .read, .consume], result := .fresh true, release := true }
   | .push => { args := [.consume, .consume], result := .fresh true, release := true }
   | .pop => { args := [.consume], result := .fresh true, release := true }
-  | .append => { args := [.consume, .read], result := .fresh true, release := true }
-  | .extract => { args := [.read, .read, .read], result := .fresh true, release := false }
+  | .append =>
+    { args := [.consume, .read], result := .fresh true, release := true, shareRead := true }
+  | .extract =>
+    { args := [.read, .read, .read], result := .fresh true, release := false, shareRead := true }
   | .copySlice =>
-    { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
-  | .ofList => { args := [.read], result := .fresh true, release := false }
-  | .toList => { args := [.read], result := .fresh false, release := false }
+    { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true,
+      shareRead := true }
+  | .ofList => { args := [.read], result := .fresh true, release := false, shareRead := true }
+  | .toList => { args := [.read], result := .fresh false, release := false, shareRead := true }
   | .toLimbs => { args := [.read], result := .fresh true, release := false }
   | .ofLimbs => { args := [.read], result := .imm, release := false }
 

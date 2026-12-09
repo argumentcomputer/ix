@@ -449,15 +449,35 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
   {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
 
+/-- Once `dun` is cut to its immediates, a borrowed value avoiding `priv` avoids everything
+private: no deeply unique subtree is left in `localPriv`. -/
+theorem OwnedPre.cut_avoid_of_borrow {c : Bool}
+    (pre : OwnedPre functions H external live (Γ.cutDunIf c) ρf ρo owned lex Δ
+      Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    (hc : c = true) {u : RVal} (hb : BorrowVal H u) (hp : ∀ l, priv l → u ≠ .loc l) :
+    ∀ l, pre.localPriv l → u ≠ .loc l :=
+  pre.localPrivK_avoid_of_borrow (fun z _ hz hi => by
+    have h := (Ctx.isDun_cutDunIf.1 hz).1 hc
+    change Γ.isImm z = false at hi
+    rw [h] at hi
+    cases hi) hb hp
+
 /-- What is private after a step that may release is what was private before (a release keeps the
-reset slots, the unique variables and the immediates). -/
+reset slots, the unique and deeply unique variables and the immediates; the deeply unique
+subtrees are the same cells when the heap step preserves them). -/
 theorem OwnedPre.localPriv_releaseIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {H' : Heap nc} {owned' : List RVal} {rel : Bool}
     (pre' : OwnedPre functions H' external live (if rel then Γ.release else Γ) ρf ρo owned' lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    {l : Nat} (h : pre'.localPriv l) : pre.localPriv l := by
-  cases rel <;> exact h
+    (hp : PrivPreserved H H' pre.localPriv) {l : Nat} (h : pre'.localPriv l) : pre.localPriv l := by
+  cases rel <;>
+  · rcases h with h | h | h | ⟨z, vz, hkz, hz, hi, hv, hr⟩
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (Or.inl h))
+    · exact Or.inr (Or.inr (Or.inr ⟨z, vz, hkz, hz, hi, hv,
+        (ReachFromVal.iff_of_privPreserved (hp.mono (pre.dun_reach_localPrivK hz hkz hv)) l).1 hr⟩))
 
 /-- **Releasing the consumed values** (`dropAll`), a release when the signature says so; a
 signature that releases nothing consumes nothing. Every value held by the roots `rest` keeps its
@@ -631,7 +651,7 @@ theorem elem_avoid_priv {H : Heap nc} {priv : Nat → Prop} (hiso : IsoClosed H 
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp} {vs : List RVal} {u : RVal}
     (hargs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l) (hu : ElemOrigin H lc op vs u) :
     ∀ l, priv l → u ≠ .loc l := by
-  rcases hu with hcm | ⟨a, ha, fs, hfs, hm⟩ | ⟨_, _, _, a, ha, fs, hfs, hm⟩ | ⟨_, rfl⟩
+  rcases hu with hcm | ⟨a, ha, _, fs, hfs, hm⟩ | ⟨_, _, _, a, ha, _, fs, hfs, hm⟩ | ⟨_, rfl⟩
   · exact fun l hl => hargs l hl u (mem_consumedVals hcm)
   · exact hiso.asArr_avoid (fun k hk => hargs k hk a ha) hfs hm
   · exact hiso.asList_avoid (fun k hk => hargs k hk a ha) hfs u hm
@@ -693,17 +713,51 @@ theorem arr_step_base {F : Fir.Program}
   change takeConsumed Γ (arrSig op).args args = .ok Γ₁ at htake
   rw [show (primSig F.ctors (.arr op) args.length nc).args = (arrSig op).args from rfl,
     show (primSig F.ctors (.arr op) args.length nc).release = (arrSig op).release from rfl,
+    show (primSig F.ctors (.arr op) args.length nc).shareRead = (arrSig op).shareRead from rfl,
     markImm_noImm Γ₁ args (arrSig_no_imm op)] at hΓ'
-  -- the consumed arguments' tokens
-  obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htake
+  have hcutRel : (if (arrSig op).release = true then Γ₁.release else Γ₁).cutDunIf
+      (arrSig op).shareRead = if (arrSig op).release = true then (Γ₁.cutDunIf (arrSig op).shareRead).release
+        else Γ₁.cutDunIf (arrSig op).shareRead := by
+    split <;> rfl
+  rw [hcutRel] at hΓ'
+  -- the consumed arguments' tokens; `dun` cut to its immediates when the result may share a read
+  -- argument's cells
+  obtain ⟨owned₁, inv₁, hs₁, hwk₀⟩ := takeConsumed_vals st.takeInv hvs htake
+  have hwk₁ : Ctx.Weaker (Γ₁.cutDunIf (arrSig op).shareRead) Γ :=
+    (Ctx.cutDunIf_weaker Γ₁ _).trans hwk₀
+  have hroots₁ : ∃ toks, Ctx.Tokens (Γ₁.cutDunIf (arrSig op).shareRead) toks ∧
+      EnvRoots ρo toks owned₁ := by
+    obtain ⟨t, ht, hr⟩ := inv₁.roots; exact ⟨t, ht.same rfl rfl, hr⟩
   have hle₁ : ∀ k, refsIn k owned₁ ≤ refsIn k owned := fun k => by
     have := hs₁ k; rw [refsIn_append] at this; omega
-  have pre₁ := st.pre.weaker hwk₁ inv₁.roots hle₁
+  have pre₁ := st.pre.weaker hwk₁ hroots₁ hle₁
   have hargAvoid : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l := fun l hl =>
     evalArgs_avoid (fun y hy => st.privNoVar l hl y hy) hav hvs
   have hconsLoc : ∀ l, pre₁.localPriv l → refsIn l (consumedVals (arrSig op).args vs) = 0 :=
-    taken_avoids_localPriv st hwk₁ inv₁.roots hs₁ (fun l hl =>
+    taken_avoids_localPriv st hwk₁ hroots₁ hs₁ (fun l hl =>
       refsIn_zero_of_avoid (fun v hv => hargAvoid l hl v (mem_consumedVals hv)))
+  have hconsAvoid : ∀ a, a ∈ consumedVals (arrSig op).args vs → ∀ l, pre₁.localPriv l →
+      a ≠ .loc l := fun a ha l hl hEq => by
+    subst hEq
+    have h1 := hconsLoc l hl
+    have h2 := refsIn_pos ha
+    omega
+  -- an element avoids everything private: a consumed value, an element of a consumed argument, or
+  -- an element of a read argument once `dun` is cut
+  have helemAvoid : ∀ u, ElemOrigin H lc op vs u → ∀ l, pre₁.localPriv l → u ≠ .loc l := by
+    intro u hu
+    have hu' := hu
+    rcases hu with hcm | ⟨a, _, hsrc, fs, hfs, hm⟩ | ⟨_, _, _, a, _, hsrc, fs, hfs, hm⟩ | ⟨_, rfl⟩
+    · exact hconsAvoid u hcm
+    · rcases hsrc with hc | hsr
+      · exact pre₁.localPriv_closed.asArr_avoid (hconsAvoid a hc) hfs hm
+      · exact pre₁.cut_avoid_of_borrow hsr (asArr_borrowVal hfs hm)
+          (elem_avoid_priv pre₁.privClosed hargAvoid hu')
+    · rcases hsrc with hc | hsr
+      · exact pre₁.localPriv_closed.asList_avoid (hconsAvoid a hc) hfs u hm
+      · exact pre₁.cut_avoid_of_borrow hsr (asList_borrowVal hfs hm)
+          (elem_avoid_priv pre₁.privClosed hargAvoid hu')
+    · exact fun _ _ h => by cases h
   have hbal₀ : Balance H external
       (consumedVals (arrSig op).args vs ++ (owned₁ ++ slotVals)) := by
     refine SameRefs.balance ?_ st.counts
@@ -791,22 +845,19 @@ theorem arr_step_base {F : Fir.Program}
         exact (Except.ok.inj htake).symm
       have hconsNil : consumedVals (arrSig .toList).args vs = [] :=
         consumedVals_nil_of vs (by simp [arrSig])
-      have hΓres : Γ' = bindResult Γ₁ x (.fresh false) := by
+      have hΓres : Γ' = bindResult (Γ₁.cutDunIf true) x (.fresh false) := by
         rw [hΓ', primSig_arr _ _ hbase]; rfl
       have hbalNil : Balance H external (.ctor0 nilC :: (owned₁ ++ slotVals)) := by
         rw [hconsNil, List.nil_append] at hbal₀
         exact (SameRefs.imm_cons (fun _ h => by cases h) _).symm.balance hbal₀
       have hbrwUs : ∀ u, u ∈ us.reverse → BorrowVal H u := fun u hu => by
-        rcases horig u (List.mem_reverse.mp hu) with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
+        rcases horig u (List.mem_reverse.mp hu) with hcm | ⟨_, _, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
         · rw [hconsNil] at hcm; cases hcm
         · exact asArr_borrowVal hfs hm
         · exact asList_borrowVal hfs hm
         · trivial
       have husLoc : ∀ l, pre₁.localPriv l → refsIn l us.reverse = 0 := fun l hl =>
-        refsIn_zero_of_avoid (fun u hu hEq' => by
-          subst hEq'
-          exact pre₁.localPriv_avoid_of_borrow (hbrwUs (.loc l) hu)
-            (elem_avoid_priv pre₁.privClosed hargAvoid (horig _ (List.mem_reverse.mp hu))) l hl rfl)
+        refsIn_zero_of_avoid (fun u hu => helemAvoid u (horig _ (List.mem_reverse.mp hu)) l hl)
       obtain ⟨r, H', hal, hb', hrD, hden', hbrw', hrp', hac', hpriv', hrP⟩ :=
         allocListStep_ownedN (nilC := nilC) (consC := consC) (external := external)
           (P := pre₁.localPriv) (fun _ => (Fir.listCtors_spec hEq).2.2.2.1) (roots := owned₁ ++ slotVals) (wsTail := [])
@@ -820,7 +871,8 @@ theorem arr_step_base {F : Fir.Program}
       rw [List.reverse_reverse, List.append_nil] at hrD
       refine ⟨_, r, H', r :: owned₁, rfl, hev, ?_, hrp', hpriv'.mono (fun _ h => Or.inl h)⟩
       rw [hΓres]
-      exact bind_fresh_arr hpre' hx hrD hb' false (fun h => by cases h) hrP
+      exact bind_fresh_arr hpre' hx hrD hb' false (fun h => by cases h)
+        (fun l hl => hrP l (pre₁.localPrivK_of_privPreserved hpre' hpriv' hl))
   | arr ps =>
     obtain ⟨hres, _⟩ : ResultOrigin H lc op vs (.arr ps) := eval_origin ht
     obtain ⟨us, rfl, horig⟩ := eval_arr_vals ht
@@ -836,24 +888,16 @@ theorem arr_step_base {F : Fir.Program}
     have helemHeld : ∀ u, u ∈ us →
         u ∈ consumedVals (arrSig op).args vs ++ (owned₁ ++ slotVals) ∨ BorrowVal H u :=
       fun u hu => by
-        rcases horig u hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
+        rcases horig u hu with hcm | ⟨_, _, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
         · exact Or.inl (List.mem_append_left _ hcm)
         · exact Or.inr (asArr_borrowVal hfs hm)
         · exact Or.inr (asList_borrowVal hfs hm)
         · exact Or.inr trivial
     have helemLoc : ∀ l, pre₁.localPriv l → refsIn l us = 0 := fun l hl =>
-      refsIn_zero_of_avoid (fun u hu hEq => by
-        subst hEq
-        rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, hlit⟩
-        · have h1 := hconsLoc l hl; have h2 := refsIn_pos hcm; omega
-        · exact pre₁.localPriv_avoid_of_borrow (asArr_borrowVal hfs hm)
-            (elem_avoid_priv pre₁.privClosed hargAvoid (horig _ hu)) l hl rfl
-        · exact pre₁.localPriv_avoid_of_borrow (asList_borrowVal hfs hm)
-            (elem_avoid_priv pre₁.privClosed hargAvoid (horig _ hu)) l hl rfl
-        · cases hlit)
+      refsIn_zero_of_avoid (fun u hu => helemAvoid u (horig _ hu) l hl)
     have hfreshUs : refsIn H.size us = 0 := refsIn_zero_of_avoid (fun u hu hEq => by
       subst hEq
-      rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, hlit⟩
+      rcases horig _ hu with hcm | ⟨_, _, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, _, hfs, hm⟩ | ⟨_, hlit⟩
       · have := refsIn_pos hcm; omega
       · have h1 : 0 < edgeCount H H.size := asArr_borrowVal hfs hm; omega
       · have h1 : 0 < edgeCount H H.size := asList_borrowVal hfs hm; omega
@@ -905,7 +949,8 @@ theorem arr_step_base {F : Fir.Program}
           intro k; simp only [refsIn_append, refsIn]; omega
         obtain ⟨H₃, hd₃, pre₃, hb₃, hrp₃, hpriv₃⟩ :=
           release_step pre₂ (rel := (arrSig op).release) hrel hb₂'
-            (fun k => by simp only [refsIn]; omega) hconsLoc
+            (fun k => by simp only [refsIn]; omega)
+            (fun l hl => hconsLoc l (pre₁.localPrivK_of_privPreserved pre₂ hprivH₂ hl))
         have hm : (H₁.alloc .rc (arrBody (u :: us))).1 = .loc H.size := by
           rw [Proof.alloc_fst, hsz₁]
         have hev : placeArr H op vs (u :: us) =
@@ -932,13 +977,15 @@ theorem arr_step_base {F : Fir.Program}
           rw [hm]
           exact .root (by simp only [holdRoots, refsIn, ↓reduceIte]; omega)
         refine ⟨_, _, H₃, (H₁.alloc .rc (arrBody (u :: us))).1 :: owned₁, rfl, hev, ?_,
-          hrpH₂.trans hrp₃.of_holdRoots, (hprivH₂.trans hpriv₃).mono (fun _ h => Or.inl h)⟩
+          hrpH₂.trans hrp₃.of_holdRoots, (hprivH₂.trans (hpriv₃.mono
+            (fun _ h => pre₁.localPrivK_to_privPreserved pre₂ hprivH₂ h))).mono (fun _ h => Or.inl h)⟩
         refine bind_fresh_arr pre₃ hx hden₃ hb₃ _ (fun _ => ?_) (fun l hl hEq => ?_)
         · rw [hm]
           refine ⟨arrBody (u :: us), hcell₃.trans hcell₂, hfreshExt, hedge₃, ?_⟩
           simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
         · rw [hm] at hEq; cases hEq
-          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₃ hl)) (Nat.lt_irrefl _)
+          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₃ (hprivH₂.trans (hpriv₃.mono
+            (fun _ h => pre₁.localPrivK_to_privPreserved pre₂ hprivH₂ h))) hl)) (Nat.lt_irrefl _)
       | some pr =>
         -- in place: the unique cell reused for the new elements, the dropped element released
         obtain ⟨l, removed⟩ := pr
@@ -979,7 +1026,8 @@ theorem arr_step_base {F : Fir.Program}
           PrivPreserved.dropAll H₁ removed (pre₁.localPriv_closed.of_privPreserved hpriv₁) hremLoc hd₂
         have hrelT : (arrSig op).release = true := hrel (by rw [hcons]; simp)
         have pre₂ : OwnedPre functions H₂ external live
-            (if (arrSig op).release = true then Γ₁.release else Γ₁) ρf ρo owned₁ lex Δ Jf Jo
+            (if (arrSig op).release = true then (Γ₁.cutDunIf (arrSig op).shareRead).release
+              else Γ₁.cutDunIf (arrSig op).shareRead) ρf ρo owned₁ lex Δ Jf Jo
             borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 := by
           rw [hrelT]
           exact pre₁.release.call (release_borrowed pre₁.epochs) hrpHold (hpriv₁.trans hpriv₂)
@@ -1017,7 +1065,7 @@ theorem arr_step_base {F : Fir.Program}
           · rw [hcell₂, hH₁]; exact reusedHeap_new H l _
           · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
         · cases hEq
-          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₂ hk)) (Nat.lt_irrefl _)
+          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₂ (hpriv₁.trans hpriv₂) hk)) (Nat.lt_irrefl _)
 
 /-- **One binding that calls nothing, against the source's step**: `rhs_step_scalar` for every
 right-hand side but an array primitive, `arr_step` for one. -/
@@ -1195,7 +1243,8 @@ theorem bind_natCell {H : Heap true} {F : Fir.Program}
     · simp only [List.cons_append, refsIn, ↓reduceIte]; omega
   have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
     intro l hl hEq
-    have hlt : l < H.size := (st.pre.localPriv_closed.1 _ hl)
+    have hlt : l < H.size :=
+      (st.pre.localPriv_closed.1 _ (st.pre.localPrivK_of_privPreserved pre₂ hprivLoc hl))
     simp only [Heap.alloc, Heap.size] at hEq hlt
     cases hEq; omega
   exact ⟨pre₂.bindUniqOwned hx hden hbal' hvU hpvNew, hreach,

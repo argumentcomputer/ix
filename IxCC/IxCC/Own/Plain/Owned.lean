@@ -135,6 +135,11 @@ def clearUniq (Γ : Ctx) (x : Var) : Ctx :=
 /-- A release (`dec`, a non-tail call): every epoch-borrowed variable dies (`pbrw` survives). -/
 def release (Γ : Ctx) : Ctx := { Γ with epoch := Γ.epoch + 1 }
 
+/-- When `cut`, only the immediate `dun` entries survive: a step that may add a reference to a
+cell reachable from a non-immediate deeply unique variable ends its deep uniqueness. -/
+def cutDunIf (Γ : Ctx) (cut : Bool) : Ctx :=
+  { Γ with dun := if cut then interSet Γ.imm Γ.dun else Γ.dun }
+
 /-- Consume one token of `x`; an immediate is free. Clears static uniqueness of `x`. -/
 def take (Γ : Ctx) (x : Var) : Except String Ctx :=
   if Γ.isImm x then .ok Γ else
@@ -522,15 +527,16 @@ def markImm : Ctx → List ArgUse → List Arg → Ctx
   | Γ, _, _ => Γ
 
 /-- **`x := prim args` under signature `sig`**: every argument available; the consumed ones
-taken; the read ones still held; a release if the primitive may free; then the result bound as
-the signature says. With `PrimSig.scalar` this is `bindCtx`'s primitive case
+taken; the read ones still held; a release if the primitive may free; only the immediate deeply
+unique variables kept if the result may share a read argument's cells (`shareRead`); then the
+result bound as the signature says. With `PrimSig.scalar` this is `bindCtx`'s primitive case
 (`primStep_conservative`). -/
 def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except String Ctx := do
   Γ.needArgs args
   let Γ₁ ← takeConsumed Γ sig.args args
   checkRead Γ₁ sig.args args
   let Γ₂ := markImm Γ₁ sig.args args
-  let Γ₃ := if sig.release then Γ₂.release else Γ₂
+  let Γ₃ := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
   match sig.result with
   | .imm => pure (Γ₃.setImmUniq x)
   | .fresh true => pure (Γ₃.addUniqOwn x)
@@ -1126,6 +1132,9 @@ def setProj (Γ : DeepCtx) (x y : Var) (key : Key.CtorKey) (idx : Nat) : DeepCtx
 def release (Γ : DeepCtx) : DeepCtx :=
   { Γ with ctx := Γ.ctx.release }
 
+def cutDunIf (Γ : DeepCtx) (cut : Bool) : DeepCtx :=
+  { Γ with ctx := Γ.ctx.cutDunIf cut }
+
 /-- Consume one token of `x`. Immediates stay in `dun`; non-immediates are erased from `dun`. -/
 def take (Γ : DeepCtx) (x : Var) : Except String DeepCtx := do
   let c' ← Γ.ctx.take x
@@ -1322,7 +1331,7 @@ def primStepDeep (Γ : DeepCtx) (op : Lam.Prim) (sig : PrimSig) (x : Var) (args 
   let (Γ₁, allConsumeDun) ← takeConsumedDun Γ sig.args args
   checkRead Γ₁.ctx sig.args args
   let Γ₂ := markImmDun Γ₁ sig.args args
-  let Γ₃ := if sig.release then Γ₂.release else Γ₂
+  let Γ₃ := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
   let Γ₃ := match op with
     | .arr aop => if arrOpMayShareRead aop then Γ₃.clearNonImmDun else Γ₃
     | _ => Γ₃

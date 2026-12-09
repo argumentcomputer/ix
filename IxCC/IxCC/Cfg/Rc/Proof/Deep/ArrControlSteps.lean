@@ -1855,7 +1855,7 @@ theorem deepArr_call_result
       pre₂.localPriv_closed
   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ fields → v ≠ .loc l := by
     intro l hl v hv hEq; subst hEq
-    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
     · exact False.elim hp
     · rcases arr_evalArgs_mem_split bs args fields ownArgs (.loc l) hv with hownV | ⟨a, hma, ha⟩
       · obtain ⟨skeys, hsk, hsroots⟩ := before.owned.flat.slotRoots
@@ -1932,6 +1932,20 @@ theorem deepArr_call_result
             have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
             have h2 := Own.Plain.envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
             rw [refsIn_append] at hrefsL; omega
+    · have hzd₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isDun z = true := hzd
+      have hzi₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isImm z = false := hzi
+      rcases arr_evalArgs_mem_split bs args fields ownArgs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+      · exact before.owned.flat.callArg_avoid_dun (hwkClr.trans hw₁)
+          (htok₁.same hownClr.1 hownClr.2) hroots₁
+          (fun k => by have := hs₁ k; rw [refsIn_append] at this; exact this)
+          hzd₁ hzi₁ hvz hrz hownV
+      · cases a with
+        | lit _ | erased => simp [Own.evalArg] at ha
+        | var y =>
+          have hiy := Own.Plain.Ctx.clearBorrowedUniq_dun_imm Γ₁.ctx bs args hzd₁ hzi₁ y hma
+          obtain ⟨u', hu', himm⟩ := before.owned.flat.immOk y (by rw [← hw₁.isImm y]; exact hiy)
+          have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+          exact himm l rfl
   have hisoC_args : ∀ l, isoC l → ∀ v, v ∈ fields → v ≠ .loc l := by
     intro l hl v hv hEq; subst hEq
     rcases hl with hloc | hpriv
@@ -2245,7 +2259,8 @@ theorem deepArr_call_result
                   simp only [holdRoots, refsIn_append] at hextH
                   exact ⟨b, hc, by omega, hedge,
                     by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-              have hflat0 := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU hretNoPriv'
+              have hflat0 := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
+                (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
               have hctxMatch : Γres.ctx = (Γ₁.ctx.clearBorrowedUniq bs args).release.addUniqOwn x := by
                 simp only [Γres, hru]; cases retD <;> simp [DeepCtx.addDunOwn, DeepCtx.addUniqOwn, hΓ₂ctx]
               refine buildState (by rw [hctxMatch]; exact hflat0) (fun _ hrd => ?_)
@@ -2255,7 +2270,8 @@ theorem deepArr_call_result
               simp only [holdRoots] at hextH
               exact ⟨bq, hcq, by omega, hleaf⟩
             · have hruF : retU = false := Bool.eq_false_iff.mpr hru
-              have hflat0 := pre₃.bindOwned fresh returned.den hbalAfter hretNoPriv'
+              have hflat0 := pre₃.bindOwned fresh returned.den hbalAfter
+                (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
               have hctxMatch : Γres.ctx = (Γ₁.ctx.clearBorrowedUniq bs args).release.addOwn x 1 := by
                 simp only [Γres, hruF, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
                   DeepCtx.addOwn, hΓ₂ctx]

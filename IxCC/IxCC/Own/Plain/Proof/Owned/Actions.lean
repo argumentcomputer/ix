@@ -116,6 +116,134 @@ theorem envRoots_distinct_ne {ρ : Own.Env} {toks : List Var} {vals : List RVal}
   simp only [refsIn, ↓reduceIte] at h1 h2
   omega
 
+/-- A token holder `x` other than a non-immediate deeply unique `y` holds no location reachable
+from `y`: the root is counted once among the owners and every other cell of the subtree has
+reference count 1, taken by its parent's field. -/
+theorem OwnedState.tok_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    {x y : Var} {vx vy : RVal} (hne : y ≠ x)
+    (htx : 0 < Γ.tokens x) (hvx : ρo.get? x = some vx)
+    (hyd : Γ.isDun y = true) (hni : Γ.isImm y = false) (hvy : ρo.get? y = some vy) :
+    ∀ k, ReachFromVal H vy k → vx ≠ .loc k := by
+  intro k hrk hEq; subst hEq
+  obtain ⟨vy', hvy', hd⟩ := st.dunOk y hyd
+  have : vy' = vy := Option.some.inj (hvy'.symm.trans hvy); subst vy'
+  obtain ⟨hmeta, _, _, _⟩ := st.uniqOk y (st.dunSubUniq y hyd)
+  have hty : Γ.tokens y = 1 := (hmeta hni).1
+  obtain ⟨toks, htok, hroots⟩ := st.roots
+  have hmx : x ∈ toks := htok.mem htx
+  have hmy : y ∈ toks := htok.mem (by omega)
+  cases hrk with
+  | root hv =>
+    subst hv
+    have hge2 := envRoots_distinct_ne hroots hne hmy hmx hvy hvx
+    have hrefs := hd.root_refs
+    rw [refsIn_append] at hrefs
+    omega
+  | @step p rc' m' b' _ _ hcp hmk =>
+    obtain ⟨bk, hck, hextk, _⟩ := hd.1.2 k (.step ‹_› hcp hmk)
+    have hbal := st.counts k
+    have hdyn : dynCount H k = 1 := by simp [dynCount, hck]
+    have hposE : 0 < edgeCount H k := by
+      have h1 := refsIn_fields_le hcp k
+      have h2 := refsIn_pos hmk
+      omega
+    have hposO : 0 < refsIn k owned := refsIn_pos (hroots.member hmx hvx)
+    rw [refsIn_append] at hbal
+    omega
+
+/-- A value passed as an owned call argument (counted in `sel`, taken from `owned`) is no cell of a
+deeply unique subtree surviving in the call's context `Γc`: the root is counted once, by its own
+variable's token, and every other cell of the subtree is referenced only by its parent. -/
+theorem OwnedState.callArg_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex
+      Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    {Γc : Ctx} {toks : List Var} {sel owned₁ : List RVal}
+    (hw : Ctx.Weaker Γc Γ) (htok : Ctx.Tokens Γc toks) (hroots : EnvRoots ρo toks owned₁)
+    (hs : ∀ k, refsIn k owned = refsIn k sel + refsIn k owned₁)
+    {z : Var} {vz : RVal} (hzd : Γc.isDun z = true) (hzi : Γc.isImm z = false)
+    (hvz : ρo.get? z = some vz) {l : Nat} (hrz : ReachFromVal H vz l)
+    (hsel : RVal.loc l ∈ sel) : False := by
+  have hzΓ := (hw.dun z hzd).1
+  have hziΓ : Γ.isImm z = false := by rw [← hw.isImm z]; exact hzi
+  obtain ⟨vz', hvz', hd⟩ := st.dunOk z hzΓ
+  have : vz' = vz := Option.some.inj (hvz'.symm.trans hvz); subst vz'
+  have hp1 := refsIn_pos hsel
+  have hsl := hs l
+  cases hrz with
+  | root hv0 =>
+    subst hv0
+    have hzu := st.dunSubUniq z hzΓ
+    obtain ⟨hmeta, _, _, _⟩ := st.uniqOk z hzu
+    have ht1 : Γ.tokens z = 1 := (hmeta hziΓ).1
+    have hzuc : Γc.isUniq z = true := (hw.dun z hzd).2 hzu
+    have htc : Γc.tokens z = 1 := by rw [hw.uniqTok z hzuc hzi]; exact ht1
+    have hpO := refsIn_pos (hroots.member (htok.mem (by omega)) hvz)
+    have hrefs := hd.root_refs
+    rw [refsIn_append] at hrefs
+    omega
+  | @step p rc' m' b' _ _ hcp hmk =>
+    obtain ⟨bk, hck, hextk, _⟩ := hd.1.2 l (.step ‹_› hcp hmk)
+    have hbal := st.counts l
+    have hdyn : dynCount H l = 1 := by simp [dynCount, hck]
+    have hposE : 0 < edgeCount H l := by
+      have h1 := refsIn_fields_le hcp l
+      have h2 := refsIn_pos hmk
+      omega
+    rw [refsIn_append] at hbal
+    omega
+
+/-- A live reset slot holds no location reachable from a non-immediate deeply unique variable. -/
+theorem OwnedState.slot_avoid_dun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    {s cls : Nat} {u : Bool} {sv : RVal}
+    (hrs : Γ.rset.get? s = some (cls, u)) (hsv : slots.get? s = some sv)
+    {y : Var} {vy : RVal}
+    (hyd : Γ.isDun y = true) (hni : Γ.isImm y = false) (hvy : ρo.get? y = some vy) :
+    ∀ k, ReachFromVal H vy k → sv ≠ .loc k := by
+  intro k hrk hEq; subst hEq
+  obtain ⟨vy', hvy', hd⟩ := st.dunOk y hyd
+  have : vy' = vy := Option.some.inj (hvy'.symm.trans hvy); subst vy'
+  obtain ⟨hmeta, _, _, _⟩ := st.uniqOk y (st.dunSubUniq y hyd)
+  have hty : Γ.tokens y = 1 := (hmeta hni).1
+  obtain ⟨toks, htok, hroots⟩ := st.roots
+  obtain ⟨skeys, hsk, hsroots⟩ := st.slotRoots
+  have hms : RVal.loc k ∈ slotVals :=
+    hsroots.member ((hsk.mem s).mpr (by simp [Src.NatMap.contains, hrs])) hsv
+  have hposS : 0 < refsIn k slotVals := refsIn_pos hms
+  cases hrk with
+  | root hv =>
+    subst hv
+    have hmy : RVal.loc k ∈ owned := hroots.member (htok.mem (by omega)) hvy
+    have hposO : 0 < refsIn k owned := refsIn_pos hmy
+    have hrefs := hd.root_refs
+    rw [refsIn_append] at hrefs
+    omega
+  | @step p rc' m' b' _ _ hcp hmk =>
+    obtain ⟨bk, hck, hextk, _⟩ := hd.1.2 k (.step ‹_› hcp hmk)
+    have hbal := st.counts k
+    have hdyn : dynCount H k = 1 := by simp [dynCount, hck]
+    have hposE : 0 < edgeCount H k := by
+      have h1 := refsIn_fields_le hcp k
+      have h2 := refsIn_pos hmk
+      omega
+    rw [refsIn_append] at hbal
+    omega
+
+/-- A caller-borrowed (`pbrw`) value is no location reachable from a deeply unique variable. -/
+theorem OwnedPre.pbrw_avoid_dun (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    {x y : Var} {vx vy : RVal}
+    (hpb : Γ.isPbrw x = true) (hvx : ρo.get? x = some vx)
+    (hyd : Γ.isDun y = true) (hvy : ρo.get? y = some vy) :
+    ∀ k, ReachFromVal H vy k → vx ≠ .loc k := by
+  intro k hrk hEq; subst hEq
+  obtain ⟨vy', hvy', hd⟩ := pre.dunOk y hyd
+  have : vy' = vy := Option.some.inj (hvy'.symm.trans hvy); subst vy'
+  obtain ⟨vx', hvx', hreach⟩ := pre.pbrwOk x hpb
+  have : vx' = .loc k := Option.some.inj (hvx'.symm.trans hvx); subst vx'
+  exact IsoClosed.not_reachableFrom (hd.2 : IsoClosed H (ReachFromVal H vy))
+    (fun j hrj => by obtain ⟨_, _, hext, _⟩ := hd.1.2 j hrj; exact hext) hreach k hrk rfl
+
 /-- `inc_step` with the facts the native step needs. -/
 theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
     borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
@@ -176,7 +304,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       (fun _ => Nat.le_refl _)
     have hneLoc : ∀ l, pre₁.localPriv l → v ≠ .loc l := by
       intro l hl hEq; subst hEq
-      rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
+      rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩ | ⟨z, _, _, hzd, hiz, _⟩
       · exact st.privNoVar l hpr x havail hv
       · obtain ⟨sv, hsv, hrcase⟩ := pre₁.rsetOk s cls u hrs
         have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
@@ -208,6 +336,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
         · obtain ⟨u'', hu'', hrx⟩ := st.pbrwOk x hpbx
           have : u'' = .loc l := Option.some.inj (hu''.symm.trans hv); subst this
           exact ReachableFrom.not_of_zero hext hedge hrx
+      · rw [Ctx.isImm_clearUniq, Ctx.isImm_of_isDun_clearUniq hzd] at hiz; cases hiz
     have hprivLoc : PrivPreserved H H' pre₁.localPriv :=
       PrivPreserved.inc pre₁.localPriv_closed hneLoc hinc
     have pre := pre₁.transport (H' := H')
@@ -235,7 +364,8 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun u y key idx hy hu hp' => pre.projOfOk u y key idx (hav' y hy) (hav' u hu) hp',
       fun y hy => ?_, fun s cls u hrs => ?_,
       pre.privClosed,
-      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope, pre.dunImm⟩
+      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope, pre.dunSubUniq,
+      fun y hy => pre.dunOk_imm hy (Ctx.isImm_of_isDun_clearUniq (Γ := Γ) (x := x) hy) _⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
       · simp only [Ctx.known_eq, Ctx.isImm_addOwn, Ctx.ownHas_addOwn, Ctx.brw_addOwn,
@@ -257,7 +387,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
           have : u' = .loc l := Option.some.inj (hu'.symm.trans hu); subst this
           exact absurd rfl (himm l)
         | false =>
-          have hne : v ≠ .loc l := hneLoc l (Or.inr (Or.inr ⟨y, hy, hiy, hu⟩))
+          have hne : v ≠ .loc l := hneLoc l (Or.inr (Or.inr (Or.inl ⟨y, hy, hiy, hu⟩)))
           obtain ⟨b, hcl, hext, hedge, hrefs⟩ := hvu
           exact ⟨b, hcl, hext, hedge, by
             simp only [List.cons_append, refsIn, hne, ↓reduceIte, Nat.zero_add]; exact hrefs⟩
@@ -268,14 +398,19 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       · have hne : v ≠ .loc l := hneLoc l (Or.inr (Or.inl ⟨s, cls, u, hrs, hsv⟩))
         exact Or.inr ⟨l, b, rfl, hcl, hvc, hbf, hext, hedge, by
           simp only [List.cons_append, refsIn, hne, ↓reduceIte, Nat.zero_add]; exact hrefs⟩
-  · -- Epoch-borrowed: `BorrowVal H v` excludes every `localPriv l` directly!
+  · -- Epoch-borrowed: once `clearUniq` leaves only immediates in `dun`, `BorrowVal H v` excludes
+    -- every local private location.
     obtain ⟨v', hv', hbv⟩ := st.borrowed x hb
     have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
-    have hneLoc : ∀ l, st.pre.localPriv l → v' ≠ .loc l :=
-      st.pre.localPriv_avoid_of_borrow hbv (fun l hl hEq => st.privNoVar l hl x havail (hEq ▸ hv))
-    have hprivLoc : PrivPreserved H H' st.pre.localPriv :=
-      PrivPreserved.inc st.pre.localPriv_closed hneLoc hinc
-    have pre := st.pre.transport (H' := H')
+    have pre₀ := st.pre.weaker (Ctx.clearUniq_weaker Γ x) ⟨toks, htok.same rfl rfl, hroots⟩
+      (fun _ => Nat.le_refl _)
+    have hneLoc : ∀ l, pre₀.localPriv l → v' ≠ .loc l :=
+      pre₀.localPrivK_avoid_of_borrow (fun z _ hzd hiz => by
+          rw [Ctx.isImm_clearUniq, Ctx.isImm_of_isDun_clearUniq hzd] at hiz; cases hiz)
+        hbv (fun l hl hEq => st.privNoVar l hl x havail (hEq ▸ hv))
+    have hprivLoc : PrivPreserved H H' pre₀.localPriv :=
+      PrivPreserved.inc pre₀.localPriv_closed hneLoc hinc
+    have pre := pre₀.transport (H' := H')
       (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
       (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
     have htok' : Ctx.Tokens ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x, dun := interSet Γ.imm (Γ.dun.erase x) } : Ctx) toks :=
@@ -301,10 +436,8 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun y hy => ?_, fun s cls u hrs => ?_,
       pre.privClosed,
       fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope,
-      fun y hy => by
-        change (interSet Γ.imm (Γ.dun.erase x)).contains y = true at hy
-        rw [contains_interSet, Bool.and_eq_true] at hy
-        exact pre.dunImm y ((Ctx.contains_erase_iff _ _ _).1 hy.2).2⟩
+      fun y hy => pre.dunSubUniq y hy,
+      fun y hy => pre.dunOk_imm hy (Ctx.isImm_of_isDun_clearUniq (Γ := Γ) (x := x) hy) _⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
       · simp only [Ctx.known_eq, Ctx.isImm_addOwn, Ctx.ownHas_addOwn, Ctx.brw_addOwn,
@@ -326,7 +459,9 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
         simp only [Ctx.isUniq, Ctx.uniq_addOwn, Src.NatMap.contains] at hy ⊢
         rw [Src.NatMap.get?_erase] at hy
         simpa [hyx] using hy
-      obtain ⟨hmeta, u, hu, hvu⟩ := pre.uniqOk y hy0
+      have hy1 : (Γ.clearUniq x).isUniq y = true := by
+        simp [Ctx.isUniq_clearUniq, hyx, hy0]
+      obtain ⟨hmeta, u, hu, hvu⟩ := pre.uniqOk y hy1
       refine ⟨fun hiy => ⟨by rw [Ctx.tokens_addOwn, ite_eq_right hyx]; exact (hmeta hiy).1,
         (hmeta hiy).2⟩, u, hu, ?_⟩
       cases u with
@@ -339,7 +474,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
           have : u' = .loc l := Option.some.inj (hu'.symm.trans hu); subst this
           exact absurd rfl (himm l)
         | false =>
-          have hne : v' ≠ .loc l := hneLoc l (Or.inr (Or.inr ⟨y, hy0, hiy, hu⟩))
+          have hne : v' ≠ .loc l := hneLoc l (Or.inr (Or.inr (Or.inl ⟨y, hy1, hiy, hu⟩)))
           obtain ⟨b, hcl, hext, hedge, hrefs⟩ := hvu
           exact ⟨b, hcl, hext, hedge, by
             simp only [List.cons_append, refsIn, hne, ↓reduceIte, Nat.zero_add]; exact hrefs⟩
@@ -380,7 +515,18 @@ theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
   have pre₁r := pre₁.release
   have hvNe : ∀ l, pre₁r.localPriv l → v ≠ .loc l := by
     intro l hl hEq; subst hEq
-    rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
+    rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩ | ⟨z, vz, _, hzd, hiz, hvz, hrz⟩
+    rotate_left 3
+    · have hzd1 : Γ₁.isDun z = true := hzd
+      have hz0 := (hw.dun z hzd1).1
+      have hiz0 : Γ.isImm z = false := by rw [← hw.isImm z]; exact hiz
+      rcases Ctx.take_ok ht with ⟨hi, _⟩ | ⟨_, n, hn, hΓ⟩
+      · obtain ⟨u, hu, himm⟩ := st.immOk x hi
+        have : u = .loc l := Option.some.inj (hu.symm.trans hv); subst this
+        exact himm l rfl
+      · rw [hΓ] at hzd1
+        have hzx : z ≠ x := ((Ctx.contains_erase_iff _ _ _).1 hzd1).1
+        exact st.tok_avoid_dun hzx (by simp [Ctx.tokens_eq, hn]) hv hz0 hiz0 hvz l hrz rfl
     · have hav : Γ.avail x = true := by
         rcases Ctx.take_ok ht with ⟨hi, _⟩ | ⟨_, n, hn, _⟩
         · simp [Ctx.avail_eq, hi]

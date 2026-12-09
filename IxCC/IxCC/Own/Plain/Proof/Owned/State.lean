@@ -111,25 +111,11 @@ structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → 
   privNoSlot : ∀ l, priv l → ∀ s, Γ.rset.contains s = true → slots.get? s ≠ some (.loc l)
   stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
   scope : StackScope functions live lex Jf
-  /-- The checker marks only immediates deeply unique (`Ctx.dun` only shrinks from its empty
-  entry value), and each of them denotes a table-valid immediate. -/
-  dunImm : ∀ x, Γ.isDun x = true →
-    Γ.isImm x = true ∧ ∃ v, ρo.get? x = some v ∧ ImmUniq ctors v strictCtor0
-
-/-- Every deeply unique variable denotes a deeply unique value. -/
-theorem OwnedState.dunOk {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
-    {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
-    {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
-    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool} {ctors : List Lam.CtorInfo}
-    {K : Lam.Known} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal}
-    {jUniqs : JUniq} {strictCtor0 : Bool}
-    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) :
-    ∀ x, Γ.isDun x = true →
-      ∃ v, ρo.get? x = some v ∧ DeepUniqVal ctors H external (owned ++ slotVals) v strictCtor0 := by
-  intro x hx
-  obtain ⟨_, v, hv, hu⟩ := st.dunImm x hx
-  exact ⟨v, hv, hu.toDeepUniqVal⟩
+  /-- Deeply unique variables are unique, and each denotes a deeply unique value whose subtree is a
+  closed island of the heap. -/
+  dunSubUniq : ∀ x, Γ.isDun x = true → Γ.isUniq x = true
+  dunOk : ∀ x, Γ.isDun x = true →
+    ∃ v, ρo.get? x = some v ∧ DunVal ctors H external (owned ++ slotVals) v strictCtor0
 
 def AtClockOwned (F : Fir.Program) (candidate : Src.NatMap Code) (k : Nat)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)

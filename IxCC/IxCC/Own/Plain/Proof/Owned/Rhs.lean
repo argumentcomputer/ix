@@ -306,7 +306,22 @@ theorem taken_avoids_localPriv (st : OwnedState functions H external live Γ ρf
     have := hs k; rw [refsIn_append] at this; omega
   let pre₁ := st.pre.weaker hwk hroots₁ hle
   intro l hl
-  rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
+  rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩ | ⟨z, vz, _, hzd, hiz, hvz, hrz⟩
+  rotate_left 3
+  · obtain ⟨hz0, _⟩ := hwk.dun z hzd
+    obtain ⟨vz', hvz', hd⟩ := st.dunOk z hz0
+    have : vz' = vz := Option.some.inj (hvz'.symm.trans hvz); subst this
+    have hsA : SameRefs (owned ++ slotVals) (taken ++ (owned₁ ++ slotVals)) := fun k => by
+      have := hs k; simp only [refsIn_append] at this ⊢; omega
+    refine refsIn_zero_of_avoid (fun u hu =>
+      IsoClosed.deepUniq_avoid_taken st.counts hsA hd.1 ?_ u hu l hrz)
+    intro l' hl'
+    obtain ⟨hmeta, _⟩ := pre₁.uniqOk z (pre₁.dunSubUniq z hzd)
+    have ht1 := (hmeta hiz).1
+    obtain ⟨toks, htok, hroots⟩ := hroots₁
+    have hm := hroots.member (htok.mem (by omega)) (hl' ▸ hvz)
+    have := refsIn_pos hm
+    rw [refsIn_append]; omega
   · exact hpriv_taken l hpr
   · obtain ⟨sv, hsv, hrc⟩ := pre₁.rsetOk s cls u hrs
     have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
@@ -367,7 +382,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
     exact ⟨checkRead_held hread i .imm y hi (fun h => by cases h) hy, u, hu,
       sound.immArgs i u hi hvi⟩)
   have hs : SameRefs owned owned₂ := hs₁'.trans hs₂
-  have pre₃ := pre₂.releaseIf sig.release
+  have pre₃ := (pre₂.releaseIf sig.release).cutDunIf sig.shareRead
   have hbal : Balance H external (owned₂ ++ slotVals) :=
     (SameRefs.append hs (SameRefs.refl slotVals)).balance st.counts
   have himm : ImmVal v := sound.result.1
@@ -624,7 +639,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
           have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc { ctor := c, fields := vs }).1 ≠ .loc l := by
             intro l hl hEq
-            have hlt : l < H.size := (pre₁.localPriv_closed.1 _ hl)
+            have hlt : l < H.size :=
+              pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl)
             simp only [Heap.alloc, Heap.size] at hEq hlt
             cases hEq; omega
           exact ⟨(H.alloc .rc { ctor := c, fields := vs }).1, (H.alloc .rc { ctor := c, fields := vs }).2,

@@ -376,11 +376,10 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
     (before : ArrHeapCtorOk tables H) (hvs : ∀ v ∈ vs, ArrValueCtorOk tables v)
     (he : Own.Plain.evalArr H op vs lc = .ok (res, H')) :
     ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables res := by
-  have horigOk : ∀ u, Own.Plain.ElemOrigin H lc op vs u → ArrValueCtorOk tables u := by
-    intro u hor
-    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩ | ⟨nilC, consC, _, l, _, fs, has, hu⟩ | ⟨_, rfl⟩
-    · exact hvs u (Own.Plain.mem_consumedVals hcons)
-    · cases a with
+  have harrOk : ∀ (a : Own.RVal) (fs : List Own.RVal) (u : Own.RVal), a.asArr H = some fs →
+      u ∈ fs → ArrValueCtorOk tables u := by
+    intro a fs u has hu
+    cases a with
       | loc l =>
         rw [Own.RVal.asArr_loc] at has
         cases hcl : H.cell? l with
@@ -400,6 +399,11 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
         · simp only [Option.some.injEq] at has; subst has; cases hu
         · simp at has
       | lit _ | erased => simp [Own.RVal.asArr] at has
+  have horigOk : ∀ u, Own.Plain.ElemOrigin H lc op vs u → ArrValueCtorOk tables u := by
+    intro u hor
+    rcases hor with hcons | ⟨a, _, _, fs, has, hu⟩ | ⟨nilC, consC, _, l, _, _, fs, has, hu⟩ | ⟨_, rfl⟩
+    · exact hvs u (Own.Plain.mem_consumedVals hcons)
+    · exact harrOk a fs u has hu
     · exact before.asListAux (H.size + 1) has u hu
     · trivial
   unfold Own.Plain.evalArr at he
@@ -418,10 +422,10 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
           Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
+        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, _, fs, has, hu⟩ | ⟨_, n, rfl⟩
         · trivial
         · trivial
-        · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
+        · exact harrOk a fs u has hu
         · trivial
     | list ps =>
       obtain ⟨hopEq, hlcSome, us, rfl, husOrig⟩ := Own.Plain.eval_list_vals hop

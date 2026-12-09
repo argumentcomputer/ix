@@ -242,7 +242,7 @@ theorem ensureUnique_step {F : Fir.Program}
           intro k; simp only [refsIn_append, refsIn]; omega
         -- 3. `Rc.dropAll (H₁.alloc .rc b).2 [.loc l]`
         have hconsLoc : ∀ k, pre₂.localPriv k → refsIn k [.loc l] = 0 := fun k hk => by
-          have hne := hvNoLocPriv k hk
+          have hne := hvNoLocPriv k (pre₁.localPrivK_of_privPreserved pre₂ hprivH₂ hk)
           simp [refsIn, hne]
         obtain ⟨H₃, hd₃, pre₃, hb₃, hrp₃, hpriv₃⟩ :=
           release_step pre₂ (rel := true) (fun _ => rfl) hb₂'
@@ -282,10 +282,12 @@ theorem ensureUnique_step {F : Fir.Program}
         have hpvNew : ∀ k, pre₃.localPriv k → (H₁.alloc .rc b).1 ≠ .loc k := by
           intro k hk hEq
           rw [hm] at hEq; cases hEq
-          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₃ hk)) (Nat.lt_irrefl _)
+          exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₃ (hprivH₂.trans (hpriv₃.mono
+            (fun _ h => pre₁.localPrivK_to_privPreserved pre₂ hprivH₂ h))) hk)) (Nat.lt_irrefl _)
         exact ⟨w, (H₁.alloc .rc b).1, H₃, (H₁.alloc .rc b).1 :: owned₁,
           hfir, hev, pre₃.bindUniqOwned hdst hden₃ hb₃' hvu hpvNew,
-          hrpH₂.trans hrp₃.of_holdRoots, (hprivH₂.trans hpriv₃).mono (fun _ h => Or.inl h)⟩
+          hrpH₂.trans hrp₃.of_holdRoots, (hprivH₂.trans (hpriv₃.mono
+            (fun _ h => pre₁.localPrivK_to_privPreserved pre₂ hprivH₂ h))).mono (fun _ h => Or.inl h)⟩
 
 end
 

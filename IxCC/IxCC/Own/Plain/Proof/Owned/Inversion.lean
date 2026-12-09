@@ -75,7 +75,8 @@ theorem primStep_ok {Γ Γ' : Ctx} {sig : PrimSig} {x : Var} {args : List Arg}
     ∃ Γ₁, Γ.needArgs args = .ok () ∧ takeConsumed Γ sig.args args = .ok Γ₁ ∧
       checkRead Γ₁ sig.args args = .ok () ∧
       Γ' = bindResult
-        (if sig.release then (markImm Γ₁ sig.args args).release else markImm Γ₁ sig.args args)
+        ((if sig.release then (markImm Γ₁ sig.args args).release else markImm Γ₁ sig.args args).cutDunIf
+          sig.shareRead)
         x sig.result := by
   rw [primStep_eq] at h
   obtain ⟨⟨⟩, h1, h⟩ := except_bind_ok' h

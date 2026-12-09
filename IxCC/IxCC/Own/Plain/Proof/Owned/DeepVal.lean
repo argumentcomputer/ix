@@ -744,6 +744,105 @@ theorem DeepUniqVal.of_isoPreserved {ctors : List Lam.CtorInfo} {H H' : Heap nc}
     obtain ⟨bk, hck, _, hleaf⟩ := hd.2 k hrOld
     exact ⟨bk, (hpres k hrOld).1.trans hck, hext' k hrOld, hleaf⟩
 
+/-- A value reachable from the external roots avoids a closed island with no external owners. -/
+theorem IsoClosed.not_reachableFrom {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop}
+    (hiso : IsoClosed H iso) (hext : ∀ j, iso j → external j = 0)
+    {v : RVal} (hr : ReachableFrom H external v) :
+    ∀ k, iso k → v ≠ .loc k := by
+  induction hr with
+  | imm himm => intro k _ hEq; exact himm k hEq
+  | @root l hr' =>
+    intro k hk hEq; cases hEq
+    have h0 := hext l hk
+    omega
+  | @field l rc m b u _ hcl hmu ih =>
+    exact hiso.field_avoid (fun hl => ih l hl rfl) hcl hmu
+
+/-- The cells reachable from `v` are the same in two heaps that agree on them. -/
+theorem ReachFromVal.iff_of_privPreserved {H H' : Heap nc} {v : RVal}
+    (hpres : PrivPreserved H H' (ReachFromVal H v)) (k : Nat) :
+    ReachFromVal H' v k ↔ ReachFromVal H v k := by
+  constructor
+  · intro hr
+    induction hr with
+    | root hv => exact .root hv
+    | @step p rc m b q _ hcp hmq ih =>
+      rw [(hpres p ih).1] at hcp
+      exact .step ih hcp hmq
+  · intro hr
+    induction hr with
+    | root hv => exact .root hv
+    | @step p rc m b q hrp hcp hmq ih =>
+      rw [← (hpres p hrp).1] at hcp
+      exact .step ih hcp hmq
+
+/-- A deeply unique value whose reachable cells form a closed island of the heap: no cell outside
+the island points into it. The closure follows from `DeepUniqVal` under a `Balance`
+(`DunVal.of_balance`); it is kept explicitly so that it survives while tokens are in flight. -/
+def DunVal (ctors : List Lam.CtorInfo) (H : Heap nc) (external : Nat → Nat)
+    (owned : List RVal) (v : RVal) (strictCtor0 : Bool := true) : Prop :=
+  DeepUniqVal ctors H external owned v strictCtor0 ∧ IsoClosed H (ReachFromVal H v)
+
+namespace DunVal
+
+variable {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat} {strictCtor0 : Bool}
+
+theorem of_balance {owned : List RVal} {v : RVal}
+    (hb : Balance H external owned) (hd : DeepUniqVal ctors H external owned v strictCtor0) :
+    DunVal ctors H external owned v strictCtor0 :=
+  ⟨hd, IsoClosed.of_deepUniqVal hb hd⟩
+
+theorem of_immUniq {owned : List RVal} {v : RVal} (h : ImmUniq ctors v strictCtor0) :
+    DunVal ctors H external owned v strictCtor0 :=
+  ⟨h.toDeepUniqVal, ⟨fun _ hr => False.elim (ReachFromVal.imm_false h.1 hr),
+    fun _ _ _ _ _ _ _ hr => False.elim (ReachFromVal.imm_false h.1 hr)⟩⟩
+
+theorem sameRefs {a b : List RVal} {v : RVal} (hs : ∀ k, refsIn k a = refsIn k b)
+    (h : DunVal ctors H external a v strictCtor0) : DunVal ctors H external b v strictCtor0 :=
+  ⟨h.1.sameRefs hs, h.2⟩
+
+/-- The root of a heap-valued `DunVal` is counted once in the owner list. -/
+theorem root_refs {owned : List RVal} {l : Nat}
+    (h : DunVal ctors H external owned (.loc l) strictCtor0) : refsIn l owned = 1 := by
+  obtain ⟨_, _, _, _, hr⟩ := h.1.1
+  exact hr
+
+/-- Transport across a heap step that leaves the island's cells and their edge counts unchanged. -/
+theorem of_privPreserved {H' : Heap nc} {owned owned' : List RVal} {v : RVal}
+    (hd : DunVal ctors H external owned v strictCtor0)
+    (hpres : PrivPreserved H H' (ReachFromVal H v))
+    (hrootRef : ∀ l, v = .loc l → refsIn l owned' = 1) :
+    DunVal ctors H' external owned' v strictCtor0 := by
+  refine ⟨hd.1.of_isoPreserved hpres
+    (fun k hk => by obtain ⟨_, _, hext, _⟩ := hd.1.2 k hk; exact hext) hrootRef, ?_⟩
+  have hc := hd.2.of_privPreserved hpres
+  have heq : ReachFromVal H' v = ReachFromVal H v :=
+    funext fun k => propext (ReachFromVal.iff_of_privPreserved hpres k)
+  rw [heq]
+  exact hc
+
+/-- Transport across a heap step with the same heap and an owner list that keeps the root's count. -/
+theorem of_rootRefs {owned owned' : List RVal} {v : RVal}
+    (hd : DunVal ctors H external owned v strictCtor0)
+    (hrootRef : ∀ l, v = .loc l → refsIn l owned' = 1) :
+    DunVal ctors H external owned' v strictCtor0 := by
+  refine ⟨⟨?_, hd.1.2⟩, hd.2⟩
+  cases v with
+  | loc l =>
+    obtain ⟨b, hc, hext, hedge, _⟩ := hd.1.1
+    exact ⟨b, hc, hext, hedge, hrootRef l rfl⟩
+  | ctor0 c => exact hd.1.1
+  | lit _ | erased => trivial
+
+/-- Same heap, another owner list in which the value is still unique. -/
+theorem of_uniqVal {owned owned' : List RVal} {v : RVal}
+    (hd : DunVal ctors H external owned v strictCtor0)
+    (hu : UniqVal ctors H external owned' v strictCtor0) :
+    DunVal ctors H external owned' v strictCtor0 :=
+  hd.of_rootRefs (fun l hl => by subst hl; obtain ⟨_, _, _, _, hr⟩ := hu; exact hr)
+
+end DunVal
+
 theorem natSet_contains_erase {m : Src.NatSet} {x y : Nat} :
     (m.erase x).contains y = true ↔ y ≠ x ∧ m.contains y = true := by
   simp only [Src.NatMap.contains, Src.NatMap.get?_erase]

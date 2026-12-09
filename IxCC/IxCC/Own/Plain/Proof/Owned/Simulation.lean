@@ -209,6 +209,7 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (exter
     hprivC, fun l hl' y hy hEq => ?_,
     fun _ _ _ hs => by simp [Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
     .nil _ _ _ _, .nil _,
+    fun _ hy => by simp [Ctx.isDun, Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hy,
     fun _ hy => by simp [Ctx.isDun, Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hy⟩
   · simp only [Ctx.avail_eq, himm, Ctx.borrowed_eq, hbrw0, Bool.false_or, Bool.or_eq_true,
       decide_eq_true_eq] at hy
@@ -613,7 +614,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       -- Every argument value `v ∈ vs` avoids `pre₂.localPriv`.
       have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
-        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
         · obtain ⟨a, hma, ha⟩ := evalArgs_mem_arg hvs (.loc l) hv
           cases a with
           | lit _ | erased => simp [Own.evalArg] at ha
@@ -694,6 +695,21 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
                 have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
                 have h2 := envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
                 rw [refsIn_append] at hrefsL; omega
+        · -- a cell of a deeply unique subtree: a borrowed argument is an immediate (borrowing a
+          -- non-immediate cuts `dun`), and an owned one would be a second reference to it
+          have hzd₁ : (Γ₁.clearBorrowedUniq bs args).isDun z = true := hzd
+          have hzi₁ : (Γ₁.clearBorrowedUniq bs args).isImm z = false := hzi
+          rcases evalArgs_mem_split bs args vs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+          · exact st.callArg_avoid_dun (hwkClr.trans hw₁) (htok₁.same hownClr.1 hownClr.2)
+              hroots₁ (fun k => by have := hs₁ k; rw [refsIn_append] at this; exact this)
+              hzd₁ hzi₁ hvz hrz hownV
+          · cases a with
+            | lit _ | erased => simp [Own.evalArg] at ha
+            | var y =>
+              have hiy := Ctx.clearBorrowedUniq_dun_imm Γ₁ bs args hzd₁ hzi₁ y hma
+              obtain ⟨u', hu', himm⟩ := st.immOk y (by rw [← hw₁.isImm y]; exact hiy)
+              have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+              exact himm l rfl
       have hcall := owned_call_of_smaller_full_J domain bodies smaller hf hds hbal_call hbrw huniq
         (priv := pre₂.localPriv)
         pre₂.localPriv_closed
@@ -721,12 +737,14 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
             obtain ⟨b, hc, hextH, hedge, _⟩ := hvU0
             simp only [holdRoots, refsIn_append] at hextH
             exact ⟨b, hc, by omega, hedge, by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-        have st' := pre₃.bindUniqOwned hx hd' hbal_after hvU hretNoPriv'
+        have st' := pre₃.bindUniqOwned hx hd' hbal_after hvU
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
       | false =>
         simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed'
-        have st' := pre₃.bindOwned hx hd' hbal_after hretNoPriv'
+        have st' := pre₃.bindOwned hx hd' hbal_after
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
     · have hn : ∀ f args, r ≠ .call f args := fun f args h => call ⟨f, args, h⟩

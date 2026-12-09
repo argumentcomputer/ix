@@ -114,6 +114,52 @@ private theorem promoteResetFields_props {Γ0 : Ctx} {x : Var} {key : Key.CtorKe
                 · simp only [hzw, ↓reduceIte] at hz
                   exact hepA z e hz)⟩
 
+/-- The deep field promotion keeps, in its context, every `dun` variable's uniqueness: a promoted
+non-immediate field leaves the context's `dun`. -/
+theorem promoteResetFieldsDun_ctxDunUniq {Γ0 : DeepCtx} {x : Var} {key : Key.CtorKey}
+    {xIsDun : Bool} :
+    ∀ {j : Nat} {fs : List (Option Var)} {Γa Γb : DeepCtx},
+      DeepCtx.promoteResetFieldsDun Γ0 x key xIsDun j fs Γa = .ok Γb →
+      ∀ y, Γb.ctx.isDun y = true →
+        Γa.ctx.isDun y = true ∧ (Γa.ctx.isUniq y = true → Γb.ctx.isUniq y = true)
+  | _, [], Γa, Γb, h => by
+    simp only [DeepCtx.promoteResetFieldsDun, Except.ok.injEq] at h
+    subst h; exact fun _ hy => ⟨hy, fun hu => hu⟩
+  | j, none :: rest, Γa, Γb, h => promoteResetFieldsDun_ctxDunUniq (j := j + 1) h
+  | j, some w :: rest, Γa, Γb, h => by
+    simp only [DeepCtx.promoteResetFieldsDun] at h
+    cases hwx : (w == x) with
+    | true => simp [hwx, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    | false =>
+      simp only [hwx, Bool.false_eq_true, ↓reduceIte] at h
+      cases hp : (Γ0.ctx.projOf.get? w == some (x, key, j)) with
+      | false => simp [hp, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      | true =>
+        simp only [hp, ↓reduceIte] at h
+        cases hav : Γ0.ctx.avail w with
+        | false => simp [hav, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        | true =>
+          simp only [hav, ↓reduceIte] at h
+          intro y hy
+          obtain ⟨hy', hu'⟩ := promoteResetFieldsDun_ctxDunUniq (j := j + 1) h y hy
+          cases hiw : Γa.ctx.isImm w with
+          | true =>
+            simp only [hiw, ↓reduceIte] at hy' hu'
+            exact ⟨hy', hu'⟩
+          | false =>
+            simp only [hiw, Bool.false_eq_true, ↓reduceIte] at hy' hu'
+            cases hc : (xIsDun && Γa.ctx.tokens w == 0 && !Γa.ctx.isPbrw w) with
+            | true =>
+              simp only [hc, ↓reduceIte, Ctx.isDun, Ctx.dun_addUniqOwn] at hy' hu'
+              obtain ⟨_, hyd⟩ := (Ctx.contains_erase_iff _ _ _).1 hy'
+              refine ⟨hyd, fun hu => hu' ?_⟩
+              rw [Ctx.isUniq_addUniqOwn]
+              exact Bool.or_eq_true_iff.mpr (Or.inr hu)
+            | false =>
+              simp only [hc, Bool.false_eq_true, ↓reduceIte, Ctx.isDun, Ctx.dun_addOwn] at hy' hu'
+              obtain ⟨hne, hyd⟩ := (Ctx.contains_erase_iff _ _ _).1 hy'
+              exact ⟨hyd, fun hu => hu' ((Ctx.contains_erase_iff _ _ _).2 ⟨hne, hu⟩)⟩
+
 /-- `promoteResetFieldsDun` agrees with `Ctx.promoteResetFields` on every `Ctx` field except
 `uniq`, and records the exact provenance of every new `uniq` or `dun` entry. -/
 theorem promoteResetFieldsDun_ctx :
@@ -332,6 +378,7 @@ theorem promoteResetFieldsDun_ctx :
 private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s : Nat} {x : Var}
     {ctor : Fir.CtorInfo} {fields : List (Option Var)} {uniq : Bool} {known : Lam.Known}
     (hsub : ∀ y, Γ.isDun y = true → Γ.ctx.isUniq y = true)
+    (hsubC : ∀ y, Γ.ctx.isDun y = true → Γ.ctx.isUniq y = true)
     (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
     ∃ c' c₁ c₂ cls,
       Γ.ctx.reset ctors s x ctor fields uniq known = .ok c' ∧
@@ -356,7 +403,8 @@ private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s 
         (Γ.isDun x = true ∧ Γ'.ctx.isImm y = false ∧ Γ'.ctx.tokens y = 1 ∧
           Γ'.ctx.isPbrw y = false ∧
           ∃ idx, idx < fields.length ∧ fields[idx]? = some (some y) ∧
-            Γ.ctx.projOf.get? y = some (x, ctor.key, idx) ∧ Γ.ctx.avail y = true)) := by
+            Γ.ctx.projOf.get? y = some (x, ctor.key, idx) ∧ Γ.ctx.avail y = true)) ∧
+      (∀ y, Γ'.ctx.isDun y = true → Γ'.ctx.isUniq y = true) := by
   unfold DeepCtx.reset at h
   cases hct : (Fir.CtorInfo.ofKey ctors ctor.key == some ctor) with
   | false => simp [hct, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
@@ -426,7 +474,8 @@ private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s 
                         obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hEq2
                         simp only [DeepCtx.release, Ctx.release, c', hc2, hG2, h1, h2, h3, h4, h5, h6, h8, h9]
                       refine ⟨c', Γ₁.ctx, c₂, cls, hresC, htc, hpr, rfl, hEq', fun y hy => hsub2 y hy,
-                        eq_of_beq hco, eq_of_beq hfl, rfl, rfl, rfl, fun y hy => ?_, fun y hy => ?_⟩
+                        eq_of_beq hco, eq_of_beq hfl, rfl, rfl, rfl, fun y hy => ?_, fun y hy => ?_,
+                        fun y hy => ?_⟩
                       · have hy2 : Γ₂.ctx.isUniq y = true := hy
                         rcases hu2 y hy2 with ⟨hc2, _⟩ | ⟨hu1, htokEq⟩ | ⟨hx, hni, ht', hpb', idx, hlt, hget, hp', hav'⟩
                         · exact Or.inl hc2
@@ -451,6 +500,16 @@ private theorem reset_ctx_gen {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s 
                             · rw [hEq1]; simp [Ctx.tokens_eq, Src.NatMap.get?_insert_ne _ _ hyne]
                           exact h1.trans h2
                         · exact Or.inr ⟨hx, hni, ht', hpb', idx, hlt, hget, by simpa using hp', hav'⟩
+                      · have hy2 : Γ₂.ctx.isDun y = true := hy
+                        obtain ⟨hy1, hu12⟩ := promoteResetFieldsDun_ctxDunUniq hp y hy2
+                        refine hu12 ?_
+                        rcases Ctx.take_ok htc with ⟨hi, _⟩ | ⟨_, _, _, hEq1⟩
+                        · simp [him] at hi
+                        · rw [hEq1] at hy1 ⊢
+                          have hy1' := (Ctx.contains_erase_iff _ _ _).1 hy1
+                          simp only [Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase, hy1'.1,
+                            ↓reduceIte]
+                          exact hsubC y hy1'.2
 
 /-- **The `reset` step under `DeepCtx`**: handles both non-`dun` scrutinees and `dun` scrutinees
 (promoting every live projected field of a `dun` scrutinee into both `uniq` and `dun` via
@@ -474,7 +533,7 @@ theorem deep_reset_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         jUniqs jDuns strictCtor0 ∧
       ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
   obtain ⟨c', c₁, c₂, cls, hresC, htc, hpr, hc'Eq, hEqCtx, hsub', hco, hfl, hniX, hvc, hnotNat,
-    huniqProv, hdunProv⟩ := reset_ctx_gen st.dunSubUniq hreset
+    huniqProv, hdunProv, hctxDunUniq⟩ := reset_ctx_gen st.dunSubUniq st.flat.dunSubUniq hreset
   obtain ⟨sv, H', owned', slotVals', hev, flat_c', hreach, _⟩ := reset_step st.flat hresC hallow
   obtain ⟨himmPr, _, hrsetPr, hpbrwPr, _, _, _, havPr, hepPr⟩ := promoteResetFields_props hpr
   have havX : Γ.ctx.avail x = true := by
@@ -746,7 +805,8 @@ theorem deep_reset_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         privNoSlot := by rw [hEqCtx]; exact flat_c'.privNoSlot
         stack := .nil _ _ _ _
         scope := .nil _
-        dunImm := by rw [hEqCtx]; exact flat_c'.dunImm }
+        dunSubUniq := hctxDunUniq
+        dunOk := by rw [hEqCtx]; exact flat_c'.dunOk }
   have hdun' : ∀ y, Γ'.isDun y = true →
       ∃ v, ρo.get? y = some v ∧ DeepUniqVal F.ctors H' external (owned' ++ slotVals') v strictCtor0 := by
     apply st.transportDun keepDun flat' hisoAll.1 hsub'

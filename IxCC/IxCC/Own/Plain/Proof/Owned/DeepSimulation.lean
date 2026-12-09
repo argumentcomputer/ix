@@ -1052,7 +1052,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       -- Every argument `v ∈ vs` avoids `isoC`.
       have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
-        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
         · exact False.elim hp
         · rcases evalArgs_mem_split_sim bs args vs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
           · obtain ⟨skeys, hsk, hsroots⟩ := st.flat.slotRoots
@@ -1130,6 +1130,19 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
                 have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
                 have h2 := envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
                 rw [refsIn_append] at hrefsL; omega
+        · have hzd₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isDun z = true := hzd
+          have hzi₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isImm z = false := hzi
+          rcases evalArgs_mem_split_sim bs args vs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+          · exact st.flat.callArg_avoid_dun (hwkClr.trans hw₁) (htok₁.same hownClr.1 hownClr.2)
+              hroots₁ (fun k => by have := hs₁ k; rw [refsIn_append] at this; exact this)
+              hzd₁ hzi₁ hvz hrz hownV
+          · cases a with
+            | lit _ | erased => simp [Own.evalArg] at ha
+            | var y =>
+              have hiy := Ctx.clearBorrowedUniq_dun_imm Γ₁.ctx bs args hzd₁ hzi₁ y hma
+              obtain ⟨u', hu', himm⟩ := st.flat.immOk y (by rw [← hw₁.isImm y]; exact hiy)
+              have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+              exact himm l rfl
       have hisoC_args : ∀ l, isoC l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
         rcases hl with hloc | hpriv
@@ -1331,7 +1344,8 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
             simp only [holdRoots, refsIn_append] at hextH
             exact ⟨b, hc, by omega, hedge,
               by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-        have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU hretNoPriv'
+        have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         have hctxMatch : (if retU && retD then Γ₂.addDunOwn x else if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).ctx =
             (Γ₁.ctx.clearBorrowedUniq bs args).release.addUniqOwn x := by
           rw [hru]; cases retD <;> simp [DeepCtx.addDunOwn, DeepCtx.addUniqOwn, hΓ₂ctx]
@@ -1348,7 +1362,8 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
           exact ⟨bq, hcq, by omega, hleaf⟩)
         exact deep_eval c' st' hc' typed'
       | false =>
-        have hflat0 := pre₃.bindOwned hx hd' hbal_after hretNoPriv'
+        have hflat0 := pre₃.bindOwned hx hd' hbal_after
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         have hctxMatch : (if retU && retD then Γ₂.addDunOwn x else if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).ctx =
             (Γ₁.ctx.clearBorrowedUniq bs args).release.addOwn x 1 := by
           rw [hru]; simp [DeepCtx.addOwn, hΓ₂ctx]

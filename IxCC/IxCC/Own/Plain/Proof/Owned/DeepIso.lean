@@ -713,6 +713,8 @@ theorem takeConsumedDun_ctx : ∀ (Γ : DeepCtx) (us : List ArgUse) (args : List
     cases u <;> simp only [takeConsumedDun, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;> exact ⟨rfl, fun _ hy => hy⟩
 
+@[simp] theorem cutDunIf_false (Γ : DeepCtx) : Γ.cutDunIf false = Γ := rfl
+
 theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x : Var}
     {args : List Arg} (h : primStepDeep Γ op sig x args = .ok Γ') :
     primStep Γ.ctx sig x args = .ok Γ'.ctx ∧
@@ -721,7 +723,7 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
       takeConsumedDun Γ sig.args args = .ok (Γ₁, allCD) ∧
       checkRead Γ₁.ctx sig.args args = .ok () ∧
       let Γ₂ := markImmDun Γ₁ sig.args args
-      let Γ₃a := if sig.release then Γ₂.release else Γ₂
+      let Γ₃a := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
       let Γ₃ := match op with
         | .arr aop => if arrOpMayShareRead aop then Γ₃a.clearNonImmDun else Γ₃a
         | _ => Γ₃a
@@ -755,16 +757,16 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).setImmDun x
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).setImmDun x
             | .fresh true =>
               let Γ₃ := match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
               let isD := match op with
                 | .arr aop => arrResultIsDun Γ aop args allCD
                 | _ => false
@@ -773,16 +775,16 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).addOwn x 1
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).addOwn x 1
             | .borrowed _ =>
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).setBorrow x := by
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).setBorrow x := by
           cases hres : sig.result with
           | imm => simp only [hres, pure, Except.pure, Except.ok.injEq] at h; exact h.symm
           | fresh u =>
@@ -793,15 +795,16 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
         have h3ctx : (match op with
             | .arr aop =>
               if arrOpMayShareRead aop then
-                (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-              else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-            | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).ctx =
-            (if sig.release then (markImm Γ₁.ctx sig.args args).release else markImm Γ₁.ctx sig.args args) := by
+                ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+              else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+            | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).ctx =
+            ((if sig.release then (markImm Γ₁.ctx sig.args args).release else markImm Γ₁.ctx sig.args args).cutDunIf
+              sig.shareRead) := by
           cases op with
           | arr aop =>
-            cases ha : arrOpMayShareRead aop <;> cases sig.release <;> simp [ha, clearNonImmDun, release, hmc]
+            cases ha : arrOpMayShareRead aop <;> cases sig.release <;> simp [ha, clearNonImmDun, release, cutDunIf, hmc]
           | _ =>
-            cases sig.release <;> simp [release, hmc]
+            cases sig.release <;> simp [release, cutDunIf, hmc]
         refine ⟨?_, Γ₁, allCD, rfl, rfl, hcr, hEq⟩
         rw [hEq]
         unfold primStep

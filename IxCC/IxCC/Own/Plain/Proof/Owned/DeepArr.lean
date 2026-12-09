@@ -1306,7 +1306,7 @@ theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Na
     rw [hsigArgs] at htcC htcD
     obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htcC
     have hmark1 : Γ₁.markImmDun (arrSig op).args args = Γ₁ := markImmDun_noImm Γ₁ args (arrSig_no_imm op)
-    let Γ₃a : DeepCtx := if (arrSig op).release then Γ₁.release else Γ₁
+    let Γ₃a : DeepCtx := (if (arrSig op).release then Γ₁.release else Γ₁).cutDunIf (arrSig op).shareRead
     let Γ₃ : DeepCtx := if DeepCtx.arrOpMayShareRead op then Γ₃a.clearNonImmDun else Γ₃a
     have hΓ'Eq : Γ' = match (primSig F.ctors (.arr op) args.length nc).result with
         | .imm => Γ₃.setImmDun x
@@ -1437,7 +1437,7 @@ theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Na
                 · exact hargNoIso a ha j hp
                 · exact hargNoSlot a ha s cls u' j hrs hsl
                 · exact False.elim (hkdF y hky)
-              rcases horig u hu with hcm | ⟨a, ha, fs, hfs, hmf⟩ | ⟨nC, cC, _, a, ha, fs, hfs, hmf⟩ | ⟨_, rfl⟩
+              rcases horig u hu with hcm | ⟨a, ha, _, fs, hfs, hmf⟩ | ⟨nC, cC, _, a, ha, _, fs, hfs, hmf⟩ | ⟨_, rfl⟩
               · rw [hconsNil] at hcm; cases hcm
               · exact hisoCl.asArr_avoid (havArg a ha) hfs hmf k hk
               · exact hisoCl.asListAux_avoid (H.size + 1) (havArg a ha) hfs u hmf k hk
@@ -1468,7 +1468,7 @@ theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Na
               · exact hargNoIso a ha j hp
               · exact hargNoSlot a ha s cls u' j hrs hsl
               · exact False.elim (hkdF y hky)
-            rcases horig u hu with hcm | ⟨a, ha, fs, hfs, hmf⟩ | ⟨_, _, _, a, ha, fs, hfs, hmf⟩ | ⟨_, rfl⟩
+            rcases horig u hu with hcm | ⟨a, ha, _, fs, hfs, hmf⟩ | ⟨_, _, _, a, ha, _, fs, hfs, hmf⟩ | ⟨_, rfl⟩
             · exact hconsNoLoc u hcm k hk
             · exact hisoCl.asArr_avoid (havArg a ha) hfs hmf k hk
             · exact hisoCl.asListAux_avoid (H.size + 1) (havArg a ha) hfs u hmf k hk
@@ -2435,11 +2435,12 @@ theorem deep_jump_body {functions : Signatures} {H : Heap nc} {external : Nat �
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
       IsoClosed.empty H, fun _ h => False.elim h,
       fun _ h => False.elim h, .nil _ _ _ _, .nil _,
+      fun y hy => (Ctx.contains_foldl_insert_unit _ _ _).2 (Or.inl hy),
       fun y hy => by
         simp only [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith, contains_interSet,
           Bool.and_eq_true] at hy
         obtain ⟨v, _, hv, _, _, himmU, _, _⟩ := entry.imm y hy.1
-        exact ⟨hy.1, v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, himmU hy.2⟩⟩
+        exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, DunVal.of_immUniq (himmU hy.2)⟩⟩
     · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
         decide_eq_true_eq] at hy
       rcases hy with ((hi | hp) | hb) | hpb

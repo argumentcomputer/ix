@@ -20,19 +20,6 @@ open IxCC.Fir (Var Arg)
 
 /-! ## Section 1: Isolation and `DeepUniqVal` helpers -/
 
-theorem IsoClosed.not_reachableFrom {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop}
-    (hiso : IsoClosed H iso) (hext : ∀ j, iso j → external j = 0)
-    {v : RVal} (hr : ReachableFrom H external v) :
-    ∀ k, iso k → v ≠ .loc k := by
-  induction hr with
-  | imm himm => intro k _ hEq; exact himm k hEq
-  | @root l hr' =>
-    intro k hk hEq; cases hEq
-    have h0 := hext l hk
-    omega
-  | @field l rc m b u _ hcl hmu ih =>
-    exact hiso.field_avoid (fun hl => ih l hl rfl) hcl hmu
-
 theorem IsoPreserved.inc_n {H H' : Heap nc} {iso : Nat → Prop} {u : RVal} {n : Nat}
     (hiso : IsoClosed H iso) (hu : ∀ k, iso k → u ≠ .loc k)
     (hi : Rc.inc H u n = some H') :

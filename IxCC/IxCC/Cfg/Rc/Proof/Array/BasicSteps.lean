@@ -3937,30 +3937,8 @@ theorem arr_allocation_result
           have := refs l; rw [refsIn_append] at this; omega
         have pre₁ := before.owned.pre.weaker weaker inv₁.roots hle
         have hpriv_vs := arr_alloc_takeArgs_noPriv before.owned.privNoVar ownArgs taken
-        have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 := by
-          intro l hl
-          rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
-          · exact hpriv_vs l hpr
-          · obtain ⟨sv, hsv, hrc⟩ := pre₁.rsetOk s cls u hrs
-            have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
-            rcases hrc with ⟨hc0, _⟩ | ⟨l', _, hEq', _, _, _, _, _, hrefs⟩
-            · cases hc0
-            · cases hEq'
-              have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-                obtain ⟨sv', hsv', hrc'⟩ := before.owned.rsetOk s cls u (by rw [← weaker.rset]; exact hrs)
-                have : sv' = .loc l := Option.some.inj (hsv'.symm.trans hsl); subst this
-                rcases hrc' with ⟨hc0, _⟩ | ⟨l'', _, hEq'', _, _, _, _, _, hr0⟩
-                · cases hc0
-                · cases hEq''; exact hr0
-              rw [refsIn_append, refs l, refsIn_append] at hrefs0; rw [refsIn_append] at hrefs; omega
-          · obtain ⟨_, u', hu', hvu⟩ := pre₁.uniqOk z huz
-            have : u' = .loc l := Option.some.inj (hu'.symm.trans hz); subst this
-            obtain ⟨_, _, _, _, hrefs⟩ := hvu
-            have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-              obtain ⟨_, u'', hu'', hvu0⟩ := before.owned.uniqOk z (weaker.isUniq z huz)
-              have : u'' = .loc l := Option.some.inj (hu''.symm.trans hz); subst this
-              obtain ⟨_, _, _, _, hr0⟩ := hvu0; exact hr0
-            rw [refsIn_append, refs l, refsIn_append] at hrefs0; rw [refsIn_append] at hrefs; omega
+        have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 :=
+          Own.Plain.taken_avoids_localPriv before.owned weaker inv₁.roots refs hpriv_vs
         have hprivLoc : Own.Plain.PrivPreserved H allocated.2 pre₁.localPriv :=
           Own.Plain.PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
         have hpresDen : ∀ v w, Own.Proof.Den H v w → Own.Proof.Den allocated.2 v w :=
@@ -3993,7 +3971,7 @@ theorem arr_allocation_result
           exact ⟨{ ctor, fields }, hcell', by omega, hedge', by simp [refsIn, hown0]⟩
         have hnoPrivNew : ∀ l, pre₂.localPriv l → allocated.1 ≠ .loc l := fun l hl hEq => by
           rw [Own.Proof.alloc_fst] at hEq; cases hEq
-          have := (pre₁.localPriv_closed.1 _ hl); omega
+          have := (pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl)); omega
         have state : Own.Plain.OwnedState (Own.Plain.signatures F) allocated.2 external (live ++ [x])
             (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex Δ sourceJoins ownedJoins

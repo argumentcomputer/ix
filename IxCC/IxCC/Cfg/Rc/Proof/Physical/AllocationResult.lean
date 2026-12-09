@@ -161,34 +161,8 @@ theorem allocation_resultN {natCells : Bool}
       have := refs l; rw [refsIn_append] at this; omega
     have pre₁ := before.owned.pre.weaker weaker inv₁.roots hle
     have hpriv_vs := alloc_takeArgs_noPriv before.owned.privNoVar ownArgs taken
-    have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 := by
-      intro l hl
-      rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
-      · exact hpriv_vs l hpr
-      · obtain ⟨sv, hsv, hrc⟩ := pre₁.rsetOk s cls u hrs
-        have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
-        rcases hrc with ⟨hc0, _⟩ | ⟨l', _, hEq', _, _, _, _, _, hrefs⟩
-        · cases hc0
-        · cases hEq'
-          have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-            obtain ⟨sv', hsv', hrc'⟩ := before.owned.rsetOk s cls u (by rw [← weaker.rset]; exact hrs)
-            have : sv' = .loc l := Option.some.inj (hsv'.symm.trans hsl); subst this
-            rcases hrc' with ⟨hc0, _⟩ | ⟨l'', _, hEq'', _, _, _, _, _, hr0⟩
-            · cases hc0
-            · cases hEq''; exact hr0
-          rw [refsIn_append, refs l, refsIn_append] at hrefs0
-          rw [refsIn_append] at hrefs
-          omega
-      · obtain ⟨_, u', hu', hvu⟩ := pre₁.uniqOk z huz
-        have : u' = .loc l := Option.some.inj (hu'.symm.trans hz); subst this
-        obtain ⟨_, _, _, _, hrefs⟩ := hvu
-        have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-          obtain ⟨_, u'', hu'', hvu0⟩ := before.owned.uniqOk z (weaker.isUniq z huz)
-          have : u'' = .loc l := Option.some.inj (hu''.symm.trans hz); subst this
-          obtain ⟨_, _, _, _, hr0⟩ := hvu0; exact hr0
-        rw [refsIn_append, refs l, refsIn_append] at hrefs0
-        rw [refsIn_append] at hrefs
-        omega
+    have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 :=
+      Own.Plain.taken_avoids_localPriv before.owned weaker inv₁.roots refs hpriv_vs
     have hprivLoc : Own.Plain.PrivPreserved H allocated.2 pre₁.localPriv :=
       Own.Plain.PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
     have pre₂ := pre₁.transport preserve (fun v hv => hv.alloc _) hreach
@@ -216,7 +190,7 @@ theorem allocation_resultN {natCells : Bool}
       · simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega
     have hpvNew : ∀ l, pre₂.localPriv l → allocated.1 ≠ .loc l := by
       intro l hl hEq
-      have hlt : l < H.size := (pre₁.localPriv_closed.1 _ hl)
+      have hlt : l < H.size := (pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl))
       simp only [allocated, Own.Heap.alloc, Own.Heap.size] at hEq hlt
       cases hEq; omega
     have state := pre₂.bindUniqOwned fresh result hbal' hvU hpvNew
