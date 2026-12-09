@@ -1383,15 +1383,6 @@ def replayRouteCertBytes (cfg : Recheck.Config) (inp : Recheck.Input)
       pure a
     | .plain _ | .opt _ => throw (routeMismatch rc.route claim.policy)
 
-/-- `replayRouteCertBytes` over the replay certificate read from text as the format `route` names
-(`Recheck.RouteCert.decodeText`). Text entry point, scheduled for deletion with trailer format 4. -/
-def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Err Recheck.Artifact := do
-  let rc ← Recheck.RouteCert.decodeText route certText
-  replayRouteCertBytes cfg inp claim rc limits
-
 end IxCC.Exe.Cert
 
 namespace IxCC.Check

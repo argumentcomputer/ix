@@ -680,13 +680,13 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytesStdin exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : X86.Exe.Cert.Payload) (inp : Recheck.Input)
-      (certText : String) (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
+      (rc : Recheck.RouteCert) (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
       (inpExe : X86.Exe.Input) (ce : X86.Exe.Bytes.Certified inpExe)
       (view : Nat → Option Obs → Option (Option Obs)),
       let selCfg : Recheck.Config := { names := payload.rootNames }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       v.exeKind = .bytes ∧
-      Exe.Cert.StdinReplayAccepted cfg inp v.claim certText a Src.KernelFront.defaultLimits ∧
+      Exe.Cert.StdinReplayAccepted cfg inp v.claim rc a Src.KernelFront.defaultLimits ∧
       Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
       a.roots.head? = some r ∧
       Exe.rootByteArrayIds? a.src r = some ids ∧
@@ -702,7 +702,7 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
             (ByteSourceStuck a.src a.checked view ids pArr pList)
             inpExe.result (fileBase + ce.checked.plan.placement.dataOffset)
             (inputCap inpExe.layout) args σ) := by
-  obtain ⟨payloadBytes, payload, _, _, certText, inp, a, inpExe, ce,
+  obtain ⟨payloadBytes, payload, _, _, rc, inp, a, inpExe, ce,
     hkind, -, -, -, -, -, hrep, hbuild, hchk, hcore, hsled, -, -⟩ :=
     Exe.Cert.verifyExeBytesStdin_sound h
   have hbuild' := hbuild
@@ -726,7 +726,7 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
       rcases hpol with hp | hp <;> rw [hp] <;> rfl
     have hbuild0 : Exe.buildBytes a v.layout = .ok ⟨inpExe, ce⟩ := by
       simpa [hnotPlain] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, a, r, ids, inpExe, ce, a.front.view,
+    exact ⟨payloadBytes, payload, inp, rc, a, r, ids, inpExe, ce, a.front.view,
       hkind, .immortalZero cert cl hpol hcert hacc hrest hmod hrel hrun hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>
@@ -737,7 +737,7 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     have hbuildRc : (if rcArt.front.fir.hasArrPrim then Exe.buildBytesArr a v.layout
         else Exe.buildBytes a v.layout) = .ok ⟨inpExe, ce⟩ := by
       simpa [hPlain, hfir] using hbuild'
-    refine ⟨payloadBytes, payload, inp, certText, a, r, ids, inpExe, ce, rcArt.front.view,
+    refine ⟨payloadBytes, payload, inp, rc, a, r, ids, inpExe, ce, rcArt.front.view,
       hkind, .plainRc cert cl rcArt hpol hcert hacc hrest hmod hrel hrun hto hfld,
       hbuild, hhead, hids, hcore, hsled, hchk, fun pArr pList {_} {_} hload {_} hσ => ?_⟩
     rw [hsrc, hch]
@@ -749,7 +749,7 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
       rcases hpol with hp | hp <;> rw [hp] <;> rfl
     have hbuild0 : Exe.buildBytes optArt.toRecheckArtifact v.layout = .ok ⟨inpExe, ce⟩ := by
       simpa [hnotPlain] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, optArt.toRecheckArtifact, r, ids, inpExe, ce,
+    exact ⟨payloadBytes, payload, inp, rc, optArt.toRecheckArtifact, r, ids, inpExe, ce,
       optArt.front.view, hkind, .zeroOpt cert cl optArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>
@@ -761,7 +761,7 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     have hbuildRc : (if rcOptArt.front.fir.hasArrPrim then Exe.buildBytesArr rcOptArt.toRecheckArtifact v.layout
         else Exe.buildBytes rcOptArt.toRecheckArtifact v.layout) = .ok ⟨inpExe, ce⟩ := by
       simpa [hPlain, hfirOpt] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, rcOptArt.toRecheckArtifact, r, ids, inpExe, ce,
+    exact ⟨payloadBytes, payload, inp, rc, rcOptArt.toRecheckArtifact, r, ids, inpExe, ce,
       rcOptArt.front.view, hkind, .plainRcOpt cert cl rcOptArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>

@@ -2333,12 +2333,12 @@ private theorem runOptWithContractsBytes_runOptBytes {cfg : Recheck.Config} {P :
 immortal/zero-RC (`Recheck.runBytes`), plain-RC (`RcReplay.runUnifiedBytes`),
 zero-RC `--opt` (`OptReplay.runOptBytes`), or plain-RC `--opt` (`OptReplay.runOptRcBytes`). -/
 inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (certText : String) (a : Recheck.Artifact)
+    (claim : CompileClaim) (rc : Recheck.RouteCert) (a : Recheck.Artifact)
     (limits : Ix.Kernel.Admission.Limits) : Prop where
   | immortalZero (cert : Recheck.Cert)
       (cl : CompileClaim.ClosureAccepted inp claim.target cert.table limits) :
       (claim.policy = .immortal ∨ claim.policy = .zeroRc) →
-      Recheck.Cert.ofText certText = .ok cert →
+      rc = .plain cert →
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
@@ -2346,12 +2346,12 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true →
       Recheck.runBytes cfg inp.program cert = .ok a →
       checkBytesClaimFields inp.program claim a.src a.roots a.object = true →
-      StdinReplayAccepted cfg inp claim certText a limits
+      StdinReplayAccepted cfg inp claim rc a limits
   | plainRc (cert : Recheck.RcReplay.Cert)
       (cl : CompileClaim.ClosureAccepted inp claim.target cert.base.table limits)
       (rcArt : Recheck.RcReplay.Artifact) :
       claim.policy = .plainRc →
-      Recheck.RcReplay.Cert.ofText certText = .ok cert →
+      rc = .rc cert →
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
@@ -2360,12 +2360,12 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Recheck.RcReplay.runUnifiedBytes cfg inp.program cert = .ok rcArt →
       rcArt.toRecheckArtifactBytes cert = .ok a →
       checkBytesClaimFields inp.program claim rcArt.front.src rcArt.roots rcArt.backend.object = true →
-      StdinReplayAccepted cfg inp claim certText a limits
+      StdinReplayAccepted cfg inp claim rc a limits
   | zeroOpt (cert : Recheck.OptReplay.OptReplayCert)
       (cl : CompileClaim.ClosureAccepted inp claim.target cert.base.table limits)
       (optArt : Recheck.OptReplay.OptArtifact) :
       (claim.policy = .immortal ∨ claim.policy = .zeroRc) →
-      Recheck.OptReplay.OptReplayCert.ofText certText = .ok cert →
+      rc = .opt cert →
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
@@ -2374,12 +2374,12 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Recheck.OptReplay.runOptBytes cfg inp.program cert = .ok optArt →
       a = optArt.toRecheckArtifact →
       checkBytesClaimFields inp.program claim optArt.front.src optArt.roots optArt.backend.object = true →
-      StdinReplayAccepted cfg inp claim certText a limits
+      StdinReplayAccepted cfg inp claim rc a limits
   | plainRcOpt (cert : Recheck.OptReplay.RcOptReplayCert)
       (cl : CompileClaim.ClosureAccepted inp claim.target cert.rc.base.table limits)
       (rcOptArt : Recheck.OptReplay.RcOptArtifact) :
       claim.policy = .plainRc →
-      Recheck.OptReplay.RcOptReplayCert.ofText certText = .ok cert →
+      rc = .rcOpt cert →
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
@@ -2388,21 +2388,15 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Recheck.OptReplay.runOptRcBytes cfg inp.program cert = .ok rcOptArt →
       a = rcOptArt.toRecheckArtifact →
       checkBytesClaimFields inp.program claim rcOptArt.front.src rcOptArt.roots rcOptArt.backend.object = true →
-      StdinReplayAccepted cfg inp claim certText a limits
+      StdinReplayAccepted cfg inp claim rc a limits
 
-theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {route : Route} {certText : String} {a : Recheck.Artifact}
+/-- Soundness of `replayRouteCertBytes` over a typed replay certificate: which certified
+`--stdin` replay path accepted `rc`, with its seed closure, relevance and claim-field checks. -/
+theorem replayRouteCertBytes_sound {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {a : Recheck.Artifact}
     {limits : Ix.Kernel.Admission.Limits}
-    (hsingle : verifyCertSinglePassBytes cfg inp claim route certText limits = .ok a) :
-    StdinReplayAccepted cfg inp claim certText a limits := by
-  unfold verifyCertSinglePassBytes at hsingle
-  obtain ⟨rc, hdec, hrep⟩ := except_bind_ok hsingle
-  clear hsingle
-  obtain ⟨hroute, hread⟩ := Recheck.RouteCert.decodeText_ok hdec
-  subst hroute
-  clear hdec
-  have hsingle := hrep
-  clear hrep
+    (hsingle : replayRouteCertBytes cfg inp claim rc limits = .ok a) :
+    StdinReplayAccepted cfg inp claim rc a limits := by
   unfold replayRouteCertBytes at hsingle
   cases hpol : claim.policy with
   | immortal =>
@@ -2410,26 +2404,24 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
     cases rc with
     | opt cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨optArt, hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .zeroOpt cert cl optArt (.inl hpol) (hread)
+      exact .zeroOpt cert cl optArt (.inl hpol) rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun rfl
         (requireBool_ok hfldU)
     | plain cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨a', hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .immortalZero cert cl (.inl hpol) (hread)
+      exact .immortalZero cert cl (.inl hpol) rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun
         (requireBool_ok hfldU)
     | rc _ => cases hsingle
@@ -2439,7 +2431,6 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
     cases rc with
     | opt cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨optArt, hrunW, hsingle⟩ := except_bind_ok hsingle
@@ -2447,12 +2438,11 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .zeroOpt cert cl optArt (.inr hpol) (hread)
+      exact .zeroOpt cert cl optArt (.inr hpol) rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU)
         (runOptWithContractsBytes_runOptBytes hrunW) rfl (requireBool_ok hfldU)
     | plain cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨a', hrunW, hsingle⟩ := except_bind_ok hsingle
@@ -2460,7 +2450,7 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .immortalZero cert cl (.inr hpol) (hread)
+      exact .immortalZero cert cl (.inr hpol) rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU)
         (runWithContractsBytes_run hrunW) (requireBool_ok hfldU)
     | rc _ => cases hsingle
@@ -2470,19 +2460,17 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
     cases rc with
     | rcOpt cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨rcOptArt, hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .plainRcOpt cert cl rcOptArt hpol (hread)
+      exact .plainRcOpt cert cl rcOptArt hpol rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun rfl
         (requireBool_ok hfldU)
     | rc cert =>
       simp only [] at hsingle
-      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨rcArt, hrun, hsingle⟩ := except_bind_ok hsingle
@@ -2490,7 +2478,7 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .plainRc cert cl rcArt hpol (hread)
+      exact .plainRc cert cl rcArt hpol rfl
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun hto
         (requireBool_ok hfldU)
     | plain _ => cases hsingle
@@ -2573,7 +2561,7 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
     {v : VerifiedExe}
     (h : verifyExeBytesStdin exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (a : Recheck.Artifact) (inpExe : X86.Exe.Input)
       (ce : X86.Exe.Bytes.Certified inpExe),
       let selCfg : Recheck.Config := { names := payload.rootNames }
@@ -2586,7 +2574,7 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
         Src.KernelFront.defaultLimits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      StdinReplayAccepted cfg inp v.claim certText a Src.KernelFront.defaultLimits ∧
+      StdinReplayAccepted cfg inp v.claim rc a Src.KernelFront.defaultLimits ∧
       Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
       checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 ce.checked.bytes.size) = ce.checked.bytes ∧
@@ -2599,17 +2587,12 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
         shdrTableSize := by
   unfold verifyExeBytesStdin at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, equations, rc⟩, -, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   cases h
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
-  obtain ⟨certText, -, hdec⟩ := Check.textInputs_spec hin
   obtain ⟨hkind, -, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.coreBytes_sound ho
-  have hsingle : verifyCertSinglePassBytes
-      (Recheck.Config.forInput { names := ev.payload.rootNames } o.inp)
-      o.inp ev.claim ev.payload.route certText Src.KernelFront.defaultLimits = .ok o.art := by
-    unfold verifyCertSinglePassBytes; rw [hdec]; exact hrep
   have hvf : o.verified.claim = ev.claim ∧ o.verified.exeKind = ev.payload.exeKind ∧
       o.verified.layout = { stack := ev.payload.stack, region := ev.payload.region } := by
     rcases hmodes with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
@@ -2618,9 +2601,9 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
   obtain ⟨hvc, hvk, hvl⟩ := hvf
   rw [hcoreEq] at hext
   rw [hvc, hvk, hvl]
-  exact ⟨ev.payloadBytes, ev.payload, envBytes, equations, certText, o.inp, o.art, o.exe.1, o.exe.2,
+  exact ⟨ev.payloadBytes, ev.payload, envBytes, equations, rc, o.inp, o.art, o.exe.1, o.exe.2,
     hkind, hext, hclm, hing, henvRoot, hroleAddr,
-    verifyCertSinglePassBytes_sound hsingle, hbuild, hchk,
+    replayRouteCertBytes_sound hrep, hbuild, hchk,
     checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
     (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk⟩
 

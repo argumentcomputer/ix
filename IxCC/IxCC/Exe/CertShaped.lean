@@ -143,68 +143,14 @@ def checkAllRootsShape (policy : CompilePolicy) (a : Recheck.Artifact) : Except 
 /-- **HOOK (b): production kernel-meaning grounding decision on a replayed artifact.**
 Runs the grounding decision `gZ` (zero-RC / immortal, with or without `--opt`; on the scalar
 route `IxCC.Correct.groundShapeCheck`), `gRc` (plain-RC without `--opt`; `groundShapeCheckRc`) or
-`gRcF` (plain-RC `--opt`; `groundShapeCheckRcFront`) against the exact shape certificate `sc` already verified by HOOK (a). Grounding reads only the
+`gRcF` (plain-RC `--opt`; `groundShapeCheckRcFront`) against the exact shape certificate `sc` already verified by HOOK (a), on the typed replay
+certificate `rc`. Grounding reads only the
 source side of the artifact (`src`, `checked`, the relevance annotation and the root's view),
 which an `--opt` replay keeps from its front end: an immortal / zero-RC `--opt` certificate is
 grounded on its base certificate and the replayed artifact (`OptArtifact.toRecheckArtifact`), a
 plain-RC `--opt` certificate on its RC part and the RC front `RcReplay.runFrontUnified` replays
 from it (the front `runOptRc` keeps). Fails closed on machine executables and on a
 certificate route the policy does not admit (`routeMismatch`). -/
-def checkArtifactGroundedWith
-    (gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
-      Except String IxCC.Correct.Abi)
-    (gRc : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact → SrcShape.Cert →
-      Ixon.Address → Except String IxCC.Correct.Abi)
-    (gRcF : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Front → SrcShape.Cert →
-      Ixon.Address → Except String IxCC.Correct.Abi)
-    (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind)
-    (route : Route) (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
-    Except Err IxCC.Correct.Abi := do
-  match kind with
-  | .machine =>
-    throw { stage := .cert, code := "ground.kind",
-            message := "HOOK (b) grounding covers plain executables only (use --shape-only for machines)" }
-  | .bytes =>
-    throw { stage := .cert, code := "ground.kind",
-            message := "stdin executables use the byte-root grounding verifier" }
-  | .plain =>
-    match policy with
-    | .immortal | .zeroRc =>
-      match route with
-      | .opt =>
-        let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-          Exe.err "exe.cert.ground" e
-        match gZ inp cert.base a sc target with
-        | .ok abi => pure abi
-        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
-      | .plain =>
-        let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-          Exe.err "exe.cert.ground" e.render
-        match gZ inp cert a sc target with
-        | .ok abi => pure abi
-        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
-      | .rc | .rcOpt => throw (routeMismatch route policy)
-    | .plainRc =>
-      match route with
-      | .rcOpt =>
-        let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-          Exe.err "exe.cert.ground" e
-        let front ← Recheck.RcReplay.runFrontUnified cfg inp.program cert.rc
-        match gRcF inp cert.rc front sc target with
-        | .ok abi => pure abi
-        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
-      | .rc =>
-        let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-          Exe.err "exe.cert.ground" e
-        let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
-        match gRc inp cert rcArt sc target with
-        | .ok abi => pure abi
-        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
-      | .plain | .opt => throw (routeMismatch route policy)
-
-/-- `checkArtifactGroundedWith` over the typed replay certificate: the same grounding decisions,
-on the certificate `rc` carries instead of one read from text. -/
 def checkArtifactGroundedRc
     (gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
       Except String IxCC.Correct.Abi)
@@ -398,32 +344,9 @@ def produceShapeBytes (a : Recheck.Artifact) : SrcShape.Cert :=
     let sc := produceShape a
     if (checkArtifactShapeBytes (Shape.Codec.encode sc) a).toBool then sc else scT
 
-/-- Extract the relevance annotation from the certificate of `route` (`ixcc/cert/1`,
-`ixcc/opt-cert/1`, `ixcc/rc-cert/2`, `ixcc/rc-opt-cert/1`). -/
-def relevanceOfCertText (policy : CompilePolicy) (route : Route) (certText : String) :
-    Except Err Src.Relevance.Ann :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .opt =>
-      (OptReplay.OptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
-        (·.base.relevance)
-    | .plain =>
-      (Recheck.Cert.ofText certText).mapError (fun e => Exe.err "exe.cert.ground" e.render) |>.map
-        (·.relevance)
-    | .rc | .rcOpt => throw (routeMismatch route policy)
-  | .plainRc =>
-    match route with
-    | .rcOpt =>
-      (OptReplay.RcOptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
-        (·.rc.base.relevance)
-    | .rc =>
-      (Recheck.RcReplay.Cert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
-        (·.base.relevance)
-    | .plain | .opt => throw (routeMismatch route policy)
-
-/-- `relevanceOfCertText` over the typed replay certificate: its relevance annotation, refused
-when the policy does not admit its route. -/
+/-- The relevance annotation of the typed replay certificate `rc` (`ixcc/cert/1`,
+`ixcc/opt-cert/1`, `ixcc/rc-cert/2`, `ixcc/rc-opt-cert/1`), refused when the policy
+does not admit its route. -/
 def relevanceOfRouteCert (policy : CompilePolicy) (rc : Recheck.RouteCert) :
     Except Err Src.Relevance.Ann :=
   match policy with
@@ -452,25 +375,10 @@ def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
   (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
-/-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:
+/-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytesRc`)**:
 runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across
 all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
-failing closed on any grounding refusal. -/
-def checkArtifactGroundedBytes (inp : Recheck.Input) (policy : CompilePolicy)
-    (target : Ixon.Address) (route : Route) (certText : String) (a : Recheck.Artifact)
-    (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi := do
-  let r0 ← optionToExcept
-    (Exe.err "ground.root" "stdin artifact has no exported root")
-    a.roots.head?
-  let ids ← optionToExcept
-    (Exe.err "ground.root" "stdin artifact root 0 does not have a ByteArray parameter")
-    (Exe.rootByteArrayIds? a.src r0)
-  let ann ← relevanceOfCertText policy route certText
-  match IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
-  | .ok abi => pure abi
-  | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
-
-/-- `checkArtifactGroundedBytes` over the typed replay certificate. -/
+failing closed on any grounding refusal and on a certificate route the policy does not admit. -/
 def checkArtifactGroundedBytesRc (inp : Recheck.Input) (policy : CompilePolicy)
     (target : Ixon.Address) (rc : Recheck.RouteCert) (a : Recheck.Artifact)
     (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi := do
@@ -1321,8 +1229,7 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExeBytesShapedWith_sound_at h
 
-/-- On a certificate text that reads as `rc`, the text grounding check is the typed one. -/
-private theorem checkArtifactGroundedWith_routeCert
+private theorem checkArtifactGroundedRc_spec
     {gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
       Except String IxCC.Correct.Abi}
     {gRc : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact → SrcShape.Cert →
@@ -1331,66 +1238,20 @@ private theorem checkArtifactGroundedWith_routeCert
       Ixon.Address → Except String IxCC.Correct.Abi}
     {cfg : Recheck.Config} {inp : Recheck.Input}
     {policy : CompilePolicy} {target : Ixon.Address} {kind : ExeKind}
-    {rc : Recheck.RouteCert} {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert}
-    (hr : rc.ReadsText certText) :
-    checkArtifactGroundedWith gZ gRc gRcF cfg inp policy target kind rc.route certText a sc =
-      checkArtifactGroundedRc gZ gRc gRcF cfg inp policy target kind rc a sc := by
-  unfold checkArtifactGroundedWith checkArtifactGroundedRc
-  cases kind with
-  | machine => rfl
-  | bytes => rfl
-  | plain =>
-    cases policy <;> cases rc <;> simp only [Recheck.RouteCert.ReadsText] at hr <;>
-      first | rfl | (simp only [Recheck.RouteCert.route, hr] <;> rfl)
-
-/-- On a certificate text that reads as `rc`, the text relevance reader is the typed one. -/
-private theorem relevanceOfCertText_routeCert {policy : CompilePolicy}
-    {rc : Recheck.RouteCert} {certText : String} (hr : rc.ReadsText certText) :
-    relevanceOfCertText policy rc.route certText = relevanceOfRouteCert policy rc := by
-  cases policy <;> cases rc <;> simp only [Recheck.RouteCert.ReadsText] at hr <;>
-    first | rfl |
-      (simp only [relevanceOfCertText, relevanceOfRouteCert, Recheck.RouteCert.route, hr] <;> rfl)
-
-/-- On a certificate text that reads as `rc`, the text stdin grounding check is the typed one. -/
-private theorem checkArtifactGroundedBytes_routeCert {inp : Recheck.Input}
-    {policy : CompilePolicy} {target : Ixon.Address} {rc : Recheck.RouteCert}
-    {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert}
-    (hr : rc.ReadsText certText) :
-    checkArtifactGroundedBytes inp policy target rc.route certText a sc =
-      checkArtifactGroundedBytesRc inp policy target rc a sc := by
-  unfold checkArtifactGroundedBytes checkArtifactGroundedBytesRc
-  rw [relevanceOfCertText_routeCert hr]
-
-private theorem checkArtifactGroundedWith_spec
-    {gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
-      Except String IxCC.Correct.Abi}
-    {gRc : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact → SrcShape.Cert →
-      Ixon.Address → Except String IxCC.Correct.Abi}
-    {gRcF : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Front → SrcShape.Cert →
-      Ixon.Address → Except String IxCC.Correct.Abi}
-    {cfg : Recheck.Config} {inp : Recheck.Input}
-    {policy : CompilePolicy} {target : Ixon.Address} {kind : ExeKind} {route : Route}
-    {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
-    (hg : checkArtifactGroundedWith gZ gRc gRcF cfg inp policy target kind route certText a sc =
-      .ok abi) :
+    {rc : Recheck.RouteCert} {a : Recheck.Artifact} {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
+    (hg : checkArtifactGroundedRc gZ gRc gRcF cfg inp policy target kind rc a sc = .ok abi) :
     kind = .plain ∧
     ((policy = .immortal ∨ policy = .zeroRc) →
-      (route = .plain ∧
-        ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
-          gZ inp cert a sc target = .ok abi) ∨
-      (route = .opt ∧
-        ∃ cert, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
-          gZ inp cert.base a sc target = .ok abi)) ∧
+      (∃ cert, rc = .plain cert ∧ gZ inp cert a sc target = .ok abi) ∨
+      (∃ cert, rc = .opt cert ∧ gZ inp cert.base a sc target = .ok abi)) ∧
     (policy = .plainRc →
-      (route = .rc ∧
-        ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+      (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           gRc inp cert rcArt sc target = .ok abi) ∨
-      (route = .rcOpt ∧
-        ∃ cert front, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+      (∃ cert front, rc = .rcOpt cert ∧
           Recheck.RcReplay.runFrontUnified cfg inp.program cert.rc = .ok front ∧
           gRcF inp cert.rc front sc target = .ok abi)) := by
-  unfold checkArtifactGroundedWith at hg
+  unfold checkArtifactGroundedRc at hg
   cases kind with
   | machine => cases hg
   | bytes => cases hg
@@ -1402,173 +1263,99 @@ private theorem checkArtifactGroundedWith_spec
       | plainRc => rcases hpol with h | h <;> cases h
       | immortal | zeroRc =>
         dsimp only at hg
-        cases route with
-        | opt =>
+        cases rc with
+        | opt cert =>
           dsimp only at hg
-          obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
-          have hcert := except_mapError_ok hcertM
           cases hgs : gZ inp cert.base a sc target with
           | error e => rw [hgs] at hg; cases hg
           | ok abi' =>
             rw [hgs] at hg
             cases hg
-            exact .inr ⟨rfl, cert, hcert, hgs⟩
-        | plain =>
+            exact .inr ⟨cert, rfl, hgs⟩
+        | plain cert =>
           dsimp only at hg
-          obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
-          have hcert := except_mapError_ok hcertM
           cases hgs : gZ inp cert a sc target with
           | error e => rw [hgs] at hg; cases hg
           | ok abi' =>
             rw [hgs] at hg
             cases hg
-            exact .inl ⟨rfl, cert, hcert, hgs⟩
-        | rc => cases hg
-        | rcOpt => cases hg
+            exact .inl ⟨cert, rfl, hgs⟩
+        | rc _ => cases hg
+        | rcOpt _ => cases hg
     · intro hpol
       subst hpol
       dsimp only at hg
-      cases route with
-      | rcOpt =>
+      cases rc with
+      | rcOpt cert =>
         dsimp only at hg
-        obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
-        have hcert := except_mapError_ok hcertM
         obtain ⟨front, hfront, hg⟩ := except_bind_ok hg
         cases hgs : gRcF inp cert.rc front sc target with
         | error e => rw [hgs] at hg; cases hg
         | ok abi' =>
           rw [hgs] at hg
           cases hg
-          exact .inr ⟨rfl, cert, front, hcert, hfront, hgs⟩
-      | rc =>
+          exact .inr ⟨cert, front, rfl, hfront, hgs⟩
+      | rc cert =>
         dsimp only at hg
-        obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
-        have hcert := except_mapError_ok hcertM
         obtain ⟨rcArt, hrun, hg⟩ := except_bind_ok hg
         cases hgs : gRc inp cert rcArt sc target with
         | error e => rw [hgs] at hg; cases hg
         | ok abi' =>
           rw [hgs] at hg
           cases hg
-          exact .inl ⟨rfl, cert, rcArt, hcert, hrun, hgs⟩
-      | plain => cases hg
-      | opt => cases hg
+          exact .inl ⟨cert, rcArt, rfl, hrun, hgs⟩
+      | plain _ => cases hg
+      | opt _ => cases hg
 
-private theorem verifyCertSinglePass_nonOpt_immortal
-    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
-    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
-    (hsingle : verifyCertSinglePass cfg inp claim .plain certText limits = .ok a)
-    (hpol : claim.policy = .immortal ∨ claim.policy = .zeroRc) :
-    ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a := by
-  unfold verifyCertSinglePass at hsingle
-  rcases hpol with hp | hp
-  · rw [hp] at hsingle
-    dsimp only at hsingle
-    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨a', hrun, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    cases hsingle
-    exact ⟨cert, except_mapError_ok hcertM, hrun⟩
-  · rw [hp] at hsingle
-    dsimp only at hsingle
-    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨a', hrunW, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    cases hsingle
-    exact ⟨cert, except_mapError_ok hcertM, (Recheck.runWithContracts_parts hrunW).1⟩
-
-private theorem verifyCertSinglePass_nonOpt_plainRc
-    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
-    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
-    (hsingle : verifyCertSinglePass cfg inp claim .rc certText limits = .ok a)
-    (hpol : claim.policy = .plainRc) :
-    ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
-      rcArt.toRecheckArtifact cert = .ok a := by
-  unfold verifyCertSinglePass at hsingle
-  rw [hpol] at hsingle
-  dsimp only at hsingle
-  obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨rcArt, hrun, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  cases hsingle
-  exact ⟨cert, rcArt, except_mapError_ok hcertM, hrun, hto⟩
-
-/-- A plain-RC `--opt` certificate accepted by `verifyCertSinglePass` was replayed by
-`runOptRc`, and the returned artifact is that replay's `toRecheckArtifact`. -/
-private theorem verifyCertSinglePass_opt_plainRc
-    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
-    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
-    (hsingle : verifyCertSinglePass cfg inp claim .rcOpt certText limits = .ok a)
-    (hpol : claim.policy = .plainRc) :
-    ∃ cert optArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
-      OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
-      optArt.toRecheckArtifact = a := by
-  unfold verifyCertSinglePass at hsingle
-  rw [hpol] at hsingle
-  dsimp only at hsingle
-  obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨optArt, hrun, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  cases hsingle
-  exact ⟨cert, optArt, except_mapError_ok hcertM, hrun, rfl⟩
-
-/-- An immortal / zero-RC `--opt` certificate accepted by `verifyCertSinglePass` was replayed by
-`runOpt` (through `runOptWithContracts` under zero-RC), and the returned artifact is that
-replay's `toRecheckArtifact`. -/
-private theorem verifyCertSinglePass_opt_immortal
-    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
-    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
-    (hsingle : verifyCertSinglePass cfg inp claim .opt certText limits = .ok a)
-    (hpol : claim.policy = .immortal ∨ claim.policy = .zeroRc) :
-    ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
-      OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
-      optArt.toRecheckArtifact = a := by
-  unfold verifyCertSinglePass at hsingle
-  rcases hpol with hp | hp
-  · rw [hp] at hsingle
-    dsimp only at hsingle
-    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨optArt, hrun, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    cases hsingle
-    exact ⟨cert, optArt, except_mapError_ok hcertM, hrun, rfl⟩
-  · rw [hp] at hsingle
-    dsimp only at hsingle
-    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨optArt, hrunW, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-    cases hsingle
-    exact ⟨cert, optArt, except_mapError_ok hcertM,
-      (OptReplay.runOptWithContracts_parts hrunW).1, rfl⟩
+/-- The replay facts `RouteReplayValid` records, read per route: the certificate `rc` carries
+replays (zero-RC through its contract-checking replay) to the artifact the replay projects to. -/
+private theorem routeReplayValid_parts {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {rep : VerifiedReplay}
+    (h : RouteReplayValid cfg inp claim rc rep) :
+    (∀ cert, rc = .plain cert → Recheck.run cfg inp.program cert = .ok rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .opt cert → ∃ optArt, OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+      optArt.toRecheckArtifact = rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .rc cert → ∃ rcArt, Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+      rcArt.toRecheckArtifact cert = .ok rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .rcOpt cert → ∃ optArt, OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
+      optArt.toRecheckArtifact = rep.toRecheckArtifact) := by
+  cases rep with
+  | zero c a =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨fun cert hc => ?_, (fun _ hc => by cases hc), (fun _ hc => by cases hc),
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    rcases hrun with ⟨-, hrun⟩ | ⟨-, hrunW, -⟩
+    · exact hrun
+    · exact (Recheck.runWithContracts_parts hrunW).1
+  | opt c optArt =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), fun cert hc => ?_, (fun _ hc => by cases hc),
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    rcases hrun with ⟨-, hrun⟩ | ⟨-, hrunW, -⟩
+    · exact ⟨optArt, hrun, rfl⟩
+    · exact ⟨optArt, (OptReplay.runOptWithContracts_parts hrunW).1, rfl⟩
+  | plainRc c rcArt a =>
+    obtain ⟨rfl, -, hrun, -, hto, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), (fun _ hc => by cases hc), fun cert hc => ?_,
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    exact ⟨rcArt, hrun, hto⟩
+  | rcOpt c optArt =>
+    obtain ⟨rfl, -, hrun, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), (fun _ hc => by cases hc), (fun _ hc => by cases hc),
+      fun cert hc => ?_⟩
+    cases hc
+    exact ⟨optArt, hrun, rfl⟩
 
 /-- **End-to-end soundness of `verifyExeBytesGroundedWith` at arbitrary kernel `limits`**:
 gives a plain, non-BigNat certified executable with exact trailer verification, HOOK (a)
-`shape`, AND HOOK (b) on the exact replayed artifact and shape certificate: `gZ` after
-`Recheck.run` (zero-RC / immortal), `gRc` after `RcReplay.runUnified` (plain-RC), `gZ` on the
-base certificate after `OptReplay.runOpt` (zero-RC / immortal `--opt`), or `gRcF` on the RC part
-of the certificate and the front of `OptReplay.runOptRc` (plain-RC `--opt`). -/
+`shape`, AND HOOK (b) on the exact replayed artifact and shape certificate, stated over the
+typed replay certificate `rc` the checker replayed: `gZ` after `Recheck.run` (zero-RC /
+immortal), `gRc` after `RcReplay.runUnified` (plain-RC), `gZ` on the base certificate after
+`OptReplay.runOpt` (zero-RC / immortal `--opt`), or `gRcF` on the RC part of the certificate and
+the front of `OptReplay.runOptRc` (plain-RC `--opt`). -/
 theorem verifyExeBytesGroundedWith_sound
     {shape : CompilePolicy → ExeKind → Nat → ByteArray → Recheck.Artifact → Except Err SrcShape.Cert}
     {gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
@@ -1584,7 +1371,7 @@ theorem verifyExeBytesGroundedWith_sound
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1603,21 +1390,21 @@ theorem verifyExeBytesGroundedWith_sound
       (∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
         Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
       (((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+          ∃ cert, rc = .plain cert ∧
             Recheck.run cfg inp.program cert = .ok a ∧
             gZ inp cert a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          ∃ cert rcArt, rc = .rc cert ∧
             Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
             rcArt.toRecheckArtifact cert = .ok a ∧
             gRc inp cert rcArt vg.shapeCert v.claim.target = .ok vg.abi) ∨
        ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .opt cert ∧
             OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             gZ inp cert.base a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert optArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .rcOpt cert ∧
             OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             gRcF inp cert.rc optArt.front vg.shapeCert
@@ -1627,7 +1414,7 @@ theorem verifyExeBytesGroundedWith_sound
   obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨⟨verified, rep, inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
-  obtain ⟨abi, hgroundRc, h⟩ := except_bind_ok h
+  obtain ⟨abi, hground, h⟩ := except_bind_ok h
   cases h
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨certText, -, hdec⟩ := Check.textInputs_spec hin
@@ -1638,12 +1425,7 @@ theorem verifyExeBytesGroundedWith_sound
       inp ev.claim ev.payload.route certText limits = .ok rep := by
     unfold verifyCertSinglePassTyped; rw [hdec]; exact hrep
   have hsingle := (verifyCertSinglePassTyped_sound hsingleT).1
-  have hground : checkArtifactGroundedWith gZ gRc gRcF
-      (Recheck.Config.forInput { names := ev.payload.rootNames } inp) inp ev.claim.policy
-      ev.claim.target ev.payload.exeKind ev.payload.route certText rep.toRecheckArtifact sc =
-      .ok abi := by
-    rw [← hrt, checkArtifactGroundedWith_routeCert (Recheck.RouteCert.decodeText_ok hdec).2]
-    exact hgroundRc
+  obtain ⟨hPl, hOp, hRc, hRcO⟩ := routeReplayValid_parts (replayRouteCert_sound hrep).2.2.1
   have hvf : verified.claim = ev.claim ∧
       verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       verified.rootNames = ev.payload.rootNames ∧ verified.coreSize = expectedCore.size ∧
@@ -1658,51 +1440,34 @@ theorem verifyExeBytesGroundedWith_sound
       subst hv
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨hvc, hvl, hvr, hvs, hvk, hvb⟩ := hvf
-  obtain ⟨hkind, hGImm, hGRc⟩ := checkArtifactGroundedWith_spec hground
+  obtain ⟨hkind, hGImm, hGRc⟩ := checkArtifactGroundedRc_spec hground
   obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
     verifyExePayload_body_sound_at hsingle hcore
   rw [hcoreEq] at hext
   rw [hkind] at hshape
   dsimp only
   rw [hvc, hvl, hvr, hvs, hvk, hvb]
-  refine ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, certText, inp, tc, cl,
-    rep.toRecheckArtifact, expectedCore, hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
-  cases hpol : ev.claim.policy with
-  | immortal =>
-    rcases hGImm (.inl hpol) with ⟨hr, cert, hcert, hgs⟩ | ⟨hr, cert, hcert, hgs⟩
-    · rw [hr] at hsingle
-      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol)
-      rw [hcert] at hcert'; cases hcert'
-      exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
-    · rw [hr] at hsingle
-      obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
-        verifyCertSinglePass_opt_immortal hsingle (.inl hpol)
-      rw [hcert] at hcert'; cases hcert'
-      exact .inr (.inr (.inl ⟨.inl rfl, cert, optArt, hcert, hrun, hto, hgs⟩))
-  | zeroRc =>
-    rcases hGImm (.inr hpol) with ⟨hr, cert, hcert, hgs⟩ | ⟨hr, cert, hcert, hgs⟩
-    · rw [hr] at hsingle
-      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol)
-      rw [hcert] at hcert'; cases hcert'
-      exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
-    · rw [hr] at hsingle
-      obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
-        verifyCertSinglePass_opt_immortal hsingle (.inr hpol)
-      rw [hcert] at hcert'; cases hcert'
-      exact .inr (.inr (.inl ⟨.inr rfl, cert, optArt, hcert, hrun, hto, hgs⟩))
-  | plainRc =>
-    rcases hGRc hpol with ⟨hr, cert, rcArt, hcert, hrun, hgs⟩ | ⟨hr, cert, front, hcert, hfront, hgs⟩
-    · rw [hr] at hsingle
-      obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol
-      rw [hcert] at hcert'; cases hcert'
+  refine ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, rc, inp, tc, cl,
+    rep.toRecheckArtifact, expectedCore, hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape,
+    hPlain hkind, ?_⟩
+  by_cases hIZ : ev.claim.policy = .immortal ∨ ev.claim.policy = .zeroRc
+  · rcases hGImm hIZ with ⟨cert, hrc, hgs⟩ | ⟨cert, hrc, hgs⟩
+    · exact .inl ⟨hIZ, cert, hrc, hPl cert hrc, hgs⟩
+    · obtain ⟨optArt, hrun, hto⟩ := hOp cert hrc
+      exact .inr (.inr (.inl ⟨hIZ, cert, optArt, hrc, hrun, hto, hgs⟩))
+  · have hpol : ev.claim.policy = .plainRc := by
+      cases hp : ev.claim.policy with
+      | immortal => exact absurd (.inl hp) hIZ
+      | zeroRc => exact absurd (.inr hp) hIZ
+      | plainRc => rfl
+    rcases hGRc hpol with ⟨cert, rcArt, hrc, hrun, hgs⟩ | ⟨cert, front, hrc, hfront, hgs⟩
+    · obtain ⟨rcArt', hrun', hto⟩ := hRc cert hrc
       rw [hrun] at hrun'; cases hrun'
-      exact .inr (.inl ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩)
-    · rw [hr] at hsingle
-      obtain ⟨cert', optArt, hcert', hrun, hto⟩ := verifyCertSinglePass_opt_plainRc hsingle hpol
-      rw [hcert] at hcert'; cases hcert'
+      exact .inr (.inl ⟨hpol, cert, rcArt, hrc, hrun, hto, hgs⟩)
+    · obtain ⟨optArt, hrun, hto⟩ := hRcO cert hrc
       have hfront' := (OptReplay.runOptRc_parts hrun).1
       rw [hfront] at hfront'; cases hfront'
-      exact .inr (.inr (.inr ⟨rfl, cert, optArt, hcert, hrun, hto, hgs⟩))
+      exact .inr (.inr (.inr ⟨hpol, cert, optArt, hrc, hrun, hto, hgs⟩))
 
 /-- **End-to-end soundness of `verifyExeBytesGrounded`**: `verifyExeBytesGroundedWith_sound` at
 `checkArtifactShape` and the scalar grounding decisions. -/
@@ -1713,7 +1478,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1732,21 +1497,21 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       (∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
         Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
       (((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+          ∃ cert, rc = .plain cert ∧
             Recheck.run cfg inp.program cert = .ok a ∧
             IxCC.Correct.groundShapeCheck inp cert a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          ∃ cert rcArt, rc = .rc cert ∧
             Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
             rcArt.toRecheckArtifact cert = .ok a ∧
             IxCC.Correct.groundShapeCheckRc inp cert rcArt vg.shapeCert v.claim.target = .ok vg.abi) ∨
        ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .opt cert ∧
             OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             IxCC.Correct.groundShapeCheck inp cert.base a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert optArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .rcOpt cert ∧
             OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             IxCC.Correct.groundShapeCheckRcFront inp cert.rc optArt.front vg.shapeCert
@@ -1764,7 +1529,7 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1783,21 +1548,21 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
       (∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
         Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
       (((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+          ∃ cert, rc = .plain cert ∧
             Recheck.run cfg inp.program cert = .ok a ∧
             IxCC.Correct.groundShapeCheckA inp cert a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          ∃ cert rcArt, rc = .rc cert ∧
             Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
             rcArt.toRecheckArtifact cert = .ok a ∧
             IxCC.Correct.groundShapeCheckRcFrontA inp cert rcArt.front vg.shapeCert v.claim.target = .ok vg.abi) ∨
        ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-          ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .opt cert ∧
             OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             IxCC.Correct.groundShapeCheckA inp cert.base a vg.shapeCert v.claim.target = .ok vg.abi) ∨
        (v.claim.policy = .plainRc ∧
-          ∃ cert optArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          ∃ cert optArt, rc = .rcOpt cert ∧
             OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
             optArt.toRecheckArtifact = a ∧
             IxCC.Correct.groundShapeCheckRcFrontA inp cert.rc optArt.front vg.shapeCert
@@ -1833,19 +1598,19 @@ theorem checkArtifactShapeBytes_notStuck {shapeBytes : ByteArray} {a : Recheck.A
   subst h
   exact ⟨r0, ids, hr0, hids, hc, hb, SrcShape.byteNotStuck_of_byteRootOkT hc hb⟩
 
-/-- Unpacks a successful `checkArtifactGroundedBytes` check into root 0 `ByteArrayIds`,
+/-- Unpacks a successful `checkArtifactGroundedBytesRc` check into root 0 `ByteArrayIds`,
 extracted relevance annotation, and `IxCC.Correct.groundShapeCheckStdinA = .ok abi`. -/
-theorem checkArtifactGroundedBytes_spec {inp : Recheck.Input} {policy : CompilePolicy}
-    {target : Ixon.Address} {route : Route} {certText : String} {a : Recheck.Artifact}
+theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {rc : Recheck.RouteCert} {a : Recheck.Artifact}
     {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
-    (h : checkArtifactGroundedBytes inp policy target route certText a sc = .ok abi) :
+    (h : checkArtifactGroundedBytesRc inp policy target rc a sc = .ok abi) :
     ∃ (r0 : Recheck.Root) (ids : Exe.ByteArrayIds) (ann : Src.Relevance.Ann),
       a.roots.head? = some r0 ∧
       Exe.rootByteArrayIds? a.src r0 = some ids ∧
-      relevanceOfCertText policy route certText = .ok ann ∧
+      relevanceOfRouteCert policy rc = .ok ann ∧
       IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target =
         .ok abi := by
-  unfold checkArtifactGroundedBytes at h
+  unfold checkArtifactGroundedBytesRc at h
   obtain ⟨r0, hr0E, h⟩ := except_bind_ok h
   have hr0 := optionToExcept_ok hr0E
   obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
@@ -1871,7 +1636,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .bytes ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (a : Recheck.Artifact) (r0 : Recheck.Root) (ids : Exe.ByteArrayIds)
       (ann : Src.Relevance.Ann) (inpExe : X86.Exe.Input)
       (ce : X86.Exe.Bytes.Certified inpExe),
@@ -1886,35 +1651,26 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      StdinReplayAccepted cfg inp v.claim certText a limits ∧
+      StdinReplayAccepted cfg inp v.claim rc a limits ∧
       Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
       checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
       checkArtifactShapeBytes payload.shapeBytes a = .ok vg.shapeCert ∧
       a.roots.head? = some r0 ∧
       Exe.rootByteArrayIds? a.src r0 = some ids ∧
-      relevanceOfCertText v.claim.policy payload.route certText = .ok ann ∧
+      relevanceOfRouteCert v.claim.policy rc = .ok ann ∧
       IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0)
         ids vg.shapeCert v.claim.target = .ok vg.abi := by
   unfold verifyExeBytesGroundedBytes at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, equations, rc⟩, -, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hgroundRc, h⟩ := except_bind_ok h
   cases h
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
-  obtain ⟨certText, -, hdec⟩ := Check.textInputs_spec hin
-  obtain ⟨hkind, hrt, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
+  obtain ⟨hkind, -, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.coreBytes_sound ho
-  have hsingle : verifyCertSinglePassBytes
-      (Recheck.Config.forInput { names := ev.payload.rootNames } o.inp)
-      o.inp ev.claim ev.payload.route certText limits = .ok o.art := by
-    unfold verifyCertSinglePassBytes; rw [hdec]; exact hrep
-  have hground : checkArtifactGroundedBytes o.inp ev.claim.policy ev.claim.target
-      ev.payload.route certText o.art sc = .ok abi := by
-    rw [← hrt, checkArtifactGroundedBytes_routeCert (Recheck.RouteCert.decodeText_ok hdec).2]
-    exact hgroundRc
-  obtain ⟨r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
+  obtain ⟨r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytesRc_spec hgroundRc
   have hvf : o.verified.claim = ev.claim ∧ o.verified.exeKind = ev.payload.exeKind ∧
       o.verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       o.verified.rootNames = ev.payload.rootNames ∧
@@ -1926,8 +1682,8 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   rw [hcoreEq] at hext
   dsimp only
   rw [hvc, hvk, hvl, hvr, hvs, hvb]
-  exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, certText, o.inp, o.art,
+  exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, rc, o.inp, o.art,
     r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, hing, henvRoot, hroleAddr,
-    verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+    replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
 
 end IxCC.Exe.Cert

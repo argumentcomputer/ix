@@ -1269,7 +1269,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGrounded_sound h
   subst hceEq
@@ -1433,7 +1433,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedT_sound h
   subst hceEq
@@ -2271,7 +2271,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, a, r0, ids, ann,
     inpExe, ce, -, -, -, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, hgs⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
   obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=
