@@ -1926,7 +1926,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let cliCert := r.cliCert
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := r.postLines
-  if let some l := r.status then stdout := stdout.push l
+  if let some l := r.status then
+    stdout := stdout.push (if o.noEmbedCert then
+      s!"{l}; checked on the compiled artifact only: the --no-embed-cert executable carries no \
+        certificate and no end-to-end claim"
+    else l)
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let (some f, some exe) := (o.exe, r.exe) then
     outputs := outputs.push { path := f, bytes := exe.bytes, executable := true }
