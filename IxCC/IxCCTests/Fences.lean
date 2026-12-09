@@ -77,6 +77,7 @@ import IxCCTests.Fences.StatementWords
 import IxCCTests.Fences.IxMPMpn
 import IxCCTests.Fences.IxMPAlgs
 import IxCCTests.Fences.DropUniq
+import IxCCTests.Fences.StrictLets
 import IxCCTests.Fences.IxMP
 import IxCCTests.Fences.IxMPGuards
 import IxCCTests.Fences.IxMPInt

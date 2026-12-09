@@ -20,6 +20,7 @@ import IxCCGrounding.Guess
 import IxCCGrounding.ArrayLt
 import IxCCGrounding.EmptyRec
 import IxCCGrounding.NoTrap
+import IxCCGrounding.StrictRuns
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -2565,3 +2566,15 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.noTrap_const' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.noTrap_const
+
+/-- info: 'IxCC.Grounding.strictLets_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLets_of_check
+
+/-- info: 'IxCC.Grounding.strictLetsL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLetsL_of_check
+
+/-- info: 'IxCC.Grounding.strictLetsOk_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLetsOk_of_check
+
+/-- info: 'IxCC.Grounding.runs_of_sitesS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_sitesS
