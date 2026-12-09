@@ -29,13 +29,17 @@ def cellsLayout (L : Raw.ArrLayout) : Raw.ArrLayout :=
       (L.cert.fn f).ret.le (.natLt w.size)) }
 
 /-- The cell tables of a consumed program: `ArrayNative.rawTables` over `cellsLayout`, the slow
-entries `slow`, and the tagged registers each function knows to be immediates. -/
+entries `slow`, the tagged registers each function knows to be immediates, and the `.packed .w64`
+allocator leaf cells come from. -/
 def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) :
     Rt.NatCells.CellTables :=
   let R := rawTables l L consumed
   let imm : Src.NatMap Src.NatSet := Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
     (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))
-  { R with slow, immVar := fun f x => (imm.getD f .leaf).contains x }
+  { R with
+    slow
+    immVar := (fun f x => (imm.getD f .leaf).contains x)
+    leafAlloc := some (packedOpsFns l .w64).alloc }
 
 /-- `ArrayInline.lowerNative` with cells. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)

@@ -10,7 +10,9 @@ be immediates tests the tag first (`and a b; test 1; jz slow`), and the slow edg
 primitive's library entry (`NatSlow`) or, while no entry is linked, fails with `natOverflow`.
 
 The definitions mirror `Rt.LowerRaw` from `toRaw` to `functions`; the only differences are the
-tag tests, the `natSucc` peel and coercions of a possibly-cell operand, and the slow edges. Nothing
+tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the slow edges, and leaf
+cells (`CellTables.leafAlloc`) for a raw 64-bit word from `2^63` on delivered tagged
+(`checked64Cells`) and for literals from `2^63` on (`natLitCells`, static cells). Nothing
 certified calls this module: `Cfg.Rc.NatCells.lowerPublic` is reachable only from the uncertified
 `--nat-cells` route. -/
 
@@ -21,7 +23,7 @@ namespace IxCC.Rt.NatCells
 open IxCC.Fir (FunId)
 open IxCC.Lir (VReg Word)
 open IxCC.Rt.Lower
-open IxCC.Rt.LowerRaw (RawTables lirWidth aluWidth isRawVar hasRawVar deliverRaw divModRawW
+open IxCC.Rt.LowerRaw (RawTables lirWidth aluWidth isRawVar hasRawVar divModRawW
   wordRawW edgeNeedsCoerce isNatRaw64 natRaw64)
 
 /-! ## Tables -/
@@ -36,6 +38,9 @@ hold an immediate (`immVarsOf`). -/
 structure CellTables extends RawTables where
   slow : NatSlow := {}
   immVar : FunId → VReg → Bool := fun _ _ => false
+  /-- The `.packed .w64` array allocator (capacity in; one reference, size `0`) leaf cells for
+  naturals from `2^63` on come from, or `none`: such a natural fails with `natOverflow`. -/
+  leafAlloc : Option FunId := none
 
 /-! ## Operands statically known to be immediates -/
 
@@ -98,6 +103,62 @@ as an immediate (it takes no token for it), so a counted cell could be released 
 referenced; a static cell is never released. -/
 def markStatic (r : VReg) : Lir.Stmt :=
   .store .w32 { base := some (.v r), disp := 4 } (.imm 0x80000000)
+
+/-! ## Cells for naturals from `2^63` on -/
+
+/-- The canonical limbs of `n` (least significant first; none for `0`) as immediates; `fuel ≥ n`
+suffices since each step divides by `2^64`. -/
+def limbImms : Nat → Nat → List Lir.Arg
+  | 0, _ => []
+  | fuel + 1, n =>
+    if n = 0 then [] else .imm (UInt64.ofNat (n % 2 ^ 64)) :: limbImms fuel (n / 2 ^ 64)
+
+/-- The statements placing the limbs `ls` (least significant first, canonical) in a static leaf
+cell `c`: a fresh `.packed .w64` array cell from `alloc` (one reference, size `0`), its limbs and
+size stored, made static (`markStatic`). -/
+def leafStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
+  [.call [c] alloc [.imm (UInt64.ofNat ls.length)]] ++
+    ls.zipIdx.map (fun (l, i) =>
+      .store .w64 { base := some (.v c), disp := Rc.Array.arrayPayloadOffset + 8 * i } l) ++
+    [.store .w64 { base := some (.v c), disp := Rc.Array.arraySizeOffset }
+       (.imm (UInt64.ofNat ls.length)),
+     markStatic c]
+
+/-- A literal `n` as a tagged operand: `2n + 1` below `2^63`; from `2^63` on, a static leaf cell
+built where it is used (each execution allocates one, never released), or `none` with no
+allocator. -/
+def natLitCells (alloc? : Option FunId) (n : Nat) : M (Option Lir.Arg) :=
+  match natWord n, alloc? with
+  | some w, _ => pure (some (.imm w))
+  | none, some alloc => do
+    let c ← freshReg
+    (leafStmts alloc c (limbImms n n)).forM emit
+    pure (some (.v c))
+  | none, none => pure none
+
+/-- `checked64` with cells: the raw 64-bit `r` as a tagged natural, `2r + 1` below `2^63` and a
+one-limb leaf cell (cold) from `2^63` on; with no allocator, `checked64`'s `natOverflow`. -/
+def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
+  match alloc? with
+  | none => checked64 x r
+  | some alloc => do
+    let c ← freshReg
+    let small ← newLabel
+    let big ← newLabel
+    let join ← newLabel
+    close (.br .ugt r (.imm 0x7fffffffffffffff) (loc big) (loc small))
+    put big { body := leafStmts alloc c [r], term := .jump ⟨.loc join, [.v c]⟩, cold := true }
+    openAt small
+    let t ← temp (retag r)
+    close (.jump ⟨.loc join, [t]⟩)
+    openAt join [x]
+
+/-- `LowerRaw.deliverRaw` with `checked64Cells`. -/
+def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
+    (r : Lir.Arg) : M Unit :=
+  match want with
+  | some _ => assign x (.arg r)
+  | none => if srcW == .w64 then checked64Cells alloc? x r else assign x (retag r)
 
 /-- The cold slow block of `op` on `as`: the call of its entry, whose result goes to `join`
 (a returned cell made static first); with no entry, `fail natOverflow`. -/
@@ -218,9 +279,10 @@ def toTagged (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
     | none => pure (some (.v y))
     | some .w64 => do
       let t ← freshReg
-      checked64 t (.v y)
+      checked64Cells R.leafAlloc t (.v y)
       pure (some (.v t))
     | some _ => do pure (some (← temp (retag (.v y))))
+  | .lit (.nat n) => natLitCells R.leafAlloc n
   | a => Lower.operand f a
 
 /-- Coerce an operand to match `want` (`some _` = raw, `none` = tagged). -/
@@ -256,12 +318,22 @@ def edgeDirect (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge
   | some as => pure ⟨.blk e.target, as⟩
   | none => pure (loc (← coldBlock (.fail .natOverflow)))
 
+/-- Whether a tagged edge position receives a literal with no immediate word (`2^63` on), which
+the trampoline places in a leaf cell. -/
+def bigLitTagged : List (Option Src.Width) → List Fir.Arg → Bool
+  | _, [] => false
+  | ws, a :: as =>
+    (match ws.headD none, a with
+     | none, .lit (.nat n) => (natWord n).isNone
+     | _, _ => false) || bigLitTagged ws.tail as
+
 /-- Edge lowering supporting inline boundary coercions; emits a small trampoline block only when
-an edge argument actually crosses raw ↔ tagged. -/
+an edge argument actually crosses raw ↔ tagged or is a literal placed in a leaf cell. -/
 def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
   unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
   let ws := R.paramWidths f e.target
-  if !edgeNeedsCoerce R.toRawTables f ws e.args then edgeDirect f R src e
+  if !edgeNeedsCoerce R.toRawTables f ws e.args &&
+      !(R.leafAlloc.isSome && bigLitTagged ws e.args) then edgeDirect f R src e
   else do
     let savedCur ← get
     let tramp ← newLabel
@@ -284,7 +356,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       else do
         let r ← freshReg
         wordRawW f r w op las
-        deliverRaw x none (op.resultWidth w) (.v r)
+        deliverCells R.leafAlloc x none (op.resultWidth w) (.v r)
   | .bind x (.fir (.prim op as)) =>
     match compareOf op, as with
     | some c, [a, b] =>
@@ -320,7 +392,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       | none, some w => do
         let t ← freshReg
         emit (.call [t] g las)
-        deliverRaw x none w (.v t)
+        deliverCells R.leafAlloc x none w (.v t)
   | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
   | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
   | .bind x (.alloc c as _) =>
@@ -333,7 +405,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
         | none =>
           let t ← freshReg
           assign t (.bin .sub .w64 (.v y) (.imm 1))
-          deliverRaw x none ((R.varWidth f y).getD .w64) (.v t)
+          deliverCells R.leafAlloc x none ((R.varWidth f y).getD .w64) (.v t)
       else throw (.form f "a projection past the Nat successor's field")
     else match R.varWidth f x with
     | some w => do
@@ -427,7 +499,7 @@ def termRaw (f : FunId) (R : CellTables) (src : Nat) : Cfg.Term → M Unit
         let t ← freshReg
         emit (.call [t] g las)
         let r ← freshReg
-        deliverRaw r none w (.v t)
+        deliverCells R.leafAlloc r none w (.v t)
         close (.ret (.v r))
   | .trap => close .trap
 

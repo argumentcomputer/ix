@@ -7,8 +7,10 @@ import IxCC.CompileClaim
 
 `ixcc compile --nat-cells` (only with `--replay-only`): the plain-RC `--opt` producer
 (`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.NatCells.lowerPublic`
-(design `plans/onerc/design.md` §10.2.4). It emits an object and no certificate: there is no
-replay, so nothing about the object is checked beyond what the producer's own steps check.
+(design `plans/onerc/design.md` §10.2.4). It emits an object (`-o`) and, with
+`--exe FILE --no-embed-cert`, the executable of the first root (`buildExe`), and no certificate:
+there is no replay, so nothing about the object is checked beyond what the producer's own steps
+check.
 
 Known gaps of this staging route, each recorded in the design:
 * the ownership candidate is the default mode's (no `natCells` producer exists), which takes no
