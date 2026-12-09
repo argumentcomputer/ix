@@ -91,9 +91,13 @@ def checkAllRootsShape (policy : CompilePolicy) (a : Recheck.Artifact) : Except 
   pure sc
 
 /-- **HOOK (b): production kernel-meaning grounding decision on a replayed artifact.**
-Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc` (plain-RC)
-against the exact shape certificate `sc` already verified by HOOK (a). Fails closed on
-machine executables, `--bignat`, and `--opt` (none of which have a Tier1 grounding theorem). -/
+Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal, with or without `--opt`) or
+`groundShapeCheckRc` (plain-RC without `--opt`) against the exact shape certificate `sc` already
+verified by HOOK (a). Grounding reads only the source side of the artifact (`src`, `checked`,
+the relevance annotation and the root's view), which an `--opt` replay keeps from its front end
+(`OptArtifact.toRecheckArtifact`), so an immortal / zero-RC `--opt` certificate is grounded on
+its base certificate's relevance. Fails closed on machine executables, `--bignat`, and plain-RC
+`--opt` certificates (none of which have a Tier1 grounding theorem). -/
 def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind)
     (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
@@ -109,17 +113,27 @@ def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
     if BigNatReplay.isBigNatCertText certText then
       throw (Exe.err "exe.cert.bignat"
         "HOOK (b) grounding refuses BigNat certificates (use --uncertified / --replay-only)")
-    if OptReplay.isOptCertText certText || OptReplay.isRcOptCertText certText then
+    if OptReplay.isRcOptCertText certText then
       throw { stage := .cert, code := "ground.opt",
-              message := "HOOK (b) grounding does not yet cover --opt certificates (use --shape-only for escape-free shape)" }
+              message := "HOOK (b) grounding does not yet cover plain-RC --opt certificates (use --shape-only for escape-free shape)" }
     match policy with
     | .immortal | .zeroRc =>
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.ground" e.render
-      match IxCC.Correct.groundShapeCheck inp cert a sc target with
-      | .ok abi => pure abi
-      | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+      if OptReplay.isOptCertText certText then
+        let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+          Exe.err "exe.cert.ground" e
+        match IxCC.Correct.groundShapeCheck inp cert.base a sc target with
+        | .ok abi => pure abi
+        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+      else
+        let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+          Exe.err "exe.cert.ground" e.render
+        match IxCC.Correct.groundShapeCheck inp cert a sc target with
+        | .ok abi => pure abi
+        | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
     | .plainRc =>
+      if OptReplay.isOptCertText certText then
+        throw { stage := .cert, code := "ground.opt",
+                message := "HOOK (b) grounding does not cover an --opt certificate under the plain-RC policy" }
       let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
         Exe.err "exe.cert.ground" e
       let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
@@ -1414,12 +1428,16 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
     (hg : checkArtifactGrounded cfg inp policy target kind certText a sc = .ok abi) :
     kind = .plain ∧
     BigNatReplay.isBigNatCertText certText = false ∧
-    OptReplay.isOptCertText certText = false ∧
     OptReplay.isRcOptCertText certText = false ∧
     ((policy = .immortal ∨ policy = .zeroRc) →
-      ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
-        IxCC.Correct.groundShapeCheck inp cert a sc target = .ok abi) ∧
+      (OptReplay.isOptCertText certText = false ∧
+        ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+          IxCC.Correct.groundShapeCheck inp cert a sc target = .ok abi) ∨
+      (OptReplay.isOptCertText certText = true ∧
+        ∃ cert, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          IxCC.Correct.groundShapeCheck inp cert.base a sc target = .ok abi)) ∧
     (policy = .plainRc →
+      OptReplay.isOptCertText certText = false ∧
       ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
         Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
         IxCC.Correct.groundShapeCheckRc inp cert rcArt sc target = .ok abi) := by
@@ -1433,18 +1451,29 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
     | true => simp [hbn, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
     | false =>
       simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hg
-      cases hopt1 : OptReplay.isOptCertText certText with
-      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
+      cases hopt2 : OptReplay.isRcOptCertText certText with
+      | true => simp [hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
       | false =>
-        cases hopt2 : OptReplay.isRcOptCertText certText with
-        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
-        | false =>
-          simp only [hopt1, hopt2, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hg
-          refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
-          · intro hpol
-            cases policy with
-            | plainRc => rcases hpol with h | h <;> cases h
-            | immortal | zeroRc =>
+        simp only [hopt2, Bool.false_eq_true, ↓reduceIte] at hg
+        refine ⟨rfl, rfl, rfl, ?_, ?_⟩
+        · intro hpol
+          cases policy with
+          | plainRc => rcases hpol with h | h <;> cases h
+          | immortal | zeroRc =>
+            dsimp only at hg
+            cases hopt1 : OptReplay.isOptCertText certText with
+            | true =>
+              simp only [hopt1, ↓reduceIte] at hg
+              obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
+              have hcert := except_mapError_ok hcertM
+              cases hgs : IxCC.Correct.groundShapeCheck inp cert.base a sc target with
+              | error e => rw [hgs] at hg; cases hg
+              | ok abi' =>
+                rw [hgs] at hg
+                cases hg
+                exact .inr ⟨rfl, cert, hcert, hgs⟩
+            | false =>
+              simp only [hopt1, Bool.false_eq_true, ↓reduceIte] at hg
               obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
               have hcert := except_mapError_ok hcertM
               cases hgs : IxCC.Correct.groundShapeCheck inp cert a sc target with
@@ -1452,9 +1481,14 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
               | ok abi' =>
                 rw [hgs] at hg
                 cases hg
-                exact ⟨cert, hcert, hgs⟩
-          · intro hpol
-            subst hpol
+                exact .inl ⟨rfl, cert, hcert, hgs⟩
+        · intro hpol
+          subst hpol
+          dsimp only at hg
+          cases hopt1 : OptReplay.isOptCertText certText with
+          | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
+          | false =>
+            simp only [hopt1, Bool.false_eq_true, ↓reduceIte] at hg
             obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
             have hcert := except_mapError_ok hcertM
             obtain ⟨rcArt, hrun, hg⟩ := except_bind_ok hg
@@ -1463,7 +1497,7 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
             | ok abi' =>
               rw [hgs] at hg
               cases hg
-              exact ⟨cert, rcArt, hcert, hrun, hgs⟩
+              exact ⟨rfl, cert, rcArt, hcert, hrun, hgs⟩
 
 private theorem verifyCertSinglePass_nonOpt_immortal
     {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
@@ -1519,10 +1553,50 @@ private theorem verifyCertSinglePass_nonOpt_plainRc
   cases hsingle
   exact ⟨cert, rcArt, except_mapError_ok hcertM, hrun, hto⟩
 
+/-- An immortal / zero-RC `--opt` certificate accepted by `verifyCertSinglePass` was replayed by
+`runOpt` (through `runOptWithContracts` under zero-RC), and the returned artifact is that
+replay's `toRecheckArtifact`. -/
+private theorem verifyCertSinglePass_opt_immortal
+    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
+    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
+    (hsingle : verifyCertSinglePass cfg inp claim certText limits {} = .ok a)
+    (hpol : claim.policy = .immortal ∨ claim.policy = .zeroRc)
+    (hnoBn : BigNatReplay.isBigNatCertText certText = false)
+    (hopt : OptReplay.isOptCertText certText = true) :
+    ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+      OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+      optArt.toRecheckArtifact = a := by
+  unfold verifyCertSinglePass at hsingle
+  rcases hpol with hp | hp
+  · rw [hp] at hsingle
+    simp only [hnoBn, hopt, Bool.false_eq_true, ↓reduceIte] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨optArt, hrun, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    cases hsingle
+    exact ⟨cert, optArt, except_mapError_ok hcertM, hrun, rfl⟩
+  · rw [hp] at hsingle
+    simp only [hopt, ↓reduceIte] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨optArt, hrunW, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    cases hsingle
+    exact ⟨cert, optArt, except_mapError_ok hcertM,
+      (OptReplay.runOptWithContracts_parts hrunW).1, rfl⟩
+
 /-- **End-to-end soundness of `verifyExeBytesGrounded` at arbitrary kernel `limits`**:
-gives a plain, non-BigNat, non-opt certified executable with exact trailer verification,
-HOOK (a) `checkArtifactShape`, AND HOOK (b) `groundShapeCheck` (zero-RC / immortal) or
-`groundShapeCheckRc` (plain-RC) on the exact replayed artifact and shape certificate. -/
+gives a plain, non-BigNat certified executable with exact trailer verification, HOOK (a)
+`checkArtifactShape`, AND HOOK (b) on the exact replayed artifact and shape certificate:
+`groundShapeCheck` after `Recheck.run` (zero-RC / immortal), `groundShapeCheckRc` after
+`RcReplay.runUnified` (plain-RC), or `groundShapeCheck` on the base certificate after
+`OptReplay.runOpt` (zero-RC / immortal `--opt`). -/
 theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
@@ -1556,7 +1630,12 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
           ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
             Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
             rcArt.toRecheckArtifact cert = .ok a ∧
-            IxCC.Correct.groundShapeCheckRc inp cert rcArt vg.shapeCert v.claim.target = .ok vg.abi)) := by
+            IxCC.Correct.groundShapeCheckRc inp cert rcArt vg.shapeCert v.claim.target = .ok vg.abi) ∨
+       ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
+          ∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+            OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+            optArt.toRecheckArtifact = a ∧
+            IxCC.Correct.groundShapeCheck inp cert.base a vg.shapeCert v.claim.target = .ok vg.abi)) := by
   unfold verifyExeBytesGrounded at h
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
   have hext := except_mapError_ok hextM
@@ -1586,7 +1665,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     obtain ⟨sc, hshape, h⟩ := except_bind_ok h
     obtain ⟨abi, hground, h⟩ := except_bind_ok h
     cases h
-    obtain ⟨hkind, hnoBnText, hnoOpt1, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
+    obtain ⟨hkind, hnoBnText, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
     have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
       rw [hnoBnText, Bool.and_false]
     obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
@@ -1597,21 +1676,29 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
     cases hpol : claim.policy with
     | immortal =>
-      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
-      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
-      rw [hcert] at hcert'; cases hcert'
-      exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+      rcases hGImm (.inl hpol) with ⟨hnoOpt1, cert, hcert, hgs⟩ | ⟨hopt1, cert, hcert, hgs⟩
+      · obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+      · obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
+          verifyCertSinglePass_opt_immortal hsingle (.inl hpol) hnoBnText hopt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inr (.inr ⟨.inl rfl, cert, optArt, hcert, hrun, hto, hgs⟩)
     | zeroRc =>
-      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
-      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
-      rw [hcert] at hcert'; cases hcert'
-      exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+      rcases hGImm (.inr hpol) with ⟨hnoOpt1, cert, hcert, hgs⟩ | ⟨hopt1, cert, hcert, hgs⟩
+      · obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+      · obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
+          verifyCertSinglePass_opt_immortal hsingle (.inr hpol) hnoBnText hopt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inr (.inr ⟨.inr rfl, cert, optArt, hcert, hrun, hto, hgs⟩)
     | plainRc =>
-      obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
+      obtain ⟨-, cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
       obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
       rw [hcert] at hcert'; cases hcert'
       rw [hrun] at hrun'; cases hrun'
-      exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
+      exact .inr (.inl ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩)
   · split at h
     · -- Mode 0x02
       obtain ⟨m02, -, h⟩ := except_bind_ok h
@@ -1643,7 +1730,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       obtain ⟨sc, hshape, h⟩ := except_bind_ok h
       obtain ⟨abi, hground, h⟩ := except_bind_ok h
       cases h
-      obtain ⟨hkind, hnoBnText, hnoOpt1, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
+      obtain ⟨hkind, hnoBnText, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
       have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
         rw [hnoBnText, Bool.and_false]
       obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
@@ -1654,21 +1741,29 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
         hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
       cases hpol : claim.policy with
       | immortal =>
-        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
-        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
-        rw [hcert] at hcert'; cases hcert'
-        exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+        rcases hGImm (.inl hpol) with ⟨hnoOpt1, cert, hcert, hgs⟩ | ⟨hopt1, cert, hcert, hgs⟩
+        · obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
+          rw [hcert] at hcert'; cases hcert'
+          exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+        · obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
+            verifyCertSinglePass_opt_immortal hsingle (.inl hpol) hnoBnText hopt1
+          rw [hcert] at hcert'; cases hcert'
+          exact .inr (.inr ⟨.inl rfl, cert, optArt, hcert, hrun, hto, hgs⟩)
       | zeroRc =>
-        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
-        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
-        rw [hcert] at hcert'; cases hcert'
-        exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+        rcases hGImm (.inr hpol) with ⟨hnoOpt1, cert, hcert, hgs⟩ | ⟨hopt1, cert, hcert, hgs⟩
+        · obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+          rw [hcert] at hcert'; cases hcert'
+          exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+        · obtain ⟨cert', optArt, hcert', hrun, hto⟩ :=
+            verifyCertSinglePass_opt_immortal hsingle (.inr hpol) hnoBnText hopt1
+          rw [hcert] at hcert'; cases hcert'
+          exact .inr (.inr ⟨.inr rfl, cert, optArt, hcert, hrun, hto, hgs⟩)
       | plainRc =>
-        obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
+        obtain ⟨-, cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
         obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
         rw [hcert] at hcert'; cases hcert'
         rw [hrun] at hrun'; cases hrun'
-        exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
+        exact .inr (.inl ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩)
     · cases h
 
 /-- **`checkArtifactShapeBytes` eliminates the stuck-source escape**: whenever
