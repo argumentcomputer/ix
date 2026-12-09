@@ -131,16 +131,18 @@ def wrapEmpty : Func where
     { term := .ret [i 1] }]
 
 /-- `arrReplicate(n, v) -> a`:
-* `n' = n >>> 1`; if `n' == 0`, releases `v` via `decArr` and returns `1`;
+* `n'` is `n` decoded by `ror (n - 1), 1`; if `n' == 0`, releases `v` via `decArr` and returns `1`;
 * otherwise allocates a boxed array cell of capacity `n'`, stores `v` at slot `0`,
-  increments `v` and stores it into slots `1 ..< n'`, sets size `= n'`, and returns the cell. -/
+  increments `v` and stores it into slots `1 ..< n'`, sets size `= n'`, and returns the cell.
+  A natural held in a leaf cell decodes to `n' ≥ 2^63`, above every capacity, so the
+  allocation is refused. -/
 def wrapReplicate (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_replicate"
   params := [0, 1]
   results := 1
   blocks := #[
-    -- 0: untag n, branch on n == 0
-    { body := #[.assign 2 (.bin .shr .w64 (v 0) (i 1))]
+    -- 0: decode n, branch on n == 0
+    { body := #[.assign 6 (.bin .sub .w64 (v 0) (i 1)), .assign 2 (.bin .ror .w64 (v 6) (i 1))]
       term := .br .eq .w64 (v 2) (i 0) (to 1) (to 2) },
     -- 1: n == 0 -> drop v, return empty immediate 1
     { body := #[.call [] t.ops.dec [v 1]]
