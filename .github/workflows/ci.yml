@@ -96,6 +96,7 @@ jobs:
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
             contracts:
               - 'contracts/**'
             cuda:
@@ -131,6 +132,7 @@ jobs:
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - '.github/fixtures/**'
             kernel:
               # The bootstrap check runs `ix compile`, so everything `ix` is built
@@ -147,6 +149,7 @@ jobs:
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'Models/SetTheory/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
@@ -262,6 +265,7 @@ jobs:
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
@@ -383,6 +387,7 @@ jobs:
               - 'Tests/Fixtures/fri-security/ixvm-c-2p23.json'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'Ix/AiurArtifact.lean'
               - 'Ix/AiurInvocation.lean'
               - 'Ix/Benchmark/Results.lean'
@@ -571,6 +576,9 @@ jobs:
           fi
           if git cat-file -e HEAD:tools/ixvm-c.certified-bindings.json 2>/dev/null; then
             ixvmc_trees+=(HEAD:tools/ixvm-c.certified-bindings.json)
+          fi
+          if git cat-file -e HEAD:tools/ixvm-c-pgo.json 2>/dev/null; then
+            ixvmc_trees+=(HEAD:tools/ixvm-c-pgo.json)
           fi
           ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
           {

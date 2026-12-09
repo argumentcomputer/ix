@@ -1327,11 +1327,11 @@ private def inChipOptCallBag : Option Code → List (FunId × Nat)
 
 end
 
-/-- Identify a strictly unique multi-call outlier arm in a wide (`≥ 6`-arm) `case`
+/-- Identify a strictly unique multi-call outlier arm in a wide (`≥ 8`-arm) `case`
 whose outlining strictly reduces the enclosing chip's merged LogUp call slots
-(`excess ≥ 2`) while leaving all hot/light arms 1-hop in place. -/
+(`excess ≥ 4`) while leaving cold switches and hot/light arms 1-hop in place. -/
 private def outlierArmIdx? (alts : List Alt) (d : Option Code) : Option Nat :=
-  if alts.length < 6 then none
+  if alts.length < 8 then none
   else
     let armCodes : List Code := alts.map (·.body) ++ match d with | some c => [c] | none => []
     let bags : List (List (FunId × Nat)) := armCodes.map inChipCallBag
@@ -1342,14 +1342,14 @@ private def outlierArmIdx? (alts : List Alt) (d : Option Code) : Option Nat :=
         if t > mx then (i, t, mx, lgt')
         else if t > smx then (mi, mx, t, lgt')
         else (mi, mx, smx, lgt')
-    if maxTot ≥ 3 && maxTot ≥ secondMax + 2 && lightArms ≥ 2 then
+    if maxTot ≥ 6 && maxTot ≥ secondMax + 4 && lightArms ≥ 2 then
       match armCodes[maxIdx]?, bags[maxIdx]? with
       | some armCode, some armBag =>
         if isAlreadyTrivialTail armCode then none
         else
           let otherMax := bags.zipIdx.foldl (init := ([] : List (FunId × Nat))) fun acc (b, i) =>
             if i == maxIdx then acc else bagMax b acc
-          if bagExcess armBag otherMax ≥ 2 then some maxIdx else none
+          if bagExcess armBag otherMax ≥ 4 then some maxIdx else none
       | _, _ => none
     else none
 
@@ -1522,7 +1522,7 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
         armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)
       else false
     let caseWeight := 2 + inChipAltsWeight alts1 + inChipOptWeight d1
-    let autoMinArm := 360
+    let autoMinArm := 450
     let nonExitArms := countNonExitArms alts1 d1
     let heavyArms := countHeavyWeightedArms autoMinArm alts1 d1
     let autoOutline :=
@@ -1612,9 +1612,9 @@ creating lockstep join-point chips. Validated fail-closed via `checkSplitProgram
 Returns `(P', outlinedRegionCount)`. -/
 def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
     (coldMinSize : Nat := 32)
-    (autoSplitFunSize : Nat := 2400)
+    (autoSplitFunSize : Nat := 4800)
     (maxCaseAlts : Nat := 48)
-    (maxChunkNodes : Nat := 2400) : Program × Nat :=
+    (maxChunkNodes : Nat := 4800) : Program × Nat :=
   let targets := P.funList.filter fun (fid, fd) =>
     let fs := sched.forFun fid
     fs.intrinsic.isNone &&

@@ -57,6 +57,9 @@ jobs:
           if git cat-file -e HEAD:tools/ixvm-c.certified-bindings.json 2>/dev/null; then
             ixvmc_trees+=(HEAD:tools/ixvm-c.certified-bindings.json)
           fi
+          if git cat-file -e HEAD:tools/ixvm-c-pgo.json 2>/dev/null; then
+            ixvmc_trees+=(HEAD:tools/ixvm-c-pgo.json)
+          fi
           ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
           {
             echo "key=ixa-v2-${ixa_hash}"

@@ -1474,7 +1474,7 @@ private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns
     intro cc mc wm
     rcases h1.1 with hinl | ⟨hnotj, hnotf⟩
     · simp [hinl]
-    · unfold jpFuseEligible
+    · unfold jpFuseEligible unmarkedFunCandidateName
       rcases hnotf with hnotf | hf0
       · simp [hnotj, hnotf]
       · simp [bne, hnotj, hf0]

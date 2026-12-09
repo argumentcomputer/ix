@@ -73,6 +73,7 @@ jobs:
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
