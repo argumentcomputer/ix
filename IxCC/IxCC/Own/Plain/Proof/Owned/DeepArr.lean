@@ -1259,7 +1259,7 @@ private theorem placeCopy_set_dun {ctors : List Lam.CtorInfo} {H H₁ H₃ : Hea
 
 /-! ## Section 2: `deep_arr_step` -/
 
-theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
+theorem deep_arr_step_base {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
@@ -1268,7 +1268,7 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
     {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
     (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals jUniqs jDuns strictCtor0)
-    {x : Var} (hx : x ∉ live) {op : Src.ArrOp} {args : List Arg}
+    {x : Var} (hx : x ∉ live) {op : Src.ArrOp} (hbase : nc = false ∨ op ≠ .ofLimbs) {args : List Arg}
     (hc : DeepCtx.primStepDeep Γ (.arr op) (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
     Fir.evalRhs F ρf (.prim (.arr op) args) = .stuck ∨
     (Fir.evalRhs F ρf (.prim (.arr op) args) = .trap ∧
@@ -1281,7 +1281,7 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
         jUniqs jDuns strictCtor0 ∧
       ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
   obtain ⟨hprimC, Γ₁, allCD, hneed, htcD, _, hEq'⟩ := DeepCtx.primStepDeep_ctx hc
-  rcases arr_step st.flat hx hprimC with hstuck | ⟨hft, hot⟩ |
+  rcases arr_step_base st.flat hx hbase hprimC with hstuck | ⟨hft, hot⟩ |
       ⟨w, v, H', owned', hw, hev, flat', hreach, _⟩
   · exact Or.inl hstuck
   · exact Or.inr (Or.inl ⟨hft, hot⟩)
@@ -1293,12 +1293,15 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
     have hsigArgs : (primSig F.ctors (.arr op) args.length nc).args = (arrSig op).args := rfl
     have hsigRel : (primSig F.ctors (.arr op) args.length nc).release = (arrSig op).release := rfl
     have hsigRes : (primSig F.ctors (.arr op) args.length nc).result =
-        ((arrSig op).uniqueIf (ctor0Valid F.ctors (Fir.arrInfo 0))).result := rfl
+        ((arrSig op).uniqueIf (ctor0Valid F.ctors (Fir.arrInfo 0))).result := by
+      rw [primSig_arr _ _ hbase]
+    have hps : primSig F.ctors (.arr op) args.length nc =
+        (arrSig op).uniqueIf (ctor0Valid F.ctors (Fir.arrInfo 0)) := primSig_arr _ _ hbase
     have hav := Ctx.needArgs_avail hneed
     obtain ⟨vs, ws, hvs, hws, _⟩ := needArgs_sem st.flat.den hav
     let lc := Fir.listCtors F.ctors F.known
     have hownEv : evalArr H op vs lc = .ok (v, H') := by
-      rw [evalRhs_arr, hvs] at hev
+      rw [evalRhs_arr_base _ _ _ hbase, hvs] at hev
       simpa [Result.ofOption, lc] using hev
     rw [hsigArgs] at htcC htcD
     obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htcC
@@ -1385,12 +1388,12 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
         · -- `val u`: `size`/`ofLimbs` give `.imm` (contradicts `hnim`); `toList`/`get` erase `x` from `dun`!
           rcases hu with ⟨rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, _, _, _, _, _⟩ | ⟨rfl, _, _⟩
           · rw [hΓ'Eq] at hnim
-            simp [primSig, arrSig, PrimSig.uniqueIf, DeepCtx.setImmDun, Ctx.isImm,
+            simp [hps, arrSig, PrimSig.uniqueIf, DeepCtx.setImmDun, Ctx.isImm,
               Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert, Src.NatMap.contains,
               Src.NatMap.get?_insert] at hnim
           · -- `toList`: `result = .fresh false` ⇒ `Γ' = Γ₃.addOwn x 1`, `Γ₃ = Γ₃a.clearNonImmDun`, so `Γ'.isDun x` ⇒ `Γ'.ctx.isImm x`!
             rw [hΓ'Eq] at hdx hnim
-            simp only [primSig, arrSig, PrimSig.uniqueIf, Bool.false_and, DeepCtx.addOwn,
+            simp only [hps, arrSig, PrimSig.uniqueIf, Bool.false_and, DeepCtx.addOwn,
               Γ₃, DeepCtx.arrOpMayShareRead, ↓reduceIte] at hdx hnim
             have himX := ((DeepCtx.clearNonImmDun_ctx Γ₃a).2 x).mp hdx |>.1
             change Γ₃a.ctx.isImm x = true at himX
@@ -1398,12 +1401,12 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
             rw [hctxImm, himX] at hnim; cases hnim
           · -- `get`: `result = .borrowed _` ⇒ `Γ' = Γ₃.setBorrow x` ⇒ `Γ₃.isDun x = true`, impossible since `x ∉ live`!
             rw [hΓ'Eq] at hdx
-            simp only [primSig, arrSig, PrimSig.uniqueIf, DeepCtx.setBorrow, Γ₃, Γ₃a,
+            simp only [hps, arrSig, PrimSig.uniqueIf, DeepCtx.setBorrow, Γ₃, Γ₃a,
               DeepCtx.arrOpMayShareRead, Bool.false_eq_true, ↓reduceIte] at hdx
             have hx0 := hsub1 x hdx
             rw [st.not_isDun_of_fresh hx] at hx0; cases hx0
           · rw [hΓ'Eq] at hnim
-            simp [primSig, arrSig, PrimSig.uniqueIf, DeepCtx.setImmDun, Ctx.isImm,
+            simp [hps, arrSig, PrimSig.uniqueIf, DeepCtx.setImmDun, Ctx.isImm,
               Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert, Src.NatMap.contains,
               Src.NatMap.get?_insert] at hnim
       | list ps =>
@@ -1444,7 +1447,7 @@ theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat →
               (fun u hu k hk => husAvoid u hu k (Or.inl hk)) hall
             refine ⟨hpL, hcl0', hrIso, fun hdx hnim => ?_⟩
             rw [hΓ'Eq] at hdx hnim
-            simp only [primSig, arrSig, PrimSig.uniqueIf, Bool.false_and, DeepCtx.addOwn,
+            simp only [hps, arrSig, PrimSig.uniqueIf, Bool.false_and, DeepCtx.addOwn,
               Γ₃, DeepCtx.arrOpMayShareRead, ↓reduceIte] at hdx hnim
             have himX := ((DeepCtx.clearNonImmDun_ctx Γ₃a).2 x).mp hdx |>.1
             change Γ₃a.ctx.isImm x = true at himX
@@ -2526,5 +2529,95 @@ theorem deep_jump_body {functions : Signatures} {H : Heap nc} {external : Nat �
       have hdv0 := hDv v hvD
       refine ⟨v, by rw [entry.params]; exact hv, ?_⟩
       exact ⟨hdv0.1.sameRefs (fun l => by simpa using hrefs l), hdv0.2⟩
+
+
+/-- **An array primitive under `DeepCtx`, against the source's step**, in either mode:
+`deep_arr_step_base`, and for the big-`Nat` mode's `ofLimbs` `ofLimbs_step_true` on the flat state
+with the binding of a read-only primitive's natural (`deep_bind_readOnly`). -/
+theorem deep_arr_step {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
+    {live : List Var} {Γ Γ' : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
+    {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
+    {retUniq retDun : Bool} {F : Fir.Program} {iso : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
+    (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals jUniqs jDuns strictCtor0)
+    {x : Var} (hx : x ∉ live) {op : Src.ArrOp} {args : List Arg}
+    (hc : DeepCtx.primStepDeep Γ (.arr op) (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
+    Fir.evalRhs F ρf (.prim (.arr op) args) = .stuck ∨
+    (Fir.evalRhs F ρf (.prim (.arr op) args) = .trap ∧
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .trap) ∨
+    ∃ w v H' owned',
+      Fir.evalRhs F ρf (.prim (.arr op) args) = .ok w ∧
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .ok (v, H') ∧
+      DeepOwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals
+        jUniqs jDuns strictCtor0 ∧
+      ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
+  by_cases hbase : nc = false ∨ op ≠ .ofLimbs
+  · exact deep_arr_step_base st hx hbase hc
+  have hnc : nc = true := by
+    have h : ¬nc = false := fun h => hbase (Or.inl h)
+    simpa using h
+  have hop : op = .ofLimbs := Classical.byContradiction fun h => hbase (Or.inr h)
+  subst hnc hop
+  obtain ⟨hprimC, Γ₁, allCD, _, htcD, _, hEq'⟩ := DeepCtx.primStepDeep_ctx hc
+  rcases ofLimbs_step_true st.flat hx hprimC with hstuck | ⟨hft, hot⟩ |
+      ⟨w, v, H', owned', hw, hev, flat', hreach, _⟩
+  · exact Or.inl hstuck
+  · exact Or.inr (Or.inl ⟨hft, hot⟩)
+  rw [primSig_ofLimbs_true, takeConsumedDun_noConsume Γ args (by simp)] at htcD
+  simp only [Except.ok.injEq, Prod.mk.injEq] at htcD
+  obtain ⟨rfl, rfl⟩ := htcD
+  have hΓ'Eq : Γ' = (Γ.markImmDun [.read] args).addUniqOwn x := by
+    simpa [primSig_ofLimbs_true, DeepCtx.arrOpMayShareRead, DeepCtx.arrResultIsDun] using hEq'
+  have hPrimHeap : (H' = H ∧ ImmVal v) ∨ ∃ n, (v, H') = H.alloc .rc (Own.natBody n) := by
+    cases hvs : Own.evalArgs ρo args with
+    | none => simp [evalRhs_arrN, hvs, Result.ofOption, Result.bind] at hev
+    | some vs =>
+    let lc := Fir.listCtors F.ctors F.known
+    cases ht : Src.ArrOp.eval (Own.pmodel H lc) .ofLimbs (vs.map .val) with
+    | ok pv =>
+      cases pv with
+      | list ps =>
+        obtain ⟨hop, _⟩ := eval_list_vals ht
+        cases hop
+      | arr ps =>
+        obtain ⟨hres, _⟩ : ResultOrigin H lc .ofLimbs vs (.arr ps) := eval_origin ht
+        cases hres
+      | val u =>
+        obtain ⟨hnil, hu⟩ : ResultOrigin H lc .ofLimbs vs (.val u) := eval_origin ht
+        obtain ⟨n, rfl⟩ : ∃ n, u = .lit (.nat n) := by
+          rcases hu with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, hn⟩
+          · cases h
+          · cases h
+          · cases h
+          · exact hn
+        have hev0 : evalArr H .ofLimbs vs lc = .ok (.lit (.nat n), H) := by
+          rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+        have hcomp : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr .ofLimbs) args) =
+            .ok (placeNat H n) := by
+          rw [evalRhs_arrN, hvs]
+          change evalArrN H .ofLimbs vs lc = _
+          rw [evalArrN_ofLimbs_true, hev0]
+        have hp : placeNat H n = (v, H') := Result.ok.inj (hcomp.symm.trans hev)
+        by_cases hlt : n < natCellMin
+        · simp only [placeNat, hlt, ↓reduceIte, Prod.mk.injEq] at hp
+          obtain ⟨rfl, rfl⟩ := hp
+          exact Or.inl ⟨rfl, fun _ h => by cases h⟩
+        · simp only [placeNat, hlt, ↓reduceIte] at hp
+          exact Or.inr ⟨n, hp.symm⟩
+    | _ =>
+      rw [evalRhs_arrN, hvs] at hev
+      change evalArrN H .ofLimbs vs lc = _ at hev
+      rw [evalArrN_ofLimbs_true] at hev
+      unfold evalArr at hev
+      rw [ht] at hev
+      simp at hev
+  obtain ⟨v₁, H₁, owned₁, hev₁, st₁, hreach₁, hiso₁⟩ :=
+    deep_bind_readOnly st hx { args := [.read], result := .fresh true, release := false } hev flat'
+      hreach hΓ'Eq (Or.inr rfl) hPrimHeap
+  exact Or.inr (Or.inr ⟨w, v₁, H₁, owned₁, hw, hev₁, st₁, hreach₁, hiso₁⟩)
 
 end IxCC.Own.Plain
