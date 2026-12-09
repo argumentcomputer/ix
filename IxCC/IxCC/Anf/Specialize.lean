@@ -22,7 +22,10 @@ mask. At each such call site the pass
    which determines its body and free variables), and `hole k` for an
    unmasked parameter or an abstracted value. A specialisation this run
    made with an equal key is shared when it is exactly the one this site
-   would build (same arity, same body calling itself);
+   would build (same arity, same body calling itself); any other global
+   holding the key (an input global, from an earlier invocation, or one
+   of this run's that differs) leaves the site alone, so no two globals
+   share a key;
 3. otherwise creates the specialisation: parameters are the holes;
    a prologue rebuilds the known definitions (a copy of each needed
    binding, in their original order), then `g`'s body follows with each
@@ -437,9 +440,9 @@ def buildSpec (src : Program) (defs : Src.NatMap Def) (t : Trees) (roots : List 
     | _ => .many
   return { key, ps, result := gd.result, body := binds pro body }
 
-/-- The specialisation for a site, shared with an equal-keyed global that is
-exactly what this site builds, created otherwise; `none` when no masked
-argument is known. -/
+/-- The specialisation for a site, shared with an equal-keyed global of this run
+that is exactly what this site builds, created when no global holds its key;
+`none` when no masked argument is known or another global holds the key. -/
 def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap Def) (d : Nat)
     (g : GlobalId) (gd : GDef) (mask : List Bool) (as : List Atom) :
     M (Option (GlobalId × List Atom)) := do
@@ -454,13 +457,17 @@ def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap 
   let key := Key.GKey.spec gd.key keys
   let st ← get
   let args := siteArgs t d as
-  let create := do
-    let s := st.prog.size
-    let spec ← liftM (buildSpec src defs t roots g gd key s)
-    let gs := st.prog.globalList.map (fun (p : GlobalId × GDef) => p.2)
-    set { st with prog := st.prog.withGlobals (gs ++ [spec]),
-                  specs := st.specs + 1 }
-    return some (s, args)
+  -- a key some global already holds is never given to a second one (global
+  -- keys stay distinct, `WellScoped`): such a site keeps its call
+  let create :=
+    if st.prog.globalList.any (fun (_, gd') => decide (gd'.key = key)) then pure none
+    else do
+      let s := st.prog.size
+      let spec ← liftM (buildSpec src defs t roots g gd key s)
+      let gs := st.prog.globalList.map (fun (p : GlobalId × GDef) => p.2)
+      set { st with prog := st.prog.withGlobals (gs ++ [spec]),
+                    specs := st.specs + 1 }
+      return some (s, args)
   -- a specialisation this run made with this key is shared when it is exactly
   -- the one this site would build (same arity and body, calling itself); the
   -- input's globals never are (a later caller's rewrite may change them)

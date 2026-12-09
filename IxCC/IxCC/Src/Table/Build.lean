@@ -167,15 +167,16 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
           resolve := resolve.insert f entry
           stats := { stats with wordAccepted := stats.wordAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
-  -- array: pinned `Array` operation proposals (`checkArrayOp`).
-  for prop in hints do
-    if prop.kind != .array then continue
-    match arrayProposal p index prop with
-    | .ok (f, entry) =>
-      if (resolve.get? f).isNone then
-        resolve := resolve.insert f entry
-        stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
-    | .error msg => diags := diags.push (hintDiag prop msg)
+  -- array: pinned `Array` operation proposals (`checkArrayOp`), on the routes that lower arrays.
+  if cfg.autoArrays || cfg.arrayHints then
+    for prop in hints do
+      if prop.kind != .array then continue
+      match arrayProposal p index prop with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
   -- autoArrays: pinned `Array` primitives present in the closure (when enabled by `cfg.autoArrays`).
   if cfg.autoArrays then
     for c in [0:n] do

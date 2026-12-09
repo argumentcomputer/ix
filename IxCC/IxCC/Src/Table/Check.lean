@@ -28,8 +28,16 @@ structure Config where
   theorem-free array entries, and only the immortal producer (`--rc off`) writes none. It gates the
   producer only: the certificate reader (`Table.ofCert`) and the validator (`Table.validate`)
   accept a theorem-free array entry whatever it says. The certified levels refuse a root that
-  reaches one (shape and grounding checks). -/
+  reaches one (shape and grounding checks). It also gates the sidecar's `array` proposals
+  (see `arrayHints`). -/
   autoArrays : Bool := false
+  /-- Whether `Table.build` accepts the sidecar's `array` proposals (pinned `Array` operations with
+  their stored equations) when `autoArrays` is off. Off by default: an `array` entry makes erasure
+  lower `Array` natively, which needs `Array.mk`'s entry (added only under `autoArrays`) and the
+  array-admitting Fir lowering (`Fir.lowerArr`), so the routes that build with the default
+  configuration (the immortal route and the `Rt.lowerRep` array route) need an array-free table,
+  whatever array equations `ix compile` wrote into the sidecar. -/
+  arrayHints : Bool := false
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256
   /-- Optional project-local pins for `IxCC.BigNat.LimbOps` (F6l). -/
