@@ -22,9 +22,54 @@
       "lean_name": "Ix.Kernel.byteCrumbs4"
     },
     {
+      "address": "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2",
+      "intrinsic": "ixvm.bytes.digest_to_stream",
+      "lean_name": "IxCCAiur.IxVM.Wire.digestWordsToByteList"
+    },
+    {
       "address": "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f",
       "intrinsic": "ixvm.bytes.digest_words_eq",
       "lean_name": "IxCCAiur.IxVM.Wire.digestWordsEq"
+    },
+    {
+      "address": "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864",
+      "intrinsic": "ixvm.bytes.prepend_digest",
+      "lean_name": "IxCCAiur.IxVM.Wire.prependDigestWords"
+    },
+    {
+      "address": "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126",
+      "intrinsic": "ixvm.codec.read_addr32",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseAddrWords"
+    },
+    {
+      "address": "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2",
+      "intrinsic": "ixvm.codec.read_bytes_slice",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseBytesN"
+    },
+    {
+      "address": "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8",
+      "intrinsic": "ixvm.codec.read_tag0",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN0"
+    },
+    {
+      "address": "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0",
+      "intrinsic": "ixvm.codec.read_tag2",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN2"
+    },
+    {
+      "address": "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83",
+      "intrinsic": "ixvm.codec.read_tag4",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN4"
+    },
+    {
+      "address": "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0",
+      "intrinsic": "ixvm.codec.skip_bytes_n",
+      "lean_name": "IxCCAiur.IxVM.Wire.skipBytesN"
+    },
+    {
+      "address": "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c",
+      "intrinsic": "ixvm.codec.write_u32_le",
+      "lean_name": "IxCCAiur.IxVM.Wire.prependWordLE"
     },
     {
       "address": "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171",

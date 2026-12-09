@@ -72,6 +72,7 @@ private def passingCutover : CertifiedCutoverReport where
   ptrEqCtorBoundedOk := true
   guessesCompleteOk := true
   bytesPrimWorldOk := true
+  codecPrimWorldOk := true
   noRecursivePtrEqWrapsOk := true
 
 private def refused (r : CertifiedCutoverReport) (reason : String) : Bool :=
@@ -91,6 +92,7 @@ private def strictRefused (r : CertifiedCutoverReport) (reason : String) : Bool 
 #guard refused { passingCutover with paramsAliasOk := false } "checkParamsAliasWorldStrict"
 #guard refused { passingCutover with frontPureVerifyRootNameOk := false } "h3:rootNameVerify"
 #guard refused { passingCutover with bytesPrimWorldOk := false } "checkBytesPrimWorld"
+#guard refused { passingCutover with codecPrimWorldOk := false } "checkCodecPrimWorld"
 #guard refused { passingCutover with noRecursivePtrEqWrapsOk := false } "noRecursivePtrEqWraps"
 #guard refused { passingCutover with certifiedBindingsAllowlistOk := false } "certifiedBindingsAllowlist"
 #guard strictRefused { passingCutover with certifiedBindingsAllowlistOk := false } "certifiedBindingsAllowlist"

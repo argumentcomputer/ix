@@ -4426,6 +4426,23 @@ def appendParamsEntryFns (desc : ParamsEntry.ParamsDesc) (entryLocal : String)
   { lp with
     program := { lp.program with functions := lp.program.functions ++ freshFns } }
 
+/-- Append the 5 certified Stage-A stream `ParamsEntry` readers and `paramsEntryStreamFn` to `lp`
+without modifying any existing function in `lp.program.functions` (preserving `hRunSubStream`). -/
+def appendParamsStreamEntryFns (desc : ParamsEntry.ParamsDesc) (entryLocal : String)
+    (root : Fir.FunId) (lp : TypedLower.LoweredProgram) : TypedLower.LoweredProgram :=
+  let extraFns : List Fn := [
+    ParamsEntry.checkU32Fn,
+    ParamsEntry.readDigestFn desc,
+    ParamsEntry.readKeyedBytesStreamFn desc,
+    ParamsEntry.readKeyedTagsFn desc,
+    ParamsEntry.readParamsStreamFn desc,
+    ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root)
+  ]
+  let existingNames := lp.program.functions.map (·.name)
+  let freshFns := extraFns.filter fun f => !existingNames.contains f.name
+  { lp with
+    program := { lp.program with functions := lp.program.functions ++ freshFns } }
+
 /-- Return all function IDs whose `Fir.Code` body differs between `P1` and `P2` (or exists
 in only one of them). -/
 def firProgramBodiesChanged (P1 P2 : Fir.Program) : List Fir.FunId :=
@@ -4530,65 +4547,137 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
     (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none)
-    (entryRoot? : Option String := none) :
+    (entryRoot? : Option String := none)
+    (streamElim : Bool := false) :
     Except String TypedOptsTrace := do
   let (lpC, byteListElimFired, opaqueContainerElimFired,
        nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds) ←
-    if certifiedLink then do
-      let fns0 := lowered0.program.functions
-      let enums0 := lowered0.program.enums
-      (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
-        fns0 enums0
-        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
-        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
-      let nonFieldBindings :=
-        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
-          fns0 enums0).filter
-          fun b => match b.op with
-            | .field _ => false
-            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-            | .blake3 _ => compression.linkBlake3
-            | .witness _ => compression.witnessIO
-      (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
-        fns0 enums0).mapError (· ++ diagTail)
-      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
-        fns0 enums0
-      (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-        fns0 enums0 (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
-      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-        fns0 enums0
-      (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
-        fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
-      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-        fns0 enums0 (splitTagToU32 := true)
-      (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
-        fns0 enums0).mapError (· ++ diagTail)
-      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
-        fns0 enums0
-      let cCfg : CompressionIntrinsics.CompressionConfig :=
-        { bindings := nonFieldBindings
-          enums := enums0
-          enableField := false
-          enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
-          enableBlake3 := compression.linkBlake3
-          enableWitnessIO := compression.witnessIO
-          inlineOps := false
-          pruneRoots := none }
-      let kCfg : KernelPrimLink.KernelPrimConfig :=
-        { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
-      let bCfg : BytesPrimLink.BytesPrimConfig :=
-        { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
-      let codCfg : CodecPrimLink.CodecPrimConfig :=
-        { bindings := codBinds, enums := enums0, splitTagToU32 := true,
-          inlineOps := false, pruneRoots := none }
-      let contCfg : ContainerPrimLink.ContainerPrimConfig :=
-        { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
-      let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
-      let lpC : TypedLower.LoweredProgram :=
-        { lowered0 with
-          program := { lowered0.program with functions := fnsLinked }
-          tier := lowered0.tier }
-      pure (lpC, false, false, nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
+    if certifiedLink then
+      match streamElim with
+      | false => do
+        let fns0 := lowered0.program.functions
+        let enums0 := lowered0.program.enums
+        (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+          fns0 enums0
+          (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+          compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+        let nonFieldBindings :=
+          (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+            fns0 enums0).filter
+            fun b => match b.op with
+              | .field _ => false
+              | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+              | .blake3 _ => compression.linkBlake3
+              | .witness _ => compression.witnessIO
+        (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+          fns0 enums0).mapError (· ++ diagTail)
+        let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+          fns0 enums0
+        (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+          fns0 enums0 (allowPinnedSource := entryRoot?.isSome)
+          (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+        let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+          fns0 enums0 (useIxvmStreamAdapters := true)
+        (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+          fns0 enums0 (splitTagToU32 := true)
+          (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+        let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+          fns0 enums0 (splitTagToU32 := true) (useIxvmStreamAdapters := true)
+        (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+          fns0 enums0).mapError (· ++ diagTail)
+        let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+          fns0 enums0
+        let cCfg : CompressionIntrinsics.CompressionConfig :=
+          { bindings := nonFieldBindings
+            enums := enums0
+            enableField := false
+            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableBlake3 := compression.linkBlake3
+            enableWitnessIO := compression.witnessIO
+            inlineOps := false
+            pruneRoots := none }
+        let kCfg : KernelPrimLink.KernelPrimConfig :=
+          { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+        let bCfg : BytesPrimLink.BytesPrimConfig :=
+          { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none,
+            useIxvmStreamAdapters := true }
+        let codCfg : CodecPrimLink.CodecPrimConfig :=
+          { bindings := codBinds, enums := enums0, splitTagToU32 := true,
+            useIxvmStreamAdapters := true, inlineOps := false, pruneRoots := none }
+        let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+          { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+        let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
+        let lpC : TypedLower.LoweredProgram :=
+          { lowered0 with
+            program := { lowered0.program with functions := fnsLinked }
+            tier := lowered0.tier }
+        pure (lpC, false, false, nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
+      | true => do
+        match paramsAppend? with
+        | none =>
+          throw ("stream-elim: certified --stream-elim requires --params-entry" ++ diagTail)
+        | some (desc, _, _) =>
+          if !CompressionIntrinsics.canElimByteList desc.byteListDesc lowered0.program then
+            throw (s!"stream-elim: canElimByteList failed closed for {desc.byteListDesc.enumName}" ++ diagTail)
+          else do
+            let prog1 := CompressionIntrinsics.rewriteByteListProgram desc.byteListDesc lowered0.program
+            let fns0 := prog1.functions
+            let enums0 := prog1.enums
+            (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+              fns0 enums0
+              (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+              compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+            let nonFieldBindings :=
+              (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+                fns0 enums0).filter
+                fun b => match b.op with
+                  | .field _ => false
+                  | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                  | .blake3 _ => compression.linkBlake3
+                  | .witness _ => compression.witnessIO
+            (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+              fns0 enums0).mapError (· ++ diagTail)
+            let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              fns0 enums0
+            (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+              fns0 enums0 (allowPinnedSource := entryRoot?.isSome)
+              (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+            let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              fns0 enums0 (useIxvmStreamAdapters := true)
+            (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+              fns0 enums0 (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+            let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              fns0 enums0 (splitTagToU32 := true) (useIxvmStreamAdapters := true)
+            (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+              fns0 enums0).mapError (· ++ diagTail)
+            let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              fns0 enums0
+            let cCfg : CompressionIntrinsics.CompressionConfig :=
+              { bindings := nonFieldBindings
+                enums := enums0
+                enableField := false
+                enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+                enableBlake3 := compression.linkBlake3
+                enableWitnessIO := compression.witnessIO
+                inlineOps := false
+                pruneRoots := none }
+            let kCfg : KernelPrimLink.KernelPrimConfig :=
+              { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+            let bCfg : BytesPrimLink.BytesPrimConfig :=
+              { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none,
+                useIxvmStreamAdapters := true }
+            let codCfg : CodecPrimLink.CodecPrimConfig :=
+              { bindings := codBinds, enums := enums0, splitTagToU32 := true,
+                useIxvmStreamAdapters := true, inlineOps := false, pruneRoots := none }
+            let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+              { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+            let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
+            let lpC : TypedLower.LoweredProgram :=
+              { lowered0 with
+                program := { prog1 with functions := fnsLinked }
+                tier := lowered0.tier }
+            pure (lpC, true, false, nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
     else do
       (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
         lowered0.program.functions lowered0.program.enums
@@ -4683,7 +4772,10 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
   let (lpRun, entryRootOverride?) : TypedLower.LoweredProgram × Option String :=
     match paramsAppend? with
     | some (desc, entryLocal, root) =>
-      (appendParamsEntryFns desc entryLocal root lpC, some entryLocal)
+      let lpApp :=
+        if byteListElimFired then appendParamsStreamEntryFns desc entryLocal root lpC
+        else appendParamsEntryFns desc entryLocal root lpC
+      (lpApp, some entryLocal)
     | none => (lpC, entryRoot?)
   let lowered := applyPostPrimOpts src P i resolvedSched lpRun
     inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted entryRootOverride?
@@ -7373,22 +7465,21 @@ def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
 /-! ## S6 Certified Cutover Helpers (`--certified-build` + `--params-entry`) -/
 
 /-- Intrinsic prefixes incompatible with `--certified-link` / `--certified-build` (where
-whole-program `ByteList → Bytes::Stream` and opaque-container `&D<id> → &ContainerPrim::*`
-type erasure are disabled to preserve `hRunSub` and `hRunTier`):
-- `ixvm.bytes.{digest_to_stream,prepend_digest,addr_to_stream,u64_to_stream,u64_from_stream}`
-  require post-erasure `Bytes::Stream` signatures and fail closed without erasure;
+opaque-container `&D<id> → &ContainerPrim::*` type erasure and uncertified codec writers are
+disabled to preserve `hRunSub` and `hRunTier`):
+- `ixvm.bytes.{addr_to_stream,bytes_eq_8,u64_to_le,u64_from_le,u64_to_stream,u64_from_stream}`
+  are not in the certified binding set;
 - `ixvm.map.*` and `ixvm.table.idx16_*` require whole-program opaque-container type rewriting;
-- `ixvm.codec.*` would incur `O(N²)` per-token `DataByteList ↔ Bytes::Stream` round-trips
-  without `ByteList → Bytes::Stream` erasure, whereas pure Lean `Wire`/`IxonWire` codec bodies
-  lower natively on `D<bytes>` in `O(1)` per byte with zero extra intrinsic obligations.
+- `ixvm.codec.{read_u64_le,write_tag0,write_tag4}` are uncertified (`write_tag0`/`write_tag4`
+  receive BigNat-promoted `List UInt64` values and account for <0.1% of rows).
 
-Retains all certified `DataByteList`- and `DigestWords`-compatible intrinsics
-(`blake3.hash`, `blake3.hash_words`, `blake3.hash_leaf33`, `blake3.hash_node65`,
-`ixvm.bytes.digest_words_eq`, `ixvm.bytes.byte_crumbs4`, and `ixvm.prim.*`). -/
+Retains all 32 certified bindings: the 23 core bindings (`blake3.hash`, `blake3.hash_words`,
+`blake3.hash_leaf33`, `blake3.hash_node65`, `ixvm.bytes.digest_words_eq`,
+`ixvm.bytes.byte_crumbs4`, and all 17 `ixvm.prim.*`) plus the 9 Stage B codec/bytes bindings
+(`ixvm.bytes.{digest_to_stream,prepend_digest}`,
+`ixvm.codec.{read_tag0,read_tag2,read_tag4,read_addr32,read_bytes_slice,skip_bytes_n,write_u32_le}`). -/
 def uncertifiedTypeErasureIntrinsics : List String :=
-  [ "ixvm.bytes.digest_to_stream"
-  , "ixvm.bytes.prepend_digest"
-  , "ixvm.bytes.addr_to_stream"
+  [ "ixvm.bytes.addr_to_stream"
   , "ixvm.bytes.bytes_eq_8"
   , "ixvm.bytes.u64_to_le"
   , "ixvm.bytes.u64_from_le"
@@ -7396,7 +7487,9 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.bytes.u64_from_stream"
   , "ixvm.map."
   , "ixvm.table.idx16_"
-  , "ixvm.codec."
+  , "ixvm.codec.read_u64_le"
+  , "ixvm.codec.write_tag0"
+  , "ixvm.codec.write_tag4"
   , "goldilocks."
   , "ixvm.io."
   , "stark.io."
@@ -7633,7 +7726,8 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
     (inlineFuse : Bool) (partialEval : Bool) (fieldLower : Bool)
     (fieldTarget : FieldTarget) (compression : CompressionOptions)
     (constFold : Bool) (partialEvalTargeted : Bool)
-    (certifiedLink : Bool) (paramsEntry : Bool) : Except String TypedLoweredResult := do
+    (certifiedLink : Bool) (paramsEntry : Bool)
+    (streamElim : Bool := false) : Except String TypedLoweredResult := do
   let workRes :=
     if constFold then
       let folded := ConstFoldProof.constFoldProg PBase cert
@@ -7663,7 +7757,7 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
-    certifiedLink paramsAppend?
+    certifiedLink paramsAppend? none streamElim
   let lowered := optsTrace.lowered
   let aliasSpec ← resolveAliasSpec lowered i compression paramsEntryName?
   let entry := aliasSpec.entry
@@ -7711,7 +7805,8 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
     (constFold : Bool := false)
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
-    (paramsEntry : Bool := false) : Except String TypedLoweredResult :=
+    (paramsEntry : Bool := false)
+    (streamElim : Bool := false) : Except String TypedLoweredResult :=
   let resolvedSched0 := resolveSchedule src P sched
   let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
   let feRes : FuelErase.FuelEraseResult :=
@@ -7753,7 +7848,7 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
   lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
     PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms certRes.1 shapeAccepted0 shapeDiag
     inlineFuse partialEval fieldLower fieldTarget compression constFold
-    partialEvalTargeted certifiedLink paramsEntry
+    partialEvalTargeted certifiedLink paramsEntry streamElim
 
 /-- `linkTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
 inference when `paramsEntry = true`. -/
@@ -7769,9 +7864,10 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
     (constFold : Bool := false)
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
-    (paramsEntry : Bool := false) : Except String TypedLinked := do
+    (paramsEntry : Bool := false)
+    (streamElim : Bool := false) : Except String TypedLinked := do
   let res ← lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry streamElim
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -8476,6 +8572,41 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert
       simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         appendParamsEntryFns]
 
+private theorem applyTypedOptsCheckedWithTrace_certified_cert_stream
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {diagTail : String} {partialEvalTargeted : Bool}
+    {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
+    {tr : TypedOptsTrace}
+    (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+      inlineFuse false false fieldTarget false compression diagTail partialEvalTargeted
+      true paramsAppend? none true = .ok tr) :
+    tr.lowered.cert = lowered0.cert ∧ tr.byteListElimFired = true := by
+  unfold applyTypedOptsCheckedWithTrace at h
+  simp only [↓reduceIte] at h
+  rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h; cases h
+  · dsimp only at h
+    cases hCan : CompressionIntrinsics.canElimByteList desc.byteListDesc lowered0.program with
+    | false =>
+      simp only [hCan, Bool.not_false, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+    | true =>
+      simp only [hCan, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
+      obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
+      obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+      obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+      obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+      dsimp only [bind, Except.bind, pure, Except.pure] at h5
+      cases h5
+      refine ⟨?_, rfl⟩
+      cases inlineFuse <;>
+        simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+          appendParamsStreamEntryFns]
+
 /-- **Driver → `LinkPasses.certifiedLinkFns` Unbound-Function Preservation (`S5-15`):**
 Because `applyTypedOptsCheckedWithTrace` (`certifiedLink = true`) directly invokes
 `LinkPasses.certifiedLinkFns`, every certified run preserves `lowered0.tier` (`hRunTier`) and
@@ -8521,10 +8652,11 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
               lowered0.program.functions lowered0.program.enums).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums).map
+              lowered0.program.functions lowered0.program.enums (useIxvmStreamAdapters := true)).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).map
@@ -8551,14 +8683,17 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
             enums := lowered0.program.enums
             pruneRoots := none }
           { bindings := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums
+              lowered0.program.functions lowered0.program.enums (useIxvmStreamAdapters := true)
             inlineOps := false
             enums := lowered0.program.enums
-            pruneRoots := none }
+            pruneRoots := none
+            useIxvmStreamAdapters := true }
           { bindings := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)
             enums := lowered0.program.enums
             splitTagToU32 := true
+            useIxvmStreamAdapters := true
             inlineOps := false
             pruneRoots := none }
           { bindings := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
@@ -8777,6 +8912,82 @@ theorem linkTypedWithEnv_certified_low
       BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
         l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) :=
   linkTypedWithEnv_certified_low_opt h
+
+private theorem lowerTypedWithEnvTail_certified_low_stream
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PSplit PBase : Fir.Program} {deadJpsErased splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {inlineFuse : Bool} {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true true = .ok res) :
+    res.firInput = P ∧
+    res.byteListElimFired = true ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnvTail at h
+  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
+  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨hcert1, hElim⟩ := applyTypedOptsCheckedWithTrace_certified_cert_stream htr
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  exact ⟨rfl, hElim, lowered0, rfl, by
+    rw [hcert1, hcert0]
+    simp only [↓reduceIte] at hlow0 ⊢
+    exact hlow0⟩
+
+/-- Any certified Stage-A (`streamElim = true`) `--params-entry` `TypedLoweredResult` returned by
+`Driver.lowerTypedWithEnv` formally discharges `res.firInput = P`, `res.byteListElimFired = true`,
+`hRaw`, and `hlow` on `{ res.firWork with exports := [] }`. -/
+theorem lowerTypedWithEnv_certified_low_stream
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true = .ok res) :
+    res.firInput = P ∧
+    res.byteListElimFired = true ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_certified_low_stream h
+
+/-- Any certified Stage-A (`streamElim = true`) `--params-entry` `TypedLinked` returned by
+`Driver.linkTypedWithEnv` formally discharges `l.firInput = P`, `l.byteListElimFired = true`,
+`hRaw`, and `hlow` on `{ l.firWork with exports := [] }`. -/
+theorem linkTypedWithEnv_certified_low_stream
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {inlineFuse : Bool} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true = .ok l) :
+    l.firInput = P ∧
+    l.byteListElimFired = true ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_low_stream hRes
 
 private theorem runDeadFieldEraseWithPred_step (P : Fir.Program)
     (protectedFuns : Std.HashSet Fir.FunId) :

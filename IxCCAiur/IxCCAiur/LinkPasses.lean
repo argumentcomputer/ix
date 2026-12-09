@@ -304,8 +304,9 @@ end
 theorem lowerBytesPrimFn_unbound_noInline
     (bindings : List BytesPrimLink.BytesPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    BytesPrimLink.lowerBytesPrimFn bindings false g enums = g := by
+    BytesPrimLink.lowerBytesPrimFn bindings false g enums useIxvmStreamAdapters = g := by
   unfold BytesPrimLink.lowerBytesPrimFn
   rw [hunb, lowerBytesPrimExpr_noInline]
 
@@ -324,8 +325,13 @@ theorem mem_lowerBytesPrimOps_unbound
       unfold BytesPrimLink.activeBytesPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerBytesPrimFn_unbound_noInline
-      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums hfind
-    exact List.mem_map.mpr ⟨g, hg, heq⟩
+      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums cfg.useIxvmStreamAdapters hfind
+    have hmem : g ∈ fns.map (fun f => BytesPrimLink.lowerBytesPrimFn
+        (BytesPrimLink.activeBytesPrimBindings cfg) false f cfg.enums cfg.useIxvmStreamAdapters) :=
+      List.mem_map.mpr ⟨g, hg, heq⟩
+    split
+    · exact List.mem_append_left _ hmem
+    · exact hmem
 
 /-! ### 1.4 `CodecPrimLink` (`inlineOps = false`) -/
 
@@ -389,8 +395,9 @@ end
 theorem lowerCodecPrimFn_unbound_noInline
     (bindings : List CodecPrimLink.CodecPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : Bool)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 = g := by
+    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 useIxvmStreamAdapters = g := by
   unfold CodecPrimLink.lowerCodecPrimFn
   rw [hunb, lowerCodecPrimExpr_noInline]
 
@@ -410,7 +417,8 @@ theorem mem_lowerCodecPrimOps_unbound
       unfold CodecPrimLink.activeCodecPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerCodecPrimFn_unbound_noInline
-      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32 hfind
+      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32
+      cfg.useIxvmStreamAdapters hfind
     exact List.mem_map.mpr ⟨g, hg, heq⟩
 
 /-! ### 1.5 `ContainerPrimLink` (`inlineOps = false`) -/
@@ -589,6 +597,44 @@ theorem certifiedLinkFns_hRunSub
     obtain ⟨fid, hfid, hbn⟩ := hCont b hb
     exact (hunb fid hfid).1 (heq.symm.trans hbn)
 
+/-- **Stage-A `hRunSubStream` discharge (`certifiedLinkFns_hRunSubStream`)**: when every binding
+across the 5 linkers names `funName fid` for some `fid ∈ boundFids`, applying `certifiedLinkFns`
+to `fns.map (CompressionIntrinsics.rewriteByteListFn d)` preserves every unbound rewritten function
+`CompressionIntrinsics.rewriteByteListFn d g` verbatim. -/
+theorem certifiedLinkFns_hRunSubStream
+    {cCfg : CompressionIntrinsics.CompressionConfig}
+    {kCfg : KernelPrimLink.KernelPrimConfig}
+    {bCfg : BytesPrimLink.BytesPrimConfig}
+    {codCfg : CodecPrimLink.CodecPrimConfig}
+    {contCfg : ContainerPrimLink.ContainerPrimConfig}
+    {boundFids : List FunId} {d : WitnessIO.DataByteListDesc} {fns : List Fn}
+    (hComp : ∀ b ∈ cCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hKern : ∀ b ∈ kCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hBytes : ∀ b ∈ bCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hCodec : ∀ b ∈ codCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hCont : ∀ b ∈ contCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid) :
+    ∀ g ∈ fns, g.name ∉ boundFids.map funName →
+      CompressionIntrinsics.rewriteByteListFn d g ∈
+        certifiedLinkFns cCfg kCfg bCfg codCfg contCfg
+          (fns.map (CompressionIntrinsics.rewriteByteListFn d)) := by
+  intro g hg hunb
+  refine certifiedLinkFns_preserves_unbound (List.mem_map.mpr ⟨g, hg, rfl⟩) ?_ ?_ ?_ ?_ ?_
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hComp b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hKern b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hBytes b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hCodec b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hCont b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+
 end NoInlinePreservation
 
 /-! ## Section 2: Decidable `checkRunSub` Checker, Soundness & Diagnostics -/
@@ -662,6 +708,41 @@ def missingUnboundFns (lpOrig lpRun : TypedLower.LoweredProgram)
     (boundFids : List FunId) : List String :=
   (lpOrig.program.functions.filter fun g =>
     isUnboundFnNameB boundFids g.name && !fnMemB g lpRun.program.functions).map (·.name)
+
+/-- Decidable Stage-A check for `hRunSubStream`: every unbound function `g` of raw lowering
+`lpOrig` appears in post-linker `lpRun` as `CompressionIntrinsics.rewriteByteListFn d g`. -/
+def checkRunSubStream (lpOrig lpRun : TypedLower.LoweredProgram)
+    (d : WitnessIO.DataByteListDesc) (boundFids : List FunId) : Bool :=
+  let boundNames := boundFids.map funName
+  lpOrig.program.functions.all fun g =>
+    boundNames.contains g.name ||
+      fnMemB (CompressionIntrinsics.rewriteByteListFn d g) lpRun.program.functions
+
+/-- **Soundness of `checkRunSubStream`**: passing `checkRunSubStream` formally discharges
+Stage-A `hRunSubStream`. -/
+theorem runSubStream_of_checkRunSubStream {lpOrig lpRun : TypedLower.LoweredProgram}
+    {d : WitnessIO.DataByteListDesc} {boundFids : List FunId}
+    (h : checkRunSubStream lpOrig lpRun d boundFids = true) :
+    ∀ g ∈ lpOrig.program.functions,
+      g.name ∉ boundFids.map funName →
+      CompressionIntrinsics.rewriteByteListFn d g ∈ lpRun.program.functions := by
+  intro g hg hunb
+  have h1 := List.all_eq_true.mp h g hg
+  have hnot : (boundFids.map funName).contains g.name = false := by
+    cases hc : (boundFids.map funName).contains g.name with
+    | false => rfl
+    | true => exact False.elim (hunb (List.contains_iff_mem.mp hc))
+  simp only [hnot, Bool.false_or] at h1
+  exact mem_of_fnMemB h1
+
+/-- Diagnostic list of unbound functions from `lpOrig` whose `rewriteByteListFn d` image was
+mutated or dropped in `lpRun`. -/
+def missingUnboundFnsStream (lpOrig lpRun : TypedLower.LoweredProgram)
+    (d : WitnessIO.DataByteListDesc) (boundFids : List FunId) : List String :=
+  let boundNames := boundFids.map funName
+  (lpOrig.program.functions.filter fun g =>
+    !boundNames.contains g.name &&
+      !fnMemB (CompressionIntrinsics.rewriteByteListFn d g) lpRun.program.functions).map (·.name)
 
 end CheckRunSub
 
@@ -998,6 +1079,14 @@ def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
 /-- info: 'IxCC.AiurBackend.LinkPasses.runSub_of_checkRunSub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runSub_of_checkRunSub
+
+/-- info: 'IxCC.AiurBackend.LinkPasses.certifiedLinkFns_hRunSubStream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedLinkFns_hRunSubStream
+
+/-- info: 'IxCC.AiurBackend.LinkPasses.runSubStream_of_checkRunSubStream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms runSubStream_of_checkRunSubStream
 
 /-- info: 'IxCC.AiurBackend.LinkPasses.linkPasses_backward_gen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

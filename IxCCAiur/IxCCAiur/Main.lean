@@ -36,6 +36,7 @@ structure Options where
   execPackage : Bool := false
   typed : Bool := false
   inlineFuse : Bool := false
+  streamElim : Bool := false
   partialEval : Bool := false
   partialEvalTargeted : Bool := false
   fieldLower : Bool := false
@@ -50,6 +51,7 @@ structure Options where
   preset? : Option String := none
   typedExplicit : Bool := false
   inlineFuseExplicit : Bool := false
+  streamElimExplicit : Bool := false
   constFoldExplicit : Bool := false
   assertOkExplicit : Bool := false
   certifiedCompileExplicit : Bool := false
@@ -212,6 +214,9 @@ def finalizeOptions (o : Options) : Options :=
       if o.inlineFuseExplicit then o.inlineFuse
       else if isIxvmPreset then true
       else o.inlineFuse
+    let streamElim :=
+      if o.streamElimExplicit then o.streamElim
+      else isIxvmPreset && inlineFuse && paramsEntry
     let autoGroup := if isIxvmPreset then true else o.autoGroup
     let autoGroupPolicy :=
       if o.autoGroupPolicyExplicit then o.autoGroupPolicy
@@ -231,6 +236,7 @@ def finalizeOptions (o : Options) : Options :=
       certifiedWordPrimsOnly := certifiedWordPrimsOnly
       constFold := constFold
       inlineFuse := inlineFuse
+      streamElim := streamElim
       autoGroup := autoGroup
       autoGroupPolicy := autoGroupPolicy
       rowCap := rowCap
@@ -307,6 +313,8 @@ def parse : List String → Options → Except String Options
   | "--typed" :: rest, o => parse rest { o with typed := true, typedExplicit := true }
   | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true, inlineFuseExplicit := true }
   | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false, inlineFuseExplicit := true }
+  | "--stream-elim" :: rest, o => parse rest { o with streamElim := true, streamElimExplicit := true }
+  | "--no-stream-elim" :: rest, o => parse rest { o with streamElim := false, streamElimExplicit := true }
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
@@ -564,6 +572,8 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build without --params-entry forbids --const-fold (pass --params-entry or --uncertified); no package written"
   else if !o.paramsEntry && o.inlineFuse then
     some "ixcc-aiur: certified build without --params-entry forbids --inline-fuse (pass --params-entry or --uncertified); no package written"
+  else if o.streamElim && (!o.paramsEntry || !o.inlineFuse) then
+    some "ixcc-aiur: certified --stream-elim requires --params-entry and --inline-fuse (pass --no-stream-elim or --uncertified); no package written"
   else if o.assertOk then
     some "ixcc-aiur: certified build forbids --assert-ok (pass --uncertified for legacy assert-ok runs); no package written"
   else if o.bigNatProofFragment then
@@ -618,7 +628,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (ptrSlope : Nat := 0) (ptrSlack : Nat := 0) (romDepth : Nat := 0) (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
     (certifiedBindingsAllowlistCount? : Option Nat := none)
-    (certifiedBindingsAllowlistDigest? : Option String := none) : IO Unit := do
+    (certifiedBindingsAllowlistDigest? : Option String := none)
+    (byteListElim : Bool := false) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -640,6 +651,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some ok => pin.setObjVal! "ground_check_ok" ok
     | none => pin
   let pin := if paramsStreamEntry then pin.setObjVal! "params_stream_entry" true else pin
+  let pin := if byteListElim then pin.setObjVal! "byte_list_elim" true else pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
   let pin := match aggrEntry? with
@@ -664,6 +676,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
+    params_stream_entry {paramsStreamEntry}, byte_list_elim {byteListElim}, \
     fuel_erase_min {fuelEraseMin}, row_cap {showOptNat rowCap?}, \
     bind_slope {bindSlope}, bind_slack {bindSlack}, \
     static_hfuel_ok {showOptBool staticHfuelOk?}, \
@@ -1043,7 +1056,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
         else
           Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry
+            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim
       pure (linked, none, linked.firWork)
   if o.bigNatProofFragment then
     IO.println "big-nat: checked whole-program proof fragment"
@@ -1098,7 +1111,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
       some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
         (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot
-        o.constFold true true)
+        o.constFold true true o.streamElim)
     else none
   if let some cut := certRep? then
     let cr := cut.base
@@ -1118,7 +1131,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
       helpersSelfContained={cr.helpersSelfContainedOk}, \
       unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
-      blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
+      blake3World={cut.blake3WorldOk}, bytesWorld={cut.bytesPrimWorldOk}, codecWorld={cut.codecPrimWorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
       h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
       ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
@@ -1138,8 +1151,16 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.inlineFuse && !cr.runSubOk then
       if let some lpOrig := linked.loweredRaw? then
         let lpRun := linked.loweredPreFuse?.getD linked.lowered
-        let missing := LinkPasses.missingUnboundFns lpOrig lpRun linked.boundFunIds
+        let missing :=
+          match linked.byteListElimFired, linked.paramsDesc? with
+          | true, some desc => LinkPasses.missingUnboundFnsStream lpOrig lpRun desc.byteListDesc linked.boundFunIds
+          | _, _ => LinkPasses.missingUnboundFns lpOrig lpRun linked.boundFunIds
         IO.println s!"runSub-diag: missing unbound fns ({missing.length}): {missing.take 16}"
+    if o.inlineFuse && linked.byteListElimFired && !cut.unfusedBigLoweredWorldOk then
+      if let (some lpOrig, some lpRun, some desc, some root) :=
+          (linked.loweredRaw?, linked.loweredPreFuse?, linked.paramsDesc?, linked.firInput.exports[0]?) then
+        let entryWrappers := match linked.aliasSpec? with | some spec => [spec.entry] | none => []
+        IO.println s!"stageA-diag: {CertifiedBuild.diagnoseStreamElimStageAGate linked.prepared.environment.source entryWrappers lpOrig lpRun desc linked.boundFunIds root}"
     if !o.inlineFuse && !cut.unfusedBigLoweredWorldOk then
       if let some lpRaw := linked.loweredRaw? then
         let s := linked.prepared.environment.source
@@ -1352,10 +1373,12 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-      o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
+      (o.paramsStreamEntry || (linked.byteListElimFired && o.paramsEntry))
+      o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
       rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
       (if o.certifiedBuild then some certifiedAllowlist.length else none)
       certifiedBindingsAllowlistDigest?
+      (byteListElim := linked.byteListElimFired)
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1674,7 +1697,19 @@ private def parseSummary (argv : List String) :
   | .ok o => o.rowCap == some (2 ^ 39)
   | .error _ => false
 #guard match parse ["a.ixe", "--preset", "ixvm", "--no-inline-fuse"] {} with
-  | .ok o => o.inlineFuse == false && o.rowCap == none
+  | .ok o => o.inlineFuse == false && o.streamElim == false && o.rowCap == none
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm"] {} with
+  | .ok o => o.streamElim == true && (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--no-stream-elim"] {} with
+  | .ok o => o.streamElim == false && o.inlineFuse == true && (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--certified-build", "--stream-elim"] {} with
+  | .ok o => o.streamElim == true && (certifiedPolicyError? o).isSome
+  | .error _ => false
+#guard match parse ["a.ixe", "--certified-build", "--no-params-entry", "--stream-elim"] {} with
+  | .ok o => o.streamElim == true && (certifiedPolicyError? o).isSome
   | .error _ => false
 
 private def parseFuelEraseMin (argv : List String) : Option Nat :=
