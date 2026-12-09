@@ -413,6 +413,15 @@ def tier1Check (claim : Claim) (inp : Recheck.Input) (c : Recheck.Cert) (a : Rec
     | .ok abi => decide (abi = claim.abi)
     | .error _ => false
 
+/-- **The tier-1 check on the plain-RC route**: `tier1Check` with the combined check on the
+plain-RC artifact (`groundShapeCheckRc`). -/
+def tier1CheckRc (claim : Claim) (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (rc : Recheck.RcReplay.Artifact) (sc : SrcShape.Cert) : Bool :=
+  decide (inp.env.root = claim.env) && decide (inp.env.bindingAddress = some claim.roleTable) &&
+    match groundShapeCheckRc inp c rc sc claim.target with
+    | .ok abi => decide (abi = claim.abi)
+    | .error _ => false
+
 /-! ## Unified Extended Grounding Dispatchers (`S1-06`, `S1-07`)
 
 Production `Denotes`-free extended grounding dispatchers unifying:

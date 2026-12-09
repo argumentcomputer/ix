@@ -11,8 +11,7 @@ The roots `IxCCTests.Own.Budget.fanUnder` and `fanOver` each call forty-one of t
 twenty-one parts of at most two calls) with every `xᵢ` their `n`, and return the sum and `s` as a
 pair (so that the automatic policy selects plain RC): canonically 41 · 199 · 128 = 1,044,352
 captured tokens, within `Anf.maxCapturedWork` (2²⁰ = 1,048,576), and 41 · 200 · 128 = 1,049,600,
-past it. A liveness placement captures only the parameters: 1,033,856 and 1,039,104, both within
-it. Confirmed on 2026-11-13, after the shrink walk's `succBle` rule turned each `Nat.blt s m` into
+past it. Confirmed on 2026-11-13, after the shrink walk's `succBle` rule turned each `Nat.blt s m` into
 `natBlt` and changed both roots' objects and certificates: `tests-rc-certificate fresh` (in the
 `rc-native` check) reports `fanUnder`'s canonical captured work as 1,044,352 (admitted at that
 budget, refused at 1,044,351) and `fanOver`'s as 1,049,600 (refused at that budget). Admission now allows
