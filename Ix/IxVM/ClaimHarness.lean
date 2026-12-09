@@ -112,10 +112,16 @@ def withRoleTable (env : Ixon.Env) (bytes : ByteArray) : Except String Ixon.Env 
   return env
 
 /-- `env` with the default role table (`Ix.Kernel.Reader.defaultTable`) as its
+    role binding when it carries none (`withRoleTable`), without attaching
+    prover-side `IxVM.Model` witness data. -/
+def withDefaultRoleBindingVerify (env : Ixon.Env) : Except String Ixon.Env := do
+  if env.roleBinding.isSome then pure env
+  else withRoleTable env (← Ix.Kernel.Reader.defaultTableBytes)
+
+/-- `env` with the default role table (`Ix.Kernel.Reader.defaultTable`) as its
     role binding when it carries none (`withRoleTable`). -/
 def withDefaultRoleBinding (env : Ixon.Env) : Except String Ixon.Env := do
-  let env ← if env.roleBinding.isSome then pure env
-    else withRoleTable env (← Ix.Kernel.Reader.defaultTableBytes)
+  let env ← withDefaultRoleBindingVerify env
   -- the prover-side models of the mutual and nested blocks (witness only:
   -- `IxVM.Model`; neither `consts` nor any claim changes)
   IxVM.Model.attach env

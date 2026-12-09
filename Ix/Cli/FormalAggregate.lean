@@ -640,8 +640,8 @@ def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
   let some envPath := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some path := override.orElse (fun _ => (p.flag? "ixes").map (·.as! String)) | throw (IO.userError "aggregate requires --ixes")
-  let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile envPath))
-  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
+  let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
   let (view, counts) ← manifestOf env path
   return (env, view, counts)
 
@@ -1167,12 +1167,13 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
   | none, none => pure ((none : Option Ix.Claim), ([] : List Ixon.Env))
   | none, some _ => throw (IO.userError "--ixes requires --ixe")
   | some path, none => do
-    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile path))
-    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
-    let some subjects := IxVM.ClaimHarness.envCanonicalTree env | throw (IO.userError "empty environment")
+    let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile path))
+    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
+    let claimable := IxVM.ClaimHarness.claimableConsts env
+    let some subjects := Ix.AssumptionTree.canonical claimable | throw (IO.userError "empty environment")
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
-    let covered ← IO.ofExcept (auditAggregateConstants env statement)
+    let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
     if covered < env.consts.size then
       IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
         ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
