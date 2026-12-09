@@ -427,8 +427,8 @@ limits:
 | shaped | `verifyExeBytesShaped_sound_at`, `correctTodayShippedNoWrongAt_of_verifyExeBytesShaped`; arrays: `verifyExeBytesShapedT_sound_at` |
 | replay-only | `Exe.Cert.verifyExeBytes_sound_at` |
 
-`IxCC.verifyExeBytesCertified_sound_at` and `verifyExeBytesShapeChecked_sound_at`
-(`IxCC/VerifySound.lean`) also hold at any limits.
+`IxCC.verifyExeBytesCertified_sound_at`
+(`IxCC/VerifySound.lean`) also holds at any limits.
 
 The limits enter the conclusions only as the limits kernel admission and ingress ran at
 (`ClosureAccepted`, `Claim.kernelLimits`, `Admits`). Raising them admits more environments and

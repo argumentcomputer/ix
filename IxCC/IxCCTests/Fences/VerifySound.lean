@@ -87,12 +87,6 @@ import boundary (`IxCC.Tools.BuildGraph`). -/
 /-- info: 'IxCC.verifySoundObjExtCoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifySoundObjExtCoreWithAsserts_ok
 
-/-- info: 'IxCC.checkArtifactShape_ok' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.checkArtifactShape_ok
-
-/-- info: 'IxCC.checkReplayShape_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.checkReplayShape_ok
-
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesTyped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTyped_sound
 
@@ -102,17 +96,11 @@ import boundary (`IxCC.Tools.BuildGraph`). -/
 /-- info: 'IxCC.rcOpt_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.rcOpt_sound_of_neverWrong
 
-/-- info: 'IxCC.verifyExeBytesShapeChecked_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.verifyExeBytesShapeChecked_sound
-
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesTyped_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTyped_sound_at
 
 /-- info: 'IxCC.Exe.Cert.verifyExeBytes_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytes_sound_at
-
-/-- info: 'IxCC.verifyExeBytesShapeChecked_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.verifyExeBytesShapeChecked_sound_at
 
 /-- info: 'IxCC.verifyExeBytesCertified_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifyExeBytesCertified_sound_at
