@@ -3,6 +3,7 @@ import IxCC.Own.Plain.Proof.StackScope
 import IxCC.Own.Plain.Proof.CaptureIdentity
 import IxCC.Own.Plain.Proof.Results
 import IxCC.Fir.Proof.Env
+import IxCC.Own.Plain.Proof.Owned.DeepVal
 
 /-! # The induction invariant over a typing context
 

@@ -29,43 +29,11 @@ open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
 
-/-! ## Section 1: Closed-subtree isolation (`IsoClosed`, `IsoPreserved`) -/
+/-! ## Section 1: `IsoPreserved` (`PrivPreserved` under the deep proofs' name) -/
 
 /-- `PrivPreserved` under the name the deep-uniqueness proofs use. -/
 abbrev IsoPreserved (before after : Heap nc) (iso : Nat → Prop) : Prop :=
   PrivPreserved before after iso
-
-namespace IsoClosed
-
-/-- Disjointness of a `DeepUniqVal` subtree from any distinct taken value in `Balance`. -/
-theorem deepUniq_avoid_taken {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
-    {owned taken rest : List RVal} {v : RVal} {strictCtor0 : Bool}
-    (hb : Balance H external owned)
-    (hs : SameRefs owned (taken ++ rest))
-    (hd : DeepUniqVal ctors H external owned v strictCtor0)
-    (hvRest : ∀ l, v = .loc l → 0 < refsIn l rest) :
-    ∀ u, u ∈ taken → ∀ k, ReachFromVal H v k → u ≠ .loc k := by
-  intro u hu k hr hEq
-  subst hEq
-  cases hr with
-  | root hv =>
-    have hposT : 0 < refsIn k taken := refsIn_pos hu
-    have hposR : 0 < refsIn k rest := hvRest k hv
-    have hsK := hs k; rw [refsIn_append] at hsK
-    subst hv
-    obtain ⟨_, _, _, _, hrefs⟩ := hd.1
-    omega
-  | @step p rc m b _ _ hcp hmk =>
-    obtain ⟨bk, hck, _, _⟩ := hd.2 k (.step ‹_› hcp hmk)
-    have hdynK : dynCount H k = 1 := by simp [dynCount, hck]
-    have hbalK := hb k
-    have hsK := hs k; rw [refsIn_append] at hsK
-    have hposT : 0 < refsIn k taken := refsIn_pos hu
-    have hle := refsIn_fields_le hcp k
-    have hposE := refsIn_pos hmk
-    omega
-
-end IsoClosed
 
 namespace IsoPreserved
 
@@ -120,49 +88,7 @@ theorem reuseCell {H H' : Heap nc} {iso : Nat → Prop} {s : Nat} {b : Body}
 
 end IsoPreserved
 
-/-- Transport `DeepUniqVal` across any step preserving its closed subtree `ReachFromVal H v`. -/
-theorem DeepUniqVal.of_isoPreserved {ctors : List Lam.CtorInfo} {H H' : Heap nc}
-    {external external' : Nat → Nat} {owned owned' : List RVal} {v : RVal} {strictCtor0 : Bool}
-    (hd : DeepUniqVal ctors H external owned v strictCtor0)
-    (hpres : IsoPreserved H H' (ReachFromVal H v))
-    (hext' : ∀ k, ReachFromVal H v k → external' k = 0)
-    (hrootRef : ∀ l, v = .loc l → refsIn l owned' = 1) :
-    DeepUniqVal ctors H' external' owned' v strictCtor0 := by
-  have hReachBack : ∀ k, ReachFromVal H' v k → ReachFromVal H v k := by
-    intro k hr
-    induction hr with
-    | root hv => exact .root hv
-    | @step p rc m b q _ hcp hmq ih =>
-      rw [(hpres p ih).1] at hcp
-      exact .step ih hcp hmq
-  refine ⟨?_, ?_⟩
-  · cases v with
-    | lit _ | erased => trivial
-    | ctor0 c => exact hd.1
-    | loc l =>
-      obtain ⟨b, hc, _, hedge, _⟩ := hd.1
-      have hrl : ReachFromVal H (.loc l) l := .root rfl
-      exact ⟨b, (hpres l hrl).1.trans hc, hext' l hrl, (hpres l hrl).2.trans hedge, hrootRef l rfl⟩
-  · intro k hrk
-    have hrOld := hReachBack k hrk
-    obtain ⟨bk, hck, _, hleaf⟩ := hd.2 k hrOld
-    exact ⟨bk, (hpres k hrOld).1.trans hck, hext' k hrOld, hleaf⟩
-
 /-! ## Section 2: `DeepCtx` → `Ctx` projection lemmas -/
-
-theorem natSet_contains_erase {m : Src.NatSet} {x y : Nat} :
-    (m.erase x).contains y = true ↔ y ≠ x ∧ m.contains y = true := by
-  simp only [Src.NatMap.contains, Src.NatMap.get?_erase]
-  by_cases h : y = x
-  · simp [h]
-  · simp [h]
-
-theorem deep_contains_insert {m : Src.NatSet} {x y : Nat} :
-    (Src.NatSet.insert m x).contains y = true ↔ y = x ∨ m.contains y = true := by
-  simp only [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
-  by_cases h : y = x
-  · simp [h]
-  · simp [h]
 
 theorem isImm_clearBorrowedUniq : ∀ (Γ : Ctx) (bs : List Bool) (args : List Arg) (y : Var),
     (Γ.clearBorrowedUniq bs args).isImm y = Γ.isImm y

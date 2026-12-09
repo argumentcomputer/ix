@@ -124,11 +124,6 @@ theorem zipIdx_filterMap_nil_of_false (mask : Nat) :
       Bool.false_eq_true, ↓reduceIte]
     exact zipIdx_filterMap_nil_of_false mask (fun j hj => hf j (by omega))
 
-theorem refsIn_replicate_erased (n k : Nat) : refsIn k (List.replicate n RVal.erased) = 0 := by
-  induction n with
-  | zero => rfl
-  | succ n ih => simp [List.replicate_succ, refsIn, ih]
-
 theorem validReuseCtor_props {c : Fir.CtorInfo} {cls : Nat}
     (h : Ctx.validReuseCtor c = some cls) :
     0 < c.arity ∧ c.fieldless = false := by
