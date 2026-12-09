@@ -3727,14 +3727,18 @@ pub fn derive_tiling2_chain_artifacts(
           entrypoint.name()
         ));
       }
+      let hop_spill = resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        options.enforce_security_floor && t2.params.log_blowup >= 4,
+      )?;
       let backend_cfg = Tiling2OuterConfig {
         mode: ShrinkMode::Stark128,
         params: t2.params,
         lookup_group_size: t2.lookup_group_size,
         device,
-        spill_dir: None,
+        spill_dir: hop_spill,
         prover_cache_dir: options.prover_cache_dir.clone(),
-        keep_prover_key: false,
+        keep_prover_key: device.is_some(),
         enforce_security_floor: options.enforce_security_floor,
         stage_1_pinning: true,
       };
@@ -3788,7 +3792,7 @@ pub fn derive_tiling2_chain_artifacts(
       device,
       spill_dir,
       prover_cache_dir: options.prover_cache_dir.clone(),
-      keep_prover_key: false,
+      keep_prover_key: device.is_some(),
       enforce_security_floor: options.enforce_security_floor,
       stage_1_pinning: false,
     };
@@ -3913,7 +3917,7 @@ pub fn shrink_aiur_nhop_tiling2(
       let claim_shape = backend.layout().claim_shape()?;
       let vk_bytes = backend.verifying_key_bytes()?;
       let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
-      let pin = HopPin::tiling2(vk_digest, claim_shape);
+      let pin = HopPin::tiling2(vk_digest, claim_shape.clone());
       let prev_claims_digest = *blake3::hash(&cur_claims).as_bytes();
       let args = entrypoint.args(&cur_key_digest, &prev_claims_digest);
       let advice = stark_verifier::advice(
@@ -3945,6 +3949,13 @@ pub fn shrink_aiur_nhop_tiling2(
         backend.pack_witness(&plan, &record, &trace, &wide_claim)?;
       drop(trace);
       drop(record);
+      let expected_narrow_claims = claim_shape.encode_claims(&args)?;
+      if packed_claims != expected_narrow_claims {
+        return Err(format!(
+          "hop {} tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape",
+          hop_idx + 1
+        ));
+      }
       let (narrow_claims, batch, _) =
         backend.prove_batch_packed(packed_traces, packed_claims, true)?;
       prev_hops_ms += t_hop.elapsed().as_secs_f64() * 1000.0;
