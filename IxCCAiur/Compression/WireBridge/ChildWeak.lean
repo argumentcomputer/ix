@@ -310,7 +310,7 @@ private theorem cw_keyOk_params {k : Key} (hkey : Ix.Cert.MultiStark.Pinned.keyO
   unfold Ix.Cert.MultiStark.Pinned.keyOk Ix.Cert.MultiStark.Pinned.keyFloorOk
     Aiur.meetsSecurityFloor at hkey
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hkey
-  obtain ⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩ := hkey
+  obtain ⟨⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩, -⟩ := hkey
   exact ⟨hpin, hcap, hfp, hma, hlb1, hlb4, hnq⟩
 
 private theorem cw_toPinnedSystem_maxLogDegree {k : Key} {S : System Goldilocks Digest}
@@ -2045,6 +2045,7 @@ private theorem cw_shardMirrorShapeOk_of_verifyShard {m : SysKey} {k : Key}
   obtain ⟨-, hraw⟩ := cw_ite_one_nat hraw
   obtain ⟨-, hraw⟩ := cw_ite_one_nat hraw
   obtain ⟨-, hraw⟩ := cw_ite_one_nat hraw
+  obtain ⟨-, hraw⟩ := cw_ite_one_nat hraw
   cases hio : p.openingProof.inputOpenings with
   | nil => simp [hio] at hraw
   | cons boS1 io1 =>
@@ -2494,6 +2495,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted {dV dA : Digest32Words}
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true)
     (hrest : restDerivedBQ (fun _ => 0) kb pb k = true) :
@@ -2516,7 +2518,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted {dV dA : Digest32Words}
       kb cb pb = true := by
     simp only [verifyRootBytesStrictDerivedWeak, verifyRootBytesStrictDerivedQ, hk, hroot, hcl,
       hrest, beq_self_eq_true, Bool.and_self]
-  exact verifyBatchBytesPinnedWeak_of_strictDerived h hk hkey hunseg hbounds
+  exact verifyBatchBytesPinnedWeak_of_strictDerived h hk hkey hunseg hwt hbounds
 
 /-- **Unconditional Rows 5 & 13 mirror lemmas for an aggregator-accepted child:** from
 `aggrVerifyChildBytes`, `decodeKey kb = some k`, and `Pinned.keyOk k = true` alone — with ZERO
@@ -2567,6 +2569,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_buffers {dV dA : Digest32Wor
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true)
     (hbufs : challengerBuffersOk pb k = true) :
@@ -2578,7 +2581,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_buffers {dV dA : Digest32Wor
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_buffers hroot hk hkey hbufs
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hwt hbounds
     hclaim hrest
 
 /-- **A child the aggregator accepts passes CertiFRI's weak pinned verifier (`restDerivedBQ`
@@ -2594,6 +2597,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt {dV dA : Digest32Word
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -2604,7 +2608,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt {dV dA : Digest32Word
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_sizeLt hroot hkb hpb hk hkey hbounds
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hwt hbounds
     hclaim hrest
 
 /-- **A child the aggregator accepts passes CertiFRI's weak pinned verifier (`restDerivedBQ`
@@ -2620,6 +2624,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_streamsFit {dV dA : Digest32
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -2630,7 +2635,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_streamsFit {dV dA : Digest32
   have hpb : pb.size < 2 ^ 40 := by
     have h2 := ((VerifierEntries.inputFits_iff _).mp hfit.2).1
     simpa only [byteListLen_ofBytes, Array.length_toList, ByteArray.size] using h2
-  exact verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt hacc hkb hpb hone hlen hk hkey hunseg
+  exact verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt hacc hkb hpb hone hlen hk hkey hunseg hwt
     hbounds hclaim
 
 /-! ## Section 8: Axiom Locks -/
@@ -2690,7 +2695,7 @@ def childWeakBuffersOkFixture (f : Fixture) : Bool :=
     && decide (f.key.size < 2 ^ 40)
     && decide (f.proof.size < 2 ^ 40)
     && match CertiFri.P3.Wire.decodeKey f.key with
-      | some k => Ix.Cert.MultiStark.Pinned.keyOk k && challengerBuffersOk f.proof k
+      | some k => Ix.Cert.MultiStark.Pinned.keyOk k && WireBridge.keyRowWeightsMirrorOk k && challengerBuffersOk f.proof k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key
 

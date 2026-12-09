@@ -106,6 +106,10 @@ theorem natV_mul (a b : Nat) :
     evalBinOp .mul (natV a : SourceValue F) (natV b) = .ok (natV (a * b)) := by
   simp [natV, mul_field]
 
+private theorem circuitRowWeights_cons_ex (c : SysCircuit) (rest : SysCircuitList) :
+    ∃ wt, circuitRowWeights (.cons c rest) = .cons wt (circuitRowWeights rest) :=
+  ⟨_, by rw [circuitRowWeights]⟩
+
 /-- **`StarkVerifier::shard_budget_rows(circuits, active, lds, rows, lrows)`** is the checked
 running sums `u64BudgetFold` over the shard's terms, from words of `rows` and `lrows`. -/
 theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R Lr : U64Bytes}
@@ -146,7 +150,8 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       have hb0 : b = 0 := natCast_inj (b := 0) hbc (canon_of_lt (by omega))
         (by simpa using (Value.field.inj hb).symm)
       subst hb0
-      rw [circuitRowWeights_cons] at hsr
+      obtain ⟨_, hwt⟩ := circuitRowWeights_cons_ex c0 rest0
+      rw [hwt] at hsr
       rcases shardRowsCheck_cons_one hsr with ⟨-, hsr1⟩ | ⟨h01, -⟩
       · obtain ⟨hh, rfl⟩ := ih hrest ha1 hl hR hL (lookupsCountOk_cons hlc).2 hsr1 rec
         exact ⟨hh, by simp [shardBudgetTerms]⟩
@@ -157,7 +162,8 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       have hbne : b ≠ 0 := by
         rintro rfl
         exact hb (by simp [natV])
-      rw [circuitRowWeights_cons] at hsr
+      obtain ⟨_, hwt⟩ := circuitRowWeights_cons_ex c0 rest0
+      rw [hwt] at hsr
       rcases shardRowsCheck_cons_one hsr with ⟨h00, -⟩ | ⟨rfl, ld0, L1, rfl, hld, hsr1⟩
       · exact absurd h00 hbne
       obtain ⟨ld1, L2, he, rfl, hldc, hl1⟩ := natL_cons hl lld

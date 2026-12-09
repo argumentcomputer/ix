@@ -993,11 +993,12 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_sh
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1008,7 +1009,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_sh
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1037,7 +1038,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_sh
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1169,11 +1170,12 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1184,7 +1186,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1214,7 +1216,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -1371,11 +1373,12 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1386,7 +1389,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1415,7 +1418,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -1547,11 +1550,12 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1562,7 +1566,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1592,7 +1596,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -1749,11 +1753,12 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1764,7 +1769,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1793,7 +1798,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfile true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -1923,11 +1928,12 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1938,7 +1944,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1968,7 +1974,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfile true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -2121,11 +2127,12 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2136,7 +2143,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2165,7 +2172,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfileStrict true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -2295,11 +2302,12 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2310,7 +2318,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2340,7 +2348,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfileStrict true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -2557,11 +2565,12 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_ca
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2572,7 +2581,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_ca
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2601,7 +2610,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_ca
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -2733,11 +2742,12 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2748,7 +2758,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2778,7 +2788,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -2935,11 +2945,12 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2950,7 +2961,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2979,7 +2990,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
@@ -3111,11 +3122,12 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3126,7 +3138,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3156,7 +3168,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
@@ -3311,11 +3323,12 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3326,7 +3339,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3355,7 +3368,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_handwri
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfile true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -3485,11 +3498,12 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3500,7 +3514,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3530,7 +3544,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfile true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -3683,11 +3697,12 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3698,7 +3713,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3727,7 +3742,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_ha
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfileStrict true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧
@@ -3857,11 +3872,12 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3872,7 +3888,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3902,7 +3918,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCapV)
-        0 = true)
+        0 constFold = true)
     (s₀ : Digest) :
     ∃ Pf, outerProfileStrict true profile = some Pf ∧
       Pf.verifyCompactZkBytes vkBytesO claims proof = true ∧

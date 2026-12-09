@@ -1504,11 +1504,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1519,7 +1520,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1548,7 +1549,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   (s₀ : Digest)
   {progA : Aiur.Modules.Program Fp}
   (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
@@ -1807,11 +1808,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1822,7 +1824,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1851,7 +1853,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   {rowCapF : Nat} {frontF : Front} {idxF : Nat}
   (cF : CertifiedFrontendLinkedBelow verifyElabIxonLitePure frontF idxF
     (fun d => (List.ofFn d).map .field))

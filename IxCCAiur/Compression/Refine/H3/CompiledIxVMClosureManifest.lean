@@ -19,6 +19,7 @@ import IxCCAiur.Compression.Refine.H3.CompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.ShippedCompressWrapMultiHopE2E
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMShippedOuterQrom
 import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterExtract
+import IxCCAiur.Compression.Refine.H3.NonVacuityWitnesses
 import IxCCAiur.Compression.WireBridge.Row11BufferBound
 import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.Sq8PartitionCoherence
@@ -30,10 +31,10 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.HandwrittenAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (202 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (214 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 202 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end headline roots across:
 * `Refine.H3.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.H3.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -65,6 +66,8 @@ statement type — excluding theorem proofs) of the 202 compiled-IxVM end-to-end
   `OuterZkCompact` single-hop + `Frontend` + 8-hop QROM at 61.5b/64.0b),
 * `Refine.H3.CompiledIxVMOuterExtract` (single-final-proof outer-to-inner recursive knowledge
   extraction for single-hop transparent & `--stark-zk` and shipped 8-hop / all-shapes),
+* `Refine.H3.NonVacuityWitnesses` (live rotated Stage 2 pin parity & kernel-checked `Nonempty`
+  inhabitation / anti-vacuity witnesses covering all 28 manifest families),
 * `IxCC.AiurBackend.{Sq8PartitionCoherence,BidirectionalClaim,Sq8IxVMCert,Sq8ConcreteArtifactWitness}`
   (including concrete `by decide` `s6PureVerifyCertManifest` pin witnesses for `s6Slope63` and
   `s6Blake3Linear`),
@@ -86,7 +89,7 @@ set_option autoImplicit false
 
 namespace Refine.H3.CompiledIxVMClosureManifest
 
-/-- All 202 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 214 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -319,7 +322,20 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound,
   ``Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify,
-  ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict
+  ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict,
+  -- Live Rotated Stage 2 Pin Parity & Kernel-Checked Non-Vacuity Witnesses (All 28 Families)
+  ``Refine.H3.NonVacuityWitnesses.liveIxvmCPinConstants_parity_ok,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_livePinParity_and_sq8ConcreteArtifactWitness,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_certifiedBindings22_subset_and_compiledIxVM128,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_compiledIxVMAggrE2E_rootLinked_and_handwrittenAggrPcd,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_compiledIxVMOuterE2E_and_outerRefinements,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_frontendEndToEnd_outer_tiling2_multiHop,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_constructiveMultiHop_and_allShapes,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_compressWrap_and_shippedMultiHop_with_keyRowWeightsMirrorOk,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_dlcOuterE2E_and_fibDlcWitness,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_outerExtract_finding49_keyAndPinBinding,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_qrom_stack_and_batchLogDeg23,
+  ``Refine.H3.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/

@@ -4,21 +4,25 @@ import IxCCAiur.Compression.WireBridge.RowBudget
 /-! # The message policy of the two verifiers (`WireBridge.MessagePolicy`)
 
 CertiFRI's message policy `Pinned.messagesOk` checks the closure pairs (`checkClosurePairs`), at
-most `shards · |widths|` pairs, and the width of every pair among `Pinned.keyRomWidths`, the
-distinct `MEMSEG` widths of the key's circuits. The mirror checks the same with
-`assertClosurePairs`, `assertClosureWidthsLoop` and `systemRomWidths`.
+most `shards · |widths|` pairs, no forbidden non-canonical `MEMSEG = 16` lookup, single-shard
+restriction on unsegmented ROMs, and the width of every pair among `Pinned.keyRomWidths`, the
+distinct canonical `MEMSEG` widths of the key's circuits (`AdmissionSpec.circuitMemsegWidth?`).
+The mirror checks the same with `assertClosurePairs`, `assertClosureWidthsLoop`,
+`assertNoForbiddenMemseg`, `assertUnsegmentedRomShardsOk`, and `systemRomWidths` (over
+`CompressWrapPure.circuitMemsegWidth`).
 
-* `circuitMemsegWidth_eq`: the mirror's `MEMSEG` width of a circuit is CertiFRI's
-  `keyCircuitMemsegWidth?`, when every lookup argument names a node of the circuit.
-* `systemRomWidths_perm`: the two lists of widths hold the same widths, each once.
+* `sysCircuit_eq_of_circuitRel`: `CircuitRel m kc` uniquely determines the mirror's `SysCircuit`
+  as `keyCircuitToSysCircuit kc`.
+* `systemRomWidths_subset_keyRomWidths`: under the computable key-only parity check
+  `keyRomWidthsMirrorOk k = true`, the mirror's `systemRomWidths` is a duplicate-free subset of
+  CertiFRI's `Pinned.keyRomWidths`, so every width is contained and
+  `natListLen (systemRomWidths m.circuits) ≤ (Pinned.keyRomWidths k).size`.
 * `messagesOk_of_mirror`: the mirror's checks of a batch's messages give `Pinned.messagesOk` of
   the decoded messages.
 
-The side condition on the lookup arguments is a real difference: the mirror reads a node past the
-last as the constant `0` (`sysNodeLookup`), where CertiFRI reads none. `lookupWidth_differs` gives
-a lookup `[16, 5, 0]` over the one node `16` on which the mirror finds the width `0` and CertiFRI
-no width. Every key that passes `Pinned.keyOk` meets the condition (`argsInRange_of_keyOk`):
-`System.admissible` bounds every lookup argument by the plain prefix of the nodes.
+`lookupWidth_differs` records the node-lookup boundary difference: past the last node,
+`sysNodeLookup` returns the constant `0`, whereas CertiFRI's array lookup returns `none`. Every
+key accepted by `Pinned.keyOk` keeps all lookup arguments in bounds (`argsIn_of_keyOk`).
 -/
 
 set_option autoImplicit false
@@ -28,117 +32,118 @@ namespace WireBridge
 open StarkWire CompressWrapPure
 open CertiFri CertiFri.P3 CertiFri.P3.Wire
 
-/-! ## The width of one lookup -/
+/-! ## Exact structural conversion from `KeyCircuit` to `StarkWire.SysCircuit` -/
 
-/-- The value of a constant node of the mirror. -/
-def sConst : SysNode → Option Nat
-  | .const v => some v
-  | _ => none
+/-- Convert a CertiFRI `Stark.Node Goldilocks` to the mirror's `SysNode`. -/
+def nodeToSysNode : Stark.Node Goldilocks → SysNode
+  | .const a => .const a.toNat
+  | .var c => .var (sourceCode c.source) (if c.next then 1 else 0) c.index
+  | .pub i => .pub i
+  | .isFirstRow => .isFirstRow
+  | .isLastRow => .isLastRow
+  | .isTransition => .isTransition
+  | .add a b => .add a b
+  | .sub a b => .sub a b
+  | .mul a b => .mul a b
+  | .neg a => .neg a
 
-/-- The value of a constant node of CertiFRI. -/
-def nConst : Stark.Node Goldilocks → Option Nat
-  | .const a => some a.toNat
-  | _ => none
+/-- Convert a `List SysNode` to `SysNodeList`. -/
+def listToSysNodeList : List SysNode → SysNodeList
+  | [] => .nil
+  | x :: xs => .cons x (listToSysNodeList xs)
 
-/-- The width of a lookup whose first two arguments name nodes of values `o0` and `o1`. -/
-def widthOf (o0 o1 : Option Nat) : Option Nat :=
-  match o0, o1 with
-  | some v, some w => if v == Ix.Cert.MultiStark.MEMSEG_CHANNEL then some w else none
-  | _, _ => none
+/-- Convert a `List Nat` to `NatList`. -/
+def listToNatList : List Nat → NatList
+  | [] => .nil
+  | x :: xs => .cons x (listToNatList xs)
 
-theorem sConst_of_nodeRel {s : SysNode} {n : Stark.Node Goldilocks} (h : NodeRel s n) :
-    sConst s = nConst n := by
-  cases s <;> cases n <;> first | rfl | exact absurd h id | exact congrArg some h
+/-- Convert a CertiFRI `Stark.Lookup` to the mirror's `SysLookup`. -/
+def lookupToSysLookup (l : Stark.Lookup) : SysLookup :=
+  { multNode := l.multiplicity, args := listToNatList l.args.toList }
 
-theorem widthOf_some {s0 s1 : SysNode} {w : Nat} (h : widthOf (sConst s0) (sConst s1) = some w) :
-    s0 = .const 16 ∧ s1 = .const w := by
-  cases s0 <;> cases s1 <;> simp_all [sConst, widthOf, Ix.Cert.MultiStark.MEMSEG_CHANNEL]
+/-- Convert a `List SysLookup` to `SysLookupList`. -/
+def listToSysLookupList : List SysLookup → SysLookupList
+  | [] => .nil
+  | x :: xs => .cons x (listToSysLookupList xs)
 
-/-- The width of one lookup, as `Pinned.keyCircuitMemsegWidth?` computes it. -/
-def lookupWidth? (nodes : Array (Stark.Node Goldilocks)) (lk : Stark.Lookup) : Option Nat :=
-  if lk.args.size == 3 then
-    match lk.args[0]?, lk.args[1]? with
-    | some t, some w =>
-      match nodes[t]?, nodes[w]? with
-      | some (Stark.Node.const tv), some (Stark.Node.const wv) =>
-        if tv.toNat == Ix.Cert.MultiStark.MEMSEG_CHANNEL then some wv.toNat else none
-      | _, _ => none
-    | _, _ => none
-  else none
+/-- Convert a CertiFRI `KeyCircuit` to the unique `StarkWire.SysCircuit` related by `CircuitRel`. -/
+def keyCircuitToSysCircuit (kc : KeyCircuit) : StarkWire.SysCircuit :=
+  { nodes := listToSysNodeList (kc.graph.nodes.toList.map nodeToSysNode)
+    nodeCount := kc.graph.nodes.size
+    zeros := listToNatList kc.graph.zeros.toList
+    maxDegree := kc.maxConstraintDegree
+    lookups := listToSysLookupList (kc.graph.lookups.toList.map lookupToSysLookup)
+    lookupGroupSize := kc.lookupGroupSize
+    mainWidth := kc.mainWidth
+    prepWidth := kc.preprocessedWidth
+    prepHeight := kc.preprocessedHeight
+    stage2Width := kc.stage2Width }
 
-theorem arr_findSome {α β : Type} (xs : Array α) (f : α → Option β) :
-    xs.findSome? f = xs.toList.findSome? f := by
-  cases xs
-  simp
+theorem sysNode_eq_of_nodeRel {m : SysNode} {n : Stark.Node Goldilocks} (h : NodeRel m n) :
+    m = nodeToSysNode n := by
+  cases m <;> cases n <;> simp only [NodeRel, nodeToSysNode] at h ⊢
+  all_goals first
+    | exact absurd h id
+    | rfl
+    | (subst h; rfl)
+    | (obtain ⟨rfl, rfl⟩ := h; rfl)
+    | (obtain ⟨rfl, rfl, rfl⟩ := h; rfl)
 
-theorem keyCircuitMemsegWidth?_eq (c : KeyCircuit) :
-    Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? c =
-      c.graph.lookups.toList.findSome? (lookupWidth? c.graph.nodes) := by
-  unfold Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth?
-  exact arr_findSome _ _
+theorem sysNodeList_eq_of_lrel :
+    ∀ (ms : SysNodeList) (ns : List (Stark.Node Goldilocks)),
+      LRel NodeRel (sysNodeListToList ms) ns →
+      ms = listToSysNodeList (ns.map nodeToSysNode)
+  | .nil, [], _ => rfl
+  | .nil, _ :: _, hr => absurd hr id
+  | .cons _ _, [], hr => absurd hr id
+  | .cons m rest, n :: ns, ⟨hm, hr⟩ => by
+    simp only [List.map_cons, listToSysNodeList]
+    rw [sysNode_eq_of_nodeRel hm, sysNodeList_eq_of_lrel rest ns hr]
 
-theorem lookupWidth?_three {nodes : Array (Stark.Node Goldilocks)} {lk : Stark.Lookup}
-    {a0 a1 a2 : Nat} {n0 n1 : Stark.Node Goldilocks} (ha : lk.args.toList = [a0, a1, a2])
-    (h0 : nodes[a0]? = some n0) (h1 : nodes[a1]? = some n1) :
-    lookupWidth? nodes lk = widthOf (nConst n0) (nConst n1) := by
-  have hs : lk.args.size = 3 := by
-    rw [← Array.length_toList, ha]
-    rfl
-  have hs' : (lk.args.size == 3) = true := by simp [hs]
-  have g0 : lk.args[0]? = some a0 := by
-    rw [← Array.getElem?_toList, ha]
-    rfl
-  have g1 : lk.args[1]? = some a1 := by
-    rw [← Array.getElem?_toList, ha]
-    rfl
-  cases n0 <;> cases n1 <;> simp only [lookupWidth?, hs', ↓reduceIte, g0, g1, h0, h1] <;> rfl
+theorem natList_eq_of_toList :
+    ∀ (ms : NatList) (ns : List Nat),
+      natListToList ms = ns → ms = listToNatList ns
+  | .nil, [], _ => rfl
+  | .nil, _ :: _, h => by cases h
+  | .cons _ _, [], h => by cases h
+  | .cons x rest, y :: ys, h => by
+    simp only [natListToList, List.cons.injEq] at h
+    obtain ⟨rfl, hrest⟩ := h
+    simp only [listToNatList, natList_eq_of_toList rest ys hrest]
 
-/-- The mirror's width of a lookup from its first two nodes, as `lookupMemsegWidth` computes it. -/
-def memsegPair (s0 s1 : SysNode) : NatPair :=
-  match s0, s1 with
-  | .const 16, .const w => { fst := 1, snd := w }
-  | _, _ => { fst := 0, snd := 0 }
+theorem sysLookup_eq_of_lookupRel {m : SysLookup} {l : Stark.Lookup} (h : LookupRel m l) :
+    m = lookupToSysLookup l := by
+  cases m with
+  | mk mult args =>
+    unfold lookupToSysLookup
+    obtain ⟨h1, h2⟩ := h
+    dsimp only at h1 h2
+    rw [h1, natList_eq_of_toList args l.args.toList h2]
 
-theorem memsegPair_eq (s0 s1 : SysNode) :
-    memsegPair s0 s1 =
-      match widthOf (sConst s0) (sConst s1) with
-      | some w => { fst := 1, snd := w }
-      | none => { fst := 0, snd := 0 } := by
-  cases hw : widthOf (sConst s0) (sConst s1) with
-  | some w =>
-    obtain ⟨rfl, rfl⟩ := widthOf_some hw
-    rfl
-  | none =>
-    unfold memsegPair
-    split
-    · simp_all [sConst, widthOf, Ix.Cert.MultiStark.MEMSEG_CHANNEL]
-    · rfl
+theorem sysLookupList_eq_of_lrel :
+    ∀ (ms : SysLookupList) (ls : List Stark.Lookup),
+      LRel LookupRel (sysLookupListToList ms) ls →
+      ms = listToSysLookupList (ls.map lookupToSysLookup)
+  | .nil, [], _ => rfl
+  | .nil, _ :: _, hr => absurd hr id
+  | .cons _ _, [], hr => absurd hr id
+  | .cons m rest, l :: ls, ⟨hm, hr⟩ => by
+    simp only [List.map_cons, listToSysLookupList]
+    rw [sysLookup_eq_of_lookupRel hm, sysLookupList_eq_of_lrel rest ls hr]
 
-theorem lookupMemsegWidth_three {nodes : SysNodeList} {m : SysLookup} {a0 a1 a2 : Nat}
-    (ha : m.args = .cons a0 (.cons a1 (.cons a2 .nil))) :
-    lookupMemsegWidth nodes m = memsegPair (sysNodeLookup nodes a0) (sysNodeLookup nodes a1) := by
-  unfold lookupMemsegWidth memsegPair
-  rw [ha]
-  rfl
+/-- **`CircuitRel m kc` uniquely determines `m` as `keyCircuitToSysCircuit kc`.** -/
+theorem sysCircuit_eq_of_circuitRel {m : StarkWire.SysCircuit} {kc : KeyCircuit}
+    (h : CircuitRel m kc) : m = keyCircuitToSysCircuit kc := by
+  cases m with
+  | mk nodes nodeCount zeros maxDegree lookups lookupGroupSize mainWidth prepWidth prepHeight stage2Width =>
+    obtain ⟨hmw, hpw, hph, hmd, hlgs, hnc, hnodes, hzeros, hlks, hs2w⟩ := h
+    dsimp only at hmw hpw hph hmd hlgs hnc hnodes hzeros hlks hs2w
+    unfold keyCircuitToSysCircuit
+    rw [sysNodeList_eq_of_lrel nodes kc.graph.nodes.toList hnodes, hnc,
+      natList_eq_of_toList zeros kc.graph.zeros.toList hzeros, hmd,
+      sysLookupList_eq_of_lrel lookups kc.graph.lookups.toList hlks, hlgs, hmw, hpw, hph, hs2w]
 
-theorem lookupMemsegWidth_of_ne {nodes : SysNodeList} {m : SysLookup}
-    (h : ∀ a0 a1 a2, m.args ≠ .cons a0 (.cons a1 (.cons a2 .nil))) :
-    lookupMemsegWidth nodes m = { fst := 0, snd := 0 } := by
-  obtain ⟨mult, args⟩ := m
-  match args, h with
-  | .nil, _ => rfl
-  | .cons _ .nil, _ => rfl
-  | .cons _ (.cons _ .nil), _ => rfl
-  | .cons a0 (.cons a1 (.cons a2 .nil)), h => exact absurd rfl (h a0 a1 a2)
-  | .cons _ (.cons _ (.cons _ (.cons _ _))), _ => rfl
-
-theorem natList_three : ∀ {l : NatList}, (natListToList l).length = 3 →
-    ∃ a0 a1 a2, l = .cons a0 (.cons a1 (.cons a2 .nil))
-  | .cons a0 (.cons a1 (.cons a2 .nil)), _ => ⟨a0, a1, a2, rfl⟩
-  | .nil, h => by simp [natListToList] at h
-  | .cons _ .nil, h => by simp [natListToList] at h
-  | .cons _ (.cons _ .nil), h => by simp [natListToList] at h
-  | .cons _ (.cons _ (.cons _ (.cons _ _))), h => by simp [natListToList] at h
+/-! ## Node lookup relation and out-of-bounds witness -/
 
 theorem sysNodeLookup_rel : ∀ (nodes : SysNodeList) (ns : List (Stark.Node Goldilocks)) (i : Nat)
     (n : Stark.Node Goldilocks), LRel NodeRel (sysNodeListToList nodes) ns → ns[i]? = some n →
@@ -154,71 +159,9 @@ theorem sysNodeLookup_rel : ∀ (nodes : SysNodeList) (ns : List (Stark.Node Gol
     simp only [List.getElem?_cons_succ] at h
     exact sysNodeLookup_rel ms ns i n hr h
 
-/-- **One lookup**: the mirror's width of a lookup is CertiFRI's, when its arguments name nodes. -/
-theorem lookupMemsegWidth_eq {nodes : SysNodeList} {ns : Array (Stark.Node Goldilocks)}
-    {m : SysLookup} {l : Stark.Lookup}
-    (hn : LRel NodeRel (sysNodeListToList nodes) ns.toList) (hl : natListToList m.args = l.args.toList)
-    (hr : ∀ a ∈ l.args, a < ns.size) :
-    lookupMemsegWidth nodes m =
-      match lookupWidth? ns l with
-      | some w => { fst := 1, snd := w }
-      | none => { fst := 0, snd := 0 } := by
-  by_cases h3 : ∃ a0 a1 a2, m.args = .cons a0 (.cons a1 (.cons a2 .nil))
-  · obtain ⟨a0, a1, a2, ha⟩ := h3
-    have hla : l.args.toList = [a0, a1, a2] := by
-      rw [← hl, ha]
-      rfl
-    have i0 : a0 < ns.size := hr a0 (by rw [← Array.mem_toList_iff, hla]; simp)
-    have i1 : a1 < ns.size := hr a1 (by rw [← Array.mem_toList_iff, hla]; simp)
-    have h0 : ns[a0]? = some ns[a0] := Array.getElem?_eq_getElem i0
-    have h1 : ns[a1]? = some ns[a1] := Array.getElem?_eq_getElem i1
-    have e0 := sConst_of_nodeRel (sysNodeLookup_rel nodes ns.toList a0 _ hn
-      (by rw [Array.getElem?_toList]; exact h0))
-    have e1 := sConst_of_nodeRel (sysNodeLookup_rel nodes ns.toList a1 _ hn
-      (by rw [Array.getElem?_toList]; exact h1))
-    rw [lookupMemsegWidth_three ha, memsegPair_eq, lookupWidth?_three hla h0 h1, e0, e1]
-  · rw [lookupMemsegWidth_of_ne (fun a0 a1 a2 h => h3 ⟨a0, a1, a2, h⟩)]
-    have hs : l.args.size ≠ 3 := by
-      intro hs
-      apply h3
-      rw [← Array.length_toList, ← hl] at hs
-      exact natList_three hs
-    have : lookupWidth? ns l = none := by simp [lookupWidth?, hs]
-    rw [this]
-
 /-- Every lookup argument of the circuit names one of its nodes. -/
 def ArgsIn (c : KeyCircuit) : Prop :=
   ∀ l ∈ c.graph.lookups.toList, ∀ a ∈ l.args, a < c.graph.nodes.size
-
-theorem circuitMemsegWidth_list (nodes : SysNodeList) (ns : Array (Stark.Node Goldilocks))
-    (hn : LRel NodeRel (sysNodeListToList nodes) ns.toList) :
-    ∀ (lks : SysLookupList) (ls : List Stark.Lookup),
-      LRel LookupRel (sysLookupListToList lks) ls → (∀ l ∈ ls, ∀ a ∈ l.args, a < ns.size) →
-      circuitMemsegWidth nodes lks =
-        match ls.findSome? (lookupWidth? ns) with
-        | some w => { fst := 1, snd := w }
-        | none => { fst := 0, snd := 0 }
-  | .nil, [], _, _ => rfl
-  | .nil, _ :: _, hr, _ => absurd hr id
-  | .cons _ _, [], hr, _ => absurd hr id
-  | .cons m rest, l :: ls, ⟨hm, hr⟩, hin => by
-    have e := lookupMemsegWidth_eq hn hm.2 (hin l List.mem_cons_self)
-    have ih := circuitMemsegWidth_list nodes ns hn rest ls hr
-      (fun l' hl' => hin l' (List.mem_cons_of_mem _ hl'))
-    simp only [circuitMemsegWidth, List.findSome?_cons, e, ih]
-    cases lookupWidth? ns l <;> rfl
-
-/-- **One circuit**: the mirror's `MEMSEG` width of a circuit is CertiFRI's. -/
-theorem circuitMemsegWidth_eq {m : StarkWire.SysCircuit} {c : KeyCircuit} (h : CircuitRel m c)
-    (hin : ArgsIn c) :
-    circuitMemsegWidth m.nodes m.lookups =
-      match Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? c with
-      | some w => { fst := 1, snd := w }
-      | none => { fst := 0, snd := 0 } := by
-  rw [keyCircuitMemsegWidth?_eq]
-  exact circuitMemsegWidth_list _ _ h.2.2.2.2.2.2.1 _ _ h.2.2.2.2.2.2.2.2.1 hin
-
-/-! ## The arguments of an accepted key -/
 
 theorem plainPrefixLen_go_le (nodes : Array (Stark.Node Goldilocks)) (i : Nat) :
     Stark.Admissible.plainPrefixLen.go nodes i ≤ nodes.size := by
@@ -251,28 +194,47 @@ theorem argsIn_of_keyOk {k : Key} (hk : Ix.Cert.MultiStark.Pinned.keyOk k = true
   rw [pinnedSystem_circuits hS, Array.all_eq_true'] at hl
   exact argsIn_of_plain (hl kc.toCircuit (Array.mem_map.mpr ⟨kc, Array.mem_toList_iff.mp hkc, rfl⟩))
 
-/-! ## A lookup on which the two widths differ -/
-
 /-- The one node of the circuit: the constant `16`. -/
 def nodesSixteen : SysNodeList := .cons (.const 16) .nil
-
-/-- A lookup `[16, w, a]` whose width argument `5` names no node. -/
-def lookupPastEnd : SysLookup := { multNode := 0, args := .cons 0 (.cons 5 (.cons 0 .nil)) }
 
 /-- CertiFRI's form of `nodesSixteen`. -/
 def nodesSixteenC : Array (Stark.Node Goldilocks) := #[.const ⟨16, by decide⟩]
 
-/-- CertiFRI's form of `lookupPastEnd`. -/
-def lookupPastEndC : Stark.Lookup := { multiplicity := 0, args := #[0, 5, 0] }
-
-/-- **The two widths differ past the last node**: the mirror reads the missing node `5` as the
-constant `0` and finds the width `0`; CertiFRI finds no width. -/
+/-- **Past the last node, the two node lookups differ**: the mirror reads the missing node `5` as
+the constant `0`; CertiFRI returns `none`. -/
 theorem lookupWidth_differs :
-    lookupMemsegWidth nodesSixteen lookupPastEnd = { fst := 1, snd := 0 } ∧
-      lookupWidth? nodesSixteenC lookupPastEndC = none := by
+    sysNodeLookup nodesSixteen 5 = .const 0 ∧ nodesSixteenC[5]? = none := by
   constructor <;> decide
 
 /-! ## The widths of a key -/
+
+/-- The mirror's per-circuit canonical segmented `<ROM:w>` width (`CompressWrapPure.circuitMemsegWidth`),
+evaluated directly on a CertiFRI `KeyCircuit`. -/
+def mirrorKeyCircuitMemsegWidth (kc : KeyCircuit) : NatPair :=
+  let c := keyCircuitToSysCircuit kc
+  match c.lookups with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons _ _ => circuitMemsegWidth c (buildAffs c.nodes .nil 0)
+
+/-- Computable key-only parity check: every canonical segmented `<ROM:w>` width accepted by the
+mirror's `circuitMemsegWidth` on a circuit of `k` is also accepted by CertiFRI's
+`Pinned.keyCircuitMemsegWidth?` (`AdmissionSpec.circuitMemsegWidth?`). -/
+def keyRomWidthsMirrorOk (k : Key) : Bool :=
+  k.circuits.toList.all fun kc =>
+    match kc.graph.lookups.toList with
+    | [] => true
+    | _ :: _ =>
+      let mw := mirrorKeyCircuitMemsegWidth kc
+      mw.fst != 1 || Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc == some mw.snd
+
+theorem mirrorKeyCircuitMemsegWidth_eq {m : StarkWire.SysCircuit} {kc : KeyCircuit}
+    (h : CircuitRel m kc) :
+    (match m.lookups with
+      | .nil => { fst := 0, snd := 0 }
+      | .cons _ _ => circuitMemsegWidth m (buildAffs m.nodes .nil 0)) =
+      mirrorKeyCircuitMemsegWidth kc := by
+  rw [sysCircuit_eq_of_circuitRel h]
+  rfl
 
 theorem mem_of_natInList : ∀ {l : NatList} {x : Nat}, natInList l x = 1 → x ∈ natListToList l
   | .nil, _, h => by simp [natInList] at h
@@ -281,69 +243,78 @@ theorem mem_of_natInList : ∀ {l : NatList} {x : Nat}, natInList l x = 1 → x 
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (mem_of_natInList h)
 
-/-- The mirror's widths: distinct, and those of the circuits. -/
+/-- The mirror's widths: distinct, and exactly those reported by `mirrorKeyCircuitMemsegWidth`. -/
 theorem systemRomWidths_spec : ∀ (cs : SysCircuitList) (kcs : List KeyCircuit),
-    LRel CircuitRel (sysCircuitListToList cs) kcs → (∀ kc ∈ kcs, ArgsIn kc) →
+    LRel CircuitRel (sysCircuitListToList cs) kcs →
       (natListToList (systemRomWidths cs)).Nodup ∧
         ∀ x, x ∈ natListToList (systemRomWidths cs) ↔
-          ∃ kc ∈ kcs, Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc = some x
-  | .nil, [], _, _ => ⟨List.nodup_nil, fun x => by simp [systemRomWidths, natListToList]⟩
-  | .nil, _ :: _, hr, _ => absurd hr id
-  | .cons _ _, [], hr, _ => absurd hr id
-  | .cons c rest, kc :: kcs, ⟨hc, hr⟩, hin => by
-    obtain ⟨ihn, ihm⟩ :=
-      systemRomWidths_spec rest kcs hr (fun k hk => hin k (List.mem_cons_of_mem _ hk))
-    have e := circuitMemsegWidth_eq hc (hin kc List.mem_cons_self)
+          ∃ kc ∈ kcs,
+            (mirrorKeyCircuitMemsegWidth kc).fst = 1 ∧ (mirrorKeyCircuitMemsegWidth kc).snd = x
+  | .nil, [], _ => ⟨List.nodup_nil, fun x => by simp [systemRomWidths, natListToList]⟩
+  | .nil, _ :: _, hr => absurd hr id
+  | .cons _ _, [], hr => absurd hr id
+  | .cons c rest, kc :: kcs, ⟨hc, hr⟩ => by
+    obtain ⟨ihn, ihm⟩ := systemRomWidths_spec rest kcs hr
+    have e := mirrorKeyCircuitMemsegWidth_eq hc
     have step : systemRomWidths (.cons c rest) =
-        match Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc with
-        | some w =>
-          if natInList (systemRomWidths rest) w == 1 then systemRomWidths rest
-          else .cons w (systemRomWidths rest)
-        | none => systemRomWidths rest := by
-      simp only [systemRomWidths, e]
-      cases Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc <;> rfl
+        let mw := mirrorKeyCircuitMemsegWidth kc
+        if mw.fst == 1 then
+          if natInList (systemRomWidths rest) mw.snd == 1 then systemRomWidths rest
+          else .cons mw.snd (systemRomWidths rest)
+        else systemRomWidths rest := by
+      rw [show systemRomWidths (.cons c rest) =
+          let mw : NatPair := match c.lookups with
+            | .nil => { fst := 0, snd := 0 }
+            | .cons _ _ => circuitMemsegWidth c (buildAffs c.nodes .nil 0)
+          let tail := systemRomWidths rest
+          if mw.fst == 1 then
+            if natInList tail mw.snd == 1 then tail else .cons mw.snd tail
+          else tail from rfl]
+      dsimp only
+      rw [e]
     rw [step]
-    rcases hw : Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth? kc with _ | w
-    · dsimp only
-      refine ⟨ihn, fun x => ?_⟩
-      rw [ihm]
-      constructor
-      · rintro ⟨k, hk, hkx⟩; exact ⟨k, List.mem_cons_of_mem _ hk, hkx⟩
-      · rintro ⟨k, hk, hkx⟩
-        rcases List.mem_cons.mp hk with rfl | hk
-        · rw [hw] at hkx; cases hkx
-        · exact ⟨k, hk, hkx⟩
-    · dsimp only
-      split
-      · rename_i hmem
+    dsimp only
+    by_cases h1 : (mirrorKeyCircuitMemsegWidth kc).fst = 1
+    · have h1b : ((mirrorKeyCircuitMemsegWidth kc).fst == 1) = true := by simp [h1]
+      rw [ite_eq_left h1b]
+      set w := (mirrorKeyCircuitMemsegWidth kc).snd
+      by_cases hmem : (natInList (systemRomWidths rest) w == 1) = true
+      · rw [ite_eq_left hmem]
         simp only [beq_iff_eq] at hmem
         have hwm := (ihm w).mp (mem_of_natInList hmem)
         refine ⟨ihn, fun x => ?_⟩
         rw [ihm]
         constructor
-        · rintro ⟨k, hk, hkx⟩; exact ⟨k, List.mem_cons_of_mem _ hk, hkx⟩
-        · rintro ⟨k, hk, hkx⟩
+        · rintro ⟨k, hk, hkf, hks⟩; exact ⟨k, List.mem_cons_of_mem _ hk, hkf, hks⟩
+        · rintro ⟨k, hk, hkf, hks⟩
           rcases List.mem_cons.mp hk with rfl | hk
-          · rw [hw] at hkx
-            cases hkx
-            exact hwm
-          · exact ⟨k, hk, hkx⟩
-      · rename_i hmem
+          · rw [← hks]; exact hwm
+          · exact ⟨k, hk, hkf, hks⟩
+      · rw [ite_eq_right hmem]
         simp only [beq_iff_eq] at hmem
         have hnm : w ∉ natListToList (systemRomWidths rest) := fun h => hmem (natInList_of_mem h)
         refine ⟨List.nodup_cons.mpr ⟨hnm, ihn⟩, fun x => ?_⟩
         rw [show natListToList (.cons w (systemRomWidths rest)) =
           w :: natListToList (systemRomWidths rest) from rfl, List.mem_cons, ihm]
         constructor
-        · rintro (rfl | ⟨k, hk, hkx⟩)
-          · exact ⟨kc, List.mem_cons_self, hw⟩
-          · exact ⟨k, List.mem_cons_of_mem _ hk, hkx⟩
-        · rintro ⟨k, hk, hkx⟩
+        · rintro (rfl | ⟨k, hk, hkf, hks⟩)
+          · exact ⟨kc, List.mem_cons_self, h1, rfl⟩
+          · exact ⟨k, List.mem_cons_of_mem _ hk, hkf, hks⟩
+        · rintro ⟨k, hk, hkf, hks⟩
           rcases List.mem_cons.mp hk with rfl | hk
-          · rw [hw] at hkx
-            cases hkx
-            exact Or.inl rfl
-          · exact Or.inr ⟨k, hk, hkx⟩
+          · exact Or.inl hks.symm
+          · exact Or.inr ⟨k, hk, hkf, hks⟩
+    · have h1b : ((mirrorKeyCircuitMemsegWidth kc).fst == 1) = false := by
+        simp [beq_eq_false_iff_ne, h1]
+      rw [ite_eq_right (by simp [h1b])]
+      refine ⟨ihn, fun x => ?_⟩
+      rw [ihm]
+      constructor
+      · rintro ⟨k, hk, hkf, hks⟩; exact ⟨k, List.mem_cons_of_mem _ hk, hkf, hks⟩
+      · rintro ⟨k, hk, hkf, hks⟩
+        rcases List.mem_cons.mp hk with rfl | hk
+        · exact absurd hkf h1
+        · exact ⟨k, hk, hkf, hks⟩
 
 /-- The fold of `Pinned.keyRomWidths`: distinct widths, those of the accumulator and the
 circuits. -/
@@ -427,15 +398,53 @@ theorem keyRomWidths_spec (k : Key) :
   refine ⟨hn, fun x => (hm x).trans ?_⟩
   simp
 
-/-- **The widths of the two keys**: the mirror's `systemRomWidths` is a permutation of CertiFRI's
-`keyRomWidths`. -/
-theorem systemRomWidths_perm {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
-    (hin : ∀ kc ∈ k.circuits.toList, ArgsIn kc) :
-    (natListToList (systemRomWidths m.circuits)).Perm
-      (Ix.Cert.MultiStark.Pinned.keyRomWidths k).toList := by
-  obtain ⟨hn1, hm1⟩ := systemRomWidths_spec m.circuits k.circuits.toList hrel.2.1 hin
-  obtain ⟨hn2, hm2⟩ := keyRomWidths_spec k
-  exact (List.perm_ext_iff_of_nodup hn1 hn2).mpr fun x => (hm1 x).trans (hm2 x).symm
+private theorem nodup_length_le_of_subset :
+    ∀ {l₁ l₂ : List Nat}, l₁.Nodup → (∀ x, x ∈ l₁ → x ∈ l₂) → l₁.length ≤ l₂.length
+  | [], _, _, _ => Nat.zero_le _
+  | x :: xs, l₂, hnd, hsub => by
+    rw [List.nodup_cons] at hnd
+    have hx : x ∈ l₂ := hsub x List.mem_cons_self
+    have hsub' : ∀ y, y ∈ xs → y ∈ l₂.erase x := by
+      intro y hy
+      have hne : y ≠ x := fun h => hnd.1 (h ▸ hy)
+      exact (List.mem_erase_of_ne hne).mpr (hsub y (List.mem_cons_of_mem _ hy))
+    have ih := nodup_length_le_of_subset hnd.2 hsub'
+    have her : (l₂.erase x).length = l₂.length - 1 := List.length_erase_of_mem hx
+    have hpos : 0 < l₂.length := List.length_pos_of_mem hx
+    simp only [List.length_cons]
+    omega
+
+/-- **The widths of the two keys**: under `keyRomWidthsMirrorOk k = true`, the mirror's
+`systemRomWidths` is a duplicate-free subset of CertiFRI's `keyRomWidths`, and its length is at
+most `(keyRomWidths k).size`. -/
+theorem systemRomWidths_subset_keyRomWidths {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
+    (hrom : keyRomWidthsMirrorOk k = true) :
+    (∀ x, x ∈ natListToList (systemRomWidths m.circuits) →
+        x ∈ (Ix.Cert.MultiStark.Pinned.keyRomWidths k).toList) ∧
+      (natListToList (systemRomWidths m.circuits)).length ≤
+        (Ix.Cert.MultiStark.Pinned.keyRomWidths k).size := by
+  obtain ⟨hn1, hm1⟩ := systemRomWidths_spec m.circuits k.circuits.toList hrel.2.1
+  obtain ⟨_, hm2⟩ := keyRomWidths_spec k
+  have hsub : ∀ x, x ∈ natListToList (systemRomWidths m.circuits) →
+      x ∈ (Ix.Cert.MultiStark.Pinned.keyRomWidths k).toList := by
+    intro x hx
+    obtain ⟨kc, hkc, hfst, hsnd⟩ := (hm1 x).mp hx
+    rw [hm2]
+    refine ⟨kc, hkc, ?_⟩
+    unfold keyRomWidthsMirrorOk at hrom
+    rw [List.all_eq_true] at hrom
+    have hkc' := hrom kc hkc
+    cases hlks : kc.graph.lookups.toList with
+    | nil =>
+      simp [mirrorKeyCircuitMemsegWidth, keyCircuitToSysCircuit, hlks, listToSysLookupList] at hfst
+    | cons _ _ =>
+      simp only [hlks, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hkc'
+      rcases hkc' with hne | heq
+      · exact absurd hfst hne
+      · rw [← hsnd]; exact heq
+  refine ⟨hsub, ?_⟩
+  rw [← Array.length_toList]
+  exact nodup_length_le_of_subset hn1 hsub
 
 /-! ## The widths of the pairs -/
 
@@ -500,12 +509,14 @@ theorem lrel_getElem? {α β : Type} {R : α → β → Prop} :
     simp only [List.getElem?_cons_succ] at h ⊢
     exact lrel_getElem? hr h
 
-/-- **The message policy**: for a key whose lookup arguments name nodes and has no unsegmented
-`<ROM:w>` circuit, and messages `msgs` related to the mirror's `ms` (with words of bytes), the
-mirror's checks of `ms` (`assertClosurePairs`, `assertClosureWidthsLoop` at `systemRomWidths` and
-the pair bound) give CertiFRI's `Pinned.messagesOk` for `shards` shards. -/
+/-- **The message policy**: for a key satisfying `keyRomWidthsMirrorOk`, with no forbidden
+non-canonical `MEMSEG = 16` lookup and no unsegmented `<ROM:w>` circuit, and messages `msgs`
+related to the mirror's `ms` (with words of bytes), the mirror's checks of `ms`
+(`assertClosurePairs`, `assertClosureWidthsLoop` at `systemRomWidths` and the pair bound) give
+CertiFRI's `Pinned.messagesOk` for `shards` shards. -/
 theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
-    (hin : ∀ kc ∈ k.circuits.toList, ArgsIn kc)
+    (hrom : keyRomWidthsMirrorOk k = true)
+    (hnomem : Ix.Cert.MultiStark.Pinned.keyHasForbiddenMemseg k = false)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     {ms : BatchMessageList}
     {msgs : Array (Stark.BatchMessage Goldilocks)} {shards : Nat}
@@ -517,7 +528,7 @@ theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
       shards * natListLen (systemRomWidths m.circuits)) :
     Ix.Cert.MultiStark.Pinned.messagesOk k shards msgs = true := by
   have hlen : (batchMessageListToList ms).length = msgs.size := hmr.length_eq
-  have hperm := systemRomWidths_perm hrel hin
+  obtain ⟨hsub, hlenW⟩ := systemRomWidths_subset_keyRomWidths hrel hrom
   obtain ⟨hsnd, hpull⟩ := closureWidths_spec ms (systemRomWidths m.circuits) 0 hw
   have hixr : LRel IxMessageRel (batchMessageListToList ms) (msgs.map toIxMessage).toList := by
     rw [Array.toList_map]
@@ -533,13 +544,16 @@ theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
       | cons y ys => exact ⟨hmr.1, ih ys hmr.2⟩
   have hcp := checkClosurePairs_of_assert hixr hB hpairs
   unfold Ix.Cert.MultiStark.Pinned.messagesOk
-  simp only [hunseg, Bool.not_false, Bool.true_or, Bool.and_true, Bool.and_eq_true,
+  simp only [hunseg, hnomem, Bool.not_false, Bool.true_or, Bool.and_true, Bool.and_eq_true,
     decide_eq_true_eq, List.all_eq_true, List.mem_range]
   refine ⟨⟨hcp, ?_⟩, fun i hi => ?_⟩
-  · have e1 : (Ix.Cert.MultiStark.Pinned.keyRomWidths k).size =
-        natListLen (systemRomWidths m.circuits) := by
-      rw [natListLen_eq, hperm.length_eq, Array.length_toList]
-    rw [e1, ← hlen]
+  · have e1 : natListLen (systemRomWidths m.circuits) ≤
+        (Ix.Cert.MultiStark.Pinned.keyRomWidths k).size := by
+      rw [natListLen_eq]; exact hlenW
+    have hmul : shards * natListLen (systemRomWidths m.circuits) ≤
+        shards * (Ix.Cert.MultiStark.Pinned.keyRomWidths k).size :=
+      Nat.mul_le_mul_left shards e1
+    rw [← hlen]
     rw [hsnd] at hcount
     omega
   · rw [← hlen] at hi
@@ -550,7 +564,7 @@ theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
     rw [hpa] at hargs
     obtain ⟨c, w, a, hba, -, hrw, -⟩ := words3_of hargs
     rw [glValBytes_of_rel hrw] at hnat
-    have hmem := hperm.subset (mem_of_natInList hnat)
+    have hmem := hsub _ (mem_of_natInList hnat)
     have hx : msgs[2 * i]?.bind (fun x => x.args[1]?) = some w := by
       rw [hb]
       show b.args[1]? = some w

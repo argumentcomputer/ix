@@ -111,7 +111,8 @@ open IxCC.AiurBackend.BigNatChainBridge
 open IxCC.AiurBackend.CodecBytesBoundSound
   (BigBoundHookBelow BigBoundSoundRelativeBelow bigBoundHookBelow_of_list)
 open IxCC.AiurBackend.CertifiedBindings23
-  (CertifiedBindings23Cert certifiedBindings23_bigBoundHookBelow)
+  (CertifiedBindings23Cert certifiedBindings23_bigBoundHookBelow
+   certifiedBindings23_bigBoundHookBelow_of_subset)
 open IxCC.AiurBackend.FirPassCompose
   (FirChain FirChainExact evalCall_firChain evalCall_firChain_fwd
    evalCall_firChain_fwd_lit evalCall_firChain_fwd_eq_of_deadFree)
@@ -197,6 +198,16 @@ theorem bigBoundHookCap_of_certifiedBindings23 {P : Program} {cert : ShapeCert}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
     BigBoundHookCap P cert plan s.world (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth :=
   bigBoundHookCap_of_bigBoundHookBelow (certifiedBindings23_bigBoundHookBelow c)
+
+/-- Subset-generalized lift of `CertifiedBindings23Cert` into `BigNatWholeProof.BigBoundHookCap`
+supporting both 22-binding shipped builds (without `blake3.hash`) and 23-binding builds. -/
+theorem bigBoundHookCap_of_certifiedBindings23_subset {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings23.map Prod.fst) :
+    BigBoundHookCap P cert plan s.world boundFids (some (slope, slack)) maxDepth :=
+  bigBoundHookCap_of_bigBoundHookBelow (certifiedBindings23_bigBoundHookBelow_of_subset c hSub)
 
 /-- Static call-depth bound for a grouped depth-checked trace with at most `rowCap` rows,
 `fnCount` inlined functions, and maximum inline expansion depth `maxExpand`. -/
@@ -1343,6 +1354,170 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
 
+/-- Optimized depth-capped counterpart of `ixvmC_sound_alias_below` supporting certified
+`DeadJpErase` (`FirPassCompose.DeadJpStep`, 0 slack) and optional certified `--const-fold`
+(`ConstFoldProof.ConstFoldStep`, `+1024` fuel slack when `constFold = true`). -/
+theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
+    {P0 P1 P2 P3 PSplit PBase P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 PSplit fuelPlan minFuel isDead origOf)
+    (hdj : FirPassCompose.DeadJpStep PSplit PBase)
+    {exportsLow : List FunId}
+    {cert : ShapeCert} {constFold : Bool}
+    (hcf : ConstFoldProof.ConstFoldStep PBase P4 cert constFold)
+    {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {boundFids : List FunId}
+    {moduleProg : Aiur.Modules.Program GF}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld { P4 with exports := exportsLow } cert sched lp bigPlan
+      prepared.environment.source.world boundFids)
+    (hbc : bigCoreProgram { P4 with exports := exportsLow } cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : WorldHasFn prepared.environment.source.world entry.resolved.name
+      paramsEntryParamNames
+      (.call (qualified entryName) (some [])
+        (paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := GF)))))
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches { P4 with exports := exportsLow } cert root = true)
+    (hclean : paramsBigRepClean { P4 with exports := exportsLow } cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (Lower.qualifyExprF GF (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message GF}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow GF)}
+    {bindSlope bindSlack ptrSlope ptrSlack maxDepth : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hbud : BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false →
+      BigBoundHookBelow { P4 with exports := exportsLow } cert bigPlan prepared.environment.source.world
+        boundFids (some (bindSlope, bindSlack)) maxDepth)
+    (hEmpty : bigPlan.isEmpty = true → boundFids = [])
+    (hDepth : groupedCircuitDepth compiled rows.length + 1 ≤ maxDepth)
+    (hfuel : ixvmGroupedClockBound compiled rom rows.length
+      bindSlope bindSlack ptrSlope ptrSlack +
+      ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  let P4Low : Program := { P4 with exports := exportsLow }
+  obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
+    prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
+      certified bits groupPlan activated selected valid signed rooted outside hrows
+      Aiur.Optimized.Depth.goldilocks_characteristic checked arguments decoded
+  have hvalUnit : value = .tuple [] := represents_tuple_nil_eq hrep
+  subst hvalUnit
+  obtain ⟨dAlias, hltAlias, evEntry⟩ :=
+    evalFnN_alias_step (by decide : paramsEntryParamNames.Nodup) hAlias
+      (EvalFnN.ofEvalFnBounded hevalBnd)
+  have hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue GF),
+      (bigFast P4Low cert).isPtrData dId = true →
+      BTVR P4Low cert bigPlan (bigFast P4Low cert) heap (.base (.data dId)) v w →
+      firValCtorDepth v ≤ romValDepthBound (decodedTraceROM compiled rom) :=
+    fun _ _ _ hptr hbtvr => btvr_firValCtorDepth_le_romValDepthBound hromValid hcells hptr hbtvr
+  obtain ⟨p, d, _, _, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
+    paramsEntry_eval_root_N hix hreaders hentry
+      (EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry)
+  have hStep : ∃ k : Nat,
+      k ≤ ixvmGroupedClockBound compiled rom rows.length bindSlope bindSlack ptrSlope ptrSlack ∧
+      ValsOk cert (IxCC.AiurBackend.TypedBackward.dummyEnc) (cert.fn root).params
+        (firEncParams P4Low desc p :: firEncDigestArgs d) ∧
+      Fir.run P4Low k root (firEncParams P4Low desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    cases hemp : bigPlan.isEmpty with
+    | false =>
+      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
+        paramsAndDigest_to_btvrs_valsOk (P := P4Low) hfun hdesc hclean hKeys hHints hPRel hdLt
+      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+        typed_backward_sound_big_bound_nonempty_relative_below fieldCompatible64_goldilocks
+          lw hemp hbc hbud hcap (hBound hemp) (by omega : dRoot + 1 ≤ maxDepth)
+          hfun hsz (Heap.Extends.refl heap) hbtvrs hvalsOk evRoot
+      rw [hRetEq] at hbtvr
+      have hv1 : v = .lit (.nat 1) := btvr_fieldNat_eq_one fieldCompatible64_goldilocks hRetFn hbtvr
+      subst hv1
+      have hmul : (bindSlope + 1) * (dRoot + 1) ≤
+          (bindSlope + 1) * groupedCircuitDepth compiled rows.length :=
+        Nat.mul_le_mul_left (bindSlope + 1) hlt
+      exact ⟨k, by unfold ixvmGroupedClockBound; omega, hvalsOk, hrun4⟩
+    | true =>
+      have hbindNil : boundFids = [] := hEmpty hemp
+      subst hbindNil
+      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
+        ParamsEntry.paramsAndDigest_to_tvrs_valsOk (P := P4Low) hfun hdesc hKeys hHints hPRel hdLt
+      have hcore := coreProgram_of_bigCoreProgram_empty (P := P4Low) hbc hemp
+      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
+        typed_backward_sound_bounded fieldCompatible64_goldilocks
+          (lw.toTypedLoweredWorld hemp) hcore hfun hsz
+          (bigPtrEqClockBudgetRelative_to_ptrEqClockBudget hbc hemp hbud hcap)
+          htvrs hvalsOk evRoot
+      have hv1 : v = .lit (.nat 1) := tvr_fieldNat_eq_one_cc fieldCompatible64_goldilocks hRetFn htvr
+      subst hv1
+      have hdLe : groupedCircuitDepth compiled rows.length ≤
+          (bindSlope + 1) * groupedCircuitDepth compiled rows.length :=
+        Nat.le_mul_of_pos_left _ (Nat.succ_pos bindSlope)
+      have hmaxR : ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack ≤
+          Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) :=
+        Nat.le_max_right _ _
+      exact ⟨k, by unfold ixvmGroupedClockBound; omega, hvalsOk, hrun4⟩
+  obtain ⟨k, hk, hvalsOkLow, hrun4Low⟩ := hStep
+  have hEncEq : firEncParams P4Low desc p = firEncParams P4 desc p :=
+    Translate.firEncParams_withExports P4 exportsLow desc p
+  have hvalsOk : ValsOk cert (IxCC.AiurBackend.TypedBackward.dummyEnc) (cert.fn root).params
+      (firEncParams P4 desc p :: firEncDigestArgs d) := hEncEq ▸ hvalsOkLow
+  have hrun4Fn : Fir.run (StructuredEntry.functionsOnly P4) k root
+      (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    dsimp only [P4Low] at hrun4Low
+    rw [Translate.firRun_withExports P4 exportsLow, Translate.firEncParams_withExports P4 exportsLow] at hrun4Low
+    rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports]
+    exact hrun4Low
+  have hrunBase := hcf.run_backward hvalsOk hrun4Fn
+  have hevalBase : evalCall PBase (k + ConstFoldProof.constFoldFuelSlack constFold) root
+      (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunBase
+    rwa [IxCC.Fir.run_eq] at hrunBase
+  have hkMin : k + ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel :=
+    Nat.le_trans (Nat.add_le_add_right hk _) hfuel
+  have h0 := FirPassCompose.evalCall_firChain_deadJp_lit hc hdj hkMin hplan hexp0 hevalBase
+  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  subst hdEq
+  have hrunFront : Fir.run front.fir (k + ConstFoldProof.constFoldFuelSlack constFold) root
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      .ok (.lit (.nat 1)) := by
+    rw [hP0, IxCC.Fir.run_eq]
+    exact h0
+  have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
+  exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
+
 /-- Gate-composed `H10` template accepting `CertifiedBindings23Cert` directly (`S5-02`). -/
 theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetTheory V]
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
@@ -1379,7 +1554,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
     {bindSlope bindSlack ptrSlope ptrSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
@@ -1454,7 +1629,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
     exact hexp0Get
   have hHook : BigBoundHookBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source.world l.boundFunIds (some (bindSlope, bindSlack)) maxDepth :=
-    hBindFids ▸ certifiedBindings23_bigBoundHookBelow c23
+    certifiedBindings23_bigBoundHookBelow_of_subset c23 hBindFids
   rw [← hEntryEq] at signed rooted
   exact ⟨hValid, hEqOk,
     ixvmC_sound_alias_below V hc l.prepared lw hbcLow hCut.ixvmIOWorld
@@ -1509,7 +1684,7 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
     {bindSlope bindSlack ptrSlope ptrSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
@@ -1600,7 +1775,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
     {bindSlope bindSlack ptrSlope ptrSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
@@ -1700,7 +1875,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
     {bindSlope bindSlack ptrSlope ptrSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
@@ -1830,7 +2005,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
@@ -3134,5 +3309,13 @@ end ConcreteGoldilocksNonVacuity
 /-- info: 'IxCC.AiurBackend.Sq5BoundHookBelow.sq5_boundHookBelow_circuit_instantiation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms sq5_boundHookBelow_circuit_instantiation
+
+/-- info: 'IxCC.AiurBackend.Sq5BoundHookBelow.bigBoundHookCap_of_certifiedBindings23_subset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bigBoundHookCap_of_certifiedBindings23_subset
+
+/-- info: 'IxCC.AiurBackend.Sq5BoundHookBelow.ixvmC_sound_alias_opt_below' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_alias_opt_below
 
 end IxCC.AiurBackend.Sq5BoundHookBelow

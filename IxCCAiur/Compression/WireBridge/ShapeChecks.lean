@@ -586,7 +586,7 @@ theorem pcsFriVerify_queries {postZetaInput : ByteList} {stage1 stage2 qOpened :
     by_cases hc : c
     · rw [ite_eq_left hc] at h; cases h
     · rw [ite_eq_right hc] at h; exact h
-  have hok := hstep (hstep (hstep (hstep hok)))
+  have hok := hstep (hstep (hstep (hstep (hstep hok))))
   generalize hcolEq : sampleExtN _ _ = colRes at hok
   by_cases hcol0 : colRes.ok = 0
   · simp [hcol0] at hok

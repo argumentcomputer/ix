@@ -207,11 +207,12 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
   obtain ⟨wfH, wfM, wfP, wfN⟩ := hBok
   rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».obs ob with
     ⟨xH, xM, xP, xN, vCnt, m2, csCnt, vLen, m1, csLen, vBnd, m3, csBnd, vBud, m4, csBud, vLP,
-      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vW, m8, csW, vU, mU, csU,
+      vLH, m5, csLP, m6, csLH, vPr, m7, csPr, xPar, xTl, xC, xCom, xIdx, vFM, mFM, csFM,
+      vW, m8, csW, vU, mU, csU,
       vCap, m9, csCap, m10, csSeg, xZ, xL, xF, xIn, vAcc, m11, csAcc, vTot, m12, csSh, vZ, m13,
       csZ, csCl,
-      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eW, hW,
-      eU, hU, eCap, seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
+      hbat, eLen, eCnt, hCnt, eBnd, hBnd, eBud, hBud, eLP, eLH, hLeq, ePr, hPr, hsys, eFM, hFM,
+      eW, hW, eU, hU, eCap, seg, eAcc, eSh, eZ, hZ, eCl, hcalls⟩
   have sub : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → Bounded l := fun hl => hb.mono hl
   rw [hbv] at hbat
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hbat
@@ -249,13 +250,15 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     (sub fun c hc => by rw [hcalls]; simp [hc])
   have hpr1 := hpr hPr
   have x27 := x24.trans x7
-  obtain ⟨x8, hw⟩ := L.closureWidths (repSysCircuits_mono x27 hC) hSok (repHeaders_mono x27 hH)
-    wfH (repMessages_mono x27 hM) wfM eW (sub fun c hc => by rw [hcalls]; simp [hc])
+  obtain ⟨-, xFM, hfm⟩ := assert_no_forbidden_memseg_refines
+    (repSysCircuits_mono x27 hC) hSok.circuitOk eFM
+  have x27f := x27.trans xFM
+  obtain ⟨x8, hw⟩ := L.closureWidths (repSysCircuits_mono x27f hC) hSok (repHeaders_mono x27f hH)
+    wfH (repMessages_mono x27f hM) wfM eW (sub fun c hc => by rw [hcalls]; simp [hc])
   have hw1 := hw hW
-  have x28 := x27.trans x8
-  obtain ⟨-, -, hunseg⟩ := assert_unsegmented_rom_shards_ok_refines
-    (repSysCircuits_mono x28 hC) (repHeaders_mono x28 hH) wfH.1 hSok.lookupArgCounts eU
-  have xU := eU.heap_extends
+  have x28 := x27f.trans x8
+  obtain ⟨-, xU, hunseg⟩ := assert_unsegmented_rom_shards_ok_refines
+    (repSysCircuits_mono x28 hC) hSok.circuitOk (repHeaders_mono x28 hH) wfH.1 eU
   obtain ⟨x9, hcap⟩ := Lcap (repOptCommit_mono (x28.trans xU) hCom) eCap
   have x29 := (x28.trans xU).trans x9
   -- the batch challenges
@@ -351,7 +354,7 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     rw [shardProofListLen_eq, shardHeaderListLen_eq, hpl]
   have hmir : verifyBatchWithFloor 1 S B = { ok := 1, claims := batchClaims B.headers } := by
     unfold verifyBatchWithFloor
-    simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hcw, hunseg, hch, hmok, hsok, hz1]
+    simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hfm, hcw, hunseg, hch, hmok, hsok, hz1]
   refine ⟨x211.trans (x12.trans (x13.trans x14)), by rw [hmir], by rw [hmir]; exact hcl⟩
 
 end Refine.StarkVerifier

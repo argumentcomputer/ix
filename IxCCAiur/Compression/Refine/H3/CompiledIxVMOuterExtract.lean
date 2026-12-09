@@ -37,22 +37,30 @@ depth induction:
      `outerZk_outcome_accepts_implies_true`;
    - Generic single-final-proof extraction core `outer_extract_depth_core` + concrete-`κ`
      arithmetic `outer_extract_concrete_kappa_123`.
-2. **Section 2 — Cryptographically Tight Step Witness Relations, Projection, & Inductive Multi-Hop
-   Unchaining Bridges:**
+2. **Section 2 — Cryptographically Tight Step Witness Relations, Key/Hop Binding, Projection, &
+   Inductive Multi-Hop Unchaining Bridges:**
    - `OuterCompactStepWitnessed` (+ constructive realizability and known-target unchaining);
    - `CompressWrapNodeWitnesses` (`↔ CompressWrapMirrorLenient zeroDigest8`, plus known-target
      unchaining), `FinalHopStepWitnessed`, `MidHopStepWitnessed`;
+   - `isAggrNode_of_eq_encodeKey`, `aggrWitnessedRelFor_active_of_isAggrNode`, `InnerAggrKeyBound`,
+     `shippedNarrowHopOuterProg`, `ShippedHopsBindPins` (binding `kA` to `progA` &
+     `keyChecksPinnedImported`, binding `vkV = encodeKey kV`, and binding every `hops i` to
+     `pins i` + `FixedHop` predecessors with zero dead parameters);
    - `OuterInnerWitnessedRel`, `MultiHopWitnessedRel`, inner-tree projections `projectInnerCh` /
-     `projectMultiHopInnerCh`, single-final-proof live claim predicate `ShippedFinalOnlyLiveClaimHolds`,
-     and inductive `(m + 1)`-hop extraction theorem `multiHop_extract_chain_of_valid`.
+     `projectMultiHopInnerCh`, strengthened `OuterExtractedInnerFails` & `MultiHopExtractedChainValid`
+     preserving `Valid l (.inner rootInner)` AND `IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner`
+     with an active `MultiStark::ix_aggr` execution witness (blocking `AggrWitnessedRelFor`'s
+     vacuous `¬ IsAggrNode` disjunct), and inductive `(m + 1)`-hop extraction theorem
+     `not_multiHopExtractedFails_of_valid`.
 3. **Section 3 — Single-Hop Shipped `OuterCompact` (Transparent & `--stark-zk`) → `fixed_ixvm_aggr`
    & Handwritten Aggr → Compiled IxVM `VSet.{u}` `no-False` + All 4 Production Shapes.**
 4. **Section 4 — Multi-Hop (`m + 1` Hops, `1`-, `4`-, & RC2 `8`-Hop) Shipped
    `CompressWrap`/`FixedHop` Recursive Extraction → `fixed_ixvm_aggr` & Handwritten Aggr →
    Compiled IxVM `VSet.{u}` `no-False` + All 4 Production Shapes (122–123b Classical ROM Bounds).**
-5. **Section 5 — Anti-Vacuity Controls (Closed-Tree `κ = 0` Satisfiability & Bad-Leaf Refutability)
-   and Mechanical `#guard_msgs in #print axioms` Fences** strictly `[propext, Classical.choice,
-   Quot.sound]`.
+5. **Section 5 — Anti-Vacuity & Tamper-Sensitivity Controls (Closed-Tree `κ = 0` Satisfiability,
+   Bad-Leaf Refutability, Non-Vacuous `IsAggrNode` / `Valid` Enforcement, and Live-Parameter
+   Tamper Controls for `kA`, `progA`, `kV`, `hops`, and `pins`) and Mechanical
+   `#guard_msgs in #print axioms` Fences** strictly `[propext, Classical.choice, Quot.sound]`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`, zero warnings.
 -/
@@ -372,9 +380,10 @@ STARK proof `rootO`, outer ROM soundness error `errO`, the acceptance bridge `Ou
 and standard `Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter`, produces a leaf-pruned tree extractor
 `(Valid, ch)` such that:
 ```
-Pr[OuterAcc ∧ TreeFails ch (rootO r.1) totalDepth l] ≤ errO + ∑ k : Fin totalDepth, κ k Q
+Pr[OuterAcc ∧ TreeFails Valid ch (rootO r.1) totalDepth l] ≤ errO + ∑ k : Fin totalDepth, κ k Q
 ```
-with ZERO explicit `rootI` and ZERO intermediate hop proof outputs from the adversary! -/
+with ZERO explicit `rootI` and ZERO intermediate hop proof outputs from the adversary, exposing
+`Valid` directly to `TreeFails` so inner root validity (`Valid l (.inner rootInner)`) is preserved! -/
 theorem outer_extract_depth_core {K Node A : Type}
     {setup : OracleComp ByteAns K}
     {R : RecSystem ByteAns Node}
@@ -384,7 +393,8 @@ theorem outer_extract_depth_core {K Node A : Type}
     {κ : ℕ → ℕ → ℝ}
     (hCK : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ)
     (hLeaf : ∀ n, Leaf n → Holds n → LeafValid n)
-    (TreeFails : (Log ByteAns → Node → List Node) → Node → ℕ → Log ByteAns → Prop)
+    (TreeFails : (Log ByteAns → Node → Prop) → (Log ByteAns → Node → List Node) →
+      Node → ℕ → Log ByteAns → Prop)
     (totalDepth : ℕ)
     (hNotFails : ∀ (Valid : Log ByteAns → Node → Prop)
         (ch : Log ByteAns → Node → List Node) (l : Log ByteAns) (n₀ : Node),
@@ -392,7 +402,7 @@ theorem outer_extract_depth_core {K Node A : Type}
       (∀ l' n, Valid l' n → Leaf n → LeafValid n) →
       (∀ l' n, Valid l' n → ¬ Leaf n → Witnessed n (ch l' n)) →
       (∀ l' n, Leaf n → ch l' n = []) →
-      ¬ TreeFails ch n₀ totalDepth l)
+      ¬ TreeFails Valid ch n₀ totalDepth l)
     (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
     (rootO : K × A → Node) (hcl : Class A adv rootO)
     (OuterAcc : (K × A) × Bool → Log ByteAns → Prop) {errO : ℝ}
@@ -405,7 +415,7 @@ theorem outer_extract_depth_core {K Node A : Type}
       (∀ l n, Valid l n → ¬ Leaf n → Witnessed n (ch l n)) ∧
       (∀ l n, R.Good l n → ¬ Leaf n → ch l n = R.children l n) ∧
       (∀ l n, Leaf n → ch l n = []) ∧
-      prob (fun r l => OuterAcc r l ∧ TreeFails ch (rootO r.1) totalDepth l)
+      prob (fun r l => OuterAcc r l ∧ TreeFails Valid ch (rootO r.1) totalDepth l)
         (experiment R.verifier (afterSetup setup adv) rootO) [] ≤
         errO + ∑ k : Fin totalDepth, κ k Q := by
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hCK A adv Q hQ rootO hcl
@@ -763,6 +773,149 @@ theorem exists_midHopStepWitnessed_of_lenient (pin : OuterHopPin) {bn : ByteNode
 
 end StepWitnessRelations
 
+section KeyBindingAndActiveAggr
+
+/-- If `kA` commits to a fixed-table root `rA` and `n.1 = encodeKey kA`, then `n` belongs to the
+aggregation key family (`IsAggrNode kA kV n`) and is NOT an IxVM leaf (`¬ IsVmNode kA kV n`). -/
+theorem isAggrNode_of_eq_encodeKey {kA kV : Key} {rA : Digest} {n : ByteNode}
+    (hrootA : kA.preprocessedCommit = some #[rA]) (hEq : n.1 = encodeKey kA) :
+    IsAggrNode kA kV n ∧ ¬ IsVmNode kA kV n := by
+  have hmem : ∃ d, n.1 = encodeKey (keyWith kA d) :=
+    ⟨rA, by rw [VerifyBytesUnpinnedBase.keyWith_eq_self hrootA]; exact hEq⟩
+  have hAggr : IsAggrNode kA kV n := by
+    unfold IsAggrNode familyIdx
+    split
+    · rfl
+    · contradiction
+  refine ⟨hAggr, fun hVm => ?_⟩
+  unfold IsAggrNode at hAggr
+  unfold IsVmNode at hVm
+  rw [hAggr] at hVm
+  cases hVm
+
+/-- Blocking `AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode` disjunct: whenever `IsAggrNode kA kV n`
+holds, `AggrWitnessedRelFor preparedA argsOf execChildren kA kV n cs` forces an active accepting
+`MultiStark::ix_aggr` execution in `preparedA` whose recorded calls relate to `cs` via
+`execChildren`. -/
+theorem aggrWitnessedRelFor_active_of_isAggrNode {progA : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key} {n : ByteNode} {cs : List ByteNode}
+    (hAggr : IsAggrNode kA kV n)
+    (hWit : AggrWitnessedRelFor preparedA argsOf execChildren kA kV n cs) :
+    ∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+      (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
+      preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf n.2.1) value heap calls ∧
+      execChildren calls cs := by
+  rcases hWit with ⟨_, hActive⟩ | ⟨hNotAggr, _⟩
+  · exact hActive
+  · exact False.elim (hNotAggr hAggr)
+
+/-- **Inner aggregator key-to-program binding (`InnerAggrKeyBound progA kA`):**
+binds the inner aggregation verifying key `kA : Key` simultaneously to:
+1. the exact compiled aggregator program `progA` at entry `Ix.Cert.Aggr.ixAggrEntry`
+   (`"MultiStark::ix_aggr"`), via `Aiur.Modules.Prepared progA`, `buildExportedOf`,
+   `exportExecution`, and `formalKeyOfCertOf certA exA idxA = .ok kA`, AND
+2. CertiFRI's deployed imported-key check
+   `(aiurProfile kA).keyChecksPinnedImported .binary (encodeKey kA) TA false true = true`
+   for the exact compiled fixed trace `TA` of `progA`, with canonical encoding
+   `decodeKey (encodeKey kA) = some kA` and pinned system `kA.toPinnedSystem = some sysA`.
+
+Zero dead aggregator key/program parameters: `kA` is strictly pinned to `progA` and to its
+fixed-table commitment `kA.preprocessedCommit = some #[FixedKeygen.fixedRoot sysA TA]`. -/
+def InnerAggrKeyBound (progA : Aiur.Modules.Program Fp) (kA : Key) : Prop :=
+  ∃ (prepA : Aiur.Modules.Prepared progA)
+    (selA : Aiur.Modules.Selection progA prepA.environment.assembly.instances)
+    (groupsA : List (String × List String))
+    (idA : String → Except String Nat)
+    (certA : CompiledCertOf prepA.environment.source selA.resolved.name idA)
+    (exA : Aiur.Execution.Export Fp) (idxA : Nat)
+    (sysA : System Goldilocks Digest),
+    prepA.find? Ix.Cert.Aggr.ixAggrEntry = some selA ∧
+    buildExportedOf prepA.environment.source selA.resolved.name groupsA = .ok ⟨idA, certA⟩ ∧
+    prepA.environment.source.exportExecution [selA.resolved.name] = .ok exA ∧
+    formalKeyOfCertOf certA exA idxA = .ok kA ∧
+    kA.toPinnedSystem = some sysA ∧
+    decodeKey (encodeKey kA) = some kA ∧
+    (aiurProfile kA).keyChecksPinnedImported .binary (encodeKey kA)
+      (FixedTables.fixedTrace sysA (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables)
+      false true = true
+
+/-- Every bound inner aggregator key commits to a concrete single fixed-table Merkle root. -/
+theorem InnerAggrKeyBound.preprocessedCommit_exists {progA : Aiur.Modules.Program Fp} {kA : Key}
+    (h : InnerAggrKeyBound progA kA) :
+    ∃ rA : Digest, kA.preprocessedCommit = some #[rA] := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hdecA, hchkA⟩ := h
+  obtain ⟨sysA', _, _, hrootA, _⟩ := deployed_family hdecA hchkA
+  exact ⟨FixedKeygen.fixedRoot sysA' _, hrootA⟩
+
+/-- Any node carrying `n.1 = encodeKey kA` for a bound inner aggregator key `kA` satisfies
+`IsAggrNode kA kV n ∧ ¬ IsVmNode kA kV n`. -/
+theorem InnerAggrKeyBound.isAggrNode_of_eq_encodeKey {progA : Aiur.Modules.Program Fp}
+    {kA kV : Key} {n : ByteNode}
+    (h : InnerAggrKeyBound progA kA) (hEq : n.1 = encodeKey kA) :
+    IsAggrNode kA kV n ∧ ¬ IsVmNode kA kV n := by
+  obtain ⟨_, hrootA⟩ := h.preprocessedCommit_exists
+  exact _root_.Refine.H3.CompiledIxVMOuterExtract.isAggrNode_of_eq_encodeKey hrootA hEq
+
+/-- Extract the underlying concrete `ShippedOuterProgram` (`.compressWrap` or
+`.fixedHop predKey hsz`) of any `ShippedNarrowHop`. -/
+def shippedNarrowHopOuterProg : ShippedNarrowHop → ShippedCompressWrapMultiHopE2E.ShippedOuterProgram
+  | .singleTransparent h => h.outerProg
+  | .mixedStrictTransparent h => h.outerProg
+  | .singleZkPinnedVk h => h.outerProg
+  | .mixedStrictZkPinnedVk h => h.outerProg
+
+/-- **Full hop-to-pin & predecessor-VK binding (`ShippedHopsBindPins kA hops pins`):**
+binds EVERY intermediate hop `hops 0 .. hops (m - 1)` AND the final hop `hops (Fin.last m)` to
+`pins : Fin m → OuterHopPin` and the inner aggregator key `kA : Key`:
+1. For every intermediate hop `i : Fin m`, the BLAKE3 digest of `(hops i.castSucc).vkBytes`
+   equals `(pins i).vkDigest` (automatically enforcing `(pins i).vkDigest.size = 32`);
+2. For every intermediate hop `i : Fin m`, `pins i`'s `Tiling2ClaimSpec` / entry metadata matches
+   `(hops i.castSucc)`'s exact narrow `LeanTiling2V1` layout (`Tiling2ClaimSpecMatches` on
+   `base.S`, `base.idOf`, `extName`, width `16`, plus canonical header words `(entryCallChannel,
+   entryFnIndex)` when `tiling2Spec? = some spec`; or wide entry channel `1` and `base.idOf extName`
+   when `tiling2Spec? = none`);
+3. Whenever hop `0` uses `FixedHop::verify_root` (`.fixedHop predKey _`), its baked predecessor key
+   `predKey` equals `encodeKey kA`;
+4. Whenever hop `i.succ` (`i : Fin m`) uses `FixedHop::verify_root` (`.fixedHop predKey _`), its
+   baked predecessor key `predKey` equals `(hops i.castSucc).vkBytes`. -/
+def ShippedHopsBindPins {m : ℕ} (kA : Key)
+    (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) : Prop :=
+  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = (pins i).vkDigest) ∧
+  (∀ i : Fin m,
+    match (pins i).tiling2Spec? with
+    | some spec =>
+      Tiling2ClaimSpecMatches
+        (hops i.castSucc).toCompressWrapNarrowHop.base.S
+        (hops i.castSucc).toCompressWrapNarrowHop.base.idOf
+        (hops i.castSucc).toCompressWrapNarrowHop.extName 16 spec ∧
+      0 < spec.requestTemplate.size ∧
+      (pins i).entryCallChannel = (spec.requestTemplate.getD 0 #[]).getD 0 0 ∧
+      (pins i).entryFnIndex = (spec.requestTemplate.getD 0 #[]).getD 1 0
+    | none =>
+      (pins i).entryCallChannel = 1 ∧
+      (pins i).entryFnIndex =
+        (hops i.castSucc).toCompressWrapNarrowHop.base.idOf
+          (hops i.castSucc).toCompressWrapNarrowHop.extName) ∧
+  (∀ predKey hsz,
+    shippedNarrowHopOuterProg (hops 0) = .fixedHop predKey hsz →
+    predKey = encodeKey kA) ∧
+  (∀ (i : Fin m) predKey hsz,
+    shippedNarrowHopOuterProg (hops i.succ) = .fixedHop predKey hsz →
+    predKey = (hops i.castSucc).vkBytes)
+
+/-- Every pin bound by `ShippedHopsBindPins` automatically carries a 32-byte BLAKE3 VK digest. -/
+theorem ShippedHopsBindPins.pin_vkDigest_size {m : ℕ} {kA : Key}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    (h : ShippedHopsBindPins kA hops pins) (i : Fin m) :
+    (pins i).vkDigest.size = 32 := by
+  rw [← h.1 i]
+  exact address_blake3Pure_size _
+
+end KeyBindingAndActiveAggr
+
 section SingleHopProjection
 
 /-- Leaf predicate on `OuterExtractNode`: only `.inner bn` nodes that are IxVM leaves (`IsVmNode`). -/
@@ -869,26 +1022,56 @@ theorem nodeAt_projectInnerCh_lift {progA : Aiur.Modules.Program Fp}
 /-- **Single-final-proof outer-to-inner extracted failure event (`OuterExtractedInnerFails`):**
 from ONLY the single outer proof `.outer _ cp`, failure occurs iff there does NOT exist an
 extracted inner aggregation root `rootInner` (`ch l n₀ = [.inner rootInner]`) such that:
-1. `OuterCompactStepWitnessed preambleOf cp rootInner` holds (binding `rootInner` to `cp`'s
-   outer claims via BLAKE3 + `verifyMultiStarkProofPureF = 1`), AND
-2. `¬ InnerFails (projectInnerCh ch) rootInner d l` holds! -/
-def OuterExtractedInnerFails
+1. `Valid l (.inner rootInner)` holds (the extracted inner root is valid in the extractor's
+   invariant, NOT an unvalidated transcript!),
+2. `OuterCompactStepWitnessed preambleOf cp rootInner` holds (binding `rootInner` to `cp`'s
+   outer claims via BLAKE3 + `verifyMultiStarkProofPureF = 1`),
+3. Whenever `cp` claims the pinned inner aggregation key `encodeKey kA` (for ANY claimed inner
+   digest `b : Digest8`), EITHER:
+   - `rootInner.1 = encodeKey kA`,
+   - `IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner`, AND
+   - an active accepting `MultiStark::ix_aggr` execution witnesses `projectInnerCh ch l rootInner`
+     (**blocking `AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode` disjunct!**),
+   OR a concrete 256-bit BLAKE3 collision occurred, AND
+4. `¬ InnerFails (projectInnerCh ch) rootInner d l` holds! -/
+def OuterExtractedInnerFails {progA : Aiur.Modules.Program Fp}
     (preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest)
+    (preparedA : Aiur.Modules.Prepared progA)
+    (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+    (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+    (kA kV : Key)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (Valid : Log ByteAns → OuterExtractNode → Prop)
     (ch : Log ByteAns → OuterExtractNode → List OuterExtractNode)
     (n₀ : OuterExtractNode) (d : ℕ) (l : Log ByteAns) : Prop :=
   match n₀ with
   | .outer _ cp =>
     ¬ (∃ rootInner : ByteNode,
         ch l n₀ = [.inner rootInner] ∧
+        Valid l (.inner rootInner) ∧
         OuterCompactStepWitnessed preambleOf cp rootInner ∧
+        (∀ b : Digest8,
+          batchClaimsFp (preambleOf cp) =
+            [(1 : Fp) :: (recursionEntryIndex : Fp) ::
+              (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+               List.ofFn b)] →
+          (rootInner.1 = encodeKey kA ∧
+            IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
+            (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+               (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
+              preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf rootInner.2.1) value heap calls ∧
+              execChildren calls (projectInnerCh ch l rootInner))) ∨
+          (∃ x y : ByteArray, x ≠ y ∧
+            _root_.Address.blake3Pure x = _root_.Address.blake3Pure y)) ∧
         ¬ InnerFails (projectInnerCh ch) rootInner d l)
   | .inner _ => False
 
 /-- Deterministic outer-to-inner tree soundness for `OuterExtractedInnerFails`:
-if every node at depth `≤ 1 + d` below `.outer ko cp` is valid, valid `.inner` leaves satisfy
-`CompiledIxVMLeafValidFullVSet hΩ`, non-leaves satisfy `OuterInnerWitnessedRel`, and leaves are
-pruned, then `OuterExtractedInnerFails` does NOT occur (for ANY `InnerFails` ruled out by
+if `InnerAggrKeyBound progA kA` holds, every node at depth `≤ 1 + d` below `.outer ko cp` is valid,
+valid `.inner` leaves satisfy `CompiledIxVMLeafValidFullVSet hΩ`, non-leaves satisfy
+`OuterInnerWitnessedRel`, and leaves are pruned, then `OuterExtractedInnerFails` does NOT occur
+(preserving BOTH `Valid l (.inner rootInner)` AND active `IsAggrNode kA kV rootInner`, blocking
+`AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode` disjunct, for ANY `InnerFails` ruled out by
 `¬ CompiledIxVMVSetFullConsumerFails`!). -/
 theorem not_outerExtractedInnerFails_of_valid
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -898,6 +1081,7 @@ theorem not_outerExtractedInnerFails_of_valid
     {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
     {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
     {kA kV : Key} {idxV : Nat}
+    (hAggrKey : InnerAggrKeyBound progA kA)
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -911,7 +1095,8 @@ theorem not_outerExtractedInnerFails_of_valid
     (hwit : ∀ l' n, Valid l' n → ¬ OuterExtractLeaf kA kV n →
       OuterInnerWitnessedRel preambleOf preparedA argsOf execChildren kA kV n (ch l' n))
     (hprune : ∀ l' n, OuterExtractLeaf kA kV n → ch l' n = []) :
-    ¬ OuterExtractedInnerFails preambleOf InnerFails ch (.outer ko cp) d l := by
+    ¬ OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV InnerFails
+        Valid ch (.outer ko cp) d l := by
   intro hFails
   have hRootVal : Valid l (.outer ko cp) := hall [] (.outer ko cp) (Nat.zero_le _) rfl
   obtain ⟨rootInner, hchRoot, hStep⟩ := hwit l (.outer ko cp) hRootVal (by simp [OuterExtractLeaf])
@@ -920,6 +1105,34 @@ theorem not_outerExtractedInnerFails_of_valid
     refine hall (0 :: p) m (by simp; omega) ?_
     simp only [nodeAt, hchRoot, List.getElem?_cons_zero]
     exact hm
+  have hValInner : Valid l (.inner rootInner) := hallInner [] (.inner rootInner) (Nat.zero_le _) rfl
+  have hActive :
+      ∀ b : Digest8,
+        batchClaimsFp (preambleOf cp) =
+          [(1 : Fp) :: (recursionEntryIndex : Fp) ::
+            (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+             List.ofFn b)] →
+        (rootInner.1 = encodeKey kA ∧
+          IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
+          (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+             (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
+            preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf rootInner.2.1) value heap calls ∧
+            execChildren calls (projectInnerCh ch l rootInner))) ∨
+        (∃ x y : ByteArray, x ≠ y ∧
+          _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) := by
+    intro b hcl
+    obtain ⟨_, _, hka, _, _⟩ := hStep.2 _ b hcl
+    by_cases hEq : rootInner.1 = encodeKey kA
+    · obtain ⟨hAggr, hNotVm⟩ := hAggrKey.isAggrNode_of_eq_encodeKey hEq
+      obtain ⟨cs', hcs, hAggrWit⟩ := hwit l (.inner rootInner) hValInner hNotVm
+      have hproj : projectInnerCh ch l rootInner = cs' := by
+        unfold projectInnerCh
+        rw [hcs, filterMap_map_inner]
+      rw [hproj]
+      exact Or.inl ⟨hEq, hAggr, hNotVm,
+        aggrWitnessedRelFor_active_of_isAggrNode hAggr hAggrWit⟩
+    · exact Or.inr ⟨rootInner.1, encodeKey kA, hEq,
+        packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _) hka⟩
   have hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV
       (projectInnerCh ch) rootInner d l := by
     refine not_compiledIxVMVSetFullConsumerFails_of_valid hΩ
@@ -927,7 +1140,7 @@ theorem not_outerExtractedInnerFails_of_valid
       (fun p n hp hn => hallInner p (.inner n) hp
         (nodeAt_projectInnerCh_lift hallInner (hwit l) (hprune l) hp hn))
       (fun l' n hv hVm => hleafV l' (.inner n) hv hVm)
-  exact hFails ⟨rootInner, hchRoot, hStep, hImp _ _ _ _ hNotFull⟩
+  exact hFails ⟨rootInner, hchRoot, hValInner, hStep, hActive, hImp _ _ _ _ hNotFull⟩
 
 end SingleHopProjection
 
@@ -1095,12 +1308,13 @@ inductive ShippedFinalOnlyClaimWitness {m : ℕ} (hLast : ShippedNarrowHop)
 
 /-- **Single-final-proof live claim bundle (`ShippedFinalOnlyLiveClaimHolds`):**
 only the SINGLE final proof `finalCp` is checked by `outerClaimOkTiling2Checked` against the static
-`m`-hop pin list `pins` and target inner `(vkDig 0, cb 0)`. -/
-def ShippedFinalOnlyLiveClaimHolds {m : ℕ} (hLast : ShippedNarrowHop)
+`m`-hop pin list `pins` and pinned inner aggregator VK digest
+`vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash` + inner claims `cb 0`. -/
+def ShippedFinalOnlyLiveClaimHolds {m : ℕ} (kA : Key) (hLast : ShippedNarrowHop)
     (finalCp : ByteArray × ByteArray) (pins : Fin m → OuterHopPin)
     (vkDig cb : Fin (m + 1) → ByteArray)
     (R : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base) : Prop :=
-  (vkDig 0).size = 32 ∧
+  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
   (∀ i : Fin m, (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin m, vkDig i.succ = (pins i).vkDigest) ∧
   (∀ i : Fin m,
@@ -1156,21 +1370,38 @@ theorem ShippedFinalOnlyClaimWitness.batchClaimsFp_eq {m : ℕ} {hLast : Shipped
 /-- **Complete extracted `(m + 1)`-hop chain + inner aggregation soundness conclusion
 (`MultiHopExtractedChainValid`):**
 from ONLY the single final outer STARK proof at `n₀ = .finalHop ko finalCp`:
-1. `HopChainValid`, `chainHopStatementsChecked`, and `tiling2ExpectedArgs` hold on `pins`,
-2. There exists an extracted inner aggregation root `rootInner : ByteNode` sitting at exact path
+1. `ShippedHopsBindPins kA hops pins` binds ALL `m + 1` hops (`hops 0 .. hops (m - 1)` + final hop)
+   to `pins 0 .. pins (m - 1)` and `kA`, with `vkDig 0 = (Address.blake3Pure (encodeKey kA)).hash`
+   and `∀ i : Fin m, (Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`,
+2. `HopChainValid`, `chainHopStatementsChecked`, and `tiling2ExpectedArgs` hold on `pins`,
+3. There exists an extracted inner aggregation root `rootInner : ByteNode` sitting at exact path
    `List.replicate (m + 1) 0` (`nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner)`),
-3. **Every single hop `i : Fin (m + 1)`** (down to `i = 0` = `rootInner`!) is backed by an extracted
-   proof `bn_i` verified by `verifyMultiStarkProofPureF = 1` with `(Address.blake3Pure bn_i.1).hash = vkDig i`
-   and exact claims `bn_i.2.1 = cb i` (specifically `rootInner.2.1 = cb 0` and
-   `(Address.blake3Pure rootInner.1).hash = vkDig 0`), up to a concrete 256-bit BLAKE3 collision, AND
-4. `¬ InnerFails (projectMultiHopInnerCh ch) rootInner d l` holds on the extracted depth-`d` inner
+   with **`Valid l (.inner rootInner)`** preserved,
+4. **Every single hop `i : Fin (m + 1)`** (down to `i = 0` = `rootInner`!) is backed by an extracted
+   proof `bn_i` verified by `verifyMultiStarkProofPureF = 1` with exact verifying-key bytes
+   (`i = 0 → kb = encodeKey kA`, `i = j.succ → kb = (hops j.castSucc).vkBytes`) and exact claims
+   `cb i` (`rootInner.1 = encodeKey kA`, `rootInner.2.1 = cb 0`), TOGETHER WITH
+   **`IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner`** and an active accepting
+   `MultiStark::ix_aggr` execution witnessing `projectMultiHopInnerCh ch l rootInner` (**blocking
+   `AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode` disjunct!**), up to a concrete 256-bit BLAKE3
+   collision, AND
+5. `¬ InnerFails (projectMultiHopInnerCh ch) rootInner d l` holds on the extracted depth-`d` inner
    aggregation tree! -/
-def MultiHopExtractedChainValid {m : ℕ}
+def MultiHopExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp}
+    (hops : Fin (m + 1) → ShippedNarrowHop)
     (pins : Fin m → OuterHopPin)
+    (preparedA : Aiur.Modules.Prepared progA)
+    (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+    (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+    (kA kV : Key)
     (vkDig cb : Fin (m + 1) → ByteArray)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (Valid : Log ByteAns → MultiHopExtractNode m → Prop)
     (ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m))
     (n₀ : MultiHopExtractNode m) (d : ℕ) (l : Log ByteAns) : Prop :=
+  ShippedHopsBindPins kA hops pins ∧
+  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
+  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
     (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
@@ -1179,34 +1410,50 @@ def MultiHopExtractedChainValid {m : ℕ}
     some (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))) ∧
   ∃ rootInner : ByteNode,
     nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner) ∧
+    Valid l (.inner rootInner) ∧
     (((∀ i : Fin (m + 1),
         ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
           kb.size < 2 ^ 64 ∧
           (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+          (∀ j : Fin m, i = j.succ → kb = (hops j.castSucc).vkBytes) ∧
+          (i = 0 → kb = encodeKey kA) ∧
           digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
           digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
           verifyMultiStarkProofPureF fuel sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
             (WireBridge.ofBytes pb.data.toList) = 1) ∧
+      rootInner.1 = encodeKey kA ∧
       (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
-      rootInner.2.1 = cb 0) ∨
+      rootInner.2.1 = cb 0 ∧
+      IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
+      (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+         (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
+        preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf rootInner.2.1) value heap calls ∧
+        execChildren calls (projectMultiHopInnerCh ch l rootInner))) ∨
     (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y)) ∧
     ¬ InnerFails (projectMultiHopInnerCh ch) rootInner d l
 
 /-- Failure event for single-final-proof `(m + 1)`-hop recursive extraction:
 live final-proof claim holds yet `MultiHopExtractedChainValid` fails! -/
-def MultiHopExtractedFails {m : ℕ} (hLast : ShippedNarrowHop)
+def MultiHopExtractedFails {m : ℕ} {progA : Aiur.Modules.Program Fp}
+    (hops : Fin (m + 1) → ShippedNarrowHop)
     (pins : Fin m → OuterHopPin)
+    (preparedA : Aiur.Modules.Prepared progA)
+    (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+    (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+    (kA kV : Key)
     (vkDig cb : Fin (m + 1) → ByteArray)
-    (R : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base)
+    (R : Tiling2RootSpec (hops (Fin.last m)).toCompressWrapNarrowHop.base)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (Valid : Log ByteAns → MultiHopExtractNode m → Prop)
     (ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m))
     (n₀ : MultiHopExtractNode m) (d : ℕ) (l : Log ByteAns) : Prop :=
   match n₀ with
   | .finalHop _ finalCp =>
-    ShippedFinalOnlyLiveClaimHolds hLast finalCp pins vkDig cb R ∧
-    ¬ MultiHopExtractedChainValid pins vkDig cb InnerFails ch n₀ d l
+    ShippedFinalOnlyLiveClaimHolds kA (hops (Fin.last m)) finalCp pins vkDig cb R ∧
+    ¬ MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV vkDig cb
+        InnerFails Valid ch n₀ d l
   | .midHop _ _ => False
   | .inner _ => False
 
@@ -1357,64 +1604,52 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
         · exact Or.inr hCol
       · exact Or.inr hCol
 
-/-- **Master deterministic `(m + 1)`-hop recursive extraction theorem
-(`not_multiHopExtractedFails_of_valid`):**
-from ONLY the single final outer STARK proof at `.finalHop ko finalCp` (NO intermediate `hopOut i`
-and NO `rootI`!), if every node at depth `≤ (m + 1) + d` is valid, valid `.inner` leaves satisfy
-`CompiledIxVMLeafValidFullVSet hΩ`, non-leaves satisfy `MultiHopWitnessedRel`, and leaves are
-pruned, then `MultiHopExtractedFails` does NOT occur (for ANY `InnerFails` ruled out by
-`¬ CompiledIxVMVSetFullConsumerFails`)! -/
-theorem not_multiHopExtractedFails_of_valid
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {m : ℕ} {progA : Aiur.Modules.Program Fp}
+/-- Raw `(m + 1)`-hop extraction helper unwinding `.finalHop ko finalCp` down to `.inner rootInner`
+at path `List.replicate (m + 1) 0` and verifying every hop's hash/claims up to BLAKE3 collision. -/
+private theorem multiHop_extract_raw {m : ℕ} {progA : Aiur.Modules.Program Fp}
     {hLast : ShippedNarrowHop} {pins : Fin m → OuterHopPin}
     {vkDig cb : Fin (m + 1) → ByteArray}
     {R : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base}
     {preparedA : Aiur.Modules.Prepared progA}
     {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
     {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
-    {kA kV : Key} {idxV : Nat}
-    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
-    (hImp : ∀ chI n₀ d l,
-      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
-      ¬ InnerFails chI n₀ d l)
+    {kA kV : Key}
     {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
     {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
     {l : Log ByteAns} {ko : Digest} {finalCp : ByteArray × ByteArray} {d : ℕ}
+    (hvkSz : ∀ i : Fin (m + 1), (vkDig i).size = 32)
+    (hcbStep : ∀ i : Fin m,
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+        some (cb i.succ))
+    (hcbSz : ∀ i : Fin (m + 1), (cb i).size < 2 ^ 35)
+    (hRname : R.name = hLast.toCompressWrapNarrowHop.extName)
+    (hRargs : R.args =
+      [IxVM.Refinement.digestValue zeroDigest8,
+       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig (Fin.last m)) (cb (Fin.last m)))])
+    (hClaimsEq : batchClaimsFp (hLast.toCompressWrapNarrowHop.preambleOf finalCp) =
+      requestClaimRows hLast.toCompressWrapNarrowHop.base.S
+        hLast.toCompressWrapNarrowHop.base.idOf R.root)
     (hall : ∀ p n, p.length ≤ (m + 1) + d →
       nodeAt ch l (.finalHop ko finalCp) p = some n → Valid l n)
-    (hleafV : ∀ l' n, Valid l' n → MultiHopExtractLeaf m kA kV n →
-      MultiHopExtractLeafValidFullVSet m hΩ kA kV idxV n)
     (hwit : ∀ l' n, Valid l' n → ¬ MultiHopExtractLeaf m kA kV n →
-      MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV n (ch l' n))
-    (hprune : ∀ l' n, MultiHopExtractLeaf m kA kV n → ch l' n = []) :
-    ¬ MultiHopExtractedFails hLast pins vkDig cb R InnerFails ch (.finalHop ko finalCp) d l := by
-  rintro ⟨hLive, hNotValid⟩
-  obtain ⟨hvk0, hpinSz, hvkStep, hcbStep, hcbSz, hRname, hRargs, hWitClaim⟩ := hLive
-  have hvkSz := vkDig_size_32 hvk0 hpinSz hvkStep
-  obtain ⟨hHopValid, hClaimsEq⟩ := hWitClaim.batchClaimsFp_eq hvkStep hcbStep
-  have hChk := chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep
-  have hExp := tiling2ExpectedArgs_ofFn_eq pins vkDig cb hvk0 hpinSz hvkStep hcbStep
+      MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV n (ch l' n)) :
+    ∃ rootInner : ByteNode,
+      nodeAt ch l (.finalHop ko finalCp) (List.replicate (m + 1) 0) = some (.inner rootInner) ∧
+      (((∀ i : Fin (m + 1),
+          ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+            kb.size < 2 ^ 64 ∧
+            (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+            digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
+            digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+            verifyMultiStarkProofPureF fuel sd cd
+              (WireBridge.ofBytes kb.data.toList)
+              (WireBridge.ofBytes (cb i).data.toList)
+              (WireBridge.ofBytes pb.data.toList) = 1) ∧
+        (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+        rootInner.2.1 = cb 0) ∨
+      (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y)) := by
   have hRootVal : Valid l (.finalHop ko finalCp) := hall [] _ (Nat.zero_le _) rfl
   have hwRoot := hwit l (.finalHop ko finalCp) hRootVal (by simp [MultiHopExtractLeaf])
-  -- Helper: once we have `rootInner` at path `List.replicate (m + 1) 0`, the inner depth-`d` tree holds!
-  have hInnerOfPath : ∀ rootInner : ByteNode,
-      nodeAt ch l (.finalHop ko finalCp) (List.replicate (m + 1) 0) = some (.inner rootInner) →
-      ¬ InnerFails (projectMultiHopInnerCh ch) rootInner d l := by
-    intro rootInner hpath
-    have hallInner : ∀ p n, p.length ≤ d → nodeAt ch l (.inner rootInner) p = some n → Valid l n := by
-      intro p n hp hn
-      refine hall (List.replicate (m + 1) 0 ++ p) n (by simp; omega) ?_
-      rw [nodeAt_append ch l _ _ _ _ hpath]
-      exact hn
-    have hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV
-        (projectMultiHopInnerCh ch) rootInner d l :=
-      not_compiledIxVMVSetFullConsumerFails_of_valid hΩ
-        (Valid := fun l' bn => Valid l' (.inner bn))
-        (fun p n hp hn => hallInner p (.inner n) hp
-          (nodeAt_projectMultiHopInnerCh_lift hallInner (hwit l) (hprune l) hp hn))
-        (fun l' n hv hVm => hleafV l' (.inner n) hv hVm)
-    exact hImp _ _ _ _ hNotFull
   cases m with
   | zero =>
     simp only [MultiHopWitnessedRel] at hwRoot
@@ -1422,7 +1657,7 @@ theorem not_multiHopExtractedFails_of_valid
     have hCW := hFinal.2 (compressWrapStmtDigest (vkDig 0) (cb 0)) R hRname hRargs hClaimsEq
     have hpath : nodeAt ch l (.finalHop ko finalCp) (List.replicate 1 0) = some (.inner rootInner) := by
       simp [List.replicate, nodeAt, hchRoot]
-    refine hNotValid ⟨hHopValid, hChk, hExp, rootInner, hpath, ?_, hInnerOfPath rootInner hpath⟩
+    refine ⟨rootInner, hpath, ?_⟩
     rcases compressWrapNodeWitnesses_knownTarget (hvkSz 0) (hcbSz 0) hCW with
       ⟨hkb, hdig, hcbR, fuel, sd, cd, hsd, hcd, hp⟩ | hCol
     · refine Or.inl ⟨fun i => ?_, hdig, hcbR⟩
@@ -1453,7 +1688,7 @@ theorem not_multiHopExtractedFails_of_valid
       rw [List.replicate_succ]
       simp only [nodeAt, hchRoot, List.getElem?_cons_zero]
       exact hpathMid
-    refine hNotValid ⟨hHopValid, hChk, hExp, rootInner, hpath, ?_, hInnerOfPath rootInner hpath⟩
+    refine ⟨rootInner, hpath, ?_⟩
     rcases hTopStep with ⟨hkb, hdig, _, fuel, sd, cd, hsd, hcd, hp⟩ | hCol
     · rcases hMidRes with ⟨hPrev, hrootVk, hrootCb⟩ | hCol
       · refine Or.inl ⟨fun i => ?_, hrootVk, hrootCb⟩
@@ -1464,6 +1699,105 @@ theorem not_multiHopExtractedFails_of_valid
           exact ⟨bnTop.1, bnTop.2.2, fuel, sd, cd, hkb, hdig, hsd, hcd, hp⟩
       · exact Or.inr hCol
     · exact Or.inr hCol
+
+/-- **Master deterministic `(m + 1)`-hop recursive extraction theorem
+(`not_multiHopExtractedFails_of_valid`):**
+from ONLY the single final outer STARK proof at `.finalHop ko finalCp` (NO intermediate `hopOut i`
+and NO `rootI`!), under `InnerAggrKeyBound progA kA` and `ShippedHopsBindPins kA hops pins`, if
+every node at depth `≤ (m + 1) + d` is valid, valid `.inner` leaves satisfy
+`CompiledIxVMLeafValidFullVSet hΩ`, non-leaves satisfy `MultiHopWitnessedRel`, and leaves are
+pruned, then `MultiHopExtractedFails` does NOT occur — preserving `Valid l (.inner rootInner)`,
+`rootInner.1 = encodeKey kA`, `IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner`, an active
+`MultiStark::ix_aggr` execution witness (blocking `AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode`
+disjunct), and exact per-hop verifying-key binding across ALL `hops 0 .. hops (m - 1)` (modulo
+a concrete 256-bit BLAKE3 collision) for ANY `InnerFails` ruled out by
+`¬ CompiledIxVMVSetFullConsumerFails`! -/
+theorem not_multiHopExtractedFails_of_valid
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {m : ℕ} {progA : Aiur.Modules.Program Fp}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    {vkDig cb : Fin (m + 1) → ByteArray}
+    {R : Tiling2RootSpec (hops (Fin.last m)).toCompressWrapNarrowHop.base}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key} {idxV : Nat}
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hHopsPins : ShippedHopsBindPins kA hops pins)
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hImp : ∀ chI n₀ d l,
+      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
+      ¬ InnerFails chI n₀ d l)
+    {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
+    {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
+    {l : Log ByteAns} {ko : Digest} {finalCp : ByteArray × ByteArray} {d : ℕ}
+    (hall : ∀ p n, p.length ≤ (m + 1) + d →
+      nodeAt ch l (.finalHop ko finalCp) p = some n → Valid l n)
+    (hleafV : ∀ l' n, Valid l' n → MultiHopExtractLeaf m kA kV n →
+      MultiHopExtractLeafValidFullVSet m hΩ kA kV idxV n)
+    (hwit : ∀ l' n, Valid l' n → ¬ MultiHopExtractLeaf m kA kV n →
+      MultiHopWitnessedRel (hops (Fin.last m)) pins preparedA argsOf execChildren kA kV n (ch l' n))
+    (hprune : ∀ l' n, MultiHopExtractLeaf m kA kV n → ch l' n = []) :
+    ¬ MultiHopExtractedFails hops pins preparedA argsOf execChildren kA kV vkDig cb R
+        InnerFails Valid ch (.finalHop ko finalCp) d l := by
+  rintro ⟨hLive, hNotValid⟩
+  obtain ⟨hvk0Eq, hpinSz, hvkStep, hcbStep, hcbSz, hRname, hRargs, hWitClaim⟩ := hLive
+  have hvk0 : (vkDig 0).size = 32 := by
+    rw [hvk0Eq]
+    exact address_blake3Pure_size _
+  have hvkSz := vkDig_size_32 hvk0 hpinSz hvkStep
+  have hHopVkBind : ∀ i : Fin m,
+      (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ :=
+    fun i => (hHopsPins.1 i).trans (hvkStep i).symm
+  obtain ⟨hHopValid, hClaimsEq⟩ := hWitClaim.batchClaimsFp_eq hvkStep hcbStep
+  have hChk := chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep
+  have hExp := tiling2ExpectedArgs_ofFn_eq pins vkDig cb hvk0 hpinSz hvkStep hcbStep
+  obtain ⟨rootInner, hpath, hRaw⟩ :=
+    multiHop_extract_raw hvkSz hcbStep hcbSz hRname hRargs hClaimsEq hall hwit
+  have hallInner : ∀ p n, p.length ≤ d → nodeAt ch l (.inner rootInner) p = some n → Valid l n := by
+    intro p n hp hn
+    refine hall (List.replicate (m + 1) 0 ++ p) n (by simp; omega) ?_
+    rw [nodeAt_append ch l _ _ _ _ hpath]
+    exact hn
+  have hValInner : Valid l (.inner rootInner) :=
+    hallInner [] (.inner rootInner) (Nat.zero_le _) rfl
+  have hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV
+      (projectMultiHopInnerCh ch) rootInner d l :=
+    not_compiledIxVMVSetFullConsumerFails_of_valid hΩ
+      (Valid := fun l' bn => Valid l' (.inner bn))
+      (fun p n hp hn => hallInner p (.inner n) hp
+        (nodeAt_projectMultiHopInnerCh_lift hallInner (hwit l) (hprune l) hp hn))
+      (fun l' n hv hVm => hleafV l' (.inner n) hv hVm)
+  refine hNotValid ⟨hHopsPins, hvk0Eq, hHopVkBind, hHopValid, hChk, hExp,
+    rootInner, hpath, hValInner, ?_, hImp _ _ _ _ hNotFull⟩
+  by_cases hCol : ∃ x y : ByteArray, x ≠ y ∧
+      _root_.Address.blake3Pure x = _root_.Address.blake3Pure y
+  · exact Or.inr hCol
+  · have hInj : ∀ x y : ByteArray,
+        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure y).hash → x = y := by
+      intro x y hxy
+      by_contra hne
+      exact hCol ⟨x, y, hne, addr_eq_of_hash_eq hxy⟩
+    rcases hRaw with ⟨hAll, hrootDig, hrootCb⟩ | hCol'
+    · have hrootEq : rootInner.1 = encodeKey kA :=
+        hInj rootInner.1 (encodeKey kA) (hrootDig.trans hvk0Eq)
+      obtain ⟨hAggr, hNotVm⟩ := hAggrKey.isAggrNode_of_eq_encodeKey hrootEq
+      obtain ⟨cs', hcs, hAggrWit⟩ := hwit l (.inner rootInner) hValInner hNotVm
+      have hproj : projectMultiHopInnerCh ch l rootInner = cs' := by
+        unfold projectMultiHopInnerCh
+        rw [hcs, filterMap_map_multiHop_inner]
+      refine Or.inl ⟨fun i => ?_, hrootEq, hrootDig, hrootCb, hAggr, hNotVm, ?_⟩
+      · obtain ⟨kb, pb, fuel, sd, cd, hkb, hdig, hsd, hcd, hp⟩ := hAll i
+        refine ⟨kb, pb, fuel, sd, cd, hkb, hdig, ?_, ?_, hsd, hcd, hp⟩
+        · intro j hij
+          subst hij
+          exact hInj kb (hops j.castSucc).vkBytes (hdig.trans (hHopVkBind j).symm)
+        · intro hi0
+          subst hi0
+          exact hInj kb (encodeKey kA) (hdig.trans hvk0Eq)
+      · rw [hproj]
+        exact aggrWitnessedRelFor_active_of_isAggrNode hAggr hAggrWit
+    · exact Or.inr hCol'
 
 end MultiHopUnchaining
 
@@ -1491,7 +1825,8 @@ private theorem zkKeyWith_check_of_root {k : ZkKey} {r : Digest}
 
 /-- **Single-final-proof transparent `OuterCompact` extraction conclusion** (`≤ workO / 2^124 + ∑ κ`,
 `≤ workO / 2^123 + ∑ κ`, `≤ workO / 2^122 + ∑ κ`), parameterized over aggregator program `progA`
-and inner failure event `InnerFails`. -/
+and inner failure event `InnerFails`, carrying `InnerAggrKeyBound progA kA` and strengthened
+`OuterExtractedInnerFails` (preserving `Valid l (.inner rootInner)` + active `IsAggrNode`). -/
 def SingleHopTransparentExtractConclusion
     (Pf : Profile) (keyO : Key) (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
     (progA : Aiur.Modules.Program Fp) (kA kV : Key)
@@ -1503,6 +1838,7 @@ def SingleHopTransparentExtractConclusion
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
     fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
+  InnerAggrKeyBound progA kA ∧
   ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
@@ -1534,7 +1870,8 @@ def SingleHopTransparentExtractConclusion
           (∀ l n, OuterExtractLeaf kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
-              OuterExtractedInnerFails preambleOf InnerFails ch (.outer out.1.1 (output out.1.2)) d l)
+              OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV
+                InnerFails Valid ch (.outer out.1.1 (output out.1.2)) d l)
             (byteExperiment specO.verifyO
               (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
               (fun p => specO.attemptO p.1 (output p.2))) []
@@ -1544,7 +1881,8 @@ def SingleHopTransparentExtractConclusion
 
 /-- **Single-final-proof hiding (`--stark-zk`) `OuterCompact` extraction conclusion**
 (`≤ workO / 2^123.7 + ∑ κ`, `≤ workO / 2^123 + ∑ κ`, `≤ workO / 2^122 + ∑ κ`, ZERO `WO`!),
-parameterized over aggregator program `progA` and inner failure event `InnerFails`. -/
+parameterized over aggregator program `progA` and inner failure event `InnerFails`, carrying
+`InnerAggrKeyBound progA kA` and strengthened `OuterExtractedInnerFails`. -/
 def SingleHopZkExtractConclusion
     (Pf : Profile) (keyO : ZkKey) (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
     (progA : Aiur.Modules.Program Fp) (kA kV : Key)
@@ -1556,6 +1894,7 @@ def SingleHopZkExtractConclusion
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries 1
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
     fun cp => (compactZkSingleOf (KeygenZk.zkKeyWith keyO default).compactShape cp.1 cp.2).preamble
+  InnerAggrKeyBound progA kA ∧
   ∃ (vO : Digest × ZkSingleAttempt → OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckZkOf Pf keyO sysO TO) (NTO + NO) vO),
     let specO := (outerZkImportedSpec Pf keyO sysO TO hvO).withStmt
@@ -1585,7 +1924,8 @@ def SingleHopZkExtractConclusion
           (∀ l n, OuterExtractLeaf kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
-              OuterExtractedInnerFails preambleOf InnerFails ch (.outer out.1.1 (output out.1.2)) d l)
+              OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV
+                InnerFails Valid ch (.outer out.1.1 (output out.1.2)) d l)
             (byteExperiment specO.verifyO
               (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
               (fun p => specO.attemptO p.1 (output p.2))) []
@@ -1610,8 +1950,10 @@ theorem outerCompact_transparent_extract_innerFails_core
     (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
     (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
-    -- 2. Inner aggregation program (`fixed_ixvm_aggr` or handwritten `MultiStark.aggregateProgram`)
+    -- 2. Inner aggregation program (`fixed_ixvm_aggr` or handwritten `MultiStark.aggregateProgram`),
+    --    strictly bound to `kA` via `InnerAggrKeyBound`
     {progA : Aiur.Modules.Program Fp} {kA : Key}
+    (hAggrKey : InnerAggrKeyBound progA kA)
     -- 3. Driver-certified compiled IxVM leaf (`strictOk` + `CertifiedBindings23Cert`, parametric `rowCap`)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -1620,11 +1962,12 @@ theorem outerCompact_transparent_extract_innerFails_core
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1635,7 +1978,7 @@ theorem outerCompact_transparent_extract_innerFails_core
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1660,7 +2003,7 @@ theorem outerCompact_transparent_extract_innerFails_core
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true)
+        0 constFold = true)
     -- 4. Target inner failure event
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
@@ -1674,7 +2017,7 @@ theorem outerCompact_transparent_extract_innerFails_core
   obtain ⟨hS1, hFT⟩ := outerLink_fixedTraceOk_of_check hP hsysO hckO hwO hkcO
   obtain ⟨vO, hvO, hSound⟩ :=
     outerVerify_source_sound_closed hP hpre LO hret hsysO hckO hwO hrootO hkcO
-  refine ⟨vO, hvO, ?_⟩
+  refine ⟨hAggrKey, vO, hvO, ?_⟩
   intro specO preparedA argsOf execChildren children calls R Class κ hCK A adv Q WO hQ hWO output hCl d workO
   have hdecO : ∀ e, decodeKey (encodeKey (keyWith keyO e)) = some (keyWith keyO e) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwO)
@@ -1718,12 +2061,13 @@ theorem outerCompact_transparent_extract_innerFails_core
     fun _ _ hout hAcc => outerTransparent_outcome_accepts_implies_true hdecO hsysO' hvO adv output hout hAcc
   obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
     outer_extract_depth_core hCK hLeafValid
-      (fun ch' n₀ _ l => OuterExtractedInnerFails preambleOf InnerFails ch' n₀ d l)
+      (fun Valid' ch' n₀ _ l => OuterExtractedInnerFails preambleOf preparedA argsOf execChildren
+        kA kV InnerFails Valid' ch' n₀ d l)
       (1 + d)
       (fun Valid' ch' l n₀ hall hleafV hwit hprune => by
         cases n₀ with
         | outer ko cp =>
-          exact not_outerExtractedInnerFails_of_valid hΩ hImp hall hleafV hwit hprune
+          exact not_outerExtractedInnerFails_of_valid hΩ hAggrKey hImp hall hleafV hwit hprune
         | inner _ => exact id)
       (fun ko => adv (specO.vkBytesO ko)) (fun ko => hQ (specO.vkBytesO ko))
       (fun p => .outer p.1 (output p.2)) hCl
@@ -1755,8 +2099,10 @@ theorem outerCompact_zk_extract_innerFails_core
     (hrwO : keyO.randomizerWidth < 65536) (hmlO : keyO.minLogDegree < 65536)
     (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
     (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
-    -- 2. Inner aggregation program (`fixed_ixvm_aggr` or handwritten `MultiStark.aggregateProgram`)
+    -- 2. Inner aggregation program (`fixed_ixvm_aggr` or handwritten `MultiStark.aggregateProgram`),
+    --    strictly bound to `kA` via `InnerAggrKeyBound`
     {progA : Aiur.Modules.Program Fp} {kA : Key}
+    (hAggrKey : InnerAggrKeyBound progA kA)
     -- 3. Driver-certified compiled IxVM leaf (`strictOk` + `CertifiedBindings23Cert`, parametric `rowCap`)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -1765,11 +2111,12 @@ theorem outerCompact_zk_extract_innerFails_core
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1780,7 +2127,7 @@ theorem outerCompact_zk_extract_innerFails_core
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1805,7 +2152,7 @@ theorem outerCompact_zk_extract_innerFails_core
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true)
+        0 constFold = true)
     -- 4. Target inner failure event
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
@@ -1819,7 +2166,7 @@ theorem outerCompact_zk_extract_innerFails_core
   obtain ⟨vO, hvO, hSound⟩ :=
     outerVerify_zk_source_sound_bits_123_7_closed
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
-  refine ⟨vO, hvO, ?_⟩
+  refine ⟨hAggrKey, vO, hvO, ?_⟩
   intro specO preparedA argsOf execChildren children calls R Class κ hCK A adv Q hQ output hCl d workO
   have hckDef : (KeygenZk.zkKeyWith keyO default).check = true :=
     zkKeyWith_check_of_root hrootO hckO default
@@ -1852,12 +2199,13 @@ theorem outerCompact_zk_extract_innerFails_core
     fun _ _ hout hAcc => outerZk_outcome_accepts_implies_true hwO hrwO hmlO hckDef hsysO' hvO adv output hout hAcc
   obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
     outer_extract_depth_core hCK hLeafValid
-      (fun ch' n₀ _ l => OuterExtractedInnerFails preambleOf InnerFails ch' n₀ d l)
+      (fun Valid' ch' n₀ _ l => OuterExtractedInnerFails preambleOf preparedA argsOf execChildren
+        kA kV InnerFails Valid' ch' n₀ d l)
       (1 + d)
       (fun Valid' ch' l n₀ hall hleafV hwit hprune => by
         cases n₀ with
         | outer ko cp =>
-          exact not_outerExtractedInnerFails_of_valid hΩ hImp hall hleafV hwit hprune
+          exact not_outerExtractedInnerFails_of_valid hΩ hAggrKey hImp hall hleafV hwit hprune
         | inner _ => exact id)
       (fun ko => adv (specO.vkBytesO ko)) (fun ko => hQ (specO.vkBytesO ko))
       (fun p => .outer p.1 (output p.2)) hCl
@@ -1886,8 +2234,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
     (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
     (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
-    {kA : Key} {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    {kA : Key}
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -1895,11 +2242,12 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1910,7 +2258,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1935,7 +2283,10 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true) :
+        0 constFold = true)
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
@@ -1944,7 +2295,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core hΩ hP hpre LO hret hsysO hckO hwO hrootO hkcO
-     (progA := progA) (kA := kA)
+     (progA := progA) (kA := kA) hAggrKey
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -1963,6 +2314,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
     (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
     {kA : Key}
+    (hAggrKey : InnerAggrKeyBound _root_.MultiStark.aggregateProgram kA)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -1970,11 +2322,12 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1985,7 +2338,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2010,7 +2363,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true) :
+        0 constFold = true) :
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
@@ -2019,7 +2372,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
   ⟨Ix.Cert.Aggr.aggregateProgram_ast_pinned,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core hΩ hP hpre LO hret hsysO hckO hwO hrootO hkcO
-     (progA := _root_.MultiStark.aggregateProgram) (kA := kA)
+     (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -2038,8 +2391,7 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
     (hrwO : keyO.randomizerWidth < 65536) (hmlO : keyO.minLogDegree < 65536)
     (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
     (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
-    {kA : Key} {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
+    {kA : Key}
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -2047,11 +2399,12 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2062,7 +2415,7 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2087,7 +2440,10 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true) :
+        0 constFold = true)
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
@@ -2096,7 +2452,7 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_extract_innerFails_core hΩ hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
-     (progA := progA) (kA := kA)
+     (progA := progA) (kA := kA) hAggrKey
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -2117,6 +2473,7 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
     (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
     (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
     {kA : Key}
+    (hAggrKey : InnerAggrKeyBound _root_.MultiStark.aggregateProgram kA)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -2124,11 +2481,12 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2139,7 +2497,7 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2164,7 +2522,7 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true) :
+        0 constFold = true) :
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
@@ -2173,7 +2531,7 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
   ⟨Ix.Cert.Aggr.aggregateProgram_ast_pinned,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_extract_innerFails_core hΩ hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
-     (progA := _root_.MultiStark.aggregateProgram) (kA := kA)
+     (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -2407,16 +2765,22 @@ theorem shippedNarrowHop_toExtractPackage (hLast : ShippedNarrowHop) :
 (`MultiHopExtractConclusion`):**
 adversary receives ONLY the final hop VK `specFinal.vkBytesO ko` and outputs ONLY the single final
 outer STARK proof `output a : ByteArray × ByteArray` (NO intermediate `hopOut i` and NO `rootI`!).
-Extracts ALL `m + 1` hops inductively down to `rootInner` and into the depth-`d` inner aggregation
-tree + compiled-IxVM `VSet.{u}` leaves, with explicit `123.7` / `123` / `122`-bit (and `124`-bit
-when final hop is transparent) classical ROM bounds! -/
-def MultiHopExtractConclusion {m : ℕ} (hLast : ShippedNarrowHop)
+Carries BOTH `InnerAggrKeyBound progA kA` AND `ShippedHopsBindPins kA hops pins` (zero dead hops,
+zero unbound keys), and extracts ALL `m + 1` hops inductively down to `rootInner` (with
+`Valid l (.inner rootInner)`, `rootInner.1 = encodeKey kA`, `IsAggrNode kA kV rootInner ∧
+¬ IsVmNode kA kV rootInner`, and active `MultiStark::ix_aggr` execution) and into the depth-`d`
+inner aggregation tree + compiled-IxVM `VSet.{u}` leaves, with explicit `123.7` / `123` / `122`-bit
+(and `124`-bit when final hop is transparent) classical ROM bounds! -/
+def MultiHopExtractConclusion {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop)
     (pins : Fin m → OuterHopPin)
     (progA : Aiur.Modules.Program Fp) (kA kV : Key)
     (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
     (idxV rowCap : Nat)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop) :
     Prop :=
+  let hLast := hops (Fin.last m)
+  InnerAggrKeyBound progA kA ∧
+  ShippedHopsBindPins kA hops pins ∧
   ∃ (specFinal : ThreeStageOuterSpec Digest hLast.toCompressWrapNarrowHop.AttO)
     (V : (DomainSep.KeyedInput → Digest) → hLast.toCompressWrapNarrowHop.AttO → Bool)
     (hvFinal : ComputesByteVerifier V specFinal.queryBoundVerifyO specFinal.verifyO),
@@ -2456,7 +2820,8 @@ def MultiHopExtractConclusion {m : ℕ} (hLast : ShippedNarrowHop)
           (∀ l n, MultiHopExtractLeaf m kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specFinal.OuterAccepts out.1.1 (output out.1.2) l ∧
-              MultiHopExtractedFails hLast pins vkDig cb R_final InnerFails ch
+              MultiHopExtractedFails hops pins preparedA argsOf execChildren kA kV
+                vkDig cb R_final InnerFails Valid ch
                 (.finalHop out.1.1 (output out.1.2)) d l)
             (byteExperiment specFinal.verifyO
               (specFinal.setupO.bind fun ko => (adv (specFinal.vkBytesO ko)).bind fun a => .pure (ko, a))
@@ -2470,13 +2835,18 @@ def MultiHopExtractConclusion {m : ℕ} (hLast : ShippedNarrowHop)
 /-- **Master Arbitrary-`(m + 1)`-Hop (`1..=8` and Arbitrary `m + 1` Hops) Shipped
 `CompressWrap`/`FixedHop` Recursive Extraction Combinator:**
 adversary outputs **ONLY** the single final outer STARK proof at hop `Fin.last m` (NO intermediate
-`hopOut i` and NO `rootI`!). Extracts EVERY hop `m .. 0` down to `rootInner` and into the depth-`d`
-inner aggregation tree + compiled-IxVM `VSet.{u}` leaves (`fixed_ixvm_aggr` or handwritten
-`MultiStark.aggregateProgram`, and ANY `InnerFails` ruled out by `¬ CompiledIxVMVSetFullConsumerFails`)! -/
+`hopOut i` and NO `rootI`!). Strictly binds `InnerAggrKeyBound progA kA` and
+`ShippedHopsBindPins kA hops pins` (binding ALL `hops 0 .. hops (m - 1)` to `pins 0 .. pins (m - 1)`
+and `kA`), and extracts EVERY hop `m .. 0` down to `rootInner` (with `Valid l (.inner rootInner)`
+and active `IsAggrNode kA kV rootInner`) and into the depth-`d` inner aggregation tree +
+compiled-IxVM `VSet.{u}` leaves (`fixed_ixvm_aggr` or handwritten `MultiStark.aggregateProgram`,
+and ANY `InnerFails` ruled out by `¬ CompiledIxVMVSetFullConsumerFails`)! -/
 theorem shipped_multihop_extract_innerFails_core
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {m : ℕ} (hLast : ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
     {progA : Aiur.Modules.Program Fp} {kA : Key}
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hHopsPins : ShippedHopsBindPins kA hops pins)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -2484,11 +2854,12 @@ theorem shipped_multihop_extract_innerFails_core
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2499,7 +2870,7 @@ theorem shipped_multihop_extract_innerFails_core
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {groupsV : List (String × List String)}
     {idV : String → Except String Nat}
     {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2524,16 +2895,17 @@ theorem shipped_multihop_extract_innerFails_core
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true)
+        0 constFold = true)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
       ¬ InnerFails chI n₀ d l) :
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion hLast pins progA kA kV sysV TV idxV rowCap InnerFails := by
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap InnerFails := by
   intro TV
+  let hLast := hops (Fin.last m)
   obtain ⟨pkg⟩ := shippedNarrowHop_toExtractPackage hLast
-  refine ⟨pkg.spec, pkg.V, pkg.hv, pkg.setupQ_eq, pkg.verifyQ_eq, pkg.stmt_eq, ?_⟩
+  refine ⟨hAggrKey, hHopsPins, pkg.spec, pkg.V, pkg.hv, pkg.setupQ_eq, pkg.verifyQ_eq, pkg.stmt_eq, ?_⟩
   intro preparedA argsOf execChildren children calls R Class κ hCK A adv Q WO hQ hWO
     output hCl vkDig cb R_final d workFinal
   have hLeafValid : ∀ n, MultiHopExtractLeaf m kA kV n →
@@ -2560,11 +2932,12 @@ theorem shipped_multihop_extract_innerFails_core
         (∀ l'' n, Valid' l'' n → ¬ MultiHopExtractLeaf m kA kV n →
           MultiHopWitnessedRel hLast pins preparedA argsOf execChildren kA kV n (ch' l'' n)) →
         (∀ l'' n, MultiHopExtractLeaf m kA kV n → ch' l'' n = []) →
-        ¬ MultiHopExtractedFails hLast pins vkDig cb R_final InnerFails ch' n₀ d l' := by
+        ¬ MultiHopExtractedFails hops pins preparedA argsOf execChildren kA kV
+            vkDig cb R_final InnerFails Valid' ch' n₀ d l' := by
     intro Valid' ch' l' n₀ hall hleafV hwit hprune
     cases n₀ with
     | finalHop ko cp =>
-      exact not_multiHopExtractedFails_of_valid hΩ hImp hall hleafV hwit hprune
+      exact not_multiHopExtractedFails_of_valid hΩ hAggrKey hHopsPins hImp hall hleafV hwit hprune
     | midHop _ _ => exact id
     | inner _ => exact id
   have hAccTrue : ∀ r l,
@@ -2580,19 +2953,20 @@ theorem shipped_multihop_extract_innerFails_core
         (experiment R.verifier
           (afterSetup pkg.spec.setupO (fun ko => adv (pkg.spec.vkBytesO ko)))
           (fun p => .finalHop p.1 (output p.2))) [] ≤
-      (if hLast.isTransparent then workFinal / 2 ^ 124
+      (if (hops (Fin.last m)).isTransparent then workFinal / 2 ^ 124
        else workFinal / (2 : ℝ) ^ (123.7 : ℝ)) := by
-    by_cases ht : hLast.isTransparent = true
+    by_cases ht : (hops (Fin.last m)).isTransparent = true
     · simp only [ht, ↓reduceIte, workFinal]
       exact pkg.sound_124_of_transparent ht A adv Q WO hQ hWO output
-    · have hf : hLast.isTransparent = false := Bool.eq_false_iff.mpr ht
+    · have hf : (hops (Fin.last m)).isTransparent = false := Bool.eq_false_iff.mpr ht
       have h := pkg.sound_123_7 A adv Q WO hQ hWO output
-      simp only [ht, workFinal]
-      simp only [hf, Bool.false_eq_true, ↓reduceIte] at h
+      dsimp only [hLast] at h
+      simp only [hf, Bool.false_eq_true, ↓reduceIte, workFinal] at h ⊢
       exact h
   obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
     outer_extract_depth_core hCK hLeafValid
-      (fun ch' n₀ _ l => MultiHopExtractedFails hLast pins vkDig cb R_final InnerFails ch' n₀ d l)
+      (fun Valid' ch' n₀ _ l => MultiHopExtractedFails hops pins preparedA argsOf execChildren
+        kA kV vkDig cb R_final InnerFails Valid' ch' n₀ d l)
       ((m + 1) + d) hNotFails
       (fun ko => adv (pkg.spec.vkBytesO ko)) (fun ko => hQ (pkg.spec.vkBytesO ko))
       (fun p => .finalHop p.1 (output p.2)) hCl
@@ -2603,13 +2977,14 @@ theorem shipped_multihop_extract_innerFails_core
   have h1237 :
       prob (fun out l =>
           pkg.spec.OuterAccepts out.1.1 (output out.1.2) l ∧
-          MultiHopExtractedFails hLast pins vkDig cb R_final InnerFails ch
+          MultiHopExtractedFails hops pins preparedA argsOf execChildren kA kV
+            vkDig cb R_final InnerFails Valid ch
             (.finalHop out.1.1 (output out.1.2)) d l)
         (byteExperiment pkg.spec.verifyO
           (pkg.spec.setupO.bind fun ko => (adv (pkg.spec.vkBytesO ko)).bind fun a => .pure (ko, a))
           (fun p => pkg.spec.attemptO p.1 (output p.2))) [] ≤
       workFinal / (2 : ℝ) ^ (123.7 : ℝ) + ∑ k : Fin ((m + 1) + d), κ k Q := by
-    by_cases ht : hLast.isTransparent = true
+    by_cases ht : (hops (Fin.last m)).isTransparent = true
     · simp only [ht, ↓reduceIte] at hProb
       exact hProb.trans (add_le_add h124_1237 le_rfl)
     · simp only [ht] at hProb
@@ -2620,15 +2995,19 @@ theorem shipped_multihop_extract_innerFails_core
   simp only [ht, ↓reduceIte] at hProb
   exact hProb
 
-/-- **`WO`-Free Pure-ZK Final-Hop Specialization:** when the final outer hop `hLast` is hiding
-(`--stark-zk`, `hLast.isTransparent = false`), eliminates the `WO` transcript-load hypothesis
-entirely from any `MultiHopExtractConclusion`! -/
+/-- **`WO`-Free Pure-ZK Final-Hop Specialization:** when the final outer hop `hops (Fin.last m)` is
+hiding (`--stark-zk`, `(hops (Fin.last m)).isTransparent = false`), eliminates the `WO`
+transcript-load hypothesis entirely from any `MultiHopExtractConclusion`! -/
 theorem shipped_multihop_zk_extract_of_conclusion
-    {m : ℕ} {hLast : ShippedNarrowHop} (hZk : hLast.isTransparent = false)
+    {m : ℕ} {hops : Fin (m + 1) → ShippedNarrowHop}
+    (hZk : (hops (Fin.last m)).isTransparent = false)
     {pins : Fin m → OuterHopPin} {progA : Aiur.Modules.Program Fp} {kA kV : Key}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idxV rowCap : Nat}
     {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
-    (hConc : MultiHopExtractConclusion hLast pins progA kA kV sysV TV idxV rowCap InnerFails) :
+    (hConc : MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap InnerFails) :
+    let hLast := hops (Fin.last m)
+    InnerAggrKeyBound progA kA ∧
+    ShippedHopsBindPins kA hops pins ∧
     ∃ (specFinal : ThreeStageOuterSpec Digest hLast.toCompressWrapNarrowHop.AttO)
       (V : (DomainSep.KeyedInput → Digest) → hLast.toCompressWrapNarrowHop.AttO → Bool)
       (hvFinal : ComputesByteVerifier V specFinal.queryBoundVerifyO specFinal.verifyO),
@@ -2666,7 +3045,8 @@ theorem shipped_multihop_zk_extract_of_conclusion
             (∀ l n, MultiHopExtractLeaf m kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
                 specFinal.OuterAccepts out.1.1 (output out.1.2) l ∧
-                MultiHopExtractedFails hLast pins vkDig cb R_final InnerFails ch
+                MultiHopExtractedFails hops pins preparedA argsOf execChildren kA kV
+                  vkDig cb R_final InnerFails Valid ch
                   (.finalHop out.1.1 (output out.1.2)) d l)
               (byteExperiment specFinal.verifyO
                 (specFinal.setupO.bind fun ko => (adv (specFinal.vkBytesO ko)).bind fun a => .pure (ko, a))
@@ -2674,8 +3054,8 @@ theorem shipped_multihop_zk_extract_of_conclusion
             p ≤ workFinal / (2 : ℝ) ^ (123.7 : ℝ) + ∑ k : Fin ((m + 1) + d), κ k Q ∧
             p ≤ workFinal / 2 ^ 123 + ∑ k : Fin ((m + 1) + d), κ k Q ∧
             p ≤ workFinal / 2 ^ 122 + ∑ k : Fin ((m + 1) + d), κ k Q := by
-  obtain ⟨specFinal, V, hvFinal, hSQ, hVQ, hSt, hBody⟩ := hConc
-  refine ⟨specFinal, V, hvFinal, hSQ, hVQ, hSt,
+  obtain ⟨hAggrKey, hHopsPins, specFinal, V, hvFinal, hSQ, hVQ, hSt, hBody⟩ := hConc
+  refine ⟨hAggrKey, hHopsPins, specFinal, V, hvFinal, hSQ, hVQ, hSt,
     fun preparedA argsOf execChildren children calls Class κ hCK A adv Q hQ output hCl
       vkDig cb R_final d => ?_⟩
   have hWO : ∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) (Q * 2) :=
@@ -2699,11 +3079,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+    none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2714,7 +3095,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2739,7 +3120,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
 
 include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
   hbV hexV hkV hsV hrootV hDepthCap hHfuel
@@ -2747,18 +3128,20 @@ include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
 /-- **Arbitrary-`(m + 1)`-Hop (`1..=8` and Arbitrary `m + 1`) Single-Final-Proof Shipped
 `CompressWrap`/`FixedHop` → `fixed_ixvm_aggr` → Compiled IxVM `VSet.{u}` `no-False` E2E Capstone.** -/
 theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := progA) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := progA) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -2766,16 +3149,18 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e
 /-- **Arbitrary-`(m + 1)`-Hop Single-Final-Proof Shipped `CompressWrap`/`FixedHop` → Handwritten
 `MultiStark.aggregateProgram` → Compiled IxVM `VSet.{u}` `no-False` E2E Capstone.** -/
 theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_vset_no_False_e2e
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    (hAggrKey : InnerAggrKeyBound _root_.MultiStark.aggregateProgram kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.AggregateProgramAstPinned _root_.MultiStark.aggregateProgram = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins _root_.MultiStark.aggregateProgram
+    MultiHopExtractConclusion hops pins _root_.MultiStark.aggregateProgram
       kA kV sysV TV idxV rowCap (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgram_ast_pinned,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := _root_.MultiStark.aggregateProgram) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
@@ -2783,47 +3168,53 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_vset_no_False_e2
 /-- **`1`-Hop Single-Final-Proof Shipped `CompressWrap`/`FixedHop` → `fixed_ixvm_aggr` → `VSet.{u}`
 `no-False` E2E Capstone.** -/
 theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    (hops : Fin 1 → ShippedNarrowHop) (pins : Fin 0 → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hops : Fin 1 → ShippedNarrowHop) (pins : Fin 0 → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last 0)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e hΩ
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hops pins
+    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hAggrKey hops pins hHopsPins
 
 /-- **`4`-Hop (`compactFourHops = 4`) Single-Final-Proof Shipped `CompressWrap`/`FixedHop` →
 `fixed_ixvm_aggr` → `VSet.{u}` `no-False` E2E Capstone (ZERO intermediate `hopOut 0..2`, ZERO `rootI`).** -/
 theorem compiled_ixvm_shipped_4hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    (hops : Fin compactFourHops → ShippedNarrowHop) (pins : Fin 3 → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hops : Fin compactFourHops → ShippedNarrowHop) (pins : Fin 3 → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last 3)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e hΩ
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hops pins
+    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hAggrKey hops pins hHopsPins
 
 /-- **RC2 `8`-Hop (`maxAiurHops = 8`) Single-Final-Proof Shipped `CompressWrap`/`FixedHop` →
 `fixed_ixvm_aggr` → `VSet.{u}` `no-False` E2E Capstone (ZERO intermediate `hopOut 0..6`, ZERO `rootI`).** -/
 theorem compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    (hops : Fin maxAiurHops → ShippedNarrowHop) (pins : Fin 7 → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (hops : Fin maxAiurHops → ShippedNarrowHop) (pins : Fin 7 → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last 7)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e hΩ
     hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
-    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hops pins
+    hbV hexV hkV hsV hrootV hDepthCap hHfuel hprog hAggrKey hops pins hHopsPins
 
 /-- **Shape-16 `Catalog` (`.ixc`) Multi-Hop (`m + 1`, `1..=8`) Single-Final-Proof Shipped
 Extraction Capstone (`fixed_ixvm_aggr`).** -/
@@ -2838,18 +3229,20 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_catalog_vset_e2e
     (hWf : WellFounded (fun y x => sem.Dep x y))
     (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
       (∀ y, sem.Dep x y → ValidElem b Ax y) → ValidElem b Ax x)
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := progA) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := progA) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
@@ -2868,18 +3261,20 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_dynamicLink_vset_
     (hDLTrace : ∀ s : Ix.DynamicLink.DynamicLinkStatement,
       sem.DynamicLinkValid s →
       accepts s.circuit.vkDigest s.circuit.entryIdx s.expectedMultiStarkClaim)
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := progA) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := progA) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
@@ -2899,18 +3294,20 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vs
     (hWf : WellFounded (fun y x => sem.Dep x y))
     (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
       (∀ y, sem.Dep x y → ValidLinked b Ax Linked y) → ValidLinked b Ax Linked x)
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := progA) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := progA) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
@@ -2923,18 +3320,20 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrder
     {view : IxVM.Refinement.View} {hashedBlobs refs : List ByteArray}
     {b₀ : _root_.Address} {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
     {Dep : _root_.Address → _root_.Address → Prop}
-    {vkV : ByteArray} {progA : Aiur.Modules.Program Fp}
-    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) :
+    {progA : Aiur.Modules.Program Fp}
+    (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA)
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    {m : ℕ} (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin)
+    (hHopsPins : ShippedHopsBindPins kA hops pins) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    MultiHopExtractConclusion (hops (Fin.last m)) pins progA kA kV sysV TV idxV rowCap
+    MultiHopExtractConclusion hops pins progA kA kV sysV TV idxV rowCap
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   ⟨Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned hprog,
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
-   shipped_multihop_extract_innerFails_core hΩ (hops (Fin.last m)) pins
-     (progA := progA) (kA := kA)
+   shipped_multihop_extract_innerFails_core hΩ hops pins
+     (progA := progA) (kA := kA) hAggrKey hHopsPins
      hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
      hbV hexV hkV hsV hrootV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
@@ -3095,6 +3494,239 @@ theorem not_outerExtract_childKnowledge_of_falseLeaf
   rw [hOne] at hb
   linarith
 
+/-- **Anti-Vacuity / Tamper Control 3A (`kA` stage-1 pinning is live in `InnerAggrKeyBound`):**
+tampering with `kA` by clearing `stage1Pinning := false` refutes `InnerAggrKeyBound progA` for
+EVERY `progA`. -/
+theorem not_innerAggrKeyBound_of_stage1Pinning_false
+    (progA : Aiur.Modules.Program Fp) (kA : Key) :
+    ¬ InnerAggrKeyBound progA { kA with params := { kA.params with stage1Pinning := false } } := by
+  rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, hsA, _, _⟩
+  simp [Key.toPinnedSystem] at hsA
+
+/-- **Anti-Vacuity / Tamper Control 3B (`kA` fixed-table commitment is live in
+`InnerAggrKeyBound`):**
+tampering with `kA` by clearing `preprocessedCommit := none` refutes `InnerAggrKeyBound progA` for
+EVERY `progA`. -/
+theorem not_innerAggrKeyBound_of_no_commit
+    (progA : Aiur.Modules.Program Fp) (kA : Key) :
+    ¬ InnerAggrKeyBound progA { kA with preprocessedCommit := none } := by
+  intro h
+  obtain ⟨_, hrootA⟩ := h.preprocessedCommit_exists
+  cases hrootA
+
+/-- **Anti-Vacuity / Tamper Control 3C (`progA` is live in `InnerAggrKeyBound`):**
+replacing `progA` with an empty program `⟨[], []⟩` (missing `MultiStark::ix_aggr`) refutes
+`InnerAggrKeyBound ⟨[], []⟩ kA` for EVERY `kA : Key`. -/
+theorem not_innerAggrKeyBound_empty_progA (kA : Key) :
+    ¬ InnerAggrKeyBound (⟨[], []⟩ : Aiur.Modules.Program Fp) kA := by
+  rintro ⟨prepA, selA, _⟩
+  have hclosed := selA.resolved.closed
+  have hcov := prepA.environment.assembly.fragments.covers
+  cases hvals : prepA.environment.assembly.fragments.values with
+  | nil =>
+    rw [hvals, List.map_nil] at hcov
+    let t : Aiur.Modules.Ref := selA.resolved.target
+    have hcl : prepA.environment.assembly.instances.contains t = true := hclosed
+    rw [← hcov] at hcl
+    cases hcl
+  | cons f _ =>
+    have hfound := f.found
+    unfold Aiur.Modules.Program.findModule? at hfound
+    cases hfound
+
+/-- **Anti-Vacuity / Tamper Control 3D (`kV` uniquely binds `encodeKey kV` in `hprog`):**
+distinct decodable keys `kV₁ ≠ kV₂` produce distinct encodings `encodeKey kV₁ ≠ encodeKey kV₂`,
+so replacing the previously free `{vkV : ByteArray}` with `encodeKey kV` in
+`aggregateProgramWithIxvmKeyPure (encodeKey kV) = .ok progA` genuinely binds `progA` to `kV`! -/
+theorem encodeKey_ne_of_ne_decodable {kV₁ kV₂ : Key}
+    (h1 : decodeKey (encodeKey kV₁) = some kV₁)
+    (h2 : decodeKey (encodeKey kV₂) = some kV₂)
+    (hne : kV₁ ≠ kV₂) :
+    encodeKey kV₁ ≠ encodeKey kV₂ := by
+  intro heq
+  apply hne
+  exact Option.some.inj (h1.symm.trans ((congrArg decodeKey heq).trans h2))
+
+/-- **Anti-Vacuity / Tamper Control 3E (`hops 0 .. hops (m - 1)` and `pins 0 .. pins (m - 1)` are
+all live in `ShippedHopsBindPins`):**
+tampering with ANY intermediate hop `hops i.castSucc` VK or ANY `(pins i).vkDigest` refutes
+`ShippedHopsBindPins kA hops pins`! -/
+theorem not_shippedHopsBindPins_of_tampered_pinDigest {m : ℕ} {kA : Key}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    (i : Fin m)
+    (hne : (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash ≠ (pins i).vkDigest) :
+    ¬ ShippedHopsBindPins kA hops pins :=
+  fun h => hne (h.1 i)
+
+/-- **Anti-Vacuity / Tamper Control 3F (pin entry metadata is live in `ShippedHopsBindPins`):**
+for any wide pin `(pins i).tiling2Spec? = none`, tampering with `(pins i).entryCallChannel` (away
+from `1`) or `(pins i).entryFnIndex` refutes `ShippedHopsBindPins kA hops pins`. -/
+theorem not_shippedHopsBindPins_of_tampered_wideEntry {m : ℕ} {kA : Key}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    (i : Fin m) (hnone : (pins i).tiling2Spec? = none)
+    (hne : (pins i).entryCallChannel ≠ 1 ∨
+      (pins i).entryFnIndex ≠
+        (hops i.castSucc).toCompressWrapNarrowHop.base.idOf
+          (hops i.castSucc).toCompressWrapNarrowHop.extName) :
+    ¬ ShippedHopsBindPins kA hops pins := by
+  intro h
+  have hi := h.2.1 i
+  rw [hnone] at hi
+  rcases hne with hc | hf
+  · exact hc hi.1
+  · exact hf hi.2
+
+/-- **Anti-Vacuity / Tamper Control 3G (`FixedHop` hop-0 `predKey` binds `kA`):**
+if hop `0` uses `FixedHop` with baked predecessor key `predKey ≠ encodeKey kA`, then
+`ShippedHopsBindPins kA hops pins` is refuted. -/
+theorem not_shippedHopsBindPins_of_tampered_fixedHop0 {m : ℕ} {kA : Key}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    {predKey : ByteArray} {hsz : predKey.size < 2 ^ 64}
+    (hprog0 : shippedNarrowHopOuterProg (hops 0) = .fixedHop predKey hsz)
+    (hne : predKey ≠ encodeKey kA) :
+    ¬ ShippedHopsBindPins kA hops pins :=
+  fun h => hne (h.2.2.1 predKey hsz hprog0)
+
+/-- **Anti-Vacuity / Tamper Control 3H (`FixedHop` hop-`i.succ` `predKey` binds `hops i.castSucc`):**
+if hop `i.succ` uses `FixedHop` with baked predecessor key `predKey ≠ (hops i.castSucc).vkBytes`,
+then `ShippedHopsBindPins kA hops pins` is refuted. -/
+theorem not_shippedHopsBindPins_of_tampered_fixedHopSucc {m : ℕ} {kA : Key}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    (i : Fin m) {predKey : ByteArray} {hsz : predKey.size < 2 ^ 64}
+    (hprogS : shippedNarrowHopOuterProg (hops i.succ) = .fixedHop predKey hsz)
+    (hne : predKey ≠ (hops i.castSucc).vkBytes) :
+    ¬ ShippedHopsBindPins kA hops pins :=
+  fun h => hne (h.2.2.2 i predKey hsz hprogS)
+
+/-- **Anti-Vacuity / Tamper Control 3I (`Valid l (.inner rootInner)` is enforced in
+`OuterExtractedInnerFails`):**
+an extracted inner root `rootInner` lacking `Valid l (.inner rootInner)` immediately triggers
+`OuterExtractedInnerFails`. -/
+theorem outerExtractedInnerFails_of_not_valid_inner
+    {progA : Aiur.Modules.Program Fp}
+    {preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    {Valid : Log ByteAns → OuterExtractNode → Prop}
+    {ch : Log ByteAns → OuterExtractNode → List OuterExtractNode}
+    {ko : Digest} {cp : ByteArray × ByteArray} {rootInner : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hch : ch l (.outer ko cp) = [.inner rootInner])
+    (hNotVal : ¬ Valid l (.inner rootInner)) :
+    OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV InnerFails
+      Valid ch (.outer ko cp) d l := by
+  rintro ⟨r', hch', hVal', -, -, -⟩
+  rw [hch] at hch'
+  cases hch'
+  exact hNotVal hVal'
+
+/-- **Anti-Vacuity / Tamper Control 3J (Vacuous `¬ IsAggrNode` escape is blocked in
+`OuterExtractedInnerFails`):**
+whenever the outer proof claims `encodeKey kA` and no 256-bit BLAKE3 collision occurred, an
+extracted inner root with `¬ IsAggrNode kA kV rootInner` (attempting to exploit
+`AggrWitnessedRelFor`'s vacuous `¬ IsAggrNode` disjunct) triggers `OuterExtractedInnerFails`! -/
+theorem outerExtractedInnerFails_of_not_isAggrNode
+    {progA : Aiur.Modules.Program Fp}
+    {preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    {Valid : Log ByteAns → OuterExtractNode → Prop}
+    {ch : Log ByteAns → OuterExtractNode → List OuterExtractNode}
+    {ko : Digest} {cp : ByteArray × ByteArray} {rootInner : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hch : ch l (.outer ko cp) = [.inner rootInner])
+    {b : Digest8}
+    (hcl : batchClaimsFp (preambleOf cp) =
+      [(1 : Fp) :: (recursionEntryIndex : Fp) ::
+        (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+         List.ofFn b)])
+    (hNotAggr : ¬ IsAggrNode kA kV rootInner)
+    (hNoCol : ¬ ∃ x y : ByteArray, x ≠ y ∧
+      _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) :
+    OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV InnerFails
+      Valid ch (.outer ko cp) d l := by
+  rintro ⟨r', hch', -, -, hAct, -⟩
+  rw [hch] at hch'
+  cases hch'
+  rcases hAct b hcl with ⟨_, hAggr, _, _⟩ | hCol
+  · exact hNotAggr hAggr
+  · exact hNoCol hCol
+
+/-- **Anti-Vacuity / Tamper Control 3K (`Valid l (.inner rootInner)` is enforced in
+`MultiHopExtractedChainValid`):**
+an extracted inner root lacking `Valid l (.inner rootInner)` refutes
+`MultiHopExtractedChainValid`. -/
+theorem not_multiHopExtractedChainValid_of_not_valid_inner {m : ℕ}
+    {progA : Aiur.Modules.Program Fp}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key} {vkDig cb : Fin (m + 1) → ByteArray}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
+    {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
+    {n₀ : MultiHopExtractNode m} {rootInner : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hpath : nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner))
+    (hNotVal : ¬ Valid l (.inner rootInner)) :
+    ¬ MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV vkDig cb
+        InnerFails Valid ch n₀ d l := by
+  rintro ⟨-, -, -, -, -, -, r', hpath', hVal', -, -⟩
+  rw [hpath] at hpath'
+  cases hpath'
+  exact hNotVal hVal'
+
+/-- **Anti-Vacuity / Tamper Control 3L (Vacuous `¬ IsAggrNode` escape is blocked in
+`MultiHopExtractedChainValid`):**
+absent a 256-bit BLAKE3 collision, an extracted inner root with `¬ IsAggrNode kA kV rootInner`
+refutes `MultiHopExtractedChainValid`! -/
+theorem not_multiHopExtractedChainValid_of_not_isAggrNode {m : ℕ}
+    {progA : Aiur.Modules.Program Fp}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key} {vkDig cb : Fin (m + 1) → ByteArray}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
+    {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
+    {n₀ : MultiHopExtractNode m} {rootInner : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hpath : nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner))
+    (hNotAggr : ¬ IsAggrNode kA kV rootInner)
+    (hNoCol : ¬ ∃ x y : ByteArray, x ≠ y ∧
+      _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) :
+    ¬ MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV vkDig cb
+        InnerFails Valid ch n₀ d l := by
+  rintro ⟨-, -, -, -, -, -, r', hpath', -, hBranch, -⟩
+  rw [hpath] at hpath'
+  cases hpath'
+  rcases hBranch with ⟨-, -, -, -, hAggr, -, -⟩ | hCol
+  · exact hNotAggr hAggr
+  · exact hNoCol hCol
+
+/-- **Anti-Vacuity / Tamper Control 3M (`kA` is live in `MultiHopExtractedChainValid`):**
+tampering with `kA` so `vkDig 0 ≠ (Address.blake3Pure (encodeKey kA)).hash` refutes
+`MultiHopExtractedChainValid`. -/
+theorem not_multiHopExtractedChainValid_of_tampered_kA {m : ℕ}
+    {progA : Aiur.Modules.Program Fp}
+    {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
+    {preparedA : Aiur.Modules.Prepared progA}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {kA kV : Key} {vkDig cb : Fin (m + 1) → ByteArray}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
+    {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
+    {n₀ : MultiHopExtractNode m} {d : ℕ} {l : Log ByteAns}
+    (hne : vkDig 0 ≠ (_root_.Address.blake3Pure (encodeKey kA)).hash) :
+    ¬ MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV vkDig cb
+        InnerFails Valid ch n₀ d l :=
+  fun h => hne h.2.1
+
 end AntiVacuityControls
 
 section AxiomAuditFences
@@ -3254,6 +3886,34 @@ section AxiomAuditFences
 /-- info: 'Refine.H3.CompiledIxVMOuterExtract.not_outerExtract_childKnowledge_of_falseLeaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms not_outerExtract_childKnowledge_of_falseLeaf
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.isAggrNode_of_eq_encodeKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms isAggrNode_of_eq_encodeKey
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.InnerAggrKeyBound.preprocessedCommit_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms InnerAggrKeyBound.preprocessedCommit_exists
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.InnerAggrKeyBound.isAggrNode_of_eq_encodeKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms InnerAggrKeyBound.isAggrNode_of_eq_encodeKey
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.not_innerAggrKeyBound_of_no_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_innerAggrKeyBound_of_no_commit
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.not_innerAggrKeyBound_empty_progA' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_innerAggrKeyBound_empty_progA
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.outerExtractedInnerFails_of_not_isAggrNode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerExtractedInnerFails_of_not_isAggrNode
+
+/-- info: 'Refine.H3.CompiledIxVMOuterExtract.not_multiHopExtractedChainValid_of_not_isAggrNode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_multiHopExtractedChainValid_of_not_isAggrNode
 
 end AxiomAuditFences
 

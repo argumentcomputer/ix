@@ -1347,11 +1347,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1362,7 +1363,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1391,7 +1392,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hDLTrace hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
@@ -1985,11 +1986,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2000,7 +2002,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2030,7 +2032,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hDLTrace hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
@@ -2624,11 +2626,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -2639,7 +2642,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -2668,7 +2671,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hWf hStep hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
@@ -3263,11 +3266,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3278,7 +3282,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3308,7 +3312,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hWf hStep hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 

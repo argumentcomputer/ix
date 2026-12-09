@@ -7352,12 +7352,56 @@ def clockedCertifiedBindings23Cert_of_frontFir
     (bStrLastChar      : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrLastChar)
     (bStrUtf8Encode    : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrUtf8Encode) :
     CertifiedBindings23Cert f.fir cert plan s slope slack maxDepth :=
-  { hMaxDepth, hBlake3World, hBytesPrimWorld, hKernelPrimWorld
-    bBlake3Hash, bBlake3HashWords, bBlake3HashLeaf33, bBlake3HashNode65
-    bDigestWordsEq, bByteCrumbs4
-    bIntNeg, bIntNatAbs, bIntAdd, bIntSub, bIntMul, bIntEdiv, bIntEmod, bIntBdiv, bIntBmod, bIntPow
-    bBitVecToNat, bBitVecUlt
-    bStrEq, bStrAppend, bStrByteSize, bStrLastChar, bStrUtf8Encode }
+  CertifiedBindings23Cert.of23
+    hMaxDepth hBlake3World hBytesPrimWorld hKernelPrimWorld
+    bBlake3Hash bBlake3HashWords bBlake3HashLeaf33 bBlake3HashNode65
+    bDigestWordsEq bByteCrumbs4
+    bIntNeg bIntNatAbs bIntAdd bIntSub bIntMul bIntEdiv bIntEmod bIntBdiv bIntBmod bIntPow
+    bBitVecToNat bBitVecUlt
+    bStrEq bStrAppend bStrByteSize bStrLastChar bStrUtf8Encode
+
+/-- **Master 22-Binding `FrontFir` + `ClockedFrontBounds` → `CertifiedBindings23Cert` Assembly:**
+matches `tools/ixvm-c.certified-bindings.json` (22 certified bindings, with `blake3.hash` absent)
+without requiring a `blake3.hash` witness. -/
+def clockedCertifiedBindings22Cert_of_frontFir
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (_hf : IxCC.Recheck.runFir cfg Psrc c = .ok f)
+    {cert : ShapeCert} {plan : BigNatPlan} {s : Generic.Source F}
+    {slope slack maxDepth : Nat}
+    (hMaxDepth : maxDepth ≤ natLimit)
+    (hBlake3World : checkBlake3World s = true)
+    (hBytesPrimWorld : checkBytesPrimWorld s = true)
+    (hKernelPrimWorld : checkKernelPrimWorld s = true)
+    (bBlake3HashWords  : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .blake3HashWords)
+    (bBlake3HashLeaf33 : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .blake3HashLeaf33)
+    (bBlake3HashNode65 : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .blake3HashNode65)
+    (bDigestWordsEq    : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .bytesDigestWordsEq)
+    (bByteCrumbs4      : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .bytesByteCrumbs4)
+    (bIntNeg           : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntNeg)
+    (bIntNatAbs        : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntNatAbs)
+    (bIntAdd           : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntAdd)
+    (bIntSub           : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntSub)
+    (bIntMul           : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntMul)
+    (bIntEdiv          : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntEdiv)
+    (bIntEmod          : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntEmod)
+    (bIntBdiv          : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntBdiv)
+    (bIntBmod          : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntBmod)
+    (bIntPow           : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primIntPow)
+    (bBitVecToNat      : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primBitVecToNat)
+    (bBitVecUlt        : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primBitVecUlt)
+    (bStrEq            : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrEq)
+    (bStrAppend        : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrAppend)
+    (bStrByteSize      : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrByteSize)
+    (bStrLastChar      : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrLastChar)
+    (bStrUtf8Encode    : CertifiedBindingEntry f.fir cert plan s slope slack maxDepth .primStrUtf8Encode) :
+    CertifiedBindings23Cert f.fir cert plan s slope slack maxDepth :=
+  CertifiedBindings23Cert.of22NoBlake3Hash
+    hMaxDepth hBlake3World hBytesPrimWorld hKernelPrimWorld
+    bBlake3HashWords bBlake3HashLeaf33 bBlake3HashNode65
+    bDigestWordsEq bByteCrumbs4
+    bIntNeg bIntNatAbs bIntAdd bIntSub bIntMul bIntEdiv bIntEmod bIntBdiv bIntBmod bIntPow
+    bBitVecToNat bBitVecUlt
+    bStrEq bStrAppend bStrByteSize bStrLastChar bStrUtf8Encode
 
 /-- Direct `BigBoundHookBelow` corollary for `clockedCertifiedBindings23Cert_of_frontFir`. -/
 theorem clockedCertifiedBindings23_bigBoundHookBelow_of_frontFir
@@ -7369,6 +7413,19 @@ theorem clockedCertifiedBindings23_bigBoundHookBelow_of_frontFir
     BigBoundHookBelow f.fir cert plan s.world (bundle.bindings23.map Prod.fst)
       (some (slope, slack)) maxDepth :=
   certifiedBindings23_bigBoundHookBelow bundle
+
+/-- Subset-generalized `BigBoundHookBelow` corollary supporting both 22-binding and 23-binding
+bundles in any `FunId` order. -/
+theorem clockedCertifiedBindings22_bigBoundHookBelow_of_frontFir_subset
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (_hf : IxCC.Recheck.runFir cfg Psrc c = .ok f)
+    {cert : ShapeCert} {plan : BigNatPlan} {s : Generic.Source F}
+    {slope slack maxDepth : Nat}
+    (bundle : CertifiedBindings23Cert f.fir cert plan s slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ bundle.bindings23.map Prod.fst) :
+    BigBoundHookBelow f.fir cert plan s.world boundFids (some (slope, slack)) maxDepth :=
+  certifiedBindings23_bigBoundHookBelow_of_subset bundle hSub
 
 end ClockedFrontBoundsCertified23
 
@@ -7621,5 +7678,13 @@ end ClockedFrontBoundsCertified23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.clockedCertifiedBindings23_bigBoundHookBelow_of_frontFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms clockedCertifiedBindings23_bigBoundHookBelow_of_frontFir
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.clockedCertifiedBindings22Cert_of_frontFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms clockedCertifiedBindings22Cert_of_frontFir
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.clockedCertifiedBindings22_bigBoundHookBelow_of_frontFir_subset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms clockedCertifiedBindings22_bigBoundHookBelow_of_frontFir_subset
 
 end IxCC.AiurBackend.CertifiedBindings23Concrete

@@ -7,7 +7,7 @@ and the `ix` CLI. Replaces `tools/ixvm/check-formal.sh`.
 Run from the repository root:
 
 ```sh
-lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --help]
+lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --non-vacuity-gate | --help]
 ```
 
 Environment variables:
@@ -33,7 +33,7 @@ namespace CheckFormal
 open System
 
 def usage : String :=
-  "usage: lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --help]\n\n" ++
+  "usage: lean --run Scripts/CheckFormal.lean [--dry-run | --self-test | --security-128-gate | --non-vacuity-gate | --help]\n\n" ++
   "Integration gate for IxVM-C, IxVM-A, MultiStark, Aiur, and the ix CLI.\n" ++
   "Honors IX_TEST_OUTPUT_DIR, IX_TEST_CUDA, MULTI_STARK_CUDA_DEVICE,\n" ++
   "IX_IXVM_COMPILED_ARTIFACT, IX_AIUR_ARTIFACT, IX_RECURSION_ARTIFACT, and IX_AGGR_ARTIFACT."
@@ -43,6 +43,7 @@ inductive Mode where
   | dryRun
   | selfTest
   | security128Gate
+  | nonVacuityGate
   | help
   deriving BEq, Repr
 
@@ -52,6 +53,7 @@ def parseArgs : List String → Except String Mode
   | ["--dry-run"] => .ok .dryRun
   | ["--self-test"] => .ok .selfTest
   | ["--security-128-gate"] => .ok .security128Gate
+  | ["--non-vacuity-gate"] => .ok .nonVacuityGate
   | other => .error s!"unexpected arguments: {" ".intercalate other}"
 
 /-- Return the value of an environment variable when it is set and non-empty,
@@ -1103,6 +1105,26 @@ def runSecurity128Gate (cwd : FilePath) (sysroot : String)
   IO.println s!"[check-formal:128b] OK: {security128GateCases.size} 128-bit fri-security gate controls passed."
   return 0
 
+/-- Run the non-vacuity witness & live `ixvm-c` pin hygiene gate
+(`Scripts/CheckNonVacuityWitnesses.lean`). Uses the active Lean toolchain binary directly so
+it runs cleanly under both `lean --run` and `lake env lean --run`. -/
+def runNonVacuityWitnessGate (cwd : FilePath) (sysroot : String)
+    (extraArgs : Array String := #[]) : IO UInt32 := do
+  let sysrootLean := FilePath.mk sysroot / "bin" / "lean"
+  let leanCmd := if ← sysrootLean.pathExists then sysrootLean.toString else "lean"
+  let scriptPath := cwd / "Scripts" / "CheckNonVacuityWitnesses.lean"
+  let child ← IO.Process.spawn {
+    cmd := leanCmd
+    args := #["--run", scriptPath.toString] ++ extraArgs
+    cwd := some cwd
+    stdout := .inherit
+    stderr := .inherit
+  }
+  let code ← child.wait
+  unless code == 0 do
+    IO.eprintln s!"[check-formal:non-vacuity] CheckNonVacuityWitnesses failed with exit code {code}"
+  return code
+
 def runStep (cwd : FilePath) (sysroot : String) : Step → IO UInt32
   | .exec cmd args env => runExec cwd sysroot cmd args env
   | .parallel substeps => do
@@ -1140,6 +1162,7 @@ def selfTest : IO Unit := do
   ensure ((parseArgs ["--dry-run"]).toOption == some .dryRun) "dry-run mode"
   ensure ((parseArgs ["--self-test"]).toOption == some .selfTest) "self-test mode"
   ensure ((parseArgs ["--security-128-gate"]).toOption == some .security128Gate) "security-128-gate mode"
+  ensure ((parseArgs ["--non-vacuity-gate"]).toOption == some .nonVacuityGate) "non-vacuity-gate mode"
   ensure ((parseArgs ["--help"]).toOption == some .help) "help mode"
   ensure ((parseArgs ["--bogus"]).toOption.isNone) "reject unknown flag"
   ensure (lastLine "line1\n/tmp/proof.bin\n" == "/tmp/proof.bin") "lastLine trailing newline"
@@ -1330,6 +1353,8 @@ def selfTest : IO Unit := do
   let sysroot := (← Lean.findSysroot).toString
   let gateRc ← runSecurity128Gate repoRoot sysroot #[]
   ensure (gateRc == 0) s!"128-bit fri-security gate failed with exit code {gateRc}"
+  let nwRc ← runNonVacuityWitnessGate repoRoot sysroot #[]
+  ensure (nwRc == 0) s!"non-vacuity witness & live pin hygiene gate failed with exit code {nwRc}"
   IO.println "CheckFormal self-tests passed."
 
 end CheckFormal
@@ -1349,6 +1374,10 @@ def main (args : List String) : IO UInt32 := do
     let repoRoot ← CheckFormal.findRepoRoot (← IO.currentDir)
     let sysroot := (← Lean.findSysroot).toString
     CheckFormal.runSecurity128Gate repoRoot sysroot #[]
+  | .ok .nonVacuityGate =>
+    let repoRoot ← CheckFormal.findRepoRoot (← IO.currentDir)
+    let sysroot := (← Lean.findSysroot).toString
+    CheckFormal.runNonVacuityWitnessGate repoRoot sysroot #[]
   | .ok .dryRun =>
     let repoRoot ← CheckFormal.findRepoRoot (← IO.currentDir)
     let cfg ← CheckFormal.readEnvConfig
@@ -1373,6 +1402,9 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"[check-formal:manifests] ERROR: {e}"
       return 1
     let sysroot := (← Lean.findSysroot).toString
+    let nwRc ← CheckFormal.runNonVacuityWitnessGate repoRoot sysroot #[]
+    unless nwRc == 0 do
+      return nwRc
     let cfg ← CheckFormal.readEnvConfig
     let (formalTmp, cleanup) ← CheckFormal.prepareWorkDir repoRoot cfg
     let steps := CheckFormal.buildPlan cfg formalTmp

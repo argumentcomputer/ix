@@ -673,7 +673,7 @@ theorem accepts_queryLoop_commit {a : PcsArgs} (hok : a.Accepts) :
     by_cases hc : c
     · rw [ite_eq_left hc] at h; cases h
     · rw [ite_eq_right hc] at h; exact h
-  have hok := hstep (hstep (hstep (hstep hok)))
+  have hok := hstep (hstep (hstep (hstep (hstep hok))))
   generalize hcolEq : sampleExtN _ _ = colRes at hok
   have hcolA : a.colRes = colRes := hcolEq
   by_cases hcol0 : colRes.ok = 0

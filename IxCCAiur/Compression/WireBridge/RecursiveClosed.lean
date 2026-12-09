@@ -308,7 +308,7 @@ theorem keyOk_params {k : Key} (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
   unfold Ix.Cert.MultiStark.Pinned.keyOk Ix.Cert.MultiStark.Pinned.keyFloorOk
     Aiur.meetsSecurityFloor at hkey
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hkey
-  obtain ⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩ := hkey
+  obtain ⟨⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩, -⟩ := hkey
   exact ⟨hpin, hcap, hfp, hma, hlb1, hlb4, hnq⟩
 
 theorem toPinnedSystem_maxLogDegree {k : Key} {S : System Goldilocks Digest}
@@ -2054,6 +2054,7 @@ theorem shardMirrorShapeOk_of_verifyShard {m : SysKey} {k : Key}
   obtain ⟨-, hraw⟩ := ite_one_nat hraw
   obtain ⟨-, hraw⟩ := ite_one_nat hraw
   obtain ⟨-, hraw⟩ := ite_one_nat hraw
+  obtain ⟨-, hraw⟩ := ite_one_nat hraw
   cases hio : p.openingProof.inputOpenings with
   | nil => simp [hio] at hraw
   | cons boS1 io1 =>
@@ -2336,6 +2337,7 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
       (readClaims (ofBytes cb.data.toList)).val = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sysDig ∧
@@ -2371,7 +2373,7 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     change cb.data.size < 2 ^ 64
     omega
   obtain ⟨hpd1, hpd2⟩ := recursionEntry_digests hentry hks hcs
-  exact ⟨verifyBatchBytesPinnedWeak_of_strictDerived hstrict hk hkey hunseg hbounds, hsd, hcd, hpd1, hpd2⟩
+  exact ⟨verifyBatchBytesPinnedWeak_of_strictDerived hstrict hk hkey hunseg hwt hbounds, hsd, hcd, hpd1, hpd2⟩
 
 /-- Consumer-claim variant of `verifyBatchBytesPinnedWeak_of_verifyRecursive` taking
 `AggregatePure.aggrOnlyClaim` and `KeyBounds.claimLenOk` in place of `claimsAtMostOneOk`. -/
@@ -2386,6 +2388,7 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
@@ -2396,7 +2399,7 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hrel, -, -, -⟩ := verifyRootBytesWithFloor_decoders (recursionEntry_mirrorAccepts hentry) hk
   exact verifyBatchBytesPinnedWeak_of_verifyRecursive hacc hfit
-    (claimsAtMostOneOk_of_onlyClaim hrel hone hlen hclaim) hk hkey hunseg hbounds
+    (claimsAtMostOneOk_of_onlyClaim hrel hone hlen hclaim) hk hkey hunseg hwt hbounds
 
 /-- Aggregator-child variant with `restDerivedBQ` eliminated: `aggrVerifyChildBytes`,
 `VerifierEntries.streamsFit`, the one-claim check, and the key checks give
@@ -2412,6 +2415,7 @@ theorem verifyBatchBytesPinnedWeak_of_aggrChild_streamsFit {dV dA : Digest32Word
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -2422,7 +2426,7 @@ theorem verifyBatchBytesPinnedWeak_of_aggrChild_streamsFit {dV dA : Digest32Word
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_root hroot hfit hk hkey hbounds
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hwt hbounds
     hclaim hrest
 
 end WireBridge
@@ -2446,7 +2450,7 @@ def recursiveClosedHypotheses (f : Fixture) : Bool :=
   (VerifierEntries.verifyRecursive sd cd kb cb pb == 1)
     && (claimsAtMostOneOk (readSystem kb).val (readClaims cb).val == 1)
     && match CertiFri.P3.Wire.decodeKey f.key with
-      | some k => Ix.Cert.MultiStark.Pinned.keyOk k
+      | some k => Ix.Cert.MultiStark.Pinned.keyOk k && WireBridge.keyRowWeightsMirrorOk k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key
 

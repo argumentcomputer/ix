@@ -5,33 +5,24 @@ import Ix.Cert.MultiStark.PinnedVerifier
 /-! # The row budgets of the in-circuit verifier (`RowBudgetSpec`)
 
 `CompressWrapPure.rowBudgetOk` mirrors `StarkVerifier::assert_row_budget` with exact `Nat` sums
-and products. The program computes the same check in checked `u64` arithmetic: two running
-`u64` sums over the pairs (shard, active circuit) of the headers, each step's carry turned into
-an overflow flag (`shard_budget_rows`, `batch_budget_rows`), then a checked sum and a checked
-product for the lookup round, and `u64` comparisons with the budgets.
+and products (including Vector C total-claim and max-claim-length accounting). The program computes
+the same check in checked `u64` arithmetic: claim count/length statistics (`headers_claims_stats`),
+two running `u64` sums over the pairs (shard, active circuit) of the headers (`shard_budget_rows`,
+`batch_budget_rows`), then checked sums and checked products for the lookup rounds (`beta`, `gamma`),
+and `u64` comparisons with the budgets.
 
-* `u64AddChecked`, `u64MulChecked`, `u64BudgetFold`, `rowBudgetU64Pinned`: that computation.
+* `u64AddChecked`, `u64MulChecked`, `u64BudgetFold`, `rowBudgetU64Pinned`,
+  `rowBudgetU64UnpinnedBase`: that computation.
 * `batchBudgetRows_eq`: the mirror's sums are the sums of the terms (`batchBudgetTerms`) the
   program visits, in the program's order.
 * `u64BudgetFold_spec`: the checked running sums raise no overflow exactly when the exact sums
   are below `2 ^ 64`, and are then the exact sums.
-* `rowBudgetOk_eq_u64`: under pinning, the mirror's `Nat` check and the program's checked `u64`
-  check agree on every batch. No range hypothesis is needed: both budgets are below `2 ^ 64`, so
-  a sum or product that does not fit a `u64` is over the budget in both. The program converts each
-  term with `UInt64::from_field`, which can yield the term plus `p` but never less; this file
-  models the canonical conversion, and any other only raises the sums.
-* `rowBudgetOk_iff_circuitBudgetOk`: the constants are those of
-  `Ix.Cert.MultiStark.Pinned.circuitBudgetOk`, so under pinning the mirror accepts exactly when the
-  wrapper's in-circuit form of the budget check (equal to `Admissible.rowBudgetOk`'s comparisons
-  at the key's bounds for an accepted key, `Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget`)
-  accepts the mirror's sums, given that the key's longest message is the same on both sides.
-
-What is not bridged: the decoded key and headers of the two sides. `StarkWire.readSystem` and
-`readBatchProof` produce a `SysKey` and a `ShardHeaderList`; the wrapper reads CertiFRI's
-`Key` (`decodeKey`, `Key.buildSystem`) and `BatchPreamble` (`decodeBatchPinned`). A lemma that the
-two decoders agree on the lookup count and lookup lengths of every circuit and on the activation
-bits and log heights of every header would turn `rowBudgetOk_iff_circuitBudgetOk` into a
-statement about `Admissible.rowBudgetOk` itself; that correspondence is not proved here. -/
+* `rowBudgetOk_eq_u64` / `rowBudgetOkWithFloor_0_eq_u64`: under pinning, the mirror's `Nat` check
+  and the program's checked `u64` check agree on every batch (no range hypothesis is needed: both
+  budgets are below `2 ^ 64`, so any overflow is over the budget in both).
+* `rowBudgetOk_implies_circuitBudgetOk`: acceptance by `rowBudgetOk` unconditionally implies
+  `Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's sums (since
+  `max totalClaims 65536 + 131072 ≥ 196608 = fixedItems` and `effLen ≥ messageLenMax`). -/
 
 namespace RowBudgetSpec
 
@@ -71,13 +62,36 @@ def u64BudgetFold : List (Nat × Nat) → Nat → Nat → Nat × Nat × Nat
     let res := u64BudgetFold ts (u64AddChecked r t.1).1 (u64AddChecked l t.2).1
     (res.1, res.2.1, (u64AddChecked r t.1).2 * (u64AddChecked l t.2).2 * res.2.2)
 
-/-- `StarkVerifier::assert_row_budget` under pinning, in checked `u64` arithmetic, for messages
-of at most `len` elements: `1` when it accepts. -/
-def rowBudgetU64Pinned (len : Nat) (terms : List (Nat × Nat)) : Nat :=
+/-- `StarkVerifier::assert_row_budget` under pinning, in checked `u64` arithmetic, for
+`totalClaims` total claims and effective max message/claim length `effLen ≥ 3`: `1` when it
+accepts. -/
+def rowBudgetU64Pinned (totalClaims effLen : Nat) (terms : List (Nat × Nat)) : Nat :=
+  let okC := if totalClaims < 2 ^ 64 then 1 else 0
+  let tc := totalClaims % 2 ^ 64
+  let claimsBound := if tc < 65536 then 65536 else tc
+  let fixedItems := u64AddChecked claimsBound 131072
   let f := u64BudgetFold terms 0 0
-  let items := u64AddChecked f.2.1 fixedItemsNat
-  let gamma := u64MulChecked items.1 (2 * len)
-  f.2.2 * items.2 * gamma.2 * (if f.1 ≤ rowsBudgetNat then 1 else 0)
+  let items := u64AddChecked f.2.1 fixedItems.1
+  let beta := u64MulChecked items.1 2
+  let gamma := u64MulChecked beta.1 effLen
+  okC * fixedItems.2 * f.2.2 * items.2 * beta.2 * gamma.2
+    * (if f.1 ≤ rowsBudgetNat then 1 else 0)
+    * (if beta.1 ≤ shardRoundBudget then 1 else 0)
+    * (if gamma.1 ≤ shardRoundBudget then 1 else 0)
+
+/-- `StarkVerifier::assert_row_budget` unpinned base batch check (before the multi-shard check),
+in checked `u64` arithmetic: `1` when it accepts. -/
+def rowBudgetU64UnpinnedBase (totalClaims effLen : Nat) (terms : List (Nat × Nat)) : Nat :=
+  let okC := if totalClaims < 2 ^ 64 then 1 else 0
+  let tc := totalClaims % 2 ^ 64
+  let claimsBound := if tc < 65536 then 65536 else tc
+  let fixedItems := u64AddChecked claimsBound 131072
+  let f := u64BudgetFold terms 0 0
+  let items := u64AddChecked f.2.1 fixedItems.1
+  let beta := u64MulChecked items.1 2
+  let gamma := u64MulChecked beta.1 effLen
+  okC * fixedItems.2 * f.2.2 * items.2 * beta.2 * gamma.2
+    * (if beta.1 ≤ shardRoundBudget then 1 else 0)
     * (if gamma.1 ≤ shardRoundBudget then 1 else 0)
 
 theorem rowsBudgetNat_eq : rowsBudgetNat = 1383505804561848730 := by decide
@@ -168,6 +182,32 @@ theorem messageLenMax_ge (circuits : SysCircuitList) (acc : Nat) :
     unfold messageLenMax
     exact Nat.le_trans (lookupArgsMax_ge _ _) (ih _)
 
+theorem claimsStats_snd_ge (claims : U64ListList) (count maxLen : Nat) :
+    maxLen ≤ (claimsStats claims count maxLen).snd := by
+  induction claims generalizing count maxLen with
+  | nil => simp [claimsStats]
+  | cons c rest ih =>
+    unfold claimsStats
+    refine Nat.le_trans ?_ (ih _ _)
+    split <;> omega
+
+theorem headersClaimsStats_snd_ge (headers : ShardHeaderList) (count maxLen : Nat) :
+    maxLen ≤ (headersClaimsStats headers count maxLen).snd := by
+  induction headers generalizing count maxLen with
+  | nil => simp [headersClaimsStats]
+  | cons h rest ih =>
+    unfold headersClaimsStats
+    exact Nat.le_trans (claimsStats_snd_ge _ _ _) (ih _ _)
+
+theorem claimsStats_fst_eq (claims : U64ListList) (count maxLen : Nat) :
+    (claimsStats claims count maxLen).fst = count + u64ListListLen claims := by
+  induction claims generalizing count maxLen with
+  | nil => simp [claimsStats, u64ListListLen]
+  | cons c rest ih =>
+    unfold claimsStats u64ListListLen
+    rw [ih]
+    omega
+
 /-- Every proved preset's row budget (`rowsBudgetOfPreset lb nq`) is bounded above by the binary
 `L = 5` row budget `rowsBudgetNat` (`rowsBudgetNat10 < rowsBudgetNat8 < rowsBudgetNat`). -/
 theorem rowsBudgetOfPreset_le_rowsBudgetNat (lb nq : Nat) :
@@ -199,56 +239,168 @@ theorem rowBudgetOk_eq_floor0_of_lb2 (sys : SysKey) (headers : ShardHeaderList)
 
 private theorem rowsBudgetNat_beq_zero : (rowsBudgetNat == 0) = false := by decide
 
+private theorem ite_bool_zero_one_eq_zero {b : Bool} (hb : b = true) :
+    (if b = true then 0 else 1) = 0 := by
+  simp [hb]
+
 /-- **The mirror agrees with the program's checked `u64` arithmetic** for the binary `L = 5` budget
 (`rowBudgetOkWithFloor 0`, matching `StarkVerifier::assert_row_budget`). -/
 theorem rowBudgetOkWithFloor_0_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) :
     rowBudgetOkWithFloor 0 sys headers =
-      rowBudgetU64Pinned (messageLenMax sys.circuits 3) (batchBudgetTerms sys.circuits headers) := by
+      let cs := headersClaimsStats headers 0 3
+      let len := messageLenMax sys.circuits 3
+      rowBudgetU64Pinned cs.fst (if len < cs.snd then cs.snd else len)
+        (batchBudgetTerms sys.circuits headers) := by
   unfold rowBudgetOkWithFloor rowBudgetU64Pinned
   dsimp +zetaHave only
   simp only [hp, beq_self_eq_true, ↓reduceIte, batchBudgetRows_eq]
   rw [rowsBudgetNat_beq_zero, Bool.false_or]
-  simp only [rowsBudgetNat_eq, shardRoundBudget_eq, fixedItemsNat]
-  have hlen : 3 ≤ messageLenMax sys.circuits 3 := messageLenMax_ge _ _
-  generalize messageLenMax sys.circuits 3 = len at hlen ⊢
+  simp only [rowsBudgetNat_eq, shardRoundBudget_eq]
+  have hlen0 : 3 ≤ messageLenMax sys.circuits 3 := messageLenMax_ge _ _
+  have heff : 3 ≤ (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+      then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) := by
+    split <;> omega
+  generalize (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+      then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) = effLen at heff ⊢
+  generalize (headersClaimsStats headers 0 3).fst = tc
   generalize batchBudgetTerms sys.circuits headers = ts
   obtain ⟨hok, hval⟩ := u64BudgetFold_spec ts 0 0 (by decide) (by decide)
   simp only [Nat.zero_add] at hok hval
   generalize (ts.map Prod.fst).sum = S1 at hok hval ⊢
   generalize (ts.map Prod.snd).sum = S2 at hok hval ⊢
   generalize u64BudgetFold ts 0 0 = f at hok hval ⊢
-  have hm : 1 ≤ 2 * len := by omega
-  have hge : S2 + 196608 ≤ (S2 + 196608) * (2 * len) := Nat.le_mul_of_pos_right _ hm
-  by_cases hfit : S1 < 2 ^ 64 ∧ S2 < 2 ^ 64
-  · obtain ⟨fr, fl, fo⟩ := f
-    dsimp only at hok hval ⊢
-    have hok1 : fo = 1 := by simp [hok, hfit]
-    obtain ⟨rfl, rfl⟩ := hval hok1
-    subst hok1
-    unfold u64AddChecked u64MulChecked
-    repeat' split
-    all_goals (try dsimp only at *)
-    all_goals (try simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt] at *)
-    all_goals omega
-  · have hok0 : f.2.2 = 0 := by simp [hok, hfit]
-    rw [hok0]
-    simp only [Nat.zero_mul]
-    split
-    · rfl
-    · next h =>
-      simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt, not_or, Nat.not_lt] at h
-      omega
+  by_cases htc64 : tc < 2 ^ 64
+  · have hmod : tc % 2 ^ 64 = tc := Nat.mod_eq_of_lt htc64
+    simp only [htc64, ↓reduceIte, hmod, Nat.one_mul]
+    have hcb_ge : 65536 ≤ (if tc < 65536 then 65536 else tc) := by split <;> omega
+    generalize (if tc < 65536 then 65536 else tc) = cb at hcb_ge ⊢
+    by_cases hfi64 : cb + 131072 < 2 ^ 64
+    · simp only [u64AddChecked, hfi64, ↓reduceIte, Nat.one_mul]
+      by_cases hfit : S1 < 2 ^ 64 ∧ S2 < 2 ^ 64
+      · obtain ⟨fr, fl, fo⟩ := f
+        dsimp only at hok hval ⊢
+        have hok1 : fo = 1 := by simp [hok, hfit]
+        obtain ⟨hfr, hfl⟩ := hval hok1
+        rw [hok1, hfr, hfl]
+        simp only [Nat.one_mul]
+        by_cases hi64 : S2 + (cb + 131072) < 2 ^ 64
+        · simp only [hi64, ↓reduceIte, Nat.one_mul]
+          by_cases hb64 : (S2 + (cb + 131072)) * 2 < 2 ^ 64
+          · simp only [u64MulChecked, hb64, ↓reduceIte, Nat.one_mul]
+            by_cases hg64 : (S2 + (cb + 131072)) * 2 * effLen < 2 ^ 64
+            · simp only [hg64, ↓reduceIte, Nat.one_mul]
+              repeat' split
+              all_goals (try dsimp only at *)
+              all_goals (try simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt] at *)
+              all_goals omega
+            · simp only [hg64, ↓reduceIte, Nat.zero_mul]
+              apply ite_bool_zero_one_eq_zero
+              simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+              exact Or.inr (Nat.lt_of_lt_of_le (by decide) (Nat.le_of_not_lt hg64))
+          · simp only [u64MulChecked, hb64, ↓reduceIte, Nat.zero_mul]
+            apply ite_bool_zero_one_eq_zero
+            simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+            exact Or.inl (Or.inr (Nat.lt_of_lt_of_le (by decide) (Nat.le_of_not_lt hb64)))
+        · simp only [hi64, ↓reduceIte, Nat.zero_mul]
+          apply ite_bool_zero_one_eq_zero
+          simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+          exact Or.inl (Or.inr (by omega))
+      · have hok0 : f.2.2 = 0 := by simp [hok, hfit]
+        rw [hok0]; simp only [Nat.zero_mul]
+        apply ite_bool_zero_one_eq_zero
+        simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+        by_cases h1 : S1 < 2 ^ 64
+        · exact Or.inl (Or.inr (by omega))
+        · exact Or.inl (Or.inl (by omega))
+    · simp only [u64AddChecked, hfi64, ↓reduceIte, Nat.zero_mul]
+      apply ite_bool_zero_one_eq_zero
+      simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+      exact Or.inl (Or.inr (by omega))
+  · simp only [htc64, ↓reduceIte, Nat.zero_mul]
+    have hcb_ge : 2 ^ 64 ≤ (if tc < 65536 then 65536 else tc) := by split <;> omega
+    apply ite_bool_zero_one_eq_zero
+    simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+    exact Or.inl (Or.inr (by omega))
 
-/-- **The mirror agrees with the program's checked `u64` arithmetic** at `logBlowup = 2`:
-under pinning, `rowBudgetOk` accepts exactly when `StarkVerifier::assert_row_budget`, computed
-with checked `u64` sums and products, does. -/
+/-- **The mirror agrees with the program's checked `u64` arithmetic** at `logBlowup = 2`. -/
 theorem rowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) (hlb : sys.params.logBlowup = 2) :
     rowBudgetOk sys headers =
-      rowBudgetU64Pinned (messageLenMax sys.circuits 3) (batchBudgetTerms sys.circuits headers) := by
+      let cs := headersClaimsStats headers 0 3
+      let len := messageLenMax sys.circuits 3
+      rowBudgetU64Pinned cs.fst (if len < cs.snd then cs.snd else len)
+        (batchBudgetTerms sys.circuits headers) := by
   rw [rowBudgetOk_eq_floor0_of_lb2 sys headers hlb]
   exact rowBudgetOkWithFloor_0_eq_u64 sys headers hp
+
+/-- **Unpinned base batch check in checked `u64` arithmetic agrees with exact `Nat` arithmetic**
+when `S1 < 2 ^ 64` (guaranteed by `batchRowsOk`, since `S1 ≤ 2 ^ 39`) and `effLen ≥ 3`. -/
+theorem rowBudgetU64UnpinnedBase_eq (totalClaims effLen : Nat) (terms : List (Nat × Nat))
+    (hS1 : (terms.map Prod.fst).sum < 2 ^ 64) :
+    rowBudgetU64UnpinnedBase totalClaims effLen terms =
+      let claimsBound := if totalClaims < 65536 then 65536 else totalClaims
+      let fixedItems := claimsBound + 131072
+      let beta0 := ((terms.map Prod.snd).sum + fixedItems) * 2
+      if beta0 > shardRoundBudget || beta0 * effLen > shardRoundBudget then 0 else 1 := by
+  unfold rowBudgetU64UnpinnedBase
+  dsimp +zetaHave only
+  simp only [shardRoundBudget_eq]
+  obtain ⟨hok, hval⟩ := u64BudgetFold_spec terms 0 0 (by decide) (by decide)
+  simp only [Nat.zero_add] at hok hval
+  generalize (terms.map Prod.fst).sum = S1 at hS1 hok hval ⊢
+  generalize (terms.map Prod.snd).sum = S2 at hok hval ⊢
+  generalize u64BudgetFold terms 0 0 = f at hok hval ⊢
+  by_cases htc64 : totalClaims < 2 ^ 64
+  · have hmod : totalClaims % 2 ^ 64 = totalClaims := Nat.mod_eq_of_lt htc64
+    simp only [htc64, ↓reduceIte, hmod, Nat.one_mul]
+    have hcb_ge : 65536 ≤ (if totalClaims < 65536 then 65536 else totalClaims) := by split <;> omega
+    generalize (if totalClaims < 65536 then 65536 else totalClaims) = cb at hcb_ge ⊢
+    by_cases hfi64 : cb + 131072 < 2 ^ 64
+    · simp only [u64AddChecked, hfi64, ↓reduceIte, Nat.one_mul]
+      by_cases hS2 : S2 < 2 ^ 64
+      · obtain ⟨fr, fl, fo⟩ := f
+        dsimp only at hok hval ⊢
+        have hok1 : fo = 1 := by simp [hok, hS1, hS2]
+        obtain ⟨hfr, hfl⟩ := hval hok1
+        rw [hok1, hfr, hfl]
+        simp only [Nat.one_mul]
+        by_cases hi64 : S2 + (cb + 131072) < 2 ^ 64
+        · simp only [hi64, ↓reduceIte, Nat.one_mul]
+          by_cases hb64 : (S2 + (cb + 131072)) * 2 < 2 ^ 64
+          · simp only [u64MulChecked, hb64, ↓reduceIte, Nat.one_mul]
+            by_cases hg64 : (S2 + (cb + 131072)) * 2 * effLen < 2 ^ 64
+            · simp only [hg64, ↓reduceIte, Nat.one_mul]
+              repeat' split
+              all_goals (try dsimp only at *)
+              all_goals (try simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt] at *)
+              all_goals omega
+            · simp only [hg64, ↓reduceIte, Nat.zero_mul]
+              symm; apply ite_bool_zero_one_eq_zero
+              simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+              exact Or.inr (Nat.lt_of_lt_of_le (by decide) (Nat.le_of_not_lt hg64))
+          · simp only [u64MulChecked, hb64, ↓reduceIte, Nat.zero_mul]
+            symm; apply ite_bool_zero_one_eq_zero
+            simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+            exact Or.inl (Nat.lt_of_lt_of_le (by decide) (Nat.le_of_not_lt hb64))
+        · simp only [hi64, ↓reduceIte, Nat.zero_mul]
+          symm; apply ite_bool_zero_one_eq_zero
+          simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+          exact Or.inl (by omega)
+      · have hok0 : f.2.2 = 0 := by simp [hok, hS2]
+        rw [hok0]; simp only [Nat.zero_mul]
+        symm; apply ite_bool_zero_one_eq_zero
+        simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+        exact Or.inl (by omega)
+    · simp only [u64AddChecked, hfi64, ↓reduceIte, Nat.zero_mul]
+      symm; apply ite_bool_zero_one_eq_zero
+      simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+      exact Or.inl (by omega)
+  · simp only [htc64, ↓reduceIte, Nat.zero_mul]
+    have hcb_ge : 2 ^ 64 ≤ (if totalClaims < 65536 then 65536 else totalClaims) := by split <;> omega
+    symm; apply ite_bool_zero_one_eq_zero
+    simp only [Bool.or_eq_true, decide_eq_true_eq, gt_iff_lt]
+    exact Or.inl (by omega)
 
 /-- The mirror's constants are the wrapper's: `rowsBudgetNat` is `Ix.Cert.MultiStark.Pinned.rowsBudget`,
 `shardRoundBudget` is `Ix.Cert.MultiStark.Pinned.roundBudget`, and `fixedItemsNat` is the fixed messages
@@ -263,8 +415,17 @@ theorem constants_eq (k : CertiFri.P3.Wire.Key) :
     + 2 * Ix.Cert.MultiStark.MAX_CLOSURE_PAIRS
   decide
 
+private theorem ite_bool_zero_one_eq_one_iff {b : Bool} :
+    (if b = true then 0 else 1) = 1 ↔ b = false := by
+  cases b <;> decide
+
+private theorem fixedItemsNat_le_add (n : Nat) :
+    fixedItemsNat ≤ (if n < 65536 then 65536 else n) + 131072 := by
+  unfold fixedItemsNat; split <;> omega
+
 /-- **The mirror implies the wrapper's in-circuit budget check** for every proved preset:
-because `rowsBudgetOfPreset lb nq ≤ rowsBudgetNat`, acceptance by `rowBudgetOk` always implies
+because `rowsBudgetOfPreset lb nq ≤ rowsBudgetNat`, `max totalClaims 65536 + 131072 ≥ fixedItemsNat`,
+and `effLen ≥ messageLenMax`, acceptance by `rowBudgetOk` unconditionally implies
 `Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's row sums. -/
 theorem rowBudgetOk_implies_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) (k : CertiFri.P3.Wire.Key)
@@ -282,37 +443,78 @@ theorem rowBudgetOk_implies_circuitBudgetOk (sys : SysKey) (headers : ShardHeade
   unfold Ix.Cert.MultiStark.Pinned.circuitBudgetOk
   simp only [hp, beq_self_eq_true, Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte, hlen, ← hR,
     ← hB, ← hF, Bool.and_eq_true, decide_eq_true_eq] at hok ⊢
-  split at hok
-  · cases hok
-  · next h =>
-    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt] at h
-    exact ⟨Nat.le_trans h.1.2 hcap, h.2⟩
+  have hf := ite_bool_zero_one_eq_one_iff.mp hok
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, gt_iff_lt, Nat.not_lt] at hf
+  obtain ⟨⟨⟨_, hrows⟩, _⟩, hgam⟩ := hf
+  refine ⟨Nat.le_trans hrows hcap, ?_⟩
+  have hlen_le : messageLenMax sys.circuits 3 ≤
+      (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+       then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) := by
+    by_cases hlt : messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd <;> simp [hlt] <;> omega
+  have hfix_le : fixedItemsNat ≤
+      (if (headersClaimsStats headers 0 3).fst < 65536
+       then 65536 else (headersClaimsStats headers 0 3).fst) + 131072 :=
+    fixedItemsNat_le_add _
+  have hmul : ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) *
+        (2 * messageLenMax sys.circuits 3) ≤
+      ((batchBudgetRows sys.circuits headers).snd +
+        ((if (headersClaimsStats headers 0 3).fst < 65536
+          then 65536 else (headersClaimsStats headers 0 3).fst) + 131072)) * 2 *
+        (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+         then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) := by
+    calc ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) *
+            (2 * messageLenMax sys.circuits 3)
+        = ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) * 2 *
+            messageLenMax sys.circuits 3 := by
+          rw [Nat.mul_assoc]
+      _ ≤ ((batchBudgetRows sys.circuits headers).snd +
+            ((if (headersClaimsStats headers 0 3).fst < 65536
+              then 65536 else (headersClaimsStats headers 0 3).fst) + 131072)) * 2 *
+            (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+             then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) := by
+          exact Nat.mul_le_mul (Nat.mul_le_mul_right 2 (Nat.add_le_add_left hfix_le _)) hlen_le
+  exact Nat.le_trans hmul hgam
 
-/-- **The mirror is the wrapper's in-circuit budget check** at `logBlowup = 2`: under pinning, for
-a key whose longest message (at least `3`) is the mirror's, `rowBudgetOk` accepts exactly when
-`Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's row sums. -/
+/-- **The mirror equals the wrapper's in-circuit budget check** at `logBlowup = 2` whenever
+total claims are within the `65536` floor and claim lengths do not exceed `messageLenMax`. -/
 theorem rowBudgetOk_iff_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) (hlb : sys.params.logBlowup = 2)
     (k : CertiFri.P3.Wire.Key)
     (s : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
     (hlen : CertiFri.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
-      = messageLenMax sys.circuits 3) :
+      = messageLenMax sys.circuits 3)
+    (htc : (headersClaimsStats headers 0 3).fst ≤ 65536)
+    (hml : (headersClaimsStats headers 0 3).snd ≤ messageLenMax sys.circuits 3) :
     rowBudgetOk sys headers = 1 ↔
       Ix.Cert.MultiStark.Pinned.circuitBudgetOk k s (batchBudgetRows sys.circuits headers).fst
         (batchBudgetRows sys.circuits headers).snd = true := by
   obtain ⟨hR, hB, hF⟩ := constants_eq k
   rw [rowBudgetOk_eq_floor0_of_lb2 sys headers hlb]
   unfold rowBudgetOkWithFloor Ix.Cert.MultiStark.Pinned.circuitBudgetOk
+  dsimp +zetaHave only
+  have hlen3 : 3 ≤ messageLenMax sys.circuits 3 := messageLenMax_ge _ _
+  have heff : (if messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd
+      then (headersClaimsStats headers 0 3).snd else messageLenMax sys.circuits 3) =
+      messageLenMax sys.circuits 3 := by
+    by_cases hlt : messageLenMax sys.circuits 3 < (headersClaimsStats headers 0 3).snd <;> simp [hlt] <;> omega
+  have hcb : (if (headersClaimsStats headers 0 3).fst < 65536
+      then 65536 else (headersClaimsStats headers 0 3).fst) + 131072 = fixedItemsNat := by
+    unfold fixedItemsNat
+    by_cases hlt : (headersClaimsStats headers 0 3).fst < 65536
+    · simp only [hlt, ↓reduceIte]
+    · simp only [hlt, ↓reduceIte]; omega
   simp only [hp, beq_self_eq_true, ↓reduceIte, rowsBudgetNat_beq_zero, Bool.false_or, hlen,
-    ← hR, ← hB, ← hF, Bool.and_eq_true, decide_eq_true_eq]
-  split
-  · next h =>
-    simp only [Bool.or_eq_true, decide_eq_true_eq] at h
-    constructor
-    · intro h0; cases h0
-    · intro ⟨h1, h2⟩; omega
-  · next h =>
-    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt] at h
-    exact ⟨fun _ => h, fun _ => rfl⟩
+    heff, hcb, ← hR, ← hB, ← hF, Bool.and_eq_true, decide_eq_true_eq]
+  have hbe : ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) * 2 ≤
+      ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) * 2 * messageLenMax sys.circuits 3 :=
+    Nat.le_mul_of_pos_right _ (by omega)
+  have hassoc : ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) * (2 * messageLenMax sys.circuits 3) =
+      ((batchBudgetRows sys.circuits headers).snd + fixedItemsNat) * 2 * messageLenMax sys.circuits 3 :=
+    (Nat.mul_assoc _ _ _).symm
+  rw [hassoc, ite_bool_zero_one_eq_one_iff]
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, gt_iff_lt, Nat.not_lt]
+  constructor
+  · intro ⟨⟨h1, _⟩, h2⟩; exact ⟨h1, h2⟩
+  · intro ⟨h1, h2⟩; exact ⟨⟨h1, Nat.le_trans hbe h2⟩, h2⟩
 
 end RowBudgetSpec

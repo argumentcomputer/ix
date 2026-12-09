@@ -424,6 +424,36 @@ theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow
       hromLen hrowsLen hcells hromValid evB
   exact ⟨toPureVerifyParams p, hOk, hv⟩
 
+/-- **Zero-`hDepth` Parametric Bounded Program Discharge (Certified `DeadJpErase` + `--const-fold`):**
+Directly checks `checkStaticHfuelParametric false (2^39) c.firMinFuel ... 0 c.constFoldFlag = true`
+(accounting for `constFoldFuelSlack c.constFoldFlag`, supporting both `false` and `true`). -/
+theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf)
+    {id : String → Except String Nat}
+    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      groupedCallDepth (2 ^ 39)
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
+        0 c.constFoldFlag = true) :
+    VerifiedIxVMProgramBoundedArgs c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  obtain ⟨p, _, _, _, hOk, hv⟩ :=
+    c.verify_eq_one_of_checkStaticHfuelParametric_constFold cert hbud hDepthCap hHfuel
+      hromLen hrowsLen hcells hromValid evB
+  exact ⟨toPureVerifyParams p, hOk, hv⟩
+
 /-- **Zero-`hDepth` `2^55` Bounded Program Discharge:**
 Specialized corollary discharging BOTH `hDepthCap` and `hHfuel` from
 `checkStaticHfuel55 false ... = true` and `2^55 + 1 ≤ c.maxDepth`. -/
@@ -520,12 +550,12 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -552,7 +582,7 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_package_single_run_soundness_bounded V
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (Tuple-Digest `[8]` ABI + `ModulesArtifact`).** -/
@@ -590,12 +620,12 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -627,7 +657,7 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   compiled_ixvm_modules_two_run_soundness_bounded V c.linked.prepared hentries
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Probabilistic Single-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[8]` ABI).** -/
@@ -665,12 +695,12 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -700,7 +730,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_single_run_no_False_prob hΩ
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[8]` ABI + `ModulesArtifact`).** -/
@@ -739,12 +769,12 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -781,7 +811,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_two_run_no_False_prob hΩ
-      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-! ## Section 4: Zero-`hDepth` End-to-End Headlines (8-Scalar-Field `--params-entry` ABI) -/
@@ -823,12 +853,12 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -855,7 +885,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_package_fields8_single_run_soundness_bounded V
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (8-Scalar-Field `--params-entry` ABI + `ModulesArtifact`).** -/
@@ -894,12 +924,12 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -931,7 +961,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   compiled_ixvm_modules_fields8_two_run_soundness_bounded V c.linked.prepared hentries
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` `checkStaticHfuel55` Single-Run Soundness (8-Scalar-Field ABI).** -/
@@ -1109,12 +1139,12 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -1144,7 +1174,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_fields8_single_run_no_False_prob hΩ
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, 8-Scalar-Field ABI + `ModulesArtifact`).** -/
@@ -1183,12 +1213,12 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1225,7 +1255,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_no_False_prob hΩ
-      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-! ## Section 4b: Parametric `rowCap ≤ 2^39` Zero-`hDepth` Headlines (`--params-entry` ABI) -/
@@ -1268,12 +1298,12 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V 
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -1300,7 +1330,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V 
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap V
-    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (8-Field ABI).** -/
@@ -1339,12 +1369,12 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1376,7 +1406,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap V c.linked.prepared hentries
-    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Single-Run `no-False` Soundness (8-Field ABI).** -/
@@ -1414,12 +1444,12 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -1449,7 +1479,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_fields8_single_run_no_False_prob_withCap hΩ
-    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Two-Run `no-False` Soundness (8-Field ABI).** -/
@@ -1488,12 +1518,12 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1530,7 +1560,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_no_False_prob_withCap hΩ
-      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-! ## Section 4c: Zero-`hDepth` `CheckEnv` & True Two-Run `Binding + Check` / `Binding + CheckEnv` `no-False` Headlines -/
@@ -1571,12 +1601,12 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -1606,7 +1636,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_fields8_single_run_checkEnv_no_False_prob hΩ
-    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic Single-Run `CheckEnv` `no-False` Corollary
@@ -1645,12 +1675,12 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -1680,7 +1710,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
   compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap hΩ
-    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Probabilistic True Two-Run `Binding + Check` `no-False` Corollary (`VSet.{u}`,
@@ -1720,12 +1750,12 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1765,7 +1795,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_binding_check_no_False_prob hΩ
-      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic True Two-Run `Binding + Check` `no-False`
@@ -1805,12 +1835,12 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1850,7 +1880,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap hΩ
-      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Zero-`hDepth` Probabilistic True Two-Run `Binding + CheckEnv` `no-False` Corollary
@@ -1890,12 +1920,12 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false (2 ^ 39) c.minFuel
+      checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -1935,7 +1965,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob hΩ
-      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic True Two-Run `Binding + CheckEnv` `no-False`
@@ -1975,12 +2005,12 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
-      checkStaticHfuelParametric false rowCap c.minFuel
+      checkStaticHfuelParametric false rowCap c.firMinFuel
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
-        0 = true)
+        0 c.constFoldFlag = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact c.linked.prepared) ∧
@@ -2020,7 +2050,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
     compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap hΩ
-      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow c cert hbud hDepthCap hHfuel)
+      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Concrete Shipped-Artifact Instantiation Witness (`#17 P1 #1`):**
@@ -2036,6 +2066,19 @@ theorem shipped_ixvm_rowCap_2p30_fuel_2p55_ok :
   decide
 
 #guard checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 0 == true
+
+/-- **Live Rotated Stage 2 Shipped `ixvm-c` Artifact Parameter Witness (`tools/ixvm-c.pin.json`):**
+Verifies with `by decide` at the exact live rotated constants (`inlineFuse = false`,
+`constFold = true`, `inlinedFnCount = 3708`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepth = 56264758772367360`,
+`romDepthPerRow = 102345`, `rowCap = 2^39`, `fuelEraseMin = 2^61`). -/
+theorem shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok :
+    2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
+    groupedCallDepth (2 ^ 39) 3708 5 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 3708 5 false 0 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 56264758772367360 (some 102345) = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 3708 5 63 256 1 45 56264758772367360 0 true = true := by
+  decide
 
 /-! ## Section 4d: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Parametric `rowCap` Headlines -/
 
@@ -2537,6 +2580,14 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgs_of_certifiedBelow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifiedIxVMProgramBoundedArgs_of_certifiedBelow
+
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold
+
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

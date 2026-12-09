@@ -739,6 +739,7 @@ theorem verifyBatchBytesPinnedWeak_of_strictRoot_wireSizes
     (hkb : kb.size ≤ wireSizeCap) (hpb : pb.size ≤ wireSizeCap)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     verifyRootBytesStrictDerivedWeak r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
         true ∧
@@ -748,7 +749,7 @@ theorem verifyBatchBytesPinnedWeak_of_strictRoot_wireSizes
       kb cb pb = true := by
     simp only [verifyRootBytesStrictDerivedWeak, verifyRootBytesStrictDerivedQ, hk, hacc, hone,
       hrest, beq_self_eq_true, Bool.and_self]
-  exact ⟨hstrict, verifyBatchBytesPinnedWeak_of_strictDerived hstrict hk hkey hunseg hbounds⟩
+  exact ⟨hstrict, verifyBatchBytesPinnedWeak_of_strictDerived hstrict hk hkey hunseg hwt hbounds⟩
 
 /-- **Bridge into `ChildWeak` with `restDerivedBQ` discharged by `kb.size ≤ 2^64 ∧ pb.size ≤ 2^64`**:
 takes the exact hypotheses of `ChildWeak.verifyBatchBytesPinnedWeak_of_childAccepted` with
@@ -763,6 +764,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_wireSizes {dV dA : Digest32W
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
@@ -773,7 +775,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_wireSizes {dV dA : Digest32W
   rw [aggrVerifyChildBytes_eq_entry] at hchild'
   have hroot := recursionEntry_mirrorAccepts hchild'
   have hrest := restDerivedBQ_weak_of_root_wireSizes hroot hkb hpb hk hkey hbounds
-  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hbounds
+  exact verifyBatchBytesPinnedWeak_of_childAccepted ⟨kind, hchild⟩ hone hlen hk hkey hunseg hwt hbounds
     hclaim hrest
 
 /-- **Bridge into `ChildWeak` from Aiur batch row bounds (`rows ≤ MAX_BATCH_ROWS = 2^39`)**:
@@ -790,12 +792,13 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_rowBound {dV dA : Digest32Wo
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true :=
   verifyBatchBytesPinnedWeak_of_childAccepted_wireSizes hacc
     (wireSize_of_batchRowBound hrowsK hkb) (wireSize_of_batchRowBound hrowsP hpb)
-    hone hlen hk hkey hunseg hbounds hclaim
+    hone hlen hk hkey hunseg hwt hbounds hclaim
 
 /-- **Bridge into `ChildWeak` from single-trace Goldilocks height (`logDegree ≤ 30`, `rows ≤ 2^30`)**:
 proves both `VerifierEntries.streamFits` (`< 2^40`) for `kb`/`pb` and `Pinned.verifyBatchBytesPinnedWeak`. -/
@@ -810,6 +813,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_traceHeight {dV dA : Digest3
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     VerifierEntries.streamFits (ofBytes kb.data.toList) VerifierEntries.streamLimit = true ∧
@@ -821,7 +825,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAccepted_traceHeight {dV dA : Digest3
   have hfitP := streamFits_of_traceRows_le_2p30 hrP hpb
   exact ⟨hfitK, hfitP, verifyBatchBytesPinnedWeak_of_childAccepted_wireSizes hacc
     (wireSize_of_streamFits hfitK).2 (wireSize_of_streamFits hfitP).2
-    hone hlen hk hkey hunseg hbounds hclaim⟩
+    hone hlen hk hkey hunseg hwt hbounds hclaim⟩
 
 /-- **Bridge from `VerifierEntries.verifyRecursive` under Aiur `MAX_BATCH_ROWS = 2^39` row bounds**
 (discharging all 4 Row-11 bounds even without an explicit `< 2^40` `streamsFit` guard). -/
@@ -835,13 +839,14 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_rowBound
       (readClaims (ofBytes cb.data.toList)).val = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true := by
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   have hroot := recursionEntry_mirrorAccepts hentry
   exact (verifyBatchBytesPinnedWeak_of_strictRoot_wireSizes hroot hone
     (wireSize_of_batchRowBound hrowsK hkb) (wireSize_of_batchRowBound hrowsP hpb)
-    hk hkey hunseg hbounds).2
+    hk hkey hunseg hwt hbounds).2
 
 /-! ## Section 6: Non-Vacuity on Real Pinned Fixtures & Axiom Audit -/
 

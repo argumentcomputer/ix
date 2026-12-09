@@ -103,7 +103,7 @@ theorem pcsFriVerifyF_mono {k k' : Nat} (hle : k ≤ k') {postZetaInput : ByteLi
   cases prepOpt
   all_goals
     simp only [pcsFriVerifyF] at hok ⊢
-    iterate 7 (split at hok; exact absurd rfl hok)
+    iterate 8 (split at hok; exact absurd rfl hok)
     rename_i hcol hopen hbeta
     rw [sampleExtNF_mono hle _ _ (ne_zero_of_not_beq hcol)]
     rw [sampleExtNF_mono hle _ _ (ne_zero_of_not_beq hopen)]
@@ -255,10 +255,11 @@ theorem verifyBatchWithFloorF_mono {k k' : Nat} (hle : k ≤ k') {enforceFloor :
   obtain ⟨h7, hok⟩ := ite_batch_ne_zero hok
   obtain ⟨h8, hok⟩ := ite_batch_ne_zero hok
   obtain ⟨h9, hok⟩ := ite_batch_ne_zero hok
+  obtain ⟨h10, hok⟩ := ite_batch_ne_zero hok
   obtain ⟨hbc, hok⟩ := ite_batch_ne_zero hok
   obtain ⟨hm, hok⟩ := ite_batch_ne_zero hok
   obtain ⟨hsh, _⟩ := ite_batch_ne_zero hok
-  simp only [h1, h2, h3, h4, h5, h6, h7, h8, h9]
+  simp only [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]
   rw [batchChallengesF_mono hle (ne_zero_of_not_beq hbc)]
   simp only [hbc, hm]
   rw [verifyShardsWithFloorF_mono hle (ne_zero_of_not_beq_or hsh)]

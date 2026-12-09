@@ -314,7 +314,7 @@ theorem pcsFriVerify_counts {postZetaInput : ByteList} {stage1 stage2 qOpened : 
     by_cases hc : c
     · rw [ite_eq_left hc] at h; cases h
     · rw [ite_eq_right hc] at h; exact h
-  have hok := hstep (hstep (hstep (hstep hok)))
+  have hok := hstep (hstep (hstep (hstep (hstep hok))))
   generalize hcolEq : sampleExtN _ _ = colRes at hok
   by_cases hcol0 : colRes.ok = 0
   · simp [hcol0] at hok
@@ -686,6 +686,7 @@ theorem verifyBatchBytesPinned_of_checks
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -693,7 +694,7 @@ theorem verifyBatchBytesPinned_of_checks
       BatchChecks k (readSystem (ofBytes kb.data.toList)).val S
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
-  verifyBatchBytesPinned_of_obligations hacc hk hkey hunseg hcov hK fun a S ha hS =>
+  verifyBatchBytesPinned_of_obligations hacc hk hkey hunseg hwt hcov hK fun a S ha hS =>
     batchObligations_of_checks hacc hk hkey ha hS (hc a S ha hS)
 
 
@@ -704,6 +705,7 @@ theorem verifyBatchBytesPinnedQ_of_checks {qlog : CertiFri.Stark.Circuit Goldilo
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -712,7 +714,7 @@ theorem verifyBatchBytesPinnedQ_of_checks {qlog : CertiFri.Stark.Circuit Goldilo
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true :=
-  verifyBatchBytesPinnedQ_of_obligations hacc hk hkey hunseg hcov hK fun a S ha hS =>
+  verifyBatchBytesPinnedQ_of_obligations hacc hk hkey hunseg hwt hcov hK fun a S ha hS =>
     batchObligations_of_checks hacc hk hkey ha hS (hc a S ha hS)
 
 end WireBridge
