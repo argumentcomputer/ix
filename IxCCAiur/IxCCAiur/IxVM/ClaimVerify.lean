@@ -1938,73 +1938,125 @@ def constBucketInsert (k : DigestWords) (v : LoadedConst) : ConstBucket → Cons
     | true => .cons ek v rest
     | false => .cons ek ev (constBucketInsert k v rest)
 
-def constTrieLookupAux (k : DigestWords) (r : SplitRadix6) (depth : Nat) : ConstTrie → Option LoadedConst
+/-- Single 4-way radix step for `ConstTrie` (`2` input words `(c, t)` → `1` output word). -/
+def constTriePick (c : Nat) : ConstTrie → ConstTrie
+  | .branch c0 c1 c2 c3 =>
+    match c with
+    | 0 => c0
+    | 1 => c1
+    | 2 => c2
+    | _ => c3
+  | t => t
+
+/-- Descend up to 6 radix-4 levels in `ConstTrie` using only `(w0, t)` (`2` input words vs `17`). -/
+def constTrieLookupAux (w0 : Nat) (t : ConstTrie) : ConstTrie :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
+  let t4 := constTriePick c0.c3 (constTriePick c0.c2 (constTriePick c0.c1 (constTriePick c0.c0 t)))
+  match t4 with
+  | .branch .. =>
+    let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
+    constTriePick c1.c1 (constTriePick c1.c0 t4)
+  | _ => t4
+
+/-- Leaf/bucket terminal check for `constTrieLookup`. -/
+def constTrieLookupLeaf (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
+  match t with
   | .empty => none
   | .leaf ek ev =>
     match digestWordsEq ek k with
     | true => some ev
     | false => none
   | .bucket es => constBucketLookup k es
-  | .branch c0 c1 c2 c3 =>
-    let nd := Nat.succ depth
-    match quadAt r depth with
-    | .q0 => constTrieLookupAux k r nd c0
-    | .q1 => constTrieLookupAux k r nd c1
-    | .q2 => constTrieLookupAux k r nd c2
-    | .q3 => constTrieLookupAux k r nd c3
+  | .branch .. => none
 
 def constTrieLookup (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
   match t with
   | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .branch .. => constTrieLookupAux k (splitRadix6Fast k.w0) 0 t
-  | .bucket es => constBucketLookup k es
+  | .branch .. => constTrieLookupLeaf (constTrieLookupAux k.w0 t) k
+  | _ => constTrieLookupLeaf t k
 
-def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
-    Nat → Nat → ConstTrie → ConstTrie
-  | 0, _, t =>
+/-- Split two distinct `ConstTrie` leaves along remaining countdown `rem` (`≤ 6`). -/
+def constTrieSplitLeaf (rk erk : RadixKey) (v ev : LoadedConst) (leafNew leafOld : ConstTrie) :
+    Nat → ConstTrie
+  | 0 =>
+    match rk with
+    | .mk k .. =>
+      match erk with
+      | .mk ek .. => .bucket (.cons k v (.cons ek ev .nil))
+      | .dummy => leafNew
+    | .dummy => leafOld
+  | rem + 1 =>
+    let q := radixKeyQuadAtRem rk rem
+    let eq := radixKeyQuadAtRem erk rem
+    match q with
+    | .q0 =>
+      match eq with
+      | .q0 => .branch (constTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty .empty
+      | .q1 => .branch leafNew leafOld .empty .empty
+      | .q2 => .branch leafNew .empty leafOld .empty
+      | .q3 => .branch leafNew .empty .empty leafOld
+    | .q1 =>
+      match eq with
+      | .q0 => .branch leafOld leafNew .empty .empty
+      | .q1 => .branch .empty (constTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty
+      | .q2 => .branch .empty leafNew leafOld .empty
+      | .q3 => .branch .empty leafNew .empty leafOld
+    | .q2 =>
+      match eq with
+      | .q0 => .branch leafOld .empty leafNew .empty
+      | .q1 => .branch .empty leafOld leafNew .empty
+      | .q2 => .branch .empty .empty (constTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty
+      | .q3 => .branch .empty .empty leafNew leafOld
+    | .q3 =>
+      match eq with
+      | .q0 => .branch leafOld .empty .empty leafNew
+      | .q1 => .branch .empty leafOld .empty leafNew
+      | .q2 => .branch .empty .empty leafOld leafNew
+      | .q3 => .branch .empty .empty .empty (constTrieSplitLeaf rk erk v ev leafNew leafOld rem)
+
+/-- Terminal `.empty`/`.leaf`/`.bucket`/`rem = 0` handler outlined out of `constTrieInsertAux`. -/
+def constTrieInsertLeaf (rk : RadixKey) (v : LoadedConst) : Nat → ConstTrie → ConstTrie
+  | 0, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => .bucket (.cons k v (.cons ek ev .nil))
+      | .bucket es => .bucket (constBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+  | rem + 1, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => constTrieSplitLeaf rk (mkRadixKey ek) v ev (.leaf k v) t (rem + 1)
+      | .bucket es => .bucket (constBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+
+def constTrieInsertAux (rk : RadixKey) (v : LoadedConst) : Nat → ConstTrie → ConstTrie
+  | 0, t => constTrieInsertLeaf rk v 0 t
+  | rem + 1, t =>
     match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false => .bucket (.cons k v (.cons ek ev .nil))
-    | .bucket es => .bucket (constBucketInsert k v es)
-    | .branch .. => t
-  | rem + 1, depth, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false =>
-        let eq := quadAt (splitRadix6Fast ek.w0) depth
-        let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
-        let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
-        let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
-        let c3 := match eq with | .q3 => .leaf ek ev | .q0 | .q1 | .q2 => .empty
-        let nd := Nat.succ depth
-        match quadAt r depth with
-        | .q0 => .branch (constTrieInsertAux k v r rem nd c0) c1 c2 c3
-        | .q1 => .branch c0 (constTrieInsertAux k v r rem nd c1) c2 c3
-        | .q2 => .branch c0 c1 (constTrieInsertAux k v r rem nd c2) c3
-        | .q3 => .branch c0 c1 c2 (constTrieInsertAux k v r rem nd c3)
-    | .bucket es => .bucket (constBucketInsert k v es)
     | .branch c0 c1 c2 c3 =>
-      let nd := Nat.succ depth
-      match quadAt r depth with
-      | .q0 => .branch (constTrieInsertAux k v r rem nd c0) c1 c2 c3
-      | .q1 => .branch c0 (constTrieInsertAux k v r rem nd c1) c2 c3
-      | .q2 => .branch c0 c1 (constTrieInsertAux k v r rem nd c2) c3
-      | .q3 => .branch c0 c1 c2 (constTrieInsertAux k v r rem nd c3)
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => .branch (constTrieInsertAux rk v rem c0) c1 c2 c3
+      | .q1 => .branch c0 (constTrieInsertAux rk v rem c1) c2 c3
+      | .q2 => .branch c0 c1 (constTrieInsertAux rk v rem c2) c3
+      | .q3 => .branch c0 c1 c2 (constTrieInsertAux rk v rem c3)
+    | _ => constTrieInsertLeaf rk v (rem + 1) t
 
 def constTrieInsert (t : ConstTrie) (k : DigestWords) (v : LoadedConst) : ConstTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux (mkRadixKey k) v 6 t
 
 /-- Collision bucket for `RecsTrie` (`indProjAddr ↦ List LoadedConst`). -/
 inductive RecsBucket where
@@ -8530,9 +8582,11 @@ def evEntriesContainAddr (addr : DigestWords) : List WRoleEvEntry → Bool
     | true => true
     | false => evEntriesContainAddr addr rest
 
-/-- True iff `addr` is a role-table `.proof` evidence constant (whose proof body must be kept). -/
+/-- True iff `addr` is a role-table `.proof` evidence constant (whose proof body must be kept).
+O(1) lookup against `rt.evProofSet` (populated in one pass by `parseWRoleTableExact`,
+provably equivalent to `evEntriesContainAddr addr rt.evidence`). -/
 def isEvProofAddr (rt : WRoleTable) (addr : DigestWords) : Bool :=
-  evEntriesContainAddr addr rt.evidence
+  addrSetContains rt.evProofSet addr
 
 /-- Untrusted Channel 8 lazy-assumed skip query: returns `true` iff `isAssumed0` and the prover
 activated Channel 8 (`useAsmSkipHint = true`) and marked `addr` skippable (`tag == 1`).
