@@ -5,7 +5,8 @@ open scoped Ix.Modes
 `Tests/Ix/ResourceModes.lean`'s `treeCasesTest`: Lean's matchers of two discriminants
 (nested `casesOn`), read at their full applications as nested cases (`IxCK.Resource.matchTree`,
 `caseApp`), and one hand-written definition of the same nesting whose leaves take the inner
-fields first, which is no matcher tree. -/
+fields first, which is no matcher tree; a matcher of a field-less pattern (its alternative
+takes `Unit.unit`), and a recursive definition read from its equation (`Subject.runTable`). -/
 namespace ModeTreeFixture
 
 structure State where
@@ -43,5 +44,23 @@ def swapped (motive : State → Msg → Sort u) (s : State) (m : Msg)
     Msg.casesOn (motive := fun y => motive ⟨t, c⟩ y) m fun a g => h a g t c
 def mainSwapped : Nat :=
   swapped (fun _ _ => Nat) ⟨1, 2⟩ ⟨3, 4⟩ fun a g t c => t * 1000 + c * 100 + a * 10 + g
+
+/-- A field-less pattern: the matcher passes `Unit.unit` to its alternative. -/
+def pass (k : Nat) (@[unique] s : State) : @[unique] State :=
+  match k with
+  | 0 => s
+  | _ + 1 => s
+def mainPass : Nat := (pass 3 ⟨7, 0⟩).total
+
+/-- Recursion read from its equation (`Subject.runTable`), the unique state threaded through. -/
+def accum (k : Nat) (@[unique] s : State) : @[unique] State :=
+  match k with
+  | 0 => s
+  | k + 1 =>
+    match s with
+    | ⟨t, c⟩ => accum k ⟨t + k, c + 1⟩
+set_option linter.defProp false in
+def accumEqDef := @accum.eq_def
+def mainAccum : Nat := (accum 3 ⟨0, 0⟩).total
 
 end ModeTreeFixture

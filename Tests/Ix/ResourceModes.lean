@@ -1602,7 +1602,8 @@ def recTypeCasesTest : LSpec.Spec := do
 
 def treeFixtureSeeds : List Lean.Name :=
   [`ModeTreeFixture.mainStep, `ModeTreeFixture.mainDigits, `ModeTreeFixture.mainBoth,
-    `ModeTreeFixture.mainSwapped]
+    `ModeTreeFixture.mainSwapped, `ModeTreeFixture.mainPass, `ModeTreeFixture.mainAccum,
+    `ModeTreeFixture.accumEqDef]
 
 def treeCases : List RecCase := [
   { label := "two @[unique] discriminants (step.match_1): the result stays unique",
@@ -1614,7 +1615,13 @@ def treeCases : List RecCase := [
     entry := `ModeTreeFixture.mainBoth, reads := true, accept := true, natValue := some 3 },
   { label := "inner fields first (swapped): read as a call",
     entry := `ModeTreeFixture.mainSwapped, reads := true, accept := true, natValue := some 1234,
-    report := [`ModeTreeFixture.swapped] }
+    report := [`ModeTreeFixture.swapped] },
+  { label := "a field-less pattern (pass.match_1 passes Unit.unit): the unique state returned",
+    entry := `ModeTreeFixture.mainPass, reads := true, accept := true, natValue := some 7 },
+  { label := "recursion through the run table (accum.eq_def): runs; refused, the case join keeps \
+      the returned binding a sibling alternative transferred (`revokedUse: the result`)",
+    entry := `ModeTreeFixture.mainAccum, runTable := [`ModeTreeFixture.accumEqDef],
+    reads := true, accept := false, natValue := some 3 }
 ]
 
 /-- Whether each constant reads as a matcher tree at its full applications (`caseOrTree` with a
@@ -1623,8 +1630,11 @@ def treeShapes : List (Lean.Name × Bool) :=
   [(`ModeTreeFixture.step.match_1, true), (`ModeTreeFixture.digits.match_1, true),
     (`ModeTreeFixture.both.match_1, true), (`ModeTreeFixture.swapped, false)]
 
+/-- A field-less pattern: a single-level case shape whose alternative takes `Unit.unit`. -/
+def unitShapes : List Lean.Name := [`ModeTreeFixture.pass.match_1]
+
 def treeCasesTest : LSpec.Spec := do
-  it "matcher trees (two discriminants): read as nested cases, run, checked" do
+  it "matchers (two discriminants, field-less patterns) and run-table recursion: read, run, checked" do
     let b ← expectOk ((← buildFixtureAt "Tests/Ix/ResourceModesTreeFixture.lean" treeFixtureSeeds).mapError
       (s!"the fixture: {·}"))
     let mut failed : Array String := #[]
@@ -1646,6 +1656,13 @@ def treeCasesTest : LSpec.Spec := do
             | none => false
           (isTree == tree && !single,
             s!"{n}: {if isTree then "a matcher tree" else "no matcher tree"}{if single then ", a case shape" else ""}")
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    for n in unitShapes do
+      let ok := match (b.named n).bind (Ix.Kernel.Reader.resolve b.store ·) with
+        | some r => (caseShape s #[] 16 r).isSome
+        | none => false
+      let line := s!"{n}: {if ok then "a case shape" else "no case shape"}"
       IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
       unless ok do failed := failed.push line
     expect failed.isEmpty ("; ".intercalate failed.toList)

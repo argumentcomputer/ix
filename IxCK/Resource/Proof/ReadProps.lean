@@ -1221,7 +1221,7 @@ theorem caseShape_arity_eq_lams_length {s : Subject} {rt : Array (Ref × RunDef)
       simp [hrb] at hcs
     | true =>
       simp only [hrb] at hcs
-      cases hkd : (d.kind == .defn && d.safety == .safe) with
+      cases hkd : (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true) with
       | false =>
         simp [hkd] at hcs
       | true =>
@@ -3465,7 +3465,7 @@ theorem forwardArgs_distinct {s : Subject} {c : Ixon.Constant} {m : Nat}
           match view (Ix.Kernel.Reader.unshare c a) with
           | .ok (.ref i) => do
             let some addr := c.refs[i]? | none
-            guard ((roleRef? s .punitUnit).isSome && Ix.Kernel.Reader.resolve s.store addr == roleRef? s .punitUnit)
+            guard (isUnitAt s addr)
             pure (ForInStep.yield (out.push .unit))
           | _ => none) = some out →
       ∀ i₁ i₂ q : Nat, out[i₁]? = some (FieldArg.field q) → out[i₂]? = some (FieldArg.field q) → i₁ = i₂ := by

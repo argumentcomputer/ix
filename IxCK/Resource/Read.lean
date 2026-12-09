@@ -656,12 +656,28 @@ def varOf? (c : Ixon.Constant) (e : Ixon.Expr) : Option Nat :=
   | .ok (.var i) => some i
   | _ => none
 
+/-- Whether `addr` is `PUnit.unit`, or a safe definition whose value is it
+(`Unit.unit`, which Lean's matchers pass to the alternative of a field-less
+pattern). -/
+def isUnitAt (s : Subject) (addr : Address) : Bool :=
+  let unit := roleRef? s .punitUnit
+  unit.isSome && (Ix.Kernel.Reader.resolve s.store addr == unit ||
+    match s.store addr with
+    | some c =>
+      match c.info with
+      | .defn d =>
+        d.kind == .defn && d.safety == .safe &&
+          match view (Ix.Kernel.Reader.unshare c d.value) with
+          | .ok (.ref j) => (c.refs[j]?.bind (Ix.Kernel.Reader.resolve s.store)) == unit
+          | _ => false
+      | _ => false
+    | none => false)
+
 /-- The arguments of a forwarded alternative under `m` binders, mapped by
 `map`: each a binder (distinct constructor fields, never duplicating a field
 into two independent bindings) or `()`. -/
 def forwardArgs (s : Subject) (c : Ixon.Constant) (m : Nat) (map : Nat → Option FieldArg)
     (args : Array Ixon.Expr) : Option (Array FieldArg) := do
-  let unit := roleRef? s .punitUnit
   let mut out : Array FieldArg := #[]
   for a in args do
     match varOf? c a with
@@ -675,7 +691,7 @@ def forwardArgs (s : Subject) (c : Ixon.Constant) (m : Nat) (map : Nat → Optio
       match view (Ix.Kernel.Reader.unshare c a) with
       | .ok (.ref i) =>
         let some addr := c.refs[i]? | none
-        guard (unit.isSome && Ix.Kernel.Reader.resolve s.store addr == unit)
+        guard (isUnitAt s addr)
         out := out.push .unit
       | _ => none
   pure out
@@ -734,15 +750,49 @@ def headRefOf (s : Subject) (owner : Address) (c : Ixon.Constant) (h : Ixon.Expr
 /-- Whether the run table binds `r`. -/
 def runBound (rt : Array (Ref × RunDef)) (r : Ref) : Bool := rt.any (·.1 == r)
 
+/-- Whether an expression's `let`s all have the default mode. -/
+def letsDefault : Nat → Ixon.Expr → Except String Bool
+  | 0, _ => throw "expression too large"
+  | n + 1, e => do
+    match ← view e with
+    | .letE m t v b =>
+      pure (m == .value .many && (← letsDefault n t) && (← letsDefault n v) && (← letsDefault n b))
+    | .lam t b | .all t b => pure ((← letsDefault n t) && (← letsDefault n b))
+    | .app f a => pure ((← letsDefault n f) && (← letsDefault n a))
+    | .prj _ _ v => letsDefault n v
+    | _ => pure true
+
+/-- Whether a record carries only default modes (binders, `let`s, fields) and no
+definition of it asserts anything (`Definition.asserts`, Ixon v5's `tailrec`/
+`nonalloc` bits; V4: as landed the assertions were not looked at, so a record
+asserting something counted as default). -/
+def recordDefault (c : Ixon.Constant) : Except String Bool := do
+  let rm ← recordModes c
+  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
+    | .binder m => m.isDefault
+    | .share _ => true
+  for root in binderRoots c.info ++ c.sharing do
+    ok := ok && (← letsDefault readFuel root)
+  let noAsserts := match c.info with
+    | .defn d => d.asserts == {}
+    | .muts ms => ms.all fun
+      | .defn d => d.asserts == {}
+      | _ => true
+    | _ => true
+  pure (ok && fieldModesDefault c && noAsserts)
+
 /-- **The case shape of a constant**, if it has one (recognised from the
 records; `fuel` bounds the chain of definitions). Leading λs and application
-spines are read through sharing references (`unshare`, `ixSpineU`, V8). -/
+spines are read through sharing references (`unshare`, `ixSpineU`, V8). Only a
+record with default modes and no assertions (`recordDefault`) is a case shape: a
+definition that declares modes or assertions keeps its run body, where they are
+checked, and its calls, where its interface is honoured. -/
 def caseShape (s : Subject) (rt : Array (Ref × RunDef)) : Nat → Ref → Option CaseInfo
   | 0, _ => none
   | fuel + 1, r => do
     guard (!runBound rt r)
     let (c, d) ← definitionAt? s r
-    guard (d.kind == .defn && d.safety == .safe)
+    guard (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true)
     let owner := r.block
     -- the value's λs and the head it applies (through sharing references)
     let mut k := 0
@@ -908,7 +958,7 @@ def matchTree (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (r : Ref) 
     Option CaseInfo := do
   guard (!runBound rt r)
   let (c, d) ← definitionAt? s r
-  guard (d.kind == .defn && d.safety == .safe)
+  guard (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true)
   let (k, body) := lamsU c 4096 d.value
   let (h, args) ← (ixSpineU c 4096 body).toOption
   let hr ← headRefOf s r.block c h
@@ -1094,37 +1144,6 @@ def stuckAt (x : RCx) (ty : Ixon.Expr) (key : BlockKey) : Except String RunDef :
     throw "an annotated constant with no run body is not in the extern set: its modes are promises \
       nothing checks"
   pure (.stuck ps res rc rs)
-
-/-- Whether an expression's `let`s all have the default mode. -/
-def letsDefault : Nat → Ixon.Expr → Except String Bool
-  | 0, _ => throw "expression too large"
-  | n + 1, e => do
-    match ← view e with
-    | .letE m t v b =>
-      pure (m == .value .many && (← letsDefault n t) && (← letsDefault n v) && (← letsDefault n b))
-    | .lam t b | .all t b => pure ((← letsDefault n t) && (← letsDefault n b))
-    | .app f a => pure ((← letsDefault n f) && (← letsDefault n a))
-    | .prj _ _ v => letsDefault n v
-    | _ => pure true
-
-/-- Whether a record carries only default modes (binders, `let`s, fields) and no
-definition of it asserts anything (`Definition.asserts`, Ixon v5's `tailrec`/
-`nonalloc` bits; V4: as landed the assertions were not looked at, so a record
-asserting something counted as default). -/
-def recordDefault (c : Ixon.Constant) : Except String Bool := do
-  let rm ← recordModes c
-  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
-    | .binder m => m.isDefault
-    | .share _ => true
-  for root in binderRoots c.info ++ c.sharing do
-    ok := ok && (← letsDefault readFuel root)
-  let noAsserts := match c.info with
-    | .defn d => d.asserts == {}
-    | .muts ms => ms.all fun
-      | .defn d => d.asserts == {}
-      | _ => true
-    | _ => true
-  pure (ok && fieldModesDefault c && noAsserts)
 
 /-- **The run definition of a constant** (`bodies = false` reads a run body's
 telescopes and not its body, for an interface).
