@@ -683,14 +683,6 @@ def verifyProgramChecked (cfg : Recheck.Config) (P : Src.Program) (c : CompileCl
     (route : Route) (certText : String) (_hk : KernelAccepted cfg P c route certText) : Bool :=
   verifyProgram cfg P c route certText
 
-/-- Check a `CompileClaim` against a `Src.Program` backed by a `KernelAccepted`
-witness (`FE-4`). -/
-def checkClaimProgramChecked (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (route : Route) (certText : String) (hk : KernelAccepted cfg P c route certText) :
-    Except String Unit := do
-  unless verifyProgramChecked cfg P c route certText hk do
-    throw "CompileClaim.checkClaimProgramChecked: claim verification failed"
-
 /-- Verify a `CompileClaim` from raw `.ixe` environment bytes, sidecar equations
 JSON, and serialized certificate `certText`: the environment the bytes are has the
 claim's root and role table (`roleTable`, the binding hash of the role-bound

@@ -12,7 +12,7 @@ import IxCC.Ground.ExtRes
 
 Strengthens `IxCC.Exe.Cert.verifyExeBytes` with production HOOK (a) shape verification
 (`checkArtifactShape`, `checkAllRootsShape`, `verifyExeBytesShaped`) and production
-HOOK (b) kernel-meaning grounding verification (`checkArtifactGrounded`,
+HOOK (b) kernel-meaning grounding verification (`checkArtifactGroundedRc`,
 `verifyExeBytesGrounded`) without modifying `verifyExeBytes` or
 introducing an import cycle with `IxCC.Shape.Progress`:
 
@@ -20,7 +20,7 @@ introducing an import cycle with `IxCC.Shape.Progress`:
   certificate on the replayed `Recheck.Artifact` via `SrcShape.certOk` and `SrcShape.rootOk`
   (zero-RC / immortal) or `SrcShape.artDataRootOk` (plain-RC: a `Nat` root or a first-order
   data root read by the reference-counted tree view).
-- `checkArtifactGrounded`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
+- `checkArtifactGroundedRc`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
   immortal) or `IxCC.Correct.groundShapeCheckRc` (plain-RC) on the exact replayed artifact
   and shape certificate, failing closed on `--machine` and on a route the policy does not admit.
 - `verifyExeBytesShaped` / `verifyExeBytesGrounded`: single-pass `.ix.cert` Mode `0x01` /
@@ -250,27 +250,6 @@ def checkArtifactGroundedRc
         | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
       | .plain _ | .opt _ => throw (routeMismatch rc.route policy)
 
-/-- **HOOK (b) on the scalar route**: `checkArtifactGroundedWith` at `groundShapeCheck`,
-`groundShapeCheckRc` and `groundShapeCheckRcFront`. -/
-def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind)
-    (route : Route) (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
-    Except Err IxCC.Correct.Abi :=
-  checkArtifactGroundedWith IxCC.Correct.groundShapeCheck IxCC.Correct.groundShapeCheckRc
-    IxCC.Correct.groundShapeCheckRcFront cfg inp policy target kind route certText a sc
-
-/-- **HOOK (b) on the array route** (Nat-root programs whose source uses `Array`, under the
-trap-allowing shape check `checkArtifactShapeT`): `checkArtifactGroundedWith` at
-`groundShapeCheckA` (immortal / zero-RC, with or without `--opt`) and
-`groundShapeCheckRcFrontA` (plain-RC, on the replayed RC front, with or without `--opt`). -/
-def checkArtifactGroundedT (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind)
-    (route : Route) (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
-    Except Err IxCC.Correct.Abi :=
-  checkArtifactGroundedWith IxCC.Correct.groundShapeCheckA
-    (fun inp c rc => IxCC.Correct.groundShapeCheckRcFrontA inp c rc.front)
-    IxCC.Correct.groundShapeCheckRcFrontA cfg inp policy target kind route certText a sc
-
 /-- Summary of a certified executable that passed both full `.ix.cert` verification and
 HOOK (a) (`checkArtifactShape`), eliminating the "source goes wrong" escape. -/
 structure VerifiedExeShaped where
@@ -278,7 +257,7 @@ structure VerifiedExeShaped where
   shapeCert : SrcShape.Cert
 
 /-- Summary of a grounded certified executable that passed full `.ix.cert` verification,
-HOOK (a) (`checkArtifactShape`), AND HOOK (b) (`checkArtifactGrounded`), establishing
+HOOK (a) (`checkArtifactShape`), AND HOOK (b) (`checkArtifactGroundedRc`), establishing
 kernel-meaning `Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`. -/
 structure VerifiedExeGrounded where
   verified : VerifiedExe
@@ -362,7 +341,8 @@ def verifyExeBytesGroundedWith
 
 /-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape AND HOOK (b) grounding
 enforcement** (default `ixcc verify-exe` / `--certified`): `verifyExeBytesGroundedWith` at
-`checkArtifactShape` and the scalar grounding decisions (`checkArtifactGrounded`). -/
+`checkArtifactShape` and the scalar grounding decisions (`checkArtifactGroundedRc` at the scalar
+gates). -/
 def verifyExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -373,8 +353,9 @@ def verifyExeBytesGrounded (exeBytes : ByteArray)
     limits
 
 /-- **The array route's grounded verifier**: `verifyExeBytesGroundedWith` at the trap-allowing
-shape check `checkArtifactShapeT` and the array grounding decisions (`checkArtifactGroundedT`).
-An accepted executable may trap; the trap is reported, never printed as an answer. -/
+shape check `checkArtifactShapeT` and the array grounding decisions (`checkArtifactGroundedRc`
+at the array gates). An accepted executable may trap; the trap is reported, never printed as an
+answer. -/
 def verifyExeBytesGroundedT (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
