@@ -7374,6 +7374,16 @@ structure PcsFriAccepted (postZetaInput : ByteList) (stage1 stage2 qOpened : Ope
   commitPow_count : u64ListLen opening.commitPowWitnesses = merkleCapListLen opening.commitPhaseCommits
   commitOpen_count : commitStepListLen opening.commitPhaseOpenings = merkleCapListLen opening.commitPhaseCommits
   finalPoly_len : extGlListLen opening.finalPoly = 2 ^ logFinalPolyLen
+  tensor_challenges_le_32 :
+    let distinctHs := collectHeightsDesc logDegrees logBlowup .nil
+    let maxW0 := roundMaxWidth stage1 0
+    let maxW1 := roundMaxWidth stage2 maxW0
+    let maxW2 := roundMaxWidth qOpened maxW1
+    let maxW := match prepOpt with
+      | .noPreprocessed => maxW2
+      | .somePreprocessed pr => roundMaxWidth pr maxW2
+    let maxOpen := maxOpeningsAcrossHeights distinctHs logBlowup logDegrees prepOpt prepIndices pinning 0
+    tensorNumChallenges maxW + tensorNumChallenges maxOpen ≤ 32
   logGmax_le_32 : sumNatList (extractStepArities opening.commitPhaseOpenings) + (logBlowup + logFinalPolyLen) ≤ 32
   heights_fit : ∀ ld, natInList logDegrees ld = 1 →
     ld + logBlowup ≤ sumNatList (extractStepArities opening.commitPhaseOpenings) + (logBlowup + logFinalPolyLen)
@@ -7455,6 +7465,12 @@ theorem pcsFriVerify_sound {postZetaInput : ByteList} {stage1 stage2 qOpened : O
       · have hfp : extGlListLen opening.finalPoly = 2 ^ logFinalPolyLen := by
           rw [← pow2NatExact_eq, ← pow2NatSmall_eq_pow2NatExact]; exact Classical.not_not.mp hc4
         rw [ite_eq_right (by rw [bne_iff_ne]; exact hc4)] at hok
+        have hstepTC : ∀ {c : Prop} [Decidable c] {t : Nat}, (if c then 0 else t) = 1 → ¬ c ∧ t = 1 := by
+          intro c _ t h
+          by_cases hc : c
+          · rw [ite_eq_left hc] at h; cases h
+          · rw [ite_eq_right hc] at h; exact ⟨hc, h⟩
+        obtain ⟨htc, hok⟩ := hstepTC hok
         generalize hcolEq : sampleExtN _ _ = colRes at hok
         by_cases hcol0 : colRes.ok = 0
         · simp [hcol0] at hok
@@ -7563,7 +7579,7 @@ theorem pcsFriVerify_sound {postZetaInput : ByteList} {stage1 stage2 qOpened : O
                               · have hsq_1 := (hm01 _ _ _ _ _ _).resolve_left hsq
                                 have hpb := pcsBetas_sound _ _ _ _ (hbetaEq.symm ▸ hbeta1)
                                 have hqp := pcsCheckWitness_sound (hqpwEq.symm ▸ hqpw1)
-                                exact ⟨hcw, hco, hfp, by omega,
+                                exact ⟨hcw, hco, hfp, by cases prepOpt <;> (dsimp only at htc ⊢; omega), by omega,
                                   heightsFit_sound _ _ _ hhf1, hpb.2.2,
                                   hqp.1, fun hb0 => (hqp.2.1 hb0).1,
                                   mmcsVerifyMulti_implies_singleton_cap hs1_1,
@@ -8085,6 +8101,7 @@ theorem pcsFriVerify_zero_or_one (postZetaInput : ByteList)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+  apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   cases opening.inputOpenings with
   | nil => exact Or.inl rfl
   | cons boS1 r1 =>
@@ -8229,13 +8246,19 @@ theorem checkPinningRule_zero_or_one (p : SysParams) :
   · dsimp only
     exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
 
+theorem assertNoForbiddenMemseg_zero_or_one (cs : SysCircuitList) :
+    assertNoForbiddenMemseg cs = 0 ∨ assertNoForbiddenMemseg cs = 1 := by
+  unfold assertNoForbiddenMemseg
+  exact ite_nat_zero_or_one _ _ _ (Or.inr rfl) (Or.inl rfl)
+
 theorem rowBudgetOk_zero_or_one (sys : SysKey) (headers : ShardHeaderList) :
     rowBudgetOk sys headers = 0 ∨ rowBudgetOk sys headers = 1 := by
   unfold rowBudgetOk rowBudgetOkWithFloor
   dsimp +zetaHave only
   apply ite_nat_zero_or_one _ _ _
   · exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
-  · apply ite_nat_zero_or_one _ _ _ (Or.inr rfl)
+  · apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+    apply ite_nat_zero_or_one _ _ _ (Or.inr rfl)
     apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
     apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
     exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
@@ -8479,6 +8502,7 @@ theorem verifyBatch_claims_eq {sys : SysKey} {batch : BatchProof}
   obtain ⟨hbr, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hadm, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hcp, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hfm, hok⟩ := ite_verifyBatch_ok hok
   generalize hcw : assertClosureWidthsLoop batch.messages (systemRomWidths sys.circuits) 0 = cw at hok
   obtain ⟨hcwRaw, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hunseg, hok⟩ := ite_verifyBatch_ok hok
@@ -8492,7 +8516,7 @@ theorem verifyBatch_claims_eq {sys : SysKey} {batch : BatchProof}
   unfold verifyBatch verifyBatchWithFloor
   dsimp only
   rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hcpulls,
-      ite_eq_right hbr, ite_eq_right hadm, ite_eq_right hcp, hcw, ite_eq_right hcwRaw,
+      ite_eq_right hbr, ite_eq_right hadm, ite_eq_right hcp, ite_eq_right hfm, hcw, ite_eq_right hcwRaw,
       ite_eq_right hunseg, hbfs, ite_eq_right hbfsOk,
       hmAcc, ite_eq_right hmAccOk, htot, ite_eq_right htotRaw]
 

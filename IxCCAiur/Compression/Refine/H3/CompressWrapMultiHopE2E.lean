@@ -825,6 +825,7 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
           (StarkWire.readClaims (WireBridge.ofBytes (cb i).data.toList)).val = 1 ∧
         ∃ key : Key, decodeKey kb = some key ∧ Pinned.keyOk key = true ∧
           Pinned.keyHasUnsegmentedRom key = false ∧
+          WireBridge.keyRowWeightsMirrorOk key = true ∧
           FixedTables.programKeyBoundsOk kb = true
       else
         ∃ (P : Profile) (pre : Preset) (key : Key) (sys : System Goldilocks Digest),
@@ -848,9 +849,9 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     have hCi := hClose i kb pb fuel sd cd hkbDig hPureF
     by_cases hi0 : i.val = 0
     · simp only [hi0, ↓reduceIte] at hCi
-      obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hbounds⟩ := hCi
+      obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hwt, hbounds⟩ := hCi
       obtain ⟨hweak, _, _⟩ :=
-        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hbounds
+        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hwt hbounds
       refine ⟨kb, pb, hkbDig, ?_⟩
       simp only [CompressWrapHopVerifierAccepted, hi0, ↓reduceIte]
       exact hweak
@@ -3528,11 +3529,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -3543,7 +3545,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -3572,7 +3574,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   (s₀ : Digest)
 
 include hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5249,11 +5251,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -5264,7 +5267,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -5293,7 +5296,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   {rowCapF : Nat} {frontF : Front} {idxF : Nat}
   (cF : CertifiedFrontendLinkedBelow verifyElabIxonLitePure frontF idxF
     (fun d => (List.ofFn d).map .field))
@@ -7500,14 +7503,7 @@ def nonvacuousPinnedOuterProfile (fri : FriParams) (listSize : ℕ) : Profile wh
 
 theorem nonvacuousCompactKeyCircuit_hasUnsegmentedRom :
     Pinned.keyCircuitHasUnsegmentedRomPull nonvacuousCompactKeyCircuit = true := by
-  have hmem : Pinned.keyCircuitMemsegWidth? nonvacuousCompactKeyCircuit = none := by
-    simp [Pinned.keyCircuitMemsegWidth?, nonvacuousCompactKeyCircuit]
-  have hrefs : Pinned.keyNodesRefMain nonvacuousCompactKeyCircuit.graph.nodes = #[false, true] := rfl
-  have hprep : Pinned.keyCircuitHasPrepMainArgLookup nonvacuousCompactKeyCircuit = true := by
-    unfold Pinned.keyCircuitHasPrepMainArgLookup
-    rw [hrefs]
-    simp [nonvacuousCompactKeyCircuit]
-  simp [Pinned.keyCircuitHasUnsegmentedRomPull, hmem, hprep]
+  decide +kernel
 
 theorem nonvacuousPinnedOuterKey_hasUnsegmentedRom (fri : FriParams) :
     Pinned.keyHasUnsegmentedRom (nonvacuousPinnedOuterKey fri) = true := by
@@ -7802,8 +7798,13 @@ def nonvacuousInnerBinaryKey : Key where
 
 theorem nonvacuousInnerBinaryKey_hasNoUnsegmentedRom :
     Pinned.keyHasUnsegmentedRom nonvacuousInnerBinaryKey = false := by
-  simp [Pinned.keyHasUnsegmentedRom, Pinned.keyCircuitHasUnsegmentedRomPull,
-    Pinned.keyCircuitHasPrepMainArgLookup, nonvacuousInnerBinaryKey, nonvacuousInnerBinaryKeyCircuit]
+  simp only [Pinned.keyHasUnsegmentedRom, nonvacuousInnerBinaryKey]
+  decide +kernel
+
+theorem nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk :
+    WireBridge.keyRowWeightsMirrorOk nonvacuousInnerBinaryKey = true :=
+  WireBridge.keyRowWeightsMirrorOk_of_lookups_empty (by
+    simp [nonvacuousInnerBinaryKey, nonvacuousInnerBinaryKeyCircuit])
 
 theorem nonvacuousInnerBinaryKey_wireOk : nonvacuousInnerBinaryKey.wireOk = true := by
   simp [Key.wireOk, CertiFri.P3.Wire.KeyParams.wireOk, CertiFri.P3.Wire.KeyCircuit.wireOk,
@@ -7922,9 +7923,12 @@ theorem nonvacuousInnerBinaryKey_keyOk : Pinned.keyOk nonvacuousInnerBinaryKey =
       · exact securityOk_of_le_roundBudget_cw hrows.2.2
     · unfold CertiFri.Stark.Admissible.mainWidthOk
       simp [sys0, nonvacuousInnerBinaryKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
+  have hfm : Pinned.keyHasForbiddenMemseg nonvacuousInnerBinaryKey = false := by
+    simp only [Pinned.keyHasForbiddenMemseg, nonvacuousInnerBinaryKey]
+    decide +kernel
   unfold Pinned.keyOk
   rw [show nonvacuousInnerBinaryKey.params.stage1Pinning = true from rfl,
-    hfloor, hadm, nonvacuousInnerBinaryKey_wireOk]
+    hfloor, hadm, nonvacuousInnerBinaryKey_wireOk, hfm]
   rfl
 
 theorem nonvacuousInnerBinaryKey_programKeyBoundsOk :
@@ -7962,6 +7966,7 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_balanced :
       decodeKey (kb 0) = some key0 ∧
       Pinned.keyOk key0 = true ∧
       Pinned.keyHasUnsegmentedRom key0 = false ∧
+      WireBridge.keyRowWeightsMirrorOk key0 = true ∧
       FixedTables.programKeyBoundsOk (kb 0) = true ∧
       pre1 = .balanced ∧
       pre1.pinned = true ∧
@@ -8000,7 +8005,8 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_balanced :
     nonvacuousPinnedSystem FriParams.compact400KBBalanced (some d1),
     nonvacuousCompactFixedTrace,
     fun _ => rfl, hdec0, nonvacuousInnerBinaryKey_keyOk,
-    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom, nonvacuousInnerBinaryKey_programKeyBoundsOk,
+    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom,
+    nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk, nonvacuousInnerBinaryKey_programKeyBoundsOk,
     rfl, rfl, rfl, rfl, hdec1,
     nonvacuousPinnedOuterKey_toSystem_none FriParams.compact400KBBalanced,
     nonvacuousPinnedOuterKey_toPinnedSystem FriParams.compact400KBBalanced,
@@ -8028,6 +8034,7 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
       decodeKey (kb 0) = some key0 ∧
       Pinned.keyOk key0 = true ∧
       Pinned.keyHasUnsegmentedRom key0 = false ∧
+      WireBridge.keyRowWeightsMirrorOk key0 = true ∧
       FixedTables.programKeyBoundsOk (kb 0) = true ∧
       pre1 = .ultraZk ∧
       pre1.pinned = true ∧
@@ -8066,7 +8073,8 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
     nonvacuousPinnedSystem FriParams.ultraCompact400KBZk (some d1),
     nonvacuousCompactFixedTrace,
     fun _ => rfl, hdec0, nonvacuousInnerBinaryKey_keyOk,
-    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom, nonvacuousInnerBinaryKey_programKeyBoundsOk,
+    nonvacuousInnerBinaryKey_hasNoUnsegmentedRom,
+    nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk, nonvacuousInnerBinaryKey_programKeyBoundsOk,
     rfl, rfl, rfl, rfl, hdec1,
     nonvacuousPinnedOuterKey_toSystem_none FriParams.ultraCompact400KBZk,
     nonvacuousPinnedOuterKey_toPinnedSystem FriParams.ultraCompact400KBZk,

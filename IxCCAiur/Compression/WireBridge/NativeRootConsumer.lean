@@ -92,6 +92,7 @@ theorem vmChildStatement_of_runnable {kA kV : Key} {sysV : System Goldilocks Dig
     (hrootV : kV.preprocessedCommit = some #[FixedKeygen.fixedRoot sysV TV])
     (hdecK : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
     (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    (hwtV : keyRowWeightsMirrorOk kV = true)
     {dV dA : Digest32Words} {c : ByteNode}
     (hrun : ∀ k, decodeKey c.1 = some k → MirrorRunnableFull c.1 c.2.2 k)
     (hacc : childAcceptedInCircuit dV dA c) (hH : VmChildHolds kA kV sysV TV c) :
@@ -104,7 +105,9 @@ theorem vmChildStatement_of_runnable {kA kV : Key} {sysV : System Goldilocks Dig
       have heq : k = keyWith kV e := Option.some.inj (hk.symm.trans (he ▸ hdecK e))
       have hunseg : keyHasUnsegmentedRom k = false := by
         rw [heq, keyHasUnsegmentedRom_keyWith]; exact hunsegV
-      exact (verifyBatchBytesPinned_of_aggrChild_mirrorRunnable hck hk hke hunseg
+      have hwt : keyRowWeightsMirrorOk k = true := by
+        rw [heq, keyRowWeightsMirrorOk_keyWith]; exact hwtV
+      exact (verifyBatchBytesPinned_of_aggrChild_mirrorRunnable hck hk hke hunseg hwt
         (hrun _ hk)).1)
     hH hV
 
@@ -116,6 +119,7 @@ theorem vmChildStatement_of_strict {kA kV : Key} {sysV : System Goldilocks Diges
     (hrootV : kV.preprocessedCommit = some #[FixedKeygen.fixedRoot sysV TV])
     (hdecK : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
     (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    (hwtV : keyRowWeightsMirrorOk kV = true)
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {c : ByteNode}
     (hstrict : verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 c.1 c.2.1
       c.2.2 = true)
@@ -127,7 +131,9 @@ theorem vmChildStatement_of_strict {kA kV : Key} {sysV : System Goldilocks Diges
       have heq : k = keyWith kV e := Option.some.inj (hk.symm.trans (he ▸ hdecK e))
       have hunseg : keyHasUnsegmentedRom k = false := by
         rw [heq, keyHasUnsegmentedRom_keyWith]; exact hunsegV
-      exact verifyBatchBytesPinned_of_strict hstrict hk hke hunseg)
+      have hwt : keyRowWeightsMirrorOk k = true := by
+        rw [heq, keyRowWeightsMirrorOk_keyWith]; exact hwtV
+      exact verifyBatchBytesPinned_of_strict hstrict hk hke hunseg hwt)
     hH hV
 
 /-- **Soundness of Ix aggregation for the IxVM consumer statement, one aggregation step, natively
@@ -173,7 +179,8 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
         (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
-    (hkeyV : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false) (s₀ : Digest) :
+    (hkeyV : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    (hwtV : keyRowWeightsMirrorOk kV = true) (s₀ : Digest) :
     type_of% (Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀) ∧
     ∀ (dV dA : Digest32Words) (c : ByteNode),
@@ -184,6 +191,6 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
   exact ⟨Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀,
     fun _ _ _ hrun hacc hH =>
-      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hunsegV hrun hacc hH⟩
+      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hunsegV hwtV hrun hacc hH⟩
 
 end WireBridge.NativeRootConsumer

@@ -364,7 +364,7 @@ theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
     vsub1, vlpw, m4, cs4, vlio, v3pc, m5, cs5, m6, vpc', cs6, vz2, m7, cs7, vsub2, vlcpo, m8, cs8,
     vfe, vfpn, vobs, m9, cs9, vro2, m10, cs10, vro1, m11, cs11, vpro, m12, cs12, m13, vin0, m14,
     cs14, vhs, m15, cs15, m16, vw0, m17, cs17, vw1, m18, cs18, vw2, m19, cs19, vw, m20, cs20, vmo,
-    m21, cs21, vk1, m22, cs22, vk2, m23, cs23, m24, cs24, m25, vcol, vin1, vout1, m26, cs26,
+    m21, cs21, vk1, m22, cs22, vk2, m23, cs23, vklt, m23b, cs23b, vksum, m24, cs24, m25, vcol, vin1, vout1, m26, cs26,
     vopen, vin2, vout2, vcw, m27, cs27, vow, m28, cs28, m29, cs29, vbetas, vin3, vin4, m30, cs30,
     verow, m31, cs31, m32, vola, m33, cs33, m34, cs34, vin5, vout5, vgmax, vlt, m35, cs35, vhf,
     m36, cs36, vidx, m37, cs37, io1, io2, io3, s1rows, s1proof, s2rows, s2proof, qrows, qproof,
@@ -372,7 +372,7 @@ theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
     cs43, vhi, m44, cs44, vss, m45, cs45, vfri, m46, cs46, cs47,
     hopeq, seg1, evLenC, evLenPw, opS1, evZ1, hz1, evLenIo, evPC, opA3, hio3, evLenCpo, opS2, evZ2,
     hz2, ldfp, ldfpn, rfl, evPO, evRO1, evRO2, evRO3, evCat, rfl, evCH, evW0, evW1, evW2, seg2,
-    evMO, evK1, evK2, rfl, evS1, evS2, evTW1, evTW2, evB, rfl, evER, evCat2, evOLA, evPW, opG,
+    evMO, evK1, evK2, opK, evKLt, hkLt1, rfl, evS1, evS2, evTW1, evTW2, evB, rfl, evER, evCat2, evOLA, evPW, opG,
     evLt, hlt1, evHF, hhf1, evSQ, ldio, ldio1, ldio2, evHA, evM1, hm1, evM2, hm2, evM3, hm3, seg3,
     evIB, evHI, evES, evQL, evVC, hcl⟩ := MultiStarkSource.Aggregate.Obs.«Pcs::pcs_fri_verify».obs ob
   have bnd : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → FieldArgsBounded l callBound :=
@@ -543,6 +543,29 @@ theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
     hpin01 (by norm_num) hldLen evMO (bnd (sub% hcl))
   obtain ⟨rfl, rfl⟩ := tensor_num_challenges_refines (canon_of_lt32 hWlt) evK1
   obtain ⟨rfl, rfl⟩ := tensor_num_challenges_refines (canon_of_lt32 hmoLt) evK2
+  obtain rfl := add_eval opK
+  subst hkLt1
+  have hk33C : Canon (tensorNumChallenges (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+      (pinPrep pinning prepOpt fixedPins)) +
+      tensorNumChallenges (maxOpeningsAcrossHeights (collectHeightsDesc logDegrees logBlowup .nil)
+        logBlowup logDegrees (pinPrep pinning prepOpt fixedPins) prepIndices pinning 0)) := by
+    have h1 := tncFuel_le 32 (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+      (pinPrep pinning prepOpt fixedPins)) 1 0
+    have h2 := tncFuel_le 32 (maxOpeningsAcrossHeights (collectHeightsDesc logDegrees logBlowup .nil)
+      logBlowup logDegrees (pinPrep pinning prepOpt fixedPins) prepIndices pinning 0) 1 0
+    unfold Canon p tensorNumChallenges; show _ < 18446744069414584321; omega
+  have hkSumN : (.field (((tensorNumChallenges (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+      (pinPrep pinning prepOpt fixedPins)) : Nat) : F) +
+      ((tensorNumChallenges (maxOpeningsAcrossHeights (collectHeightsDesc logDegrees logBlowup .nil)
+        logBlowup logDegrees (pinPrep pinning prepOpt fixedPins) prepIndices pinning 0) : Nat) : F)) :
+      SourceValue F) = natV (tensorNumChallenges (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+      (pinPrep pinning prepOpt fixedPins)) +
+      tensorNumChallenges (maxOpeningsAcrossHeights (collectHeightsDesc logDegrees logBlowup .nil)
+        logBlowup logDegrees (pinPrep pinning prepOpt fixedPins) prepIndices pinning 0)) := by simp [natV]
+  rw [hkSumN, show (.field 33 : SourceValue F) = natV 33 by simp [natV]] at evKLt
+  obtain ⟨hk33, -, -, hm23b⟩ := lt_one hk33C
+    (by unfold Canon p; show 33 < 18446744069414584321; omega) evKLt
+  subst m23b
   -- the challenges
   simp only [PcsSamplesOk, pcsOpenState, HashableLen] at hsamp
   obtain ⟨hH0, hcolOk, hopenOk, hbetasOk, hinp2⟩ := hsamp
@@ -805,7 +828,7 @@ theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
   have hArE := arities_eq_ones _ hAr
   rw [hioE] at hioEq
   refine pcsFriVerify_one (boS1 := bo1) (boS2 := bo2) (boQ := bo3) (io3 := io3') (prows := prowsV)
-    rfl rfl rfl rfl rfl hlenW ?_ hnR ?_ hcolOk hopenOk hbOk ?_ ?_ ?_ hioE ?_ ?_ ?_ ?_ rfl ?_ ?_
+    rfl rfl rfl rfl rfl hlenW ?_ hnR ?_ hk33 hcolOk hopenOk hbOk ?_ ?_ ?_ hioE ?_ ?_ ?_ ?_ rfl ?_ ?_
   · rw [hioE, batchOpeningListLen_toL]
     simpa [BatchMultiOpeningList.toL] using hioEq
   · rw [hfpEq]; rfl

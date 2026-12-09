@@ -3681,7 +3681,11 @@ def CertifiedBindings32Cert.bindings32 {P : Program} {cert : ShapeCert} {plan : 
 theorem CertifiedBindings32Cert.bindings32_length {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth) :
-    c.bindings32.length = 32 := rfl
+    c.bindings32.length = if c.core23.bBlake3Hash?.isSome then 32 else 31 := by
+  simp only [CertifiedBindings32Cert.bindings32, List.length_append,
+    c.core23.bindings23_length, CertifiedBindingsStageBCert.bindingsStageB, List.length_cons,
+    List.length_nil]
+  cases c.core23.bBlake3Hash?.isSome <;> rfl
 
 /-- **Master 32-Binding `hBound` Theorem (`certifiedBindings32_hBoundBelow`):**
 every `(g, chip)` in the 32-binding certified table satisfies `BigBoundSoundRelativeBelow`

@@ -176,6 +176,7 @@ theorem verifyBatchBytesPinned_of_recursionEntry
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -186,7 +187,7 @@ theorem verifyBatchBytesPinned_of_recursionEntry
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd := by
   obtain ⟨hs, hcl, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.1 hacc
-  exact ⟨verifyBatchBytesPinned_of_checks (recursionEntry_mirrorAccepts hacc) hk hkey hunseg
+  exact ⟨verifyBatchBytesPinned_of_checks (recursionEntry_mirrorAccepts hacc) hk hkey hunseg hwt
     hcov hK hc, hs, hcl⟩
 
 /-! ## The digests as `Address.blake3Pure` -/

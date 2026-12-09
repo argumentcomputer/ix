@@ -116,10 +116,11 @@ def keptFields (env : Env .anon) (lim : OracleLimits) (irr : Nat → KExpr → E
 head constant with its levels, and the first `nParams` arguments. -/
 abbrev InstKey := KExpr × List KExpr
 
-/-- **Irrelevance-only check** (`Sort`, `∀` ending in irrelevant, or sort `Prop`) over a prebuilt
-cached kernel knot `k`, without walking inductive constructor fields (which can never return
-`.irr`). Using `oIsIrrM` inside `oTypeClassM`'s `∀` codomain and `keptFieldsM` eliminates
-exponential constructor-tree blowup on large closures (e.g., `IxCCAiur.IxVM.verify`). -/
+/-- Whether terms of type `T` are irrelevant (`Prop`, a sort, or a function type into an
+irrelevant codomain), without recursing into inductive constructor analysis (which never
+answers `.irr`). Using `oIsIrrM` for `forallE` codomains and constructor-field irrelevance
+queries avoids exponential constructor walks on nested multi-field structures while preserving
+exact equivalence on `.irr` and full V7/depth-limit behavior on wrapper chains. -/
 def oIsIrrM (k : Ix.Kernel.Cached.CoreFnsI .anon) :
     Nat → Nat → KExpr → OracleM Bool
   | 0, _, _ => throw "decline: the class oracle's depth limit"

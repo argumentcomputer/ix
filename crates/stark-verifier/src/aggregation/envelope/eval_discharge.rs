@@ -27,7 +27,7 @@ impl ClaimRoots {
     let _target = array::<32>(&mut rest)?;
     let _assumptions = optional_address(&mut rest)?;
     let (eval, linked) = match validator {
-      10 | 11 => (Some(array(&mut rest)?), None),
+      10 | 11 | 16 | 17 => (Some(array(&mut rest)?), None),
       12 | 13 => (optional_address(&mut rest)?, Some(array(&mut rest)?)),
       14 | 15 => (None, None),
       _ => return Err("unsupported evaluation claim validator".into()),
@@ -38,14 +38,34 @@ impl ClaimRoots {
     Ok(Self { tag, validator, binding, axioms, eval, linked })
   }
 
+  fn binding_assumed_bit(&self) -> u8 {
+    self.validator & 1
+  }
+
+  fn accepts_mode2_output(&self, out: &Self) -> bool {
+    if self.tag != out.tag || !matches!(self.validator, 10 | 11 | 16 | 17) {
+      return false;
+    }
+    if out.linked.is_some() {
+      return false;
+    }
+    let ba = self.binding_assumed_bit();
+    if out.eval.is_some() {
+      out.validator == 16 + ba
+    } else {
+      out.validator == 14 + ba
+    }
+  }
+
+  fn accepts_mode3a_output(&self, out: &Self) -> bool {
+    if self.tag != out.tag || !matches!(self.validator, 10..=13) {
+      return false;
+    }
+    out.linked.is_some() && out.validator == 12 + self.binding_assumed_bit()
+  }
+
   fn accepts_output(&self, out: &Self) -> bool {
-    self.tag == out.tag
-      && match self.validator {
-        10 | 11 => [self.validator, self.validator + 2, self.validator + 4]
-          .contains(&out.validator),
-        12 | 13 => self.validator == out.validator,
-        _ => false,
-      }
+    self.accepts_mode2_output(out) || self.accepts_mode3a_output(out)
   }
 }
 
@@ -112,6 +132,12 @@ pub(super) fn project(
     slots.address_preimage(removed_leaf(&before, &after)?)?;
   match w.child_preimages[1].first() {
     Some(0xe4) => {
+      if !c.accepts_mode2_output(&out) {
+        return Err(
+          "Mode 2 equality discharge requires validator 10/11/16/17 -> 16/17 or 14/15 (forbidden on 12/13)"
+            .into(),
+        );
+      }
       let Claim::Check { ctx, const_addr, assumptions: None } =
         Claim::from_bytes(&w.child_preimages[1])?
       else {
@@ -129,6 +155,12 @@ pub(super) fn project(
       )?;
     },
     Some(0xe8) if *second == 1 => {
+      if !c.accepts_mode3a_output(&out) {
+        return Err(
+          "Mode 3a linked discharge requires validator 10/11/12/13 -> 12/13 (forbidden on 16/17)"
+            .into(),
+        );
+      }
       let link = Link::read(&w.child_preimages[1])?;
       let typ = circuit_leaf_type(&w.extra_preimages[0])?;
       let added = link.linked_address(&typ)?;
@@ -166,7 +198,7 @@ mod tests {
       bytes.extend([3; 32]);
       bytes.push(0);
       match validator {
-        10 | 11 => bytes.extend([4; 32]),
+        10 | 11 | 16 | 17 => bytes.extend([4; 32]),
         12 | 13 => {
           bytes.push(1);
           bytes.extend([4; 32]);
@@ -176,17 +208,56 @@ mod tests {
       }
       bytes
     };
-    for v in [10, 11, 12, 13] {
+    for v in [10, 11, 12, 13, 16, 17] {
       let src = ClaimRoots::read(&claim(v, 0xe5)).unwrap();
-      for o in [10, 11, 12, 13, 14, 15] {
+      let ba = v & 1;
+      for o in [10, 11, 12, 13, 14, 15, 16, 17] {
         let dest = ClaimRoots::read(&claim(o, 0xe5)).unwrap();
+        let exp_mode2 =
+          matches!(v, 10 | 11 | 16 | 17) && (o == 14 + ba || o == 16 + ba);
+        let exp_mode3a = matches!(v, 10..=13) && o == 12 + ba;
         assert_eq!(
-          src.accepts_output(&dest),
-          if v < 12 { o == v || o == v + 2 || o == v + 4 } else { o == v }
+          src.accepts_mode2_output(&dest),
+          exp_mode2,
+          "mode2 {v}->{o}"
         );
+        assert_eq!(
+          src.accepts_mode3a_output(&dest),
+          exp_mode3a,
+          "mode3a {v}->{o}"
+        );
+        assert_eq!(src.accepts_output(&dest), exp_mode2 || exp_mode3a);
       }
       assert!(!src.accepts_output(&ClaimRoots::read(&claim(v, 0xe4)).unwrap()));
     }
+    // Negative F46 controls: close BOTH mixed orderings!
+    // Ordering 1: Mode 3a -> Mode 2 (`12 + Mode 2 -> 12` / `13 + Mode 2 -> 13`).
+    assert!(
+      !ClaimRoots::read(&claim(12, 0xe5))
+        .unwrap()
+        .accepts_mode2_output(&ClaimRoots::read(&claim(12, 0xe5)).unwrap())
+    );
+    assert!(
+      !ClaimRoots::read(&claim(13, 0xe5))
+        .unwrap()
+        .accepts_mode2_output(&ClaimRoots::read(&claim(13, 0xe5)).unwrap())
+    );
+    // Ordering 2: Mode 2 -> Mode 3a (`10 + Mode 2 -> 10` forbidden, `16 + Mode 3a -> 12` forbidden).
+    assert!(
+      !ClaimRoots::read(&claim(10, 0xe5))
+        .unwrap()
+        .accepts_mode2_output(&ClaimRoots::read(&claim(10, 0xe5)).unwrap())
+    );
+    assert!(
+      !ClaimRoots::read(&claim(16, 0xe5))
+        .unwrap()
+        .accepts_mode3a_output(&ClaimRoots::read(&claim(12, 0xe5)).unwrap())
+    );
+    assert!(
+      !ClaimRoots::read(&claim(17, 0xe5))
+        .unwrap()
+        .accepts_mode3a_output(&ClaimRoots::read(&claim(13, 0xe5)).unwrap())
+    );
     let mut trailing = claim(14, 0xe4);
     trailing.push(0);
     assert!(ClaimRoots::read(&trailing).is_err());

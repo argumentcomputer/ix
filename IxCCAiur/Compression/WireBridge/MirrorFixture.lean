@@ -134,7 +134,23 @@ elab "include_bytes " path:str : term => do
   let ctx ← readThe Lean.Core.Context
   let some dir := (System.FilePath.mk ctx.fileName).parent
     | throwError "cannot compute the directory of `{ctx.fileName}`"
-  let bytes ← IO.FS.readBinFile (dir / path.getString)
+  let rel := dir / path.getString
+  let fp ← if (← rel.pathExists) then pure rel else do
+    let mut tail := path.getString
+    while tail.startsWith "../" do
+      tail := (tail.drop 3).toString
+    let mut cur ← IO.currentDir
+    let mut found : Option System.FilePath := none
+    for _ in [:8] do
+      let cand := cur / tail
+      if (← cand.pathExists) then
+        found := some cand
+        break
+      match cur.parent with
+      | some p => cur := p
+      | none => break
+    pure (found.getD rel)
+  let bytes ← IO.FS.readBinFile fp
   let s := String.ofList (bytes.toList.map fun b => Char.ofNat b.toNat)
   return Lean.mkApp (Lean.mkConst ``ofCharCodes) (Lean.mkStrLit s)
 

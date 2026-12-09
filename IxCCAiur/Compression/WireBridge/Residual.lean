@@ -49,6 +49,7 @@ theorem verifyBatchWithFloor_total {ef : Nat} {sys : SysKey} {batch : StarkWire.
   obtain ⟨_, h⟩ := ite_batch_ne_zero' h
   obtain ⟨_, h⟩ := ite_batch_ne_zero' h
   obtain ⟨_, h⟩ := ite_batch_ne_zero' h
+  obtain ⟨_, h⟩ := ite_batch_ne_zero' h
   obtain ⟨ht, _⟩ := ite_batch_ne_zero' h
   simp only [Bool.or_eq_true, beq_iff_eq, not_or] at ht
   exact (WireBridge.extIsZero_zero_or_one _).resolve_left ht.2

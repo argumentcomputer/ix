@@ -866,6 +866,7 @@ structure BatchAccepted (sys : SysKey) (batch : BatchProof) : Prop where
     totalBatchWeightedRows (circuitRowWeights sys.circuits) batch.headers ≤ maxBatchRows
   row_budget_ok : rowBudgetOk sys batch.headers = 1
   memseg_pairs_valid : MemsegPairsValid u64Zero u64Zero 0 batch.messages
+  no_forbidden_memseg : assertNoForbiddenMemseg sys.circuits = 1
   closure_widths_valid : ClosureWidthsValid (systemRomWidths sys.circuits) batch.messages
   closure_pairs_bounded :
     batchMessagePairCount batch.messages ≤
@@ -904,6 +905,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   obtain ⟨hbr, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hadm, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hcp, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hfm, hok⟩ := ite_verifyBatch_ok hok
   generalize hcw : assertClosureWidthsLoop batch.messages (systemRomWidths sys.circuits) 0 = cw at hok
   obtain ⟨hcwRaw, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hunseg, hok⟩ := ite_verifyBatch_ok hok
@@ -924,6 +926,8 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
     (batchRowsOk_zero_or_one _ _ _).resolve_left (by simpa [beq_iff_eq] using hbr)
   have hcp1 : assertClosurePairs batch.messages u64Zero u64Zero 0 = 1 :=
     (assertClosurePairs_zero_or_one _ _ _ _).resolve_left (by simpa [beq_iff_eq] using hcp)
+  have hfm1 : assertNoForbiddenMemseg sys.circuits = 1 :=
+    (assertNoForbiddenMemseg_zero_or_one sys.circuits).resolve_left (by simpa [beq_iff_eq] using hfm)
   have hcwOk : cw.fst ≠ 0 ∧ ¬ cw.snd > shardHeaderListLen batch.headers * natListLen (systemRomWidths sys.circuits) := by
     simpa [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] using hcwRaw
   have hcw1 : cw.fst = 1 := by
@@ -973,7 +977,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
     dsimp only
     rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hcpulls,
         ite_eq_right hbr, ite_eq_right hadm,
-        ite_eq_right hcp, hcw, ite_eq_right hcwRaw, ite_eq_right hunseg, hbfs, ite_eq_right hbfsOk,
+        ite_eq_right hcp, ite_eq_right hfm, hcw, ite_eq_right hcwRaw, ite_eq_right hunseg, hbfs, ite_eq_right hbfsOk,
         hmAcc, ite_eq_right hmAccOk, htot, ite_eq_right htotRaw]
   exact
     { numShards_bounds := hnsB
@@ -987,6 +991,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
       row_budget_ok := (rowBudgetOk_zero_or_one sys _).resolve_left
         (by unfold rowBudgetOk; simpa [beq_iff_eq] using hadm)
       memseg_pairs_valid := assertClosurePairs_sound batch.messages u64Zero u64Zero 0 hcp1
+      no_forbidden_memseg := hfm1
       closure_widths_valid := hcwValid
       closure_pairs_bounded := by rw [← hcwCnt]; exact hcwSnd
       batchFs_ok := by rw [hbfs]; exact hbfs1

@@ -554,11 +554,11 @@ module FixedIxvmKey {
           let ph = c[10];
           let wt = match found {
             0 => {
+              let pulls = circuit_call_pulls_fixed(c[0], c[5], c[6]);
+              let w_fn = StarkVerifier::call_pull_weight(pulls);
+              assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
               match ph {
                 0 => {
-                  let pulls = circuit_call_pulls_fixed(c[0], c[5], c[6]);
-                  let w_fn = StarkVerifier::call_pull_weight(pulls);
-                  assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
                   let (found_rom, w_rom) = circuit_unseg_rom_width_fixed(c[0], c[5], c[6]);
                   match found_rom {
                     1 => {
@@ -569,7 +569,7 @@ module FixedIxvmKey {
                       } } ,
                     _ => { w_fn } ,
                   } } ,
-                _ => { 1 } ,
+                _ => { w_fn } ,
               } } ,
             _ => {
               let k = StarkVerifier::rom_lanes_of(w);
@@ -679,12 +679,20 @@ module FixedIxvmKey {
 
   -- `StarkVerifier::assert_row_budget` on the fixed key, which has stage-1 pinning
   -- (`MultiStark.FixedIxvmKey.parseIxvmKey` refuses another): `rows <= floor(ROUND_BUDGET / 10)`
-  -- and `(lrows + 2^16 + 2^17) * 2 * MSG_LEN <= ROUND_BUDGET`, in checked `u64` arithmetic.
+  -- and Vector C `beta = 2 * items <= ROUND_BUDGET`, `gamma = 2 * items * eff_len <= ROUND_BUDGET`.
   fn assert_row_budget_fixed(headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      let (total_claims, max_claim_len, ok_c) = StarkVerifier::headers_claims_stats(headers, UInt64::ZERO, 3);
+      let eff_len = StarkVerifier::field_max(MSG_LEN, max_claim_len);
+      let claims_bound = SystemDeserialize::u64_max(total_claims, Goldilocks::gl_to_bytes(65536));
+      let (fixed_items, ok_fi) = StarkVerifier::checked_add(claims_bound, Goldilocks::gl_to_bytes(131072));
       let (rows, lrows, ok) = batch_budget_rows_fixed(headers, UInt64::ZERO, UInt64::ZERO);
-      let (items, ok_a) = StarkVerifier::checked_add(lrows, UInt64::from_field(196608));
-      let (gamma, ok_b) = StarkVerifier::checked_mul(items, UInt64::from_field(2 * MSG_LEN));
-      assert_eq!(ok * ok_a * ok_b * StarkVerifier::rows_budget_le(rows) * StarkVerifier::budget_le(gamma), 1,
+      let (items, ok_a) = StarkVerifier::checked_add(lrows, fixed_items);
+      let (beta, ok_b1) = StarkVerifier::checked_mul(items, Goldilocks::gl_to_bytes(2));
+      let (gamma, ok_b2) = StarkVerifier::checked_mul(beta, Goldilocks::gl_to_bytes(eff_len));
+      assert_eq!(ok_c * ok_fi * ok * ok_a * ok_b1 * ok_b2
+        * StarkVerifier::rows_budget_le(rows)
+        * StarkVerifier::budget_le(beta)
+        * StarkVerifier::budget_le(gamma), 1,
         "batch: over the key's row budget");
       1
     }

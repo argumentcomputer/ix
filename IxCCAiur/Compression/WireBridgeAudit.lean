@@ -34,6 +34,7 @@ of the aggregation program from its child check (`AggrMirrorRefines`), the trans
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnable kb pb k →
             WireBridge.MirrorPcsAgree kb pb k → Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true -/
 #guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_mirror
@@ -45,6 +46,7 @@ of the aggregation program from its child check (`AggrMirrorRefines`), the trans
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnable kb pb k →
             WireBridge.MirrorPcsTail kb pb k → Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true -/
 #guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_mirrorTail
@@ -56,6 +58,7 @@ of the aggregation program from its child check (`AggrMirrorRefines`), the trans
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnable kb pb k →
             WireBridge.MirrorPcsAgree kb pb k →
               Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
@@ -70,6 +73,7 @@ of the aggregation program from its child check (`AggrMirrorRefines`), the trans
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnable kb pb k →
             WireBridge.MirrorPcsAgree kb pb k →
               Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
@@ -403,6 +407,7 @@ fun a params claims proof =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           (∀ (a : CertiFri.P3.Wire.PinnedBatch) (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest),
               CertiFri.P3.Wire.decodeBatchPinned pb = some a →
                 k.toPinnedSystem = some S →
@@ -480,6 +485,7 @@ fun a params claims proof =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           (∀ (a : CertiFri.P3.Wire.PinnedBatch),
               CertiFri.P3.Wire.decodeBatchPinned pb = some a → WireBridge.preambleClaimsOk k a.batch.preamble = true) →
             (∀ kc ∈ k.circuits.toList,
@@ -519,6 +525,7 @@ fun a params claims proof =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           (∀ (a : CertiFri.P3.Wire.PinnedBatch),
               CertiFri.P3.Wire.decodeBatchPinned pb = some a → WireBridge.preambleClaimsOk k a.batch.preamble = true) →
             (∀ kc ∈ k.circuits.toList,
@@ -723,6 +730,7 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnableFull kb pb k → Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true -/
 #guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_mirrorRunnable
 /-- info: @WireBridge.verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable : ∀ {sd cd : StarkWire.Digest32Words}
@@ -733,6 +741,7 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnableFull kb pb k →
             Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
               StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) = sd ∧
@@ -746,6 +755,7 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
     CertiFri.P3.Wire.decodeKey kb = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+          WireBridge.keyRowWeightsMirrorOk k = true →
           WireBridge.MirrorRunnableFull kb pb k →
             Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
               StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) =
@@ -1020,6 +1030,7 @@ fun dV dA n =>
         sysV.FixedOk →
           Ix.Cert.MultiStark.Pinned.keyOk kV = true →
             Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom kV = false →
+              WireBridge.keyRowWeightsMirrorOk kV = true →
               ∀ {dV dA : StarkWire.Digest32Words} {c : Ix.Cert.Aggr.Recursion.ByteNode},
                 (∀ (k : CertiFri.P3.Wire.Key),
                     CertiFri.P3.Wire.decodeKey c.1 = some k → WireBridge.MirrorRunnableFull c.1 c.2.2 k) →
@@ -1040,6 +1051,7 @@ fun dV dA n =>
         sysV.FixedOk →
           Ix.Cert.MultiStark.Pinned.keyOk kV = true →
             Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom kV = false →
+              WireBridge.keyRowWeightsMirrorOk kV = true →
               ∀ {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : ℕ} {c : Ix.Cert.Aggr.Recursion.ByteNode},
                 WireBridge.verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 c.1 c.2.1 c.2.2 = true →
                   Ix.Cert.Aggr.RecursionPcdIx.VmChildHolds kA kV sysV TV c →
@@ -1075,6 +1087,7 @@ fun dV dA n =>
                             true →
                           Ix.Cert.MultiStark.Pinned.keyOk kV = true →
                             Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom kV = false →
+                              WireBridge.keyRowWeightsMirrorOk kV = true →
                               ∀ (s₀ : CertiFri.P3.Digest),
                               ((∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                                     Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →

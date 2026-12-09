@@ -845,9 +845,8 @@ private theorem Cls.beq_true_imp {a b : Cls} (h : (a == b) = true) : a = b := by
 private theorem Cls.beq_false_imp {a b : Cls} (h : (a == b) = false) : a ≠ b := by
   intro heq; subst heq; cases a <;> cases h
 
-/-- Unconditional positive soundness of `oIsIrrM`: preserves `CSOK` and `true` implies `IrrTypeA`. -/
-theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
-    ∀ (n d : Nat) (T : KExpr) (st st' : CState .anon) (b : Bool),
+private theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
+    ∀ (n : Nat) (d : Nat) (T : KExpr) (st st' : CState .anon) (b : Bool),
       CSOK .verified env st → Expr.WScoped d T →
       (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) n d T).run st = .ok (b, st') →
       CSOK .verified env st' ∧ (b = true → IrrTypeA env d T) := by
@@ -869,7 +868,7 @@ theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
       exact ⟨hs1, fun h => by cases h⟩
     | some W =>
       obtain ⟨hwW, hredW⟩ := hWspec W rfl
-      have hPost : ∀ (st1' : CState .anon), CSOK .verified env st1' →
+      have hPostSortPi : ∀ (st1' : CState .anon), CSOK .verified env st1' →
           (do
             let tyOfW ← oInferM k d W
             if let some S := tyOfW then
@@ -907,8 +906,8 @@ theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
                 rw [heqv] at hrem3
                 obtain ⟨_, _, hth, _⟩ := OracleM_bind_elim hrem3
                 exact False.elim (OracleM_throw_elim hth)
-              | some b' =>
-                cases b' with
+              | some bv =>
+                cases bv with
                 | true =>
                   rw [heqv] at hrem3
                   obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem3
@@ -931,7 +930,7 @@ theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
         obtain ⟨hs2, hirrB⟩ := ih (d + 1) _ st1 st' b hs1 hwBody h1
         exact ⟨hs2, fun hb => .former hredW (hirrB hb)⟩
       | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
-        exact hPost st1 hs1 h1
+        exact hPostSortPi st1 hs1 h1
 
 private theorem oTypeClassM_ind_sound {env : Env .anon} (henv : EnvWF env)
     {sh : Key .anon → Option (List CtorShape)} (hsh : ShapesWScoped sh)
@@ -1231,7 +1230,8 @@ theorem oTypeClassM_soundK {env : Env .anon} (henv : EnvWF env)
     {sh : Key .anon → Option (List CtorShape)} (hsh : ShapesWScoped sh)
     {K : Nat → KExpr → Prop} (fuel : Nat)
     (hkeep : (∃ I cs, sh I = some cs) →
-      ∀ (m d : Nat) (T : KExpr) (st st' : CState .anon),
+      ∀ (m : Nat) (d : Nat) (T : KExpr)
+      (st st' : CState .anon),
       CSOK .verified env st → Expr.WScoped d T →
       (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) m d T).run st
         = .ok (false, st') → K d T) :

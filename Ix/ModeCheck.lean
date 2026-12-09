@@ -110,10 +110,9 @@ def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Ty
       (Ix.Typing.typeUncertified input unc env₀ limits).mapError fun e' =>
         s!"mode checking (uncertified): the typing it reads with failed: {e'}{note}"
       pure env₀
-  -- Use oracle depth 256 (matching `IxCC.Src.KernelFront.modeCheckLimits`) so
-  -- standard-library `Init` and certified IxVM closures with deep binder
-  -- telescopes classify cleanly while keeping `OracleLimits.depth`'s default
-  -- (`16`) intact.
+  -- Use oracle depth 256 so large inductives/recursors with >64-binder telescopes
+  -- (e.g. `Ix.Kernel.Role.rec`, 111 binders, reached unconditionally after Finding 45)
+  -- classify cleanly while keeping `OracleLimits.depth`'s default (`16`) intact.
   let seeds ← (readingSeeds s).mapError fun e => s!"mode checking (uncertified) refuses: malformed modes: {e}"
   let scope := if seeds.length == s.seeds.length then "" else
     s!" (definition assertions only: the {seeds.length} asserted records and what they reach)"

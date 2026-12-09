@@ -2,9 +2,10 @@ import IxCCAiur.Compression.Refine.Aggr.ShapesUnion
 
 /-! # The flat assumption difference (`Refine.Aggregation`)
 
-`Aggregation::aggr_assert_difference(left, right, subjects, output)` merges two sorted
-assumption lists (`aggr_next_assumption`), drops every candidate found in the sorted subject
-list (`aggr_seek_subject`), and checks that the remaining candidates are `output`, in order.
+`Aggregation::aggr_assert_difference(left, right, left_subjects, output)` merges two sorted
+assumption lists (`aggr_next_assumption`), drops every right-only candidate (`source = 2`) found
+in the sorted subject list (`aggr_seek_subject`), preserves all left-only (`source = 0`) and
+shared (`source = 1`) candidates, and checks that the remaining candidates are `output`, in order.
 Against the mirror:
 
 * `next_assumption_refines`: `aggr_next_assumption` is `aggrNextAssumption` (`RepNext`);
@@ -114,6 +115,58 @@ theorem next_len (L M : List DigestBytes) {c : DigestBytes} {s : Nat}
       all_goals simp only [toL_cons, toL_ofL, List.length_cons]
       all_goals omega
 
+/-- The source tag produced by `aggrNextAssumption` is in `{0, 1, 2}`. -/
+theorem next_src_le (L M : List DigestBytes) {c : DigestBytes} {s : Nat}
+    {lr rr : DigestBytesList} (e : aggrNextAssumption (ofL L) (ofL M) = .more c s lr rr) :
+    s ≤ 2 := by
+  cases L with
+  | nil =>
+    cases M with
+    | nil => simp [aggrNextAssumption, ofL] at e
+    | cons g G =>
+      simp only [aggrNextAssumption, ofL, NextAssumption.more.injEq] at e
+      omega
+  | cons d D =>
+    cases M with
+    | nil =>
+      simp only [aggrNextAssumption, ofL, NextAssumption.more.injEq] at e
+      omega
+    | cons g G =>
+      simp only [aggrNextAssumption, ofL] at e
+      split_ifs at e <;> simp only [NextAssumption.more.injEq] at e <;> omega
+
+private theorem src_eq_two_of_isZero_one {s : Nat} (hs : s ≤ 2) {vsub : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hsub : evalBinOp BinOp.sub (natV s) (.field 2) = .ok vsub)
+    (hiz : ObsFn W "Fields::is_zero" [vsub] h (.field 1) h' cs) :
+    s = 2 ∧ h' = h := by
+  simp only [evalBinOp, Except.ok.injEq] at hsub
+  subst hsub
+  obtain ⟨heq, rfl⟩ := MultiStarkSource.Aggregate.Keyed.fields_isZero_k' hiz
+  have hzero : (s : F) - 2 = 0 := by
+    by_contra hne
+    simp only [hne, ↓reduceIte, Value.field.injEq] at heq
+    exact one_ne_zero heq
+  have hcast : natV s = .field ((2 : Nat) : F) := by
+    simp only [natV, Value.field.injEq, Nat.cast_ofNat]
+    exact sub_eq_zero.mp hzero
+  exact ⟨small_of_natV hs (k := 2) (by omega) hcast, rfl⟩
+
+private theorem src_ne_two_of_isZero_ne_one {s : Nat} {vsub viz : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hsub : evalBinOp BinOp.sub (natV s) (.field 2) = .ok vsub)
+    (hiz : ObsFn W "Fields::is_zero" [vsub] h viz h' cs)
+    (hne : viz ≠ .field 1) :
+    s ≠ 2 ∧ h' = h := by
+  simp only [evalBinOp, Except.ok.injEq] at hsub
+  subst hsub
+  obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Keyed.fields_isZero_k' hiz
+  refine ⟨?_, rfl⟩
+  intro hs2
+  apply hne
+  subst hs2
+  simp
+
 theorem seek_found_01 (t : DigestBytes) : ∀ S : DigestBytesList,
     (aggrSeekSubject t S).found = 0 ∨ (aggrSeekSubject t S).found = 1
   | .nil => by simp [aggrSeekSubject]
@@ -186,12 +239,10 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
   | zero => intro L M S O x y z o r h h' cs hn; omega
   | succ n ih =>
     intro L M S O x y z o r h h' cs hn hx hy hz ho ob
-    rcases «Aggregation::aggr_assert_difference».obs ob with
-      ⟨m, cs1, nx, ld, rfl, rfl, -⟩ |
-      ⟨m, cs1, cand, src, lr, rr, m2, cs2, srest, cs3, nx, sk, rec, -⟩ |
-      ⟨m, cs1, cand, src, lr, rr, m2, cs2, disc, srest, act, orest, v, m3, cs3, cs4, nx, sk, hne,
-        ld, eq, e1, rec, -⟩
-    · obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
+    cases «Aggregation::aggr_assert_difference».obs ob with
+    | Done m cs1 nx ld _ hh _ =>
+      subst hh
+      obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
       obtain rfl := repAL_nil ho ld
       refine ⟨?_, rfl⟩
       generalize hgN : aggrNextAssumption (ofL L) (ofL M) = N at hN
@@ -200,7 +251,8 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
       | more c s lr' rr' =>
         obtain ⟨_, _, _, he, -⟩ := hN
         simp [nextEnum] at he
-    · obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
+    | More_n1_n1 m cs1 cand src lr rr m1 cs2 vsub m2 cs3 srest cs4 nx hsub hiz sk rec _ =>
+      obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
       generalize hgN : aggrNextAssumption (ofL L) (ofL M) = N at hN
       cases N with
       | done => simp [RepNext, nextEnum] at hN
@@ -208,6 +260,7 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
         obtain ⟨cv, lv, rv, he, hc, hl, hr⟩ := hN
         simp only [nextEnum, Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
         obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+        obtain ⟨hs2, rfl⟩ := src_eq_two_of_isZero_one (next_src_le L M hgN) hsub hiz
         obtain ⟨rfl, sv, hsv, hsr⟩ := seek_subject_refines S hc hz sk
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hsv
         obtain ⟨hf, rfl⟩ := hsv
@@ -216,8 +269,10 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
         obtain ⟨hrec, rfl⟩ := ih lr'.toL rr'.toL _ O (by omega) hl hr hsr ho rec
         refine ⟨?_, rfl⟩
         simp only [ofL_toL] at hrec
-        simp [aggrAssertDifferenceFuel, hgN, hf1, hrec]
-    · obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
+        simp [aggrAssertDifferenceFuel, hgN, hs2, hf1, hrec]
+    | More_n1_other m cs1 cand src lr rr m1 cs2 vsub m2 cs3 disc srest act orest v m3 cs4 cs5
+        nx hsub hiz sk hne ld eq e1 rec _ =>
+      obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
       generalize hgN : aggrNextAssumption (ofL L) (ofL M) = N at hN
       cases N with
       | done => simp [RepNext, nextEnum] at hN
@@ -225,6 +280,7 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
         obtain ⟨cv, lv, rv, he, hc, hl, hr⟩ := hN
         simp only [nextEnum, Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
         obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+        obtain ⟨hs2, rfl⟩ := src_eq_two_of_isZero_one (next_src_le L M hgN) hsub hiz
         obtain ⟨rfl, sv, hsv, hsr⟩ := seek_subject_refines S hc hz sk
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hsv
         obtain ⟨rfl, rfl⟩ := hsv
@@ -236,7 +292,26 @@ theorem assert_difference_refines : ∀ (n : Nat) (L M S O : List DigestBytes)
         obtain ⟨hrec, rfl⟩ := ih lr'.toL rr'.toL _ G (by omega) hl hr hsr hG rec
         refine ⟨?_, rfl⟩
         simp only [ofL_toL] at hrec
-        simp [aggrAssertDifferenceFuel, hgN, hf1, heq, hrec, ofL]
+        simp [aggrAssertDifferenceFuel, hgN, hs2, hf1, heq, hrec, ofL]
+    | More_other m cs1 cand src lr rr viz m1 cs2 vsub act orest v m2 cs3 cs4
+        nx hsub hiz hne ld eq e1 rec _ =>
+      obtain ⟨rfl, hN⟩ := next_assumption_refines hx hy nx
+      generalize hgN : aggrNextAssumption (ofL L) (ofL M) = N at hN
+      cases N with
+      | done => simp [RepNext, nextEnum] at hN
+      | more c s lr' rr' =>
+        obtain ⟨cv, lv, rv, he, hc, hl, hr⟩ := hN
+        simp only [nextEnum, Value.construct.injEq, List.cons.injEq, and_true, true_and] at he
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+        obtain ⟨hs2, rfl⟩ := src_ne_two_of_isZero_ne_one hsub hiz hne
+        obtain ⟨g, G, rfl, hg, hG⟩ := repAL_cons ho ld
+        obtain ⟨rfl, rfl⟩ := address_eq_refines hc hg eq
+        have heq := eq_one_of_natV (digestBytesEq_01 _ _) e1
+        have hlen := next_len L M hgN
+        obtain ⟨hrec, rfl⟩ := ih lr'.toL rr'.toL S G (by omega) hl hr hz hG rec
+        refine ⟨?_, rfl⟩
+        simp only [ofL_toL] at hrec
+        simp [aggrAssertDifferenceFuel, hgN, hs2, heq, hrec, ofL]
 
 /-- **`aggr_assert_difference` is `aggrAssertDifference`.** -/
 theorem assert_difference_refines' {L M S O : List DigestBytes} {x y z o r : SourceValue F}

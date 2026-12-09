@@ -58,7 +58,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
       "aggr_parse_eval_assumed" with
   | some fdecl => Ix.Cert.MultiStarkRefinement.exprMatchLitArms fdecl.body
   | none => []) =
-  [10, 11, 12, 13] -/
+  [10, 11, 12, 13, 16, 17] -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms
 /-- info: Ix.Cert.Aggr.aggregateSource_parse_eval_absent : Ix.Cert.MultiStarkRefinement.hasModuleFunction MultiStark.aggregateSource "Aggregation" "aggr_parse_eval" = false -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregateSource_parse_eval_absent

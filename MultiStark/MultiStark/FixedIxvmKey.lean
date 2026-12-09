@@ -134,13 +134,16 @@ def readNodesGo (bytes : ByteArray) (pos nodeIdx : Nat) :
         pure (.const c, p2)
       | 1 => do
         let (c, p2) ← readU64LE bytes p1
-        if c < MultiStark.modulus then
+        if 65536 ≤ c && c < MultiStark.modulus then
           pure (.const c, p2)
         else
-          .error s!"fixed ixvm vk: non-canonical Goldilocks constant {c} at node {nodeIdx}"
+          .error s!"fixed ixvm vk: non-canonical Goldilocks ConstBig {c} at node {nodeIdx}"
       | 2 => do
         let (idxB, p2) ← readU8 bytes p1
-        pure (.publicInput idxB.toNat, p2)
+        if idxB.toNat < 12 then
+          pure (.publicInput idxB.toNat, p2)
+        else
+          .error s!"fixed ixvm vk: public input index {idxB.toNat} out of bounds at node {nodeIdx}" 
       | 3 => pure (.isFirstRow, p1)
       | 4 => pure (.isLastRow, p1)
       | 5 => pure (.isTransition, p1)
@@ -226,10 +229,25 @@ def validateCircuitData (c : SysCircuitData) : Except String Unit := do
   let cap := qd + 1
   unless c.maxConstraintDegree ≤ cap do
     .error "fixed ixvm vk: max_constraint_degree exceeds quotient capacity"
+  let s2w := c.stage2Width
   let mut degs : Array Nat := Array.mkEmpty ncount
   let mut tdegs : Array Nat := Array.mkEmpty ncount
-  let mut s2s : Array Bool := Array.mkEmpty ncount
   for nd in c.nodes do
+    match nd with
+    | .var src _ col =>
+      if src == 0 then
+        unless col < c.preprocessedWidth do
+          .error "fixed ixvm vk: preprocessed column index out of bounds"
+      else if src == 1 then
+        unless col < c.mainWidth do
+          .error "fixed ixvm vk: main column index out of bounds"
+      else if src == 2 then
+        unless col < s2w do
+          .error "fixed ixvm vk: stage-2 column index out of bounds"
+    | .publicInput idx =>
+      unless idx < 12 do
+        .error "fixed ixvm vk: public input index out of bounds"
+    | _ => pure ()
     let d ← match nd with
       | .const _ | .publicInput _ | .isTransition => pure 0
       | .var _ _ _ | .isFirstRow | .isLastRow => pure 1
@@ -239,26 +257,26 @@ def validateCircuitData (c : SysCircuitData) : Except String Unit := do
         if s ≥ 4294967296 then .error "fixed ixvm vk: node degree overflow"
         else pure s
       | .neg a => pure (degs.getD a 0)
-    let td := match nd with
-      | .isTransition => 1
-      | .add a b | .sub a b => max (tdegs.getD a 0) (tdegs.getD b 0)
-      | .mul a b => min cap (tdegs.getD a 0 + tdegs.getD b 0)
-      | .neg a => tdegs.getD a 0
-      | _ => 0
-    let s2 := match nd with
-      | .var src _ _ => src == 2
-      | .add a b | .sub a b | .mul a b => s2s.getD a false || s2s.getD b false
-      | .neg a => s2s.getD a false
-      | _ => false
+    let td ← match nd with
+      | .isTransition => pure 1
+      | .add a b | .sub a b => pure (max (tdegs.getD a 0) (tdegs.getD b 0))
+      | .mul a b =>
+        let s := tdegs.getD a 0 + tdegs.getD b 0
+        if s ≥ 4294967296 then .error "fixed ixvm vk: node transition degree overflow"
+        else pure s
+      | .neg a => pure (tdegs.getD a 0)
+      | _ => pure 0
     degs := degs.push d
     tdegs := tdegs.push td
-    s2s := s2s.push s2
+  let mut plainLen := 0
+  for nd in c.nodes do
+    match nd with
+    | .var 2 _ _ | .publicInput _ => break
+    | _ => plainLen := plainLen + 1
   let mut userMd := 0
   for z in c.zeros do
-    unless z < ncount do
-      .error "fixed ixvm vk: zero root outside node bound"
-    if s2s.getD z false then
-      .error "fixed ixvm vk: zero constraint reads stage-2 column"
+    unless z < plainLen do
+      .error "fixed ixvm vk: zero constraint outside plain prefix (reads stage-2 or public)"
     unless tdegs.getD z 0 < cap do
       .error "fixed ixvm vk: zero constraint exceeds quotient degree"
     userMd := max userMd (degs.getD z 0)
@@ -565,9 +583,48 @@ def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (n, q8) ← readU16LE bytes q7b
   let (circuits, q9) ← readCircuitsGo bytes q8 n (Array.mkEmpty n)
   let maxQd := 2 ^ p0
+  let maxH := 2 ^ (32 - p0)
+  let roundBudget : Nat := 13835058045618487300
+  let mut maxZb : Nat := 0
+  let mut maxCb : Nat := 0
+  let mut maxLen : Nat := 3
   for c in circuits do
+    unless c.preprocessedHeight ≤ maxH do
+      .error s!"fixed ixvm vk: preprocessed_height {c.preprocessedHeight} exceeds 2^{32 - p0}"
     unless quotientDegreeOf c.maxConstraintDegree ≤ maxQd do
       .error s!"fixed ixvm vk: circuit quotient_degree {quotientDegreeOf c.maxConstraintDegree} exceeds 2^{p0}"
+    let mut degs : Array Nat := Array.mkEmpty c.nodes.size
+    let mut tdegs : Array Nat := Array.mkEmpty c.nodes.size
+    let mut maxD : Nat := 0
+    let mut maxT : Nat := 0
+    for nd in c.nodes do
+      let d := match nd with
+        | .const _ | .publicInput _ | .isTransition => 0
+        | .var _ _ _ | .isFirstRow | .isLastRow => 1
+        | .add a b | .sub a b => max (degs.getD a 0) (degs.getD b 0)
+        | .mul a b => degs.getD a 0 + degs.getD b 0
+        | .neg a => degs.getD a 0
+      let td := match nd with
+        | .isTransition => 1
+        | .add a b | .sub a b => max (tdegs.getD a 0) (tdegs.getD b 0)
+        | .mul a b => tdegs.getD a 0 + tdegs.getD b 0
+        | .neg a => tdegs.getD a 0
+        | _ => 0
+      degs := degs.push d
+      tdegs := tdegs.push td
+      maxD := max maxD d
+      maxT := max maxT td
+    let nodeUb := maxD * maxH + maxT * (maxH - 1)
+    let baseUb := max nodeUb maxH
+    let zdeg := max ((c.lookupGroupSize + 1) * baseUb) (maxH * (quotientDegreeOf c.maxConstraintDegree + 1))
+    maxZb := max maxZb zdeg
+    maxCb := max maxCb c.constraintCount
+    for lk in c.lookups do
+      maxLen := max maxLen lk.args.size
+  let cosetBound := 34359738368 * circuits.size
+  unless 5 * (maxCb - 1) ≤ roundBudget && 5 * maxZb + cosetBound ≤ roundBudget &&
+      393216 * maxLen ≤ roundBudget do
+    .error "fixed ixvm vk: system exceeds Protocol v6 pinning ROUND_BUDGET"
   unless vkDigestBytes == computeVkDigest circuits do
     .error "fixed ixvm vk: canonical circuit digest mismatch"
   let (preprocessedCommit, q10) ← readOptCommit bytes q9

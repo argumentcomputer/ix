@@ -9,12 +9,12 @@ import IxCCAiur.Compression.Refine.StarkVerifier.OodQd
   parameters and the required stage-1 pinning flag with their transcript limbs, as in the
   mirror's `readSysParams`.
 * `concat_u64_obs`: `Lists::concat` of two word lists is their concatenation.
-* `read_system_obs`: `SystemDeserialize::read_system` reads the key: the mirror's
-  `readSystemOpen`, which is `StarkWire.readSystem` returning the bytes after the key
-  (`readSystem_eq_open` recovers `readSystem` when there are none).
-* `SystemDeserialize.read_system_refines`: the same on `RepBytes`, in the form of the
-  aggregation slice: when the deployed rest stream is empty, `readSystem` accepts and the result
-  represents its key. -/
+* `read_system_obs_admissible` / `read_system_obs`: `SystemDeserialize::read_system` reads the
+  key (`readSystemOpen`) and enforces Vector A/D/E admission (`ReadSystemAdmissible`).
+* `SystemDeserialize.read_system_refines_admissible` / `read_system_refines`: the same on
+  `RepBytes`, in the form of the aggregation slice: when the deployed rest stream is empty,
+  `readSystem` (and `readSystemStrict`) accepts, `ReadSystemAdmissible` holds, and the result
+  represents the key. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -28,6 +28,7 @@ open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Leaf (byteV Stream)
 open Aiur.Library.List (RepList repList_heapMono₂)
 open MultiStarkSource.Aggregate.Obs.Names («Lists::Node<[Field; 8]>»)
+open Refine.StarkVerifier (u64Nat u64Ok_ofNat u64Nat_ofNat)
 
 /-- The transcript limb `1`. -/
 def limbOne : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -212,6 +213,18 @@ theorem readOptIdxN_len (s : ByteList) (hc : Nat) : ∀ (n cnt : Nat),
           simp_all [OptIdxList.toL]
         · simp at hok
 
+theorem readSysCircuitsN_len : ∀ (n : Nat) (s : ByteList),
+    (readSysCircuitsN s n).ok = 1 → (readSysCircuitsN s n).val.toL.length = n
+  | 0, _, _ => by simp [readSysCircuitsN, SysCircuitList.toL]
+  | n + 1, s, hok => by
+    simp only [readSysCircuitsN] at hok ⊢
+    split at hok
+    · simp at hok
+    · rename_i hne0
+      simp only [hne0, Bool.false_eq_true, ↓reduceIte, SysCircuitList.toL, List.length_cons]
+      have := readSysCircuitsN_len n _ hok
+      omega
+
 /-- Whether the key has a preprocessed commitment. -/
 def hasCommitOf : OptCommit → Nat
   | .noCommit => 0
@@ -255,26 +268,38 @@ private theorem assert_circuits_qd_ok_obs : ∀ (cs : SysCircuitList) {maxQd : N
       unfold assertCircuitsQdOk
       simp [show sysQuotientDegreeOf c.maxDegree ≤ maxQd by omega, hok]
 
-/-- **`read_system(s)`** reads the verifying key: the mirror's `readSystemOpen`. -/
-theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
+/-- Vector A/D/E key-admission invariants established by `SystemDeserialize::read_system` on top
+of `readSystemOpen`. -/
+def ReadSystemAdmissible (key : SysKey) : Prop :=
+  1 ≤ key.params.logBlowup ∧ key.params.logBlowup ≤ 4 ∧
+  circuitsPlainBoundsOk key.circuits = true ∧
+  (∀ c ∈ key.circuits.toL, c.prepHeight ≤ 2 ^ (32 - key.params.logBlowup)) ∧
+  circuitsMaxZetaBound key.circuits (2 ^ (32 - key.params.logBlowup)) < 2 ^ 64 ∧
+  PinningBudgetOk
+    (circuitsMaxZetaBound key.circuits (2 ^ (32 - key.params.logBlowup)))
+    key.circuits.toL.length
+    (circuitsMaxCb key.circuits)
+    (circuitsMaxLen key.circuits)
+    5
+
+/-- **`read_system(s)`** reads the verifying key (`readSystemOpen`) and establishes Vector A/D/E
+admission (`ReadSystemAdmissible`). -/
+theorem read_system_obs_admissible {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hs : Stream h l s)
     (ev : ObsFn W "SystemDeserialize::read_system" [s] h r h' cs) :
     Heap.Extends h h' ∧ ∃ key l' sysV q,
       readSystemOpen (ofBytes l) = { ok := 1, val := key, rest := ofBytes l' } ∧
+      ReadSystemAdmissible key ∧
       r = .tuple [sysV, q] ∧ RepSys h' key sysV ∧ Stream h' l' q := by
-  obtain ⟨m_zvjg, _, x_proto_ver, x_i0, m_rokh, _, x_ext_deg, x_i1, m_pamd, _, x_fri, x_i2,
-    m_olin, _, x_vk, x_i3, m_dksw, _, x_plimbs, x_j, m_wedb, _, x_n, x_nlimb, x_j1,
-    m_mkzo, _, x_circuits, x_climbs, x_j2, x_material, vcheck, mCheck, _,
-    x_lb, x_ch, x_lf, x_la, x_nq, x_cp, x_qp, x_pin,
-    v_lb1, m_lb1, _, v_lb2, m_lb2, _, v_qd, m_qd, _, v_p2, m_p2, _,
-    m_azlr, _, x_commit, x_j3, v_wgcj, m_cryb, _, m_urai, _,
-    x_indices, x_j4, v_cush, m_ksvf, _, v_ucor, m_kfym, y_exmp, _, m_kwhi, m_vxxg, m_kqyn, m_vzhr,
-    m_zcix, m_wnlo, m_apvy, v_hpwq, m_smgo, v_uond, m_ejau, v_whpu, m_zxqo, v_fucg, m_ezjy, v_ajru,
-    m_ztgh, _, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, hDigest,
-    hlb1, hlb1_eq, hlb2, hlb2_eq, hp2, hqd, hqd_eq,
-    h11, h12, h13, h14, h15, h16, h17, h18, h19,
-    h20, h21, h22, h23, h24, h25, h26, h27, h28, h29, h30, h31, h32, h33, h34, h35, _⟩ :=
-    MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_system».obs ev
+  cases MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_system».obs ev with
+  | run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ m_azlr _ _ _ v_wgcj m_cryb _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      h1 h2 h3 h4 h5 h6 h7 h8 hlb1 hlb1_eq hlb2 hlb2_eq hsub32 hp2max h9 h10
+      hDigest hp2 hqd hqd_eq hpinBud hpinBud_eq
+      h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28
+      h29 h30 h31 h32 h33 h34 h35 _ =>
   -- the header
   obtain ⟨rfl, p0, p1, l1, rfl, rfl, q1⟩ := vk_u16_step hs h1
   have hp7 : u16 p0 p1 = 7 :=
@@ -289,20 +314,31 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
   obtain ⟨extp, prm, lim, l5, hmp, hpin, ⟨hparEq, hpc⟩, hrlim, q5⟩ := read_sys_params_step_pinned q4 h8
   simp only [sysParamsV, Value.construct.injEq, List.cons.injEq, true_and, and_true] at hparEq
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hparEq
-  obtain ⟨rfl, n0, n1, l6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h9
-  -- circuits, commitment, indices and the trailer
-  obtain ⟨parsedExt, cl, clim, l7, cv, lv, q7', material, mp, hmc, hrc, rc, rl, qs, rm⟩ :=
-    read_sys_circuits_n_obs (u16 n0 n1) (canonU16 n0 n1) q6 h10
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrc
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := hrc
-  have fits := readSysCircuitsN_hash_input_size (ofBytes l6) (u16_lt n0 n1)
-  rw [hmc] at fits
-  obtain ⟨checkedExt, digestOk⟩ := VkDigest.assert_digest_refines hdok (canonU16 n0 n1) rm fits hDigest
-  -- blowup range (`1 ≤ logBlowup ≤ 4`) and per-circuit quotient-degree check
+  -- blowup range (`1 ≤ logBlowup ≤ 4`) and max preprocessed height `2^(32 - logBlowup)`
   rw [field_zero_natV] at hlb1
   obtain ⟨hlbPos, rfl⟩ := lessThanFields_one (canon_of_lt32 (by omega)) hpc.1 hlb1 hlb1_eq
   rw [show (Value.field 5 : SourceValue F) = natV 5 by simp [natV]] at hlb2
   obtain ⟨hlbLt5, rfl⟩ := lessThanFields_one hpc.1 (canon_of_lt32 (by omega)) hlb2 hlb2_eq
+  obtain rfl := VkDigest.subNat (a := 32) (b := prm.logBlowup) (by omega) (by simpa [natV] using hsub32)
+  obtain ⟨rfl, rfl⟩ := StarkVerifier.pow2_refines_b (32 - prm.logBlowup) (canon_of_lt32 (by omega)) hp2max
+  rw [StarkVerifier.pow2NatExact_eq] at h10
+  have hmaxH1 : 1 ≤ 2 ^ (32 - prm.logBlowup) := Nat.one_le_two_pow
+  have hmaxH32 : 2 ^ (32 - prm.logBlowup) + 1 < 2 ^ 32 := by
+    have hle : 2 ^ (32 - prm.logBlowup) ≤ 2 ^ 31 := Nat.pow_le_pow_right (by omega) (by omega)
+    omega
+  obtain ⟨rfl, n0, n1, l6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h9
+  -- circuits, VK digest, quotient-degree check, and Vector E pinning budget (`L = 5`)
+  obtain ⟨parsedExt, cl, clim, l7, cv, lv, q7', material, mp, hmc, hplOk, hphOk, hzbLt, hcbLt,
+    hlenLt, hrc, rc, rl, qs, rm⟩ :=
+    read_sys_circuits_n_obs (u16 n0 n1) (canonU16 n0 n1) hmaxH1 hmaxH32 q6 h10
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrc
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hrc
+  have hclLen : cl.toL.length = u16 n0 n1 := by
+    have := readSysCircuitsN_len (u16 n0 n1) (ofBytes l6) (by rw [hmc])
+    rw [hmc] at this; exact this
+  have fits := readSysCircuitsN_hash_input_size (ofBytes l6) (u16_lt n0 n1)
+  rw [hmc] at fits
+  obtain ⟨checkedExt, digestOk⟩ := VkDigest.assert_digest_refines hdok (canonU16 n0 n1) rm fits hDigest
   obtain ⟨rfl, rfl⟩ := StarkVerifier.pow2_refines_b prm.logBlowup hpc.1 hp2
   have hpowEq : CompressWrapPure.pow2NatExact prm.logBlowup = pow2Lb prm.logBlowup := by
     have h14 : 1 ≤ prm.logBlowup ∧ prm.logBlowup ≤ 4 := ⟨by omega, by omega⟩
@@ -311,6 +347,11 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
     unfold pow2Lb; split_ifs <;> omega
   rw [hpowEq] at hqd
   obtain ⟨rfl, _, hqdOk⟩ := assert_circuits_qd_ok_obs cl hpowLe (repSysCircuitList_mono checkedExt rc) hqd
+  rw [show (Value.field 5 : SourceValue F) = natV 5 by simp [natV]] at hpinBud
+  obtain ⟨rfl, _, hpinOk⟩ := assert_pinning_budget_obs (u64Ok_ofNat _) (canonU16 n0 n1)
+    (canon_of_lt32 hcbLt) (canon_of_lt32 hlenLt) (canon_of_lt32 (by omega)) hpinBud
+  rw [u64Nat_ofNat hzbLt, ← hclLen] at hpinOk
+  -- commitment, indices and the trailer
   have extc := parsedExt.trans checkedExt
   have hrepc := repSysCircuitList_mono checkedExt rc
   have hrepcl := repU64List_mono checkedExt rl
@@ -397,7 +438,8 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
           (.cons { b0 := 2, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
             (.cons d.d0 (.cons d.d1 (.cons d.d2 (.cons d.d3 (.cons (limb16 n0 n1) clim))))))),
       circuits := cl, prepCommit := oc, prepIndices := is },
-    l9, _, _, ?_, rfl, ?_, stream_mono (Heap.Extends.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩ extt) q9⟩
+    l9, _, _, ?_, ⟨by dsimp; omega, by dsimp; omega, hplOk, hphOk, hzbLt, hpinOk⟩, rfl, ?_,
+    stream_mono (Heap.Extends.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩ extt) q9⟩
   · have hlb1' : ¬ prm.logBlowup < 1 := by omega
     have hlb4' : ¬ 4 < prm.logBlowup := by omega
     cases oc <;> simp only [hasCommitOf] at hmi <;>
@@ -412,6 +454,16 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
     rw [u64NodeEnum_eq, u64ListAppend_toL]
     simpa [U64List.toL, limbOne, u64Zero] using hcat
 
+/-- **`read_system(s)`** reads the verifying key: the mirror's `readSystemOpen`. -/
+theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)} (hs : Stream h l s)
+    (ev : ObsFn W "SystemDeserialize::read_system" [s] h r h' cs) :
+    Heap.Extends h h' ∧ ∃ key l' sysV q,
+      readSystemOpen (ofBytes l) = { ok := 1, val := key, rest := ofBytes l' } ∧
+      r = .tuple [sysV, q] ∧ RepSys h' key sysV ∧ Stream h' l' q := by
+  obtain ⟨ext, key, l', sysV, q, hmir, _, hr, hrep, hq⟩ := read_system_obs_admissible hs ev
+  exact ⟨ext, key, l', sysV, q, hmir, hr, hrep, hq⟩
+
 end Refine.SysDes
 
 namespace Refine.SystemDeserialize
@@ -422,6 +474,19 @@ open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
 open Refine.SysDes
 
+/-- **`SystemDeserialize::read_system` refines `readSystemOpen` with Vector A/D/E admissibility**. -/
+theorem read_system_refines_open_admissible {kb : ByteList} {s r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "SystemDeserialize::read_system" [s] h r h') (hkb : RepBytes h kb s) :
+    Heap.Extends h h' ∧ (readSystemOpen kb).ok = 1 ∧
+      ReadSystemAdmissible (readSystemOpen kb).val ∧ ∃ sysV restV,
+      r = .tuple [sysV, restV] ∧ RepSys h' (readSystemOpen kb).val sysV ∧
+      RepBytes h' (readSystemOpen kb).rest restV := by
+  obtain ⟨l, rfl, hs⟩ := hkb
+  obtain ⟨cs, ob⟩ := ev.observe
+  obtain ⟨ext, key, l', sysV, q, hmir, hadm, hr, hrep, hq⟩ := read_system_obs_admissible hs ob
+  rw [hmir]
+  exact ⟨ext, rfl, hadm, sysV, q, hr, hrep, l', rfl, hq⟩
+
 /-- **`SystemDeserialize::read_system` refines `readSystemOpen`**: the key and the bytes after
 it. -/
 theorem read_system_refines_open {kb : ByteList} {s r : SourceValue F} {h h' : Heap F}
@@ -429,11 +494,23 @@ theorem read_system_refines_open {kb : ByteList} {s r : SourceValue F} {h h' : H
     Heap.Extends h h' ∧ (readSystemOpen kb).ok = 1 ∧ ∃ sysV restV,
       r = .tuple [sysV, restV] ∧ RepSys h' (readSystemOpen kb).val sysV ∧
       RepBytes h' (readSystemOpen kb).rest restV := by
-  obtain ⟨l, rfl, hs⟩ := hkb
-  obtain ⟨cs, ob⟩ := ev.observe
-  obtain ⟨ext, key, l', sysV, q, hmir, hr, hrep, hq⟩ := read_system_obs hs ob
-  rw [hmir]
-  exact ⟨ext, rfl, sysV, q, hr, hrep, l', rfl, hq⟩
+  obtain ⟨ext, hok, _, sysV, restV, hr, hrep, hrest⟩ := read_system_refines_open_admissible ev hkb
+  exact ⟨ext, hok, sysV, restV, hr, hrep, hrest⟩
+
+/-- **`SystemDeserialize::read_system` refines `readSystem` and `readSystemStrict` with Vector
+A/D/E admissibility**. -/
+theorem read_system_refines_admissible {kb : ByteList} {s r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "SystemDeserialize::read_system" [s] h r h') (hkb : RepBytes h kb s) :
+    Heap.Extends h h' ∧ ∃ sysV restV rb, r = .tuple [sysV, restV] ∧ RepBytes h' rb restV ∧
+      (rb = .nil → (readSystem kb).ok = 1 ∧ (readSystemStrict kb).ok = 1 ∧
+        ReadSystemAdmissible (readSystem kb).val ∧ RepSys h' (readSystem kb).val sysV) := by
+  obtain ⟨ext, hok, hadm, sysV, restV, hr, hrep, hrest⟩ := read_system_refines_open_admissible ev hkb
+  refine ⟨ext, sysV, restV, (readSystemOpen kb).rest, hr, hrest, fun hnil => ?_⟩
+  have hsys := readSystem_eq_open kb hok hnil
+  rw [hsys]
+  have hpl : circuitsPlainBoundsOk (readSystemOpen kb).val.circuits = true := hadm.2.2.1
+  refine ⟨hok, ?_, hadm, hrep⟩
+  simp [readSystemStrict, hsys, hok, hpl]
 
 /-- **`SystemDeserialize::read_system` refines `readSystem`**: when the deployed reader leaves
 no bytes, the mirror accepts the key and the result represents it. -/
@@ -441,9 +518,7 @@ theorem read_system_refines {kb : ByteList} {s r : SourceValue F} {h h' : Heap F
     (ev : EvalFn W "SystemDeserialize::read_system" [s] h r h') (hkb : RepBytes h kb s) :
     Heap.Extends h h' ∧ ∃ sysV restV rb, r = .tuple [sysV, restV] ∧ RepBytes h' rb restV ∧
       (rb = .nil → (readSystem kb).ok = 1 ∧ RepSys h' (readSystem kb).val sysV) := by
-  obtain ⟨ext, hok, sysV, restV, hr, hrep, hrest⟩ := read_system_refines_open ev hkb
-  refine ⟨ext, sysV, restV, (readSystemOpen kb).rest, hr, hrest, fun hnil => ?_⟩
-  rw [readSystem_eq_open kb hok hnil]
-  exact ⟨hok, hrep⟩
+  obtain ⟨ext, sysV, restV, rb, hr, hrest, hfn⟩ := read_system_refines_admissible ev hkb
+  exact ⟨ext, sysV, restV, rb, hr, hrest, fun hnil => let ⟨h1, _, _, h4⟩ := hfn hnil; ⟨h1, h4⟩⟩
 
 end Refine.SystemDeserialize

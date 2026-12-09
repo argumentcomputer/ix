@@ -58,6 +58,26 @@ parameters, widths and counts are `u16` limbs, the pinning flag is `0` or `1`, t
 than `2^16` circuits, one fixed-trace index per circuit, fewer than `2^16` lookups per circuit
 and arguments per lookup. -/
 
+/-- Every child/column index stored inside a decoded `SysNode` fits in `u16`. -/
+def NodeDagOk : SysNode → Prop
+  | .const _ => True
+  | .pub i => i < 2 ^ 16
+  | .isFirstRow | .isLastRow | .isTransition => True
+  | .add a b | .sub a b | .mul a b => a < 2 ^ 16 ∧ b < 2 ^ 16
+  | .neg a => a < 2 ^ 16
+  | .var _ _ c => c < 2 ^ 16
+
+/-- Well-formedness of a decoded circuit's DAG node count, node indices, zero indices, and
+lookup indices: all counts, node IDs, and column indices fit in `u16` (`< 2^16`), and the node
+list length matches `c.nodeCount`. -/
+def CircuitDagOk (c : SysCircuit) : Prop :=
+  c.nodeCount < 2 ^ 16 ∧
+  (sysNodesL c.nodes).length = c.nodeCount ∧
+  (∀ nd ∈ sysNodesL c.nodes, NodeDagOk nd) ∧
+  c.zeros.toL.length < 2 ^ 16 ∧
+  (∀ z ∈ c.zeros.toL, z < 2 ^ 16) ∧
+  (∀ lk ∈ lookupsL c.lookups, lk.multNode < 2 ^ 16 ∧ ∀ a ∈ lk.args.toL, a < 2 ^ 16)
+
 /-- The bounds of a decoded verifying key. -/
 def SysOk (S : SysKey) : Prop :=
   S.params.logBlowup < 2 ^ 16 ∧ S.params.capHeight < 2 ^ 16 ∧
@@ -68,7 +88,8 @@ def SysOk (S : SysKey) : Prop :=
     (optIdxsL S.prepIndices).length = (circuitsL S.circuits).length ∧
     (∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16) ∧
     (∀ c ∈ circuitsL S.circuits, (lookupsL c.lookups).length < 2 ^ 16) ∧
-    ∀ c ∈ circuitsL S.circuits, ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16
+    (∀ c ∈ circuitsL S.circuits, ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16) ∧
+    ∀ c ∈ circuitsL S.circuits, CircuitDagOk c
 
 theorem SysOk.pinning_lt {S : SysKey} (h : SysOk S) : S.params.pinning < 2 := h.2.2.2.2.2.2.2.1
 
@@ -84,7 +105,12 @@ theorem SysOk.lookupCounts {S : SysKey} (h : SysOk S) :
 /-- Every lookup has fewer than `2^16` arguments. -/
 theorem SysOk.lookupArgCounts {S : SysKey} (h : SysOk S) :
     ∀ c ∈ circuitsL S.circuits, ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16 :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2
+  h.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+/-- Every circuit's DAG node count, node indices, zeros, and lookup indices fit in `u16`. -/
+theorem SysOk.dagOk {S : SysKey} (h : SysOk S) :
+    ∀ c ∈ circuitsL S.circuits, CircuitDagOk c :=
+  h.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 /-! ## Library leaves -/
 

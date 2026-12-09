@@ -194,6 +194,7 @@ def pcsFriVerifyF (fuel : Nat) (postZetaInput : ByteList) (stage1 stage2 qOpened
     let maxOpen := maxOpeningsAcrossHeights distinctHs logBlowup logDegrees prepOpt prepIndices pinning 0
     let kCol := tensorNumChallenges maxW
     let kOpen := tensorNumChallenges maxOpen
+    if kCol + kOpen ≥ 33 then 0 else
     let colRes := sampleExtNF fuel { input := inp0, output := .nil } kCol
     if colRes.ok == 0 then 0 else
     let openRes := sampleExtNF fuel colRes.state kOpen
@@ -332,6 +333,7 @@ def verifyBatchWithFloorF (fuel : Nat) (enforceFloor : Nat) (sys : SysKey) (batc
   else if batchRowsOk (circuitRowWeights sys.circuits) batch.headers 0 == 0 then bad
   else if rowBudgetOkWithFloor enforceFloor sys batch.headers == 0 then bad
   else if assertClosurePairs batch.messages u64Zero u64Zero 0 == 0 then bad
+  else if assertNoForbiddenMemseg sys.circuits == 0 then bad
   else
     let romWidths := systemRomWidths sys.circuits
     let cw := assertClosureWidthsLoop batch.messages romWidths 0

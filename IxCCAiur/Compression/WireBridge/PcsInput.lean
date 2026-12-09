@@ -58,7 +58,7 @@ theorem accepts_inputs {a : PcsArgs} (h : a.Accepts) :
     by_cases hc : c
     · rw [ite_eq_left hc] at h; cases h
     · rw [ite_eq_right hc] at h; exact h
-  have h := hstep (hstep (hstep (hstep h)))
+  have h := hstep (hstep (hstep (hstep (hstep h))))
   generalize hcolEq : sampleExtN _ _ = colRes at h
   have e1 : a.colRes = colRes := hcolEq
   by_cases hcol0 : colRes.ok = 0

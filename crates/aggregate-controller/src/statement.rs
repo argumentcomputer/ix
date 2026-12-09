@@ -366,7 +366,12 @@ impl Statement {
           candidate.hex()
         ));
       }
-      if !subjects.shards.contains(*owner) {
+      // Unidirectional DAG-ordered discharge (F52): left assumptions are NEVER
+      // discharged against right subjects (`AL ⊆ Aout`); only right-only
+      // assumptions owned by the left subtree are discharged (`AR \ Aout ⊆ SL`).
+      let discharged =
+        !in_left_asm && in_right_asm && left.subjects.shards.contains(*owner);
+      if !discharged {
         remaining.push(candidate);
       }
     }

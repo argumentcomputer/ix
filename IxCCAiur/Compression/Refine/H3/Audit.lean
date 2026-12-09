@@ -1721,7 +1721,8 @@ fun (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
                             true →
                           Ix.Cert.MultiStark.Pinned.keyOk kV = true →
                             Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom kV = false →
-                              ∀ (s₀ : CertiFri.P3.Digest),
+                              WireBridge.keyRowWeightsMirrorOk kV = true →
+                                ∀ (s₀ : CertiFri.P3.Digest),
                               ((∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                                     Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
                                       CertiFri.Stark.Profile.verifyBytesPinnedOf

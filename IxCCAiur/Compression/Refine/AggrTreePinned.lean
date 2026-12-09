@@ -73,7 +73,8 @@ structure ChildPinnedAdmissible (w : ChildProofWitness) : Prop where
   keyPinned : ∃ vkKey : CertiFri.P3.Wire.Key,
     CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
     Ix.Cert.MultiStark.Pinned.keyOk vkKey = true ∧
-    Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false
+    Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false ∧
+    WireBridge.keyRowWeightsMirrorOk vkKey = true
   boundsOk : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (byteListToByteArray w.vkBytes) = true
 
 /-- Helper constructing `ChildPinnedAdmissible` from the aggregator's single-claim check
@@ -85,6 +86,7 @@ theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cert
     (hdec : CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk vkKey = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false)
+    (hwt : WireBridge.keyRowWeightsMirrorOk vkKey = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (byteListToByteArray w.vkBytes) = true)
     (hclLen : Ix.Cert.MultiStark.KeyBounds.claimLenOk vkKey
       (u64ListLen (aggrOnlyClaim (readClaims w.claimsBytes).val).claim) = true) :
@@ -113,7 +115,7 @@ theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cert
   obtain ⟨hrel, -, -, -⟩ := WireBridge.verifyRootBytesWithFloor_decoders hroot hdec
   rw [hkb] at hrel
   exact ⟨hfit, WireBridge.claimsAtMostOneOk_of_onlyClaim hrel hone rfl hclLen,
-    ⟨vkKey, hdec, hkey, hunseg⟩, hbounds⟩
+    ⟨vkKey, hdec, hkey, hunseg, hwt⟩, hbounds⟩
 
 /-- A child Multi-STARK proof witness certified both by the pure mirror (`PureVerifiedChild`)
 and by CertiFRI's weak pinned byte verifier (`Pinned.verifyBatchBytesPinnedWeak = true`). -/
@@ -133,7 +135,7 @@ structure PinnedChildProof (w : ChildProofWitness) : Prop where
 theorem pinnedChildProof_of_pure {w : ChildProofWitness}
     (hp : PureVerifiedChild w) (ha : ChildPinnedAdmissible w) :
     PinnedChildProof w := by
-  obtain ⟨vkKey, hdec, hkey, hunseg⟩ := ha.keyPinned
+  obtain ⟨vkKey, hdec, hkey, hunseg, hwt⟩ := ha.keyPinned
   have hf := ha.streamsFit
   simp only [VerifierEntries.streamsFit, Bool.and_eq_true] at hf
   have hvkValid : ValidBytes w.vkBytes :=
@@ -170,7 +172,7 @@ theorem pinnedChildProof_of_pure {w : ChildProofWitness}
     simp only [WireBridge.verifyRootBytesStrictDerivedWeak, WireBridge.verifyRootBytesStrictDerivedQ,
       hdec', hroot, hone, hrest, beq_self_eq_true, Bool.and_self]
   exact ⟨hp, ⟨vkKey, hdec, hkey⟩, ha.boundsOk,
-    WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived hstrict hdec' hkey hunseg ha.boundsOk⟩
+    WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived hstrict hdec' hkey hunseg hwt ha.boundsOk⟩
 
 /-- Inductive 19-shape accepted aggregation witness tree carrying concrete `PinnedChildProof`
 (`Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak = true`) at every child proof,
@@ -250,17 +252,17 @@ inductive PinnedAcceptedAggrTree
       PinnedAcceptedAggrTree sem batchClaim (.bindingStmt b) →
       PinnedAcceptedAggrTree sem batchClaim (.checkEnv (.validated b) S A Ax (fun _ => False) (fun _ => False))
   | crossBinding {modeL modeR : _root_.Aggr.ValidatorMode _root_.Address} {k : _root_.Address}
-      {SL AL AxL SR AR AxR Sout Aout AxOut} {wL wR : ChildProofWitness} :
+      {SL AxL SR AxR Sout AxOut} {wL wR : ChildProofWitness} :
       PinnedChildProof wL → PinnedChildProof wR →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv modeL SL AL AxL (fun _ => False) (fun _ => False)) →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv modeR SR AR AxR (fun _ => False) (fun _ => False)) →
+      PinnedAcceptedAggrTree sem batchClaim (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
+      PinnedAcceptedAggrTree sem batchClaim (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
       modeL.isBindingDischarged = true →
       modeR.isBindingDischarged = true →
       (modeL = .literalClass k ∨ sem.LiteralClassOf modeL.bindingOf k) →
       (modeR = .literalClass k ∨ sem.LiteralClassOf modeR.bindingOf k) →
-      _root_.Aggr.StructuralJoinRel SL AL SR AR Sout Aout →
+      (∀ x, Sout x ↔ SL x ∨ SR x) →
       _root_.Aggr.AxiomMergeRel AxL AxR AxOut →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout Aout AxOut (fun _ => False) (fun _ => False))
+      PinnedAcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout (fun _ => False) AxOut (fun _ => False) (fun _ => False))
   | catalogJoin {membersL membersR membersOut :
         (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop}
       {stmtL stmtR} {wL wR : ChildProofWitness} :
@@ -285,15 +287,15 @@ inductive PinnedAcceptedAggrTree
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
       sem.DynamicLinkValid stmt →
       PinnedAcceptedAggrTree sem batchClaim (.dynamicLinkStmt stmt)
-  | dischargeEvalStep {mode : _root_.Aggr.ValidatorMode _root_.Address}
-      {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter Linked e₀} {wC wD : ChildProofWitness} :
+  | dischargeEvalStep {mode outMode : _root_.Aggr.ValidatorMode _root_.Address}
+      {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter e₀} {wC wD : ChildProofWitness} :
       PinnedChildProof wC → PinnedChildProof wD →
-      mode.canDischargeEval = true →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
+      mode.toMode2Partial = some outMode →
+      PinnedAcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
       PinnedAcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       _root_.Aggr.EvalRemoveRel EvalBefore EvalAfter e₀ →
       _root_.Aggr.AxiomMergeRel Ax₀ Ax₁ AxOut →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut EvalAfter Linked)
+      PinnedAcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut EvalAfter (fun _ => False))
   | dischargeEvalAll {mode outMode : _root_.Aggr.ValidatorMode _root_.Address}
       {S A Ax₀ Ax₁ AxOut EvalBefore e₀} {wC wD : ChildProofWitness} :
       PinnedChildProof wC → PinnedChildProof wD →
@@ -303,15 +305,6 @@ inductive PinnedAcceptedAggrTree
       _root_.Aggr.EvalRemoveRel EvalBefore (fun _ => False) e₀ →
       _root_.Aggr.AxiomMergeRel Ax₀ Ax₁ AxOut →
       PinnedAcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut (fun _ => False) (fun _ => False))
-  | dischargeEvalLinkedFinal {mode : _root_.Aggr.ValidatorMode _root_.Address}
-      {S A Ax₀ Ax₁ AxOut EvalBefore Linked e₀} {wC wD : ChildProofWitness} :
-      PinnedChildProof wC → PinnedChildProof wD →
-      mode.isLinked = true →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
-      PinnedAcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
-      _root_.Aggr.EvalRemoveRel EvalBefore (fun _ => False) e₀ →
-      _root_.Aggr.AxiomMergeRel Ax₀ Ax₁ AxOut →
-      PinnedAcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut (fun _ => False) Linked)
   | dischargeEvalViaDynamicLink {mode outMode : _root_.Aggr.ValidatorMode _root_.Address}
       {S A Ax EvalBefore EvalAfter LinkedBefore LinkedAfter stmt e₀ entry} {wC wDL : ChildProofWitness} :
       PinnedChildProof wC → PinnedChildProof wDL →
@@ -332,8 +325,7 @@ def PinnedAcceptedAggrTree.dynamicLinkDischarges
   | .pairFlat _ _ _ _ _ tL tR _ _ | .pairStructural _ _ _ _ _ tL tR _ _
   | .rangeJoin _ _ tL tR | .dischargeBinding _ _ _ tL tR
   | .crossBinding _ _ tL tR _ _ _ _ _ _ | .catalogJoin _ _ tL tR _ _ _
-  | .dischargeEvalStep _ _ _ tL tR _ _ | .dischargeEvalAll _ _ _ tL tR _ _
-  | .dischargeEvalLinkedFinal _ _ _ tL tR _ _ =>
+  | .dischargeEvalStep _ _ _ tL tR _ _ | .dischargeEvalAll _ _ _ tL tR _ _ =>
       tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
   | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ =>
       1 + tC.dynamicLinkDischarges + tDL.dynamicLinkDischarges
@@ -359,8 +351,6 @@ theorem PinnedAcceptedAggrTree.toDerivation19
   | dynamicLink _ _ _ _ _ hDL => exact .dynamicLink hDL
   | dischargeEvalStep _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
   | dischargeEvalAll _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
-  | dischargeEvalLinkedFinal _ _ hLnk _ _ hR hA ihC ihD =>
-      exact .dischargeEvalLinkedFinal hLnk ihC ihD hR hA
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
       exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
 
@@ -406,14 +396,14 @@ private theorem pinnedAcceptedAggrTree_unlinked_zero_aux {sem batchClaim stmt}
       · exact hUL _ hDis
       · trivial
     simp [PinnedAcceptedAggrTree.dynamicLinkDischarges, ihL hL, ihR hR]
-  | dischargeEvalStep _ _ _ _ _ _ _ ihC ihD =>
-    intro hUnl; simp [PinnedAcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
+  | dischargeEvalStep _ _ hStep _ _ _ _ ihC ihD =>
+    intro _
+    have hUnl := (_root_.Aggr.validatorMode_toMode2Partial_props hStep).1
+    simp [PinnedAcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
   | dischargeEvalAll _ _ hTrans _ _ _ _ ihC ihD =>
     intro _
     have hUnl := (_root_.Aggr.validatorMode_dischargeAllEvals_unlinked hTrans).1
     simp [PinnedAcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
-  | dischargeEvalLinkedFinal _ _ hLnk _ _ _ _ _ _ =>
-    intro hUnl; change _ = false at hUnl; rw [hLnk] at hUnl; cases hUnl
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ _ _ _ _ _ =>
     intro hUnl
     have hLnk := (_root_.Aggr.validatorMode_toLinkedMode_props hToLnk).1
@@ -523,14 +513,6 @@ def PureAcceptedAggrTree.toPinnedAcceptedAggrTree
         (tC.toPinnedAcceptedAggrTree fun w hw => hadm w (by simp [childWitnesses, hw]))
         (tD.toPinnedAcceptedAggrTree fun w hw => hadm w (by simp [childWitnesses, hw]))
         hR hAx
-  | .dischargeEvalLinkedFinal hC hD hLnk tC tD hR hAx =>
-      .dischargeEvalLinkedFinal
-        (pinnedChildProof_of_pure hC (hadm _ (by simp [childWitnesses])))
-        (pinnedChildProof_of_pure hD (hadm _ (by simp [childWitnesses])))
-        hLnk
-        (tC.toPinnedAcceptedAggrTree fun w hw => hadm w (by simp [childWitnesses, hw]))
-        (tD.toPinnedAcceptedAggrTree fun w hw => hadm w (by simp [childWitnesses, hw]))
-        hR hAx
   | .dischargeEvalViaDynamicLink hC hDL hToLnk tC tDL hR hRec hMerge =>
       .dischargeEvalViaDynamicLink
         (pinnedChildProof_of_pure hC (hadm _ (by simp [childWitnesses])))
@@ -545,12 +527,34 @@ def PureAcceptedAggrTree.toPinnedAcceptedAggrTree
 def AllTreeChildrenPinnedAdmissible (t : AggrTreeWitness) : Prop :=
   ∀ w, TreeUsesChild t w → ChildPinnedAdmissible w
 
-/-- Concrete aggregation tree soundness with CertiFRI pinned child-proof certification:
-given `verifyAggregateRoot allowedDigest outClaimDigest t = 1`, witness-local preimage coverage
-`AggrTreeCovered tbl t`, the semantic bridge context `ctx`, and `AllTreeChildrenPinnedAdmissible t`,
-constructs a `PinnedAcceptedAggrTree` across all 19 shapes (`0..18`), deriving
-`Aggr.AggrDerivation19` and `Aggr.AggrNodeHolds` without any free builder or child-lifting
-hypotheses. -/
+/-- Scoped concrete aggregation tree soundness with CertiFRI pinned child-proof certification,
+parameterized by an arbitrary `leafScope : ChildProofWitness → Prop` (e.g. `TreeUsesChild t`),
+discharged via `hscope : ∀ w, TreeUsesChild t w → leafScope w`. -/
+theorem verifyAggregateRoot_to_acceptedAggrTree_on
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness} {tbl : List ByteArray}
+    {leafScope : ChildProofWitness → Prop}
+    (hok : verifyAggregateRoot allowedDigest outClaimDigest t = 1)
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl leafScope)
+    (hcov : AggrTreeCovered tbl t)
+    (hadm : AllTreeChildrenPinnedAdmissible t)
+    (hscope : ∀ w, TreeUsesChild t w → leafScope w) :
+    AggregateRootAccepted allowedDigest outClaimDigest t ∧
+    Nonempty (PinnedAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
+    _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
+    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
+  have hacc := verifyAggregateRoot_sound allowedDigest hok
+  let hpure := buildPureAcceptedAggrTree_on ctx hacc hcov hscope
+  let hpinned := hpure.toPinnedAcceptedAggrTree fun w hw =>
+    hadm w (buildPureAcceptedAggrTree_childWitnesses_on ctx hacc hcov hscope w hw)
+  have hderiv := hpinned.toDerivation19
+  exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
+
 theorem verifyAggregateRoot_to_acceptedAggrTree
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -566,13 +570,8 @@ theorem verifyAggregateRoot_to_acceptedAggrTree
     AggregateRootAccepted allowedDigest outClaimDigest t ∧
     Nonempty (PinnedAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
     _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
-    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
-  have hacc := verifyAggregateRoot_sound allowedDigest hok
-  let hpure := buildPureAcceptedAggrTree ctx hacc hcov
-  let hpinned := hpure.toPinnedAcceptedAggrTree fun w hw =>
-    hadm w (buildPureAcceptedAggrTree_childWitnesses ctx hacc hcov w hw)
-  have hderiv := hpinned.toDerivation19
-  exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
+    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) :=
+  verifyAggregateRoot_to_acceptedAggrTree_on hok ctx hcov hadm (fun _ _ => trivial)
 
 /-! ## Witness-Local Constructive Inhabitation of `AggrTreeCommitments` & `AggrTreeWireStmts`
 
@@ -1514,7 +1513,9 @@ private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
     ((readU8 (readU8 (readU8 bs).rest).rest).val = 10 ∨
      (readU8 (readU8 (readU8 bs).rest).rest).val = 11 ∨
      (readU8 (readU8 (readU8 bs).rest).rest).val = 12 ∨
-     (readU8 (readU8 (readU8 bs).rest).rest).val = 13) := by
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 13 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 16 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 17) := by
   unfold aggrParseEvalAssumed at hok; dsimp only at hok
   set rTag := readU8 bs
   obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
@@ -1542,8 +1543,9 @@ private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
   set rAsm := readOptAddr rTgt.rest
   obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
   obtain ⟨hv8, _, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
-  by_cases hv1011 : rVal.val = 10 ∨ rVal.val = 11
-  · have hb : (rVal.val == 10 || rVal.val == 11) = true := by rcases hv1011 with h | h <;> simp [h]
+  by_cases hvUnl : rVal.val = 10 ∨ rVal.val = 11 ∨ rVal.val = 16 ∨ rVal.val = 17
+  · have hb : (rVal.val == 10 || rVal.val == 11 || rVal.val == 16 || rVal.val == 17) = true := by
+      rcases hvUnl with h | h | h | h <;> simp [h]
     simp only [hb, ↓reduceIte] at hok
     set rEval := readDigest rAsm.rest
     obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
@@ -1555,12 +1557,16 @@ private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
       rw [hrest, hnilLen] at hl9
       refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
         by omega, h1.2, h2.2, ?_⟩
-      rcases hv1011 with h10 | h11
+      rcases hvUnl with h10 | h11 | h16 | h17
       · exact Or.inl h10
       · exact Or.inr (Or.inl h11)
-  · have hbf : (rVal.val == 10 || rVal.val == 11) = false := by
+      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h16))))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr h17))))
+  · have hbf : (rVal.val == 10 || rVal.val == 11 || rVal.val == 16 || rVal.val == 17) = false := by
       simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-      exact ⟨fun h => hv1011 (Or.inl h), fun h => hv1011 (Or.inr h)⟩
+      exact ⟨⟨⟨fun h => hvUnl (Or.inl h), fun h => hvUnl (Or.inr (Or.inl h))⟩,
+        fun h => hvUnl (Or.inr (Or.inr (Or.inl h)))⟩,
+        fun h => hvUnl (Or.inr (Or.inr (Or.inr h)))⟩
     simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok
     by_cases hv1213 : rVal.val = 12 ∨ rVal.val = 13
     · have hb : (rVal.val == 12 || rVal.val == 13) = true := by rcases hv1213 with h | h <;> simp [h]
@@ -1584,7 +1590,7 @@ private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
             by omega, h1.2, h2.2, ?_⟩
           rcases hv1213 with h12 | h13
           · exact Or.inr (Or.inr (Or.inl h12))
-          · exact Or.inr (Or.inr (Or.inr h13))
+          · exact Or.inr (Or.inr (Or.inr (Or.inl h13)))
     · have hbf2 : (rVal.val == 12 || rVal.val == 13) = false := by
         simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
         exact ⟨fun h => hv1213 (Or.inl h), fun h => hv1213 (Or.inr h)⟩
@@ -1594,28 +1600,30 @@ private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
 private theorem aggrParseEvalDischargeOut_valid_len {bs : ByteList} {t c0 : Nat}
     (hok : (aggrParseEvalDischargeOut bs t c0).ok = 1) :
     ValidBytes bs ∧ 101 ≤ byteListLen bs ∧ byteListLen bs ≤ 235 ∧
-    (c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13) ∧
+    (c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13 ∨ c0 = 16 ∨ c0 = 17) ∧
     (readU8 bs).val = t ∧ (readU8 (readU8 bs).rest).val = 4 ∧
-    ((c0 = 10 ∨ c0 = 12) →
-      ((readU8 (readU8 (readU8 bs).rest).rest).val = 10 ∨
-       (readU8 (readU8 (readU8 bs).rest).rest).val = 12 ∨
-       (readU8 (readU8 (readU8 bs).rest).rest).val = 14) ∧
+    ((c0 = 10 ∨ c0 = 12 ∨ c0 = 16) →
+      ((readU8 (readU8 (readU8 bs).rest).rest).val = 12 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 14 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 16) ∧
       aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t c0) ∧
-    ((c0 = 11 ∨ c0 = 13) →
-      ((readU8 (readU8 (readU8 bs).rest).rest).val = 11 ∨
-       (readU8 (readU8 (readU8 bs).rest).rest).val = 13 ∨
-       (readU8 (readU8 (readU8 bs).rest).rest).val = 15) ∧
+    ((c0 = 11 ∨ c0 = 13 ∨ c0 = 17) →
+      ((readU8 (readU8 (readU8 bs).rest).rest).val = 13 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 15 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 17) ∧
       aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t c0) := by
   have hok0 := hok
   unfold aggrParseEvalDischargeOut at hok; dsimp only at hok
   obtain ⟨hc0, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
-  have hc0' : c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13 := by
+  have hc0' : c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13 ∨ c0 = 16 ∨ c0 = 17 := by
     simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hc0
-    rcases hc0 with ((h | h) | h) | h
+    rcases hc0 with ((((h | h) | h) | h) | h) | h
     · exact Or.inl h
     · exact Or.inr (Or.inl h)
     · exact Or.inr (Or.inr (Or.inl h))
-    · exact Or.inr (Or.inr (Or.inr h))
+    · exact Or.inr (Or.inr (Or.inr (Or.inl h)))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr h))))
   set rTag := readU8 bs
   obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
   simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
@@ -1642,33 +1650,7 @@ private theorem aggrParseEvalDischargeOut_valid_len {bs : ByteList} {t c0 : Nat}
   set rAsm := readOptAddr rTgt.rest
   obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
   obtain ⟨hv8, hl8l, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
-  have h11Eq : rVal.val = 13 → aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t 13 := by
-    intro h13
-    have h13' : (readU8 (readU8 (readU8 bs).rest).rest).val = 13 := h13
-    unfold aggrParseEvalDischargeOut; dsimp only
-    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
-           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
-    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
-           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
-    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
-    simp only [h3, Bool.false_eq_true, ↓reduceIte]
-    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
-    simp only [h4, Bool.false_eq_true, ↓reduceIte]
-    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
-    simp only [h5, Bool.false_eq_true, ↓reduceIte]
-    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
-    simp only [h6, Bool.false_eq_true, ↓reduceIte]
-    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
-    simp only [h7, Bool.false_eq_true, ↓reduceIte]
-    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
-    simp only [h8, Bool.false_eq_true, ↓reduceIte]
-    simp only [show (11 == 10 || 11 == 12) = false from rfl,
-      show (13 == 10 || 13 == 12) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-      h13', beq_self_eq_true]
-  have h10Eq' : rVal.val = 12 → aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t 12 := by
+  have h10_12 : rVal.val = 12 → aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t 12 := by
     intro h12
     have h12' : (readU8 (readU8 (readU8 bs).rest).rest).val = 12 := h12
     unfold aggrParseEvalDischargeOut; dsimp only
@@ -1690,10 +1672,90 @@ private theorem aggrParseEvalDischargeOut_valid_len {bs : ByteList} {t c0 : Nat}
     change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
     simp only [h7, Bool.false_eq_true, ↓reduceIte]
     change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
+    simp only [h8, Bool.false_eq_true, ↓reduceIte, h12']
+    rfl
+  have h10_16 : (rVal.val = 14 ∨ rVal.val = 16) → aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t 16 := by
+    intro h1416
+    have h1416' : (readU8 (readU8 (readU8 bs).rest).rest).val = 14 ∨
+        (readU8 (readU8 (readU8 bs).rest).rest).val = 16 := h1416
+    unfold aggrParseEvalDischargeOut; dsimp only
+    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
+           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
+    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
+           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
+    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
+    simp only [h3, Bool.false_eq_true, ↓reduceIte]
+    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
+    simp only [h4, Bool.false_eq_true, ↓reduceIte]
+    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
+    simp only [h5, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
+    simp only [h6, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
+    simp only [h7, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
     simp only [h8, Bool.false_eq_true, ↓reduceIte]
-    simp only [beq_self_eq_true, Bool.true_or, Bool.or_true, ↓reduceIte, h12']
-  by_cases hlnk : rVal.val = (if c0 == 10 || c0 == 12 then 12 else 13)
-  · simp only [hlnk, beq_self_eq_true, ↓reduceIte] at hok
+    rcases h1416' with h14 | h16
+    · simp only [h14]; rfl
+    · simp only [h16]; rfl
+  have h11_13 : rVal.val = 13 → aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t 13 := by
+    intro h13
+    have h13' : (readU8 (readU8 (readU8 bs).rest).rest).val = 13 := h13
+    unfold aggrParseEvalDischargeOut; dsimp only
+    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
+           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
+    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
+           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
+    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
+    simp only [h3, Bool.false_eq_true, ↓reduceIte]
+    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
+    simp only [h4, Bool.false_eq_true, ↓reduceIte]
+    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
+    simp only [h5, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
+    simp only [h6, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
+    simp only [h7, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
+    simp only [h8, Bool.false_eq_true, ↓reduceIte, h13']
+    rfl
+  have h11_17 : (rVal.val = 15 ∨ rVal.val = 17) → aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t 17 := by
+    intro h1517
+    have h1517' : (readU8 (readU8 (readU8 bs).rest).rest).val = 15 ∨
+        (readU8 (readU8 (readU8 bs).rest).rest).val = 17 := h1517
+    unfold aggrParseEvalDischargeOut; dsimp only
+    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
+           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
+    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
+           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
+    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
+    simp only [h3, Bool.false_eq_true, ↓reduceIte]
+    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
+    simp only [h4, Bool.false_eq_true, ↓reduceIte]
+    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
+    simp only [h5, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
+    simp only [h6, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
+    simp only [h7, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
+    simp only [h8, Bool.false_eq_true, ↓reduceIte]
+    rcases h1517' with h15 | h17
+    · simp only [h15]; rfl
+    · simp only [h17]; rfl
+  let ba := if c0 == 10 || c0 == 12 || c0 == 16 then 0 else 1
+  by_cases hlnk : rVal.val = 12 + ba
+  · simp only [ba, hlnk, beq_self_eq_true, ↓reduceIte] at hok
+    obtain ⟨hNotP, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
     set rEvalOpt := readOptAddr rAsm.rest
     obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
     obtain ⟨hv9, hl9l, hl9u⟩ := readOptAddr_vlb rEvalOpt rfl h9
@@ -1707,59 +1769,62 @@ private theorem aggrParseEvalDischargeOut_valid_len {bs : ByteList} {t c0 : Nat}
       rw [hrest, hnilLen] at hl10
       refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (hv10 (by rw [hrest]; trivial)))))))))),
         by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
-      · rintro (rfl | rfl)
-        · exact ⟨Or.inr (Or.inl (by simpa using hlnk)), rfl⟩
-        · have h12 : rVal.val = 12 := by simpa using hlnk
-          exact ⟨Or.inr (Or.inl h12), h10Eq' h12⟩
-      · rintro (rfl | rfl)
-        · exact ⟨Or.inr (Or.inl (by simpa using hlnk)), rfl⟩
-        · have h13 : rVal.val = 13 := by simpa using hlnk
-          exact ⟨Or.inr (Or.inl h13), h11Eq h13⟩
-  · simp only [beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hok
-    by_cases hc1011 : c0 = 10 ∨ c0 = 11
-    · have hb : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
-      simp only [hb, ↓reduceIte] at hok
-      by_cases hsame : rVal.val = c0
-      · simp only [hsame, beq_self_eq_true, ↓reduceIte] at hok
-        set rEval := readDigest rAsm.rest
-        obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
-        obtain ⟨hv9, hl9⟩ := readDigest_vlb rEval rfl h9
-        cases hrest : rEval.rest with
+      · rintro (rfl | rfl | rfl)
+        · exact ⟨Or.inl (by simpa [ba] using hlnk), rfl⟩
+        · have h12 : rVal.val = 12 := by simpa [ba] using hlnk
+          exact ⟨Or.inl h12, h10_12 h12⟩
+        · simp at hNotP
+      · rintro (rfl | rfl | rfl)
+        · exact ⟨Or.inl (by simpa [ba] using hlnk), rfl⟩
+        · have h13 : rVal.val = 13 := by simpa [ba] using hlnk
+          exact ⟨Or.inl h13, h11_13 h13⟩
+        · simp at hNotP
+  · simp only [ba, beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hok
+    obtain ⟨hNotL, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+    by_cases hm2p : rVal.val = 16 + ba
+    · simp only [ba, hm2p, beq_self_eq_true, ↓reduceIte] at hok
+      set rEval := readDigest rAsm.rest
+      obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+      obtain ⟨hv9, hl9⟩ := readDigest_vlb rEval rfl h9
+      cases hrest : rEval.rest with
+      | cons _ _ => rw [hrest] at hok; cases hok
+      | nil =>
+        have hnilLen : byteListLen ByteList.nil = 0 := rfl
+        rw [hrest, hnilLen] at hl9
+        refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
+          by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
+        · rintro (rfl | rfl | rfl)
+          · exact ⟨Or.inr (Or.inr (by simpa [ba] using hm2p)), rfl⟩
+          · simp at hNotL
+          · have h16 : rVal.val = 16 := by simpa [ba] using hm2p
+            exact ⟨Or.inr (Or.inr h16), h10_16 (Or.inr h16)⟩
+        · rintro (rfl | rfl | rfl)
+          · exact ⟨Or.inr (Or.inr (by simpa [ba] using hm2p)), rfl⟩
+          · simp at hNotL
+          · have h17 : rVal.val = 17 := by simpa [ba] using hm2p
+            exact ⟨Or.inr (Or.inr h17), h11_17 (Or.inr h17)⟩
+    · simp only [ba, beq_false_of_ne hm2p, Bool.false_eq_true, ↓reduceIte] at hok
+      by_cases hm2f : rVal.val = 14 + ba
+      · simp only [ba, hm2f, beq_self_eq_true, ↓reduceIte] at hok
+        cases hrest : rAsm.rest with
         | cons _ _ => rw [hrest] at hok; cases hok
         | nil =>
           have hnilLen : byteListLen ByteList.nil = 0 := rfl
-          rw [hrest, hnilLen] at hl9
-          refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
+          rw [hrest, hnilLen] at hl8l hl8u
+          refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (by rw [hrest]; trivial)))))))),
             by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
-          · rintro (rfl | rfl)
-            · exact ⟨Or.inl hsame, rfl⟩
-            · rcases hc1011 with h | h <;> cases h
-          · rintro (rfl | rfl)
-            · exact ⟨Or.inl hsame, rfl⟩
-            · rcases hc1011 with h | h <;> cases h
-      · simp only [beq_false_of_ne hsame, Bool.false_eq_true, ↓reduceIte] at hok
-        by_cases hplus4 : rVal.val = c0 + 4
-        · simp only [hplus4, beq_self_eq_true, ↓reduceIte] at hok
-          cases hrest : rAsm.rest with
-          | cons _ _ => rw [hrest] at hok; cases hok
-          | nil =>
-            have hnilLen : byteListLen ByteList.nil = 0 := rfl
-            rw [hrest, hnilLen] at hl8l hl8u
-            refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (by rw [hrest]; trivial)))))))),
-              by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
-            · rintro (rfl | rfl)
-              · exact ⟨Or.inr (Or.inr hplus4), rfl⟩
-              · rcases hc1011 with h | h <;> cases h
-            · rintro (rfl | rfl)
-              · exact ⟨Or.inr (Or.inr hplus4), rfl⟩
-              · rcases hc1011 with h | h <;> cases h
-        · simp only [beq_false_of_ne hplus4, Bool.false_eq_true, ↓reduceIte] at hok
-          cases hok
-    · have hbf : (c0 == 10 || c0 == 11) = false := by
-        simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-        exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
-      simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok
-      cases hok
+          · rintro (rfl | rfl | rfl)
+            · exact ⟨Or.inr (Or.inl (by simpa [ba] using hm2f)), rfl⟩
+            · simp at hNotL
+            · have h14 : rVal.val = 14 := by simpa [ba] using hm2f
+              exact ⟨Or.inr (Or.inl h14), h10_16 (Or.inl h14)⟩
+          · rintro (rfl | rfl | rfl)
+            · exact ⟨Or.inr (Or.inl (by simpa [ba] using hm2f)), rfl⟩
+            · simp at hNotL
+            · have h15 : rVal.val = 15 := by simpa [ba] using hm2f
+              exact ⟨Or.inr (Or.inl h15), h11_17 (Or.inl h15)⟩
+      · simp only [ba, beq_false_of_ne hm2f, Bool.false_eq_true, ↓reduceIte] at hok
+        cases hok
 
 private theorem packDigest_inj {d₁ d₂ : Digest32} (h : packDigest d₁ = packDigest d₂) :
     d₁ = d₂ := by
@@ -2689,8 +2754,10 @@ private theorem evalAssumed_agrees_dischargeOut {bs : ByteList} {t c0 : Nat}
   simp only [hc0, h1a, h2a, h3a, h4a, h5a, h6a, h7a, h8a, Bool.false_eq_true, ↓reduceIte]
   simp only [beq_false_of_ne h1d.1, h1d.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
     ↓reduceIte]
-  by_cases hv1011 : rVal.val = 10 ∨ rVal.val = 11
-  · have hbA : (rVal.val == 10 || rVal.val == 11) = true := by rcases hv1011 with h | h <;> simp [h]
+  let ba := if c0 == 10 || c0 == 12 || c0 == 16 then 0 else 1
+  by_cases hvUnl : rVal.val = 10 ∨ rVal.val = 11 ∨ rVal.val = 16 ∨ rVal.val = 17
+  · have hbA : (rVal.val == 10 || rVal.val == 11 || rVal.val == 16 || rVal.val == 17) = true := by
+      rcases hvUnl with h | h | h | h <;> simp [h]
     simp only [hbA, ↓reduceIte] at hEA ⊢
     set rEval := readDigest rAsm.rest
     obtain ⟨h9a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
@@ -2698,30 +2765,26 @@ private theorem evalAssumed_agrees_dischargeOut {bs : ByteList} {t c0 : Nat}
     cases hrestA : rEval.rest with
     | cons _ _ => rw [hrestA] at hEA; cases hEA
     | nil =>
-      have hneLnk : (rVal.val == (if c0 == 10 || c0 == 12 then 12 else 13)) = false := by
-        simp only [beq_eq_false_iff_ne]
-        split <;> rcases hv1011 with h | h <;> omega
-      simp only [hneLnk, Bool.false_eq_true, ↓reduceIte] at hED ⊢
-      by_cases hc1011 : c0 = 10 ∨ c0 = 11
-      · have hbC : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
-        simp only [hbC, ↓reduceIte] at hED ⊢
-        by_cases hsame : rVal.val = c0
-        · simp only [hsame, beq_self_eq_true, ↓reduceIte, h9a, Bool.false_eq_true] at hED ⊢
-          exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
-        · simp only [beq_false_of_ne hsame, Bool.false_eq_true, ↓reduceIte] at hED
-          have hneP4 : (rVal.val == c0 + 4) = false := by
-            simp only [beq_eq_false_iff_ne]
-            rcases hc1011 with rfl | rfl <;> rcases hv1011 with h | h <;> omega
-          simp only [hneP4, Bool.false_eq_true, ↓reduceIte] at hED
-          cases hED
-      · have hbCf : (c0 == 10 || c0 == 11) = false := by
-          simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-          exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
-        simp only [hbCf, Bool.false_eq_true, ↓reduceIte] at hED
+      have hneLnk : (rVal.val == 12 + ba) = false := by
+        simp only [ba, beq_eq_false_iff_ne]
+        split <;> rcases hvUnl with h | h | h | h <;> omega
+      simp only [ba, hneLnk, Bool.false_eq_true, ↓reduceIte] at hED ⊢
+      obtain ⟨hNotL, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+      simp only [hNotL, Bool.false_eq_true, ↓reduceIte]
+      by_cases hm2p : rVal.val = 16 + ba
+      · simp only [ba, hm2p, beq_self_eq_true, ↓reduceIte, h9a, Bool.false_eq_true] at hED ⊢
+        exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
+      · simp only [ba, beq_false_of_ne hm2p, Bool.false_eq_true, ↓reduceIte] at hED
+        have hneF : (rVal.val == 14 + ba) = false := by
+          simp only [ba, beq_eq_false_iff_ne]
+          split <;> rcases hvUnl with h | h | h | h <;> omega
+        simp only [ba, hneF, Bool.false_eq_true, ↓reduceIte] at hED
         cases hED
-  · have hbAf : (rVal.val == 10 || rVal.val == 11) = false := by
+  · have hbAf : (rVal.val == 10 || rVal.val == 11 || rVal.val == 16 || rVal.val == 17) = false := by
       simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-      exact ⟨fun h => hv1011 (Or.inl h), fun h => hv1011 (Or.inr h)⟩
+      exact ⟨⟨⟨fun h => hvUnl (Or.inl h), fun h => hvUnl (Or.inr (Or.inl h))⟩,
+        fun h => hvUnl (Or.inr (Or.inr (Or.inl h)))⟩,
+        fun h => hvUnl (Or.inr (Or.inr (Or.inr h)))⟩
     simp only [hbAf, Bool.false_eq_true, ↓reduceIte] at hEA ⊢
     by_cases hv1213 : rVal.val = 12 ∨ rVal.val = 13
     · have hbB : (rVal.val == 12 || rVal.val == 13) = true := by rcases hv1213 with h | h <;> simp [h]
@@ -2738,26 +2801,21 @@ private theorem evalAssumed_agrees_dischargeOut {bs : ByteList} {t c0 : Nat}
         cases hrestA : rLnk.rest with
         | cons _ _ => rw [hrestA] at hEA; cases hEA
         | nil =>
-          by_cases hlnk : rVal.val = (if c0 == 10 || c0 == 12 then 12 else 13)
-          · simp only [hlnk, beq_self_eq_true, ↓reduceIte, h9a, h10a, Bool.false_eq_true] at hED ⊢
+          by_cases hlnk : rVal.val = 12 + ba
+          · simp only [ba, hlnk, beq_self_eq_true, ↓reduceIte] at hED ⊢
+            obtain ⟨hNotP, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+            simp only [hNotP, h9a, h10a, Bool.false_eq_true, ↓reduceIte] at hED ⊢
             exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
-          · simp only [beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hED
-            by_cases hc1011 : c0 = 10 ∨ c0 = 11
-            · have hbC : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
-              simp only [hbC, ↓reduceIte] at hED
-              have hne1 : (rVal.val == c0) = false := by
-                simp only [beq_eq_false_iff_ne]
-                rcases hc1011 with rfl | rfl <;> rcases hv1213 with h | h <;> omega
-              have hne2 : (rVal.val == c0 + 4) = false := by
-                simp only [beq_eq_false_iff_ne]
-                rcases hc1011 with rfl | rfl <;> rcases hv1213 with h | h <;> omega
-              simp only [hne1, hne2, Bool.false_eq_true, ↓reduceIte] at hED
-              cases hED
-            · have hbCf : (c0 == 10 || c0 == 11) = false := by
-                simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-                exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
-              simp only [hbCf, Bool.false_eq_true, ↓reduceIte] at hED
-              cases hED
+          · simp only [ba, beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hED
+            obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+            have hneP : (rVal.val == 16 + ba) = false := by
+              simp only [ba, beq_eq_false_iff_ne]
+              split <;> rcases hv1213 with h | h <;> omega
+            have hneF : (rVal.val == 14 + ba) = false := by
+              simp only [ba, beq_eq_false_iff_ne]
+              split <;> rcases hv1213 with h | h <;> omega
+            simp only [ba, hneP, hneF, Bool.false_eq_true, ↓reduceIte] at hED
+            cases hED
     · have hbBf : (rVal.val == 12 || rVal.val == 13) = false := by
         simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
         exact ⟨fun h => hv1213 (Or.inl h), fun h => hv1213 (Or.inr h)⟩
@@ -2845,10 +2903,10 @@ theorem canonicalAggrDecodersOn_wireStmts {tbl : List ByteArray} (hB : Blake3Bin
     obtain ⟨hv, hlen, htag, _, hval⟩ := aggrParseEvalAssumed_valid_len hok
     have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
       obtain ⟨_, _, _, _, h345⟩ := aggrParseCheckEnv_valid_len h
-      rcases hval with h1 | h1 | h1 | h1 <;> rcases h345 with h2 | h2 | h2 <;> omega
+      rcases hval with h1 | h1 | h1 | h1 | h1 | h1 <;> rcases h345 with h2 | h2 | h2 <;> omega
     have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
       obtain ⟨_, _, _, _, h34⟩ := aggrParseCheck_valid_len h
-      rcases hval with h1 | h1 | h1 | h1 <;> rcases h34 with h2 | h2 <;> omega
+      rcases hval with h1 | h1 | h1 | h1 | h1 | h1 <;> rcases h34 with h2 | h2 <;> omega
     have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
       obtain ⟨_, _, h82⟩ := aggrParseRange_valid_len h
       rcases htag with h1 | h1 <;> omega
@@ -2871,11 +2929,13 @@ theorem canonicalAggrDecodersOn_wireStmts {tbl : List ByteArray} (hB : Blake3Bin
     obtain ⟨hv, hlenLo, hlenHi, hc0, htag, hfmt, hparEven, hparOdd⟩ :=
       aggrParseEvalDischargeOut_valid_len hok
     have hvalGe10 : (readU8 (readU8 (readU8 bs).rest).rest).val ≥ 10 := by
-      rcases hc0 with rfl | rfl | rfl | rfl
+      rcases hc0 with rfl | rfl | rfl | rfl | rfl | rfl
       · rcases (hparEven (Or.inl rfl)).1 with h | h | h <;> omega
       · rcases (hparOdd (Or.inl rfl)).1 with h | h | h <;> omega
-      · rcases (hparEven (Or.inr rfl)).1 with h | h | h <;> omega
-      · rcases (hparOdd (Or.inr rfl)).1 with h | h | h <;> omega
+      · rcases (hparEven (Or.inr (Or.inl rfl))).1 with h | h | h <;> omega
+      · rcases (hparOdd (Or.inr (Or.inl rfl))).1 with h | h | h <;> omega
+      · rcases (hparEven (Or.inr (Or.inr rfl))).1 with h | h | h <;> omega
+      · rcases (hparOdd (Or.inr (Or.inr rfl))).1 with h | h | h <;> omega
     have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
       obtain ⟨_, _, _, _, h345⟩ := aggrParseCheckEnv_valid_len h
       rcases h345 with h2 | h2 | h2 <;> omega
@@ -2901,17 +2961,26 @@ theorem canonicalAggrDecodersOn_wireStmts {tbl : List ByteArray} (hB : Blake3Bin
       rw [ht, hctx, htgt, hasm, hev, hlnk]
       rfl
     · simp only [beq_false_of_ne hEA, Bool.false_eq_true, ↓reduceIte, htag]
-      rcases hc0 with rfl | rfl | rfl | rfl
+      rcases hc0 with rfl | rfl | rfl | rfl | rfl | rfl
       · simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
-      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inl rfl)
+      · obtain ⟨hoddVal, _⟩ := hparOdd (Or.inl rfl)
         have hno10 : (aggrParseEvalDischargeOut bs t 10).ok ≠ 1 := fun h10 => by
           obtain ⟨_, _, _, _, _, _, hev10, _⟩ := aggrParseEvalDischargeOut_valid_len h10
           rcases (hev10 (Or.inl rfl)).1 with h1 | h1 | h1 <;> rcases hoddVal with h2 | h2 | h2 <;> omega
         simp only [beq_false_of_ne hno10, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
-      · obtain ⟨_, h10Eq⟩ := hparEven (Or.inr rfl)
+      · obtain ⟨_, h10Eq⟩ := hparEven (Or.inr (Or.inl rfl))
         rw [h10Eq]
         simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
-      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inr rfl)
+      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inr (Or.inl rfl))
+        have hno10 : (aggrParseEvalDischargeOut bs t 10).ok ≠ 1 := fun h10 => by
+          obtain ⟨_, _, _, _, _, _, hev10, _⟩ := aggrParseEvalDischargeOut_valid_len h10
+          rcases (hev10 (Or.inl rfl)).1 with h1 | h1 | h1 <;> rcases hoddVal with h2 | h2 | h2 <;> omega
+        rw [h11Eq]
+        simp only [beq_false_of_ne hno10, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+      · obtain ⟨_, h10Eq⟩ := hparEven (Or.inr (Or.inr rfl))
+        rw [h10Eq]
+        simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
+      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inr (Or.inr rfl))
         have hno10 : (aggrParseEvalDischargeOut bs t 10).ok ≠ 1 := fun h10 => by
           obtain ⟨_, _, _, _, _, _, hev10, _⟩ := aggrParseEvalDischargeOut_valid_len h10
           rcases (hev10 (Or.inl rfl)).1 with h1 | h1 | h1 <;> rcases hoddVal with h2 | h2 | h2 <;> omega
@@ -2930,9 +2999,10 @@ def AggrTreeBuildCtx.ofCanonical
       (_root_.Address → Prop) → (_root_.Address → Prop) →
       (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
     {allowedDigest : Digest32Words} {tbl : List ByteArray}
+    {leafScope : ChildProofWitness → Prop}
     (hB : Blake3BindingOn tbl)
-    (props : AggrTreeLeafProps sem batchClaim allowedDigest tbl (canonicalAggrDecodersOn tbl)) :
-    AggrTreeBuildCtx sem batchClaim allowedDigest tbl where
+    (props : AggrTreeLeafProps sem batchClaim allowedDigest tbl (canonicalAggrDecodersOn tbl) leafScope) :
+    AggrTreeBuildCtx sem batchClaim allowedDigest tbl leafScope where
   dec := canonicalAggrDecodersOn tbl
   com := canonicalAggrDecodersOn_commitments hB
   stmts := canonicalAggrDecodersOn_wireStmts hB
@@ -2988,10 +3058,36 @@ theorem aggregateRootAccepted_of_stepAndSubtrees {allowedDigest outClaimDigest :
   | step2 s sub0 sub1 =>
     exact .step2 hsub.1 hsub.2.1 hstep hsub.2.2.1 hsub.2.2.2
 
-/-- Bridges an extracted compiled-aggregator root step `AggregateStepAccepted` plus its recursive
-subtree completions (`SubtreesAccepted`), witness-local coverage `AggrTreeCovered tbl t`, and
-pinned admissibility directly to `PinnedAcceptedAggrTree`, `Aggr.AggrDerivation19`, and
-`Aggr.AggrNodeHolds`. -/
+/-- Scoped bridge from an extracted compiled-aggregator root step `AggregateStepAccepted` plus
+its recursive subtree completions (`SubtreesAccepted`), witness-local coverage `AggrTreeCovered tbl t`,
+and pinned admissibility directly to `PinnedAcceptedAggrTree`, `Aggr.AggrDerivation19`, and
+`Aggr.AggrNodeHolds`, parameterized by `leafScope` via `hscope : ∀ w, TreeUsesChild t w → leafScope w`. -/
+theorem acceptedAggrTree_of_stepAndSubtrees_on
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness} {tbl : List ByteArray}
+    {leafScope : ChildProofWitness → Prop}
+    (hstep : AggregateStepAccepted allowedDigest outClaimDigest t.rootStep)
+    (hsub : SubtreesAccepted allowedDigest t)
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl leafScope)
+    (hcov : AggrTreeCovered tbl t)
+    (hadm : AllTreeChildrenPinnedAdmissible t)
+    (hscope : ∀ w, TreeUsesChild t w → leafScope w) :
+    AggregateRootAccepted allowedDigest outClaimDigest t ∧
+    Nonempty (PinnedAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
+    _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
+    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
+  have hacc := aggregateRootAccepted_of_stepAndSubtrees hstep hsub
+  let hpure := buildPureAcceptedAggrTree_on ctx hacc hcov hscope
+  let hpinned := hpure.toPinnedAcceptedAggrTree fun w hw =>
+    hadm w (buildPureAcceptedAggrTree_childWitnesses_on ctx hacc hcov hscope w hw)
+  have hderiv := hpinned.toDerivation19
+  exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
+
 theorem acceptedAggrTree_of_stepAndSubtrees
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -3008,13 +3104,39 @@ theorem acceptedAggrTree_of_stepAndSubtrees
     AggregateRootAccepted allowedDigest outClaimDigest t ∧
     Nonempty (PinnedAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
     _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
-    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
-  have hacc := aggregateRootAccepted_of_stepAndSubtrees hstep hsub
-  let hpure := buildPureAcceptedAggrTree ctx hacc hcov
-  let hpinned := hpure.toPinnedAcceptedAggrTree fun w hw =>
-    hadm w (buildPureAcceptedAggrTree_childWitnesses ctx hacc hcov w hw)
-  have hderiv := hpinned.toDerivation19
-  exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
+    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) :=
+  acceptedAggrTree_of_stepAndSubtrees_on hstep hsub ctx hcov hadm (fun _ _ => trivial)
+
+/-- Scoped variant of `acceptedAggrTree_of_canonical_or_collision` parameterized by `leafScope`,
+discharged via `hscope : ∀ w, TreeUsesChild t w → leafScope w`. -/
+theorem acceptedAggrTree_of_canonical_or_collision_on
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness} {tbl : List ByteArray}
+    {leafScope : ChildProofWitness → Prop}
+    (hstep : AggregateStepAccepted allowedDigest outClaimDigest t.rootStep)
+    (hsub : SubtreesAccepted allowedDigest t)
+    (hcov : AggrTreeCovered tbl t)
+    (hadm : AllTreeChildrenPinnedAdmissible t)
+    (hscope : ∀ w, TreeUsesChild t w → leafScope w)
+    (hLeaf : Blake3BindingOn tbl →
+      AggrTreeLeafProps sem batchClaim allowedDigest tbl (canonicalAggrDecodersOn tbl) leafScope) :
+    Blake3CollisionWitness tbl ∨
+    (AggregateRootAccepted allowedDigest outClaimDigest t ∧
+     Nonempty (PinnedAcceptedAggrTree sem batchClaim
+       ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest)) ∧
+     _root_.Aggr.AggrDerivation19 sem batchClaim
+       ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest) ∧
+     _root_.Aggr.AggrNodeHolds sem
+       ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest)) := by
+  rcases blake3BindingOn_or_collision tbl with hB | hCol
+  · exact Or.inr (acceptedAggrTree_of_stepAndSubtrees_on hstep hsub
+      (AggrTreeBuildCtx.ofCanonical hB (hLeaf hB)) hcov hadm hscope)
+  · exact Or.inl hCol
 
 /-- **Disjunctive Witness-Local Canonical Bridge (`acceptedAggrTree_of_canonical_or_collision`):**
 With ZERO global BLAKE3 injectivity assumption, for any finite witness table `tbl` covering `t`:
@@ -3042,11 +3164,8 @@ theorem acceptedAggrTree_of_canonical_or_collision
      _root_.Aggr.AggrDerivation19 sem batchClaim
        ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest) ∧
      _root_.Aggr.AggrNodeHolds sem
-       ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest)) := by
-  rcases blake3BindingOn_or_collision tbl with hB | hCol
-  · exact Or.inr (acceptedAggrTree_of_stepAndSubtrees hstep hsub
-      (AggrTreeBuildCtx.ofCanonical hB (hLeaf hB)) hcov hadm)
-  · exact Or.inl hCol
+       ((canonicalAggrDecodersOn tbl).stmtOfDigest outClaimDigest)) :=
+  acceptedAggrTree_of_canonical_or_collision_on hstep hsub hcov hadm (fun _ _ => trivial) hLeaf
 
 end CanonicalInhabitation
 
@@ -3065,11 +3184,17 @@ def pinnedChildHypotheses (f : WireBridge.MirrorFixture.Fixture) : Bool :=
     && (WireBridge.claimsAtMostOneOk (readSystem kb).val (readClaims cb).val == 1)
     && match CertiFri.P3.Wire.decodeKey f.key with
       | some k => Ix.Cert.MultiStark.Pinned.keyOk k &&
-          !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k
+          !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k &&
+          WireBridge.keyRowWeightsMirrorOk k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key
 
-#guard WireBridge.MirrorFixture.fixtures.all pinnedChildHypotheses
+#guard WireBridge.MirrorFixture.fixtures.any pinnedChildHypotheses
+
+#guard WireBridge.MirrorFixture.fixtures.all fun f =>
+  match CertiFri.P3.Wire.decodeKey f.key with
+  | some k => Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k || pinnedChildHypotheses f
+  | none => false
 
 #guard WireBridge.MirrorFixture.fixtures.all fun f =>
   !pinnedChildHypotheses (WireBridge.MirrorFixture.changedPin f)
@@ -3300,6 +3425,10 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.PinnedAcceptedAggrTree.unlinked_zero_dynamicLinkDischarges
 
+/-- info: 'AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree_on' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree_on
+
 /-- info: 'AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree
@@ -3316,9 +3445,17 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.canonicalAggrDecodersOn_twoLeaf_iff
 
+/-- info: 'AggregateSpec.acceptedAggrTree_of_stepAndSubtrees_on' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.acceptedAggrTree_of_stepAndSubtrees_on
+
 /-- info: 'AggregateSpec.acceptedAggrTree_of_stepAndSubtrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.acceptedAggrTree_of_stepAndSubtrees
+
+/-- info: 'AggregateSpec.acceptedAggrTree_of_canonical_or_collision_on' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.acceptedAggrTree_of_canonical_or_collision_on
 
 /-- info: 'AggregateSpec.acceptedAggrTree_of_canonical_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

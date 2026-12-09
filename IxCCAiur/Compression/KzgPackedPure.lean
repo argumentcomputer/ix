@@ -1633,23 +1633,26 @@ termination_by structural a
 * `stage2` (1 col): `stage2(1)=initial, stage2(-1)=0` (exact LogUp balancing every claim row to `nextAcc = 0`!);
 * Root 0: `transition * (main0_next - main0 - fixed0) = (Y² - 1) * (-6 - 7Y)` → `Q_0(Y) = alpha * (-6 - 7Y)`. -/
 private def buildRealCircuit (claimRow : FList) : Circuit :=
-  let baseNodes : NodeList :=
+  let prefixNodes : NodeList :=
     .cons (.var 1 0 0)         -- 0: main[0]
     (.cons (.var 1 1 0)        -- 1: mainNext[0]
     (.cons (.var 0 0 0)        -- 2: fixed[0]
     (.cons (.var 1 0 1)        -- 3: main[1] (row-0 indicator)
-    (.cons .transition         -- 4: transition = X + 1
-    (.cons (.add 0 2)          -- 5: main[0] + fixed[0]
-    (.cons (.sub 1 5)          -- 6: mainNext[0] - (main[0] + fixed[0])
-    (.cons (.mul 4 6)          -- 7: transition * (...) [root 0]
-    (.cons (.neg 3)            -- 8: -main[1] (multiplicity = -1 at row 0, 0 at row 1)
-    .nil))))))))
-  let (constNodes, argIds) := appendClaimConstNodes claimRow 9
-  let allNodes := nodeListAppend baseNodes constNodes
-  { shape := { m0 := 2, m1 := 2, m2 := 2, m3 := 1, m4 := 2, m5 := 1, m6 := 2, m7 := 1 }
+    (.cons (.neg 3)            -- 4: -main[1] (multiplicity = -1 at row 0, 0 at row 1)
+    .nil))))
+  let (constNodes, argIds) := appendClaimConstNodes claimRow 5
+  let tIdx := 5 + fListLen claimRow
+  let suffixNodes : NodeList :=
+    .cons .transition              -- tIdx: transition = X + 1
+    (.cons (.add 0 2)              -- tIdx+1: main[0] + fixed[0]
+    (.cons (.sub 1 (tIdx + 1))     -- tIdx+2: mainNext[0] - (main[0] + fixed[0])
+    (.cons (.mul tIdx (tIdx + 2))  -- tIdx+3: transition * (...) [root 0]
+    .nil)))
+  let allNodes := nodeListAppend (nodeListAppend prefixNodes constNodes) suffixNodes
+  { shape := { m0 := 2, m1 := 1, m2 := 2, m3 := 1, m4 := 2, m5 := 1, m6 := 2, m7 := 1 }
     nodes := allNodes
-    roots := .cons 7 .nil
-    lookups := .cons { multiplicity := 8, args := argIds } .nil
+    roots := .cons (tIdx + 3) .nil
+    lookups := .cons { multiplicity := 4, args := argIds } .nil
     mainNext := 1
     fixedNext := 0 }
 
@@ -1838,27 +1841,30 @@ key is independent of the claim payload (matching real `CompressNarrowFixed` key
 * Row 0 (`X = 1`): `main1 = 1` → lookup 0 has multiplicity `-main1 = -1` matching `row0`,
 * Row 1 (`X = -1`): `1 - main1 = 1` → lookup 1 has multiplicity `-(1 - main1) = -1` matching `row1`! -/
 private def buildRealCircuit2Claims (len0 len1 : Nat) : Circuit :=
-  let baseNodes : NodeList :=
+  let prefixNodes : NodeList :=
     .cons (.var 1 0 0)         -- 0: main[0]
     (.cons (.var 1 1 0)        -- 1: mainNext[0]
     (.cons (.var 0 0 0)        -- 2: fixed[0]
     (.cons (.var 1 0 1)        -- 3: main[1] (1 at X=1, 0 at X=-1)
-    (.cons .transition         -- 4: transition = X + 1
-    (.cons (.add 0 2)          -- 5: main[0] + fixed[0]
-    (.cons (.sub 1 5)          -- 6: mainNext[0] - (main[0] + fixed[0])
-    (.cons (.mul 4 6)          -- 7: transition * (...) [root 0]
-    (.cons (.neg 3)            -- 8: -main[1] (-1 at X=1, 0 at X=-1)
-    (.cons (.const 1)          -- 9: 1
-    (.cons (.sub 3 9)          -- 10: main[1] - 1 (0 at X=1, -1 at X=-1)
-    .nil))))))))))
-  let (ns0, ids0) := appendMainVarNodes 2 len0 11
-  let (ns1, ids1) := appendMainVarNodes (2 + len0) len1 (11 + len0)
-  let allNodes := nodeListAppend (nodeListAppend baseNodes ns0) ns1
-  { shape := { m0 := 2, m1 := 2, m2 := 2, m3 := 1, m4 := 2 + len0 + len1, m5 := 1, m6 := 2, m7 := 1 }
+    (.cons (.neg 3)            -- 4: -main[1] (-1 at X=1, 0 at X=-1)
+    (.cons (.const 1)          -- 5: 1
+    (.cons (.sub 3 5)          -- 6: main[1] - 1 (0 at X=1, -1 at X=-1)
+    .nil))))))
+  let (ns0, ids0) := appendMainVarNodes 2 len0 7
+  let (ns1, ids1) := appendMainVarNodes (2 + len0) len1 (7 + len0)
+  let tIdx := 7 + len0 + len1
+  let suffixNodes : NodeList :=
+    .cons .transition              -- tIdx: transition = X + 1
+    (.cons (.add 0 2)              -- tIdx+1: main[0] + fixed[0]
+    (.cons (.sub 1 (tIdx + 1))     -- tIdx+2: mainNext[0] - (main[0] + fixed[0])
+    (.cons (.mul tIdx (tIdx + 2))  -- tIdx+3: transition * (...) [root 0]
+    .nil)))
+  let allNodes := nodeListAppend (nodeListAppend (nodeListAppend prefixNodes ns0) ns1) suffixNodes
+  { shape := { m0 := 2, m1 := 3, m2 := 2, m3 := 1, m4 := 2 + len0 + len1, m5 := 1, m6 := 2, m7 := 2 }
     nodes := allNodes
-    roots := .cons 7 .nil
-    lookups := .cons { multiplicity := 8, args := ids0 }
-               (.cons { multiplicity := 10, args := ids1 } .nil)
+    roots := .cons (tIdx + 3) .nil
+    lookups := .cons { multiplicity := 4, args := ids0 }
+               (.cons { multiplicity := 6, args := ids1 } .nil)
     mainNext := 1
     fixedNext := 0 }
 
@@ -1935,8 +1941,9 @@ private def proveStage2Key (c : CurveParams) (tau : Nat) (key : PackedKey)
   -- A degree-1 polynomial vanishing at BOTH X=1 and X=-1 is IDENTICALLY ZERO!
   -- So folded(X) = alpha * root0(X) = (X^2 - 1) * alpha * (-6 - 7X) STILL!
   let neg6 := frNeg p 6
-  let quotTau := frMul p alpha (frSub p neg6 (frMul p 7 tau))
-  let quotComm := mkPackedCommitment c (.cons { log := 1, width := 1, hasNext := 0 } .nil)
+  let tau2 := frMul p tau tau
+  let quotTau := frMul p alpha (frSub p neg6 (frMul p 7 tau2))
+  let quotComm := mkPackedCommitment c (.cons { log := 1, width := 2, hasNext := 0 } .nil)
     (.cons (g1ScalarMul c quotTau gen) .nil)
   let tr8 := transcriptObserveBytes sAlpha.transcript quotComm.rawBytes
   let sZeta := transcriptSampleFr c tr8
@@ -1952,7 +1959,7 @@ private def proveStage2Key (c : CurveParams) (tau : Nat) (key : PackedKey)
   let so : FList3 := .cons
     (.cons (.cons (evalStage2 zeta) .nil)
     (.cons (.cons (evalStage2 zetaNext) .nil) .nil)) .nil
-  let qo : FList3 := .cons (.cons (.cons (evalQuot zeta) .nil) .nil) .nil
+  let qo : FList3 := .cons (.cons (.cons (evalQuot zeta) (.cons 0 .nil)) .nil) .nil
   let fo : FList3 := .cons (.cons (.cons (evalFixed zeta) .nil) .nil) .nil
   let tmpProof : PackedProof :=
     { active, logs, main := mainComm, stage2 := stage2Comm, quotient := quotComm
@@ -1983,7 +1990,7 @@ private def proveStage2Key (c : CurveParams) (tau : Nat) (key : PackedKey)
   let (_, wStage2, rStage2) := weighSinglePack c 1 1
     (.cons (evalStage2 zeta) .nil) (.cons (evalStage2 zetaNext) .nil) z zeta gp
   let (_, wQuot, rQuot) := weighSinglePack c 1 0
-    (.cons (evalQuot zeta) .nil) .nil z zeta gp2
+    (.cons (evalQuot zeta) (.cons 0 .nil)) .nil z zeta gp2
   let (_, wFixed, rFixed) := weighSinglePack c 1 0
     (.cons (evalFixed zeta) .nil) .nil z zeta gp3
   let pFixedTau := evalFixed tau

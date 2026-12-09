@@ -71,6 +71,7 @@ theorem verifyBatch_accept {S : SysKey} {B : BatchProof}
   obtain ⟨h7, h⟩ := ite_batch_ok h
   obtain ⟨_, h⟩ := ite_batch_ok h
   obtain ⟨_, h⟩ := ite_batch_ok h
+  obtain ⟨_, h⟩ := ite_batch_ok h
   obtain ⟨h10, h⟩ := ite_batch_ok h
   obtain ⟨_, h⟩ := ite_batch_ok h
   obtain ⟨h12, _⟩ := ite_batch_ok h

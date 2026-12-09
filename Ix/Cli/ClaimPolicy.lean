@@ -684,6 +684,14 @@ def refusalEvalAssumedClaim (claim : Ix.DynamicLink.EvalAssumedClaim) : String :
   s!"the claim retains undischarged eval assumptions {claim.evalAssumptions} \
     (validator {claim.validator}); discharge all eval assumptions before verification"
 
+/-- Always refuse an intermediate Mode-2 partial eval-assumed claim (validators `16`/`17`, F46):
+undischarged `evalAssumptions` must be discharged before verification, and validators `16`/`17`
+cannot be accepted as terminal claims or promoted into Mode-3a `LinkedClaim` (`12`/`13`). -/
+def refusalEvalMode2PartialClaim (claim : Ix.DynamicLink.EvalAssumedClaim) : String :=
+  s!"the claim is a partial Shape 18 Mode 2 equality-reflection claim retaining undischarged \
+    eval assumptions {claim.evalAssumptions} (validator {claim.mode2PartialValidator}); \
+    discharge all eval assumptions before verification"
+
 /-- Why `pol` refuses a Shape 18 Mode 2 `EvalDischargedClaim` (validators `14`/`15`), if it does.
 Mode 2 roots use equality reflection (rewriting along proved `@Eq` equations) and carry distinct
 validators `14`/`15` so they can never alias direct `InScopeTyping` claims (`3`/`4`). They are
@@ -856,8 +864,10 @@ def refusalDynamicLinkStatement (pol : Policy) (stmt : Ix.DynamicLink.DynamicLin
 
 /-- Uniform policy check over raw claim bytes covering standard `Ix.Claim` (validators `0, 3, 4, 5`),
 `EvalDischargedClaim` (validators `14`/`15`), `LinkedClaim` (validators `12`/`13`),
-`EvalAssumedClaim` (validators `10`/`11`), and Tier 1 `DynamicLinkStatement` (`0xE8 0x0D`).
+`EvalAssumedClaim` (validators `10`/`11`), Mode-2 partial `EvalAssumedClaim` (validators `16`/`17`),
+and Tier 1 `DynamicLinkStatement` (`0xE8 0x0D`).
 Refuses validator `14`/`15` Mode-2 equality-reflection roots unless `--allow-eval-claim` is set,
+unconditionally refuses intermediate validators `10`/`11`/`16`/`17` (open `evalAssumptions`),
 and refuses any non-empty `linkedCircuits` / validator `12`/`13` claim by default unless explicitly
 allowlisted via `--allow-linked-circuit`. -/
 def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
@@ -880,10 +890,13 @@ def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
         match Ix.DynamicLink.deEvalAssumedClaim bytes with
         | .ok ec => pure (some (refusalEvalAssumedClaim ec))
         | .error _ =>
-          match Ix.DynamicLink.deDynamicLink bytes with
-          | .ok dl =>
-            refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests bindingDischarged
-          | .error _ => throw claimErr
+          match Ix.DynamicLink.deEvalMode2PartialClaim bytes with
+          | .ok ec => pure (some (refusalEvalMode2PartialClaim ec))
+          | .error _ =>
+            match Ix.DynamicLink.deDynamicLink bytes with
+            | .ok dl =>
+              refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests bindingDischarged
+            | .error _ => throw claimErr
 
 /-- Render the human-readable statement (including honest `theorem:` attribution) for raw
 dynamic-claim bytes covering standard `Ix.Claim`, Shape-18 Mode 2 `EvalDischargedClaim`

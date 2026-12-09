@@ -247,6 +247,56 @@ theorem readGlCanonical_bytes {b0 b1 b2 b3 b4 b5 b6 b7 : UInt8} (l : List UInt8)
       (by rw [← le8_split]; exact hlt), le8_split]
   simp [readGlCanonical, readU64LE_cons, glLtPBytes_wordOf hlt, hv]
 
+theorem read_field_step_big {l : List UInt8} {s x s' : SourceValue F} {h m : Heap F}
+    {cs : List (Call F)} (hs : Stream h l s)
+    (ev : ObsFn W "SystemDeserialize::read_field" [s] h (.tuple [x, s']) m cs) :
+    m = h ∧ ∃ b0 b1 b2 b3 b4 b5 b6 b7 l',
+      l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' ∧
+      65535 < le8 b0 b1 b2 b3 b4 b5 b6 b7 ∧
+      le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order ∧
+      x = natV (le8 b0 b1 b2 b3 b4 b5 b6 b7) ∧ Stream h l' s' := by
+  obtain ⟨m1, _, xu, xj, vlt, m2, _, v, m3, xa6, t7, m6, xa5, t6, m5, xa4, t5, m4, xa3, t4, m3b,
+    t2, t3, m2b, _, u2, _, u3, _, u4, _, u5, _, u6, _, u7, viz, miz, _, vval, mval, _,
+    h1, h2, h3, p2, e2, p3, e3, o23, p4, e4, o4, p5, e5, o5, p6, e6, o6, p7, e7, o7,
+    eiz, hiz0, hret, eval, hm, _⟩ :=
+    MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_field».obs ev
+  obtain ⟨rfl, b0, b1, b2, b3, b4, b5, b6, b7, l', rfl, rfl, q⟩ := vk_u64_step hs h1
+  obtain ⟨hlt, rfl⟩ := glLtP_one h2 h3
+  obtain rfl := (Except.ok.inj p2).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e2
+  obtain rfl := (Except.ok.inj p3).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e3
+  rw [add_field] at o23; cases o23
+  obtain rfl := (Except.ok.inj p4).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e4
+  rw [add_field] at o4; cases o4
+  obtain rfl := (Except.ok.inj p5).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e5
+  rw [add_field] at o5; cases o5
+  obtain rfl := (Except.ok.inj p6).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e6
+  rw [add_field] at o6; cases o6
+  obtain rfl := (Except.ok.inj p7).symm
+  obtain ⟨rfl, rfl⟩ := toField_obs e7
+  rw [add_field] at o7; cases o7
+  obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Rows.isZero_spec eiz.erase
+  have hhiNe : b2.toNat + b3.toNat + b4.toNat + b5.toNat + b6.toNat + b7.toNat ≠ 0 := by
+    intro h0
+    have hb2 : b2.toNat = 0 := by omega
+    have hb3 : b3.toNat = 0 := by omega
+    have hb4 : b4.toNat = 0 := by omega
+    have hb5 : b5.toNat = 0 := by omega
+    have hb6 : b6.toNat = 0 := by omega
+    have hb7 : b7.toNat = 0 := by omega
+    simp [hb2, hb3, hb4, hb5, hb6, hb7] at hiz0
+  have hbig : 65535 < le8 b0 b1 b2 b3 b4 b5 b6 b7 := by
+    have := b0.toNat_lt; have := b1.toNat_lt
+    simp only [le8]; omega
+  obtain ⟨rfl, rfl⟩ := glVal_bytes eval
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hret
+  obtain ⟨rfl, rfl⟩ := hret
+  exact ⟨hm, b0, b1, b2, b3, b4, b5, b6, b7, l', rfl, hbig, hlt, rfl, q⟩
+
 theorem read_field_step {l : List UInt8} {s x s' : SourceValue F} {h m : Heap F}
     {cs : List (Call F)} (hs : Stream h l s)
     (ev : ObsFn W "SystemDeserialize::read_field" [s] h (.tuple [x, s']) m cs) :
@@ -254,14 +304,8 @@ theorem read_field_step {l : List UInt8} {s x s' : SourceValue F} {h m : Heap F}
       l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' ∧
       le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order ∧
       x = natV (le8 b0 b1 b2 b3 b4 b5 b6 b7) ∧ Stream h l' s' := by
-  obtain ⟨m1, _, xu, xj, vlt, m2, _, v, m3, _, h1, h2, h3, h4, h5, h6, _⟩ :=
-    MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_field».obs ev
-  obtain ⟨rfl, b0, b1, b2, b3, b4, b5, b6, b7, l', rfl, rfl, q⟩ := vk_u64_step hs h1
-  obtain ⟨hlt, rfl⟩ := glLtP_one h2 h3
-  obtain ⟨rfl, rfl⟩ := glVal_bytes h5
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  exact ⟨h6, b0, b1, b2, b3, b4, b5, b6, b7, l', rfl, hlt, rfl, q⟩
+  obtain ⟨hm, b0, b1, b2, b3, b4, b5, b6, b7, l', hl, _, hlt, hx, q⟩ := read_field_step_big hs ev
+  exact ⟨hm, b0, b1, b2, b3, b4, b5, b6, b7, l', hl, hlt, hx, q⟩
 
 /-- The mirror digest of 32 bytes, as four words. -/
 def digestOf (b0 b1 b2 b3 b4 b5 b6 b7 c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7

@@ -94,6 +94,7 @@ theorem verifyBatchBytesPinned_of_aggrChild
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -104,7 +105,7 @@ theorem verifyBatchBytesPinned_of_aggrChild
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) =
         childVkDigest kind ixvmVkDigest selfVkDigest := by
   rw [aggrVerifyChildBytes_eq_entry] at hacc
-  obtain ⟨hpinned, hs, -⟩ := verifyBatchBytesPinned_of_recursionEntry hacc hk hkey hunseg hcov hK hc
+  obtain ⟨hpinned, hs, -⟩ := verifyBatchBytesPinned_of_recursionEntry hacc hk hkey hunseg hwt hcov hK hc
   exact ⟨hpinned, hs⟩
 
 end WireBridge

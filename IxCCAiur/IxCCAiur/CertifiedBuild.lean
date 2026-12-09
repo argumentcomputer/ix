@@ -2234,6 +2234,91 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
+/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (Wave 18 Finding 47). -/
+def canonicalIxvmVerifyRootAddressHex : String :=
+  "6a21ed45da1812209f81549f3b4e37d6a107535245093bed170c70517fd07761"
+
+/-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
+def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
+  (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).getD default
+
+/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`. -/
+def canonicalIxvmAllowlistCount : Nat := 31
+
+/-- Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`. -/
+def canonicalIxvmAllowlistDigestHex : String :=
+  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
+
+/-- Canonical content-addressed Ixon hash for each audited certified binding (Wave 18 Finding 47,
+exact 31 hashes from `tools/ixvm-c.certified-bindings.json`). `.blake3Hash` is intentionally
+unpinned (`none`) and fails closed under `--certified-build`. -/
+def certifiedBindingCanonicalAddressHex? : CertifiedBindings23.CertifiedBindingKind → Option String
+  | .blake3Hash          => none
+  | .blake3HashWords     => some "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e"
+  | .blake3HashLeaf33    => some "1841984ff9e8b04f831a330cee7af21731ff607646c606489ee191ef4c8610c0"
+  | .blake3HashNode65    => some "2ad04122e8fd5de2cd1682de705b871fc82aa4b090407db9111f54f7d2c85377"
+  | .bytesDigestWordsEq  => some "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f"
+  | .bytesByteCrumbs4    => some "50cb811a285d38efdb2cf73e6fb9e91d205d5208bd6d7846c55fe4d22a7c86ab"
+  | .primIntNeg          => some "8c788fdd1bb9e29520311343726ec7b5cae347e0f00159db63dc3e0a33ace1ca"
+  | .primIntNatAbs       => some "994ccbe261697a5fa89b9c78be93afc5ad6f85614753300bdbfb03dc4ab50956"
+  | .primIntAdd          => some "82adb391210fe7892d00dcd1ed98e2e2b4fe4c445823c7ae8293f57d10d993d3"
+  | .primIntSub          => some "dfe52681f413561558b7f673ffc8b42474ebd0d44a2cdafb6978c4df9faa6d04"
+  | .primIntMul          => some "a0d2315f03510c778f104505995331f6d0402db698d87884b26b06149b6215e6"
+  | .primIntEdiv         => some "137c80fbdec2bbd789dde1b045df71e7f483731f3fee08b156dc4b9494ce8b72"
+  | .primIntEmod         => some "8b0d359d17b85384960eeaf33a7f2b2576ce13897066e29ada054ab82cf3e628"
+  | .primIntBdiv         => some "46a34a3d9c5d2c1787761421d41db6a5aa5e9e866c7d722e0c59254961b2254f"
+  | .primIntBmod         => some "15bd2535d400b3dca6c6a47c1ebc4b183812506ab5298bc455ac6cb6f5b1d2de"
+  | .primIntPow          => some "fab74f2496ff47d0ef50ea242d8573ea7dc1b5ee1d7b20d907f289ed08c8d1b8"
+  | .primBitVecToNat     => some "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171"
+  | .primBitVecUlt       => some "2df34489c1ee0a0e7156d98fc074403f0ce2f4473077e7930424da3351c486f3"
+  | .primStrEq           => some "dcec91c1fb9a8afda66196e0e92ffe37fcfc8a18b01226962cbd242e645f5fa1"
+  | .primStrAppend       => some "98c76bbd658c193db885eac64ca5549b84d7fa6d29cd1f26e29f68dd87b24a1e"
+  | .primStrByteSize     => some "6db74bd4ff524b2cbed4cbd3096f6fb101357bc2b06ab35120a0f9f0c0a884cd"
+  | .primStrLastChar     => some "839933eff4c78ef72b57418ec48ee6b664b8366f809607b80ee6ac643b11e9a0"
+  | .primStrUtf8Encode   => some "98d2ce5e734e03c559da00244706d21f2cdf136623b8846742c7817af725ef8d"
+  | .bytesDigestToStream => some "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2"
+  | .bytesPrependDigest  => some "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864"
+  | .codecReadTag0       => some "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8"
+  | .codecReadTag2       => some "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0"
+  | .codecReadTag4       => some "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83"
+  | .codecReadAddr32     => some "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126"
+  | .codecReadBytesSlice => some "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2"
+  | .codecSkipBytesN     => some "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0"
+  | .codecWriteU32Le     => some "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c"
+
+/-- Parsed canonical content-addressed Ixon `Address` for each audited certified binding
+(`none` for unpinned `.blake3Hash`). -/
+def certifiedBindingCanonicalAddress?
+    (k : CertifiedBindings23.CertifiedBindingKind) : Option IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddressHex? k).bind IxCC.Ixon.Address.fromString
+
+/-- True iff `addr` equals the canonical compiled-in content-addressed Ixon hash of `k`
+(fail-closed `false` for unpinned `.blake3Hash`). -/
+def isCanonicalCertifiedBindingPin (addr : IxCC.Ixon.Address)
+    (k : CertifiedBindings23.CertifiedBindingKind) : Bool :=
+  certifiedBindingCanonicalAddress? k == some addr
+
+theorem isCanonicalCertifiedBindingPin_iff (addr : IxCC.Ixon.Address)
+    (k : CertifiedBindings23.CertifiedBindingKind) :
+    isCanonicalCertifiedBindingPin addr k = true ↔
+      certifiedBindingCanonicalAddress? k = some addr := by
+  unfold isCanonicalCertifiedBindingPin
+  exact beq_iff_eq
+
+#guard (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).isSome
+#guard canonicalIxvmVerifyRootAddress.toHex == canonicalIxvmVerifyRootAddressHex
+#guard (IxCC.Ixon.Address.fromString canonicalIxvmAllowlistDigestHex).isSome
+#guard certifiedBindingCanonicalAddress? .blake3Hash == none
+#guard
+  let parsed := CertifiedBindings23.all32CertifiedBindings.filterMap certifiedBindingCanonicalAddress?
+  parsed.length == canonicalIxvmAllowlistCount &&
+  parsed.eraseDups.length == canonicalIxvmAllowlistCount &&
+  CertifiedBindings23.all32CertifiedBindings.all fun k =>
+    match certifiedBindingCanonicalAddressHex? k, certifiedBindingCanonicalAddress? k with
+    | none, none => true
+    | some hex, some a => a.toHex == hex
+    | _, _ => false
+
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
 
@@ -2258,19 +2343,115 @@ def resolveCertifiedCutoverRoot (rootFlag? : Option String) : String :=
     else expectedCertifiedRootName
   | none => expectedCertifiedRootName
 
-/-- Check that root `rootIdx` of `fr` is labeled `expectedRootName` (defaulting to
-`"IxCCAiur.IxVM.verify"`) AND its Ixon address matches the `.ixe` §4 name table entry for
-`expectedRootName` (refusing any other root or arbitrary `--root NAME=ADDR` alias). -/
-def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat)
-    (expectedRootName : String := expectedCertifiedRootName) : Bool :=
-  (fr.input.names[rootIdx]? == some expectedRootName) &&
-  match (IxCC.Src.AutoHints.extractNamedMap fr.input.env).toOption with
+/-- Resolve the expected content-addressed Ixon root address for cutover verification
+(Wave 18 Finding 47):
+- If an explicit `--expected-root-address` (`some expAddr`) is supplied, require `expAddr`;
+- Otherwise default `IxCCAiur.IxVM.verify` to `some canonicalIxvmVerifyRootAddress`;
+- Otherwise (any non-default cutover root without an explicit `--expected-root-address`) return
+  `none` so `checkFrontPureVerifyRootAddress` fails closed. -/
+def resolveExpectedCutoverRootAddress (expectedRootName : String)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Option IxCC.Ixon.Address :=
+  match expectedRootAddr? with
+  | some expAddr => some expAddr
+  | none =>
+    if expectedRootName == expectedCertifiedRootName then
+      some canonicalIxvmVerifyRootAddress
+    else
+      none
+
+/-- Primary content-addressed root identity check on `(env, src)` (Wave 18 Finding 47):
+fails closed on `expectedRootAddr? = none`; otherwise verifies `src.roots[rootIdx]? = some (rootAddr, srcRoot)`,
+`rootAddr == expAddr`, `src.lookup expAddr == some srcRoot`, and `env.consts.contains expAddr`. -/
+def checkSrcEnvRootAddress (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (rootIdx : Nat)
+    (expectedRootAddr? : Option IxCC.Ixon.Address) : Bool :=
+  match expectedRootAddr? with
+  | none => false
+  | some expAddr =>
+    match src.roots[rootIdx]? with
+    | some (rootAddr, srcRoot) =>
+      (rootAddr == expAddr) &&
+      (src.lookup expAddr == some srcRoot) &&
+      env.consts.contains expAddr
+    | none => false
+
+/-- Primary content-addressed root identity check on `Driver.Front` (Wave 18 Finding 47):
+fails closed on `expectedRootAddr? = none`, never relying on unauthenticated `.ixe` §4/§5
+name metadata. -/
+def checkFrontPureVerifyRootAddress (fr : Driver.Front) (rootIdx : Nat)
+    (expectedRootAddr? : Option IxCC.Ixon.Address) : Bool :=
+  checkSrcEnvRootAddress fr.input.env fr.levels.src rootIdx expectedRootAddr?
+
+theorem checkFrontPureVerifyRootAddress_sound {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootAddr? : Option IxCC.Ixon.Address}
+    (h : checkFrontPureVerifyRootAddress fr rootIdx expectedRootAddr? = true) :
+    ∃ expAddr srcRoot,
+      expectedRootAddr? = some expAddr ∧
+      fr.levels.src.roots[rootIdx]? = some (expAddr, srcRoot) ∧
+      fr.levels.src.lookup expAddr = some srcRoot ∧
+      fr.input.env.consts.contains expAddr = true := by
+  unfold checkFrontPureVerifyRootAddress checkSrcEnvRootAddress at h
+  cases expectedRootAddr? with
+  | none => cases h
+  | some expAddr =>
+    dsimp only at h
+    cases hRoot : fr.levels.src.roots[rootIdx]? with
+    | none => rw [hRoot] at h; cases h
+    | some rs =>
+      rcases rs with ⟨rootAddr, srcRoot⟩
+      rw [hRoot] at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨hAddr, hLook⟩, hConst⟩ := h
+      subst hAddr
+      exact ⟨rootAddr, srcRoot, rfl, rfl, hLook, hConst⟩
+
+/-- Full root identity check on `(env, names, src)` (Wave 18 Finding 47):
+enforces content-addressed `checkSrcEnvRootAddress` FIRST (against
+`resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr?`), keeping `.ixe` §4/§5
+name metadata matching as secondary defense-in-depth only. -/
+def checkSrcEnvRootIdentity (env : IxCC.Ixon.V3.Env) (names : List String) (src : IxCC.Src.Program)
+    (rootIdx : Nat) (expectedRootName : String := expectedCertifiedRootName)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Bool :=
+  let effExpectedAddr? := resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr?
+  checkSrcEnvRootAddress env src rootIdx effExpectedAddr? &&
+  (names[rootIdx]? == some expectedRootName) &&
+  match (IxCC.Src.AutoHints.extractNamedMap env).toOption with
   | none => false
   | some named =>
-    match named[expectedRootName]?, fr.levels.src.roots[rootIdx]? with
+    match named[expectedRootName]?, src.roots[rootIdx]? with
     | some verifyAddr, some (rootAddr, srcRoot) =>
-      (rootAddr == verifyAddr) && (fr.levels.src.lookup verifyAddr == some srcRoot)
+      (rootAddr == verifyAddr) && (src.lookup verifyAddr == some srcRoot)
     | _, _ => false
+
+/-- Check that root `rootIdx` of `fr` matches its canonical content-addressed Ixon root hash
+(`checkFrontPureVerifyRootAddress`, defaulting `"IxCCAiur.IxVM.verify"` to
+`canonicalIxvmVerifyRootAddress` and failing closed on non-default roots without
+`expectedRootAddr?`), with `.ixe` §4/§5 name matching as secondary defense-in-depth. -/
+def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat)
+    (expectedRootName : String := expectedCertifiedRootName)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Bool :=
+  checkSrcEnvRootIdentity fr.input.env fr.input.names fr.levels.src rootIdx
+    expectedRootName expectedRootAddr?
+
+theorem checkFrontPureVerifyRootName_sound {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootName : String} {expectedRootAddr? : Option IxCC.Ixon.Address}
+    (h : checkFrontPureVerifyRootName fr rootIdx expectedRootName expectedRootAddr? = true) :
+    ∃ expAddr srcRoot,
+      resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr? = some expAddr ∧
+      fr.levels.src.roots[rootIdx]? = some (expAddr, srcRoot) ∧
+      fr.levels.src.lookup expAddr = some srcRoot ∧
+      fr.input.env.consts.contains expAddr = true := by
+  unfold checkFrontPureVerifyRootName checkSrcEnvRootIdentity at h
+  simp only [Bool.and_eq_true] at h
+  exact checkFrontPureVerifyRootAddress_sound h.1.1
+
+theorem checkFrontPureVerifyRootName_nonDefault_none_false {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootName : String} (hne : expectedRootName ≠ expectedCertifiedRootName) :
+    checkFrontPureVerifyRootName fr rootIdx expectedRootName none = false := by
+  unfold checkFrontPureVerifyRootName checkSrcEnvRootIdentity resolveExpectedCutoverRootAddress
+    checkSrcEnvRootAddress
+  have hbeq : (expectedRootName == expectedCertifiedRootName) = false :=
+    beq_false_of_ne hne
+  simp [hbeq]
 
 /-- Automatically extract the 7 `VerifyParams` source constructor CIds directly from `(env, src)`
 via the `.ixe` §4 name table (`IxCC.Src.AutoHints.extractNamedMap`). -/
@@ -2366,33 +2547,52 @@ def checkTypedLinkedBindingsAllowlist (l : Driver.TypedLinked)
     match fs.intrinsic with
     | none => true
     | some sym =>
-      match allowlist? with
-      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
-      | some al => CertifiedBindings23.allowlistMatches al addr sym) &&
+      match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+      | none => false
+      | some k =>
+        isCanonicalCertifiedBindingPin addr k &&
+        match allowlist? with
+        | none => true
+        | some al => CertifiedBindings23.allowlistMatches al addr sym) &&
   (l.resolvedSched.byFun.all fun (_, fs) =>
     match fs.intrinsic with
     | none => true
     | some sym =>
+      match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+      | none => false
+      | some k =>
+        (certifiedBindingCanonicalAddress? k).isSome &&
+        match allowlist? with
+        | none => true
+        | some al => al.any fun p => decide (p.kind = k) && isCanonicalCertifiedBindingPin p.addr k) &&
+  (l.linkedBindings.all fun (_, sym, _) =>
+    match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => false
+    | some k =>
+      (certifiedBindingCanonicalAddress? k).isSome &&
       match allowlist? with
-      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
-      | some al => al.any fun p => p.kind.symbol == sym) &&
-  (match allowlist? with
-   | none => true
-   | some al => l.linkedBindings.all fun (_, sym, _) => al.any fun p => p.kind.symbol == sym)
+      | none => true
+      | some al => al.any fun p => decide (p.kind = k) && isCanonicalCertifiedBindingPin p.addr k)
 
-/-- Formal `S8-02` certified-bindings allowlist invariant discharged by
-`checkTypedLinkedBindingsAllowlist l allowlist? = true`. -/
+/-- Formal `S8-02` + Wave 18 Finding 47 certified-bindings allowlist invariant discharged by
+`checkTypedLinkedBindingsAllowlist l allowlist? = true`, enforcing canonical content-addressed
+Ixon pins (`isCanonicalCertifiedBindingPin`) on all scheduled and linked bindings. -/
 def CertifiedBindingsAllowlistProp (l : Driver.TypedLinked)
     (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist) : Prop :=
-  (∀ b ∈ l.linkedBindings, ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = b.2.1) ∧
+  (∀ b ∈ l.linkedBindings, ∃ k : CertifiedBindings23.CertifiedBindingKind,
+    k.symbol = b.2.1 ∧ (certifiedBindingCanonicalAddress? k).isSome = true) ∧
   (∀ p ∈ l.resolvedSched.byAddress, ∀ sym, p.2.intrinsic = some sym →
     ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
+      isCanonicalCertifiedBindingPin p.1 k = true ∧
       (∀ al, allowlist? = some al → { addr := p.1, kind := k } ∈ al)) ∧
   (∀ p ∈ l.resolvedSched.byFun, ∀ sym, p.2.intrinsic = some sym →
     ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
-      (∀ al, allowlist? = some al → ∃ a, { addr := a, kind := k } ∈ al)) ∧
+      (certifiedBindingCanonicalAddress? k).isSome = true ∧
+      (∀ al, allowlist? = some al →
+        ∃ a, { addr := a, kind := k } ∈ al ∧ isCanonicalCertifiedBindingPin a k = true)) ∧
   (∀ al, allowlist? = some al →
-    ∀ b ∈ l.linkedBindings, ∃ a k, { addr := a, kind := k } ∈ al ∧ k.symbol = b.2.1)
+    ∀ b ∈ l.linkedBindings, ∃ a k,
+      { addr := a, kind := k } ∈ al ∧ k.symbol = b.2.1 ∧ isCanonicalCertifiedBindingPin a k = true)
 
 theorem certifiedBindingsAllowlistProp_weaken_none {l : Driver.TypedLinked}
     {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
@@ -2400,10 +2600,10 @@ theorem certifiedBindingsAllowlistProp_weaken_none {l : Driver.TypedLinked}
     CertifiedBindingsAllowlistProp l none := by
   obtain ⟨h1, h2, h3, _⟩ := h
   refine ⟨h1, fun p hp sym hsym => ?_, fun p hp sym hsym => ?_, fun _ hnone => by cases hnone⟩
-  · obtain ⟨k, hks, _⟩ := h2 p hp sym hsym
-    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-  · obtain ⟨k, hks, _⟩ := h3 p hp sym hsym
-    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, hcan, _⟩ := h2 p hp sym hsym
+    exact ⟨k, hks, hcan, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, hcan, _⟩ := h3 p hp sym hsym
+    exact ⟨k, hks, hcan, fun _ hnone => by cases hnone⟩
 
 theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
     {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
@@ -2411,41 +2611,81 @@ theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
     CertifiedBindingsAllowlistProp l allowlist? := by
   unfold checkTypedLinkedBindingsAllowlist at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hLinked, hByAddr⟩, hByFun⟩, hLinkedAl⟩ := h
-  rw [List.all_eq_true] at hByAddr hByFun
-  refine ⟨CertifiedBindings23.checkLinkedBindingsOnly23_sound hLinked, ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨_hLinked, hByAddr⟩, hByFun⟩, hLinkedAl⟩ := h
+  rw [List.all_eq_true] at hByAddr hByFun hLinkedAl
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro b hb
+    have hOk := hLinkedAl b hb
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? b.2.1 with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      exact ⟨k, ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff b.2.1 k).mp hk).symm,
+        hOk.1⟩
   · intro p hp sym hsym
     have hOk := hByAddr p hp
     rw [hsym] at hOk
-    cases allowlist? with
-    | none =>
-      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
-      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-    | some al =>
-      obtain ⟨k, hmem, hks⟩ := (CertifiedBindings23.allowlistMatches_iff al p.1 sym).mp hOk
-      exact ⟨k, hks, fun al' hal' => by cases hal'; exact hmem⟩
+    dsimp only at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = sym :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff sym k).mp hk).symm
+      refine ⟨k, hks, hOk.1, fun al hal => ?_⟩
+      rw [hal] at hOk
+      obtain ⟨k', hmem, hks'⟩ := (CertifiedBindings23.allowlistMatches_iff al p.1 sym).mp hOk.2
+      have hkEq : k' = k := by
+        have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k'
+        rw [hks', hk] at h1
+        exact Option.some.inj h1.symm
+      subst hkEq
+      exact hmem
   · intro p hp sym hsym
     have hOk := hByFun p hp
     rw [hsym] at hOk
-    cases allowlist? with
-    | none =>
-      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
-      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-    | some al =>
-      rw [List.any_eq_true] at hOk
-      obtain ⟨pin, hpin, hsymEq⟩ := hOk
-      have hks : pin.kind.symbol = sym := beq_iff_eq.mp hsymEq
+    dsimp only at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = sym :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff sym k).mp hk).symm
+      refine ⟨k, hks, hOk.1, fun al hal => ?_⟩
+      rw [hal] at hOk
+      have hAny := hOk.2
+      rw [List.any_eq_true] at hAny
+      obtain ⟨pin, hpin, hcond⟩ := hAny
+      obtain ⟨hpkB, hcan⟩ := (Bool.and_eq_true _ _).mp hcond
+      have hpk : pin.kind = k := of_decide_eq_true hpkB
       cases pin with
       | mk pa pk =>
-        exact ⟨pk, hks, fun al' hal' => by cases hal'; exact ⟨pa, hpin⟩⟩
+        dsimp only at hpk hcan
+        subst hpk
+        exact ⟨pa, hpin, hcan⟩
   · intro al hal b hb
-    rw [hal] at hLinkedAl
-    have hOk := List.all_eq_true.mp hLinkedAl b hb
-    rw [List.any_eq_true] at hOk
-    obtain ⟨pin, hpin, hsymEq⟩ := hOk
-    cases pin with
-    | mk pa pk =>
-      exact ⟨pa, pk, hpin, beq_iff_eq.mp hsymEq⟩
+    have hOk := hLinkedAl b hb
+    rw [hal] at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? b.2.1 with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = b.2.1 :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff b.2.1 k).mp hk).symm
+      have hAny := hOk.2
+      rw [List.any_eq_true] at hAny
+      obtain ⟨pin, hpin, hcond⟩ := hAny
+      obtain ⟨hpkB, hcan⟩ := (Bool.and_eq_true _ _).mp hcond
+      have hpk : pin.kind = k := of_decide_eq_true hpkB
+      cases pin with
+      | mk pa pk =>
+        dsimp only at hpk hcan
+        subst hpk
+        exact ⟨pa, pk, hpin, hks, hcan⟩
 
 /-- Certified-cutover report extending `CertifiedChecksReport` with mandatory:
 - Inline-fusion mode enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true` when
@@ -2652,7 +2892,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (constFoldEnabled : Bool := false)
     (deadJpEraseEnabled : Bool := false)
     (allowCertifiedInlineFuse : Bool := false)
-    (allowByteListElim : Bool := false) :
+    (allowByteListElim : Bool := false)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) :
     CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
     constFoldEnabled deadJpEraseEnabled allowCertifiedInlineFuse allowByteListElim
@@ -2737,7 +2978,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     | some fr => Driver.firProgramEq fr.levels.fir l.firInput
   let frontPureVerifyRootNameOk := match front? with
     | none => false
-    | some fr => checkFrontPureVerifyRootName fr rootIdx expectedRootName
+    | some fr => checkFrontPureVerifyRootName fr rootIdx expectedRootName expectedRootAddr?
   let frontCids? : Option FrontPureVerifyCIds := match front? with
     | none => none
     | some fr => FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src
@@ -5005,9 +5246,12 @@ private theorem checkFirMatchesArity_sound {addr : IxCC.Ixon.Address} {sym : Str
       | tail _ htl => exact checkFirMatchesArity_sound h p htl
     · cases h
 
-/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(src, fir)` and mandatory
-`.ixe` Lean declaration name metadata (`P1-2`, Wave 16 Finding 5A fail-closed). -/
+/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(env, src, fir)` and
+mandatory `.ixe` Lean declaration name metadata (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):
+enforces canonical content-addressed Ixon hash `isCanonicalCertifiedBindingPin addr kind` AND
+`env.consts.contains addr` FIRST before checking `src`/`fir` arity and §4/§5 name metadata. -/
 def validateAllowlistPinAgainstFront
+    (env : IxCC.Ixon.V3.Env)
     (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
     (namedMap : Std.HashMap String IxCC.Ixon.Address)
     (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
@@ -5017,41 +5261,52 @@ def validateAllowlistPinAgainstFront
   let kind := pin.kind
   let sym := kind.symbol
   let expectedArity := certifiedBindingExpectedArity kind
-  match src.lookup addr with
-  | none =>
-    .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Src program"
-  | some cid =>
-    match IxCC.Recheck.declaredParams src cid with
+  if !isCanonicalCertifiedBindingPin addr kind then
+    match certifiedBindingCanonicalAddressHex? kind with
+    | some expectedHex =>
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not match canonical content-addressed Ixon hash {expectedHex}"
     | none =>
-      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', cid {cid}) has no Src declaration"
-    | some srcArity =>
-      if srcArity != expectedArity then
-        .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') has Src declared arity {srcArity}, expected {expectedArity}"
-      else
-        let firMatches := fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some addr
-        if firMatches.isEmpty then
-          .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Fir program"
+      .error s!"certified-bindings-allowlist: intrinsic '{sym}' ({addr.toHex}) has no canonical content-addressed Ixon pin (refused under --certified-build)"
+  else if !env.consts.contains addr then
+    .error s!"certified-bindings-allowlist: canonical address {addr.toHex} ('{sym}') is absent from content-addressed Ixon env.consts"
+  else
+    match src.lookup addr with
+    | none =>
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Src program"
+    | some cid =>
+      match IxCC.Recheck.declaredParams src cid with
+      | none =>
+        .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', cid {cid}) has no Src declaration"
+      | some srcArity =>
+        if srcArity != expectedArity then
+          .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') has Src declared arity {srcArity}, expected {expectedArity}"
         else
-          match checkFirMatchesArity addr sym expectedArity firMatches with
-          | .error e => .error e
-          | .ok () =>
-            let canonName := certifiedBindingCanonicalLeanName kind
-            if !hasNameMeta then
-              .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') cannot verify canonical Lean identity '{canonName}': .ixe carries no §4/§5 name metadata (anonymous closure refused under --certified-build)"
-            else
-              let namesAtAddr := addrToNames.getD addr []
-              match namedMap[canonName]? with
-              | some canonAddr =>
-                if canonAddr == addr && namesAtAddr.contains canonName then .ok ()
-                else
+          let firMatches := fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some addr
+          if firMatches.isEmpty then
+            .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Fir program"
+          else
+            match checkFirMatchesArity addr sym expectedArity firMatches with
+            | .error e => .error e
+            | .ok () =>
+              let canonName := certifiedBindingCanonicalLeanName kind
+              if !hasNameMeta then
+                .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') cannot verify canonical Lean identity '{canonName}': .ixe carries no §4/§5 name metadata (anonymous closure refused under --certified-build)"
+              else
+                let namesAtAddr := addrToNames.getD addr []
+                match namedMap[canonName]? with
+                | some canonAddr =>
+                  if canonAddr == addr && namesAtAddr.contains canonName then .ok ()
+                  else
+                    let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
+                    .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], expected canonical spec '{canonName}' (at {canonAddr.toHex})"
+                | none =>
                   let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
-                  .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], expected canonical spec '{canonName}' (at {canonAddr.toHex})"
-              | none =>
-                let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
-                .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], but canonical spec '{canonName}' is absent from .ixe name metadata"
+                  .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], but canonical spec '{canonName}' is absent from .ixe name metadata"
 
-/-- Validate a list of allowlisted pins against `(src, fir)` and `.ixe` name metadata (`P1-2`). -/
+/-- Validate a list of allowlisted pins against `(env, src, fir)` and `.ixe` name metadata
+(`P1-2`, Wave 18 Finding 47). -/
 def validateAllowlistPinsAgainstFront
+    (env : IxCC.Ixon.V3.Env)
     (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
     (namedMap : Std.HashMap String IxCC.Ixon.Address)
     (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
@@ -5059,21 +5314,23 @@ def validateAllowlistPinsAgainstFront
     CertifiedBindings23.CertifiedBindingAllowlist → Except String Unit
   | [] => .ok ()
   | pin :: rest =>
-    match validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin with
+    match validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta pin with
     | .error e => .error e
-    | .ok () => validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta rest
+    | .ok () => validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta rest
 
 /-- Fail-closed program-level validation of `--certified-bindings-allowlist` under
-`--certified-build` (`P1-2`, Wave 16 Finding 5A):
+`--certified-build` (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):
 1. Enforces pairwise distinct addresses and pairwise distinct intrinsic symbols (`checkAllowlistUnique`);
-2. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
+2. Verifies FIRST that EVERY allowlisted `(addr, kind)` matches its canonical compiled-in
+   content-addressed Ixon hash (`isCanonicalCertifiedBindingPin addr kind = true`, failing closed
+   on wrong-bodied spoofs and on unpinned `.blake3Hash`) AND is present in `env.consts`;
+3. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
    `declaredParams src cid = some (certifiedBindingExpectedArity kind)`;
-3. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
+4. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
    EVERY matching `Fir` function has exact parameter arity `certifiedBindingExpectedArity kind`;
-4. Requires non-empty `.ixe` §4/§5 Lean declaration name metadata (`extractNamedMap env = .ok namedMap`
-   with `!namedMap.isEmpty`) and verifies fail-closed that EVERY allowlisted `addr` resolves to its
-   exact canonical pure Lean spec name `certifiedBindingCanonicalLeanName kind` (failing closed on
-   anonymous/empty or corrupt name metadata). -/
+5. Requires non-empty `.ixe` §4/§5 Lean declaration name metadata (`extractNamedMap env = .ok namedMap`
+   with `!namedMap.isEmpty`) and verifies as secondary defense-in-depth that EVERY allowlisted
+   `addr` resolves to its exact canonical pure Lean spec name `certifiedBindingCanonicalLeanName kind`. -/
 def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
     (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (fir : IxCC.Fir.Program) :
     Except String Unit :=
@@ -5092,14 +5349,16 @@ def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBind
           namedMap.fold (init := {}) fun m nm a =>
             m.insert a (nm :: m.getD a [])
         else {}
-      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta allowlist
+      validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta allowlist
 
 private theorem validateAllowlistPinAgainstFront_sound
-    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
     {namedMap : Std.HashMap String IxCC.Ixon.Address}
     {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
     {hasNameMeta : Bool} {pin : CertifiedBindings23.CertifiedBindingPin}
-    (h : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin = .ok ()) :
+    (h : validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta pin = .ok ()) :
+    isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+    env.consts.contains pin.addr = true ∧
     (∃ cid, src.lookup pin.addr = some cid ∧
       IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
     (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -5109,66 +5368,84 @@ private theorem validateAllowlistPinAgainstFront_sound
     namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr := by
   unfold validateAllowlistPinAgainstFront at h
   dsimp only at h
-  cases hLook : src.lookup pin.addr with
-  | none => rw [hLook] at h; cases h
-  | some cid =>
-    rw [hLook] at h; dsimp only at h
-    cases hDecl : IxCC.Recheck.declaredParams src cid with
-    | none => rw [hDecl] at h; cases h
-    | some srcArity =>
-      rw [hDecl] at h; dsimp only at h
-      split at h
-      · cases h
-      · rename_i hArityNe
-        have hArityEq : srcArity = certifiedBindingExpectedArity pin.kind := by
-          simpa using hArityNe
-        split at h
-        · cases h
-        · rename_i hNonEmpty
-          have hFilterNe :
-              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] := by
-            intro hNil
-            rw [hNil] at hNonEmpty
-            exact hNonEmpty rfl
-          cases hChk : checkFirMatchesArity pin.addr pin.kind.symbol
-              (certifiedBindingExpectedArity pin.kind)
-              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) with
-          | error e => rw [hChk] at h; cases h
-          | ok u =>
-            rw [hChk] at h; dsimp only at h
-            have hArities := checkFirMatchesArity_sound hChk
-            cases hMeta : hasNameMeta with
-            | false =>
-              rw [hMeta] at h
-              simp only [Bool.not_false, ↓reduceIte] at h
-              cases h
-            | true =>
-              rw [hMeta] at h
-              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-              cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
-              | none => rw [hNm] at h; cases h
-              | some canonAddr =>
-                rw [hNm] at h; dsimp only at h
-                split at h
-                · rename_i hCond
-                  simp only [Bool.and_eq_true, beq_iff_eq] at hCond
-                  refine ⟨⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, rfl, ?_⟩
-                  · intro fid fd hMem hAddr
-                    have hInFilter :
-                        (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
-                      List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
-                    exact hArities (fid, fd) hInFilter
-                  · rw [hCond.1]
-                · cases h
+  cases hCan : isCanonicalCertifiedBindingPin pin.addr pin.kind with
+  | false =>
+    rw [hCan] at h
+    simp only [Bool.not_false, ↓reduceIte] at h
+    split at h <;> cases h
+  | true =>
+    rw [hCan] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases hInEnv : env.consts.contains pin.addr with
+    | false =>
+      rw [hInEnv] at h
+      simp only [Bool.not_false, ↓reduceIte] at h
+      cases h
+    | true =>
+      rw [hInEnv] at h
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hLook : src.lookup pin.addr with
+      | none => rw [hLook] at h; cases h
+      | some cid =>
+        rw [hLook] at h; dsimp only at h
+        cases hDecl : IxCC.Recheck.declaredParams src cid with
+        | none => rw [hDecl] at h; cases h
+        | some srcArity =>
+          rw [hDecl] at h; dsimp only at h
+          split at h
+          · cases h
+          · rename_i hArityNe
+            have hArityEq : srcArity = certifiedBindingExpectedArity pin.kind := by
+              simpa using hArityNe
+            split at h
+            · cases h
+            · rename_i hNonEmpty
+              have hFilterNe :
+                  (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] := by
+                intro hNil
+                rw [hNil] at hNonEmpty
+                exact hNonEmpty rfl
+              cases hChk : checkFirMatchesArity pin.addr pin.kind.symbol
+                  (certifiedBindingExpectedArity pin.kind)
+                  (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) with
+              | error e => rw [hChk] at h; cases h
+              | ok u =>
+                rw [hChk] at h; dsimp only at h
+                have hArities := checkFirMatchesArity_sound hChk
+                cases hMeta : hasNameMeta with
+                | false =>
+                  rw [hMeta] at h
+                  simp only [Bool.not_false, ↓reduceIte] at h
+                  cases h
+                | true =>
+                  rw [hMeta] at h
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
+                  | none => rw [hNm] at h; cases h
+                  | some canonAddr =>
+                    rw [hNm] at h; dsimp only at h
+                    split at h
+                    · rename_i hCond
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hCond
+                      refine ⟨rfl, rfl, ⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, rfl, ?_⟩
+                      · intro fid fd hMem hAddr
+                        have hInFilter :
+                            (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
+                          List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
+                        exact hArities (fid, fd) hInFilter
+                      · rw [hCond.1]
+                    · cases h
 
 private theorem validateAllowlistPinsAgainstFront_sound
-    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
     {namedMap : Std.HashMap String IxCC.Ixon.Address}
     {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
     {hasNameMeta : Bool} :
     ∀ {al : CertifiedBindings23.CertifiedBindingAllowlist},
-      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta al = .ok () →
+      validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta al = .ok () →
       ∀ pin ∈ al,
+        isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+        env.consts.contains pin.addr = true ∧
         (∃ cid, src.lookup pin.addr = some cid ∧
           IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
         (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -5179,7 +5456,7 @@ private theorem validateAllowlistPinsAgainstFront_sound
   | [], _, _, hMem => nomatch hMem
   | p :: rest, h, pin, hMem => by
     unfold validateAllowlistPinsAgainstFront at h
-    cases h1 : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta p with
+    cases h1 : validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta p with
     | error e => rw [h1] at h; cases h
     | ok u =>
       rw [h1] at h
@@ -5187,10 +5464,12 @@ private theorem validateAllowlistPinsAgainstFront_sound
       | head => exact validateAllowlistPinAgainstFront_sound h1
       | tail _ htl => exact validateAllowlistPinsAgainstFront_sound h pin htl
 
-/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`, Wave 16 Finding 5A):** acceptance
-formally guarantees pairwise-unique addresses and symbols, `Src` existence + exact declared arity,
-`Fir` existence + exact parameter arity for every matching `Fir` function, AND non-empty `.ixe`
-§4/§5 name metadata resolving every allowlisted binding to its exact canonical Lean spec name. -/
+/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):**
+acceptance formally guarantees pairwise-unique addresses and symbols, canonical compiled-in
+content-addressed Ixon hash pinning (`isCanonicalCertifiedBindingPin`), membership in
+`env.consts`, `Src` existence + exact declared arity, `Fir` existence + exact parameter arity for
+every matching `Fir` function, AND non-empty `.ixe` §4/§5 name metadata resolving every allowlisted
+binding to its exact canonical Lean spec name. -/
 theorem validateAllowlistAgainstFront_sound
     {al : CertifiedBindings23.CertifiedBindingAllowlist}
     {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
@@ -5199,6 +5478,8 @@ theorem validateAllowlistAgainstFront_sound
     (al.map (·.kind)).Nodup ∧
     (al.map fun p => p.kind.symbol).Nodup ∧
     ∀ pin ∈ al,
+      isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+      env.consts.contains pin.addr = true ∧
       (∃ cid, src.lookup pin.addr = some cid ∧
         IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
       (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -5226,17 +5507,18 @@ theorem validateAllowlistAgainstFront_sound
         dsimp only at h
         have hPins := validateAllowlistPinsAgainstFront_sound h
         refine ⟨hAddrNd, hKindNd, hSymNd, fun pin hMem => ?_⟩
-        obtain ⟨hSrc, hFirNe, hFirAr, hNotEmptyB, hCanon⟩ := hPins pin hMem
+        obtain ⟨hCan, hInEnv, hSrc, hFirNe, hFirAr, hNotEmptyB, hCanon⟩ := hPins pin hMem
         have hNotEmpty : namedMap.isEmpty = false := by
           simpa using hNotEmptyB
-        exact ⟨hSrc, hFirNe, hFirAr, ⟨namedMap, rfl, hNotEmpty, hCanon⟩⟩
+        exact ⟨hCan, hInEnv, hSrc, hFirNe, hFirAr, ⟨namedMap, rfl, hNotEmpty, hCanon⟩⟩
 
 section AllowlistHardeningTests
 
 private def p12AddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-a".toUTF8
 private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-b".toUTF8
 
--- Valid allowlist with canonical lean_name passes strict parser
+-- Valid allowlist with canonical lean_name passes strict parser (Hazard B: canonical hash check
+-- lives in `validateAllowlistAgainstFront` and `checkTypedLinkedBindingsAllowlist`, not JSON parse).
 #guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
   ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
   ("bindings", Lean.Json.arr #[
@@ -5307,16 +5589,44 @@ private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-ad
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
 
--- Wave 16 Finding 5A: `!hasNameMeta` (empty/anonymous `.ixe` metadata) MUST fail closed
--- on allowlisted bindings even when Src/Fir existence and arity match!
-private def f5aSrc : IxCC.Src.Program :=
-  IxCC.Src.Program.ofConsts [
-    { ref := default
-      addr := p12AddrA
-      decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
-  ]
+-- Helper: encode minimal §4/§5 metadata tagging constant rank 0 with `nm` (`nm.toUTF8.size < 128`).
+private def mkSingleNameMeta (nm : String) : ByteArray :=
+  let z32 : ByteArray := ByteArray.mk (Array.replicate 32 0)
+  let sBytes := nm.toUTF8
+  ByteArray.mk #[1] ++ z32 ++ ByteArray.mk #[1] ++ z32 ++
+    ByteArray.mk #[UInt8.ofNat sBytes.size] ++ sBytes ++
+    ByteArray.mk #[1, 0, 0, 0, 0]
 
-private def f5aFir : IxCC.Fir.Program :=
+private def mkSingleConstEnv (addr : IxCC.Ixon.Address) (nm? : Option String) : IxCC.Ixon.V3.Env :=
+  { consts := ({} : IxCC.Src.AddrMap ByteArray).insert addr ByteArray.empty
+    metadata := match nm? with | some nm => mkSingleNameMeta nm | none => ByteArray.empty }
+
+private def mkArity2Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
+  { IxCC.Src.Program.ofConsts [
+      { ref := default
+        addr := addr
+        decl := .axio true 0 (.pi {} (.sort .zero) (.pi {} (.sort .zero) (.sort .zero))) }
+    ] with roots := [(addr, 0)] }
+
+private def mkArity2Fir : IxCC.Fir.Program :=
+  { funs := IxCC.Src.NatMap.ofDense [
+      { key := .const 0 []
+        params := [(0, default), (1, default)]
+        body := .ret .erased }
+    ]
+    size := 1
+    exports := [0]
+    ctors := []
+    known := default }
+
+private def mkArity1Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
+  { IxCC.Src.Program.ofConsts [
+      { ref := default
+        addr := addr
+        decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
+    ] with roots := [(addr, 0)] }
+
+private def mkArity1Fir : IxCC.Fir.Program :=
   { funs := IxCC.Src.NatMap.ofDense [
       { key := .const 0 []
         params := [(0, default)]
@@ -5327,31 +5637,176 @@ private def f5aFir : IxCC.Fir.Program :=
     ctors := []
     known := default }
 
-private def f5aPin : CertifiedBindings23.CertifiedBindingPin :=
+-- Wave 18 Finding 47 + Wave 16 Finding 5A controls on certified bindings:
+private def f47CanonPrimIntAddAddr : IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddress? .primIntAdd).getD default
+
+private def f47CanonPrimIntAddPin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47CanonPrimIntAddAddr, kind := .primIntAdd }
+
+private def f47EvilAddAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-evil-add-body".toUTF8
+
+private def f47EvilAddPin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47EvilAddAddr, kind := .primIntAdd }
+
+private def f47UnpinnedBlake3Pin : CertifiedBindings23.CertifiedBindingPin :=
   { addr := p12AddrA, kind := .blake3Hash }
 
-private def f5aGoodNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert
-    (certifiedBindingCanonicalLeanName .blake3Hash) p12AddrA)
+private def f47CanonAddEnvNamed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonPrimIntAddAddr (some "Ix.Kernel.primIntAdd")
 
-private def f5aGoodAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert
-    p12AddrA [certifiedBindingCanonicalLeanName .blake3Hash])
+private def f47CanonAddEnvAnon : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonPrimIntAddAddr none
 
-private def f5aEvilNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" p12AddrA)
+private def f47EvilAddEnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47EvilAddAddr (some "Ix.Kernel.primIntAdd")
 
-private def f5aEvilAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert p12AddrA ["Evil.spoofed"])
+private def f47UnpinnedBlake3EnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv p12AddrA (some "IxCCAiur.IxVM.blake3PureBytes")
 
--- Negative: `!hasNameMeta` fails closed in `validateAllowlistPinAgainstFront`
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir {} {} false f5aPin).isOk == false
--- Negative: anonymous `V3.Env` (empty metadata) fails closed in `validateAllowlistAgainstFront`
-#guard (validateAllowlistAgainstFront [f5aPin] {} f5aSrc f5aFir).isOk == false
--- Negative: non-canonical Lean name fails closed
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aEvilNamedMap f5aEvilAddrToNames true f5aPin).isOk == false
--- Positive: exact canonical Lean name with `hasNameMeta = true` succeeds
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aGoodNamedMap f5aGoodAddrToNames true f5aPin).isOk == true
+private def f47CanonAddNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Ix.Kernel.primIntAdd" f47CanonPrimIntAddAddr)
+
+private def f47CanonAddAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Ix.Kernel.primIntAdd"])
+
+private def f47EvilNameNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" f47CanonPrimIntAddAddr)
+
+private def f47EvilNameAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Evil.spoofed"])
+
+-- Sanity: synthetic §4/§5 metadata decodes cleanly
+#guard ((IxCC.Src.AutoHints.extractNamedMap f47CanonAddEnvNamed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
+  some f47CanonPrimIntAddAddr
+#guard ((IxCC.Src.AutoHints.extractNamedMap f47EvilAddEnvSpoofed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
+  some f47EvilAddAddr
+
+-- (a) Negative: wrong-bodied `evilAdd` tagged `"Ix.Kernel.primIntAdd"` in §4/§5 is REJECTED!
+#guard (validateAllowlistAgainstFront [f47EvilAddPin] f47EvilAddEnvSpoofed
+  (mkArity2Src f47EvilAddAddr) mkArity2Fir).isOk == false
+#guard (isCanonicalCertifiedBindingPin f47EvilAddAddr .primIntAdd) == false
+
+-- (a') Negative: unpinned `.blake3Hash` is REJECTED even when tagged `"IxCCAiur.IxVM.blake3PureBytes"` in §4/§5!
+#guard (validateAllowlistAgainstFront [f47UnpinnedBlake3Pin] f47UnpinnedBlake3EnvSpoofed
+  (mkArity1Src p12AddrA) mkArity1Fir).isOk == false
+#guard (isCanonicalCertifiedBindingPin p12AddrA .blake3Hash) == false
+
+-- (a'') Positive: canonical `primIntAdd` with present `env.consts`, Src/Fir arity 2, and canonical §4/§5 name ACCEPTED!
+#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == true
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47CanonAddNamedMap f47CanonAddAddrToNames true
+  f47CanonPrimIntAddPin).isOk == true
+-- (a'') Negative: canonical `primIntAdd` REJECTED when absent from `env.consts`!
+#guard (validateAllowlistPinAgainstFront {} (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir
+  f47CanonAddNamedMap f47CanonAddAddrToNames true f47CanonPrimIntAddPin).isOk == false
+
+-- Wave 16 Finding 5A secondary defense-in-depth checks still hold on canonical pin:
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvAnon
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir {} {} false f47CanonPrimIntAddPin).isOk == false
+#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvAnon
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == false
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47EvilNameNamedMap f47EvilNameAddrToNames true
+  f47CanonPrimIntAddPin).isOk == false
+
+-- Wave 18 Finding 47 controls on root authentication (`resolveExpectedCutoverRootAddress`,
+-- `checkSrcEnvRootAddress`, `checkSrcEnvRootIdentity`):
+private def f47AcceptAllAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-trivial-acceptAll".toUTF8
+
+private def f47FrontendParseAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-frontend-verifyParsePure".toUTF8
+
+private def f47CanonVerifyEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv canonicalIxvmVerifyRootAddress (some expectedCertifiedRootName)
+
+private def f47AcceptAllSpoofedEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47AcceptAllAddr (some expectedCertifiedRootName)
+
+private def f47FrontendParseEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47FrontendParseAddr (some "IxCCAiur.Frontend.verifyParsePure")
+
+-- (b) Negative: trivial `acceptAll` tagged `"IxCCAiur.IxVM.verify"` in §4/§5 is REJECTED!
+#guard checkSrcEnvRootAddress f47AcceptAllSpoofedEnv (mkArity1Src f47AcceptAllAddr) 0
+  (some canonicalIxvmVerifyRootAddress) == false
+#guard checkSrcEnvRootIdentity f47AcceptAllSpoofedEnv [expectedCertifiedRootName]
+  (mkArity1Src f47AcceptAllAddr) 0 expectedCertifiedRootName none == false
+
+-- (b') Negative: non-default cutover root without explicit `--expected-root-address` is REJECTED!
+#guard resolveExpectedCutoverRootAddress "IxCCAiur.Frontend.verifyParsePure" none == none
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure" none == false
+#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0 none == false
+
+-- (b'') Positive: canonical `IxCCAiur.IxVM.verify` root accepted by default AND with matching explicit override;
+-- non-default root accepted with matching explicit override; mismatching override & missing `env.consts` REJECTED!
+#guard resolveExpectedCutoverRootAddress expectedCertifiedRootName none == some canonicalIxvmVerifyRootAddress
+#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  (some canonicalIxvmVerifyRootAddress) == true
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName none == true
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
+  (some canonicalIxvmVerifyRootAddress) == true
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
+  (some f47FrontendParseAddr) == true
+-- Negative: mismatching explicit override rejected
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
+  (some f47AcceptAllAddr) == false
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
+  (some f47AcceptAllAddr) == false
+-- Negative: canonical root absent from `env.consts` rejected
+#guard checkSrcEnvRootAddress {} (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  (some canonicalIxvmVerifyRootAddress) == false
+#guard checkSrcEnvRootIdentity { metadata := mkSingleNameMeta expectedCertifiedRootName }
+  [expectedCertifiedRootName] (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  expectedCertifiedRootName none == false
+
+-- Universal negative controls on `checkTypedLinkedBindingsAllowlist` (Wave 18 Finding 47):
+theorem checkTypedLinkedBindingsAllowlist_rejects_nonCanonical_byAddress
+    (l : Driver.TypedLinked) (al? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (fs : Schedule.FnSchedule)
+    (hMem : (addr, fs) ∈ l.resolvedSched.byAddress)
+    (hIntr : fs.intrinsic = some "ixvm.prim.int_add")
+    (hNonCan : isCanonicalCertifiedBindingPin addr .primIntAdd = false) :
+    checkTypedLinkedBindingsAllowlist l al? = false := by
+  cases h : checkTypedLinkedBindingsAllowlist l al? with
+  | false => rfl
+  | true =>
+    have hp := checkTypedLinkedBindingsAllowlist_sound h
+    obtain ⟨k, hks, hcan, _⟩ := hp.2.1 (addr, fs) hMem "ixvm.prim.int_add" hIntr
+    have hk : k = .primIntAdd := by
+      have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k
+      rw [hks] at h1
+      exact Option.some.inj h1.symm
+    subst hk
+    rw [hNonCan] at hcan
+    cases hcan
+
+theorem checkTypedLinkedBindingsAllowlist_rejects_unpinned_blake3Hash
+    (l : Driver.TypedLinked) (al? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (fs : Schedule.FnSchedule)
+    (hMem : (addr, fs) ∈ l.resolvedSched.byAddress)
+    (hIntr : fs.intrinsic = some "blake3.hash") :
+    checkTypedLinkedBindingsAllowlist l al? = false := by
+  cases h : checkTypedLinkedBindingsAllowlist l al? with
+  | false => rfl
+  | true =>
+    have hp := checkTypedLinkedBindingsAllowlist_sound h
+    obtain ⟨k, hks, hcan, _⟩ := hp.2.1 (addr, fs) hMem "blake3.hash" hIntr
+    have hk : k = .blake3Hash := by
+      have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k
+      rw [hks] at h1
+      exact Option.some.inj h1.symm
+    subst hk
+    simp [isCanonicalCertifiedBindingPin, certifiedBindingCanonicalAddress?,
+      certifiedBindingCanonicalAddressHex?] at hcan
 
 -- Wave 16 Finding 5B: `GeneralCertifiedReport.mandatoryOk` enforces `fuelFloor55Ok`
 private def f5bPassingGeneral : GeneralCertifiedReport :=
@@ -5392,5 +5847,13 @@ end AllowlistHardeningTests
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedCutoverChecks_fusedStream_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkFrontPureVerifyRootAddress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkFrontPureVerifyRootAddress_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkFrontPureVerifyRootName_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkFrontPureVerifyRootName_sound
 
 end IxCC.AiurBackend.CertifiedBuild

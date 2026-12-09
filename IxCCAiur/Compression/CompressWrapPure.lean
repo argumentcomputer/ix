@@ -1725,6 +1725,7 @@ def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
     let maxOpen := maxOpeningsAcrossHeights distinctHs logBlowup logDegrees prepOpt prepIndices pinning 0
     let kCol := tensorNumChallenges maxW
     let kOpen := tensorNumChallenges maxOpen
+    if kCol + kOpen ≥ 33 then 0 else
     let colRes := sampleExtN { input := inp0, output := .nil } kCol
     if colRes.ok == 0 then 0 else
     let openRes := sampleExtN colRes.state kOpen
@@ -2212,190 +2213,1539 @@ def lastAcc : ExtGlList → ExtGl
   | .cons _ rest => lastAcc rest
 termination_by structural xs => xs
 
-/-! ### Batch Row Bounds & MEMSEG Closure Checks (`StarkVerifier.lean` lines 682-941) -/
+/-! ### Batch Row Bounds, AdmissionSpec Parity & MEMSEG Closure Checks (`StarkVerifier.lean`) -/
 
 structure NatPair where
   fst : Nat
   snd : Nat
   deriving BEq, DecidableEq, Repr
 
+@[circuit_noinline]
+def natInList (xs : NatList) (target : Nat) : Nat :=
+  match xs with
+  | .nil => 0
+  | .cons x rest => if x == target then 1 else natInList rest target
+termination_by structural xs
+
+@[circuit_noinline]
+def natListLookup (xs : NatList) : Nat → Nat
+  | 0 => match xs with | .nil => 0 | .cons x _ => x
+  | idx + 1 => match xs with | .nil => 0 | .cons _ rest => natListLookup rest idx
+termination_by structural idx => idx
+
+@[circuit_inline]
+def priorNat (xs : NatList) (n child : Nat) : Nat :=
+  if child < n then natListLookup xs (n - 1 - child) else 0
+
 @[circuit_inline]
 def romLanesOf (w : Nat) : Nat :=
   if w ≤ 4 then 8 else if w ≤ 12 then 4 else 1
 
+/-! #### Pure Monomorphic ADTs Mirroring `StarkVerifier.lean` `AdmissionSpec` Parity -/
+
+structure AffTerm where
+  col : Nat
+  coeff : Nat
+  deriving BEq, DecidableEq, Repr
+
+inductive AffTermList where
+  | nil
+  | cons (hd : AffTerm) (tl : AffTermList)
+  deriving BEq, DecidableEq, Repr
+
 @[circuit_noinline]
-def lookupMemsegWidth (nodes : SysNodeList) (lk : SysLookup) : NatPair :=
-  match lk.args with
-  | .cons a0 (.cons a1 (.cons _ .nil)) =>
-    match sysNodeLookup nodes a0, sysNodeLookup nodes a1 with
-    | .const 16, .const w => { fst := 1, snd := w }
-    | _, _ => { fst := 0, snd := 0 }
+def affTermListLen : AffTermList → Nat
+  | .nil => 0
+  | .cons _ rest => 1 + affTermListLen rest
+termination_by structural xs => xs
+
+inductive OptAff where
+  | none
+  | some (c : Nat) (ts : AffTermList)
+  deriving BEq, DecidableEq, Repr
+
+inductive OptAffList where
+  | nil
+  | cons (hd : OptAff) (tl : OptAffList)
+  deriving BEq, DecidableEq, Repr
+
+structure AffNode where
+  c : Nat
+  ts : AffTermList
+  deriving BEq, DecidableEq, Repr
+
+inductive AffNodeList where
+  | nil
+  | cons (hd : AffNode) (tl : AffNodeList)
+  deriving BEq, DecidableEq, Repr
+
+structure FieldPair where
+  fst : Nat
+  snd : Nat
+  deriving BEq, DecidableEq, Repr
+
+inductive FieldPairList where
+  | nil
+  | cons (hd : FieldPair) (tl : FieldPairList)
+  deriving BEq, DecidableEq, Repr
+
+structure TagEq where
+  xCol : Nat
+  uCol : Nat
+  val : Nat
+  deriving BEq, DecidableEq, Repr
+
+inductive TagEqList where
+  | nil
+  | cons (hd : TagEq) (tl : TagEqList)
+  deriving BEq, DecidableEq, Repr
+
+structure ExclEdge where
+  uCol : Nat
+  cols : NatList
+  deriving BEq, DecidableEq, Repr
+
+inductive ExclEdgeList where
+  | nil
+  | cons (hd : ExclEdge) (tl : ExclEdgeList)
+  deriving BEq, DecidableEq, Repr
+
+structure ZwoAff where
+  sCol : Nat
+  c : Nat
+  ts : AffTermList
+  deriving BEq, DecidableEq, Repr
+
+inductive ZwoAffList where
+  | nil
+  | cons (hd : ZwoAff) (tl : ZwoAffList)
+  deriving BEq, DecidableEq, Repr
+
+structure TripleZero where
+  f0 : AffNode
+  f1 : AffNode
+  f2 : AffNode
+  deriving BEq, DecidableEq, Repr
+
+inductive TripleZeroList where
+  | nil
+  | cons (hd : TripleZero) (tl : TripleZeroList)
+  deriving BEq, DecidableEq, Repr
+
+structure BoolFacts where
+  zvars : NatList
+  vbool : NatList
+  zwo : FieldPairList
+  disj : FieldPairList
+  zaffs : ZwoAffList
+  deriving BEq, DecidableEq, Repr
+
+structure Clique where
+  cols : NatList
+  maxCoeff : Nat
+  deriving BEq, DecidableEq, Repr
+
+inductive CliqueList where
+  | nil
+  | cons (hd : Clique) (tl : CliqueList)
+  deriving BEq, DecidableEq, Repr
+
+structure NegBucket where
+  posCol : Nat
+  placed : NatList
+  deriving BEq, DecidableEq, Repr
+
+inductive NegBucketList where
+  | nil
+  | cons (hd : NegBucket) (tl : NegBucketList)
+  deriving BEq, DecidableEq, Repr
+
+structure AffTermsAddOut where
+  ok : Nat
+  terms : AffTermList
+  deriving BEq, DecidableEq, Repr
+
+structure AffColsOut where
+  ok : Nat
+  cols : NatList
+  deriving BEq, DecidableEq, Repr
+
+structure AffVarConstOut where
+  ok : Nat
+  col : Nat
+  val : Nat
+  deriving BEq, DecidableEq, Repr
+
+structure CollectMulOut where
+  ok : Nat
+  count : Nat
+  factors : AffNodeList
+  deriving BEq, DecidableEq, Repr
+
+structure PairDirState where
+  vbool : NatList
+  zwo : FieldPairList
+  disj : FieldPairList
+  zaffs : ZwoAffList
+  excls : ExclEdgeList
+  tags : TagEqList
+  deriving BEq, DecidableEq, Repr
+
+structure PairState where
+  zvars : NatList
+  vbool : NatList
+  zwo : FieldPairList
+  disj : FieldPairList
+  zaffs : ZwoAffList
+  excls : ExclEdgeList
+  tags : TagEqList
+  deriving BEq, DecidableEq, Repr
+
+structure ScanZerosState where
+  zvars : NatList
+  vbool : NatList
+  zwo : FieldPairList
+  disj : FieldPairList
+  zaffs : ZwoAffList
+  excls : ExclEdgeList
+  tags : TagEqList
+  lins : AffNodeList
+  triples : TripleZeroList
+  deriving BEq, DecidableEq, Repr
+
+structure SplitLinSbOut where
+  ok : Nat
+  posCol : Nat
+  negs : NatList
+  deriving BEq, DecidableEq, Repr
+
+structure LiftLinsOut where
+  zwo : FieldPairList
+  disj : FieldPairList
+  deriving BEq, DecidableEq, Repr
+
+structure PartitionAffOut where
+  ok : Nat
+  posTerms : AffTermList
+  negCols : NatList
+  posSmall : Nat
+  deriving BEq, DecidableEq, Repr
+
+structure PlaceNegOut where
+  ok : Nat
+  buckets : NegBucketList
+  deriving BEq, DecidableEq, Repr
+
+@[circuit_inline]
+def fieldLeU24 (x : Nat) : Nat :=
+  if x ≤ 16777216 then 1 else 0
+
+@[circuit_inline]
+def fieldLt16 (x : Nat) : Nat :=
+  if x < 16 then 1 else 0
+
+@[circuit_inline]
+def fieldLe64 (x : Nat) : Nat :=
+  if x ≤ 64 then 1 else 0
+
+@[circuit_inline]
+def fieldIsNegLe64 (x : Nat) : NatPair :=
+  let d := glNeg x
+  if d != 0 && d ≤ 64 then { fst := 1, snd := d } else { fst := 0, snd := 0 }
+
+/-- Exact `if sendSum ≤ 2^24 then 0 else ceil(sendSum / 2^24)` for `sendSum < 2^40`
+(`StarkVerifier::overflow_weight_of`). -/
+@[circuit_inline]
+def overflowWeightOf (sendSum : Nat) : Nat :=
+  if sendSum ≤ 16777216 then 0
+  else (sendSum + 16777215) / 16777216
+
+@[circuit_noinline]
+def pairInList (ps : FieldPairList) (a b : Nat) : Nat :=
+  match ps with
+  | .nil => 0
+  | .cons p rest => if p.fst == a && p.snd == b then 1 else pairInList rest a b
+termination_by structural ps
+
+@[circuit_inline]
+def addFieldUniq (xs : NatList) (x : Nat) : NatList :=
+  if natInList xs x == 1 then xs else .cons x xs
+
+@[circuit_inline]
+def addPairUniq (ps : FieldPairList) (a b : Nat) : FieldPairList :=
+  if pairInList ps a b == 1 then ps else .cons { fst := a, snd := b } ps
+
+@[circuit_noinline]
+def affTermsScaleNonzero (ts : AffTermList) (s : Nat) : AffTermList :=
+  match ts with
+  | .nil => .nil
+  | .cons t rest => .cons { col := t.col, coeff := glMul t.coeff s } (affTermsScaleNonzero rest s)
+termination_by structural ts
+
+@[circuit_inline]
+def affTermsScale (ts : AffTermList) (s : Nat) : AffTermList :=
+  if glIsZero s == 1 then .nil else affTermsScaleNonzero ts s
+
+@[circuit_noinline]
+def affTermsAddFuel (fuel : Nat) (a b : AffTermList) (rem : Nat) : AffTermsAddOut :=
+  match a, b with
+  | .nil, .nil => { ok := 1, terms := .nil }
+  | .nil, .cons tb br =>
+    match fuel, rem with
+    | 0, _ => { ok := 0, terms := .nil }
+    | _, 0 => { ok := 0, terms := .nil }
+    | fuel' + 1, rem' + 1 =>
+      let r := affTermsAddFuel fuel' .nil br rem'
+      { ok := r.ok, terms := .cons tb r.terms }
+  | .cons ta ar, .nil =>
+    match fuel, rem with
+    | 0, _ => { ok := 0, terms := .nil }
+    | _, 0 => { ok := 0, terms := .nil }
+    | fuel' + 1, rem' + 1 =>
+      let r := affTermsAddFuel fuel' ar .nil rem'
+      { ok := r.ok, terms := .cons ta r.terms }
+  | .cons ta ar, .cons tb br =>
+    match fuel, rem with
+    | 0, _ => { ok := 0, terms := .nil }
+    | _, 0 => { ok := 0, terms := .nil }
+    | fuel' + 1, rem' + 1 =>
+      if ta.col == tb.col then
+        let sv := glAdd ta.coeff tb.coeff
+        if glIsZero sv == 1 then affTermsAddFuel fuel' ar br (rem' + 1)
+        else
+          let r := affTermsAddFuel fuel' ar br rem'
+          { ok := r.ok, terms := .cons { col := ta.col, coeff := sv } r.terms }
+      else if ta.col < tb.col then
+        let r := affTermsAddFuel fuel' ar (.cons tb br) rem'
+        { ok := r.ok, terms := .cons ta r.terms }
+      else
+        let r := affTermsAddFuel fuel' (.cons ta ar) br rem'
+        { ok := r.ok, terms := .cons tb r.terms }
+termination_by structural fuel
+
+@[circuit_inline]
+def affTermsAdd (a b : AffTermList) (rem : Nat) : AffTermsAddOut :=
+  affTermsAddFuel (affTermListLen a + affTermListLen b) a b rem
+
+@[circuit_noinline]
+def affTermsEq (a b : AffTermList) : Nat :=
+  match a, b with
+  | .nil, .nil => 1
+  | .cons ta ar, .cons tb br =>
+    if ta.col == tb.col && glEq ta.coeff tb.coeff == 1 then affTermsEq ar br else 0
+  | _, _ => 0
+termination_by structural a
+
+@[circuit_inline]
+def affEqUpToSign (ca : Nat) (ta : AffTermList) (cb : Nat) (tb : AffTermList) : Nat :=
+  if glEq ca cb == 1 && affTermsEq ta tb == 1 then 1
+  else if glIsZero (glAdd ca cb) == 1 && affTermsEq ta (affTermsScale tb (glNeg 1)) == 1 then 1
+  else 0
+
+@[circuit_noinline]
+def optAffListLookup (xs : OptAffList) : Nat → OptAff
+  | 0 => match xs with | .nil => .none | .cons x _ => x
+  | idx + 1 => match xs with | .nil => .none | .cons _ rest => optAffListLookup rest idx
+termination_by structural idx => idx
+
+@[circuit_inline]
+def priorAff (xs : OptAffList) (n child : Nat) : OptAff :=
+  if child < n then optAffListLookup xs (n - 1 - child) else .none
+
+@[circuit_inline]
+def affAsConst (oa : OptAff) : NatPair :=
+  match oa with
+  | .some c .nil => { fst := 1, snd := c }
+  | _ => { fst := 0, snd := 0 }
+
+/-- Bottom-up affine normal-form table over `Main` current columns (`StarkVerifier::build_affs`). -/
+@[circuit_noinline]
+def buildAffs (nodes : SysNodeList) (acc : OptAffList) (idx : Nat) : OptAffList :=
+  match nodes with
+  | .nil => acc
+  | .cons nd rest =>
+    let cur : OptAff := match nd with
+      | .const c => .some c .nil
+      | .var src off col =>
+        if src == 1 && off == 0 then .some 0 (.cons { col := col, coeff := 1 } .nil) else .none
+      | .neg a =>
+        match priorAff acc idx a with
+        | .some ca ta => .some (glNeg ca) (affTermsScale ta (glNeg 1))
+        | .none => .none
+      | .add a b =>
+        match priorAff acc idx a, priorAff acc idx b with
+        | .some ca ta, .some cb tb =>
+          let r := affTermsAdd ta tb 128
+          if r.ok == 1 then .some (glAdd ca cb) r.terms else .none
+        | _, _ => .none
+      | .sub a b =>
+        match priorAff acc idx a, priorAff acc idx b with
+        | .some ca ta, .some cb tb =>
+          let r := affTermsAdd ta (affTermsScale tb (glNeg 1)) 128
+          if r.ok == 1 then .some (glSub ca cb) r.terms else .none
+        | _, _ => .none
+      | .mul a b =>
+        let oa := priorAff acc idx a
+        let ob := priorAff acc idx b
+        let ca := affAsConst oa
+        if ca.fst == 1 then
+          match ob with
+          | .some cb tb => .some (glMul ca.snd cb) (affTermsScale tb ca.snd)
+          | .none => .none
+        else
+          let cb := affAsConst ob
+          if cb.fst == 1 then
+            match oa with
+            | .some ca2 ta => .some (glMul ca2 cb.snd) (affTermsScale ta cb.snd)
+            | .none => .none
+          else .none
+      | _ => .none
+    buildAffs rest (.cons cur acc) (idx + 1)
+termination_by structural nodes
+
+@[circuit_inline]
+def nodeIsConstEq (affsRev : OptAffList) (nc id target : Nat) : Nat :=
+  let r := affAsConst (priorAff affsRev nc id)
+  if r.fst == 1 && glEq r.snd target == 1 then 1 else 0
+
+@[circuit_inline]
+def affIsMainPlusConst (oa : OptAff) (col k : Nat) : Nat :=
+  match oa with
+  | .some c (.cons t0 .nil) =>
+    if glEq c k == 1 && t0.col == col && glEq t0.coeff 1 == 1 then 1 else 0
+  | _ => 0
+
+@[circuit_inline]
+def affIsNegMain (oa : OptAff) (col : Nat) : Nat :=
+  match oa with
+  | .some c (.cons t0 .nil) =>
+    if glIsZero c == 1 && t0.col == col && glIsZero (glAdd t0.coeff 1) == 1 then 1 else 0
+  | _ => 0
+
+@[circuit_noinline]
+def affTermsMatchActives (ts : AffTermList) (stride l lanes : Nat) : Nat :=
+  match ts with
+  | .nil => if l == lanes then 1 else 0
+  | .cons t0 rest =>
+    if l == lanes then 0
+    else if t0.col == 2 + l * stride && glEq t0.coeff 1 == 1 then
+      affTermsMatchActives rest stride (l + 1) lanes
+    else 0
+termination_by structural ts
+
+@[circuit_inline]
+def affIsBasePlusActives (oa : OptAff) (stride lanes : Nat) : Nat :=
+  match oa with
+  | .some c (.cons t0 rest) =>
+    if glIsZero c == 1 && t0.col == 0 && glEq t0.coeff 1 == 1 then
+      affTermsMatchActives rest stride 0 lanes
+    else 0
+  | _ => 0
+
+@[circuit_noinline]
+def findMemsegCandW (affsRev : OptAffList) (nc : Nat) (lks : SysLookupList) : NatPair :=
+  match lks with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons lk rest =>
+    let hit : NatPair := match lk.args with
+      | .cons a0 (.cons a1 (.cons _ .nil)) =>
+        let r0 := affAsConst (priorAff affsRev nc a0)
+        let r1 := affAsConst (priorAff affsRev nc a1)
+        if r0.fst == 1 && r1.fst == 1 && glEq r0.snd 16 == 1 then { fst := 1, snd := r1.snd }
+        else { fst := 0, snd := 0 }
+      | _ => { fst := 0, snd := 0 }
+    if hit.fst == 1 then hit else findMemsegCandW affsRev nc rest
+termination_by structural lks
+
+@[circuit_noinline]
+def romPayloadMatch (affsRev : OptAffList) (nc : Nat) (args : NatList) (col : Nat) : Nat → Nat
+  | 0 => match args with | .nil => 1 | _ => 0
+  | rem + 1 =>
+    match args with
+    | .cons a rest =>
+      if affIsMainPlusConst (priorAff affsRev nc a) col 0 == 1 then
+        romPayloadMatch affsRev nc rest (col + 1) rem
+      else 0
+    | .nil => 0
+termination_by structural rem => rem
+
+@[circuit_noinline]
+def hasLookupRomPull (affsRev : OptAffList) (nc : Nat) (lks : SysLookupList)
+    (countCol w baseCol addrOff payloadCol : Nat) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest =>
+    let hit :=
+      if affIsNegMain (priorAff affsRev nc lk.multNode) countCol == 1 then
+        match lk.args with
+        | .cons a0 (.cons a1 (.cons a2 r3)) =>
+          if nodeIsConstEq affsRev nc a0 2 == 1 &&
+             nodeIsConstEq affsRev nc a1 w == 1 &&
+             affIsMainPlusConst (priorAff affsRev nc a2) baseCol addrOff == 1 then
+            romPayloadMatch affsRev nc r3 payloadCol w
+          else 0
+        | _ => 0
+      else 0
+    if hit == 1 then 1 else hasLookupRomPull affsRev nc rest countCol w baseCol addrOff payloadCol
+termination_by structural lks
+
+@[circuit_noinline]
+def hasLookupMemseg (affsRev : OptAffList) (nc : Nat) (lks : SysLookupList)
+    (isPull activeCol w addrCol stride lanes : Nat) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest =>
+    let mOk :=
+      if isPull == 0 then affIsMainPlusConst (priorAff affsRev nc lk.multNode) activeCol 0
+      else affIsNegMain (priorAff affsRev nc lk.multNode) activeCol
+    let hit :=
+      if mOk == 1 then
+        match lk.args with
+        | .cons a0 (.cons a1 (.cons a2 .nil)) =>
+          let a2Ok :=
+            if isPull == 0 then affIsMainPlusConst (priorAff affsRev nc a2) addrCol 0
+            else if lanes == 1 then affIsMainPlusConst (priorAff affsRev nc a2) addrCol 1
+            else affIsBasePlusActives (priorAff affsRev nc a2) stride lanes
+          if nodeIsConstEq affsRev nc a0 16 == 1 &&
+             nodeIsConstEq affsRev nc a1 w == 1 && a2Ok == 1 then 1 else 0
+        | _ => 0
+      else 0
+    if hit == 1 then 1 else hasLookupMemseg affsRev nc rest isPull activeCol w addrCol stride lanes
+termination_by structural lks
+
+@[circuit_noinline]
+def checkVecRomLookups (affsRev : OptAffList) (nc : Nat) (lks : SysLookupList)
+    (w stride l : Nat) : Nat → Nat
+  | 0 => 1
+  | rem + 1 =>
+    let cCol := 1 + l * stride
+    let pCol := 1 + l * stride + 2
+    if hasLookupRomPull affsRev nc lks cCol w 0 l pCol == 1 then
+      checkVecRomLookups affsRev nc lks w stride (l + 1) rem
+    else 0
+termination_by structural rem => rem
+
+@[circuit_inline]
+def affIsVarUpToSign (oa : OptAff) (col : Nat) : Nat :=
+  match oa with
+  | .some c (.cons t0 .nil) =>
+    if glIsZero c == 1 && t0.col == col &&
+       (glEq t0.coeff 1 == 1 || glIsZero (glAdd t0.coeff 1) == 1) then 1 else 0
+  | _ => 0
+
+@[circuit_inline]
+def affIsOneMinusVarUpToSign (oa : OptAff) (col : Nat) : Nat :=
+  match oa with
+  | .some c (.cons t0 .nil) =>
+    if t0.col == col &&
+       ((glEq c 1 == 1 && glIsZero (glAdd t0.coeff 1) == 1) ||
+        (glIsZero (glAdd c 1) == 1 && glEq t0.coeff 1 == 1)) then 1 else 0
+  | _ => 0
+
+@[circuit_inline]
+def nodeIsMainNextCol (nodes : SysNodeList) (id expCol : Nat) : Nat :=
+  match sysNodeLookup nodes id with
+  | .var src off col => if src == 1 && off == 1 && col == expCol then 1 else 0
+  | _ => 0
+
+@[circuit_inline]
+def nodeIsAddrStep (nodes : SysNodeList) (affsRev : OptAffList) (nc id addrCol step : Nat) : Nat :=
+  let id2 := match sysNodeLookup nodes id with
+    | .neg inner => inner
+    | _ => id
+  match sysNodeLookup nodes id2 with
+  | .sub a b =>
+    let c1 := match sysNodeLookup nodes a with
+      | .sub x y =>
+        if nodeIsMainNextCol nodes x addrCol == 1 &&
+           affIsMainPlusConst (priorAff affsRev nc y) addrCol 0 == 1 &&
+           nodeIsConstEq affsRev nc b step == 1 then 1 else 0
+      | _ => 0
+    if c1 == 1 then 1
+    else if nodeIsMainNextCol nodes a addrCol == 1 &&
+            affIsMainPlusConst (priorAff affsRev nc b) addrCol step == 1 then 1
+    else if affIsMainPlusConst (priorAff affsRev nc a) addrCol step == 1 &&
+            nodeIsMainNextCol nodes b addrCol == 1 then 1
+    else 0
+  | _ => 0
+
+@[circuit_inline]
+def nodeIsTransAndNext (nodes : SysNodeList) (id actCol : Nat) : Nat :=
+  let id2 := match sysNodeLookup nodes id with
+    | .neg inner => inner
+    | _ => id
+  match sysNodeLookup nodes id2 with
+  | .mul a b =>
+    let m1 := match sysNodeLookup nodes a with
+      | .isTransition =>
+        match sysNodeLookup nodes b with
+        | .var src off col => if src == 1 && off == 1 && col == actCol then 1 else 0
+        | .neg inner => nodeIsMainNextCol nodes inner actCol
+        | _ => 0
+      | _ => 0
+    if m1 == 1 then 1
+    else match sysNodeLookup nodes b with
+      | .isTransition =>
+        match sysNodeLookup nodes a with
+        | .var src off col => if src == 1 && off == 1 && col == actCol then 1 else 0
+        | .neg inner => nodeIsMainNextCol nodes inner actCol
+        | _ => 0
+      | _ => 0
+  | _ => 0
+
+@[circuit_noinline]
+def hasZeroRomEq (nodes : SysNodeList) (affsRev : OptAffList) (nc : Nat) (zeros : NatList)
+    (kind c1 c2 k : Nat) : Nat :=
+  match zeros with
+  | .nil => 0
+  | .cons z rest =>
+    let z2 := match sysNodeLookup nodes z with
+      | .neg inner => inner
+      | _ => z
+    let hit := match sysNodeLookup nodes z2 with
+      | .mul a b =>
+        if kind == 0 then
+          let oa := priorAff affsRev nc a
+          let ob := priorAff affsRev nc b
+          if (affIsVarUpToSign oa c1 == 1 && affIsOneMinusVarUpToSign ob c2 == 1) ||
+             (affIsVarUpToSign ob c1 == 1 && affIsOneMinusVarUpToSign oa c2 == 1) then 1 else 0
+        else if kind == 1 then
+          if (nodeIsTransAndNext nodes a c1 == 1 && affIsOneMinusVarUpToSign (priorAff affsRev nc b) c2 == 1) ||
+             (nodeIsTransAndNext nodes b c1 == 1 && affIsOneMinusVarUpToSign (priorAff affsRev nc a) c2 == 1) then 1 else 0
+        else
+          if (nodeIsTransAndNext nodes a c1 == 1 && nodeIsAddrStep nodes affsRev nc b c2 k == 1) ||
+             (nodeIsTransAndNext nodes b c1 == 1 && nodeIsAddrStep nodes affsRev nc a c2 k == 1) then 1 else 0
+      | _ => 0
+    if hit == 1 then 1 else hasZeroRomEq nodes affsRev nc rest kind c1 c2 k
+termination_by structural zeros
+
+@[circuit_noinline]
+def checkVecRomZeros (nodes : SysNodeList) (affsRev : OptAffList) (nc : Nat) (zeros : NatList)
+    (stride l : Nat) : Nat → Nat
+  | 0 => 1
+  | rem + 1 =>
+    let cCol := 1 + l * stride
+    let aCol := 2 + l * stride
+    let okLane :=
+      hasZeroRomEq nodes affsRev nc zeros 0 aCol aCol 0 == 1 &&
+      hasZeroRomEq nodes affsRev nc zeros 0 cCol aCol 0 == 1
+    let okPref :=
+      if rem == 0 then true
+      else hasZeroRomEq nodes affsRev nc zeros 0 (2 + (l + 1) * stride) aCol 0 == 1
+    if okLane && okPref then checkVecRomZeros nodes affsRev nc zeros stride (l + 1) rem else 0
+termination_by structural rem => rem
+
+/-- Exact canonical segmented `<ROM:w>` verifier (`StarkVerifier::circuit_memseg_width`,
+`AdmissionSpec.circuitMemsegWidth?`). -/
+@[circuit_noinline]
+def circuitMemsegWidth (circ : SysCircuit) (affsRev : OptAffList) : NatPair :=
+  let lcount := sysLookupListLen circ.lookups
+  let zcount := natListLen circ.zeros
+  if circ.prepHeight != 0 || circ.prepWidth != 0 || lcount ≤ 2 || zcount ≤ 3 then { fst := 0, snd := 0 }
+  else
+    let cand := findMemsegCandW affsRev circ.nodeCount circ.lookups
+    if cand.fst == 0 then { fst := 0, snd := 0 }
+    else
+      let w := cand.snd
+      let lanes := if lcount == 3 then 1 else romLanesOf w
+      let stride := w + 2
+      if lcount != lanes + 2 || circ.mainWidth != 1 + lanes * stride then { fst := 0, snd := 0 }
+      else if lanes == 1 then
+        let lksOk :=
+          hasLookupRomPull affsRev circ.nodeCount circ.lookups 0 w 2 0 3 == 1 &&
+          hasLookupMemseg affsRev circ.nodeCount circ.lookups 0 1 w 2 stride 1 == 1 &&
+          hasLookupMemseg affsRev circ.nodeCount circ.lookups 1 1 w 2 stride 1 == 1
+        let zsOk :=
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 0 1 1 0 == 1 &&
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 0 0 1 0 == 1 &&
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 1 1 1 0 == 1 &&
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 2 1 2 1 == 1
+        if lksOk && zsOk then { fst := 1, snd := w } else { fst := 0, snd := 0 }
+      else
+        let lksOk :=
+          checkVecRomLookups affsRev circ.nodeCount circ.lookups w stride 0 lanes == 1 &&
+          hasLookupMemseg affsRev circ.nodeCount circ.lookups 0 2 w 0 stride lanes == 1 &&
+          hasLookupMemseg affsRev circ.nodeCount circ.lookups 1 2 w 0 stride lanes == 1
+        let lastAct := 2 + (lanes - 1) * stride
+        let zsOk :=
+          checkVecRomZeros circ.nodes affsRev circ.nodeCount circ.zeros stride 0 lanes == 1 &&
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 1 2 lastAct 0 == 1 &&
+          hasZeroRomEq circ.nodes affsRev circ.nodeCount circ.zeros 2 2 0 lanes == 1
+        if lksOk && zsOk then { fst := 1, snd := w } else { fst := 0, snd := 0 }
+
+/-! #### Sound In-Circuit Boolean / Non-Negative Prover (`StarkVerifier::build_bool_facts`, `node_nonneg_ub`) -/
+
+@[circuit_inline]
+def affSingleVar (c : Nat) (ts : AffTermList) : NatPair :=
+  if glIsZero c == 1 then
+    match ts with
+    | .cons t0 .nil =>
+      if glEq t0.coeff 1 == 1 || glIsZero (glAdd t0.coeff 1) == 1 then { fst := 1, snd := t0.col }
+      else { fst := 0, snd := 0 }
+    | _ => { fst := 0, snd := 0 }
+  else { fst := 0, snd := 0 }
+
+@[circuit_inline]
+def affOneMinusVar (c : Nat) (ts : AffTermList) : NatPair :=
+  match ts with
+  | .cons t0 .nil =>
+    if (glEq c 1 == 1 && glIsZero (glAdd t0.coeff 1) == 1) ||
+       (glIsZero (glAdd c 1) == 1 && glEq t0.coeff 1 == 1) then { fst := 1, snd := t0.col }
+    else { fst := 0, snd := 0 }
   | _ => { fst := 0, snd := 0 }
 
 @[circuit_noinline]
-def circuitMemsegWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
-  match lks with
-  | .nil => { fst := 0, snd := 0 }
-  | .cons lk rest =>
-    let r := lookupMemsegWidth nodes lk
-    if r.fst == 1 then r else circuitMemsegWidth nodes rest
-termination_by structural lks
+def affUniformVars (ts : AffTermList) (expV : Nat) : AffColsOut :=
+  match ts with
+  | .nil => { ok := 1, cols := .nil }
+  | .cons t rest =>
+    if glEq t.coeff expV == 1 then
+      let r := affUniformVars rest expV
+      { ok := r.ok, cols := .cons t.col r.cols }
+    else { ok := 0, cols := .nil }
+termination_by structural ts
+
+@[circuit_inline]
+def affUniformCols (c : Nat) (ts : AffTermList) : AffColsOut :=
+  if glIsZero c == 1 then
+    match ts with
+    | .cons t0 _ =>
+      if glEq t0.coeff 1 == 1 || glIsZero (glAdd t0.coeff 1) == 1 then affUniformVars ts t0.coeff
+      else { ok := 0, cols := .nil }
+    | .nil => { ok := 0, cols := .nil }
+  else { ok := 0, cols := .nil }
+
+@[circuit_inline]
+def affVarMinusConst (c : Nat) (ts : AffTermList) : AffVarConstOut :=
+  match ts with
+  | .cons t0 .nil =>
+    if glEq t0.coeff 1 == 1 then { ok := 1, col := t0.col, val := glNeg c }
+    else if glIsZero (glAdd t0.coeff 1) == 1 then { ok := 1, col := t0.col, val := c }
+    else { ok := 0, col := 0, val := 0 }
+  | _ => { ok := 0, col := 0, val := 0 }
 
 @[circuit_noinline]
-def lookupIsCallPull (nodes : SysNodeList) (lk : SysLookup) : Nat :=
-  match lk.args with
-  | .cons a0 _ =>
-    match sysNodeLookup nodes a0 with
-    | .const ch =>
-      if ch == 1 || ch == 2 then
-        match sysNodeLookup nodes lk.multNode with
-        | .neg inner =>
-          match sysNodeLookup nodes inner with
-          | .var 1 0 _ => 1
-          | _ => 0
-        | _ => 0
-      else 0
-    | _ => 0
-  | .nil => 0
+def affDropTerm (ts : AffTermList) (u uCoeff : Nat) : AffTermsAddOut :=
+  match ts with
+  | .nil => { ok := 0, terms := .nil }
+  | .cons t rest =>
+    if t.col == u && glEq t.coeff uCoeff == 1 then { ok := 1, terms := rest }
+    else
+      let r := affDropTerm rest u uCoeff
+      { ok := r.ok, terms := .cons t r.terms }
+termination_by structural ts
 
 @[circuit_noinline]
-def circuitCallPulls (nodes : SysNodeList) (lks : SysLookupList) : Nat :=
-  match lks with
-  | .nil => 0
-  | .cons lk rest => lookupIsCallPull nodes lk + circuitCallPulls nodes rest
-termination_by structural lks
-
-/-- True iff `nodes[id]` is a negated multiplicity expression (`Neg _` or `Sub (Const 0) _`,
-matching `StarkVerifier::node_is_neg_mult`). -/
-@[circuit_noinline]
-def nodeIsNegMult (nodes : SysNodeList) (id : Nat) : Bool :=
-  match sysNodeLookup nodes id with
-  | .neg _ => true
-  | .sub z _ =>
-    match sysNodeLookup nodes z with
-    | .const c => c == 0
-    | _ => false
-  | _ => false
-
-/-- Extract `{ fst := 1, snd := w }` if `lk` is an unsegmented `ROM = 2` receive pull
-(`Neg(_)` or `Sub(Const(0), _)` multiplicity, `args = [Const(2), Const(w), ...]`,
-`args.len == w + 3`), matching `StarkVerifier::lookup_rom_pull_width`. -/
-@[circuit_noinline]
-def lookupRomPullWidth (nodes : SysNodeList) (lk : SysLookup) : NatPair :=
-  if !nodeIsNegMult nodes lk.multNode then { fst := 0, snd := 0 }
-  else
-    match lk.args with
-    | .cons a0 (.cons a1 (.cons _ r3)) =>
-      match sysNodeLookup nodes a0, sysNodeLookup nodes a1 with
-      | .const c0, .const w =>
-        if c0 == 2 && w + 3 == 3 + natListLen r3 then { fst := 1, snd := w }
-        else { fst := 0, snd := 0 }
-      | _, _ => { fst := 0, snd := 0 }
-    | _ => { fst := 0, snd := 0 }
+def affNodesAppend (a b : AffNodeList) : AffNodeList :=
+  match a with
+  | .nil => b
+  | .cons x rest => .cons x (affNodesAppend rest b)
+termination_by structural a
 
 @[circuit_noinline]
-def circuitUnsegRomWidthRest (nodes : SysNodeList) (lks : SysLookupList) (w : Nat) : Nat :=
-  match lks with
+def collectMulFactors (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList) (id : Nat) :
+    Nat → CollectMulOut
+  | 0 =>
+    match priorAff affsRev nc id with
+    | .some c ts => { ok := 1, count := 1, factors := .cons { c := c, ts := ts } .nil }
+    | .none => { ok := 0, count := 0, factors := .nil }
+  | fuel' + 1 =>
+    match priorAff affsRev nc id with
+    | .some c ts => { ok := 1, count := 1, factors := .cons { c := c, ts := ts } .nil }
+    | .none =>
+      match sysNodeLookup nodes id with
+      | .neg a => collectMulFactors nodes nc affsRev a fuel'
+      | .mul a b =>
+        let r1 := collectMulFactors nodes nc affsRev a fuel'
+        if r1.ok == 1 then
+          let r2 := collectMulFactors nodes nc affsRev b fuel'
+          if r2.ok == 1 then
+            let tot := r1.count + r2.count
+            if tot < 4 then { ok := 1, count := tot, factors := affNodesAppend r1.factors r2.factors }
+            else { ok := 0, count := 0, factors := .nil }
+          else { ok := 0, count := 0, factors := .nil }
+        else { ok := 0, count := 0, factors := .nil }
+      | _ => { ok := 0, count := 0, factors := .nil }
+termination_by structural fuel => fuel
+
+@[circuit_inline]
+def processPairDir (ca : Nat) (ta : AffTermList) (cb : Nat) (tb : AffTermList)
+    (st : PairDirState) : PairDirState :=
+  let om := affOneMinusVar ca ta
+  let svB := affSingleVar cb tb
+  let zwo1 := if om.fst == 1 && svB.fst == 1 then addPairUniq st.zwo om.snd svB.snd else st.zwo
+  let zaffs1 :=
+    if om.fst == 1 && svB.fst == 0 && glIsZero cb == 1 then
+      match tb with
+      | .nil => st.zaffs
+      | _ => .cons { sCol := om.snd, c := cb, ts := tb } st.zaffs
+    else st.zaffs
+  let svA := affSingleVar ca ta
+  let omB := affOneMinusVar cb tb
+  let vbool1 :=
+    if svA.fst == 1 && omB.fst == 1 && svA.snd == omB.snd then addFieldUniq st.vbool svA.snd
+    else st.vbool
+  let disj1 :=
+    if svA.fst == 1 && svB.fst == 1 && svA.snd != svB.snd then addPairUniq st.disj svA.snd svB.snd
+    else st.disj
+  let excls1 :=
+    if svA.fst == 1 then
+      let u := svA.snd
+      let uc := affUniformCols cb tb
+      let e1 := if uc.ok == 1 then .cons { uCol := u, cols := uc.cols } st.excls else st.excls
+      if glEq cb 1 == 1 || glIsZero (glAdd cb 1) == 1 then
+        let dr := affDropTerm tb u (glNeg cb)
+        if dr.ok == 1 then
+          let ur := affUniformCols 0 dr.terms
+          if ur.ok == 1 then .cons { uCol := u, cols := ur.cols } e1 else e1
+        else e1
+      else e1
+    else st.excls
+  let tags1 :=
+    if svA.fst == 1 then
+      let tv := affVarMinusConst cb tb
+      if tv.ok == 1 then .cons { xCol := tv.col, uCol := svA.snd, val := tv.val } st.tags
+      else st.tags
+    else st.tags
+  { vbool := vbool1, zwo := zwo1, disj := disj1, zaffs := zaffs1, excls := excls1, tags := tags1 }
+
+@[circuit_inline]
+def processPair (a b : AffNode) (st : PairState) : PairState :=
+  let svA := affSingleVar a.c a.ts
+  let zvars1 :=
+    if svA.fst == 1 && affEqUpToSign a.c a.ts b.c b.ts == 1 then addFieldUniq st.zvars svA.snd
+    else st.zvars
+  let d0 : PairDirState :=
+    { vbool := st.vbool, zwo := st.zwo, disj := st.disj
+      zaffs := st.zaffs, excls := st.excls, tags := st.tags }
+  let d1 := processPairDir a.c a.ts b.c b.ts d0
+  let d2 := processPairDir b.c b.ts a.c a.ts d1
+  { zvars := zvars1, vbool := d2.vbool, zwo := d2.zwo, disj := d2.disj
+    zaffs := d2.zaffs, excls := d2.excls, tags := d2.tags }
+
+@[circuit_noinline]
+def scanZerosFacts (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
+    (zeros : NatList) (st : ScanZerosState) : ScanZerosState :=
+  match zeros with
+  | .nil => st
+  | .cons z rest =>
+    let r := collectMulFactors nodes nc affsRev z 8
+    if r.ok == 0 then scanZerosFacts nodes nc affsRev rest st
+    else if r.count == 1 then
+      match r.factors with
+      | .cons f0 _ =>
+        let sv := affSingleVar f0.c f0.ts
+        let zv1 := if sv.fst == 1 then addFieldUniq st.zvars sv.snd else st.zvars
+        let ln1 := if sv.fst == 0 then .cons f0 st.lins else st.lins
+        scanZerosFacts nodes nc affsRev rest { st with zvars := zv1, lins := ln1 }
+      | .nil => scanZerosFacts nodes nc affsRev rest st
+    else if r.count == 2 then
+      match r.factors with
+      | .cons f0 (.cons f1 _) =>
+        let p := processPair f0 f1
+          { zvars := st.zvars, vbool := st.vbool, zwo := st.zwo, disj := st.disj
+            zaffs := st.zaffs, excls := st.excls, tags := st.tags }
+        scanZerosFacts nodes nc affsRev rest
+          { zvars := p.zvars, vbool := p.vbool, zwo := p.zwo, disj := p.disj
+            zaffs := p.zaffs, excls := p.excls, tags := p.tags
+            lins := st.lins, triples := st.triples }
+      | _ => scanZerosFacts nodes nc affsRev rest st
+    else if r.count == 3 then
+      match r.factors with
+      | .cons f0 (.cons f1 (.cons f2 _)) =>
+        let tr1 := TripleZeroList.cons { f0 := f0, f1 := f1, f2 := f2 } st.triples
+        scanZerosFacts nodes nc affsRev rest { st with triples := tr1 }
+      | _ => scanZerosFacts nodes nc affsRev rest st
+    else scanZerosFacts nodes nc affsRev rest st
+termination_by structural zeros
+
+@[circuit_noinline]
+def zwoStepInner (zwoScan : FieldPairList) (s p : Nat) (acc : FieldPairList) : FieldPairList :=
+  match zwoScan with
+  | .nil => acc
+  | .cons pr rest =>
+    let acc1 := if pr.fst == p && s != pr.snd then addPairUniq acc s pr.snd else acc
+    zwoStepInner rest s p acc1
+termination_by structural zwoScan
+
+@[circuit_noinline]
+def zwoStep (rem zwoAll acc : FieldPairList) : FieldPairList :=
+  match rem with
+  | .nil => acc
+  | .cons pr rest => zwoStep rest zwoAll (zwoStepInner zwoAll pr.fst pr.snd acc)
+termination_by structural rem
+
+@[circuit_noinline]
+def zwoClose (zwo : FieldPairList) : Nat → FieldPairList
+  | 0 => zwo
+  | rounds + 1 => zwoClose (zwoStep zwo zwo zwo) rounds
+termination_by structural rounds => rounds
+
+@[circuit_noinline]
+def affTermsZwo (ts : AffTermList) (s : Nat) (zwo : FieldPairList) : Nat :=
+  match ts with
   | .nil => 1
+  | .cons t rest =>
+    if t.col == s || pairInList zwo s t.col == 1 then affTermsZwo rest s zwo else 0
+termination_by structural ts
+
+@[circuit_inline]
+def affVanishesAt (a : AffNode) (s : Nat) (zwo : FieldPairList) : Nat :=
+  if glIsZero a.c == 1 && affTermsZwo a.ts s zwo == 1 then 1 else 0
+
+@[circuit_inline]
+def tryLiftTriplePerm (sf af bf : AffNode) (st : PairState) : PairState :=
+  let sv := affSingleVar sf.c sf.ts
+  if sv.fst == 1 && natInList st.vbool sv.snd == 1 &&
+     (affVanishesAt af sv.snd st.zwo == 1 || affVanishesAt bf sv.snd st.zwo == 1) then
+    processPair af bf st
+  else st
+
+@[circuit_noinline]
+def liftTriples (triples : TripleZeroList) (st : PairState) : PairState :=
+  match triples with
+  | .nil => st
+  | .cons tr rest =>
+    let s1 := tryLiftTriplePerm tr.f0 tr.f1 tr.f2 st
+    let s2 := tryLiftTriplePerm tr.f1 tr.f0 tr.f2 s1
+    let s3 := tryLiftTriplePerm tr.f2 tr.f0 tr.f1 s2
+    liftTriples rest s3
+termination_by structural triples
+
+@[circuit_noinline]
+def allInList (xs set : NatList) : Nat :=
+  match xs with
+  | .nil => 1
+  | .cons x rest => if natInList set x == 1 then allInList rest set else 0
+termination_by structural xs
+
+@[circuit_noinline]
+def addPairsWith (u : Nat) (vs : NatList) (disj : FieldPairList) : FieldPairList :=
+  match vs with
+  | .nil => disj
+  | .cons v rest =>
+    let d1 := if u == v then disj else addPairUniq disj u v
+    addPairsWith u rest d1
+termination_by structural vs
+
+@[circuit_noinline]
+def addCliquePairs (vs : NatList) (disj : FieldPairList) : FieldPairList :=
+  match vs with
+  | .nil => disj
+  | .cons v rest => addCliquePairs rest (addPairsWith v rest disj)
+termination_by structural vs
+
+@[circuit_noinline]
+def addZwoList (s : Nat) (vs : NatList) (zwo : FieldPairList) : FieldPairList :=
+  match vs with
+  | .nil => zwo
+  | .cons v rest => addZwoList s rest (addPairUniq zwo s v)
+termination_by structural vs
+
+@[circuit_noinline]
+def splitLinSb (ts : AffTermList) (posCnt posCol : Nat) (negs vbool : NatList) : SplitLinSbOut :=
+  match ts with
+  | .nil => { ok := if posCnt == 1 then 1 else 0, posCol := posCol, negs := negs }
+  | .cons t rest =>
+    if natInList vbool t.col == 0 then { ok := 0, posCol := 0, negs := .nil }
+    else if glEq t.coeff 1 == 1 then
+      if posCnt == 0 then splitLinSb rest 1 t.col negs vbool
+      else { ok := 0, posCol := 0, negs := .nil }
+    else if glIsZero (glAdd t.coeff 1) == 1 then
+      splitLinSb rest posCnt posCol (.cons t.col negs) vbool
+    else { ok := 0, posCol := 0, negs := .nil }
+termination_by structural ts
+
+@[circuit_noinline]
+def liftLins (lins : AffNodeList) (vbool : NatList)
+    (zwo disj : FieldPairList) : LiftLinsOut :=
+  match lins with
+  | .nil => { zwo := zwo, disj := disj }
+  | .cons ln rest =>
+    let step : LiftLinsOut :=
+      if glEq ln.c 1 == 1 || glIsZero (glAdd ln.c 1) == 1 then
+        let u := affUniformVars ln.ts (glNeg ln.c)
+        if u.ok == 1 && allInList u.cols vbool == 1 then
+          { zwo := zwo, disj := addCliquePairs u.cols disj }
+        else { zwo := zwo, disj := disj }
+      else if glIsZero ln.c == 1 then
+        let r1 := splitLinSb ln.ts 0 0 .nil vbool
+        if r1.ok == 1 then
+          { zwo := addZwoList r1.posCol r1.negs zwo, disj := addCliquePairs r1.negs disj }
+        else
+          let r2 := splitLinSb (affTermsScale ln.ts (glNeg 1)) 0 0 .nil vbool
+          if r2.ok == 1 then
+            { zwo := addZwoList r2.posCol r2.negs zwo, disj := addCliquePairs r2.negs disj }
+          else { zwo := zwo, disj := disj }
+      else { zwo := zwo, disj := disj }
+    liftLins rest vbool step.zwo step.disj
+termination_by structural lins
+
+@[circuit_noinline]
+def liftExcls (excls : ExclEdgeList) (vbool : NatList) (disj : FieldPairList) : FieldPairList :=
+  match excls with
+  | .nil => disj
+  | .cons ex rest =>
+    let d1 :=
+      if natInList vbool ex.uCol == 1 && allInList ex.cols vbool == 1 then
+        addPairsWith ex.uCol ex.cols disj
+      else disj
+    liftExcls rest vbool d1
+termination_by structural excls
+
+@[circuit_noinline]
+def liftTagsInner (x1 u1 v1 : Nat) (rest : TagEqList) (vbool : NatList)
+    (disj : FieldPairList) : FieldPairList :=
+  match rest with
+  | .nil => disj
+  | .cons tg tail =>
+    let d1 :=
+      if x1 == tg.xCol && u1 != tg.uCol && glEq v1 tg.val == 0 && natInList vbool tg.uCol == 1 then
+        addPairUniq disj u1 tg.uCol
+      else disj
+    liftTagsInner x1 u1 v1 tail vbool d1
+termination_by structural rest
+
+@[circuit_noinline]
+def liftTags (tags : TagEqList) (vbool : NatList) (disj : FieldPairList) : FieldPairList :=
+  match tags with
+  | .nil => disj
+  | .cons tg rest =>
+    let d1 :=
+      if natInList vbool tg.uCol == 1 then liftTagsInner tg.xCol tg.uCol tg.val rest vbool disj
+      else disj
+    liftTags rest vbool d1
+termination_by structural tags
+
+/-- Sound boolean/disjointness fact extractor (`StarkVerifier::build_bool_facts`). -/
+@[circuit_noinline]
+def buildBoolFacts (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
+    (affsRev : OptAffList) : BoolFacts :=
+  let s0 := scanZerosFacts nodes nc affsRev zeros
+    { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil
+      zaffs := .nil, excls := .nil, tags := .nil, lins := .nil, triples := .nil }
+  let zw1 := zwoClose s0.zwo 4
+  let p2 := liftTriples s0.triples
+    { zvars := s0.zvars, vbool := s0.vbool, zwo := zw1, disj := s0.disj
+      zaffs := s0.zaffs, excls := s0.excls, tags := s0.tags }
+  let l3 := liftLins s0.lins p2.vbool p2.zwo p2.disj
+  let zw4 := zwoClose l3.zwo 2
+  let dj4 := liftExcls p2.excls p2.vbool l3.disj
+  let dj5 := liftTags p2.tags p2.vbool dj4
+  { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj5, zaffs := p2.zaffs }
+
+@[circuit_noinline]
+def collectAncestors (zwo : FieldPairList) (vbool : NatList) (col : Nat) (acc : NatList) : NatList :=
+  match zwo with
+  | .nil => acc
+  | .cons pr rest =>
+    let acc1 :=
+      if pr.snd == col && natInList vbool pr.fst == 1 then addFieldUniq acc pr.fst else acc
+    collectAncestors rest vbool col acc1
+termination_by structural zwo
+
+@[circuit_noinline]
+def ancDisjOne (a : Nat) (bs : NatList) (disj : FieldPairList) : Nat :=
+  match bs with
+  | .nil => 0
+  | .cons b rest =>
+    if pairInList disj a b == 1 || pairInList disj b a == 1 then 1 else ancDisjOne a rest disj
+termination_by structural bs
+
+@[circuit_noinline]
+def ancDisjLists (as_ bs : NatList) (disj : FieldPairList) : Nat :=
+  match as_ with
+  | .nil => 0
+  | .cons a rest => if ancDisjOne a bs disj == 1 then 1 else ancDisjLists rest bs disj
+termination_by structural as_
+
+@[circuit_inline]
+def varsDisjoint (facts : BoolFacts) (u v : Nat) : Nat :=
+  if u == v then 0
+  else
+    let au := collectAncestors facts.zwo facts.vbool u (.cons u .nil)
+    let av := collectAncestors facts.zwo facts.vbool v (.cons v .nil)
+    ancDisjLists au av facts.disj
+
+@[circuit_noinline]
+def allDisjWith (facts : BoolFacts) (col : Nat) (cols : NatList) : Nat :=
+  match cols with
+  | .nil => 1
+  | .cons c rest => if varsDisjoint facts col c == 1 then allDisjWith facts col rest else 0
+termination_by structural cols
+
+@[circuit_noinline]
+def allPairsDisjoint (facts : BoolFacts) (xs : NatList) : Nat :=
+  match xs with
+  | .nil => 1
+  | .cons x rest => if allDisjWith facts x rest == 1 then allPairsDisjoint facts rest else 0
+termination_by structural xs
+
+@[circuit_noinline]
+def affDropZeros (ts : AffTermList) (zvars : NatList) : AffTermList :=
+  match ts with
+  | .nil => .nil
+  | .cons t rest =>
+    if natInList zvars t.col == 1 then affDropZeros rest zvars
+    else .cons t (affDropZeros rest zvars)
+termination_by structural ts
+
+@[circuit_noinline]
+def pushCopies (col : Nat) : Nat → NatList → NatList
+  | 0, tail => tail
+  | rem + 1, tail => .cons col (pushCopies col rem tail)
+termination_by structural rem => rem
+
+@[circuit_noinline]
+def partitionAffTerms (ts : AffTermList) (vbool : NatList) : PartitionAffOut :=
+  match ts with
+  | .nil => { ok := 1, posTerms := .nil, negCols := .nil, posSmall := 1 }
+  | .cons t rest =>
+    if natInList vbool t.col == 0 then { ok := 0, posTerms := .nil, negCols := .nil, posSmall := 0 }
+    else
+      let r := partitionAffTerms rest vbool
+      if r.ok == 0 then { ok := 0, posTerms := .nil, negCols := .nil, posSmall := 0 }
+      else if glIsZero t.coeff == 0 && fieldLeU24 t.coeff == 1 then
+        let sm := if fieldLe64 t.coeff == 1 && r.posSmall == 1 then 1 else 0
+        { ok := 1, posTerms := .cons t r.posTerms, negCols := r.negCols, posSmall := sm }
+      else
+        let ng := fieldIsNegLe64 t.coeff
+        if ng.fst == 1 then
+          { ok := 1, posTerms := r.posTerms, negCols := pushCopies t.col ng.snd r.negCols
+            posSmall := r.posSmall }
+        else { ok := 0, posTerms := .nil, negCols := .nil, posSmall := 0 }
+termination_by structural ts
+
+@[circuit_noinline]
+def insertClique (facts : BoolFacts) (cliques : CliqueList) (col coeff : Nat) : CliqueList :=
+  match cliques with
+  | .nil => .cons { cols := .cons col .nil, maxCoeff := coeff } .nil
+  | .cons cl rest =>
+    if allDisjWith facts col cl.cols == 1 then
+      let mc := if cl.maxCoeff < coeff then coeff else cl.maxCoeff
+      .cons { cols := .cons col cl.cols, maxCoeff := mc } rest
+    else .cons cl (insertClique facts rest col coeff)
+termination_by structural cliques
+
+@[circuit_noinline]
+def buildCliques (facts : BoolFacts) (posTerms : AffTermList) (cliques : CliqueList) : CliqueList :=
+  match posTerms with
+  | .nil => cliques
+  | .cons t rest => buildCliques facts rest (insertClique facts cliques t.col t.coeff)
+termination_by structural posTerms
+
+@[circuit_noinline]
+def sumCliquesUb (cliques : CliqueList) (acc : Nat) : NatPair :=
+  match cliques with
+  | .nil => { fst := fieldLeU24 acc, snd := acc }
+  | .cons cl rest =>
+    let s := acc + cl.maxCoeff
+    if fieldLeU24 s == 1 then sumCliquesUb rest s else { fst := 0, snd := 0 }
+termination_by structural cliques
+
+@[circuit_noinline]
+def pushBuckets (col : Nat) : Nat → NegBucketList → NegBucketList
+  | 0, tail => tail
+  | rem + 1, tail => .cons { posCol := col, placed := .nil } (pushBuckets col rem tail)
+termination_by structural rem => rem
+
+@[circuit_noinline]
+def expandPosBuckets (posTerms : AffTermList) : NegBucketList :=
+  match posTerms with
+  | .nil => .nil
+  | .cons t rest => pushBuckets t.col t.coeff (expandPosBuckets rest)
+termination_by structural posTerms
+
+@[circuit_noinline]
+def placeNegInBuckets (facts : BoolFacts) (zwo : FieldPairList) (buckets : NegBucketList)
+    (n : Nat) : PlaceNegOut :=
+  match buckets with
+  | .nil => { ok := 0, buckets := .nil }
+  | .cons bk rest =>
+    let dom := n == bk.posCol || pairInList zwo bk.posCol n == 1
+    if dom && allDisjWith facts n bk.placed == 1 then
+      { ok := 1, buckets := .cons { posCol := bk.posCol, placed := .cons n bk.placed } rest }
+    else
+      let r := placeNegInBuckets facts zwo rest n
+      { ok := r.ok, buckets := .cons bk r.buckets }
+termination_by structural buckets
+
+@[circuit_noinline]
+def matchAllNegs (facts : BoolFacts) (zwo : FieldPairList) (buckets : NegBucketList)
+    (negs : NatList) : Nat :=
+  match negs with
+  | .nil => 1
+  | .cons n rest =>
+    let r := placeNegInBuckets facts zwo buckets n
+    if r.ok == 1 then matchAllNegs facts zwo r.buckets rest else 0
+termination_by structural negs
+
+@[circuit_noinline]
+def hasZwoAff (zaffs : ZwoAffList) (s c : Nat) (ts : AffTermList) : Nat :=
+  match zaffs with
+  | .nil => 0
+  | .cons za rest =>
+    if za.sCol == s && affEqUpToSign c ts za.c za.ts == 1 then 1
+    else hasZwoAff rest s c ts
+termination_by structural zaffs
+
+@[circuit_noinline]
+def affNonnegUb (facts : BoolFacts) (c : Nat) (ts : AffTermList) : NatPair :=
+  let ts1 := affDropZeros ts facts.zvars
+  match ts1 with
+  | .nil =>
+    let ok := fieldLeU24 c
+    { fst := ok, snd := if ok == 1 then c else 0 }
+  | .cons _ _ =>
+    let p := partitionAffTerms ts1 facts.vbool
+    if p.ok == 0 || fieldLeU24 c == 0 then { fst := 0, snd := 0 }
+    else
+      let cliques := buildCliques facts p.posTerms .nil
+      let cu := sumCliquesUb cliques c
+      if cu.fst == 0 then { fst := 0, snd := 0 }
+      else
+        match p.negCols with
+        | .nil => { fst := 1, snd := cu.snd }
+        | .cons _ _ =>
+          if fieldLe64 c == 0 || p.posSmall == 0 then { fst := 0, snd := 0 }
+          else
+            let r1 :=
+              if glIsZero c == 1 then 0
+              else if natListLen p.negCols ≤ c then 1
+              else allPairsDisjoint facts p.negCols
+            if r1 == 1 then { fst := 1, snd := cu.snd }
+            else
+              let r2 :=
+                if glIsZero c == 1 then
+                  match p.posTerms with
+                  | .cons pt0 .nil =>
+                    if glEq pt0.coeff 1 == 1 &&
+                       hasZwoAff facts.zaffs pt0.col c ts1 == 1 &&
+                       allPairsDisjoint facts p.negCols == 1 then 1 else 0
+                  | _ => 0
+                else 0
+              if r2 == 1 then { fst := 1, snd := 1 }
+              else
+                let buckets := expandPosBuckets p.posTerms
+                let okM := matchAllNegs facts facts.zwo buckets p.negCols
+                { fst := okM, snd := if okM == 1 then cu.snd else 0 }
+
+/-- Sound bounded-fuel non-negative DAG evaluator (`StarkVerifier::node_nonneg_ub`). -/
+@[circuit_noinline]
+def nodeNonnegUb (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
+    (facts : BoolFacts) (id : Nat) : Nat → NatPair
+  | 0 =>
+    let affRes := match priorAff affsRev nc id with
+      | .some c ts => affNonnegUb facts c ts
+      | .none => { fst := 0, snd := 0 }
+    if affRes.fst == 1 then { fst := 1, snd := affRes.snd }
+    else { fst := 0, snd := 0 }
+  | fuel' + 1 =>
+    let affRes := match priorAff affsRev nc id with
+      | .some c ts => affNonnegUb facts c ts
+      | .none => { fst := 0, snd := 0 }
+    if affRes.fst == 1 then { fst := 1, snd := affRes.snd }
+    else
+      match sysNodeLookup nodes id with
+      | .add x y =>
+        let r1 := nodeNonnegUb nodes nc affsRev facts x fuel'
+        if r1.fst == 1 then
+          let r2 := nodeNonnegUb nodes nc affsRev facts y fuel'
+          let s := r1.snd + r2.snd
+          if r2.fst == 1 && fieldLeU24 s == 1 then { fst := 1, snd := s }
+          else { fst := 0, snd := 0 }
+        else { fst := 0, snd := 0 }
+      | .mul x y =>
+        let r1 := nodeNonnegUb nodes nc affsRev facts x fuel'
+        if r1.fst == 1 then
+          let r2 := nodeNonnegUb nodes nc affsRev facts y fuel'
+          let pr := r1.snd * r2.snd
+          if r2.fst == 1 && fieldLeU24 pr == 1 then { fst := 1, snd := pr }
+          else { fst := 0, snd := 0 }
+        else { fst := 0, snd := 0 }
+      | _ => { fst := 0, snd := 0 }
+termination_by structural fuel => fuel
+
+@[circuit_inline]
+def emptyBoolFacts : BoolFacts :=
+  { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil, zaffs := .nil }
+
+@[circuit_noinline]
+def nodeIsMainCur (nodes : SysNodeList) (id : Nat) : Nat :=
+  match sysNodeLookup nodes id with
+  | .var src off _ => if src == 1 && off == 0 then 1 else 0
+  | _ => 0
+
+@[circuit_noinline]
+def nodeIsNegMainCur (nodes : SysNodeList) (id : Nat) : Nat :=
+  match sysNodeLookup nodes id with
+  | .neg inner => nodeIsMainCur nodes inner
+  | _ => 0
+
+/-- Logical row weight from `CALL`/`ROM`/dynamic receive pulls + overflow
+(`0 => 1`, `1..=16 => w`, `>16 => 0`, `StarkVerifier::call_pull_weight`). -/
+@[circuit_inline]
+def callPullWeight (pulls : Nat) : Nat :=
+  if pulls == 0 then 1 else if pulls ≤ 16 then pulls else 0
+
+@[circuit_noinline]
+def circuitLanePullsLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList) (affsRev : OptAffList)
+    (lks : SysLookupList) (hasF : Nat) (facts : BoolFacts) (pulls sendSum : Nat) : NatPair :=
+  match lks with
+  | .nil => { fst := pulls, snd := sendSum }
   | .cons lk rest =>
-    let r := lookupRomPullWidth nodes lk
-    if r.fst == 1 && r.snd == w then circuitUnsegRomWidthRest nodes rest w else 0
+    let mc := affAsConst (priorAff affsRev nc lk.multNode)
+    if mc.fst == 1 && glIsZero mc.snd == 1 then
+      circuitLanePullsLoop nodes nc zeros affsRev rest hasF facts pulls sendSum
+    else
+      let skipCh := match lk.args with
+        | .cons a0 _ =>
+          let c0 := affAsConst (priorAff affsRev nc a0)
+          c0.fst == 1 && glEq c0.snd 1 == 0 && glEq c0.snd 2 == 0
+        | .nil => false
+      if skipCh then
+        circuitLanePullsLoop nodes nc zeros affsRev rest hasF facts pulls sendSum
+      else if mc.fst == 1 && glEq mc.snd 1 == 1 then
+        circuitLanePullsLoop nodes nc zeros affsRev rest hasF facts pulls (sendSum + 1)
+      else if nodeIsNegMainCur nodes lk.multNode == 1 then
+        circuitLanePullsLoop nodes nc zeros affsRev rest hasF facts (pulls + 1) sendSum
+      else
+        let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+        let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+        if nn.fst == 1 then
+          circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 pulls (sendSum + nn.snd)
+        else
+          circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 (pulls + 1) sendSum
 termination_by structural lks
 
-/-- Extract `{ fst := 1, snd := w }` iff `lks` is non-empty and every lookup is an unsegmented
-`ROM = 2` receive pull of width `w` (`StarkVerifier::circuit_unseg_rom_width`). -/
 @[circuit_noinline]
-def circuitUnsegRomWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
+def circuitUnsegRomLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList) (affsRev : OptAffList)
+    (lks : SysLookupList) (hasW curW hasF : Nat) (facts : BoolFacts) : NatPair :=
   match lks with
-  | .nil => { fst := 0, snd := 0 }
+  | .nil => { fst := hasW, snd := if hasW == 1 then curW else 0 }
   | .cons lk rest =>
-    let r := lookupRomPullWidth nodes lk
-    if r.fst == 1 then
-      if circuitUnsegRomWidthRest nodes rest r.snd == 1 then r else { fst := 0, snd := 0 }
-    else { fst := 0, snd := 0 }
+    let hdr : NatPair := match lk.args with
+      | .cons a0 (.cons a1 (.cons _ r3)) =>
+        let r0 := affAsConst (priorAff affsRev nc a0)
+        let r1 := affAsConst (priorAff affsRev nc a1)
+        let len := 3 + natListLen r3
+        if r0.fst == 1 && r1.fst == 1 && glEq r0.snd 2 == 1 &&
+           glEq (glAdd r1.snd 3) len == 1 then { fst := 1, snd := r1.snd }
+        else { fst := 0, snd := 0 }
+      | _ => { fst := 0, snd := 0 }
+    if hdr.fst == 0 || (hasW == 1 && hdr.snd != curW) then { fst := 0, snd := 0 }
+    else
+      let mc := affAsConst (priorAff affsRev nc lk.multNode)
+      if mc.fst == 1 && (glIsZero mc.snd == 1 || glEq mc.snd 1 == 1) then { fst := 0, snd := 0 }
+      else if nodeIsNegMainCur nodes lk.multNode == 1 then
+        circuitUnsegRomLoop nodes nc zeros affsRev rest 1 hdr.snd hasF facts
+      else
+        let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+        let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+        if nn.fst == 1 then { fst := 0, snd := 0 }
+        else circuitUnsegRomLoop nodes nc zeros affsRev rest 1 hdr.snd 1 f2
+termination_by structural lks
 
+/-- Exact per-circuit logical row weights (`StarkVerifier::circuit_row_weights`,
+`AdmissionSpec.circuitRowWeight`, F40 Part C: no `prepHeight ≠ 0` bypass). -/
 @[circuit_noinline]
 def circuitRowWeights (circuits : SysCircuitList) : NatList :=
   match circuits with
   | .nil => .nil
   | .cons c rest =>
-    let mw := circuitMemsegWidth c.nodes c.lookups
-    let wt :=
-      if mw.fst == 0 then
-        if c.prepHeight == 0 then
-          let pulls := circuitCallPulls c.nodes c.lookups
-          let wFn := if pulls == 0 then 1 else pulls
-          let rom := circuitUnsegRomWidth c.nodes c.lookups
-          if rom.fst == 1 then
-            let k := romLanesOf rom.snd
-            if c.mainWidth == 1 + k * (rom.snd + 2) then max k wFn else wFn
+    let wt := match c.lookups with
+      | .nil => 1
+      | .cons _ _ =>
+        let affsRev := buildAffs c.nodes .nil 0
+        let mw := circuitMemsegWidth c affsRev
+        if mw.fst == 1 then
+          let k := romLanesOf mw.snd
+          if sysLookupListLen c.lookups == k + 2 && c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
+        else
+          let lp := circuitLanePullsLoop c.nodes c.nodeCount c.zeros affsRev c.lookups 0 emptyBoolFacts 0 0
+          let raw := lp.fst + overflowWeightOf lp.snd
+          let wFn := callPullWeight raw
+          if c.prepHeight == 0 then
+            let ur := circuitUnsegRomLoop c.nodes c.nodeCount c.zeros affsRev c.lookups 0 0 0 emptyBoolFacts
+            if ur.fst == 1 then
+              let k := romLanesOf ur.snd
+              if sysLookupListLen c.lookups == k && c.mainWidth == 1 + k * (ur.snd + 2) then
+                if k < wFn then wFn else k
+              else wFn
+            else wFn
           else wFn
-        else 1
-      else
-        let k := romLanesOf mw.snd
-        if c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
     .cons wt (circuitRowWeights rest)
 termination_by structural circuits
 
-/-- Fail-closed `S7-02` lane-count cap (`pulls ≤ 16`) mirroring `StarkVerifier::call_pull_weight`. -/
+/-- Fail-closed lane-count cap (`pulls + overflowWeightOf sendSum ≤ 16`) mirroring
+`StarkVerifier::circuit_row_weights`'s `assert_eq!(Fields::is_zero(w_fn), 0)` (no `ph ≠ 0` bypass). -/
 @[circuit_noinline]
 def circuitCallPullsOk (circuits : SysCircuitList) : Nat :=
   match circuits with
   | .nil => 1
   | .cons c rest =>
-    let mw := circuitMemsegWidth c.nodes c.lookups
-    if mw.fst == 0 && c.prepHeight == 0 && circuitCallPulls c.nodes c.lookups > 16 then 0
-    else circuitCallPullsOk rest
+    match c.lookups with
+    | .nil => circuitCallPullsOk rest
+    | .cons _ _ =>
+      let affsRev := buildAffs c.nodes .nil 0
+      let mw := circuitMemsegWidth c affsRev
+      if mw.fst == 1 then circuitCallPullsOk rest
+      else
+        let lp := circuitLanePullsLoop c.nodes c.nodeCount c.zeros affsRev c.lookups 0 emptyBoolFacts 0 0
+        let raw := lp.fst + overflowWeightOf lp.snd
+        if callPullWeight raw == 0 then 0 else circuitCallPullsOk rest
 termination_by structural circuits
 
-/-- True iff `lk` is an unsegmented `ROM = 2` receive pull (`StarkVerifier::lookup_is_rom_pull`). -/
-@[circuit_inline]
-def lookupIsRomPull (nodes : SysNodeList) (lk : SysLookup) : Bool :=
-  (lookupRomPullWidth nodes lk).fst == 1
+/-- Bottom-up transitive `Main` (`src == 1`) reference table (`StarkVerifier::build_refs_main`). -/
+@[circuit_noinline]
+def buildRefsMain (nodes : SysNodeList) (acc : NatList) (idx : Nat) : NatList :=
+  match nodes with
+  | .nil => acc
+  | .cons nd rest =>
+    let r := match nd with
+      | .var src _ _ => if src == 1 then 1 else 0
+      | .add a b | .sub a b | .mul a b =>
+        if priorNat acc idx a == 1 || priorNat acc idx b == 1 then 1 else 0
+      | .neg a => priorNat acc idx a
+      | _ => 0
+    buildRefsMain rest (.cons r acc) (idx + 1)
+termination_by structural nodes
 
 @[circuit_noinline]
-def circuitHasRomPull (nodes : SysNodeList) : SysLookupList → Bool
-  | .nil => false
-  | .cons lk rest => lookupIsRomPull nodes lk || circuitHasRomPull nodes rest
-termination_by structural lks => lks
-
-/-- Bounded-fuel transitive `Main` (`src == 1`) reference check (`StarkVerifier::node_refs_main`). -/
-@[circuit_noinline]
-def nodeRefsMainFuel (nodes : SysNodeList) : Nat → Nat → Bool
-  | 0, _ => false
-  | fuel + 1, id =>
-    match sysNodeLookup nodes id with
-    | .var src _ _ => src == 1
-    | .add a b | .sub a b | .mul a b =>
-      nodeRefsMainFuel nodes fuel a || nodeRefsMainFuel nodes fuel b
-    | .neg a => nodeRefsMainFuel nodes fuel a
-    | _ => false
-termination_by structural fuel => fuel
-
-@[circuit_inline]
-def nodeRefsMain (nodes : SysNodeList) (id : Nat) : Bool :=
-  nodeRefsMainFuel nodes (id + 1) id
-
-@[circuit_noinline]
-def argsRefMain (nodes : SysNodeList) : NatList → Bool
-  | .nil => false
-  | .cons a rest => nodeRefsMain nodes a || argsRefMain nodes rest
+def argsRefMain (refsRev : NatList) (nc : Nat) : NatList → Nat
+  | .nil => 0
+  | .cons a rest => if priorNat refsRev nc a == 1 then 1 else argsRefMain refsRev nc rest
 termination_by structural args => args
 
 @[circuit_noinline]
-def lookupsRefMainArg (nodes : SysNodeList) : SysLookupList → Bool
-  | .nil => false
-  | .cons lk rest => argsRefMain nodes lk.args || lookupsRefMainArg nodes rest
+def lookupsRefMainArg (refsRev : NatList) (nc : Nat) : SysLookupList → Nat
+  | .nil => 0
+  | .cons lk rest =>
+    if argsRefMain refsRev nc lk.args == 1 then 1 else lookupsRefMainArg refsRev nc rest
 termination_by structural lks => lks
 
+/-- Forbidden `MEMSEG = 16` lookup detector on a non-canonical circuit
+(`StarkVerifier::circuit_forbidden_memseg_loop`, `AdmissionSpec.circuitHasForbiddenMemseg`). -/
+@[circuit_noinline]
+def circuitForbiddenMemsegLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
+    (affsRev : OptAffList) (lks : SysLookupList) (checkDyn hasF : Nat) (facts : BoolFacts) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest =>
+    let mc := affAsConst (priorAff affsRev nc lk.multNode)
+    if mc.fst == 1 && glIsZero mc.snd == 1 then
+      circuitForbiddenMemsegLoop nodes nc zeros affsRev rest checkDyn hasF facts
+    else
+      match lk.args with
+      | .nil => 1
+      | .cons a0 _ =>
+        let c0 := affAsConst (priorAff affsRev nc a0)
+        if c0.fst == 1 then
+          if glEq c0.snd 16 == 1 then 1
+          else circuitForbiddenMemsegLoop nodes nc zeros affsRev rest checkDyn hasF facts
+        else if checkDyn == 0 then
+          circuitForbiddenMemsegLoop nodes nc zeros affsRev rest checkDyn hasF facts
+        else
+          let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+          let ch := nodeNonnegUb nodes nc affsRev f2 a0 32
+          if ch.fst == 1 && fieldLt16 ch.snd == 1 then
+            circuitForbiddenMemsegLoop nodes nc zeros affsRev rest checkDyn 1 f2
+          else 1
+termination_by structural lks
+
+@[circuit_noinline]
+def sysHasCanonRom (circuits : SysCircuitList) : Nat :=
+  match circuits with
+  | .nil => 0
+  | .cons c rest =>
+    let hit := match c.lookups with
+      | .nil => 0
+      | .cons _ _ => (circuitMemsegWidth c (buildAffs c.nodes .nil 0)).fst
+    if hit == 1 then 1 else sysHasCanonRom rest
+termination_by structural circuits
+
+@[circuit_noinline]
+def sysHasForbiddenMemsegLoop (circuits : SysCircuitList) (checkDyn : Nat) : Nat :=
+  match circuits with
+  | .nil => 0
+  | .cons c rest =>
+    let bad := match c.lookups with
+      | .nil => 0
+      | .cons _ _ =>
+        let affsRev := buildAffs c.nodes .nil 0
+        if (circuitMemsegWidth c affsRev).fst == 1 then 0
+        else circuitForbiddenMemsegLoop c.nodes c.nodeCount c.zeros affsRev c.lookups
+          checkDyn 0 emptyBoolFacts
+    if bad == 1 then 1 else sysHasForbiddenMemsegLoop rest checkDyn
+termination_by structural circuits
+
+/-- Unconditional forbidden non-canonical `MEMSEG = 16` gate
+(`StarkVerifier::assert_no_forbidden_memseg`, `AdmissionSpec.systemHasForbiddenMemseg`, F58 + F59). -/
+@[circuit_noinline]
+def assertNoForbiddenMemseg (circuits : SysCircuitList) : Nat :=
+  let hasCanon := sysHasCanonRom circuits
+  if sysHasForbiddenMemsegLoop circuits hasCanon == 0 then 1 else 0
+
+@[circuit_noinline]
+def circuitUnsegRomLksLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
+    (affsRev : OptAffList) (lks : SysLookupList) (hasF : Nat) (facts : BoolFacts)
+    (romSendSum : Nat) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest =>
+    match lk.args with
+    | .nil => 1
+    | .cons a0 _ =>
+      let mc := affAsConst (priorAff affsRev nc lk.multNode)
+      if mc.fst == 1 && glIsZero mc.snd == 1 then
+        circuitUnsegRomLksLoop nodes nc zeros affsRev rest hasF facts romSendSum
+      else
+        let chAff := priorAff affsRev nc a0
+        let c0 := affAsConst chAff
+        if c0.fst == 1 && glEq c0.snd 2 == 0 then
+          circuitUnsegRomLksLoop nodes nc zeros affsRev rest hasF facts romSendSum
+        else if mc.fst == 1 && glEq mc.snd 1 == 1 then
+          let s1 := romSendSum + 1
+          if fieldLeU24 s1 == 1 then
+            circuitUnsegRomLksLoop nodes nc zeros affsRev rest hasF facts s1
+          else 1
+        else
+          let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+          let chIsBool :=
+            if c0.fst == 1 then false
+            else match chAff with
+              | .some cc ct =>
+                let b := affNonnegUb f2 cc ct
+                b.fst == 1 && (glIsZero b.snd == 1 || glEq b.snd 1 == 1)
+              | .none => false
+          if chIsBool then
+            circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 romSendSum
+          else
+            let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+            let s1 := romSendSum + nn.snd
+            if nn.fst == 1 && fieldLeU24 s1 == 1 then
+              circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 s1
+            else 1
+termination_by structural lks
+
 /-- True iff `c` is an unsegmented ROM or witness-valued fixed-address circuit
-(`StarkVerifier::circuit_has_unsegmented_rom`): no `MEMSEG = 16` boundary lookup, and EITHER
-a `ROM = 2` receive pull OR `prepHeight ≠ 0` with a lookup arg referencing a `Main` column. -/
+(`StarkVerifier::circuit_has_unsegmented_rom`, `AdmissionSpec.circuitHasUnsegmentedRomPull`). -/
 @[circuit_noinline]
 def circuitHasUnsegmentedRom (c : SysCircuit) : Bool :=
-  (circuitMemsegWidth c.nodes c.lookups).fst == 0 &&
-    (circuitHasRomPull c.nodes c.lookups ||
-      (c.prepHeight != 0 && lookupsRefMainArg c.nodes c.lookups))
+  match c.lookups with
+  | .nil => false
+  | .cons _ _ =>
+    let affsRev := buildAffs c.nodes .nil 0
+    if (circuitMemsegWidth c affsRev).fst == 1 then false
+    else
+      let prepMain :=
+        if c.prepHeight == 0 then 0
+        else lookupsRefMainArg (buildRefsMain c.nodes .nil 0) c.nodeCount c.lookups
+      if prepMain == 1 then true
+      else if circuitForbiddenMemsegLoop c.nodes c.nodeCount c.zeros affsRev c.lookups
+          1 0 emptyBoolFacts == 1 then true
+      else circuitUnsegRomLksLoop c.nodes c.nodeCount c.zeros affsRev c.lookups
+        0 emptyBoolFacts 0 == 1
 
 @[circuit_noinline]
 def sysHasUnsegmentedRom : SysCircuitList → Bool
@@ -2412,18 +3762,13 @@ def assertUnsegmentedRomShardsOk (circuits : SysCircuitList) (headers : ShardHea
   else 1
 
 @[circuit_noinline]
-def natInList (xs : NatList) (target : Nat) : Nat :=
-  match xs with
-  | .nil => 0
-  | .cons x rest => if x == target then 1 else natInList rest target
-termination_by structural xs
-
-@[circuit_noinline]
 def systemRomWidths (circuits : SysCircuitList) : NatList :=
   match circuits with
   | .nil => .nil
   | .cons c rest =>
-    let mw := circuitMemsegWidth c.nodes c.lookups
+    let mw : NatPair := match c.lookups with
+      | .nil => { fst := 0, snd := 0 }
+      | .cons _ _ => circuitMemsegWidth c (buildAffs c.nodes .nil 0)
     let tail := systemRomWidths rest
     if mw.fst == 1 then
       if natInList tail mw.snd == 1 then tail else .cons mw.snd tail
@@ -2944,19 +4289,63 @@ def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : Bu
     { fst := s.fst + t.fst, snd := s.snd + t.snd }
 termination_by structural headers
 
+/-- Budget-local tail-recursive `U64List` length, isolating `claimsStats`'s `BigNat` arithmetic
+from shared `u64ListLen`. -/
+@[circuit_noinline]
+def budgetU64ListLenAux (xs : U64List) (acc : Nat) : Nat :=
+  match xs with
+  | .nil => acc
+  | .cons _ rest => budgetU64ListLenAux rest (acc + 1)
+termination_by structural xs
+
+theorem budgetU64ListLenAux_eq : ∀ (xs : U64List) (acc : Nat),
+    budgetU64ListLenAux xs acc = u64ListLen xs + acc
+  | .nil, acc => by simp [budgetU64ListLenAux, u64ListLen]
+  | .cons _ rest, acc => by
+    simp only [budgetU64ListLenAux, u64ListLen, budgetU64ListLenAux_eq rest (acc + 1)]
+    omega
+
+/-- Total claim count and max claim length over one shard's claims (`StarkVerifier::claims_stats`). -/
+@[circuit_noinline]
+def claimsStats (claims : U64ListList) (count maxLen : Nat) : BudgetPair :=
+  match claims with
+  | .nil => { fst := count, snd := maxLen }
+  | .cons c rest =>
+    let cl := budgetU64ListLenAux c 0
+    let ml1 := if maxLen < cl then cl else maxLen
+    claimsStats rest (count + 1) ml1
+termination_by structural claims
+
+/-- Total claim count and max claim length over all shard headers (`StarkVerifier::headers_claims_stats`). -/
+@[circuit_noinline]
+def headersClaimsStats (headers : ShardHeaderList) (count maxLen : Nat) : BudgetPair :=
+  match headers with
+  | .nil => { fst := count, snd := maxLen }
+  | .cons h rest =>
+    let s := claimsStats h.claims count maxLen
+    headersClaimsStats rest s.fst s.snd
+termination_by structural headers
+
 /-- The row budgets of the key (`StarkVerifierOuterHop::assert_row_budget`,
-`StarkVerifier::assert_row_budget`, `Ix.Cert.MultiStark.circuitBudgetOk`) with configurable
-floor toggle (`enforceFloor = 1` enforces exact `L ∈ {5, 8, 10}` preset budgets via
-`rowsBudgetOfPreset`; `enforceFloor = 0` is strictly for synthetic mini-prover test fixtures). -/
+`StarkVerifier::assert_row_budget`, `Ix.Cert.MultiStark.circuitBudgetOk` + Vector C claim-count
+and claim-length accounting) with configurable floor toggle (`enforceFloor = 1` enforces exact
+`L ∈ {5, 8, 10}` preset budgets via `rowsBudgetOfPreset`; `enforceFloor = 0` is strictly for
+synthetic mini-prover test fixtures). -/
 @[circuit_noinline]
 def rowBudgetOkWithFloor (enforceFloor : Nat) (sys : SysKey) (headers : ShardHeaderList) : Nat :=
   let p := sys.params
+  let cs := headersClaimsStats headers 0 3
   let len := messageLenMax sys.circuits 3
+  let effLen := if len < cs.snd then cs.snd else len
+  let claimsBound := if cs.fst < 65536 then 65536 else cs.fst
+  let fixedItems := claimsBound + 131072
+  let s := batchBudgetRows sys.circuits headers
+  let beta0 := (s.snd + fixedItems) * 2
   if p.pinning == 1 then
-    let s := batchBudgetRows sys.circuits headers
     let budget := if enforceFloor == 0 then rowsBudgetNat else rowsBudgetOfPreset p.logBlowup p.numQueries
-    if budget == 0 || s.fst > budget || (s.snd + fixedItemsNat) * (2 * len) > shardRoundBudget then 0
+    if budget == 0 || s.fst > budget || beta0 > shardRoundBudget || beta0 * effLen > shardRoundBudget then 0
     else 1
+  else if beta0 > shardRoundBudget || beta0 * effLen > shardRoundBudget then 0
   else if shardHeaderListLen headers == 1 then 1
   else if checkPinningRule p == 0 then 0
   else
@@ -2968,8 +4357,8 @@ def rowBudgetOkWithFloor (enforceFloor : Nat) (sys : SysKey) (headers : ShardHea
       else 0
     if rows == 0 then 0
     else
-      let beta := (65536 * (rows * lookupsTotal sys.circuits + 1) + 131072) * 2
-      if beta > shardRoundBudget || beta * len > shardRoundBudget then 0 else 1
+      let beta := (65536 * (rows * lookupsTotal sys.circuits) + fixedItems) * 2
+      if beta > shardRoundBudget || beta * effLen > shardRoundBudget then 0 else 1
 
 /-- Production row-budget check enforcing exact `L ∈ {5, 8, 10}` preset budgets under pinning
 (`rowsBudgetOfPreset`) and `128`-bit UD + `L = 1` lookup bounds on multi-shard unpinned batches. -/
@@ -3102,6 +4491,7 @@ def verifyBatchWithFloor (enforceFloor : Nat) (sys : SysKey) (batch : BatchProof
   else if batchRowsOk (circuitRowWeights sys.circuits) batch.headers 0 == 0 then bad
   else if rowBudgetOkWithFloor enforceFloor sys batch.headers == 0 then bad
   else if assertClosurePairs batch.messages u64Zero u64Zero 0 == 0 then bad
+  else if assertNoForbiddenMemseg sys.circuits == 0 then bad
   else
     let romWidths := systemRomWidths sys.circuits
     let cw := assertClosureWidthsLoop batch.messages romWidths 0
@@ -4164,23 +5554,56 @@ attribute [circuit_split_fastpath]
   CompressWrapPure.frontierLevelFuel
   CompressWrapPure.finalizeBuckets
 
--- 14. `S7-01` K-lane logical row weighting (`circuitRowWeights`):
---     4-lane vectorized function chip -> 4, unsegmented 8-lane `<ROM:1>` -> 8,
---     preprocessed fixed table -> 1, segmented `<ROM:1>` -> 8.
+-- 14. `AdmissionSpec` parity: K-lane logical row weighting (`circuitRowWeights`), F40 Part C
+--     (no `ph ≠ 0` bypass!), canonical segmented `<ROM:1>`, and F58/F59 `assertNoForbiddenMemseg`.
+private def mkCanonRom1SingleLane : SysCircuit :=
+  -- Single-lane canonical segmented `<ROM:1>` (`mw = 4`, `lcount = 3`, `zcount = 4`):
+  -- cols: 0=count, 1=active, 2=addr, 3=payload; next: active_next(1), addr_next(2)
+  let nodes : SysNodeList :=
+    .cons (.const 1)                           -- 0: 1
+    (.cons (.const 2)                          -- 1: 2 (ROM tag)
+    (.cons (.const 16)                         -- 2: 16 (MEMSEG tag)
+    (.cons (.var 1 0 0)                        -- 3: count
+    (.cons (.var 1 0 1)                        -- 4: active
+    (.cons (.var 1 0 2)                        -- 5: addr
+    (.cons (.var 1 0 3)                        -- 6: payload
+    (.cons (.neg 3)                            -- 7: -count
+    (.cons (.neg 4)                            -- 8: -active
+    (.cons (.add 5 0)                          -- 9: addr + 1
+    (.cons (.sub 0 4)                          -- 10: 1 - active
+    (.cons (.mul 4 10)                         -- 11: active * (1 - active)
+    (.cons (.mul 3 10)                         -- 12: count * (1 - active)
+    (.cons .isTransition                       -- 13: IsTransition
+    (.cons (.var 1 1 1)                        -- 14: MainNext(active)
+    (.cons (.var 1 1 2)                        -- 15: MainNext(addr)
+    (.cons (.mul 13 14)                        -- 16: IsTransition * MainNext(active)
+    (.cons (.mul 16 10)                        -- 17: IsTransition * MainNext(active) * (1 - active)
+    (.cons (.sub 15 9)                         -- 18: MainNext(addr) - (addr + 1)
+    (.cons (.mul 16 18)                        -- 19: IsTransition * MainNext(active) * (MainNext(addr) - (addr + 1))
+      .nil)))))))))))))))))))
+  let lks : SysLookupList :=
+    .cons { multNode := 7, args := .cons 1 (.cons 0 (.cons 5 (.cons 6 .nil))) }
+    (.cons { multNode := 4, args := .cons 2 (.cons 0 (.cons 5 .nil)) }
+    (.cons { multNode := 8, args := .cons 2 (.cons 0 (.cons 9 .nil)) } .nil))
+  { nodes := nodes, nodeCount := 20,
+    zeros := .cons 11 (.cons 12 (.cons 17 (.cons 19 .nil))),
+    maxDegree := 3, lookups := lks, lookupGroupSize := 1,
+    mainWidth := 4, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
+
 #guard
   let nodes : SysNodeList :=
     .cons (.const 1) (.cons (.const 2) (.cons (.const 16)
       (.cons (.var 1 0 0) (.cons (.neg 3) .nil))))
   let callPull : SysLookup := { multNode := 4, args := .cons 0 .nil }
-  let callPush : SysLookup := { multNode := 3, args := .cons 0 .nil }
-  let romPull : SysLookup := { multNode := 4, args := .cons 1 .nil }
-  let memsegLk : SysLookup := { multNode := 3, args := .cons 2 (.cons 0 (.cons 3 .nil)) }
+  let callPushConst1 : SysLookup := { multNode := 0, args := .cons 0 .nil }
+  let romPull : SysLookup := { multNode := 4, args := .cons 1 (.cons 0 (.cons 3 (.cons 3 .nil))) }
+  let memsegSpoof : SysLookup := { multNode := 0, args := .cons 2 (.cons 0 (.cons 3 .nil)) }
   let mkCirc (lks : SysLookupList) (mw ph : Nat) : SysCircuit :=
     { nodes := nodes, nodeCount := 5, zeros := .nil, maxDegree := 3, lookups := lks,
       lookupGroupSize := 1, mainWidth := mw, prepWidth := if ph == 0 then 0 else 1,
       prepHeight := ph, stage2Width := 0 }
   let fn4Lks : SysLookupList :=
-    .cons callPull (.cons callPull (.cons callPull (.cons callPull (.cons callPush .nil))))
+    .cons callPull (.cons callPull (.cons callPull (.cons callPull (.cons callPushConst1 .nil))))
   let rom8Lks : SysLookupList :=
     .cons romPull (.cons romPull (.cons romPull (.cons romPull
       (.cons romPull (.cons romPull (.cons romPull (.cons romPull .nil)))))))
@@ -4188,9 +5611,15 @@ attribute [circuit_split_fastpath]
     .cons (mkCirc fn4Lks 16 0)
       (.cons (mkCirc rom8Lks 25 0)
         (.cons (mkCirc fn4Lks 16 256)
-          (.cons (mkCirc (.cons memsegLk .nil) 25 0) .nil)))
-  match circuitRowWeights circuits with
-  | .cons 4 (.cons 8 (.cons 1 (.cons 8 .nil))) => true
-  | _ => false
+          (.cons mkCanonRom1SingleLane .nil)))
+  let spoofCirc := mkCirc (.cons memsegSpoof .nil) 25 0
+  let dynCirc := mkCirc (.cons { multNode := 0, args := .cons 3 .nil } .nil) 4 0
+  (match circuitRowWeights circuits with
+   | .cons 4 (.cons 8 (.cons 4 (.cons 1 .nil))) => true
+   | _ => false) &&
+  (assertNoForbiddenMemseg circuits == 1) &&
+  (assertNoForbiddenMemseg (.cons spoofCirc .nil) == 0) &&
+  (assertNoForbiddenMemseg (.cons mkCanonRom1SingleLane (.cons dynCirc .nil)) == 0) &&
+  (assertNoForbiddenMemseg (.cons dynCirc .nil) == 1)
 
 end CompressWrapPure

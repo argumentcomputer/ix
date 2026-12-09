@@ -2,58 +2,61 @@ import IxCCAiur.Sq8IxVMCert
 
 /-! # Concrete Compiled-Artifact Witness Harness (`IxCCAiur.Sq8ConcreteArtifactWitness`)
 
-Closes **Gap P1-5 Part A** (concrete compiled-artifact certificate pinning & automatic
-discharge of decidable per-artifact arithmetic checks into `Sq8IxVMCert`):
+Closes **Gap P1-5 Part A** and **Wave 18 Finding 56** (live rotated Stage 2 concrete compiled-artifact
+certificate pinning & automatic discharge of decidable per-artifact arithmetic checks into
+`Sq8IxVMCert`, supporting both `ptrSlope = 0` and live `ptrSlope = 1, ptrSlack = 45,
+romDepth = 56264758772367360, romDepthPerRow = 102345, constFold = true, deadJpEraseEnabled = true`):
 
 1. **Section 1 — `ConcreteIxvmArtifactPin` & Fail-Closed Checker (`checkConcreteIxvmArtifactPin`):**
    - `ConcreteIxvmArtifactPin` pins all five cryptographic digests (`ixeDigest`, `eqDigest`,
-     `ixaDigest`, `vkDigest`, `pinJsonDigest`), `entryIndex`, `rowCap`, `fuelEraseMin`,
-     `inlinedFnCount`, `maxExpandDepth`, `bindSlope`, `bindSlack`, `ptrSlope`, `ptrSlack`,
-     `romDepth`, and `u32D`.
-   - `checkConcreteIxvmArtifactPin` verifies fail-closed:
+     `ixaDigest`, `vkDigest`, `pinJsonDigest`), optional `rootAddrDigest?`, `allowlistCount?`,
+     `allowlistDigest?`, `entryIndex`, `rowCap`, `fuelEraseMin`, `inlinedFnCount`,
+     `maxExpandDepth`, `bindSlope`, `bindSlack`, `ptrSlope`, `ptrSlack`, `romDepth`, `u32D`,
+     `inlineFuse`, `constFold`, and `romDepthPerRow?`.
+   - `checkConcreteIxvmArtifactPin` verifies fail-closed (for arbitrary parametric `ptrSlope`,
+     `ptrSlack`, `romDepth`, `romDepthPerRow?`, `inlineFuse`, `constFold`):
      - `0 < rowCap ≤ 2^39` (Goldilocks max row cap),
      - `0 < inlinedFnCount` (prevents zero-slope vacuity),
      - `2^55 ≤ fuelEraseMin`,
      - `fuelEraseMin < (effectiveBindSlope + 1) * natLimit` where
-       `effectiveBindSlope = max bindSlope (fuelEraseMin / natLimit)` (matching
-       `pin.fuelEraseMin < (pin.bindSlope + 1) * natLimit` verbatim whenever
-       `fuelEraseMin / natLimit ≤ bindSlope`, e.g. `bindSlope = 63, fuelEraseMin = 2^61`,
-       and lifting cleanly via `BigBoundSoundRelativeBelow.mono` when `bindSlope < 32`,
-       e.g. Wave 14 `Blake3Linear`'s `bindSlope = 0, bindSlack = 137, fuelEraseMin = 2^61`),
-     - `groupedCallDepth rowCap inlinedFnCount maxExpandDepth + 1 ≤ natLimit` (`= 2^56`),
-     - `ptrSlope = 0`, `ptrSlack = 0`, `romDepth = 0`,
-     - `CertifiedBuild.checkStaticHfuelParametric false rowCap fuelEraseMin inlinedFnCount
-        maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack romDepth u32D = true`
-       AND at `effectiveBindSlope`,
-     - all five digests are strict 64-character ASCII hexadecimal strings (`isHex64`).
-   - `checkConcreteIxvmArtifactPinStrictFuelCap` additionally verifies the unlifted strict
-     headroom inequality `fuelEraseMin < (bindSlope + 1) * natLimit` directly.
-   - `ConcreteIxvmArtifactPin.toRowCapPin` and `ConcreteIxvmArtifactPin.matchesPinJson` connect
-     to `CertifiedBuild.RowCapPin` and `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
+       `effectiveBindSlope = max bindSlope (fuelEraseMin / natLimit)`,
+     - `CertifiedBuild.checkGroupedCallDepthCap` (`groupedCallDepth + 1 ≤ natLimit` unfused,
+       or `16 ≤ u32D` and `8 * groupedCallDepth + 15 * u32D + 22 + 1 ≤ natLimit` fused),
+     - `pin.ptrSlope == 0 || pin.romDepthPerRow?.isSome` and
+       `CertifiedBuild.checkRomDepthPerRow pin.rowCap pin.ptrSlope pin.romDepth pin.romDepthPerRow?`
+       (enforcing `romDepth = rowCap * rdpr` when `ptrSlope > 0`, and `romDepth = 0 ∧ rdpr = 0`
+       when `ptrSlope = 0` with `some rdpr`),
+     - `CertifiedBuild.checkStaticHfuelParametric pin.inlineFuse ... pin.ptrSlope pin.ptrSlack
+        pin.romDepth pin.u32D pin.constFold = true` at BOTH `pin.bindSlope` AND
+       `pin.effectiveBindSlope`,
+     - strict 64-character ASCII hexadecimal digest checks (`isHex64`) on all digests.
+   - `matchesRawPinJson` supports raw compiler pin JSON (`tools/ixvm-c.pin.json`) where
+     `"vk_blake3": null` while `matchesKeysPin` binds `(ixaDigest, vkDigest, pinJsonDigest)`
+     externally against `tools/formal-aiur.keys`, and `matchesPinJson` enforces an explicit
+     non-null `"vk_blake3"` on enriched pin JSONs.
 
 2. **Section 2 — Checker Soundness & Automatic `hRowCap`/`hFuelCap`/`hParam`/`hHfuel` Discharge:**
-   - `checkConcreteIxvmArtifactPin_sound` extracts every verified invariant from
-     `checkConcreteIxvmArtifactPin pin = true`.
+   - `checkConcreteIxvmArtifactPin_sound` and `checkConcreteIxvmArtifactPin_sound_fused`.
    - `checkConcreteIxvmArtifactPin_implies_bounds` discharges `numRows ≤ 2^39`,
-     `ixvmGroupedClockBound ... ≤ pin.fuelEraseMin` (at both `pin.bindSlope` and
-     `pin.effectiveBindSlope`), and `groupedCircuitDepth compiled numRows + 1 ≤ natLimit`.
+     `ixvmGroupedClockBound ... + constFoldFuelSlack pin.constFold ≤ pin.fuelEraseMin`
+     (at both `pin.bindSlope` and `pin.effectiveBindSlope`), and
+     `groupedCircuitDepth compiled numRows + 1 ≤ natLimit`.
 
 3. **Section 3 — Soundness Bridge into `Sq8IxVMCert` Flagship Headlines:**
    - `h10_ixvmC_sound_of_concretePin`
    - `h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin`
    - `h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore`
    Each takes `checkConcreteIxvmArtifactPin pin = true` (discharged by a single `by decide`!)
-   and automatically discharges `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel` into
-   `Sq8IxVMCert` with zero extra axioms.
+   and automatically discharges `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel` into `Sq8IxVMCert`
+   with live parametric `(ptrSlope, ptrSlack, romDepth, constFold)` and subset `hBindFids`.
 
-4. **Section 4 — Concrete `by decide` Instantiations on `Translate.s6PureVerifyCertManifest`:**
-   - `s6ConcretePin_blake3Slope63` (`bindSlope = 63, bindSlack = 256, fuelEraseMin = 2^61,
-     rowCap = 2^39`) and `s6ConcretePin_blake3Linear` (Wave 14 `Blake3Linear`:
-     `bindSlope = 0, bindSlack = 137, fuelEraseMin = 2^61, rowCap = 2^39`), both discharged
-     by `by decide`, together with fail-closed negative witness theorems and direct concrete
-     specializations `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63` and
-     `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear` eliminating all four
-     symbolic arithmetic hypotheses (`hRowCap`, `hFuelCap`, `hParam`, `hHfuel`).
+4. **Section 4 — Live Rotated Stage 2 `by decide` Instantiations (`tools/ixvm-c.pin.json` + `tools/formal-aiur.keys`):**
+   - `s6ReferenceVkDigest` = live `ixvm-c` VK `"e5b1be074cbf0515db2a280133d6521ecf13724d0b541eb2b5ac859b171c13cc"`.
+   - `s6ReferencePinJsonDigest` = live `ixvm-c-pin` `"297cd6719690dab2aa63b40da1d2210de07698b1065cdd2cc0bffead39cab3a2"`.
+   - `s6ConcretePin_blake3Slope63`, `s6ConcretePin_blake3Linear`, `s6ConcretePin_fusedPreset`,
+     raw-pin JSON (`"vk_blake3": null`) + `formal-aiur.keys` binding checks, fail-closed negative
+     controls, and concrete specializations `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63`
+     and `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear`.
 
 5. **Section 5 — Mechanical Axiom Hygiene Locks (`#guard_msgs in #print axioms`):**
    Pins every headline theorem strictly to `[propext, Classical.choice, Quot.sound]`.
@@ -67,7 +70,7 @@ namespace IxCC.AiurBackend.Sq8ConcreteArtifactWitness
 open IxCC.Fir (FunId)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Lower (natLimit)
-open IxCC.AiurBackend.BigNatChainBridge (groupedCircuitDepth)
+open IxCC.AiurBackend.BigNatChainBridge (groupedCircuitDepth decodedTraceROM romValDepthBound)
 open IxCC.AiurBackend.CodecBytesBoundSound (BigBoundSoundRelativeBelow)
 open IxCC.AiurBackend.IxVMCertChain
   (IxVMKernelConclusion toPureVerifyParams goldilocksDigestWords
@@ -75,7 +78,7 @@ open IxCC.AiurBackend.IxVMCertChain
 open IxCC.AiurBackend.Sq5BoundHookBelow (GF groupedCallDepth)
 open IxCC.AiurBackend.Sq8IxVMCert
   (ExportedTraceAccepted exportCertifiedTraceCore
-   checkStaticHfuelParametric_ptrZero_implies_bounds
+   checkStaticHfuelParametric_constFold_implies_bounds
    h10_ixvmC_sound_of_driverCertified_parametric_below
    h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below
    h10_ixvmC_check_no_False_collisionOnly_VSet_of_exportCore_parametric_below)
@@ -100,8 +103,11 @@ theorem isHex64_sound {s : String} (h : isHex64 s = true) :
   exact h
 
 /-- Concrete compiled-artifact certificate pinning exact artifact digests
-(`.ixe`, `.eq.json`, `.ixa`, verifying key, and `.ixa.pin.json`), entry index, and
-`S8-04` parametric clock-bound parameters for a certified IxVM build. -/
+(`.ixe`, `.eq.json`, `.ixa`, verifying key, and `.ixa.pin.json`), optional root Ixon address and
+certified-bindings allowlist metadata, entry index, and parametric clock-bound parameters
+(`rowCap`, `fuelEraseMin`, `inlinedFnCount`, `maxExpandDepth`, `bindSlope`, `bindSlack`,
+`ptrSlope`, `ptrSlack`, `romDepth`, `romDepthPerRow?`, `u32D`, `inlineFuse`, `constFold`)
+for a certified IxVM build. -/
 structure ConcreteIxvmArtifactPin where
   ixeDigest : String
   eqDigest : String
@@ -122,18 +128,13 @@ structure ConcreteIxvmArtifactPin where
   inlineFuse : Bool := false
   constFold : Bool := false
   romDepthPerRow? : Option Nat := none
+  rootAddrDigest? : Option String := none
+  allowlistCount? : Option Nat := none
+  allowlistDigest? : Option String := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Effective binding slope routed into `Sq8IxVMCert`'s `fuelEraseMin < (slope + 1) * natLimit`
-depth-cap check: `max pin.bindSlope (pin.fuelEraseMin / natLimit)`.
-
-- Whenever `pin.fuelEraseMin < (pin.bindSlope + 1) * natLimit` already holds (e.g.
-  `bindSlope = 63, fuelEraseMin = 2^61` since `2^61 / 2^56 = 32 ≤ 63`),
-  `pin.effectiveBindSlope = pin.bindSlope` identically.
-- When `pin.bindSlope < pin.fuelEraseMin / natLimit` (e.g. Wave 14 `Blake3Linear`'s
-  `bindSlope = 0, bindSlack = 137` at `fuelEraseMin = 2^61`, where `effectiveBindSlope = 32`),
-  `BigBoundSoundRelativeBelow.mono` soundly lifts `hBound` from `pin.bindSlope` to
-  `pin.effectiveBindSlope`, discharging `hFuelCap` without modifying `Sq8IxVMCert.lean`. -/
+depth-cap check: `max pin.bindSlope (pin.fuelEraseMin / natLimit)`. -/
 def ConcreteIxvmArtifactPin.effectiveBindSlope (pin : ConcreteIxvmArtifactPin) : Nat :=
   Nat.max pin.bindSlope (pin.fuelEraseMin / natLimit)
 
@@ -156,7 +157,7 @@ theorem ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit
   exact Nat.lt_of_lt_of_le hLt (Nat.mul_le_mul_right natLimit (Nat.add_le_add_right hDiv 1))
 
 /-- Convert a `ConcreteIxvmArtifactPin` into a certified `CertifiedBuild.RowCapPin`, preserving
-`inlineFuse`, `constFold`, and optional `romDepthPerRow?`. -/
+`inlineFuse`, `constFold`, `ptrSlope`, `ptrSlack`, `romDepth`, and optional `romDepthPerRow?`. -/
 def ConcreteIxvmArtifactPin.toRowCapPin (pin : ConcreteIxvmArtifactPin) : CertifiedBuild.RowCapPin := {
   rowCap := pin.rowCap
   fuelEraseMin := pin.fuelEraseMin
@@ -177,14 +178,23 @@ def ConcreteIxvmArtifactPin.toRowCapPin (pin : ConcreteIxvmArtifactPin) : Certif
 }
 
 /-- Construct a `ConcreteIxvmArtifactPin` from a `Translate.PinnedArtifactManifest` together with
-explicit `vkDigest`, `pinJsonDigest`, `entryIndex`, and `(bindSlope, bindSlack)` parameters. -/
+explicit `vkDigest`, `pinJsonDigest`, `entryIndex`, and `(bindSlope, bindSlack)` parameters
+(inheriting `ptrSlope?`, `ptrSlack?`, `romDepth?`, `romDepthPerRow?`, `u32D?`, `inlineFuse`,
+`constFold`, `rootAddrHex`, and certified-bindings allowlist metadata from `m` by default). -/
 def ConcreteIxvmArtifactPin.ofPinnedManifest (m : Translate.PinnedArtifactManifest)
     (vkDigest pinJsonDigest : String) (entryIndex bindSlope bindSlack : Nat)
     (rowCap : Nat := m.rowCap?.getD (2 ^ 39))
-    (ptrSlope ptrSlack romDepth u32D : Nat := 0)
+    (ptrSlope : Nat := m.ptrSlope?.getD 0)
+    (ptrSlack : Nat := m.ptrSlack?.getD 0)
+    (romDepth : Nat := m.romDepth?.getD 0)
+    (u32D : Nat := m.u32D?.getD 0)
     (inlineFuse : Bool := m.inlineFuse)
     (constFold : Bool := m.constFold)
-    (romDepthPerRow? : Option Nat := none) : ConcreteIxvmArtifactPin := {
+    (romDepthPerRow? : Option Nat := m.romDepthPerRow?)
+    (rootAddrDigest? : Option String := m.rootAddrHex)
+    (allowlistCount? : Option Nat := m.certifiedBindingsAllowlistCount?)
+    (allowlistDigest? : Option String := m.certifiedBindingsAllowlistDigestHex?) :
+    ConcreteIxvmArtifactPin := {
   ixeDigest := m.closureDigestHex
   eqDigest := m.equationsDigestHex.getD ""
   ixaDigest := m.packageDigestHex
@@ -204,23 +214,26 @@ def ConcreteIxvmArtifactPin.ofPinnedManifest (m : Translate.PinnedArtifactManife
   inlineFuse := inlineFuse
   constFold := constFold
   romDepthPerRow? := romDepthPerRow?
+  rootAddrDigest? := rootAddrDigest?
+  allowlistCount? := allowlistCount?
+  allowlistDigest? := allowlistDigest?
 }
 
-/-- Fail-closed JSON matcher comparing a parsed `<artifact>.ixa.pin.json` (`Lean.Json`) against
-a `ConcreteIxvmArtifactPin` certificate. Requires exact string digests (`closure_blake3`,
-`equations_blake3`, `package_blake3`, `vk_blake3`), exact `S8-04` arithmetic parameters,
-exact `const_fold` and `inline_fuse` flags, optional `rom_depth_per_row` consistency, certified
-build flags, and non-vectorized proof-plan flags (`vectorized = false`, `vectorized_count = 0`);
-rejects omitted, `null`, or ill-typed fields fail-closed. -/
-def ConcreteIxvmArtifactPin.matchesPinJson (pin : ConcreteIxvmArtifactPin) (j : Lean.Json) : Bool :=
+private def ConcreteIxvmArtifactPin.matchesPinJsonCore (pin : ConcreteIxvmArtifactPin)
+    (j : Lean.Json) (allowNullVk : Bool) : Bool :=
   let getStr (k : String) : Option String := (j.getObjValAs? String k).toOption
   let getBool (k : String) : Option Bool := (j.getObjValAs? Bool k).toOption
   let getNat (k : String) : Option Nat := (j.getObjValAs? Nat k).toOption
+  let vkOk : Bool :=
+    match j.getObjVal? "vk_blake3" with
+    | .ok (.str s) => s == pin.vkDigest
+    | .ok .null => allowNullVk
+    | _ => false
   (getStr "format" == some "ixcc-aiur-pin/1") &&
   (getStr "closure_blake3" == some pin.ixeDigest) &&
   (getStr "equations_blake3" == some pin.eqDigest) &&
   (getStr "package_blake3" == some pin.ixaDigest) &&
-  (getStr "vk_blake3" == some pin.vkDigest) &&
+  vkOk &&
   (getNat "entry_index" == some pin.entryIndex) &&
   (getNat "row_cap" == some pin.rowCap) &&
   (getNat "fuel_erase_min" == some pin.fuelEraseMin) &&
@@ -247,19 +260,54 @@ def ConcreteIxvmArtifactPin.matchesPinJson (pin : ConcreteIxvmArtifactPin) (j : 
      | .ok n =>
        CertifiedBuild.checkRomDepthPerRow pin.rowCap pin.ptrSlope pin.romDepth (some n) &&
        (match pin.romDepthPerRow? with | none => true | some rdpr => n == rdpr)
-     | .error _ => false)
+     | .error _ => false) &&
+  (match pin.rootAddrDigest? with
+   | none => true
+   | some h => getStr "root_address" == some h) &&
+  (match pin.allowlistCount? with
+   | none => true
+   | some cnt => getNat "certified_bindings_allowlist_count" == some cnt) &&
+  (match pin.allowlistDigest? with
+   | none => true
+   | some h => getStr "certified_bindings_allowlist_blake3" == some h)
 
-/-- Fail-closed decidable checker for `ConcreteIxvmArtifactPin` (both unfused and fused `--preset ixvm`),
-verifying:
+/-- Fail-closed JSON matcher comparing an enriched `<artifact>.ixa.pin.json` (`Lean.Json`,
+carrying an explicit non-null `"vk_blake3"`) against a `ConcreteIxvmArtifactPin` certificate.
+Rejects `null`, omitted, or ill-typed `"vk_blake3"` and all other fields fail-closed. -/
+def ConcreteIxvmArtifactPin.matchesPinJson (pin : ConcreteIxvmArtifactPin) (j : Lean.Json) : Bool :=
+  pin.matchesPinJsonCore j false
+
+/-- Fail-closed JSON matcher for raw compiler-emitted pin JSON (`tools/ixvm-c.pin.json`), where
+`"vk_blake3"` is `null` (bound externally via `tools/formal-aiur.keys` using `matchesKeysPin`) or
+matches `pin.vkDigest`, while checking every other pin field fail-closed (rejecting wrong strings
+or non-string/non-null `"vk_blake3"` values). -/
+def ConcreteIxvmArtifactPin.matchesRawPinJson (pin : ConcreteIxvmArtifactPin) (j : Lean.Json) : Bool :=
+  pin.matchesPinJsonCore j true
+
+/-- External `tools/formal-aiur.keys` binding check complementing `matchesRawPinJson`: verifies
+that the pinned `(ixaDigest, vkDigest, pinJsonDigest)` are all valid 64-hex digests and match the
+recorded `formal-aiur.keys` entries (`ixvm-c` package, `ixvm-c` VK, and `ixvm-c-pin`). -/
+def ConcreteIxvmArtifactPin.matchesKeysPin (pin : ConcreteIxvmArtifactPin)
+    (keysPkgDigest keysVkDigest keysPinJsonDigest : String) : Bool :=
+  isHex64 keysPkgDigest &&
+  isHex64 keysVkDigest &&
+  isHex64 keysPinJsonDigest &&
+  (pin.ixaDigest == keysPkgDigest) &&
+  (pin.vkDigest == keysVkDigest) &&
+  (pin.pinJsonDigest == keysPinJsonDigest)
+
+/-- Fail-closed decidable checker for `ConcreteIxvmArtifactPin` (supporting BOTH `ptrSlope = 0`
+and live parametric `ptrSlope > 0`, unfused and fused `--preset ixvm`, and `constFold ∈ {false, true}`):
 1. `0 < rowCap ≤ 2^39` and `0 < inlinedFnCount`;
 2. `2^55 ≤ fuelEraseMin` and `fuelEraseMin < (effectiveBindSlope + 1) * natLimit`;
 3. `CertifiedBuild.checkGroupedCallDepthCap` (unfused `groupedCallDepth + 1 ≤ natLimit`, or fused
    `16 ≤ u32D` and `8 * groupedCallDepth + 15 * u32D + 22 + 1 ≤ natLimit`);
-4. `ptrSlope = 0`, `ptrSlack = 0`, `romDepth = 0`, and optional `romDepthPerRow?` consistency;
-5. `CertifiedBuild.checkStaticHfuelParametric pin.inlineFuse ... pin.u32D pin.constFold` at BOTH
-   `pin.bindSlope` AND `pin.effectiveBindSlope`;
-6. All five digests (`ixeDigest`, `eqDigest`, `ixaDigest`, `vkDigest`, `pinJsonDigest`) are
-   valid 64-character hexadecimal strings (`isHex64`). -/
+4. `pin.ptrSlope == 0 || pin.romDepthPerRow?.isSome` and
+   `CertifiedBuild.checkRomDepthPerRow pin.rowCap pin.ptrSlope pin.romDepth pin.romDepthPerRow?`;
+5. `CertifiedBuild.checkStaticHfuelParametric pin.inlineFuse ... pin.ptrSlope pin.ptrSlack
+   pin.romDepth pin.u32D pin.constFold` at BOTH `pin.bindSlope` AND `pin.effectiveBindSlope`;
+6. All five digests (`ixeDigest`, `eqDigest`, `ixaDigest`, `vkDigest`, `pinJsonDigest`) plus any
+   present `rootAddrDigest?` and `allowlistDigest?` are valid 64-character hex strings (`isHex64`). -/
 def checkConcreteIxvmArtifactPin (pin : ConcreteIxvmArtifactPin) : Bool :=
   decide (0 < pin.rowCap) &&
   decide (pin.rowCap ≤ 2 ^ 39) &&
@@ -268,9 +316,7 @@ def checkConcreteIxvmArtifactPin (pin : ConcreteIxvmArtifactPin) : Bool :=
   decide (pin.fuelEraseMin < (pin.effectiveBindSlope + 1) * natLimit) &&
   CertifiedBuild.checkGroupedCallDepthCap pin.rowCap pin.inlinedFnCount pin.maxExpandDepth
     pin.inlineFuse pin.u32D &&
-  (pin.ptrSlope == 0) &&
-  (pin.ptrSlack == 0) &&
-  (pin.romDepth == 0) &&
+  ((pin.ptrSlope == 0) || pin.romDepthPerRow?.isSome) &&
   CertifiedBuild.checkRomDepthPerRow pin.rowCap pin.ptrSlope pin.romDepth pin.romDepthPerRow? &&
   CertifiedBuild.checkStaticHfuelParametric pin.inlineFuse pin.rowCap pin.fuelEraseMin
     pin.inlinedFnCount pin.maxExpandDepth pin.bindSlope pin.bindSlack
@@ -282,7 +328,9 @@ def checkConcreteIxvmArtifactPin (pin : ConcreteIxvmArtifactPin) : Bool :=
   isHex64 pin.eqDigest &&
   isHex64 pin.ixaDigest &&
   isHex64 pin.vkDigest &&
-  isHex64 pin.pinJsonDigest
+  isHex64 pin.pinJsonDigest &&
+  (match pin.rootAddrDigest? with | none => true | some h => isHex64 h) &&
+  (match pin.allowlistDigest? with | none => true | some h => isHex64 h)
 
 /-- Strict unlifted fuel-cap companion checker additionally requiring
 `pin.fuelEraseMin < (pin.bindSlope + 1) * natLimit` directly (without lifting `bindSlope` to
@@ -293,24 +341,22 @@ def checkConcreteIxvmArtifactPinStrictFuelCap (pin : ConcreteIxvmArtifactPin) : 
 
 /-! ## Section 2: Checker Soundness & Automatic Bounds Discharge -/
 
-/-- Passing `checkStaticHfuelParametric` for any `(inlineFuse, constFold, u32D)` always implies
-the weaker unfused `constFold = false` check (`inlineFuse` scales slope/slack by `≥ 8×` and
-`constFold` adds `+1024`). -/
-private theorem checkStaticHfuelParametric_weaken_inlineFuse_constFold
+/-- Passing `checkStaticHfuelParametric` for any `(inlineFuse, u32D)` always implies the unfused
+check at the exact same `(ptrSlope, ptrSlack, romDepth, constFold)` (`inlineFuse` scales slope and
+depth slack by `≥ 8×`). -/
+private theorem checkStaticHfuelParametric_weaken_inlineFuse
     {inlineFuse constFold : Bool}
     {rowCap minFuel inlinedFnCount maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat}
     (h : CertifiedBuild.checkStaticHfuelParametric inlineFuse rowCap minFuel
       inlinedFnCount maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack romDepth u32D constFold = true) :
     CertifiedBuild.checkStaticHfuelParametric false rowCap minFuel
-      inlinedFnCount maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack romDepth 0 false = true := by
-  have h1 := CertifiedBuild.checkStaticHfuelParametric_weaken_constFold h
+      inlinedFnCount maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack romDepth 0 constFold = true := by
   cases inlineFuse with
-  | false => exact h1
+  | false => exact h
   | true =>
-    simp only [CertifiedBuild.checkStaticHfuelParametric, ↓reduceIte,
-      ConstFoldProof.constFoldFuelSlack, Nat.add_zero, decide_eq_true_eq] at h1
+    simp only [CertifiedBuild.checkStaticHfuelParametric, ↓reduceIte, decide_eq_true_eq] at h
     simp only [CertifiedBuild.checkStaticHfuelParametric, Bool.false_eq_true, ↓reduceIte,
-      ConstFoldProof.constFoldFuelSlack, Nat.add_zero, decide_eq_true_eq]
+      decide_eq_true_eq]
     have hSlope :
         (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1) ≤
         8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1) := by
@@ -324,9 +370,10 @@ private theorem checkStaticHfuelParametric_weaken_inlineFuse_constFold
         (Nat.le_trans (Nat.le_mul_of_pos_left _ (Nat.succ_pos 7))
           (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _)))
     have hMul := Nat.mul_le_mul_left rowCap hSlope
-    exact Nat.le_trans (Nat.add_le_add hMul (Nat.add_le_add_right hSlack _)) h1
+    omega
 
-/-- Full soundness extraction from `checkConcreteIxvmArtifactPin pin = true`. -/
+/-- Full soundness extraction from `checkConcreteIxvmArtifactPin pin = true` (supporting live
+parametric `ptrSlope`, `ptrSlack`, `romDepth`, `romDepthPerRow?`, and `constFold`). -/
 theorem checkConcreteIxvmArtifactPin_sound {pin : ConcreteIxvmArtifactPin}
     (hPin : checkConcreteIxvmArtifactPin pin = true) :
     0 < pin.rowCap ∧
@@ -335,13 +382,13 @@ theorem checkConcreteIxvmArtifactPin_sound {pin : ConcreteIxvmArtifactPin}
     2 ^ 55 ≤ pin.fuelEraseMin ∧
     pin.fuelEraseMin < (pin.effectiveBindSlope + 1) * natLimit ∧
     groupedCallDepth pin.rowCap pin.inlinedFnCount pin.maxExpandDepth + 1 ≤ natLimit ∧
-    pin.ptrSlope = 0 ∧
-    pin.ptrSlack = 0 ∧
-    pin.romDepth = 0 ∧
+    CertifiedBuild.checkRomDepthPerRow pin.rowCap pin.ptrSlope pin.romDepth pin.romDepthPerRow? = true ∧
     CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
-      pin.inlinedFnCount pin.maxExpandDepth pin.bindSlope pin.bindSlack 0 0 0 = true ∧
+      pin.inlinedFnCount pin.maxExpandDepth pin.bindSlope pin.bindSlack
+      pin.ptrSlope pin.ptrSlack pin.romDepth 0 pin.constFold = true ∧
     CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
-      pin.inlinedFnCount pin.maxExpandDepth pin.effectiveBindSlope pin.bindSlack 0 0 0 = true ∧
+      pin.inlinedFnCount pin.maxExpandDepth pin.effectiveBindSlope pin.bindSlack
+      pin.ptrSlope pin.ptrSlack pin.romDepth 0 pin.constFold = true ∧
     pin.toRowCapPin.isValid = true ∧
     isHex64 pin.ixeDigest = true ∧
     isHex64 pin.eqDigest = true ∧
@@ -349,35 +396,27 @@ theorem checkConcreteIxvmArtifactPin_sound {pin : ConcreteIxvmArtifactPin}
     isHex64 pin.vkDigest = true ∧
     isHex64 pin.pinJsonDigest = true := by
   unfold checkConcreteIxvmArtifactPin at hPin
-  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hPin
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hPin
   rcases hPin with
     ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRowPos, hRowCap⟩, hFnPos⟩, hFuelMin⟩, hFuelCap⟩, hDepthCap⟩,
-      hPtrSlope⟩, hPtrSlack⟩, hRomDepth⟩, hRomPerRow⟩, hParamRaw⟩, hParamEffRaw⟩,
-      hIxe⟩, hEq⟩, hIxa⟩, hVk⟩, hPinJson⟩
-  have hParam : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
-      pin.inlinedFnCount pin.maxExpandDepth pin.bindSlope pin.bindSlack 0 0 0 = true := by
-    have hW := checkStaticHfuelParametric_weaken_inlineFuse_constFold hParamRaw
-    rw [hPtrSlope, hPtrSlack, hRomDepth] at hW
-    exact hW
-  have hParamEff : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
-      pin.inlinedFnCount pin.maxExpandDepth pin.effectiveBindSlope pin.bindSlack 0 0 0 = true := by
-    have hW := checkStaticHfuelParametric_weaken_inlineFuse_constFold hParamEffRaw
-    rw [hPtrSlope, hPtrSlack, hRomDepth] at hW
-    exact hW
+      _hPtrRdpr⟩, hRomPerRow⟩, hParamRaw⟩, hParamEffRaw⟩,
+      hIxe⟩, hEq⟩, hIxa⟩, hVk⟩, hPinJson⟩, _hRootAddr⟩, _hAllowDig⟩
+  have hParam := checkStaticHfuelParametric_weaken_inlineFuse hParamRaw
+  have hParamEff := checkStaticHfuelParametric_weaken_inlineFuse hParamEffRaw
   have hRowPinValid : pin.toRowCapPin.isValid = true := by
     unfold CertifiedBuild.RowCapPin.isValid ConcreteIxvmArtifactPin.toRowCapPin
     simp only [Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨⟨⟨⟨⟨⟨hRowPos, hRowCap⟩, hFnPos⟩, hFuelMin⟩, hDepthCap⟩, hRomPerRow⟩, hParamRaw⟩
   obtain ⟨_, _, _, _, _, _, _, hDepth, _⟩ := CertifiedBuild.RowCapPin.isValid_bounds hRowPinValid
   exact ⟨hRowPos, hRowCap, hFnPos, hFuelMin, hFuelCap, hDepth,
-    hPtrSlope, hPtrSlack, hRomDepth, hParam, hParamEff, hRowPinValid,
+    hRomPerRow, hParam, hParamEff, hRowPinValid,
     hIxe, hEq, hIxa, hVk, hPinJson⟩
 
 /-- Fused soundness extraction from `checkConcreteIxvmArtifactPin pin = true` when
 `pin.inlineFuse = true`: additionally delivers `InlineFuseDriverBridge.u32SpecDepth ≤ pin.u32D`
 (`16 ≤ pin.u32D`), the `8×`-amplified depth cap `inlineFuseDepthBound pin.u32D (groupedCallDepth ...) + 1 ≤ natLimit`,
-and fused `checkStaticHfuelParametric true ... pin.u32D pin.constFold = true` at BOTH
-`pin.bindSlope` and `pin.effectiveBindSlope`. -/
+and fused `checkStaticHfuelParametric true ... pin.ptrSlope pin.ptrSlack pin.romDepth pin.u32D pin.constFold = true`
+at BOTH `pin.bindSlope` and `pin.effectiveBindSlope`. -/
 theorem checkConcreteIxvmArtifactPin_sound_fused {pin : ConcreteIxvmArtifactPin}
     (hPin : checkConcreteIxvmArtifactPin pin = true)
     (hFuse : pin.inlineFuse = true) :
@@ -386,20 +425,19 @@ theorem checkConcreteIxvmArtifactPin_sound_fused {pin : ConcreteIxvmArtifactPin}
       (groupedCallDepth pin.rowCap pin.inlinedFnCount pin.maxExpandDepth) + 1 ≤ natLimit ∧
     CertifiedBuild.checkStaticHfuelParametric true pin.rowCap pin.fuelEraseMin
       pin.inlinedFnCount pin.maxExpandDepth pin.bindSlope pin.bindSlack
-      0 0 0 pin.u32D pin.constFold = true ∧
+      pin.ptrSlope pin.ptrSlack pin.romDepth pin.u32D pin.constFold = true ∧
     CertifiedBuild.checkStaticHfuelParametric true pin.rowCap pin.fuelEraseMin
       pin.inlinedFnCount pin.maxExpandDepth pin.effectiveBindSlope pin.bindSlack
-      0 0 0 pin.u32D pin.constFold = true := by
+      pin.ptrSlope pin.ptrSlack pin.romDepth pin.u32D pin.constFold = true := by
   unfold checkConcreteIxvmArtifactPin at hPin
-  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hPin
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hPin
   rcases hPin with
     ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, hDepthCap⟩,
-      hPtrSlope⟩, hPtrSlack⟩, hRomDepth⟩, _⟩, hParamRaw⟩, hParamEffRaw⟩,
-      _⟩, _⟩, _⟩, _⟩, _⟩
+      _⟩, _⟩, hParamRaw⟩, hParamEffRaw⟩,
+      _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩
   rw [hFuse] at hDepthCap hParamRaw hParamEffRaw
   unfold CertifiedBuild.checkGroupedCallDepthCap CertifiedBuild.groupedCallDepthLimit at hDepthCap
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hDepthCap
-  rw [hPtrSlope, hPtrSlack, hRomDepth] at hParamRaw hParamEffRaw
   exact ⟨hDepthCap.1, hDepthCap.2, hParamRaw, hParamEffRaw⟩
 
 /-- Strict-fuel-cap soundness extraction: additionally delivers unlifted
@@ -420,8 +458,10 @@ theorem checkConcreteIxvmArtifactPinStrictFuelCap_sound {pin : ConcreteIxvmArtif
   have hEff : pin.effectiveBindSlope = pin.bindSlope := Nat.max_eq_left hDivLe
   exact ⟨hPin, hLt, hEff⟩
 
-/-- Automatic discharge of `numRows ≤ 2^39`, `ixvmGroupedClockBound ≤ pin.fuelEraseMin`
-(at BOTH `pin.bindSlope` and `pin.effectiveBindSlope`), and
+/-- Automatic discharge of `numRows ≤ 2^39`,
+`ixvmGroupedClockBound ... + constFoldFuelSlack pin.constFold ≤ pin.fuelEraseMin`
+(at BOTH `pin.bindSlope` and `pin.effectiveBindSlope`, with live parametric
+`pin.ptrSlope, pin.ptrSlack, pin.romDepth, pin.constFold`), and
 `groupedCircuitDepth compiled numRows + 1 ≤ natLimit` directly from
 `checkConcreteIxvmArtifactPin pin = true`. -/
 theorem checkConcreteIxvmArtifactPin_implies_bounds
@@ -432,31 +472,46 @@ theorem checkConcreteIxvmArtifactPin_implies_bounds
     (hPin : checkConcreteIxvmArtifactPin pin = true)
     (hFnCount : compiled.circuit.inlined.program.functions.length = pin.inlinedFnCount)
     (hExpand : compiled.circuit.inlined.maxExpandDepth = pin.maxExpandDepth)
-    (hrows : numRows ≤ pin.rowCap) :
+    (hrows : numRows ≤ pin.rowCap)
+    (hRom : pin.ptrSlope * romValDepthBound (decodedTraceROM compiled rom) ≤
+      pin.ptrSlope * pin.romDepth) :
     numRows ≤ 2 ^ 39 ∧
-    ixvmGroupedClockBound compiled rom numRows pin.bindSlope pin.bindSlack 0 0 ≤ pin.fuelEraseMin ∧
-    ixvmGroupedClockBound compiled rom numRows pin.effectiveBindSlope pin.bindSlack 0 0 ≤ pin.fuelEraseMin ∧
+    ixvmGroupedClockBound compiled rom numRows pin.bindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack +
+      ConstFoldProof.constFoldFuelSlack pin.constFold ≤ pin.fuelEraseMin ∧
+    ixvmGroupedClockBound compiled rom numRows pin.effectiveBindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack +
+      ConstFoldProof.constFoldFuelSlack pin.constFold ≤ pin.fuelEraseMin ∧
     groupedCircuitDepth compiled numRows + 1 ≤ natLimit := by
-  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, _, hParam, hParamEff, _⟩ :=
+  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, hParam, hParamEff, _⟩ :=
     checkConcreteIxvmArtifactPin_sound hPin
   have hParamC : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
       compiled.circuit.inlined.program.functions.length
       compiled.circuit.inlined.maxExpandDepth
-      pin.bindSlope pin.bindSlack 0 0 0 = true := by
+      pin.bindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack pin.romDepth 0 pin.constFold = true := by
     rw [hFnCount, hExpand]
     exact hParam
   have hParamEffC : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
       compiled.circuit.inlined.program.functions.length
       compiled.circuit.inlined.maxExpandDepth
-      pin.effectiveBindSlope pin.bindSlack 0 0 0 = true := by
+      pin.effectiveBindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack pin.romDepth 0 pin.constFold = true := by
     rw [hFnCount, hExpand]
     exact hParamEff
   obtain ⟨hrows39, hHfuelEff, hDepth⟩ :=
-    checkStaticHfuelParametric_ptrZero_implies_bounds compiled rom hParamEffC hrows hRowCap hFuelCap
+    checkStaticHfuelParametric_constFold_implies_bounds compiled rom hParamEffC hrows hRowCap hRom hFuelCap
   have hHfuelExact :
-      ixvmGroupedClockBound compiled rom numRows pin.bindSlope pin.bindSlack 0 0 ≤ pin.fuelEraseMin := by
-    rw [Sq8IxVMCert.ixvmGroupedClockBound_ptrZero_eq]
-    exact CertifiedBuild.checkStaticHfuelParametric_grouped_sound hParamC hrows
+      ixvmGroupedClockBound compiled rom numRows pin.bindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack +
+        ConstFoldProof.constFoldFuelSlack pin.constFold ≤ pin.fuelEraseMin := by
+    have hval := CertifiedBuild.checkStaticHfuelParametric_grouped_sound_constFold hParamC hrows
+    have hle :
+        ixvmGroupedClockBound compiled rom numRows pin.bindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack ≤
+          CertifiedBuild.groupedClockBoundVal
+            compiled.circuit.inlined.program.functions.length
+            compiled.circuit.inlined.maxExpandDepth numRows
+            pin.bindSlope pin.bindSlack pin.ptrSlope pin.ptrSlack pin.romDepth := by
+      unfold ixvmGroupedClockBound groupedCircuitDepth CertifiedBuild.groupedClockBoundVal
+      exact Nat.add_le_add_left
+        (Nat.max_le.mpr ⟨Nat.le_max_left _ _,
+          Nat.le_trans (Nat.add_le_add_right hRom pin.ptrSlack) (Nat.le_max_right _ _)⟩) _
+    exact (Nat.add_le_add_right hle _).trans hval
   exact ⟨hrows39, hHfuelExact, hHfuelEff, hDepth⟩
 
 /-! ## Section 3: Concrete-Pin Bridge Theorems into `Sq8IxVMCert` -/
@@ -464,7 +519,9 @@ theorem checkConcreteIxvmArtifactPin_implies_bounds
 /-- **Concrete-Pin Driver-Certified Parametric `IxVM-C` Soundness:**
 takes `hPin : checkConcreteIxvmArtifactPin pin = true` (discharged by a single `by decide`!)
 and automatically discharges `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel` into
-`Sq8IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below`. -/
+`Sq8IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below`, supporting BOTH `ptrSlope = 0`
+and live `ptrSlope = 1, ptrSlack = 45, romDepth = 56264758772367360, constFold = true` and
+22-binding shipped builds (via subset `hBindFids`). -/
 theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
     (pin : ConcreteIxvmArtifactPin)
     (hPin : checkConcreteIxvmArtifactPin pin = true)
@@ -477,10 +534,15 @@ theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
-    (hPtrZero : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
-      l.lowered.cert l.resolvedSched l.bigNatPlan = 0)
+      pin.constFold partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
+      none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
+    (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = true)
+    (hPtrSlope : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlope)
+    (hPtrSlack : CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlack)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -504,12 +566,16 @@ theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       finalGroups replays vectorize = .ok (exp, trace))
     {bindings : List (FunId × String)}
-    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ bindings.map Prod.fst)
     (hBound : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
           l.prepared.environment.source.world g chip pin.bindSlope pin.bindSlack natLimit)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    (hRom : pin.ptrSlope * romValDepthBound (decodedTraceROM
+      (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp) rom) ≤
+      pin.ptrSlope * pin.romDepth)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -535,16 +601,30 @@ theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
           logBlowup extDegree isZk = .ok (compiled, replays', maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
         IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, _, _, hParamEff, _⟩ :=
+  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, hParamEff, _⟩ :=
     checkConcreteIxvmArtifactPin_sound hPin
   have hParamC : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
-      pin.effectiveBindSlope pin.bindSlack 0 0 0 = true := by
-    rw [hFnCount, hExpand]
+      pin.effectiveBindSlope pin.bindSlack
+      (CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      pin.romDepth 0 pin.constFold = true := by
+    rw [hFnCount, hExpand, hPtrSlope, hPtrSlack]
     exact hParamEff
+  have hRomC : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan *
+        romValDepthBound (decodedTraceROM
+          (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+            logBlowup extDegree isZk hcomp) rom) ≤
+      CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan * pin.romDepth := by
+    rw [hPtrSlope]
+    exact hRom
   have hBoundEff : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
@@ -552,10 +632,10 @@ theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
     fun hNe g chip hMem =>
       (hBound hNe g chip hMem).mono pin.bindSlope_le_effective (Nat.le_refl _)
   exact h10_ixvmC_sound_of_driverCertified_parametric_below V
-    hFrontDrv hLinkDrv hGate hPtrZero hBind hRunTrans hcomp hExport hBindFids hBoundEff
-    hRowCap hFuelCap hParamC valid signed hTrace arguments decoded
+    hFrontDrv hLinkDrv hGate hPtrEq hBind hRunTrans hcomp hExport hBindFids hBoundEff
+    hRowCap hFuelCap hParamC valid hRomC signed hTrace arguments decoded
 
-/-- **Flagship Concrete-Pin Collision-Only `no-False` Bridge (`P1-5 Part A`):**
+/-- **Flagship Concrete-Pin Collision-Only `no-False` Bridge (`P1-5 Part A` + Finding 56):**
 takes `hPin : checkConcreteIxvmArtifactPin pin = true` (discharged by a single `by decide`!)
 and automatically discharges `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel` into
 `Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below`,
@@ -573,10 +653,15 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
-    (hPtrZero : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
-      l.lowered.cert l.resolvedSched l.bigNatPlan = 0)
+      pin.constFold partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
+      none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
+    (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = true)
+    (hPtrSlope : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlope)
+    (hPtrSlack : CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlack)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -600,12 +685,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       finalGroups replays vectorize = .ok (exp, trace))
     {bindings : List (FunId × String)}
-    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ bindings.map Prod.fst)
     (hBound : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
           l.prepared.environment.source.world g chip pin.bindSlope pin.bindSlack natLimit)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    (hRom : pin.ptrSlope * romValDepthBound (decodedTraceROM
+      (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp) rom) ≤
+      pin.ptrSlope * pin.romDepth)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -658,16 +747,30 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
            refRoleBytes ∨
          IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (toPureVerifyParams p)
            refConstBytes) := by
-  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, _, _, hParamEff, _⟩ :=
+  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, hParamEff, _⟩ :=
     checkConcreteIxvmArtifactPin_sound hPin
   have hParamC : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
-      pin.effectiveBindSlope pin.bindSlack 0 0 0 = true := by
-    rw [hFnCount, hExpand]
+      pin.effectiveBindSlope pin.bindSlack
+      (CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      pin.romDepth 0 pin.constFold = true := by
+    rw [hFnCount, hExpand, hPtrSlope, hPtrSlack]
     exact hParamEff
+  have hRomC : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan *
+        romValDepthBound (decodedTraceROM
+          (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+            logBlowup extDegree isZk hcomp) rom) ≤
+      CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan * pin.romDepth := by
+    rw [hPtrSlope]
+    exact hRom
   have hBoundEff : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
@@ -675,8 +778,8 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
     fun hNe g chip hMem =>
       (hBound hNe g chip hMem).mono pin.bindSlope_le_effective (Nat.le_refl _)
   exact h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below hΩ
-    hFrontDrv hLinkDrv hGate hPtrZero hBind hRunTrans hcomp hExport hBindFids hBoundEff
-    hRowCap hFuelCap hParamC valid signed hTrace arguments decoded
+    hFrontDrv hLinkDrv hGate hPtrEq hBind hRunTrans hcomp hExport hBindFids hBoundEff
+    hRowCap hFuelCap hParamC valid hRomC signed hTrace arguments decoded
     hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
 
 /-- Concrete-trace (`exportCertifiedTraceCore`) companion to
@@ -696,10 +799,15 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
-    (hPtrZero : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
-      l.lowered.cert l.resolvedSched l.bigNatPlan = 0)
+      pin.constFold partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
+      none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
+    (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = true)
+    (hPtrSlope : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlope)
+    (hPtrSlack : CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = pin.ptrSlack)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -728,12 +836,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       finalGroups replays vectorize = .ok ⟨physical, res⟩)
     {bindings : List (FunId × String)}
-    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ bindings.map Prod.fst)
     (hBound : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
           l.prepared.environment.source.world g chip pin.bindSlope pin.bindSlack natLimit)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    (hRom : pin.ptrSlope * romValDepthBound (decodedTraceROM
+      (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp) rom) ≤
+      pin.ptrSlope * pin.romDepth)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -793,16 +905,30 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
            refRoleBytes ∨
          IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (toPureVerifyParams p)
            refConstBytes) := by
-  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, _, _, hParamEff, _⟩ :=
+  obtain ⟨_, hRowCap, _, _, hFuelCap, _, _, _, hParamEff, _⟩ :=
     checkConcreteIxvmArtifactPin_sound hPin
   have hParamC : CertifiedBuild.checkStaticHfuelParametric false pin.rowCap pin.fuelEraseMin
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
-      pin.effectiveBindSlope pin.bindSlack 0 0 0 = true := by
-    rw [hFnCount, hExpand]
+      pin.effectiveBindSlope pin.bindSlack
+      (CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan)
+      pin.romDepth 0 pin.constFold = true := by
+    rw [hFnCount, hExpand, hPtrSlope, hPtrSlack]
     exact hParamEff
+  have hRomC : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan *
+        romValDepthBound (decodedTraceROM
+          (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+            logBlowup extDegree isZk hcomp) rom) ≤
+      CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched l.bigNatPlan * pin.romDepth := by
+    rw [hPtrSlope]
+    exact hRom
   have hBoundEff : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
@@ -810,95 +936,116 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
     fun hNe g chip hMem =>
       (hBound hNe g chip hMem).mono pin.bindSlope_le_effective (Nat.le_refl _)
   exact h10_ixvmC_check_no_False_collisionOnly_VSet_of_exportCore_parametric_below hΩ
-    hFrontDrv hLinkDrv hGate hPtrZero hBind hRunTrans hcomp hExportCore hBindFids hBoundEff
-    hRowCap hFuelCap hParamC valid signed rooted outside hrows checked arguments decoded
+    hFrontDrv hLinkDrv hGate hPtrEq hBind hRunTrans hcomp hExportCore hBindFids hBoundEff
+    hRowCap hFuelCap hParamC valid hRomC signed rooted outside hrows checked arguments decoded
     hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
 
-/-! ## Section 4: Concrete `by decide` Instantiations on `Translate.s6PureVerifyCertManifest` -/
+/-! ## Section 4: Live Rotated Stage 2 `by decide` Instantiations (`tools/ixvm-c.pin.json` + `tools/formal-aiur.keys`) -/
 
-/-- Reference IxVM verifying-key BLAKE3 digest recorded in `tools/formal-aiur.keys`
-(refresh alongside `Translate.s6PureVerifyCertManifest` whenever the compiled artifact changes). -/
+/-- Live rotated Stage 2 `ixvm-c` verifying-key BLAKE3 digest recorded in `tools/formal-aiur.keys`
+(strictly the compiled `ixvm-c` VK, NOT handwritten `ixvm`). -/
 def s6ReferenceVkDigest : String :=
-  "d8d4aa1dcf0313383e85f7b05bf5b77687fb713a0df31debb5ec35dac43f32e3"
+  "e5b1be074cbf0515db2a280133d6521ecf13724d0b541eb2b5ac859b171c13cc"
 
-/-- Reference 64-hex pin-JSON digest bound to `Translate.s6PureVerifyCertManifest.programDigestHex`
-(refresh with the exact `blake3(ixvm.ixa.pin.json)` upon live release pinning). -/
+/-- Live rotated Stage 2 `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
+`tools/formal-aiur.keys`. -/
 def s6ReferencePinJsonDigest : String :=
-  Translate.s6PureVerifyCertManifest.programDigestHex
+  "297cd6719690dab2aa63b40da1d2210de07698b1065cdd2cc0bffead39cab3a2"
 
-/-- Concrete artifact witness on `Translate.s6PureVerifyCertManifest` at
-`(bindSlope = 63, bindSlack = 256, fuelEraseMin = 2^61, rowCap = 2^39)`. -/
+/-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest`
+(`inlinedFnCount = 3708`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^61`,
+`bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 45`,
+`romDepth = 56264758772367360`, `romDepthPerRow? = some 102345`, `constFold = true`,
+`inlineFuse = false`, `allowlistCount? = some 22`). -/
 def s6ConcretePin_blake3Slope63 : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)
 
-/-- Concrete artifact witness on `Translate.s6PureVerifyCertManifest` at Wave 14
-`Blake3Linear`'s tighter linear clock bound
-`(bindSlope = 0, bindSlack = 137, fuelEraseMin = 2^61, rowCap = 2^39)`. -/
+/-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest` at
+Wave 14 `Blake3Linear`'s tighter linear clock bound (`bindSlope = 0`, `bindSlack = 137`,
+`effectiveBindSlope = 32`, `ptrSlope = 1`, `ptrSlack = 45`, `romDepth = 56264758772367360`,
+`romDepthPerRow? = some 102345`, `constFold = true`, `rowCap = 2^39`, `fuelEraseMin = 2^61`). -/
 def s6ConcretePin_blake3Linear : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 0) (bindSlack := 137) (rowCap := 2 ^ 39)
 
-/-- Kernel `by decide` certificate for `s6ConcretePin_blake3Slope63`
-(`bindSlope = 63, bindSlack = 256, fuelEraseMin = 2^61, rowCap = 2^39`). -/
+/-- Kernel `by decide` certificate for live rotated `s6ConcretePin_blake3Slope63`. -/
 theorem s6ConcretePin_blake3Slope63_ok :
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Slope63 = true := by
   decide
 
-/-- Kernel `by decide` strict-fuel-cap certificate for `s6ConcretePin_blake3Slope63`,
+/-- Kernel `by decide` strict-fuel-cap certificate for live rotated `s6ConcretePin_blake3Slope63`,
 confirming unlifted `2^61 < (63 + 1) * 2^56 = 2^62` and `effectiveBindSlope = 63`. -/
 theorem s6ConcretePin_blake3Slope63_strictFuelCap_ok :
     checkConcreteIxvmArtifactPinStrictFuelCap s6ConcretePin_blake3Slope63 = true := by
   decide
 
-/-- Kernel `by decide` certificate for `s6ConcretePin_blake3Linear` (Wave 14 `Blake3Linear`:
-`bindSlope = 0, bindSlack = 137, fuelEraseMin = 2^61, rowCap = 2^39`,
-`effectiveBindSlope = 32`). -/
+/-- Kernel `by decide` certificate for live rotated `s6ConcretePin_blake3Linear`
+(`bindSlope = 0, bindSlack = 137, effectiveBindSlope = 32, ptrSlope = 1, ptrSlack = 45,
+romDepth = 56264758772367360, constFold = true`). -/
 theorem s6ConcretePin_blake3Linear_ok :
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true := by
   decide
 
-/-- Combined concrete non-vacuity certificate on `Translate.s6PureVerifyCertManifest` at BOTH
-`(bindSlope = 63, bindSlack = 256, fuelEraseMin = 2^61, rowCap = 2^39)` AND Wave 14
-`Blake3Linear` `(bindSlope = 0, bindSlack = 137, fuelEraseMin = 2^61, rowCap = 2^39)`,
-plus fail-closed rejection witnesses on malformed rowCap, fuelEraseMin, ptrSlope, ptrSlack,
-romDepth, inlinedFnCount, digest length/charset, and excessive slope. -/
+/-- Combined live rotated Stage 2 non-vacuity and fail-closed rejection certificate:
+verifies positive acceptance on live `s6ConcretePin_blake3Slope63` and `s6ConcretePin_blake3Linear`
+(with `ptrSlope = 1, ptrSlack = 45, romDepth = 56264758772367360, romDepthPerRow? = some 102345,
+constFold = true, inlinedFnCount = 3708, allowlistCount? = some 22`) AND `ptrSlope = 0` compatibility,
+plus fail-closed rejection on malformed `rowCap`, `fuelEraseMin`, `inlinedFnCount`, mismatched
+`romDepth` vs `rowCap * romDepthPerRow`, omitted `romDepthPerRow?` with `ptrSlope > 0`, excessive
+slope, and malformed digests. -/
 theorem s6ConcretePin_nonvacuous_and_failClosed :
-    -- Positive witnesses (both parameter sets on Translate.s6PureVerifyCertManifest)
+    -- Positive witnesses (live Stage 2 rotated parameters + ptrSlope = 0 compatibility)
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Slope63 = true ∧
     checkConcreteIxvmArtifactPinStrictFuelCap s6ConcretePin_blake3Slope63 = true ∧
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true ∧
+    checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with
+      ptrSlope := 0, ptrSlack := 0, romDepth := 0, romDepthPerRow? := some 0 } = true ∧
     s6ConcretePin_blake3Slope63.fuelEraseMin = 2 ^ 61 ∧
     s6ConcretePin_blake3Slope63.rowCap = 2 ^ 39 ∧
+    s6ConcretePin_blake3Slope63.inlinedFnCount = 3708 ∧
+    s6ConcretePin_blake3Slope63.constFold = true ∧
+    s6ConcretePin_blake3Slope63.ptrSlope = 1 ∧
+    s6ConcretePin_blake3Slope63.ptrSlack = 45 ∧
+    s6ConcretePin_blake3Slope63.romDepth = 56264758772367360 ∧
+    s6ConcretePin_blake3Slope63.romDepthPerRow? = some 102345 ∧
+    s6ConcretePin_blake3Slope63.allowlistCount? = some 22 ∧
     s6ConcretePin_blake3Slope63.effectiveBindSlope = 63 ∧
-    s6ConcretePin_blake3Linear.fuelEraseMin = 2 ^ 61 ∧
-    s6ConcretePin_blake3Linear.rowCap = 2 ^ 39 ∧
     s6ConcretePin_blake3Linear.effectiveBindSlope = 32 ∧
     s6ConcretePin_blake3Slope63.toRowCapPin.isValid = true ∧
     s6ConcretePin_blake3Linear.toRowCapPin.isValid = true ∧
+    -- External formal-aiur.keys binding (accepts live ixvm-c VK, rejects handwritten ixvm VK)
+    s6ConcretePin_blake3Slope63.matchesKeysPin
+      "d60f6c3de998b0e8eb95398ad6c14f5efccb3cbaba9cc717882e94e8eccdcba6"
+      "e5b1be074cbf0515db2a280133d6521ecf13724d0b541eb2b5ac859b171c13cc"
+      "297cd6719690dab2aa63b40da1d2210de07698b1065cdd2cc0bffead39cab3a2" = true ∧
+    s6ConcretePin_blake3Slope63.matchesKeysPin
+      "d60f6c3de998b0e8eb95398ad6c14f5efccb3cbaba9cc717882e94e8eccdcba6"
+      "d8d4aa1dcf0313383e85f7b05bf5b77687fb713a0df31debb5ec35dac43f32e3"
+      "297cd6719690dab2aa63b40da1d2210de07698b1065cdd2cc0bffead39cab3a2" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 2 ^ 39 + 1 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with fuelEraseMin := 2 ^ 55 - 1 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with inlinedFnCount := 0 } = false ∧
-    checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with ptrSlope := 1 } = false ∧
-    checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with ptrSlack := 1 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with romDepth := 1 } = false ∧
+    checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with romDepthPerRow? := none } = false ∧
+    checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with romDepthPerRow? := some 102344 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with bindSlope := 1000 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with ixeDigest := "deadbeef" } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Linear with
-      vkDigest := "g8d4aa1dcf0313383e85f7b05bf5b77687fb713a0df31debb5ec35dac43f32e3" } = false := by
+      vkDigest := "g5b1be074cbf0515db2a280133d6521ecf13724d0b541eb2b5ac859b171c13cc" } = false := by
   decide
 
-private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) : Lean.Json :=
+private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) (rawNullVk : Bool := false) : Lean.Json :=
   let base : List (String × Lean.Json) := [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", pin.ixeDigest),
     ("equations_blake3", pin.eqDigest),
     ("package_blake3", pin.ixaDigest),
-    ("vk_blake3", pin.vkDigest),
+    ("vk_blake3", if rawNullVk then .null else Lean.toJson pin.vkDigest),
     ("entry_index", pin.entryIndex),
     ("row_cap", pin.rowCap),
     ("fuel_erase_min", pin.fuelEraseMin),
@@ -919,14 +1066,34 @@ private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) : Lean.Json :=
     ("vectorized", false),
     ("vectorized_count", 0)
   ]
-  Lean.Json.mkObj (match pin.romDepthPerRow? with
+  let withRdpr := match pin.romDepthPerRow? with
     | none => base
-    | some rdpr => base ++ [("rom_depth_per_row", Lean.toJson rdpr)])
+    | some rdpr => base ++ [("rom_depth_per_row", Lean.toJson rdpr)]
+  let withRoot := match pin.rootAddrDigest? with
+    | none => withRdpr
+    | some h => withRdpr ++ [("root_address", Lean.toJson h)]
+  let withCnt := match pin.allowlistCount? with
+    | none => withRoot
+    | some c => withRoot ++ [("certified_bindings_allowlist_count", Lean.toJson c)]
+  let withDig := match pin.allowlistDigest? with
+    | none => withCnt
+    | some h => withCnt ++ [("certified_bindings_allowlist_blake3", Lean.toJson h)]
+  Lean.Json.mkObj withDig
 
+-- Enriched pin JSON (explicit vk_blake3)
 #guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63) == true
 #guard s6ConcretePin_blake3Linear.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Linear) == true
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vk_blake3" .null) == false
+-- Raw tools/ixvm-c.pin.json shape ("vk_blake3": null): accepted by matchesRawPinJson, rejected by strict matchesPinJson
+#guard s6ConcretePin_blake3Slope63.matchesRawPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == true
+#guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == false
+-- Fail-closed negative controls on both matchers
+#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
+  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3" (123 : Nat)) == false
+#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
+  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3"
+    "d8d4aa1dcf0313383e85f7b05bf5b77687fb713a0df31debb5ec35dac43f32e3") == false
+#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
+  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "certified_bindings_allowlist_count" (23 : Nat)) == false
 #guard s6ConcretePin_blake3Slope63.matchesPinJson
   ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vk_blake3" (123 : Nat)) == false
 #guard s6ConcretePin_blake3Slope63.matchesPinJson
@@ -937,11 +1104,12 @@ private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) : Lean.Json :=
 
 /-- Concrete fused `--preset ixvm` artifact witness (`inlineFuse = true`, `constFold = true`,
 `rowCap = 2^37`, `fuelEraseMin = 2^61`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`,
-`romDepthPerRow? = some 0`). -/
+`ptrSlope = 0`, `ptrSlack = 0`, `romDepth = 0`, `romDepthPerRow? = some 0`). -/
 def s6ConcretePin_fusedPreset : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 37)
+    (ptrSlope := 0) (ptrSlack := 0) (romDepth := 0)
     (u32D := 16) (inlineFuse := true) (constFold := true) (romDepthPerRow? := some 0)
 
 /-- Kernel `by decide` certificate for `s6ConcretePin_fusedPreset`. -/
@@ -950,12 +1118,16 @@ theorem s6ConcretePin_fusedPreset_ok :
   decide
 
 /-- Concrete fused `--preset ixvm` non-vacuity and fail-closed rejection certificate:
-verifies positive acceptance at `(inlineFuse = true, constFold = true, rowCap = 2^37,
-fuelEraseMin = 2^61, u32D = 16, romDepthPerRow? = some 0)` and fail-closed rejection on
-`u32D < 16`, `rowCap = 2^39` (8x depth cap), and mismatched `romDepthPerRow?`. -/
+verifies positive acceptance at BOTH `ptrSlope = 0` AND live `ptrSlope = 1, ptrSlack = 45,
+romDepth = 2^37 * 102345, romDepthPerRow? = some 102345` (`inlineFuse = true, constFold = true,
+rowCap = 2^37, fuelEraseMin = 2^61, u32D = 16`), and fail-closed rejection on `u32D < 16`,
+`rowCap = 2^39` (8x depth cap), and mismatched `romDepthPerRow?`. -/
 theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
     checkConcreteIxvmArtifactPin s6ConcretePin_fusedPreset = true ∧
     checkConcreteIxvmArtifactPinStrictFuelCap s6ConcretePin_fusedPreset = true ∧
+    checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
+      ptrSlope := 1, ptrSlack := 45, romDepth := (2 ^ 37) * 102345,
+      romDepthPerRow? := some 102345 } = true ∧
     s6ConcretePin_fusedPreset.toRowCapPin.isValid = true ∧
     s6ConcretePin_fusedPreset.inlineFuse = true ∧
     s6ConcretePin_fusedPreset.constFold = true ∧
@@ -983,9 +1155,11 @@ theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
 #guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 37)).isOk == true
 #guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 37 + 1)).isOk == false
 
-/-- Concrete instantiation of the flagship collision-only `no-False` theorem on
-`s6ConcretePin_blake3Slope63` (`bindSlope = 63, bindSlack = 256, fuelEraseMin = 2^61,
-rowCap = 2^39`), completely eliminating `hPin`, `hRowCap`, `hFuelCap`, `hParam`, and `hHfuel`! -/
+/-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
+on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 3708, maxExpandDepth = 5, constFold = true,
+bindSlope = 63, bindSlack = 256, ptrSlope = 1, ptrSlack = 45, romDepth = 56264758772367360,
+fuelEraseMin = 2^61, rowCap = 2^39`), completely eliminating `hPin`, `hRowCap`, `hFuelCap`,
+`hParam`, and `hHfuel`! -/
 theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -997,11 +1171,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase s6ConcretePin_blake3Slope63.fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      true partialEvalTargeted true true = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l
-      s6ConcretePin_blake3Slope63.fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
-    (hPtrZero : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
-      l.lowered.cert l.resolvedSched l.bigNatPlan = 0)
+      s6ConcretePin_blake3Slope63.fuelEraseMin false rootIdx (some fr)
+      none CertifiedBuild.expectedCertifiedRootName true true).mandatoryOk = true)
+    (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = true)
+    (hPtrSlope : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
+    (hPtrSlack : CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = 45)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1014,7 +1193,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 3394)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 3708)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1025,12 +1204,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       finalGroups replays vectorize = .ok (exp, trace))
     {bindings : List (FunId × String)}
-    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ bindings.map Prod.fst)
     (hBound : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
           l.prepared.environment.source.world g chip 63 256 natLimit)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    (hRom : 1 * romValDepthBound (decodedTraceROM
+      (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp) rom) ≤
+      1 * 56264758772367360)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -1085,14 +1268,15 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
            refConstBytes) :=
   h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin hΩ
     s6ConcretePin_blake3Slope63 s6ConcretePin_blake3Slope63_ok
-    hFrontDrv hLinkDrv hGate hPtrZero hBind hRunTrans hcomp hFnCount hExpand hExport
-    hBindFids hBound valid signed hTrace arguments decoded
+    hFrontDrv hLinkDrv hGate hPtrEq hPtrSlope hPtrSlack hBind hRunTrans hcomp hFnCount hExpand hExport
+    hBindFids hBound valid hRom signed hTrace arguments decoded
     hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
 
-/-- Concrete instantiation of the flagship collision-only `no-False` theorem on
-`s6ConcretePin_blake3Linear` (Wave 14 `Blake3Linear`: `bindSlope = 0, bindSlack = 137,
-fuelEraseMin = 2^61, rowCap = 2^39`), completely eliminating `hPin`, `hRowCap`, `hFuelCap`,
-`hParam`, and `hHfuel`! -/
+/-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
+on `s6ConcretePin_blake3Linear` (Wave 14 `Blake3Linear`: `bindSlope = 0, bindSlack = 137,
+ptrSlope = 1, ptrSlack = 45, romDepth = 56264758772367360, constFold = true,
+inlinedFnCount = 3708, fuelEraseMin = 2^61, rowCap = 2^39`), completely eliminating `hPin`,
+`hRowCap`, `hFuelCap`, `hParam`, and `hHfuel`! -/
 theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
@@ -1104,11 +1288,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase s6ConcretePin_blake3Linear.fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      true partialEvalTargeted true true = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l
-      s6ConcretePin_blake3Linear.fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
-    (hPtrZero : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
-      l.lowered.cert l.resolvedSched l.bigNatPlan = 0)
+      s6ConcretePin_blake3Linear.fuelEraseMin false rootIdx (some fr)
+      none CertifiedBuild.expectedCertifiedRootName true true).mandatoryOk = true)
+    (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = true)
+    (hPtrSlope : CertifiedBuild.activePtrEqSlope { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
+    (hPtrSlack : CertifiedBuild.activePtrEqSlack { l.firWork with exports := [] }
+      l.lowered.cert l.resolvedSched l.bigNatPlan = 45)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1121,7 +1310,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 3394)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 3708)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1132,12 +1321,16 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       finalGroups replays vectorize = .ok (exp, trace))
     {bindings : List (FunId × String)}
-    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ bindings.map Prod.fst)
     (hBound : l.bigNatPlan.isEmpty = false →
       ∀ g chip, (g, chip) ∈ bindings →
         BigBoundSoundRelativeBelow { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
           l.prepared.environment.source.world g chip 0 137 natLimit)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
+    (hRom : 1 * romValDepthBound (decodedTraceROM
+      (compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp) rom) ≤
+      1 * 56264758772367360)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -1192,8 +1385,8 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
            refConstBytes) :=
   h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin hΩ
     s6ConcretePin_blake3Linear s6ConcretePin_blake3Linear_ok
-    hFrontDrv hLinkDrv hGate hPtrZero hBind hRunTrans hcomp hFnCount hExpand hExport
-    hBindFids hBound valid signed hTrace arguments decoded
+    hFrontDrv hLinkDrv hGate hPtrEq hPtrSlope hPtrSlack hBind hRunTrans hcomp hFnCount hExpand hExport
+    hBindFids hBound valid hRom signed hTrace arguments decoded
     hRef hKind hSC hRoleHash hRoleParse hConstHash hFalseConst
 
 /-! ## Section 5: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]`) -/

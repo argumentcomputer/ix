@@ -100,6 +100,8 @@ module KzgPackedTerminal {
     assert_eq!(UInt32::less_than_fields(0, max_log), 1, "packed trace cap below two rows");
     let (budget, input) = KzgIO::u32(input); KzgDeserialize::supported_power(budget, 1, 28);
     let (generator, input) = KzgIO::point(input);
+    let (_gx, _gy, g_inf) = BN254G1::coordinates(generator);
+    assert_eq!(g_inf, 0, "KZG infinity generator");
     let (anchors, input) = KzgIO::read_bytes(input, 128);
     let circuits = circuits(0, CIRCUITS);
     KzgPackedDeserialize::Key::Mk(seed, max_log, budget, generator, anchors, circuits,
@@ -337,14 +339,19 @@ def ids (key : ByteArray) (count bound : Nat) : Parse (Array Nat) := do
     out := out.push id
   pure out
 
-def circuit (key : ByteArray) (budget copies : Nat) : Parse Circuit := do
+private def isPow2Le (val maxLog : Nat) : Bool :=
+  val > 0 && (val &&& (val - 1)) == 0 && val ≤ (1 <<< maxLog)
+
+def circuit (key : ByteArray) (budget maxLog copies : Nat) : Parse Circuit := do
   let mut shape := #[]
   for _ in [0:8] do shape := shape.push (← u32 key)
+  unless 0 < shape[4]! do throw "KZG zero main width"
   unless 0 < shape[6]! do throw "zero KZG lookup group size"
   unless shape[6]! < 9 do throw "KZG lookup group too large"
   unless shape[1]! < budget + 2 do throw "KZG quotient budget exceeded"
   unless shape[7]! == quotientDegree shape[1]! 1 do throw "KZG quotient degree metadata"
   unless (shape[2]! == 0) == (shape[3]! == 0) do throw "KZG fixed shape metadata"
+  unless shape[2]! == 0 || isPow2Le shape[2]! maxLog do throw "KZG unsupported fixed height"
   let nodeCount ← u32 key
   let mut nodes := #[]
   let mut mainNext := false
@@ -354,18 +361,69 @@ def circuit (key : ByteArray) (budget copies : Nat) : Parse Circuit := do
     nodes := nodes.push n
     mainNext := mainNext || m
     fixedNext := fixedNext || f
+  let mut plainLen := 0
+  for n in nodes do
+    match n with
+    | .var 2 _ _ | .publicInput _ => break
+    | _ => plainLen := plainLen + 1
+  let mut lookupLen := 0
+  for n in nodes do
+    match n with
+    | .var 2 _ _ | .publicInput _ | .first | .last | .transition => break
+    | _ => lookupLen := lookupLen + 1
   let rootCount ← u32 key
-  let roots ← ids key rootCount nodeCount
+  let roots ← ids key rootCount plainLen
   let lookupCount ← u32 key
   let mut lookups := #[]
   for _ in [0:lookupCount] do
     let multiplicity ← u32 key
-    unless multiplicity < nodeCount do throw "KZG graph child does not precede parent"
+    unless multiplicity < lookupLen do throw "KZG lookup multiplicity outside lookup prefix"
     let width ← u32 key
-    lookups := lookups.push (multiplicity, ← ids key width nodeCount)
+    lookups := lookups.push (multiplicity, ← ids key width lookupLen)
   let groups := max 1 ((lookupCount + shape[6]! - 1) / shape[6]!)
   unless shape[5]! == groups do throw "KZG stage-two width metadata"
   unless shape[0]! == rootCount + groups do throw "KZG constraint count metadata"
+  let mut degs := Array.mkEmpty nodeCount
+  let mut tdegs := Array.mkEmpty nodeCount
+  for n in nodes do
+    let d := match n with
+      | .const _ | .publicInput _ | .transition => 0
+      | .var _ _ _ | .first | .last => 1
+      | .add a b | .sub a b => max degs[a]! degs[b]!
+      | .mul a b => degs[a]! + degs[b]!
+      | .neg a => degs[a]!
+    let td := match n with
+      | .transition => 1
+      | .add a b | .sub a b => max tdegs[a]! tdegs[b]!
+      | .mul a b => tdegs[a]! + tdegs[b]!
+      | .neg a => tdegs[a]!
+      | _ => 0
+    if d ≥ 4294967296 || td ≥ 4294967296 then throw "KZG node degree overflow"
+    degs := degs.push d
+    tdegs := tdegs.push td
+  let cap := shape[7]! + 1
+  let mut userMd := 0
+  for r in roots do
+    unless tdegs[r]! < cap do throw "KZG constraint exceeds quotient degree"
+    userMd := max userMd degs[r]!
+  let k := shape[6]!
+  let numGrps := (lookupCount + k - 1) / k
+  let mut lkpMd := 1
+  for g in [0:numGrps] do
+    let start := g * k
+    let stop := min (start + k) lookupCount
+    let mut sum := 0
+    let mut mds := Array.mkEmpty (stop - start)
+    for j in [start:stop] do
+      let (_, args) := lookups[j]!
+      let mdL := args.foldl (fun acc a => max acc degs[a]!) 0
+      sum := sum + mdL
+      mds := mds.push mdL
+    lkpMd := max lkpMd (sum + 1)
+    for off in [0:(stop - start)] do
+      let (m, _) := lookups[start + off]!
+      lkpMd := max lkpMd (degs[m]! + (sum - mds[off]!))
+  unless shape[1]! == max userMd lkpMd do throw "KZG max constraint degree metadata"
   pure { shape, nodes, roots, lookups, copies,
          mainNext := if mainNext then 1 else 0, fixedNext := if fixedNext then 1 else 0 }
 
@@ -679,9 +737,35 @@ def parseKey (key : ByteArray) : Except String ParsedKey := do
     unless seedStart + seedLen ≤ key.size do throw "packed key truncated"
     let seed := key.extract seedStart (seedStart + seedLen)
     set (seedStart + seedLen)
-    let _maxLog ← u32 key
+    let maxLog ← u32 key
+    unless 0 < maxLog && maxLog ≤ 28 do throw "packed trace cap out of BN254 Fr range"
     let budget ← u32 key
-    skip key 32
+    unless isPow2Le budget 28 do throw "KZG unsupported budget power of two"
+    let genPos ← get
+    unless genPos + 32 ≤ key.size do throw "packed key truncated"
+    let genBytes := key.extract genPos (genPos + 32)
+    set (genPos + 32)
+    let b31 := (genBytes.get! 31).toNat
+    let allZero := (List.range 32).all fun i => (genBytes.get! i).toNat == 0
+    if allZero || (b31 &&& 0x40) != 0 then throw "KZG infinity generator"
+    let mut gx := 0
+    for i in [0:32] do
+      let bi := (genBytes.get! i).toNat
+      let bv := if i == 31 then bi &&& 0x3F else bi
+      gx := gx + bv * (256 ^ i)
+    let fq : Nat := 21888242871839275222246405745257275088696311157297823662689037894645226208583
+    unless gx < fq do throw "KZG noncanonical BN254 G1 generator"
+    let rhs := (gx * gx % fq * gx + 3) % fq
+    let modPow (base exp m : Nat) : Nat := Id.run do
+      let mut res := 1
+      let mut b := base % m
+      let mut e := exp
+      while e > 0 do
+        if (e &&& 1) == 1 then res := (res * b) % m
+        b := (b * b) % m
+        e := e >>> 1
+      res
+    unless rhs == 0 || modPow rhs ((fq - 1) / 2) fq == 1 do throw "KZG off-curve BN254 G1 generator"
     skip key 128
     let start ← get
     let count ← u32 key
@@ -691,7 +775,7 @@ def parseKey (key : ByteArray) : Except String ParsedKey := do
     for _ in [0:count] do
       let copies ← u32 key
       unless copies != 0 do throw "packed circuit without copies"
-      circuits := circuits.push (← circuit key budget copies)
+      circuits := circuits.push (← circuit key budget maxLog copies)
       totalCircuits := totalCircuits + copies
     let stop ← get
     let fixed ← parseFixed key totalCircuits
@@ -793,19 +877,23 @@ def digestWords (digest : ByteArray) : List Nat :=
 
 section SeedBindingTests
 
+private def testBnGenBytes : ByteArray :=
+  ByteArray.mk (#[0x01] ++ Array.replicate 31 0)
+
 private def testMkPackedKey (seed : ByteArray) (withFixed : Bool)
-    (constVal : Nat := 7) (fixedPtByte : UInt8 := 0x01) : ByteArray := Id.run do
+    (constVal : Nat := 7) (fixedPtByte : UInt8 := 0x01)
+    (genBytes : ByteArray := testBnGenBytes) (m1 : Nat := 1) : ByteArray := Id.run do
   let mut buf := "IXAUSK02".toUTF8
   buf := pushU32LE buf seed.size
   buf := buf.append seed
   buf := pushU32LE buf 3     -- maxLog = 3
   buf := pushU32LE buf 4     -- budget = 4
-  buf := buf.append (ByteArray.mk (Array.replicate 32 0))   -- generator (32B BN254)
+  buf := buf.append genBytes                                -- generator (32B BN254 G1)
   buf := buf.append (ByteArray.mk (Array.replicate 128 0))  -- anchors (128B BN254)
   buf := pushU32LE buf (if withFixed then 2 else 1)
-  -- Circuit 0: copies = 2, main_width = 2, 1 lookup, 1 root
+  -- Circuit 0: copies = 2, main_width = 2, 1 lookup, 1 root (derived m1 = 1)
   buf := pushU32LE buf 2     -- copies
-  for v in #[2, 2, 0, 0, 2, 1, 1, 1] do
+  for v in #[2, m1, 0, 0, 2, 1, 1, 1] do
     buf := pushU32LE buf v
   buf := pushU32LE buf 3     -- nodeCount = 3
   buf := buf.push 1 |>.push 1 |>.push 0 |> (pushU32LE · 0)  -- node 0: Var(main, cur, 0)
@@ -817,7 +905,7 @@ private def testMkPackedKey (seed : ByteArray) (withFixed : Bool)
   if withFixed then
     -- Circuit 1: copies = 1, prep_height = 2, prep_width = 1, main_width = 1, 0 lookups, 1 root
     buf := pushU32LE buf 1   -- copies
-    for v in #[2, 2, 2, 1, 1, 1, 1, 1] do
+    for v in #[2, 1, 2, 1, 1, 1, 1, 1] do
       buf := pushU32LE buf v
     buf := pushU32LE buf 3   -- nodeCount = 3
     buf := buf.push 1 |>.push 1 |>.push 0 |> (pushU32LE · 0) -- node 0: Var(main, cur, 0)
@@ -840,14 +928,14 @@ private def testMkPackedKey (seed : ByteArray) (withFixed : Bool)
 
 private def testCircuits (withFixed : Bool) (constVal : Nat := 7) : Array Circuit :=
   let c0 : Circuit :=
-    { shape := #[2, 2, 0, 0, 2, 1, 1, 1]
+    { shape := #[2, 1, 0, 0, 2, 1, 1, 1]
       nodes := #[.var 1 0 0, .const constVal, .sub 0 1]
       roots := #[2]
       lookups := #[(0, #[1])]
       mainNext := 0, fixedNext := 0, copies := 2 }
   if withFixed then
     let c1 : Circuit :=
-      { shape := #[2, 2, 2, 1, 1, 1, 1, 1]
+      { shape := #[2, 1, 2, 1, 1, 1, 1, 1]
         nodes := #[.var 1 0 0, .var 0 0 0, .sub 0 1]
         roots := #[2]
         lookups := #[]
@@ -887,6 +975,10 @@ private def testBoundSeed (withFixed : Bool) : ByteArray :=
 -- Tampered circuit constant or fixed commitment point under original seed is rejected.
 #guard !(parseKey (testMkPackedKey (testBoundSeed true) true (constVal := 8))).isOk
 #guard !(parseKey (testMkPackedKey (testBoundSeed true) true (fixedPtByte := 0x02))).isOk
+
+-- Finding 33 controls: infinity generator and mismatched m1 metadata are rejected.
+#guard !(parseKey (testMkPackedKey (testBoundSeed false) false (genBytes := ByteArray.mk (Array.replicate 32 0)))).isOk
+#guard !(parseKey (testMkPackedKey (testBoundSeed false) false (m1 := 2))).isOk
 
 end SeedBindingTests
 

@@ -297,6 +297,9 @@ def run : IO UInt32 := do
       ("ptr_slack", Lean.toJson (0 : Nat)),
       ("rom_depth", Lean.toJson (0 : Nat)),
       ("u32_d", Lean.toJson (0 : Nat)),
+      ("root_address", Lean.toJson compiledIxvmPinnedRootAddressHex),
+      ("certified_bindings_allowlist_count", Lean.toJson compiledIxvmCanonicalAllowlistCount),
+      ("certified_bindings_allowlist_blake3", Lean.toJson compiledIxvmPinnedAllowlistBlake3Hex),
       ("vectorized", Lean.toJson false),
       ("vectorized_count", Lean.toJson (0 : Nat))
     ]
@@ -311,8 +314,11 @@ def run : IO UInt32 := do
     -- Positive: valid certified package + pin passes `checkCompiledIxvmPinBytes`.
     match checkCompiledIxvmPinBytes "good.pin.json" validPinStr goodPkg false with
     | .ok p =>
-      unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk do
-        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record clock-bound fields")
+      unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk &&
+          p.rootAddress?.map toString == some compiledIxvmPinnedRootAddressHex &&
+          p.certifiedBindingsAllowlistCount? == some compiledIxvmCanonicalAllowlistCount &&
+          p.certifiedBindingsAllowlistBlake3?.map toString == some compiledIxvmPinnedAllowlistBlake3Hex do
+        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record clock-bound and Finding 47 fields")
     | .error e => throw (IO.userError s!"formal-entry-pin: valid compiled IxVM pin failed: {e}")
 
     -- Negative controls on `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
@@ -349,6 +355,47 @@ def run : IO UInt32 := do
         throw (IO.userError s!"formal-entry-pin: omitted {clockField} under allowUncertified unexpectedly threw: {e}")
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
+
+    -- Wave 18 Finding 47: `root_address`, `certified_bindings_allowlist_count`, and
+    -- `certified_bindings_allowlist_blake3` MUST be parsed unconditionally (malformed throws
+    -- even with allowUncertified = true) and enforced under certified policy (omitted, null, or
+    -- tampered rejected under certified policy and clears `certifiedOk` under allowUncertified).
+    let tamperedHex := String.ofList (List.replicate 64 'e')
+    for (label, pinStr, needle) in #[
+        ("omitted root_address", mkPinJsonWithout "root_address", "root_address=none"),
+        ("null root_address", mkPinJson [("root_address", .null)], "root_address=none"),
+        ("tampered root_address", mkPinJson [("root_address", Lean.toJson tamperedHex)], "root_address="),
+        ("omitted certified_bindings_allowlist_count", mkPinJsonWithout "certified_bindings_allowlist_count", "certified_bindings_allowlist_count=none"),
+        ("null certified_bindings_allowlist_count", mkPinJson [("certified_bindings_allowlist_count", .null)], "certified_bindings_allowlist_count=none"),
+        ("tampered certified_bindings_allowlist_count=21", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (21 : Nat))], "certified_bindings_allowlist_count=21"),
+        ("tampered certified_bindings_allowlist_count=23", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (23 : Nat))], "certified_bindings_allowlist_count=23"),
+        ("omitted certified_bindings_allowlist_blake3", mkPinJsonWithout "certified_bindings_allowlist_blake3", "certified_bindings_allowlist_blake3=none"),
+        ("null certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", .null)], "certified_bindings_allowlist_blake3=none"),
+        ("tampered certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson tamperedHex)], "certified_bindings_allowlist_blake3=")
+      ] do
+      expectPinErr label needle pinStr
+      match parseCompiledIxvmPinJson s!"{label}.pin.json" pinStr true with
+      | .ok p =>
+        if p.certifiedOk then
+          throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified must set certifiedOk=false")
+      | .error e =>
+        throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified unexpectedly threw: {e}")
+
+    for (label, pinStr, needle) in #[
+        ("malformed root_address short hex", mkPinJson [("root_address", Lean.toJson "deadbeef")], "invalid 64-hex digest in 'root_address'"),
+        ("malformed root_address wrong type", mkPinJson [("root_address", Lean.toJson (42 : Nat))], "invalid digest field 'root_address'"),
+        ("malformed allowlist_count string", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson "22")], "invalid natural number field 'certified_bindings_allowlist_count'"),
+        ("malformed allowlist_count bool", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson true)], "invalid natural number field 'certified_bindings_allowlist_count'"),
+        ("malformed allowlist_blake3 short hex", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson "not-hex")], "invalid 64-hex digest in 'certified_bindings_allowlist_blake3'"),
+        ("malformed allowlist_blake3 wrong type", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson (7 : Nat))], "invalid digest field 'certified_bindings_allowlist_blake3'")
+      ] do
+      expectPinErr label needle pinStr
+      match parseCompiledIxvmPinJson s!"{label}.pin.json" pinStr true with
+      | .ok _ =>
+        throw (IO.userError s!"formal-entry-pin: {label} unexpectedly succeeded under allowUncertified=true")
+      | .error e =>
+        unless mentions e needle do
+          throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified: expected `{needle}`, got `{e}`")
 
     -- groupedCallDepth + 1 > 2^56 (`natLimit`) must be REJECTED
     -- even when `checkStaticHfuelParametric` passes (e.g. `fuel_erase_min = 2^63`).
@@ -756,6 +803,42 @@ def run : IO UInt32 := do
       { claim := directClaim, proof := ixvmProofMagic ++ mkRawProof [1, 1] [3, 2] }
     expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
       (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
+
+    -- Wave 18 F40 + F59 Vector 4 delegation regression:
+    -- `sysCircuitRowWeightFull` delegates directly to `AdmissionSpec.circuitRowWeight`, so a
+    -- circuit with non-zero `preprocessedHeight = 256` and 4 `CALL = 1` pulls using
+    -- `Sub(Const 0, Main)` (or `Neg(Main)`) MUST report weight `4`, NOT `1`!
+    let prepSubCallsCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+      mainWidth := 2
+      preprocessedWidth := 1
+      preprocessedHeight := 256
+      maxConstraintDegree := 2
+      lookupGroupSize := 1
+      lookupPrefixLen := 4
+      nodes := #[
+        .const 0,
+        .var .main .current 0,
+        .sub 0 1,
+        .const 1
+      ]
+      zeros := #[]
+      lookups := Array.replicate 4 { multiplicity := 2, args := #[3, 1] }
+    }
+    let wPrepSub := sysCircuitRowWeightFull prepSubCallsCircuit
+    unless wPrepSub == 4 do
+      throw (IO.userError s!"formal-entry-pin: F40/F59-V4 regression: expected weight 4 for preprocessed Sub(0, Main) 4-CALL circuit, got {wPrepSub}")
+    let prepNegCallsCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+      prepSubCallsCircuit with
+      nodes := #[
+        .const 0,
+        .var .main .current 0,
+        .neg 1,
+        .const 1
+      ]
+    }
+    let wPrepNeg := sysCircuitRowWeightFull prepNegCallsCircuit
+    unless wPrepNeg == 4 do
+      throw (IO.userError s!"formal-entry-pin: F40/F59-V4 regression: expected weight 4 for preprocessed Neg(Main) 4-CALL circuit, got {wPrepNeg}")
 
     -- P0 #2 fail-closed compiled IxVM trust-anchor controls (run unconditionally via
     -- `committedPinOverride? := some none` so they cover unpinned behavior both before and after
@@ -1277,5 +1360,30 @@ def run : IO UInt32 := do
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"
     return 1
+
+-- Compile-time `#guard` checks verifying Wave 18 F47 embedded-pin validation and
+-- Wave 18 F40/F59-V4 `sysCircuitRowWeightFull` delegation at elaboration time.
+#guard
+  match parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" FormalKeys.compiledIxvmPinText false with
+  | .ok p =>
+    p.certifiedOk &&
+    p.rootAddress?.map toString == some compiledIxvmPinnedRootAddressHex &&
+    p.certifiedBindingsAllowlistCount? == some compiledIxvmCanonicalAllowlistCount &&
+    p.certifiedBindingsAllowlistBlake3?.map toString == some compiledIxvmPinnedAllowlistBlake3Hex
+  | .error _ => false
+
+#guard
+  let c : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+    mainWidth := 2
+    preprocessedWidth := 1
+    preprocessedHeight := 256
+    maxConstraintDegree := 2
+    lookupGroupSize := 1
+    lookupPrefixLen := 4
+    nodes := #[.const 0, .var .main .current 0, .sub 0 1, .const 1]
+    zeros := #[]
+    lookups := Array.replicate 4 { multiplicity := 2, args := #[3, 1] }
+  }
+  sysCircuitRowWeightFull c == 4
 
 end Tests.Ix.FormalEntryPin

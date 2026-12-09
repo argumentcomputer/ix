@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.SysDes.VkJumpDrop
 import IxCCAiur.Compression.Refine.SysDes.CircuitRecord
-import IxCCAiur.Compression.Refine.StarkVerifier.BoundsRows
+import IxCCAiur.Compression.Refine.StarkVerifier.BoundsLists
 
 /-! A bounded binary search over memoized jumps returns exactly the selected prior degree. -/
 

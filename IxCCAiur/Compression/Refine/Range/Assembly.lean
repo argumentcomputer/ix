@@ -235,6 +235,7 @@ structure RootOk (dV : Digest32Words) (verifyIdx : Nat) (outDigest : Digest32Wor
     (systemRomWidths (readSystem R.keyBytes).val.circuits) 0).snd ≤
       shardHeaderListLen R.preamble.headers *
         natListLen (systemRomWidths (readSystem R.keyBytes).val.circuits)
+  no_forbidden_memseg : assertNoForbiddenMemseg (readSystem R.keyBytes).val.circuits = 1
   unsegRom : assertUnsegmentedRomShardsOk (readSystem R.keyBytes).val.circuits R.preamble.headers = 1
   bch : (bchOf (readSystem R.keyBytes).val R.preamble).ok = 1
   balanceOk : (messagesAcc (aggrParseRange R.childBytes).residual R.preamble.messages
@@ -444,6 +445,7 @@ theorem verifyBatch_accepts {S : SysKey} {H : ShardHeaderList} {M : BatchMessage
     (h4 : batchRowsOk (circuitRowWeights S.circuits) H 0 = 1)
     (h5 : rowBudgetOk S H = 1)
     (h6 : assertClosurePairs M u64Zero u64Zero 0 = 1)
+    (h6m : assertNoForbiddenMemseg S.circuits = 1)
     (h7 : (assertClosureWidthsLoop M (systemRomWidths S.circuits) 0).fst = 1)
     (h7' : (assertClosureWidthsLoop M (systemRomWidths S.circuits) 0).snd ≤
       shardHeaderListLen H * natListLen (systemRomWidths S.circuits))
@@ -470,7 +472,7 @@ theorem verifyBatch_accepts {S : SysKey} {H : ShardHeaderList} {M : BatchMessage
       decide ((assertClosureWidthsLoop M (systemRomWidths S.circuits) 0).snd >
         shardHeaderListLen H * natListLen (systemRomWidths S.circuits))) = false := by
     simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]; omega
-  simp only [h1c, h2, h3, h3b, h4, h5', h6, h7c, h7b, h8, h9, h10, h10',
+  simp only [h1c, h2, h3, h3b, h4, h5', h6, h6m, h7c, h7b, h8, h9, h10, h10',
     bne_self_eq_false, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
 
 /-- **The decode/verify core from the whole-batch verifier.** If the key bytes decode, the
@@ -598,7 +600,7 @@ theorem range_assembly {dV : Digest32Words} {verifyIdx : Nat} {outDigest : Diges
   have hvb' := verifyBatch_accepts (S := (readSystem R.keyBytes).val) (H := R.preamble.headers)
     (M := R.preamble.messages) (P := T.proofs) (pin := R.preamble.pinned)
     hR.countPos hR.countLe hlen hR.lookups hR.callPulls hR.rows hR.budget
-    hR.pairs hR.widths hR.widthsLe hR.unsegRom hb hm0 htotOk hzero
+    hR.pairs hR.no_forbidden_memseg hR.widths hR.widthsLe hR.unsegRom hb hm0 htotOk hzero
   have hvb : verifyBatchWithFloor 1 (readSystem R.keyBytes).val (RangeAssembled R T) =
       { ok := 1, claims := batchClaims R.preamble.headers } := by
     unfold RangeAssembled

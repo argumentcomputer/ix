@@ -396,12 +396,15 @@ theorem batchRowsOk_zero_or_one (ws : NatList) :
     · exact batchRowsOk_zero_or_one ws rest _
     · exact Or.inl rfl
 
+private theorem ite_zero_or_one {c : Prop} [Decidable c] {a b : Nat}
+    (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1) : (if c then a else b) = 0 ∨ (if c then a else b) = 1 := by
+  split <;> assumption
+
 theorem rowBudgetOk_zero_or_one (sys : SysKey) (headers : ShardHeaderList) :
     rowBudgetOk sys headers = 0 ∨ rowBudgetOk sys headers = 1 := by
   unfold rowBudgetOk rowBudgetOkWithFloor
   dsimp only
-  repeat' split
-  all_goals first | exact Or.inl rfl | exact Or.inr rfl
+  repeat (first | apply ite_zero_or_one | exact Or.inl rfl | exact Or.inr rfl)
 
 /-- A property of every header whose shard `verifyShardWithFloor 1` accepts holds of every
 header of an accepted run of `verifyShardsWithFloor 1`. -/

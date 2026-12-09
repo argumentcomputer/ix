@@ -49,6 +49,7 @@ theorem vmChildStatement_of_runnable_batch (HR : WireBridge.AggrChildren.RangeAs
     (hrootV : kV.preprocessedCommit = some #[FixedKeygen.fixedRoot sysV TV])
     (hdecK : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
     (hfixed : sysV.FixedOk) (hkey : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    (hwtV : WireBridge.keyRowWeightsMirrorOk kV = true)
     {dV dA : Digest32Words} {c : ByteNode}
     (hrun : ∀ k, decodeKey c.1 = some k → MirrorRunnableFull c.1 c.2.2 k)
     (hacc : WireBridge.AggrChildren.VmBatchNodeAccepted dV dA c)
@@ -58,7 +59,7 @@ theorem vmChildStatement_of_runnable_batch (HR : WireBridge.AggrChildren.RangeAs
     refine ⟨0, ?_⟩
     rw [ofBytes_eq_ofUInt8List, ofBytes_eq_ofUInt8List, ofBytes_eq_ofUInt8List]
     exact hw
-  exact vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkey hunsegV hrun hc hH
+  exact vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkey hunsegV hwtV hrun hc hH
 
 /-- **Soundness of Ix aggregation for the IxVM consumer statement, one aggregation step, natively
 verified root, at the tight root error, children a relation of the execution.**
@@ -97,7 +98,8 @@ theorem ix_aggregation_consumer_sound_pcd_tight_by_kind {vkA vkV : ByteArray} {k
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
         (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
-    (hkeyV : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false) (s₀ : Digest) :
+    (hkeyV : keyOk kV = true) (hunsegV : keyHasUnsegmentedRom kV = false)
+    (hwtV : WireBridge.keyRowWeightsMirrorOk kV = true) (s₀ : Digest) :
     type_of% (Ix.Cert.Aggr.RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_formal_tight_by_kind
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀) ∧
     (∀ (dV dA : Digest32Words) (c : ByteNode),
@@ -113,8 +115,8 @@ theorem ix_aggregation_consumer_sound_pcd_tight_by_kind {vkA vkV : ByteArray} {k
   exact ⟨Ix.Cert.Aggr.RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_formal_tight_by_kind
       hdecA hchkA hsA hdecV hb hex hk hsV hroots hTV hchkV s₀,
     fun _ _ _ hrun hacc hH =>
-      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hunsegV hrun hacc hH,
+      vmChildStatement_of_runnable hsV hrootV hdecK hfixed hkeyV hunsegV hwtV hrun hacc hH,
     fun HR _ _ _ hrun hacc hH =>
-      vmChildStatement_of_runnable_batch HR hsV hrootV hdecK hfixed hkeyV hunsegV hrun hacc hH⟩
+      vmChildStatement_of_runnable_batch HR hsV hrootV hdecK hfixed hkeyV hunsegV hwtV hrun hacc hH⟩
 
 end WireBridge.NativeRootConsumer

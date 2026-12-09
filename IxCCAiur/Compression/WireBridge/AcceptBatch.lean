@@ -353,6 +353,7 @@ theorem verifyBatchBytesPinned_of_obligations
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -360,7 +361,7 @@ theorem verifyBatchBytesPinned_of_obligations
       BatchObligations k (readSystem (ofBytes kb.data.toList)).val S
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
-  verifyBatchBytesPinned_of_root hacc hk hkey hunseg hcov fun a S ha hS =>
+  verifyBatchBytesPinned_of_root hacc hk hkey hunseg hwt hcov fun a S ha hS =>
     verifyBatchPinned_of_root hacc hk hkey hK ha hS (hob a S ha hS)
 
 
@@ -371,6 +372,7 @@ theorem verifyBatchBytesPinnedQ_of_obligations {qlog : CertiFri.Stark.Circuit Go
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
     (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
       kc.maxConstraintDegree ≤ 33)
@@ -379,7 +381,7 @@ theorem verifyBatchBytesPinnedQ_of_obligations {qlog : CertiFri.Stark.Circuit Go
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true :=
-  verifyBatchBytesPinnedQ_of_root hacc hk hkey hunseg hcov fun a S ha hS =>
+  verifyBatchBytesPinnedQ_of_root hacc hk hkey hunseg hwt hcov fun a S ha hS =>
     verifyBatchPinnedQ_of_root hacc hk hkey hK ha hS (hob a S ha hS)
 
 end WireBridge
