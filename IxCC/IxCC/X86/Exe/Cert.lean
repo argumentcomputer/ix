@@ -68,8 +68,14 @@ def certPageSize : Nat := 0x1000
 /-- x86-64 `int3` breakpoint trap byte filling the RX page tail `[coreSz .. pageEnd)`. -/
 def trapByte : UInt8 := 0xCC
 
-/-- Exact 8-byte magic header `"IXCERT\0\1"` for `.ix.cert` v1. -/
+/-- Exact 8-byte magic header `"IXCERT\0\2"`: format 2, whose mode `0x01` payload records the
+trap-allowing route next to the certification level. -/
 def certMagic : ByteArray :=
+  ByteArray.mk #[0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x02]
+
+/-- The magic header of format 1 (`"IXCERT\0\1"`), which did not record the trap-allowing route:
+recognised only to refuse it by name. -/
+def certMagicV1 : ByteArray :=
   ByteArray.mk #[0x49, 0x58, 0x43, 0x45, 0x52, 0x54, 0x00, 0x01]
 
 /-- Packaging mode byte `0x01`: direct `Recheck` witness. -/
@@ -100,6 +106,7 @@ inductive CertError where
   | badShstrtab
   | badPadding
   | badMagic
+  | oldFormat
   | unsupportedMode (mode : UInt8)
   | badPayload (reason : String)
   | trailerMismatch
@@ -115,7 +122,9 @@ def CertError.render : CertError → String
   | .badSled => "RX page tail [coreSz, pageEnd) contains a non-0xCC byte (code smuggling rejected)"
   | .badShstrtab => ".shstrtab bytes do not match exact v1 table"
   | .badPadding => "section header alignment padding contains a non-zero byte"
-  | .badMagic => ".ix.cert magic header mismatch (expected IXCERT\\0\\1)"
+  | .badMagic => ".ix.cert magic header mismatch (expected IXCERT\\0\\2)"
+  | .oldFormat => ".ix.cert format 1 (IXCERT\\0\\1) does not record the trap-allowing route, the \
+      target tier or the shape certificate; rebuild it with this ixcc"
   | .unsupportedMode m => s!"unsupported .ix.cert mode byte {m} (expected 0x01)"
   | .badPayload r => s!"malformed .ix.cert payload: {r}"
   | .trailerMismatch => "certified executable bytes do not match deterministic re-assembly"
@@ -319,13 +328,26 @@ def render : CertLevel → String
 @[simp] theorem ofUInt8?_toUInt8 (l : CertLevel) : ofUInt8? l.toUInt8 = some l := by
   cases l <;> rfl
 
-theorem pack_kind (k : ExeKind) (l : CertLevel) :
-    ExeKind.ofUInt8? ((k.toUInt8 + l.toUInt8 * 16) % 16) = some k := by
-  cases k <;> cases l <;> rfl
+/-- The high nibble of the mode `0x01` kind byte: the level in bits 0–1, the trap-allowing route
+in bit 2, the x86-64-v3 target in bit 3. -/
+def levelNibble (l : CertLevel) (trapAllowed isaV3 : Bool) : UInt8 :=
+  l.toUInt8 + (if trapAllowed then 4 else 0) + (if isaV3 then 8 else 0)
 
-theorem pack_level (k : ExeKind) (l : CertLevel) :
-    CertLevel.ofUInt8? ((k.toUInt8 + l.toUInt8 * 16) / 16) = some l := by
-  cases k <;> cases l <;> rfl
+theorem pack_kind (k : ExeKind) (l : CertLevel) (t v : Bool) :
+    ExeKind.ofUInt8? ((k.toUInt8 + levelNibble l t v * 16) % 16) = some k := by
+  cases k <;> cases l <;> cases t <;> cases v <;> rfl
+
+theorem pack_level (k : ExeKind) (l : CertLevel) (t v : Bool) :
+    CertLevel.ofUInt8? ((k.toUInt8 + levelNibble l t v * 16) / 16 % 4) = some l := by
+  cases k <;> cases l <;> cases t <;> cases v <;> rfl
+
+theorem pack_trap (k : ExeKind) (l : CertLevel) (t v : Bool) :
+    decide ((k.toUInt8 + levelNibble l t v * 16) / 16 % 8 ≥ 4) = t := by
+  cases k <;> cases l <;> cases t <;> cases v <;> rfl
+
+theorem pack_isa (k : ExeKind) (l : CertLevel) (t v : Bool) :
+    decide ((k.toUInt8 + levelNibble l t v * 16) / 16 ≥ 8) = v := by
+  cases k <;> cases l <;> cases t <;> cases v <;> rfl
 
 theorem rank_max_left (a b : CertLevel) : a.rank ≤ (max a b).rank := by
   cases a <;> cases b <;> decide
@@ -358,6 +380,15 @@ structure Payload where
   envBytes : ByteArray
   eqBytes : ByteArray
   certLevel : CertLevel := .replayOnly
+  /-- The executable was certified on the trap-allowing route: its source may trap, and it
+  reports the trap. Always set for a standard-input executable. -/
+  trapAllowed : Bool := false
+  /-- The executable was selected for x86-64-v3 (BMI2, ADX) rather than the x86-64 base target:
+  the verifier replays for that target and accepts only a program within it. -/
+  isaV3 : Bool := false
+  /-- The shape producer's certificate (`Shape.Codec.encode`), which the verifier decodes and
+  checks at the recorded level and route; empty at `.replayOnly`. -/
+  shapeBytes : ByteArray := ByteArray.empty
   deriving BEq, Repr, Inhabited
 
 namespace Payload
@@ -371,7 +402,8 @@ def WellFormed (p : Payload) : Prop :=
   p.claimBytes.size < 2 ^ 32 ∧
   p.certBytes.size < 2 ^ 32 ∧
   p.envBytes.size < 2 ^ 32 ∧
-  p.eqBytes.size < 2 ^ 32
+  p.eqBytes.size < 2 ^ 32 ∧
+  p.shapeBytes.size < 2 ^ 32
 
 private def putBytes (b : ByteArray) : ByteArray :=
   ByteArray.mk (le32 b.size).toArray ++ b
@@ -381,17 +413,19 @@ private def putStrings : List String → ByteArray
   | s :: rest => putBytes s.toUTF8 ++ putStrings rest
 
 /-- Canonically serialize a `.ix.cert` v1 payload (`mode = 0x01`).
-Byte `[9]` packs `exeKind` in the low nibble (`0` = plain, `1` = machine) and
-`certLevel` in the high nibble (`0` = replayOnly, `1` = shaped, `2` = grounded). -/
+Byte `[9]` packs `exeKind` in the low nibble (`0` = plain, `1` = machine, `2` = bytes) and, in the
+high nibble, `certLevel` in bits 0–1 (`0` = replayOnly, `1` = shaped, `2` = grounded),
+`trapAllowed` in bit 2 and `isaV3` in bit 3. -/
 def encode (p : Payload) : ByteArray :=
   certMagic ++
-    ByteArray.mk #[modeRecheck, p.exeKind.toUInt8 + p.certLevel.toUInt8 * 16] ++
+    ByteArray.mk #[modeRecheck, p.exeKind.toUInt8 + CertLevel.levelNibble p.certLevel p.trapAllowed p.isaV3 * 16] ++
     ByteArray.mk (le64 p.stack ++ le64 p.region ++ le32 p.rootNames.length).toArray ++
     putStrings p.rootNames ++
     putBytes p.claimBytes ++
     putBytes p.certBytes ++
     putBytes p.envBytes ++
-    putBytes p.eqBytes
+    putBytes p.eqBytes ++
+    putBytes p.shapeBytes
 
 private def getLenBytes (bs : ByteArray) (pos : Nat) : Except CertError (ByteArray × Nat) := do
   let some n := ELFRead.natural bs pos 4 | throw (.badPayload "truncated 32-bit length")
@@ -412,13 +446,16 @@ private def getStrings (bs : ByteArray) : Nat → Nat → Except CertError (List
 mode, truncated fields, invalid UTF-8, or trailing bytes. -/
 def decode (bs : ByteArray) : Except CertError Payload := do
   unless bs.size ≥ 30 do throw (.badPayload "payload shorter than 30-byte header")
+  if bs.extract 0 8 == certMagicV1 then throw .oldFormat
   unless bs.extract 0 8 == certMagic do throw .badMagic
   let some mode := bs[8]? | throw .badMagic
   unless mode == modeRecheck do throw (.unsupportedMode mode)
   let some kindByte := bs[9]? | throw (.badPayload "missing exeKind byte")
   let some exeKind := ExeKind.ofUInt8? (kindByte % 16) | throw (.badPayload "invalid exeKind byte")
-  let some certLevel := CertLevel.ofUInt8? (kindByte / 16)
+  let some certLevel := CertLevel.ofUInt8? (kindByte / 16 % 4)
     | throw (.badPayload "invalid certLevel nibble in exeKind byte")
+  let trapAllowed := kindByte / 16 % 8 ≥ 4
+  let isaV3 := kindByte / 16 ≥ 8
   let some stack := ELFRead.natural bs 10 8 | throw (.badPayload "truncated stack field")
   let some region := ELFRead.natural bs 18 8 | throw (.badPayload "truncated region field")
   let some rootCount := ELFRead.natural bs 26 4 | throw (.badPayload "truncated root count")
@@ -428,8 +465,10 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let (certBytes, p3) ← getLenBytes bs p2
   let (envBytes, p4) ← getLenBytes bs p3
   let (eqBytes, p5) ← getLenBytes bs p4
-  unless p5 == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
-  pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes, certLevel }
+  let (shapeBytes, p6) ← getLenBytes bs p5
+  unless p6 == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
+  pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes, certLevel,
+         trapAllowed, isaV3, shapeBytes }
 
 end Payload
 

@@ -191,4 +191,39 @@ theorem shipped_of_verifyExeBytesCertified_shaped {minLevel : X86.Exe.Cert.CertL
   · exact .inr (.inl (correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT hT hkind))
   · exact .inr (.inr ⟨vs, hB, rfl⟩)
 
+
+/-- **A shaped plain file whose trailer records no trap-allowing route**: the scalar route's
+acceptance ran, so the file never goes wrong (`CorrectTodayShippedNoWrongAt`). -/
+theorem shipped_of_verifyExeBytesCertified_shaped_trapFree {minLevel : X86.Exe.Cert.CertLevel}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+      .ok vc)
+    (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
+    (ht : IxCC.Exe.Cert.trailerTrapAllowed exe = .ok false)
+    (hkind : vc.verified.exeKind = .plain) :
+    CorrectTodayShippedNoWrongAt limits vc.verified.claim exe := by
+  obtain ⟨vs, hvs, htr, -, -, -, hS⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route h hl
+  have hf : vc.trapAllowed = false := by rw [ht] at htr; exact (Except.ok.inj htr).symm
+  rw [← hvs] at hkind ⊢
+  exact correctTodayShippedNoWrongAt_of_verifyExeBytesShaped (hS hf) hkind
+
+/-- **A shaped plain file whose trailer records the trap-allowing route** (not a standard-input
+file): the trap-allowing route's acceptance ran, so the file is never stuck and reports a trap
+of the source (`CorrectTodayShippedNoStuckAt`). -/
+theorem shipped_of_verifyExeBytesCertified_shaped_trap {minLevel : X86.Exe.Cert.CertLevel}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+      .ok vc)
+    (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
+    (ht : IxCC.Exe.Cert.trailerTrapAllowed exe = .ok true)
+    (hb : IxCC.Exe.Cert.isBytesExePayload exe = false)
+    (hkind : vc.verified.exeKind = .plain) :
+    CorrectTodayShippedNoStuckAt limits vc.verified.claim exe := by
+  obtain ⟨vs, hvs, htr, -, -, hT, -⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route h hl
+  have hf : vc.trapAllowed = true := by rw [ht] at htr; exact (Except.ok.inj htr).symm
+  rw [← hvs] at hkind ⊢
+  exact correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT (hT hb hf) hkind
+
 end IxCC.Correct

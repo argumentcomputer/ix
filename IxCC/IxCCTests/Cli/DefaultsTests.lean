@@ -149,15 +149,15 @@ private def errOf (code : String) : IxCC.Recheck.Err := { stage := .cert, code, 
 #guard levelHint .grounded (errOf "exe.result") == none
 #guard (withLevelHint .grounded (errOf "shape.root")).message == s!"m; {replayOnlyHint}"
 #guard (withLevelHint .grounded (errOf "shape.root")).code == "shape.root"
-#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok false)
-  |>.toOption) == none
-#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok false) with
+#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, ⟨[], [], [], [], []⟩))
+  |>.toOption).isNone
+#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, ⟨[], [], [], [], []⟩)) with
   | .error e => e.code == "ground.tier1" && e.message == s!"m; {shapeOnlyHint}"
   | .ok _ => false)
-#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok true)
-  |>.toOption) == some (true, false)
+#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (true, ⟨[], [], [], [], []⟩))
+  |>.toOption).map (fun (t, d, _) => (t, d)) == some (true, false)
 #guard (checkAtLevel .replayOnly (fun _ => .error (errOf "ground.tier1"))
-  (fun _ => .error (errOf "shape.root")) |>.toOption) == some (false, false)
+  (fun _ => .error (errOf "shape.root")) |>.toOption).map (fun (t, d, _) => (t, d)) == some (false, false)
 
 -- Output / input clash controls intact
 #guard expectErr (base ++ ["--emit-cert", "out.o"])

@@ -302,7 +302,7 @@ theorem checkArtifactGroundedExt_object_sound {V : Type w} [Ix.Kernel.SetTheory 
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
     {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
     {n : Nat} {sc : SrcShape.Cert}
-    (hs : Exe.Cert.checkArtifactShape .plainRc .plain n a.toRecheckArtifact = .ok sc)
+    {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a.toRecheckArtifact = .ok sc)
     {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
     {sig : List FoTyExtP × FoTyExtP}
     (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText
@@ -365,7 +365,7 @@ theorem checkArtifactGroundedExt_object_sound_rc {V : Type w} [Ix.Kernel.SetTheo
     {rc : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok rc)
     {a : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a)
     {n : Nat} {sc : SrcShape.Cert}
-    (hs : Exe.Cert.checkArtifactShape .plainRc .plain n a = .ok sc)
+    {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a = .ok sc)
     {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
     {sig : List FoTyExtP × FoTyExtP}
     (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText a = .ok sig)

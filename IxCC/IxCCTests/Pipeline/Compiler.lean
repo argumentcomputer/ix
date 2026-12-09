@@ -1054,7 +1054,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   | .ok (text, cc, art) =>
     let r := Cli.embedCertifiedWith (fun _ => .error (Exe.err "exe.cert.trailer" "refused"))
       fibCfg fibInp [] cc text art .plain {} ByteArray.empty ByteArray.empty
-      X86.Exe.Cert.modeRecheck .replayOnly
+      X86.Exe.Cert.modeRecheck .replayOnly false ByteArray.empty
     match r with
     | .error f =>
       expect a (f.outcome == .rejected && f.err.code == "exe.cert.trailer")

@@ -44,6 +44,14 @@ open IxCC IxCC.Recheck IxCCTests.Src IxCCTests.Exe.Suite
 open IxCC.X86.Exe.Cert IxCC.Exe.Cert
 open System
 
+/-- `bytes` with its mode `0x01` trailer's payload replaced by `f` of it (the core kept, its section
+header table zeroed for `attachTrailer`). -/
+private def restampPayload (bytes : ByteArray) (f : Payload → Payload) : IO ByteArray := do
+  let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
+  let pay ← IO.ofExcept ((Payload.decode payBytes).mapError (·.render))
+  IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz)) (f pay).encode).mapError (·.render))
+
+
 private def setU16LE (bs : ByteArray) (off v : Nat) : ByteArray :=
   (bs.set! off (UInt8.ofNat (v % 256))).set! (off + 1) (UInt8.ofNat ((v / 256) % 256))
 
@@ -144,20 +152,32 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
   let badMode03 := bytes.set! (pageEnd + 8) 0x03
   expectRefused a s!"{label}: unsupported .ix.cert mode 0x03" badMode03
   n := n + 1
-  let badLevel := bytes.set! (pageEnd + 9) ((bytes.get! (pageEnd + 9)) ^^^ 0x40)
+  let badLevel := bytes.set! (pageEnd + 9) ((bytes.get! (pageEnd + 9)) ||| 0x30)
   expectRefused a s!"{label}: invalid .ix.cert certLevel nibble" badLevel
   n := n + 1
   -- 5. Tampered `.ix.cert` payload internals (claim, cert text, embedded .ixe)
   let payloadEnd := pageEnd + v.payloadSize
+  -- the shipped shape certificate closes the payload; the replay-only verifier does not read it,
+  -- so the tail-byte control tampers the field before it, and the certificate is tampered below
+  let shapeLen := match extractTrailer bytes with
+    | .ok (_, pb) => match Payload.decode pb with | .ok p => p.shapeBytes.size | .error _ => 0
+    | .error _ => 0
+  let tailOff := if shapeLen > 0 then payloadEnd - 5 - shapeLen else payloadEnd - 1
   for (tag, off) in [
       ("tampered .ix.cert header/claim", pageEnd + 36),
-      ("tampered .ix.cert mid-payload", pageEnd + v.payloadSize / 2),
-      ("tampered .ix.cert tail byte", payloadEnd - 1)] do
+      ("tampered .ix.cert mid-payload", pageEnd + (v.payloadSize - shapeLen) / 2),
+      ("tampered .ix.cert tail byte", tailOff)] do
     if off < payloadEnd then
       let b := bytes.get! off
       let mutImg := bytes.set! off (b ^^^ 0x42)
       expectRefused a s!"{label}: {tag}" mutImg
       n := n + 1
+  if shapeLen > 0 then
+    let off := payloadEnd - 1
+    let mutShape := bytes.set! off (bytes.get! off ^^^ 0x42)
+    expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly mutShape).isOk)
+      s!"{label}: a tampered shipped shape certificate is refused at the recorded level"
+    n := n + 1
   -- 6. Tampered ELF64 section headers (SHF_ALLOC, e_shnum = 4, unaligned sh_offset, .shstrtab)
   let sh1 := shoff + shdrEntrySize
   let allocFlag := setU64LE bytes (sh1 + 8) 0x2 -- SHF_ALLOC!
@@ -231,6 +251,10 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     | .error e => throw (IO.userError s!"verifyExeBytesAny (XorZero): {e.render}")
   expect a (vXorAny.claim == vXor.claim && vXorAny.exeKind == .bytes)
     "verifyExeBytesAny agrees with verifyExeBytesGroundedBytes on XorZero"
+  let xorTrapFree ← restampPayload xorBytes fun p => { p with trapAllowed := false }
+  match Exe.Cert.verifyExeBytesCertified .grounded xorTrapFree with
+  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: a standard-input trailer re-stamped trap-free is refused (got {e.render})"
+  | .ok _ => expect a false "format 2: a standard-input trailer re-stamped trap-free was accepted"
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
   let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
   expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
@@ -294,6 +318,12 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   out := out.push s!"xor_stdin_rc_opt_cert (stdin rc+opt mode 02 grounded): core {vcXorRc.verified.coreSize} B, total {xorRcOptBytes.size} B"
   return out
 
+/-- `bytes` with the format byte of its trailer's payload magic set to `v`. -/
+private def reformatPayload (bytes : ByteArray) (v : UInt8) : IO ByteArray := do
+  let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
+  IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz)) (payBytes.set! 7 v)).mapError
+    (·.render))
+
 /-- `CertLevel` defaults, anti-downgrade and shape/grounding refusal controls (S7-5), over
 executables built earlier in `part`. -/
 private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
@@ -318,6 +348,31 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     | .ok vg => vg.verified.claim.policy == .plainRc && vg.verified.certLevel == .grounded
     | .error _ => false
   expect a rcOk "S7-5: verifyExeBytesGrounded verifies default fib --rc on (plain-RC --opt, grounded)"
+  -- the trailer records the route: fib is certified trap-free, which `--no-trap` accepts
+  expect a ((trailerTrapAllowed fibCertBytes).toOption == some false) "format 2: fib's trailer records the trap-free route"
+  expect a (Exe.Cert.verifyExeBytesCertified .grounded fibCertBytes (noTrap := true)).isOk
+    "format 2: verify-exe --no-trap accepts the trap-free fib"
+  let fibTrapStamped ← restampPayload fibCertBytes fun p => { p with trapAllowed := true }
+  expect a ((trailerTrapAllowed fibTrapStamped).toOption == some true) "format 2: a re-stamped trailer records trap-allowing"
+  match Exe.Cert.verifyExeBytesCertified .grounded fibTrapStamped (noTrap := true) with
+  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: --no-trap refuses a trap-allowing trailer by name (got {e.render})"
+  | .ok _ => expect a false "format 2: --no-trap accepted a trap-allowing trailer"
+  -- format 1 is refused by name, never read as format 2
+  let fibV1 ← reformatPayload fibCertBytes 1
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibV1 with
+  | .error e => expect a ((e.message.splitOn "format 1").length > 1) s!"format 2: a format-1 trailer is refused by name (got {e.render})"
+  | .ok _ => expect a false "format 2: a format-1 trailer was accepted"
+  -- the shipped shape certificate is what the verifier checks: dropping or emptying it is refused
+  let fibNoShape ← restampPayload fibCertBytes fun p => { p with shapeBytes := ByteArray.empty }
+  match Exe.Cert.verifyExeBytesCertified .grounded fibNoShape with
+  | .error e => expect a (e.code == "shape.decode") s!"format 2: a trailer without its shape certificate is refused (got {e.render})"
+  | .ok _ => expect a false "format 2: a trailer without its shape certificate was accepted"
+  let fibEmptyShape ← restampPayload fibCertBytes fun p =>
+    { p with shapeBytes := Shape.Codec.encode ⟨[], [], [], [], []⟩ }
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibEmptyShape).isOk)
+    "format 2: a tampered (empty) shape certificate is refused"
+  expect a (!(Exe.Cert.verifyExeBytesCertified .shaped fibEmptyShape).isOk)
+    "format 2: a tampered (empty) shape certificate is refused at the shaped level"
   -- Grounded `--opt` on the zero-RC route (fib, gcd), the plain-RC route (fib --rc on), and an
   -- allocating list program (`Resource.heapList`, plain-RC under --rc auto), by default and
   -- with an explicit --grounded

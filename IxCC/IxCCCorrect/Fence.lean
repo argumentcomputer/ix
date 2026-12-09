@@ -1139,6 +1139,12 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_grounded
 
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded_route' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_grounded_route
+
+/-- info: 'IxCC.Shape.Codec.decode_encode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Shape.Codec.decode_encode
+
 /-- info: 'IxCC.Correct.Embedded.shipped_of_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Embedded.shipped_of_grounded
 
@@ -1156,6 +1162,9 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_shaped
 
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route
+
 /-- info: 'IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT' depends on axioms: [propext,
  Classical.choice,
  Quot.sound] -/
@@ -1163,6 +1172,14 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trapFree' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trapFree
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trap
 
 
 /-- info: 'IxCC.Correct.extResCanon_of_check' depends on axioms: [propext, Quot.sound] -/

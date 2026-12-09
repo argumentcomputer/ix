@@ -255,6 +255,27 @@ refuses it, naming `--shape-only`; `sharedReverse` in `fixtures/rc/real-source` 
 `verify-exe` defaults to `--grounded` and verifies at the level the trailer records, never
 below the level asked for: a shaped or replay-only file needs `--shape-only` or `--replay-only`.
 
+The trailer (format 2, `IXCERT\0\2`; format 1 is refused by name) also records the route and
+ships the shape certificate:
+
+- **Route.** A trap-allowing bit says whether the file was certified trap-free (scalar shape
+  discipline, `NeverWrong`) or trap-allowing (array discipline, `NeverStuck`: the source may
+  trap and the file reports the trap). `verify-exe` replays once, on the recorded route, and
+  never retries another route. A standard-input file must record trap-allowing.
+  `verify-exe --no-trap` refuses a trap-allowing file (`exe.cert.trap`).
+- **Shape certificate.** The verifier decodes the shipped certificate (`Shape.Codec`) and checks
+  it (`certOk` or `certOkT`, then the root check). It never runs the shape producer. A file
+  whose certificate is missing, does not decode or does not check is refused. The shape
+  theorems hold for any certificate that passes these checks, so the producer is not trusted.
+  `Shape.Codec.decode_encode` shows that what the compiler encodes, the verifier reads back.
+- **Target tier.** A bit records an x86-64-v3 build. The compiler does not set it yet: `--isa v3`
+  with `--embed-cert` is still refused (§4), and the verifier replays for the base target.
+- `Exe.Cert.verifyExeBytesCertified_grounded_route` and `…_shaped_route` state which verifier
+  accepted, by the recorded route.
+  - Shaped, trap-free: `shipped_of_verifyExeBytesCertified_shaped_trapFree` gives
+    `CorrectTodayShippedNoWrongAt`.
+  - Shaped, trap-allowing, not standard input: `…_shaped_trap` gives `CorrectTodayShippedNoStuckAt`.
+
 **Shaped (plain executables).** The theorem is
 `IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped` (`IxCCCorrect/Trailer.lean`).
 

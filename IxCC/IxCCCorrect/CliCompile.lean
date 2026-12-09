@@ -123,9 +123,11 @@ trailer-less bytes for the optimised routes. -/
 theorem buildExecutable_plain {o : IxCC.Cli.Options} {cfg : Recheck.Config} {inp : Recheck.Input}
     {certRoots : List String} {cc : IxCC.Cli.CliCert} {text : String} {a : Recheck.Artifact}
     {bytes eqBytes : ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {x : IxCC.Cli.ExeOut limits trust o.effectiveCertLevel}
+    {trust : IxCC.Exe.Cert.BigNatTrust} {trapAllowed : Bool} {shapeBytes : ByteArray}
+    {x : IxCC.Cli.ExeOut limits trust o.effectiveCertLevel}
     (hemb : o.embedCert = false) (hm : o.machine = false) (hs : o.stdin = false)
-    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits trust = .ok x) :
+    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits trust
+      trapAllowed shapeBytes = .ok x) :
     ∃ (inp' : X86.Exe.Input) (ce : X86.Exe.Certified inp'),
       IxCC.Exe.build a o.layout = .ok ⟨inp', ce⟩ ∧ x = .core ce.bytes ce.plan.placement := by
   unfold IxCC.Cli.buildExecutable at h

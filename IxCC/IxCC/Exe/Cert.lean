@@ -167,12 +167,16 @@ structure BuiltCertifiedExe where
 
 /-- Build a hardened `.ix.cert` v1 (Mode `0x01`) certified standalone executable
 from a verified artifact `a`, its certificate text `certText`, its policy, and
-the `.ixe` / equations bytes to embed in `.ix.cert`. -/
+the `.ixe` / equations bytes to embed in `.ix.cert`. The trailer records the trap-allowing route
+when `trapAllowed` is set, and always for a standard-input executable, and ships the shape
+certificate `shapeBytes` (`Shape.Codec.encode`) the verifier checks at the recorded level. -/
 def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
-    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
+    (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
+    (shapeBytes : ByteArray := ByteArray.empty) :
+    Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -206,6 +210,8 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     envBytes
     eqBytes
     certLevel
+    trapAllowed := trapAllowed || exeKind == .bytes
+    shapeBytes
   }
   let payloadBytes := payload.encode
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
@@ -259,7 +265,9 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (certKind : CertKind := .soundness)
     (proofProtocol : ProofProtocol := .goldilocksIxAggr2)
     (proofBytes : ByteArray := ByteArray.empty)
-    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
+    (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
+    (shapeBytes : ByteArray := ByteArray.empty) :
+    Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -293,6 +301,8 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     envBytes
     eqBytes
     certLevel
+    trapAllowed := trapAllowed || exeKind == .bytes
+    shapeBytes
   }
   let (bytes, payloadSize, coreHash, metrics) ←
     buildMode02FromCore core claim a layout innerPayload certKind proofProtocol proofBytes
@@ -1075,6 +1085,7 @@ def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
 `0x02` succinct envelope). -/
 def payloadModeOf (payloadBytes : ByteArray) : Except CertError UInt8 := do
   unless 9 ≤ payloadBytes.size do throw .badMagic
+  if payloadBytes.extract 0 8 == certMagicV1 then throw .oldFormat
   unless payloadBytes.extract 0 8 == certMagic do throw .badMagic
   match payloadBytes[8]? with
   | some m => pure m
@@ -1103,6 +1114,30 @@ def trailerCertLevel (exeBytes : ByteArray) : Except Err CertLevel := do
     pure payload.certLevel
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- The decoded payload of a hardened `.ix.cert` executable's trailer: the mode `0x01` payload, or
+the mode `0x02` envelope's inner bundle. -/
+def trailerPayload (exeBytes : ByteArray) : Except Err Payload := do
+  let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    pure payload
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    pure payload
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Whether the trailer records the trap-allowing route (byte `[9]` high-nibble bit 2). -/
+def trailerTrapAllowed (exeBytes : ByteArray) : Except Err Bool :=
+  (trailerPayload exeBytes).map (·.trapAllowed)
 
 /-- Core deterministic verifier returning both the `VerifiedExe` summary and the
 exact typed `VerifiedReplay` witness (so `verifyExeBytesGrounded` can verify a
