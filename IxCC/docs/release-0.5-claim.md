@@ -311,8 +311,9 @@ The theorems hold under the following assumptions.
     `Recheck.run` + `groundShapeCheck`, plus a core-image `Tier1` theorem for those routes.
     `compileCertifiedGrounded_sound` covers only the unoptimised `Compile.build` route
     (`--no-opt` without a sidecar).
-  - **`-o`.** The object is `artifact.object` of the same accepted artifact. No file-level
-    theorem is stated about it.
+  - **`-o`.** The object is `artifact.object` of the same accepted artifact. An object file
+    carries no end-to-end claim: what it does depends on the program it is linked into, and
+    linking is outside the model.
 
   Outside every theorem:
   - the IO around `compileCore`: reading files, writing bytes, printing;
