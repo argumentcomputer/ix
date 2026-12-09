@@ -3,6 +3,7 @@ import IxCC.Xv.Select.Proof.Rules
 import IxCC.Xv.Select.Proof.Target
 import IxCC.Xv.Stacking.Proof.TailStack
 import IxCC.Xv.Stacking.TailStack
+import IxCC.Exe.Isa
 
 /-! Required axiom fences for target selection (`IxCC.Xv.Select.Proof.{Rules,CarryChainAdx,Target}`) and
 the tail-call stack (`IxCC.Xv.Stacking.Proof.TailStack`).
@@ -62,3 +63,6 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 
 /-- info: 'IxCC.Xv.Stacking.Proof.sourceValid_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sourceValid_spec
+
+/-- info: 'IxCC.Exe.Cert.requiredIsaOf_within' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.requiredIsaOf_within

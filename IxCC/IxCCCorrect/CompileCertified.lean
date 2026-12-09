@@ -521,7 +521,9 @@ running `groundShapeCheck` on zero-RC/immortal and `groundShapeCheckRc` on plain
 abbrev groundHookTier1 : Compile.GroundHook := Compile.groundHookTier1
 
 /-- **Production grounded certified compiler** (definitionally
-`IxCC.Compile.compileCertifiedGrounded`, called directly by default `ixcc compile`). -/
+`IxCC.Compile.compileCertifiedGrounded`, called directly by `ixcc compile --no-opt` without a
+sidecar; the default optimised route is `Cli.compileCore`, covered by `compileCore_embedded_grounded`
+for `--embed-cert`). -/
 abbrev compileCertifiedGrounded : ByteArray → Ixon.Address → Compile.Options →
     Except Recheck.Err Compile.Output :=
   Compile.compileCertifiedGrounded

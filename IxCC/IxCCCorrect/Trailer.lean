@@ -764,7 +764,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
 
-private theorem rcToRecheck_src {rc : Recheck.RcReplay.Artifact}
+theorem rcToRecheck_src {rc : Recheck.RcReplay.Artifact}
     {c : Recheck.RcReplay.Cert} {a : Recheck.Artifact}
     (hto : rc.toRecheckArtifact c = .ok a) : a.src = rc.front.src := by
   unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto

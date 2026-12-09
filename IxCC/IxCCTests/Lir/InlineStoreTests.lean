@@ -18,7 +18,8 @@ End-to-end `#guard` suites exercising:
    exposing inlined stores to downstream `Gvn` store-to-load forwarding with exact `Lir.eval` parity.
 3. Entry-wrapper `.tail` inlining of small store-bearing loop helpers (`findTailHelperSite`).
 4. Negative size-budget & non-loop controls confirming oversized or cold/non-loop store helpers are
-   not inlined.
+   not inlined, and read-only leaf loops inlined at hot sites of callers past the general
+   200-block budget, up to `maxLoopLeafCallerBlocks`.
 5. `Xv.Alloc.GraphColor` low-GPR coloring bias (`rax..rdi`, `rbx`, and `rbp` when `allowRbp`) over
    extended REX registers (`r8..r14`): passes `Xv.Validate`, uses zero `r8..r14` registers on 6-vreg,
    7-vreg (`allowRbp`), and 2-cross-call (`allowRbp`) functions, and produces strictly smaller encoded
@@ -313,6 +314,86 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   pBigTail.wellFormed &&
   (Lir.Opt.findTailHelperSite pBigTail 0).isNone &&
   Lir.Opt.inlineTailLoop 4 pBigTail == pBigTail
+
+/-! ### Read-only leaf loops at hot sites of large callers -/
+
+/-- `search(ptr, i, n, pivot)`: the first index `j ≥ i` with `j = n` or `[ptr + 4j] ≥ pivot`
+(a load-only loop, no store and no call). -/
+private def searchLeaf : Lir.Func :=
+  let b0 : Lir.Block := { params := [], body := #[], term := .jump { target := 1, args := [.v 1] } }
+  let b1 : Lir.Block := {
+    params := [4], body := #[]
+    term := .br .ult .w64 (.v 4) (.v 2) { target := 2, args := [] } { target := 5, args := [] } }
+  let b2 : Lir.Block := {
+    params := []
+    body := #[.assign 5 (.load .w32 .zero { base := some (.v 0), index := some (4, .four), disp := 0 })]
+    term := .br .ult .w64 (.v 5) (.v 3) { target := 4, args := [] } { target := 6, args := [] } }
+  let b3 : Lir.Block := { params := [6], body := #[], term := .ret [.v 6] }
+  let b4 : Lir.Block := {
+    params := [], body := #[.assign 7 (.bin .add .w64 (.v 4) (.imm 1))]
+    term := .jump { target := 1, args := [.v 7] } }
+  let b5 : Lir.Block := { params := [], body := #[], term := .jump { target := 3, args := [.v 4] } }
+  let b6 : Lir.Block := { params := [], body := #[], term := .jump { target := 3, args := [.v 4] } }
+  { name := "search", conv := .internal, params := [0, 1, 2, 3], results := 1,
+    blocks := #[b0, b1, b2, b3, b4, b5, b6] }
+
+/-- `searchLeaf` without its back edge: one probe, no loop. -/
+private def probeLeaf : Lir.Func :=
+  { searchLeaf with
+    name := "probe"
+    blocks := searchLeaf.blocks.set! 4
+      { params := [], body := #[.assign 7 (.bin .add .w64 (.v 4) (.imm 1))]
+        term := .ret [.v 7] } }
+
+/-- `f0(ptr, n, pivot)`: `pad` straight-line blocks, then a loop over `i < n` calling `f1`
+(`ptr, i, n, pivot`) and summing the results. -/
+private def bigLoopCaller (pad : Nat) (callee : Lir.Func) : Lir.Program :=
+  let padBlks : List Lir.Block := (List.range pad).map fun k =>
+    { params := [], body := #[], term := .jump { target := k + 1, args := [] } }
+  let entry : Lir.Block :=
+    { params := [], body := #[], term := .jump { target := pad + 1, args := [.imm 0, .imm 0] } }
+  let hdr : Lir.Block := {
+    params := [3, 4], body := #[]
+    term := .br .ult .w64 (.v 3) (.v 1) { target := pad + 2, args := [] }
+      { target := pad + 3, args := [] } }
+  let body : Lir.Block := {
+    params := []
+    body := #[.call [10] 1 [.v 0, .v 3, .v 1, .v 2],
+      .assign 11 (.bin .add .w64 (.v 4) (.v 10)),
+      .assign 12 (.bin .add .w64 (.v 3) (.imm 1))]
+    term := .jump { target := pad + 1, args := [.v 12, .v 11] } }
+  let exit : Lir.Block := { params := [], body := #[], term := .ret [.v 4] }
+  let caller : Lir.Func :=
+    { name := "big_caller", conv := .sysvExport "big_caller", params := [0, 1, 2], results := 1,
+      blocks := (padBlks ++ [entry, hdr, body, exit]).toArray }
+  { funcs := #[caller, callee], main := 0 }
+
+private def sampleMem8 : X86.Memory :=
+  memFromU32s [5, 9, 2, 40, 7, 1, 33, 12]
+
+-- Test 3d: a read-only leaf loop at a hot site IS inlined into a caller past the general
+-- 200-block budget, and `Lir.Opt.run` keeps `Lir.eval`.
+#guard
+  let p0 := bigLoopCaller 210 searchLeaf
+  let pInl := Lir.Opt.inlineHelpersLoop 4 p0
+  let pRun := Lir.Opt.run p0
+  let orig := Lir.eval p0 4000 [Region.heap, 8, 10] sampleMem8 Region.ctx
+  p0.wellFormed &&
+  (Lir.Opt.findHelperCallSite p0 0).isSome &&
+  pInl.wellFormed && countCalls pInl.funcs[0]! == 0 &&
+  pRun.wellFormed && countCalls pRun.funcs[0]! == 0 &&
+  sameDone (Lir.eval pInl 40000 [Region.heap, 8, 10] sampleMem8 Region.ctx) orig &&
+  sameDone (Lir.eval pRun 40000 [Region.heap, 8, 10] sampleMem8 Region.ctx) orig
+
+-- Test 3e: the same callee is NOT inlined once the caller would pass `maxLoopLeafCallerBlocks`.
+#guard
+  let p0 := bigLoopCaller Lir.Opt.maxLoopLeafCallerBlocks searchLeaf
+  p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
+
+-- Test 3f: a loop-free read-only callee keeps the 200-block caller budget.
+#guard
+  let p0 := bigLoopCaller 210 probeLeaf
+  p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
 
 /-! ## 5. `GraphColor` Low-GPR Coloring Bias & Strict x86-64 Code-Size Win -/
 

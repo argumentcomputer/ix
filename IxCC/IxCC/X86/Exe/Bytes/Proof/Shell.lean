@@ -412,7 +412,18 @@ def AtCallInit (input : X86.Exe.Input) (ce : Certified input) (bs : List UInt8) 
   ∃ core fl n, TraceN ce.bytes n ⟨core, baddr ce 8 0, fl⟩ ρ ∧ ReadRegs input core bs.length ∧
     BufferHolds input core.memory bs ∧ FileAt ce core.memory ∧ bs.length < (inputCap input.layout)
 
-set_option maxRecDepth 20000 in
+/-- After a returned `read`, `rax` holds the result. -/
+theorem returnedRead_rax (s : ByteEval.State) (res rcx r11 : Word) (fl : ByteEval.Flags)
+    (data : List UInt8) (fill : Word → UInt8) :
+    (returnedRead s res rcx r11 fl data fill).core.readReg .rax = res := rfl
+
+/-- After a returned `read`, every register but `rax`, `rcx` and `r11` is unchanged. -/
+theorem returnedRead_other (s : ByteEval.State) (res rcx r11 : Word) (fl : ByteEval.Flags)
+    (data : List UInt8) (fill : Word → UInt8) (r : GPR) (h1 : r ≠ .rax) (h2 : r ≠ .rcx)
+    (h3 : r ≠ .r11) :
+    (returnedRead s res rcx r11 fl data fill).core.readReg r = s.core.readReg r := by
+  cases r <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 | rfl
+
 /-- **The read loop.** From `readHead` (block 3) with `acc` in the buffer, every trace is a
 prefix of a reading of standard input (`ReadsTo`), or a whole reading followed by the
 `tooLarge` or `readFail` report, or, at the end of the input, by a trace from `callInit`. -/
@@ -509,12 +520,11 @@ theorem byte_read_loop : ∀ (fuel : Nat) (acc : List UInt8) {core : Core} {fl :
       rw [hcR, ← hnextS] <;> rfl
     rw [hsR] at ht3
     have hrax : cR.readReg .rax = res := by
-      rw [hcR]; simp [returnedRead, Core.readReg, Core.setReg, Registers.set]
-    have hrdx : cR.readReg .rdx = UInt64.ofNat (inputCap input.layout - acc.length) := by
-      rw [hcR]; simp [returnedRead, d4, Core.readReg, Core.setReg, Registers.set]
+      rw [hcR]; exact returnedRead_rax ..
     have hregsR : ∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .r11 → cR.readReg r = d4.readReg r := by
-      intro r h1 h2 h3; rw [hcR]
-      cases r <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 | rfl
+      intro r h1 h2 h3; rw [hcR]; exact returnedRead_other _ _ _ _ _ _ _ r h1 h2 h3
+    have hrdx : cR.readReg .rdx = UInt64.ofNat (inputCap input.layout - acc.length) :=
+      hregsR .rdx (by decide) (by decide) (by decide)
     have hmemR : cR.memory = readInto core.memory (UInt64.ofNat (inputBase input.layout + acc.length))
         (UInt64.ofNat (inputCap input.layout - acc.length)) data fill := by
       rw [hcR]; rfl

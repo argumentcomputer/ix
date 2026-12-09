@@ -1,5 +1,6 @@
 import IxCC.Lir.Opt.Check
 import IxCC.Lir.Proof.Opt.Arith
+import IxCC.Lir.Proof.Opt.Lin
 import IxCC.Lir.Proof.Opt.Mem
 import IxCC.Lir.Proof.Steps
 import IxCC.Src.Proof.NatMap
@@ -374,6 +375,15 @@ theorem stripLowMask_snapsLt {bound : Nat} {k : Word} :
           | shl | shr | sar | rol | ror | udiv | urem => exact ⟨ha, hb⟩
   | _ => intro he; exact he
 
+theorem foldOrCover_snapsLt {bound : Nat} {e : SymExpr} (he : e.snapsLt bound) :
+    (foldOrCover e).snapsLt bound := by
+  unfold foldOrCover
+  split
+  · split
+    · trivial
+    · exact he
+  · exact he
+
 theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExpr}
     (ha : a.snapsLt bound) (hb : b.snapsLt bound) : (mkBinOrdered o w a b).snapsLt bound := by
   unfold mkBinOrdered
@@ -408,7 +418,8 @@ theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExp
     | and =>
         dsimp only; split
         · trivial
-        · split
+        · refine foldOrCover_snapsLt ?_
+          split
           · exact ha
           · split
             · cases hm : matchRotateMasked32 a with
@@ -2094,13 +2105,13 @@ private theorem ultTransFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
     exact ultTrans_sound hfacts h2.2.2
       (SymExpr.normFacts_sound hfacts hlo) (SymExpr.normFacts_sound hfacts hhi)
 
-theorem condFromFactsEx_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+private theorem condFromFactsExCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {r : Bool}
     (hfacts : FactsHold ρ ctx snaps facts)
-    (hcf : condFromFactsEx facts c w a b = some r)
+    (hcf : condFromFactsExCore facts c w a b = some r)
     (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
     c.holds w va vb = r := by
-  unfold condFromFactsEx at hcf
+  unfold condFromFactsExCore at hcf
   cases h0 : condFromFacts facts c w a b with
   | some r0 =>
       rw [h0] at hcf; cases hcf
@@ -2169,6 +2180,27 @@ theorem condFromFactsEx_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts 
         | _ => simp at hcf
       · have hw' : (w != .w64) = true := by simpa [bne] using hw
         simp [hw'] at hcf
+
+theorem condFromFactsEx_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {r : Bool}
+    (hfacts : FactsHold ρ ctx snaps facts)
+    (hcf : condFromFactsEx facts c w a b = some r)
+    (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
+    c.holds w va vb = r := by
+  unfold condFromFactsEx at hcf
+  cases h0 : condFromFactsExCore facts c w a b with
+  | some r0 =>
+      rw [h0] at hcf; cases hcf
+      exact condFromFactsExCore_sound hfacts h0 ha hb
+  | none =>
+      rw [h0] at hcf
+      dsimp only at hcf
+      split at hcf
+      · rename_i hw
+        have hw' : w = .w64 := by simpa using hw
+        subst hw'
+        exact linCond_sound hfacts hcf (SymExpr.norm_sound ha) (SymExpr.norm_sound hb)
+      · cases hcf
 
 private theorem and_mask_eq_of_le {v k : Word}
     (hk : k = 0xff ∨ k = 0xffff ∨ k = 0xffffffff)

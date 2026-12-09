@@ -203,6 +203,12 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     ["check-cert", s!"{stdinDir}/xor.ixe",
      "--root", s!"entry={xorTarget}", "--stdin", "--cert", xorCertFile.toString])
   expectEq a ccXor 0 s!"ixcc check-cert --stdin on emitted zero-RC stdin cert (XorZero): {ccXorOut}"
+  let (ccXorIsaOut, ccXorIsa) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", s!"{stdinDir}/xor.ixe",
+     "--root", s!"entry={xorTarget}", "--stdin", "--isa", "base", "--cert", xorCertFile.toString])
+  expectEq a ccXorIsa 0 s!"ixcc check-cert --stdin --isa base on a base-clean stdin cert (XorZero): {ccXorIsaOut}"
+  expect a ((ccXorIsaOut.splitOn "requires: x86-64 base").length > 1)
+    s!"check-cert --stdin reports the tier it checked: {ccXorIsaOut}"
   let xorBytes ← IO.FS.readBinFile xorExe
   let vgXor ← match verifyExeBytesGroundedBytes xorBytes with
     | .ok vg => pure vg

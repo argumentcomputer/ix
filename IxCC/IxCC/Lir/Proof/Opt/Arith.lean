@@ -1226,6 +1226,30 @@ private theorem isNarrowMaskedBy_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps
           exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (truncLt bw v1)
   | _ => cases hnar
 
+private theorem or_and_cover (x m k : UInt64) (h : m &&& k = k) : (x ||| m) &&& k = k := by
+  apply UInt64.toBitVec_inj.mp
+  have h' := congrArg UInt64.toBitVec h
+  simp only [UInt64.toBitVec_and, UInt64.toBitVec_or] at h' ⊢
+  apply BitVec.eq_of_getLsbD_eq; intro i _
+  have hb := congrArg (fun v => v.getLsbD i) h'
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at hb ⊢
+  revert hb
+  cases x.toBitVec.getLsbD i <;> cases m.toBitVec.getLsbD i <;> cases k.toBitVec.getLsbD i <;> decide
+
+theorem foldOrCover_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {e : SymExpr} {v : Word}
+    (he : e.eval ρ ctx snaps = some v) : (foldOrCover e).eval ρ ctx snaps = some v := by
+  unfold foldOrCover
+  split
+  · split
+    · rename_i x m k hmk
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+        BinOp.eval, X86.Encode.truncate64] at he
+      obtain ⟨vo, ⟨vx, _, _, rfl, rfl⟩, _, rfl, rfl⟩ := he
+      simp only [beq_iff_eq] at hmk
+      rw [or_and_cover vx m k hmk]; rfl
+    · exact he
+  · exact he
+
 theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp} {w : Width}
     {a b : SymExpr} {va vb v : Word}
     (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb)
@@ -1307,6 +1331,7 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
           simp only [BinOp.eval, UInt64.and_zero, Xv.Select.Proof.truncate_zero, Option.some.injEq] at he
           exact congrArg some he
         · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+          refine foldOrCover_sound ?_
           split
           · rename_i hcond
             simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond

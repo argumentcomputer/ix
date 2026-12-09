@@ -891,7 +891,7 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     if isBytes then
       let vg ← verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits
       pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi }
+             shapeCert? := some vg.shapeCert, abi? := some vg.abi, trapAllowed := true }
     else
       match verifyExeBytesGrounded exeBytes extEnv? extEq? limits with
       | .ok vg =>
@@ -909,7 +909,7 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     if isBytes then
       let vs ← verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits
       pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none }
+             shapeCert? := some vs.shapeCert, abi? := none, trapAllowed := true }
     else
       match verifyExeBytesShaped exeBytes extEnv? extEq? limits with
       | .ok vs =>

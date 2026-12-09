@@ -314,6 +314,23 @@ private def loopBlockSet (F : Func) : Src.NatSet :=
         let nodes := naturalLoopNodes n preds h backSrcs
         nodes.toList.foldl (fun s (b, _) => s.insert b) acc
 
+private def funcHasCall (F : Func) : Bool :=
+  F.blocks.any fun b =>
+    b.body.any (fun | .call .. => true | _ => false) ||
+    match b.term with | .tail .. => true | _ => false
+
+/-- The block count up to which a caller takes a read-only leaf loop (`isReadOnlyLoopLeaf`) at
+a hot site: `findUnrollLoopSite`'s window, so the caller's own tight loops still unroll. -/
+def maxLoopLeafCallerBlocks : Nat := 400
+
+/-- A read-only leaf loop: a function with a natural loop and no store or call anywhere (a
+search over an array or a list) whose hot path is short. At a call site inside a loop its frame,
+argument moves and entry tag tests are paid on every iteration of the caller's loop, and the
+caller's facts about its arguments (parity, the array's tag) fold those tests once inlined. -/
+private def isReadOnlyLoopLeaf (F : Func) : Bool :=
+  !funcHasStore F && !funcHasCall F && F.blocks.size ≤ 128 && funcHotStmtCount F ≤ 48 &&
+  !(loopBlockSet F).toList.isEmpty
+
 private def isRcHeaderStore : Stmt → Bool
   | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
   | _ => false
@@ -359,8 +376,10 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                               hotBlks ≤ 20 && hotStmts ≤ 60
                           else
                             !hasHotStore && hotBlks ≤ 4 && hotStmts ≤ 12
-                        if smallEnough &&
-                           caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
+                        let leafLoop := hot && isReadOnlyLoopLeaf callee
+                        let maxCaller := if leafLoop then maxLoopLeafCallerBlocks else 200
+                        if (smallEnough || leafLoop) &&
+                           caller.blocks.size + callee.blocks.size + 1 ≤ maxCaller &&
                            !funcCallsFun callee gi &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then

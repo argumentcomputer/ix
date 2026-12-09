@@ -688,8 +688,8 @@ def compileGrounded (ground : GroundHook) (envBytes : ByteArray) (target : Ixon.
 
 /-- **Production grounded certified compiler (HOOK (a) + HOOK (b) wired)**:
 runs `Compile.check`, `Compile.build`, production HOOK (a) (`checkShape`), and
-production HOOK (b) (`groundHookTier1`). Shipped `ixcc compile` executes these exact
-stages by default (`--certified`). `IxCC.Correct.compileCertifiedGrounded_sound` proves
+production HOOK (b) (`groundHookTier1`). `ixcc compile --no-opt` without a sidecar runs these
+exact stages (`Cli.defaultPlan?`); the default optimised route is `Cli.compileCore`. `IxCC.Correct.compileCertifiedGrounded_sound` proves
 `Binds ∧ CompiledSound ∧ LayoutIs ∧ Tier1 ∧ Tier2` for every accepted output. -/
 def compileCertifiedGrounded (envBytes : ByteArray) (target : Ixon.Address)
     (opts : Options) : Except Err Output :=

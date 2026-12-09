@@ -1048,8 +1048,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let fibCfg := Config.forInput {} fibInp
   match Cli.compileText .off fibCfg fibInp with
   | .ok (text, cc, art) =>
-    let r ← (Cli.embedCertified fibCfg fibInp [] cc text art .plain {} ByteArray.empty ByteArray.empty
-      Src.KernelFront.defaultLimits (verify := fun _ => .error (Exe.err "exe.cert.trailer" "refused"))).run
+    let r := Cli.embedCertifiedWith (fun _ => .error (Exe.err "exe.cert.trailer" "refused"))
+      fibCfg fibInp [] cc text art .plain {} ByteArray.empty ByteArray.empty
+      X86.Exe.Cert.modeRecheck .replayOnly
     match r with
     | .error f =>
       expect a (f.outcome == .rejected && f.err.code == "exe.cert.trailer")

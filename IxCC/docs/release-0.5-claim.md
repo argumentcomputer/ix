@@ -106,8 +106,9 @@ Tier2 claim exe`. The difference is in the runs they allow:
   (`PlainExeOutcomeT` = `PlainExeOutcome ∨ TrapReported`).
 - Such a run prints nothing beyond a prefix of a rendered answer and never exits 0, so it is one
   of the failing runs `Tier1` already leaves unconstrained (§3). `Tier2` holds on it too.
-- A scalar-route executable never traps. An array-route executable may trap, but a trap is never
-  printed as an answer.
+- A scalar-route executable never traps. An array-route executable may trap, and so may a
+  standard-input executable (`--stdin`): its shape check is the trap-allowing `certOkT`, and
+  `compile` labels it `trap-allowing`. A trap is never printed as an answer.
 
 `Compile.compileCertifiedGrounded_sound` does not cover the array route; on it, only the
 `--embed-cert` / `verify-exe` file theorem applies.
@@ -138,11 +139,18 @@ below it.
   - no kernel-meaning statement;
   - SrcEval's adequacy to the kernel is assumed, not proved;
   - the certificate is bound existentially (`SourceToday`, `IxCCCorrect/Today.lean`, weakness W1).
-- On the array route (`trap-allowing`), the verifier is `verifyExeBytesShapedT`
-  (`verifyExeBytesShapedT_sound_at`; `checkArtifactShapeT` gives `NeverStuck`), and the file
-  theorem is `IxCC.verifyExeBytesCertified_plain_trailer_sound_at` (`IxCC/Exe/Plain/OptTrap.lean`)
-  at shape mode `.array`: `PlainExeOutcomeT` against SrcEval, a trap reported rather than
-  printed, and `¬ Unspecified` and `Kept`.
+- On the array route (`trap-allowing`), the verifier is `verifyExeBytesShapedT`;
+  `checkArtifactShapeT` gives `NeverStuck`. The file theorem is
+  `IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT`
+  (`IxCCCorrect/ShapedT.lean`). Its conclusion, `CorrectTodayShippedNoStuckAt`, has:
+  - `PlainExeOutcomeT` against SrcEval with an empty escape: a trap is reported where the
+    source traps, never printed as an answer;
+  - `Kept`, unconditionally.
+- `shipped_of_verifyExeBytesCertified_shaped` connects the verifier that `verify-exe` and
+  `compile` actually run (`Exe.Cert.verifyExeBytesCertified`) to these theorems. For a plain
+  file at the shaped level, its acceptance gives the scalar conclusion or the trap-allowing
+  one. A standard-input file at the shaped level is accepted by `verifyExeBytesShapedBytes`,
+  which has no file-level theorem here.
 - For `--machine`, the theorem is `machine_shippedNoWrong_of_verifyExeBytesShaped` (same file).
 - With several roots, the file theorems speak about the claim's target (root 0). At compile
   time, `checkAllRootsShape` checks the shape of every root.
@@ -185,12 +193,14 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | Request | Result |
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
-| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1; no fallback. |
+| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. Nothing falls back to a weaker level. |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
 | `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
 | `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
+| `--isa v3` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer does not record the target. |
+| `--no-embed-cert` together with `--embed-cert` or `--cert-mode` | Refused, exit 2. |
 
 When `verify-exe` accepts a BigNat file, it prints `executable replayed, NOT verified` and
 names the trust flag the acceptance relied on. BigNat's `lowerRepBig` refinement is unproved,
@@ -233,9 +243,10 @@ secret data.
   trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86-64 base` or
   `requires: x86-64-v3`, read off the replayed program (`Exe.Cert.requiredIsaOf`, sound by
   `requiredIsaOf_within`). `verify-exe --isa base|v3` refuses (exit 3) an executable that
-  requires more. The check covers the backend program; the executable shells sit outside it
-  and use only portable rows. `verify-exe` replays for the base target, so `--isa v3` does not
-  combine with `--embed-cert`; a v3 object is checked with `check-cert --isa v3`.
+  requires more. The check covers the backend program. The executable shells (startup, the
+  standard-input reader, the machine driver) sit outside it. That they use only portable rows is
+  established by inspection, not checked. `verify-exe` replays for the base target, so `--isa v3 --exe` needs
+  `--no-embed-cert`; a v3 object is checked with `check-cert --isa v3`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
@@ -282,13 +293,65 @@ The theorems hold under the following assumptions.
 - **Lean.** Lean's kernel checks the proofs. The CLI checker is compiled Lean code, so the Lean
   compiler, runtime and the `@[extern]` / `@[implemented_by]` / `@[csimp]` declarations listed
   in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
-- **The CLI composition.** No theorem is stated about `Cli.compilePlan` or `Cli.verifyPlan` as
-  functions; that they call the verified functions in the stated order is established by
-  reading.
-  - For `--embed-cert` output and for `verify-exe`, the file-level theorems apply to the bytes
-    the verifier accepted.
-  - An `--exe` written without `--embed-cert`, and an `-o` object, passed the same checks. The
-    file-level theorems are not stated for those outputs.
+- **The CLI shell.** Everything `compile` and `check-cert` decide after reading their inputs is
+  one pure function, `Cli.compileCore`. The exception is `compile --no-opt` without a sidecar,
+  a given certificate or `--bignat`. That run goes through `Cli.defaultPlan?`: an IO wrapper
+  around `Compile.check` and `Compile.build`, with its own trailer embedding (`embedOutput`),
+  which also verifies its output. `compileCore` covers:
+  - the `--rc` policy choice and the inline-budget retry;
+  - the certificate checker, including the `--isa` gate;
+  - the seed-closure check;
+  - the fallback from grounded to shaped for a multi-root build;
+  - the shape and grounding checks of the level enforced;
+  - the executable build;
+  - the tier check.
+
+  `Cli.compilePlan` reads the closure, sidecars, certificate and BigNat library, calls
+  `compileCore` once, then prints and writes what it returned. The following theorems are
+  stated about that function (`IxCCCorrect/CliCompile.lean`, fenced in
+  `IxCCCorrect/Fence.lean`):
+  - **`--exe` at the grounded level: the default output, covered end to end**
+    (`compileCore_embedded_grounded`). `compile --exe` embeds the `.ix.cert` certificate by
+    default; `--embed-cert` names the default. `compileCore` builds the file, runs
+    `Exe.Cert.verifyExeBytesCertified` on it, and returns it only on acceptance with the claim
+    it built, so the returned executable carries the verifier's acceptance of its exact bytes.
+    Through `verifyExeBytesCertified_grounded` and the three shipped-file theorems (§3), the
+    written file meets `LayoutIs ∧ Tier1 ∧ Tier2` (`Tier1Stdin` for `--stdin`). These hold over
+    the verified claim, whenever that claim names a role table.
+
+    Under `--no-opt` without a sidecar, the embedded file comes from `Cli.defaultPlan?`
+    instead. That route runs the same verifier on its output, and
+    `compileCertifiedGrounded_sound` covers the core it wraps.
+  - **`--exe --no-embed-cert`: not covered** (`buildExecutable_plain`). The bytes written are
+    the `Exe.build` image of the artifact the certificate checker and the grounding check
+    accepted, the same image the default wraps in its trailer. No theorem states
+    `Tier1`/`Tier2` of the trailer-less image on the optimised routes. `compile` notes on
+    standard error that such an executable carries no certificate and no end-to-end claim.
+    `--isa v3 --exe` needs `--no-embed-cert`, because the trailer does not record the target.
+  - **`-o`: not covered.** The object is `artifact.object` of the same accepted artifact. An
+    object file carries no end-to-end claim: what it does depends on the program it is linked into, and
+    linking is outside the model.
+
+  Outside every theorem:
+  - the IO around `compileCore`: reading files, writing bytes, printing;
+  - argument parsing;
+  - the check that `compilePlan` writes exactly the bytes `compileCore` returned, which is
+    established by reading.
+
+  `verify-exe` (`Cli.verifyPlan`) applies the file-level theorems to the bytes it accepted.
+
+  **Cost of the default.** Embedding means every `compile --exe` builds the trailer and runs the
+  executable verifier on the result, roughly the cost of a `verify-exe`. Measured wall clock,
+  two runs each on one machine:
+
+  | Fixture | `--no-embed-cert` | default (embedded) |
+  |---|---|---|
+  | `fixtures/corpus/grounding/decide.ixe` | 0.5–0.6 s | 0.9 s |
+  | `fixtures/corpus/phase1-scalar/scalar.ixe` (`Scalar.factorial`) | 7.3–8.6 s | 10.6–17.2 s |
+
+  On `scalar.ixe`, peak memory rose from about 300 MB to about 410 MB. The trailered file
+  carries the certificate and the environment: 121 KB against 3 KB for `decide`, and 2.7 MB
+  against 4 KB for `Scalar.factorial`.
 - **IxCK.**
   - Its reader and admission.
   - Its model-existence theorem, from which `HasModel` comes.

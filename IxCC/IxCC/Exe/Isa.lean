@@ -9,8 +9,8 @@ encodes, so the check covers the routes that never select for a target (plain RC
 standard-input routes, BigNat with its limb library) as well as those that do.
 
 What it does not cover is the executable's shell (startup, the standard-input reader, the
-machine driver), which is emitted outside the backend program. Those shells use only
-portable x86-64 rows. -/
+machine driver), which is emitted outside the backend program. That those shells use only
+portable x86-64 rows is established by inspection, not checked. -/
 
 namespace IxCC.Exe.Cert
 
