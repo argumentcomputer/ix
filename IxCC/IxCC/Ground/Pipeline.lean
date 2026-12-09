@@ -382,6 +382,27 @@ def groundShapeCheckRc (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
           else .error "shape: the certificate does not list root 0 at its first-order type"
         else .error "shape: certOk refused the certificate"
 
+/-- **The plain-RC combined check on a replayed RC front**: `groundShapeCheckRc` reads only the
+artifact's front and the certificate's relevance, so this is the same decision on a
+`RcReplay.Front` alone. It grounds plain-RC `--opt` builds, whose replay (`runOptRc`) keeps the
+front `RcReplay.runFrontUnified` produces for the certificate's RC part. -/
+def groundShapeCheckRcFront (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi :=
+  match groundCheck inp.kernel f.src f.checked c.base.relevance (f.view 0) target with
+  | .error e => .error e
+  | .ok abi =>
+    match f.src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match resTy f.src root with
+      | none => .error "resultType"
+      | some res =>
+        if SrcShape.certOk f.src sc then
+          if shapeRootB f.src sc root (arityOf f.src root) res then .ok abi
+          else .error "shape: the certificate does not list root 0 at its first-order type"
+        else .error "shape: certOk refused the certificate"
+
 /-- **The tier-1 check**: the committed environment the checker ingested has the claim's root and
 role table, and the combined check accepts the claim's target at the claim's calling convention. -/
 def tier1Check (claim : Claim) (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)

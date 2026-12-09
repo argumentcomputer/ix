@@ -1428,4 +1428,45 @@ theorem groundShapeCheckRc_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cer
           · cases h
         · cases h
 
+/-- Soundness of production `groundShapeCheckRcFront` (plain-RC, on a replayed RC front):
+extracts `GroundOk`, `certOk`, and root-0 `shapeRootB` on `f.src`. -/
+theorem groundShapeCheckRcFront_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
+    {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert} {target : Ixon.Address} {abi : Abi}
+    (h : groundShapeCheckRcFront inp c f sc target = .ok abi) :
+    GroundOk inp.kernel.acc f.src
+      (Lam.Erase.Input.ofProgram f.src f.checked) (f.view 0) target abi ∧
+    SrcShape.certOk f.src sc = true ∧
+    ∃ (root : CId) (res : FoTy),
+      f.src.roots.head? = some (target, root) ∧
+      resTy f.src root = some res ∧
+      shapeRootB f.src sc root (arityOf f.src root) res = true := by
+  unfold groundShapeCheckRcFront at h
+  cases hg : groundCheck inp.kernel f.src f.checked c.base.relevance (f.view 0) target with
+  | error e => rw [hg] at h; cases h
+  | ok abi' =>
+    rw [hg] at h; dsimp only at h
+    have hok := groundCheck_sound hg
+    cases hr : f.src.roots.head? with
+    | none => rw [hr] at h; cases h
+    | some ar =>
+      obtain ⟨addr, root⟩ := ar
+      rw [hr] at h; dsimp only at h
+      cases hres : resTy f.src root with
+      | none => rw [hres] at h; cases h
+      | some res =>
+        rw [hres] at h; dsimp only at h
+        split at h
+        · rename_i hc
+          split at h
+          · rename_i hs
+            simp only [Except.ok.injEq] at h
+            subst h
+            have hok0 := hok
+            obtain ⟨-, -, -, -, -, root', -, hroot', -⟩ := hok0
+            have haddr : addr = target := (Prod.mk.inj (Option.some.inj (hr.symm.trans hroot'))).1
+            subst haddr
+            exact ⟨hok, hc, root, res, rfl, hres, hs⟩
+          · cases h
+        · cases h
+
 end IxCC.Correct

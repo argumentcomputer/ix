@@ -1235,8 +1235,8 @@ theorem verifySoundShippedMode02Ext_sound
     rep, hrep, hmetrics, root, res, hroot, hExt⟩
 
 /-- **End-to-end kernel-meaning soundness of shipped `ixcc verify-exe` (`verifyExeBytesGrounded`)
-at ANY kernel `limits`** (covering immortal/zero-RC and plain-RC `.ix.cert` executables, and
-immortal/zero-RC `--opt` ones):
+at ANY kernel `limits`** (covering immortal/zero-RC and plain-RC `.ix.cert` executables, with
+or without `--opt`):
 whenever `IxCC.Exe.Cert.verifyExeBytesGrounded exe extEnv? extEq? limits = .ok vg` and the
 verified claim names a role table `roleTable`, there exist committed environment bytes
 `envBytes` such that for the corresponding public `Claim` (at `limits`, `vg.abi`, and
@@ -1301,7 +1301,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
     dsimp only [claim]; rw [hrole]; exact hroleSome
   refine ⟨envBytes, hlayShipped, ?_⟩
   rcases hGround with ⟨-, cert, -, hrun, hgs⟩ | ⟨-, cert, rcArt, -, hrun, hto, hgs⟩ |
-      ⟨-, cert, optArt, -, hrun, hto, hgs⟩
+      ⟨-, cert, optArt, -, hrun, hto, hgs⟩ | ⟨-, cert, optArt, -, hrun, hto, hgs⟩
   · have hs := groundShapeCheck_sound hgs
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
       admits_of_ingress.{u} hing henv hroleEq hs.ground.target_key
@@ -1362,6 +1362,31 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
       fun ns hns => hs.canon ns (hns.trans harity.symm)
     have h12 := Opt.tier12_shipped.{u} hrun hb hchk (claim := claim) (r := inp.kernel.acc)
       (GroundOkR.of_groundOk hs.ground) harity hcanon hp
+    exact ⟨⟨inp.kernel.acc, hadm, h12.1⟩, h12.2⟩
+  · subst hto
+    obtain ⟨hok, hc, root, res, hroot, hres, hsr0⟩ := groundShapeCheckRcFront_sound hgs
+    have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
+      admits_of_ingress.{u} hing henv hroleEq hok.target_key
+    have harity : claim.abi.arity = inp'.arity := by
+      obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+      exact RcOpt.abi_arity hrun hb hroot' hparams
+    have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+        shapeRootB optArt.front.src vg.shapeCert root ns.length res = true := fun ns hns => by
+      have hlen : ns.length = arityOf optArt.front.src root := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+        rw [hns, ← harity]
+        dsimp only [claim]
+        simp [Abi.arity, hparams, hrr]
+      rw [hlen]; exact hsr0
+    have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong optArt.front.source (0, ns) :=
+      fun ns hns => rc_neverWrong_of_groundShapeR (r := inp.kernel.acc)
+        (rc := ⟨optArt.front, optArt.backend, optArt.roots⟩)
+        (GroundOkR.of_groundOk hok) hc hroot hres (hsr ns hns)
+    have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon optArt.front.src ns :=
+      fun ns hns => returnsCanon_of_shape hc hroot hres (hsr ns hns)
+    have h12 := RcOpt.tier12_shipped.{u} hrun hb hchk (claim := claim) (r := inp.kernel.acc)
+      (GroundOkR.of_groundOk hok) harity hcanon hp
     exact ⟨⟨inp.kernel.acc, hadm, h12.1⟩, h12.2⟩
 
 /-- info: 'IxCC.Correct.verifySoundShippedExt_tier12Core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
