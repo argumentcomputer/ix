@@ -177,6 +177,7 @@ jobs:
           timeout --kill-after=5 600 ./.lake/build/bin/tests-driver-session
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc levels "$tmpdir/levels"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc counters "$tmpdir/counters"
+          timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc census
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rt-rc native "$tmpdir/runtime"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rc-certificate fresh "$tmpdir/certificate"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc native "$tmpdir/levels-native"

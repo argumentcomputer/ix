@@ -44,7 +44,7 @@ def one (c : Compiled) (n seed : Nat) : IO (List (String × Sem.Obs)) := do
   for (label, evaluate) in [
       ("lir", fun (_ : Unit) => Lir.eval { f.lowered.program with main := root.fn } clock words memory IxCCTests.Rt.ctx),
       ("xv", fun (_ : Unit) => Xv.eval { c.machine.xv with main := root.fn } clock words memory IxCCTests.Rt.ctx),
-      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.env {}) clock words memory IxCCTests.Rt.ctx)] do
+      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.envUnified {}) clock words memory IxCCTests.Rt.ctx)] do
     let result ← IO.lazyPure evaluate
     let value ← match result with
       | .ok ([word], mem) =>
