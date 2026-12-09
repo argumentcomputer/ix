@@ -166,7 +166,7 @@ def fragmentRaw (a : Recheck.Artifact) : Option (Recheck.Root × X86.Exe.ResultK
         if CompileClaim.isImmortalViewType sig (.ind i) then
           some (root, .enum ((sig.inds[i]?.map List.length).getD 0))
         else none
-      | some (_, .bytes) => none
+      | some (_, .arr _) => none
       | none => none
     else none
 
@@ -213,7 +213,7 @@ theorem fragmentRaw_to_fragment {a : Recheck.Artifact} {p : Recheck.Root × X86.
         | some st =>
           rcases st with ⟨sig, ty⟩
           cases ty with
-          | bytes => simp [hty] at h
+          | arr _ => simp [hty] at h
           | nat =>
             simp only [hty, Option.some.injEq] at h
             subst h
@@ -570,7 +570,7 @@ theorem fragmentRawExt_of_fragmentRaw {a : Recheck.Artifact} {root : Recheck.Roo
           | some st =>
             rcases st with ⟨sig, ty⟩
             cases ty with
-            | bytes => simp [hty] at h
+            | arr _ => simp [hty] at h
             | nat => simp [hty] at h; exact h.1
             | ind i =>
               simp only [hty] at h

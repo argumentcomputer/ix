@@ -234,7 +234,7 @@ theorem Front.boolRows {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front
   simp only [Bool.and_eq_true, ofKey_append_src hrk]
   exact ⟨erase_boolRow her hroot hb (.inl hF), erase_boolRow her hroot hb (.inr hT)⟩
 
-private theorem resultTy_ne_bytes {p : Src.Program} {c : Src.CId} : resultTy p c ≠ some .bytes := by
+private theorem resultTy_ne_arr {p : Src.Program} {c : Src.CId} {t : Rt.FoTy} : resultTy p c ≠ some (.arr t) := by
   unfold resultTy
   split
   · split
@@ -264,7 +264,7 @@ theorem treeView_flat (T : List Lam.CtorInfo) (sig : Rt.Sig) (ty : Rt.FoTy) {o :
   rcases ho with ⟨n, rfl⟩ | ⟨cid, rfl⟩
   · cases ty <;> simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
   · cases ty with
-  | bytes => simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
+  | arr _ => simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
     | nat => simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
     | ind i =>
       rw [Rt.Rc.Procs.Readback.treeView]
@@ -308,7 +308,7 @@ theorem Front.view_plainShape {cfg : Config} {P : Src.Program} {cert : Cert} {f 
     -- the `Nat` and pinned-`Bool` routes: field-less, as on the immortal path
     have hview : CompileClaim.isImmortalViewType sig ty = true := by
       cases t with
-      | bytes => exact absurd hrt resultTy_ne_bytes
+      | arr _ => exact absurd hrt resultTy_ne_arr
       | nat =>
         simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
         obtain ⟨rfl, rfl⟩ := hty'
@@ -488,7 +488,7 @@ theorem Front.view_plainShape_unified {cfg : Config} {P : Src.Program} {cert : C
     rw [hrt] at hs
     have hview : CompileClaim.isImmortalViewType sig ty = true := by
       cases t with
-      | bytes => exact absurd hrt resultTy_ne_bytes
+      | arr _ => exact absurd hrt resultTy_ne_arr
       | nat =>
         simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
         obtain ⟨rfl, rfl⟩ := hty'

@@ -124,7 +124,7 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
       cases tree with
       | ctor key row signature arity forest =>
         cases forest
-        exact .ctor0 signature
+        exact .ctor0 signature (by simp [key])
   | succ fuel ih =>
     intro v value ty source target den tree
     cases v with
@@ -143,7 +143,7 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
       cases tree with
       | ctor key row signature arity forest =>
         cases forest
-        exact .ctor0 signature
+        exact .ctor0 signature (by simp [key])
     | loc location =>
       simp only [Own.toFir] at den
       split at den
@@ -153,7 +153,7 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
         cases tree with
         | ctor key row signature arity forest =>
           have rel := toFirList_rel hv
-          refine .cell cell signature (forest.length.trans rel.length.symm) ?_
+          refine .cell cell signature (forest.length.trans rel.length.symm) ?_ (by simp [key])
           intro j ty v ht hv'
           obtain ⟨logical, hl, hd⟩ := rel.get hv'
           obtain ⟨s, t, subtree⟩ := forest.get j ty logical ht hl

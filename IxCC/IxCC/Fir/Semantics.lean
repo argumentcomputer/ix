@@ -423,12 +423,14 @@ def run (P : Program) (k : Nat) (f : FunId) (args : List Val) : Result Val :=
 mutual
 
 /-- First-order values as shared observations: a `Nat` literal is a `Nat`,
-a constructor its tag with its fields, a string its UTF-8 bytes; □ has
-none. -/
+an array (a constructor with the reserved key `.arr`) its elements, any other
+constructor its tag with its fields, a string its UTF-8 bytes; □ has none. -/
 def readback : Val → Option Obs
   | .lit (.nat n) => some (.nat n)
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
-  | .ctor c fs => if c.arity == fs.length then (readbackList fs).map (.ctor c.tag) else none
+  | .ctor c fs =>
+    if c.key = .arr then (readbackList fs).map .arr
+    else if c.arity == fs.length then (readbackList fs).map (.ctor c.tag) else none
   | .erased => none
 
 def readbackList : List Val → Option (List Obs)

@@ -307,7 +307,7 @@ def isImmortalViewType (sig : Rt.Sig) : Rt.FoTy → Bool
     match sig.inds[idx]? with
     | some ctors => !ctors.isEmpty && ctors.all List.isEmpty
     | none => false
-  | .bytes => false
+  | .arr _ => false
 
 /-- Check that `dom` is the `Nat` constant in `src`. -/
 def isNatType (src : Src.Program) (dom : Src.Term) : Bool :=

@@ -434,11 +434,11 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
   | succ fuel ih =>
     intro ty v logical source target w hto tree hrep
     cases v with
@@ -452,11 +452,11 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
     | loc location =>
       simp only [Own.toFir] at hto
       cases hcell : H.cell? location with
@@ -490,7 +490,7 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
             · have len := Rt.Proof.toFirList_length hfs
               have arity : body.ctor.arity = body.fields.length := by
                 simp only [Fir.CtorInfo.arity]; omega
-              simp [Own.toFir, hcell, hfs, Fir.readback, len, arity]
+              simp [Own.toFir, hcell, hfs, Fir.readback, hkey, len, arity]
             · obtain ⟨word, hvalW, hmemW⟩ := physical.scanned hu
                 (by have := (List.getElem?_eq_some_iff.mp hu).1; omega)
               simp only [Nat.zero_add]

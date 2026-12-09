@@ -63,7 +63,7 @@ def fragment (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
-  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
       renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
@@ -285,7 +285,7 @@ def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
-  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
       renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
@@ -329,7 +329,7 @@ def fragmentBytesArr (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) :=
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
-  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
       renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 

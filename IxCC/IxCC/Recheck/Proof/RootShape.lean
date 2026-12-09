@@ -242,7 +242,7 @@ theorem readback_iff_viewShape {sig : Rt.Sig} {ty : Rt.FoTy}
   constructor
   · rintro ⟨w, hw⟩
     cases ty with
-    | bytes => simp [CompileClaim.isImmortalViewType] at hv
+    | arr _ => simp [CompileClaim.isImmortalViewType] at hv
     | nat =>
       simp only [Rt.readback] at hw
       split at hw
@@ -283,7 +283,7 @@ theorem readback_iff_viewShape {sig : Rt.Sig} {ty : Rt.FoTy}
             · cases hw
   · rintro ⟨hs, hf⟩
     cases ty with
-    | bytes => simp [CompileClaim.isImmortalViewType] at hv
+    | arr _ => simp [CompileClaim.isImmortalViewType] at hv
     | nat =>
       match o, hs, hf with
       | .nat n, _, hf =>
