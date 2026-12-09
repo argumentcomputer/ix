@@ -43,8 +43,8 @@ Every text verifier entry refuses an ownership certificate under the big-`Nat` m
 /-- info: 'IxCC.Recheck.OptReplay.runOptRc_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOptRc_natCells
 
-/-- info: 'IxCC.Exe.Cert.verifyCertSinglePass_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCertSinglePass_natCells
+/-- info: 'IxCC.Exe.Cert.replayRouteCert_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.replayRouteCert_natCells
 
 /-! The tag is not one of the default tags, so no default certificate is read as the mode. -/
 example : IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certificate.format ∧

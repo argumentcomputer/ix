@@ -1,7 +1,7 @@
 import IxCC.Exe.Plain.Kept
 
 /-! Exact axiom fences for:
-1. Single-parse, single-replay certificate verification equivalence (`verifyCertSinglePass_ok_iff`,
+1. Typed replay of the trailer's certificate (`replayRouteCert_body_sound`,
    `verifyExeBytes_sound`);
 2. Structural `.ix.cert` v1 trailer preservation (`read_parse_trailer`, `extractTrailer_of_checked`,
    `execAgree_trailer`, `restoreHeaderState_*`);
@@ -15,8 +15,8 @@ import IxCC.Exe.Plain.Kept
    `plain_exe_trailer_sound`, `Rc.plain_exe_trailer_sound`,
    `verifyExeBytes_plain_trailer_sound`, `verifyExeBytes_machine_trailer_sound`). -/
 
-/-- info: 'IxCC.Exe.Cert.verifyCertSinglePass_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCertSinglePass_ok_iff
+/-- info: 'IxCC.Exe.Cert.replayRouteCert_body_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.replayRouteCert_body_sound
 
 /-- info: 'IxCC.Exe.Cert.verifyExeBytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytes_sound

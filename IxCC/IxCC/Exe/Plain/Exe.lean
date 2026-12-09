@@ -666,7 +666,7 @@ theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Opti
         ∀ {σ : List Sys}, Trace ce.bytes s₀ σ →
           PlainExeOutcome srcEval goesWrong inpExe.arity inpExe.result
             (fileBase + ce.plan.placement.dataOffset) args σ) := by
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -730,7 +730,7 @@ theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
           Outcome srcCall goesWrong
             (fileBase + ce.checked.plan.placement.dataOffset) args σ) := by
   intro L
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
     hImmRun, -, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind

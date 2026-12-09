@@ -3099,7 +3099,7 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
             (args.length = inpExe.arity ∧
               ∃ ns, parseArgsList args = .ok ns ∧ goesWrong ns ∧
                 started (fileBase + ce.plan.placement.dataOffset) <+: σ))) := by
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -3184,7 +3184,7 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
               goesWrong c'.state c'.event ∧ DenotesAll t₀ ρ₀ ∧
               started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ)) := by
   intro L
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
     hImmRun, -, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind

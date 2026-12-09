@@ -18,8 +18,8 @@ mode. This file proves that every replay of a text certificate refuses the tag:
   `runArrFirFront_natCells`, `runArrFir_natCells`, `OptReplay.runOptRc_natCells`: the plain-RC replays
   (`check-cert`, `compile --cert`) and the `--opt` one refuse a certificate whose ownership part
   carries it;
-* `Exe.Cert.verifyCertSinglePass_natCells`: `verify-exe`'s certificate check (`verifyExeBytes` runs it
-  on the certificate text in the file's trailer) accepts no plain-RC certificate, plain or `--opt`,
+* `Exe.Cert.replayRouteCert_natCells`: `verify-exe`'s replay of the typed certificate (`Check.core`
+  runs it on the certificate in the file's trailer) accepts no plain-RC certificate, plain or `--opt`,
   whose ownership part carries it.
 
 The algebraic certificates (`RcReplay.RcRawCert`: `runRawFull`, `OptReplay.runOptRcRaw`, the grounded
@@ -116,7 +116,7 @@ theorem runFrontUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
     cases he
 
 /-- **The unified plain-RC replay refuses a certificate in the big-`Nat` mode** (`verify-exe`'s
-`verifyCertSinglePass` runs it on a plain-RC certificate). -/
+`replayRouteCert` runs it on a plain-RC certificate). -/
 theorem runUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
     {ll : Rt.Rc.Array.ListLayout} (h : isNatCells c.own = true) :
     ∃ e, runUnified cfg P c ll = .error e := by
@@ -166,72 +166,27 @@ end IxCC.Recheck.OptReplay
 namespace IxCC.Exe.Cert
 open IxCC.Recheck
 open IxCC.Own.Plain.Certificate (isNatCells)
-open IxCC.X86.Exe.Cert (Route)
-
-theorem replayArtifact_plainRc_error {cfg : Recheck.Config} {prog : Src.Program} {certText : String}
-    {c : RcReplay.Cert} {e0 : Err}
-    (hparse : RcReplay.Cert.ofText certText = .ok c)
-    (hrun : RcReplay.runUnified cfg prog c = .error e0) :
-    ∃ e, replayArtifact cfg prog .plainRc .rc certText = .error e := by
-  refine ⟨e0, ?_⟩
-  simp only [replayArtifact, hparse, Except.mapError, bind, Except.bind, hrun]
-
-theorem replayArtifact_plainRcOpt_error {cfg : Recheck.Config} {prog : Src.Program}
-    {certText : String} {c : OptReplay.RcOptReplayCert} {e0 : Err}
-    (hparse : OptReplay.RcOptReplayCert.ofText certText = .ok c)
-    (hrun : OptReplay.runOptRc cfg prog c = .error e0) :
-    ∃ e, replayArtifact cfg prog .plainRc .rcOpt certText = .error e := by
-  refine ⟨e0, ?_⟩
-  simp only [replayArtifact, hparse, Except.mapError, bind, Except.bind, hrun]
-
-/-- The reference multi-pass check fails wherever its replay fails. -/
-theorem verifyCertMultiPass_of_replay_error {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {route : Route} {certText : String}
-    {limits : Ix.Kernel.Admission.Limits} {e0 : Err}
-    (hrep : replayArtifact cfg inp.program claim.policy route certText = .error e0)
-    (a : Recheck.Artifact) : verifyCertMultiPass cfg inp claim route certText limits ≠ .ok a := by
-  intro h
-  unfold verifyCertMultiPass at h
-  cases h1 : (checkCertSeedClosure inp claim.target claim.policy route certText limits).mapError
-      (fun e => Exe.err "exe.cert.kf4" e) with
-  | error e => rw [h1] at h; cases h
-  | ok s =>
-    rw [h1] at h
-    simp only [bind, Except.bind] at h
-    cases h2 : requireBool (checkCertCanonicalRelevance cfg inp claim.policy route certText)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed") with
-    | error e => rw [h2] at h; cases h
-    | ok u =>
-      rw [h2] at h
-      cases h3 : requireBool (checkCertDefAsserts cfg inp claim.policy route certText)
-          (Exe.err "exe.cert.asserts" "Definition.asserts check failed") with
-      | error e => rw [h3] at h; cases h
-      | ok u' =>
-        rw [h3, hrep] at h
-        cases h
 
 /-- **`verify-exe` accepts no plain-RC program in the big-`Nat` mode** (until the machine-level
-theorem at `true` exists): its certificate check (`verifyCertSinglePass`, which `verifyExeBytes`
-runs on the certificate text in the file's trailer under the trailer's route) refuses every
-plain-RC certificate, plain or `--opt`, whose ownership part carries the mode's tag. -/
-theorem verifyCertSinglePass_natCells {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {route : Route} {certText : String}
-    {limits : Ix.Kernel.Admission.Limits} (hpol : claim.policy = .plainRc)
-    (hown : (∃ c, route = .rc ∧
-        RcReplay.Cert.ofText certText = .ok c ∧ isNatCells c.own = true) ∨
-      (∃ c, route = .rcOpt ∧
-        OptReplay.RcOptReplayCert.ofText certText = .ok c ∧ isNatCells c.rc.own = true))
-    (a : Recheck.Artifact) : verifyCertSinglePass cfg inp claim route certText limits ≠ .ok a := by
+theorem at `true` exists): its replay of the typed certificate (`replayRouteCert`, which
+`Check.core` runs on the certificate the trailer carries) refuses every plain-RC certificate, plain
+or `--opt`, whose ownership part carries the mode's tag. -/
+theorem replayRouteCert_natCells {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {limits : Ix.Kernel.Admission.Limits}
+    (hown : (∃ c, rc = .rc c ∧ isNatCells c.own = true) ∨
+      (∃ c, rc = .rcOpt c ∧ isNatCells c.rc.own = true))
+    (rep : VerifiedReplay) : replayRouteCert cfg inp claim rc limits ≠ .ok rep := by
   intro h
-  have hm := verifyCertSinglePass_ok_iff.mp h
-  rcases hown with ⟨c, rfl, hparse, hnc⟩ | ⟨c, rfl, hparse, hnc⟩
-  · obtain ⟨e0, hrun⟩ := RcReplay.runUnified_natCells (cfg := cfg) (P := inp.program) (ll := {}) hnc
-    obtain ⟨e, hrep⟩ := replayArtifact_plainRc_error hparse hrun
-    rw [← hpol] at hrep
-    exact verifyCertMultiPass_of_replay_error hrep a hm
-  · obtain ⟨e0, hrun⟩ := OptReplay.runOptRc_natCells (cfg := cfg) (P := inp.program) hnc
-    obtain ⟨e, hrep⟩ := replayArtifact_plainRcOpt_error hparse hrun
-    rw [← hpol] at hrep
-    exact verifyCertMultiPass_of_replay_error hrep a hm
+  obtain ⟨-, -, hvalid, -⟩ := replayRouteCert_sound h
+  obtain ⟨-, -, hRc, hRcO⟩ := routeReplayValid_parts hvalid
+  rcases hown with ⟨c, rfl, hnc⟩ | ⟨c, rfl, hnc⟩
+  · obtain ⟨rcArt, hrun, -⟩ := hRc c rfl
+    obtain ⟨e0, he⟩ := RcReplay.runUnified_natCells (cfg := cfg) (P := inp.program) (ll := {}) hnc
+    rw [hrun] at he
+    cases he
+  · obtain ⟨optArt, hrun, -⟩ := hRcO c rfl
+    obtain ⟨e0, he⟩ := OptReplay.runOptRc_natCells (cfg := cfg) (P := inp.program) hnc
+    rw [hrun] at he
+    cases he
 
 end IxCC.Exe.Cert

@@ -671,12 +671,12 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
     (hkind : v.exeKind = .plain)
     (hnoBigNat : v.isBigNat = false) :
     CorrectTodayShipped v.claim exe := by
-  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, -, -, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
-  have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
+  have htarget := hvp
   have hag := execAgree_trailer hchk
   have himg := execImage_trailer (Certified.checked ce) hchk
   have hco := coreOf_of_checkTrailer (Certified.checked ce) hchk
@@ -816,7 +816,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
     (h : IxCC.Exe.Cert.verifyExeBytesShaped exe extEnv? extEq? limits = .ok vs)
     (hkind : vs.verified.exeKind = .plain) :
     CorrectTodayShippedNoWrongAt limits vs.verified.claim exe := by
-  obtain ⟨-, payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, hshape, ⟨r0, hr0, har0⟩,
     hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytesShaped_sound_at h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -828,7 +828,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
     have : inpExe.arity = r1.params := by rw [hinp]
     rw [this, hrEq, har0]
   rw [hkind] at hshape
-  have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
+  have htarget := hvp
   have hag := execAgree_trailer hchk
   have himg := execImage_trailer (Certified.checked ce) hchk
   have hco := coreOf_of_checkTrailer (Certified.checked ce) hchk
@@ -1036,7 +1036,7 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
             goesWrong c'.state c'.event ∧ DenotesAll t₀ ρ₀ ∧
             started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ) := by
   intro L
-  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -,
     hImmRun, -, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
@@ -1135,7 +1135,7 @@ theorem machine_shippedNoWrong_of_verifyExeBytesShaped {exe : ByteArray}
             (fileBase + ce.checked.plan.placement.dataOffset) args σ) ∧
         (∀ σ s, FileRun exe s₀ σ s → Kept exe s₀ s) := by
   intro L
-  obtain ⟨-, payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hchk, hshape, -,
     hImmRun, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytesShaped_sound_at h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind

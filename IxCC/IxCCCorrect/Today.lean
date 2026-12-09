@@ -176,12 +176,12 @@ theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Optio
     (h : IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
     (hkind : v.exeKind = .plain)
     (hnoBigNat : v.isBigNat = false) : CorrectToday v.claim exe := by
-  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, -, hcore, hsled, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
-  have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
+  have htarget := hvp
   cases hpol : v.claim.policy with
   | immortal =>
     rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩

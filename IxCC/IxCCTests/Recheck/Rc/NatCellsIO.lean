@@ -7,7 +7,7 @@ For each real-source RC root: the producer's certificate replays; the same certi
 ownership part under the big-`Nat` mode's tag (`Own.Plain.Certificate.formatNatCells`, the map, masks
 and signatures unchanged), written as text and read back, is refused with `own.plain` by the plain-RC
 replay (`run`, `runUnified`), the `--opt` replay (`runOptRc`) and `verify-exe`'s certificate check
-(`Exe.Cert.verifyCertSinglePass`), until the machine-level theorem at `true` exists. The statements are
+(`Exe.Cert.replayRouteCert`), until the machine-level theorem at `true` exists. The statements are
 `IxCC/Exe/Cert/NatCells.lean`. -/
 
 set_option autoImplicit false
@@ -54,7 +54,7 @@ def run : IO Unit := do
     let claim : CompileClaim := {
       env := input.env.root, roleTable := input.env.bindingAddress, target, policy := .plainRc,
       abiArity := 0, elfHash := default }
-    expectRefused s!"{root} verifyCertSinglePass"
-      (Exe.Cert.verifyCertSinglePass (Recheck.Config.forInput cfg input) input claim .rc text)
+    expectRefused s!"{root} replayRouteCert"
+      (Exe.Cert.replayRouteCert (Recheck.Config.forInput cfg input) input claim (.rc tagged))
 
 end IxCCTests.Recheck.Rc.NatCellsIO

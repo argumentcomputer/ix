@@ -9,9 +9,9 @@ Connects `.ix.cert` v1 byte verification (`verifyExeBytes`) end-to-end to:
 1. Full `Recheck.ingressHints`, `KF-4` pure logical seed-closure kernel acceptance
    (`Ix.Kernel.Admission.checkBytes` under committed `preludeFor` and committed
    `defaultBinding`, `tableRestrictsDefault`, and `N5` `checkClosureModes`),
-   canonical relevance (`Stage A`), `Definition.asserts` (`EM-0`), and
-   `verifyProgramAny` (covering both standard `"ixcc/cert/1"` / `"ixcc/rc-cert/2"`
-   and certified `--opt` `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"` certificates).
+   canonical relevance (`Stage A`), `Definition.asserts` (`EM-0`), and the replay of the
+   typed certificate with its claim fields (`replayRouteCert`, `RouteReplayValid`, over the
+   plain, RC and certified `--opt` routes).
 2. Deterministic re-assembly of `expectedCore` via `Exe.build` (plain `--exe`)
    or `Exe.buildMachine` (`--exe --machine`), carrying `X86.Exe.Certified` /
    `X86.Exe.Machine.Certified` (`Shell.check` + `X86.Exe.checkFor`).
@@ -51,41 +51,9 @@ private theorem requireBool_ok {c : Bool} {e : Err}
   | false => cases h
   | true => rfl
 
-private theorem except_bind_mapError_eq {ε₁ ε₂ α β : Type} {f : ε₁ → ε₂} {x : Except ε₁ α}
-    {g : α → Except ε₂ β} {a : α} (hx : x = .ok a) : (x.mapError f >>= g) = g a := by
-  subst hx; rfl
-
 private theorem except_bind_eq {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {a : α}
     (hx : x = .ok a) : (x >>= f) = f a := by
   rw [hx]; rfl
-
-private theorem except_mapError_eq {ε₁ ε₂ α : Type} {f : ε₁ → ε₂} {x : Except ε₁ α} {a : α}
-    (hx : x = .ok a) : x.mapError f = .ok a := by
-  rw [hx]; rfl
-
-private theorem optionToExcept_eq {α : Type} {e : Err} {o : Option α} {a : α} (ho : o = some a) :
-    optionToExcept e o = .ok a := by
-  rw [ho]; rfl
-
-private theorem requireBool_eq {c : Bool} {e : Err} (hc : c = true) :
-    requireBool c e = .ok () := by
-  rw [hc]; rfl
-
-theorem verifyProgramAny_target {cfg : Recheck.Config} {P : Src.Program} {c : CompileClaim}
-    {route : Route} {certText : String}
-    (h : verifyProgramAny cfg P c route certText = true) :
-    ∃ rootId, P.roots.head? = some (c.target, rootId) := by
-  unfold verifyProgramAny at h
-  rw [Bool.and_eq_true] at h
-  obtain ⟨-, h⟩ := h
-  cases hhead : P.roots.head? with
-  | none => simp [hhead] at h
-  | some pair =>
-    obtain ⟨rootAddr, rootId⟩ := pair
-    simp only [hhead] at h
-    by_cases ht : (rootAddr == c.target) = true
-    · exact ⟨rootId, by rw [eq_of_beq ht]⟩
-    · simp [ht] at h
 
 /-- **Fail-closed default**: with empty `BigNatTrust` (`expectedDigest? = none`,
 `trustedLib? = none`), `resolveBigNatLib` rejects EVERY BigNat certificate. -/
@@ -152,1034 +120,6 @@ theorem resolveBigNatLib_pinned {trust : BigNatTrust} {cert : BigNatReplay.BigNa
             | false => simp [bne, hb] at hne
           exact .inl ⟨expectedDig, rfl, heq⟩
 
-private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {route : Route} {a : Recheck.Artifact} (hpol : claim.policy = .immortal) :
-    verifyCertSinglePass cfg inp claim route certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim route certText limits = .ok a := by
-  cases route with
-  | opt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨optArt, hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hkf4 : checkCertSeedClosure inp claim.target .immortal .opt certText limits =
-          .ok ⟨cert.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert, Functor.map, Except.map]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .immortal .opt certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
-        simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .immortal .opt certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrun]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .immortal .opt certText = .ok optArt.toRecheckArtifact := by
-        unfold replayArtifact; simp only []
-        rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrun]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim .opt certText = true := by
-        unfold verifyProgramAny
-        unfold checkOptImmortalClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrun] at hfld ⊢
-              exact hfld
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcertM, hrep'⟩ := except_bind_ok hrep
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨optArt, hrun, hpure⟩ := except_bind_ok hrep'
-      cases hpure
-      have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-        simp only [hcert, Functor.map, Except.map] at hkf4
-        obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-        cases h1
-        obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-        exact ⟨cl', hcl'⟩
-      obtain ⟨cl', hcl⟩ := hclEx
-      have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-        simp only [hcert] at hrel; exact hrel
-      have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-        simp only [hcert, hrun] at hass
-        exact hass
-      have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
-        unfold verifyProgramAny at hvp
-        rw [hpol] at hvp
-        unfold checkOptImmortalClaimFields
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hvp
-        | true =>
-          simp only [hw, Bool.true_and] at hvp ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hvp
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hvp ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hvp
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrun] at hvp ⊢
-              exact hvp
-      rw [except_bind_eq (except_mapError_eq hcert),
-        except_bind_eq (except_mapError_eq hcl),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq hrun,
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq (requireBool_eq hfld)]
-      rfl
-  | plain =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨a', hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hkf4 : checkCertSeedClosure inp claim.target .immortal .plain certText limits =
-          .ok ⟨cert.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .immortal .plain certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
-        simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .immortal .plain certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrun]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .immortal .plain certText = .ok a := by
-        unfold replayArtifact; simp only []
-        rw [except_bind_eq hcert]; exact hrun
-      have hvp : verifyProgramAny cfg inp.program claim .plain certText = true := by
-        unfold verifyProgramAny
-        unfold checkImmortalClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrun] at hfld ⊢
-              exact hfld
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcert, hrun⟩ := except_bind_ok hrep
-      have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-        simp only [hcert] at hkf4
-        obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-        cases h1
-        obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-        exact ⟨cl', hcl'⟩
-      obtain ⟨cl', hcl⟩ := hclEx
-      have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-        simp only [hcert] at hrel; exact hrel
-      have hass' : (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-        simp only [hcert, hrun] at hass
-        exact hass
-      have hfld : checkImmortalClaimFields inp.program claim a = true := by
-        unfold verifyProgramAny at hvp
-        rw [hpol] at hvp
-        unfold checkImmortalClaimFields
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hvp
-        | true =>
-          simp only [hw, Bool.true_and] at hvp ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hvp
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hvp ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hvp
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrun] at hvp ⊢
-              exact hvp
-      rw [except_bind_eq (except_mapError_eq hcert),
-        except_bind_eq (except_mapError_eq hcl),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq hrun,
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq (requireBool_eq hfld)]
-      rfl
-  | rc =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-  | rcOpt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-
-private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {route : Route} {a : Recheck.Artifact} (hpol : claim.policy = .zeroRc) :
-    verifyCertSinglePass cfg inp claim route certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim route certText limits = .ok a := by
-  cases route with
-  | opt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨optArt, hrunW, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨_, hselU, h⟩ := except_bind_ok h
-      have hsel := requireBool_ok hselU
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hrun := (OptReplay.runOptWithContracts_parts hrunW).1
-      have hkf4 : checkCertSeedClosure inp claim.target .zeroRc .opt certText limits =
-          .ok ⟨cert.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert, Functor.map, Except.map]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .zeroRc .opt certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance; simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .zeroRc .opt certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrun]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .zeroRc .opt certText = .ok optArt.toRecheckArtifact := by
-        unfold replayArtifact
-        simp only []
-        rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunW]
-        simp only [hsel, ↓reduceIte]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim .opt certText = true := by
-        unfold verifyProgramAny
-        unfold checkOptImmortalClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunW] at hfld ⊢
-              cases hr : optArt.roots.head? with
-              | none => simp [hr] at hfld
-              | some root =>
-                simp only [hr, Bool.and_eq_true] at hfld ⊢
-                exact ⟨⟨⟨hfld.1.1, hsel⟩, hfld.1.2⟩, hfld.2⟩
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcertM, hrep'⟩ := except_bind_ok hrep
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨optArt, hrunW, hrep''⟩ := except_bind_ok hrep'
-      cases hsel : (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc) with
-      | false =>
-        simp only [hsel, Bool.false_eq_true, ↓reduceIte,
-          bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hrep''
-        cases hrep''
-      | true =>
-        simp only [hsel, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hrep''
-        subst hrep''
-        have hrun := (OptReplay.runOptWithContracts_parts hrunW).1
-        have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
-          unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-          simp only [hcert, Functor.map, Except.map] at hkf4
-          obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-          cases h1
-          obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-          exact ⟨cl', hcl'⟩
-        obtain ⟨cl', hcl⟩ := hclEx
-        have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
-          unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-          simp only [hcert] at hrel; exact hrel
-        have hass' : (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true := by
-          unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-          simp only [hcert, hrun] at hass
-          exact hass
-        have hfld : checkOptImmortalClaimFields inp.program claim optArt = true := by
-          unfold verifyProgramAny at hvp
-          rw [hpol] at hvp
-          unfold checkOptImmortalClaimFields
-          cases hw : claim.checkWellFormed with
-          | false => simp [hw] at hvp
-          | true =>
-            simp only [hw, Bool.true_and] at hvp ⊢
-            cases hpr : inp.program.roots.head? with
-            | none => simp [hpr] at hvp
-            | some p =>
-              rcases p with ⟨rootAddr, _⟩
-              simp only [hpr] at hvp ⊢
-              cases ht : (rootAddr == claim.target) with
-              | false => simp [ht] at hvp
-              | true =>
-                simp only [ht, ↓reduceIte, hcert, hrunW] at hvp ⊢
-                cases hr : optArt.roots.head? with
-                | none => simp [hr] at hvp
-                | some root =>
-                  simp only [hr, Bool.and_eq_true] at hvp ⊢
-                  exact ⟨⟨hvp.1.1.1, hvp.1.2⟩, hvp.2⟩
-        rw [except_bind_eq (except_mapError_eq hcert),
-          except_bind_eq (except_mapError_eq hcl),
-          except_bind_eq (requireBool_eq hrel'),
-          except_bind_eq hrunW,
-          except_bind_eq (requireBool_eq hass'),
-          except_bind_eq (requireBool_eq hsel),
-          except_bind_eq (requireBool_eq hfld)]
-        rfl
-  | plain =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨a', hrunW, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨_, hselU, h⟩ := except_bind_ok h
-      have hsel := requireBool_ok hselU
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hrun := (Recheck.runWithContracts_parts hrunW).1
-      have hkf4 : checkCertSeedClosure inp claim.target .zeroRc .plain certText limits =
-          .ok ⟨cert.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .zeroRc .plain certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
-        simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .zeroRc .plain certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrun]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .zeroRc .plain certText = .ok a := by
-        unfold replayArtifact
-        simp only []
-        rw [except_bind_eq hcert, except_bind_eq hrunW]
-        simp only [hsel, ↓reduceIte]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim .plain certText = true := by
-        unfold verifyProgramAny
-        unfold checkImmortalClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunW] at hfld ⊢
-              cases hr : a.roots.head? with
-              | none => simp [hr] at hfld
-              | some root =>
-                simp only [hr, Bool.and_eq_true] at hfld ⊢
-                exact ⟨⟨⟨hfld.1.1, hsel⟩, hfld.1.2⟩, hfld.2⟩
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcert, hrep'⟩ := except_bind_ok hrep
-      obtain ⟨art, hrunW, hrep''⟩ := except_bind_ok hrep'
-      cases hsel : (Own.Plain.selectRcPolicyForSrc art.src art.front.fir == .zeroRc) with
-      | false =>
-        simp only [hsel, Bool.false_eq_true, ↓reduceIte,
-          bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hrep''
-        cases hrep''
-      | true =>
-        simp only [hsel, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hrep''
-        subst hrep''
-        have hrun := (Recheck.runWithContracts_parts hrunW).1
-        have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.table limits = .ok cl' := by
-          unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-          simp only [hcert] at hkf4
-          obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-          cases h1
-          obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-          exact ⟨cl', hcl'⟩
-        obtain ⟨cl', hcl⟩ := hclEx
-        have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true := by
-          unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-          simp only [hcert] at hrel; exact hrel
-        have hass' : (Recheck.DefAsserts.checkWithReading inp.kernel.rd art cert).isOk = true := by
-          unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-          simp only [hcert, hrun] at hass
-          exact hass
-        have hfld : checkImmortalClaimFields inp.program claim art = true := by
-          unfold verifyProgramAny at hvp
-          rw [hpol] at hvp
-          unfold checkImmortalClaimFields
-          cases hw : claim.checkWellFormed with
-          | false => simp [hw] at hvp
-          | true =>
-            simp only [hw, Bool.true_and] at hvp ⊢
-            cases hpr : inp.program.roots.head? with
-            | none => simp [hpr] at hvp
-            | some p =>
-              rcases p with ⟨rootAddr, _⟩
-              simp only [hpr] at hvp ⊢
-              cases ht : (rootAddr == claim.target) with
-              | false => simp [ht] at hvp
-              | true =>
-                simp only [ht, ↓reduceIte, hcert, hrunW] at hvp ⊢
-                cases hr : art.roots.head? with
-                | none => simp [hr] at hvp
-                | some root =>
-                  simp only [hr, Bool.and_eq_true] at hvp ⊢
-                  exact ⟨⟨hvp.1.1.1, hvp.1.2⟩, hvp.2⟩
-        rw [except_bind_eq (except_mapError_eq hcert),
-          except_bind_eq (except_mapError_eq hcl),
-          except_bind_eq (requireBool_eq hrel'),
-          except_bind_eq hrunW,
-          except_bind_eq (requireBool_eq hass'),
-          except_bind_eq (requireBool_eq hsel),
-          except_bind_eq (requireBool_eq hfld)]
-        rfl
-  | rc =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-  | rcOpt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-
-private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {route : Route} {a : Recheck.Artifact} (hpol : claim.policy = .plainRc) :
-    verifyCertSinglePass cfg inp claim route certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim route certText limits = .ok a := by
-  cases route with
-  | rcOpt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨rcOptArt, hrunR, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hkf4 : checkCertSeedClosure inp claim.target .plainRc .rcOpt certText limits =
-          .ok ⟨cert.rc.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert, Functor.map, Except.map]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .plainRc .rcOpt certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance; simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .plainRc .rcOpt certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrunR]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .plainRc .rcOpt certText = .ok rcOptArt.toRecheckArtifact := by
-        unfold replayArtifact; simp only []
-        rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim .rcOpt certText = true := by
-        unfold verifyProgramAny
-        unfold checkRcOptClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunR] at hfld ⊢
-              exact hfld
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcertM, hrep'⟩ := except_bind_ok hrep
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨rcOptArt, hrunR, hpure⟩ := except_bind_ok hrep'
-      cases hpure
-      have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-        simp only [hcert, Functor.map, Except.map] at hkf4
-        obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-        cases h1
-        obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-        exact ⟨cl', hcl'⟩
-      obtain ⟨cl', hcl⟩ := hclEx
-      have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-        simp only [hcert] at hrel; exact hrel
-      have hass' : (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-        simp only [hcert, hrunR] at hass
-        exact hass
-      have hfld : checkRcOptClaimFields inp.program claim rcOptArt = true := by
-        unfold verifyProgramAny at hvp
-        rw [hpol] at hvp
-        unfold checkRcOptClaimFields
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hvp
-        | true =>
-          simp only [hw, Bool.true_and] at hvp ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hvp
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hvp ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hvp
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunR] at hvp ⊢
-              exact hvp
-      rw [except_bind_eq (except_mapError_eq hcert),
-        except_bind_eq (except_mapError_eq hcl),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq hrunR,
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq (requireBool_eq hfld)]
-      rfl
-  | rc =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      unfold verifyCertMultiPass
-      rw [hpol] at h ⊢
-      simp only [] at h
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      have hcl := except_mapError_ok hclM
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨rcArt, hrunR, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hto, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      have hfld := requireBool_ok hfldU
-      cases h
-      have hkf4 : checkCertSeedClosure inp claim.target .plainRc .rc certText limits =
-          .ok ⟨cert.base.table, cl⟩ := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText
-        simp only [hcert]
-        rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
-      have hrel' : checkCertCanonicalRelevance cfg inp .plainRc .rc certText = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
-        simp only [hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .plainRc .rc certText = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
-        simp only [hcert, hrunR]
-        exact hass
-      have hrep : replayArtifact cfg inp.program .plainRc .rc certText = .ok a := by
-        unfold replayArtifact; simp only []
-        rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; exact hto
-      have hvp : verifyProgramAny cfg inp.program claim .rc certText = true := by
-        unfold verifyProgramAny
-        unfold checkPlainRcClaimFields at hfld
-        rw [hpol]
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hfld
-        | true =>
-          simp only [hw, Bool.true_and] at hfld ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hfld
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hfld ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hfld
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunR] at hfld ⊢
-              exact hfld
-      rw [except_bind_eq (except_mapError_eq hkf4),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hrep,
-        except_bind_eq (requireBool_eq hvp)]
-      rfl
-    · intro h
-      unfold verifyCertMultiPass at h
-      unfold verifyCertSinglePass
-      rw [hpol] at h ⊢
-      simp only []
-      obtain ⟨⟨tc, cl⟩, hkf4M, h⟩ := except_bind_ok h
-      have hkf4 := except_mapError_ok hkf4M
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      have hrel := requireBool_ok hrelU
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      have hass := requireBool_ok hassU
-      obtain ⟨a', hrep, h⟩ := except_bind_ok h
-      obtain ⟨_, hvpU, h⟩ := except_bind_ok h
-      have hvp := requireBool_ok hvpU
-      cases h
-      unfold replayArtifact at hrep
-      simp only [] at hrep
-      obtain ⟨cert, hcertM, hrep'⟩ := except_bind_ok hrep
-      have hcert := except_mapError_ok hcertM
-      obtain ⟨rcArt, hrunR, hto⟩ := except_bind_ok hrep'
-      have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
-        unfold checkCertSeedClosure tableCertOfText CompileClaim.tableCertOfText at hkf4
-        simp only [hcert] at hkf4
-        obtain ⟨_, h1, h2⟩ := except_bind_ok hkf4
-        cases h1
-        obtain ⟨cl', hcl', _⟩ := except_bind_ok h2
-        exact ⟨cl', hcl'⟩
-      obtain ⟨cl', hcl⟩ := hclEx
-      have hrel' : Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true := by
-        unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance at hrel
-        simp only [hcert] at hrel; exact hrel
-      have hass' : (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk = true := by
-        unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts at hass
-        simp only [hcert, hrunR] at hass
-        exact hass
-      have hfld : checkPlainRcClaimFields inp.program claim rcArt = true := by
-        unfold verifyProgramAny at hvp
-        rw [hpol] at hvp
-        unfold checkPlainRcClaimFields
-        cases hw : claim.checkWellFormed with
-        | false => simp [hw] at hvp
-        | true =>
-          simp only [hw, Bool.true_and] at hvp ⊢
-          cases hpr : inp.program.roots.head? with
-          | none => simp [hpr] at hvp
-          | some p =>
-            rcases p with ⟨rootAddr, _⟩
-            simp only [hpr] at hvp ⊢
-            cases ht : (rootAddr == claim.target) with
-            | false => simp [ht] at hvp
-            | true =>
-              simp only [ht, ↓reduceIte, hcert, hrunR] at hvp ⊢
-              exact hvp
-      rw [except_bind_eq (except_mapError_eq hcert),
-        except_bind_eq (except_mapError_eq hcl),
-        except_bind_eq (requireBool_eq hrel'),
-        except_bind_eq hrunR,
-        except_bind_eq (requireBool_eq hass'),
-        except_bind_eq hto,
-        except_bind_eq (requireBool_eq hfld)]
-      rfl
-  | plain =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-  | opt =>
-    constructor
-    · intro h
-      unfold verifyCertSinglePass at h
-      rw [hpol] at h
-      cases h
-    · intro h
-      unfold verifyCertMultiPass at h
-      rw [hpol] at h
-      cases h
-
-/-- Exact acceptance equivalence between single-pass certificate verification
-(`verifyCertSinglePass`, 1 parse + 1 replay) and the reference five-pass check
-(`verifyCertMultiPass`), across both standard and certified `--opt` certificates. -/
-theorem verifyCertSinglePass_ok_iff {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {route : Route} {a : Recheck.Artifact} :
-    verifyCertSinglePass cfg inp claim route certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim route certText limits = .ok a := by
-  cases hpol : claim.policy with
-  | immortal => exact verifyCertSinglePass_immortal_iff hpol
-  | zeroRc => exact verifyCertSinglePass_zeroRc_iff hpol
-  | plainRc => exact verifyCertSinglePass_plainRc_iff hpol
-
-theorem verifyExePayload_body_sound_at
-    {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
-    {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {a : Recheck.Artifact}
-    {expectedCore : ByteArray}
-    (hsingle : verifyCertSinglePass (Recheck.Config.forInput { names := payload.rootNames } inp)
-      inp claim payload.route certText limits = .ok a)
-    (hcore : rebuildExpectedCore a payload.exeKind { stack := payload.stack, region := payload.region } =
-      .ok expectedCore) :
-    let selCfg : Recheck.Config := { names := payload.rootNames }
-    let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
-    ∃ (tc : Src.Table.TableCert)
-      (cl : CompileClaim.ClosureAccepted inp claim.target tc limits),
-      checkCertSeedClosure inp claim.target claim.policy payload.route certText
-        limits = .ok ⟨tc, cl⟩ ∧
-      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
-        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program claim payload.route certText = true ∧
-      ((claim.policy = .immortal ∨ claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
-          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
-          optArt.toRecheckArtifact = a)) ∧
-      (claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
-          rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
-          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
-          rcOptArt.toRecheckArtifact = a)) ∧
-      (payload.exeKind = .plain →
-        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
-          Exe.build a { stack := payload.stack, region := payload.region } = .ok ⟨i, ce⟩ ∧
-          ce.bytes = expectedCore) ∧
-      (payload.exeKind = .machine →
-        let L : X86.Exe.Machine.Layout := { stack := payload.stack, region := payload.region }
-        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
-          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
-  have hmulti := verifyCertSinglePass_ok_iff.mp hsingle
-  unfold verifyCertMultiPass at hmulti
-  obtain ⟨⟨tc, cl⟩, hkf4M, hmulti⟩ := except_bind_ok hmulti
-  have hkf4 := except_mapError_ok hkf4M
-  obtain ⟨_, hrelU, hmulti⟩ := except_bind_ok hmulti
-  have hrel := requireBool_ok hrelU
-  obtain ⟨_, hassU, hmulti⟩ := except_bind_ok hmulti
-  have hass := requireBool_ok hassU
-  obtain ⟨a', ha, hmulti⟩ := except_bind_ok hmulti
-  obtain ⟨_, hvpU, hmulti⟩ := except_bind_ok hmulti
-  have hvp := requireBool_ok hvpU
-  cases hmulti
-  have hImmRun : (claim.policy = .immortal ∨ claim.policy = .zeroRc) →
-      (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
-        Recheck.run (Recheck.Config.forInput { names := payload.rootNames } inp) inp.program cert = .ok a) ∨
-      (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
-        OptReplay.runOpt (Recheck.Config.forInput { names := payload.rootNames } inp) inp.program cert = .ok optArt ∧
-        optArt.toRecheckArtifact = a) := by
-    intro hpol
-    unfold replayArtifact at ha
-    rcases hpol with hp | hp
-    · rw [hp] at ha
-      cases hr : payload.route with
-      | opt =>
-        simp only [hr] at ha
-        obtain ⟨cert, hcertM, ha'⟩ := except_bind_ok ha
-        obtain ⟨optArt, hrun, hpure⟩ := except_bind_ok ha'
-        cases hpure
-        exact .inr ⟨cert, optArt, except_mapError_ok hcertM, hrun, rfl⟩
-      | plain =>
-        simp only [hr] at ha
-        obtain ⟨cert, hcert, hrun⟩ := except_bind_ok ha
-        exact .inl ⟨cert, hcert, hrun⟩
-      | rc => simp only [hr] at ha; cases ha
-      | rcOpt => simp only [hr] at ha; cases ha
-    · rw [hp] at ha
-      cases hr : payload.route with
-      | opt =>
-        simp only [hr] at ha
-        obtain ⟨cert, hcertM, ha'⟩ := except_bind_ok ha
-        obtain ⟨optArt, hrunW, ha''⟩ := except_bind_ok ha'
-        cases hz : (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc) with
-        | false =>
-          simp only [hz, Bool.false_eq_true, ↓reduceIte,
-            bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at ha''
-          cases ha''
-        | true =>
-          simp only [hz, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at ha''
-          subst ha''
-          exact .inr ⟨cert, optArt, except_mapError_ok hcertM,
-            (OptReplay.runOptWithContracts_parts hrunW).1, rfl⟩
-      | plain =>
-        simp only [hr] at ha
-        obtain ⟨cert, hcert, ha'⟩ := except_bind_ok ha
-        obtain ⟨art, hrunW, ha''⟩ := except_bind_ok ha'
-        cases hz : (Own.Plain.selectRcPolicyForSrc art.src art.front.fir == .zeroRc) with
-        | false =>
-          simp only [hz, Bool.false_eq_true, ↓reduceIte,
-            bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at ha''
-          cases ha''
-        | true =>
-          simp only [hz, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at ha''
-          subst ha''
-          exact .inl ⟨cert, hcert, (Recheck.runWithContracts_parts hrunW).1⟩
-      | rc => simp only [hr] at ha; cases ha
-      | rcOpt => simp only [hr] at ha; cases ha
-  have hRcRun : claim.policy = .plainRc →
-      (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-        Recheck.RcReplay.runUnified (Recheck.Config.forInput { names := payload.rootNames } inp) inp.program cert = .ok rcArt ∧
-        rcArt.toRecheckArtifact cert = .ok a) ∨
-      (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
-        OptReplay.runOptRc (Recheck.Config.forInput { names := payload.rootNames } inp) inp.program cert = .ok rcOptArt ∧
-        rcOptArt.toRecheckArtifact = a) := by
-    intro hp
-    unfold replayArtifact at ha
-    rw [hp] at ha
-    cases hr : payload.route with
-    | rcOpt =>
-      simp only [hr] at ha
-      obtain ⟨cert, hcertM, ha'⟩ := except_bind_ok ha
-      obtain ⟨rcOptArt, hrunR, hpure⟩ := except_bind_ok ha'
-      cases hpure
-      exact .inr ⟨cert, rcOptArt, except_mapError_ok hcertM, hrunR, rfl⟩
-    | rc =>
-      simp only [hr] at ha
-      obtain ⟨cert, hcertM, ha'⟩ := except_bind_ok ha
-      obtain ⟨rcArt, hrunR, hto⟩ := except_bind_ok ha'
-      exact .inl ⟨cert, rcArt, except_mapError_ok hcertM, hrunR, hto⟩
-    | plain => simp only [hr] at ha; cases ha
-    | opt => simp only [hr] at ha; cases ha
-  have hPlain : payload.exeKind = .plain →
-      ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
-        Exe.build a { stack := payload.stack, region := payload.region } = .ok ⟨i, ce⟩ ∧
-        ce.bytes = expectedCore := by
-    intro hk
-    unfold rebuildExpectedCore at hcore
-    rw [hk] at hcore
-    obtain ⟨⟨i, ce⟩, hb, hpure⟩ := except_bind_ok hcore
-    cases hpure
-    exact ⟨i, ce, hb, rfl⟩
-  have hMachine : payload.exeKind = .machine →
-      let L : X86.Exe.Machine.Layout := { stack := payload.stack, region := payload.region }
-      ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
-        Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore := by
-    intro hk
-    unfold rebuildExpectedCore at hcore
-    rw [hk] at hcore
-    obtain ⟨⟨root, ce⟩, hb, hpure⟩ := except_bind_ok hcore
-    cases hpure
-    exact ⟨root, ce, hb, rfl⟩
-  exact ⟨tc, cl, hkf4, cl.accepted, cl.tableRestricted, cl.modesOk, hrel, hass, hvp,
-    hImmRun, hRcRun, hPlain, hMachine⟩
-
-/-- Exact replay validity witness for each constructor of `VerifiedReplay`: binds the
-returned route-specific artifact directly to its certified replayer without losing
-`Recheck.RcReplay.Front`, `OptArtifact`, or `RcOptArtifact`. -/
-def TypedReplayValid (cfg : Recheck.Config) (P : Src.Program) (policy : CompilePolicy)
-    (route : Route) (certText : String) : VerifiedReplay → Prop
-  | .zero cert a =>
-      (policy = .immortal ∨ policy = .zeroRc) ∧
-      route = .plain ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg P cert = .ok a
-  | .opt cert optArt =>
-      (policy = .immortal ∨ policy = .zeroRc) ∧
-      route = .opt ∧
-      OptReplay.OptReplayCert.ofText certText = .ok cert ∧
-      OptReplay.runOpt cfg P cert = .ok optArt
-  | .plainRc cert rcArt a =>
-      policy = .plainRc ∧
-      route = .rc ∧
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg P cert = .ok rcArt ∧
-      rcArt.toRecheckArtifact cert = .ok a
-  | .rcOpt cert rcOptArt =>
-      policy = .plainRc ∧
-      route = .rcOpt ∧
-      OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
-      OptReplay.runOptRc cfg P cert = .ok rcOptArt
 
 private theorem roots_head_params_of_checkImmortal {prog : Src.Program} {claim : CompileClaim}
     {a : Recheck.Artifact} (h : checkImmortalClaimFields prog claim a = true) :
@@ -1266,129 +206,6 @@ private theorem roots_head_params_of_checkRcOpt {prog : Src.Program} {claim : Co
         simp only [hr, Bool.and_eq_true, beq_iff_eq] at h2
         exact ⟨r, hr, h2.1.2⟩
     · cases h2
-
-/-- Soundness of `verifyCertSinglePassTyped`: implies `verifyCertSinglePass` on the
-projected artifact, exact `TypedReplayValid` (including the route the replay ran), and exact
-root-0 `abiArity` match. -/
-theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {route : Route} {certText : String}
-    {limits : Ix.Kernel.Admission.Limits} {rep : VerifiedReplay}
-    (h : verifyCertSinglePassTyped cfg inp claim route certText limits = .ok rep) :
-    verifyCertSinglePass cfg inp claim route certText limits = .ok rep.toRecheckArtifact ∧
-    TypedReplayValid cfg inp.program claim.policy route certText rep ∧
-    (∃ r, rep.toRecheckArtifact.roots.head? = some r ∧ r.params = claim.abiArity) := by
-  unfold verifyCertSinglePassTyped at h
-  obtain ⟨rc, hdec, hrep⟩ := except_bind_ok h
-  clear h
-  obtain ⟨hroute, hread⟩ := Recheck.RouteCert.decodeText_ok hdec
-  subst hroute
-  clear hdec
-  have h := hrep
-  clear hrep
-  unfold replayRouteCert at h
-  unfold verifyCertSinglePass
-  cases hpol : claim.policy with
-  | immortal =>
-    rw [hpol] at h
-    cases rc with
-    | opt cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨optArt, hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨.inl rfl, rfl, hread, hrun⟩,
-        roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | plain cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨a, hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨.inl rfl, rfl, hread, hrun⟩,
-        roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | rc _ => cases h
-    | rcOpt _ => cases h
-  | zeroRc =>
-    rw [hpol] at h
-    cases rc with
-    | opt cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨optArt, hrunW, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨_, hselU, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨.inr rfl, rfl, hread,
-        (OptReplay.runOptWithContracts_parts hrunW).1⟩,
-        roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrunW, except_bind_eq hassU, except_bind_eq hselU,
-        except_bind_eq hfldU]; rfl
-    | plain cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨a, hrunW, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨_, hselU, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨.inr rfl, rfl, hread,
-        (Recheck.runWithContracts_parts hrunW).1⟩,
-        roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrunW, except_bind_eq hassU, except_bind_eq hselU,
-        except_bind_eq hfldU]; rfl
-    | rc _ => cases h
-    | rcOpt _ => cases h
-  | plainRc =>
-    rw [hpol] at h
-    cases rc with
-    | rcOpt cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨rcOptArt, hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨rfl, rfl, hread, hrun⟩,
-        roots_head_params_of_checkRcOpt (requireBool_ok hfldU)⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | rc cert =>
-      simp only [Recheck.RouteCert.route] at h ⊢
-      simp only [Recheck.RouteCert.ReadsText] at hread
-      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
-      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
-      obtain ⟨rcArt, hrun, h⟩ := except_bind_ok h
-      obtain ⟨_, hassU, h⟩ := except_bind_ok h
-      obtain ⟨a, hto, h⟩ := except_bind_ok h
-      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
-      cases h
-      refine ⟨?_, ⟨rfl, rfl, hread, hrun, hto⟩,
-        roots_head_params_of_checkPlainRc (requireBool_ok hfldU) hto⟩
-      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
-        except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hto,
-        except_bind_eq hfldU]; rfl
-    | plain _ => cases h
-    | opt _ => cases h
 
 /-- What `replayRouteCert` checked of a typed replay certificate, per returned constructor: the
 certificate's route, the certified replayer's run (under contracts and the zero-RC selection for
@@ -1591,6 +408,232 @@ theorem _root_.IxCC.Check.envelope_certLevel {exeBytes : ByteArray} {ev : Check.
       rw [except_bind_eq hm02M, except_bind_eq hdecM, except_bind_eq hlvU]; rfl
     · cases h
 
+
+/-- The replay facts `RouteReplayValid` records, read per route: the certificate `rc` carries
+replays (zero-RC through its contract-checking replay) to the artifact the replay projects to. -/
+theorem routeReplayValid_parts {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {rep : VerifiedReplay}
+    (h : RouteReplayValid cfg inp claim rc rep) :
+    (∀ cert, rc = .plain cert → Recheck.run cfg inp.program cert = .ok rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .opt cert → ∃ optArt, OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+      optArt.toRecheckArtifact = rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .rc cert → ∃ rcArt, Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+      rcArt.toRecheckArtifact cert = .ok rep.toRecheckArtifact) ∧
+    (∀ cert, rc = .rcOpt cert → ∃ optArt, OptReplay.runOptRc cfg inp.program cert = .ok optArt ∧
+      optArt.toRecheckArtifact = rep.toRecheckArtifact) := by
+  cases rep with
+  | zero c a =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨fun cert hc => ?_, (fun _ hc => by cases hc), (fun _ hc => by cases hc),
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    rcases hrun with ⟨-, hrun⟩ | ⟨-, hrunW, -⟩
+    · exact hrun
+    · exact (Recheck.runWithContracts_parts hrunW).1
+  | opt c optArt =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), fun cert hc => ?_, (fun _ hc => by cases hc),
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    rcases hrun with ⟨-, hrun⟩ | ⟨-, hrunW, -⟩
+    · exact ⟨optArt, hrun, rfl⟩
+    · exact ⟨optArt, (OptReplay.runOptWithContracts_parts hrunW).1, rfl⟩
+  | plainRc c rcArt a =>
+    obtain ⟨rfl, -, hrun, -, hto, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), (fun _ hc => by cases hc), fun cert hc => ?_,
+      (fun _ hc => by cases hc)⟩
+    cases hc
+    exact ⟨rcArt, hrun, hto⟩
+  | rcOpt c optArt =>
+    obtain ⟨rfl, -, hrun, -⟩ := h
+    refine ⟨(fun _ hc => by cases hc), (fun _ hc => by cases hc), (fun _ hc => by cases hc),
+      fun cert hc => ?_⟩
+    cases hc
+    exact ⟨optArt, hrun, rfl⟩
+
+/-- `RouteReplayValid` read by the claim's policy: an immortal or zero-RC claim replayed a plain
+or `--opt` certificate, a plain-RC claim an RC or RC `--opt` one, each to the artifact the replay
+projects to. -/
+theorem routeReplayValid_runs {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {rep : VerifiedReplay}
+    (h : RouteReplayValid cfg inp claim rc rep) :
+    ((claim.policy = .immortal ∨ claim.policy = .zeroRc) →
+      (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok rep.toRecheckArtifact) ∨
+      (∃ cert optArt, rc = .opt cert ∧ OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+        optArt.toRecheckArtifact = rep.toRecheckArtifact)) ∧
+    (claim.policy = .plainRc →
+      (∃ cert rcArt, rc = .rc cert ∧ Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+        rcArt.toRecheckArtifact cert = .ok rep.toRecheckArtifact) ∨
+      (∃ cert rcOptArt, rc = .rcOpt cert ∧ OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+        rcOptArt.toRecheckArtifact = rep.toRecheckArtifact)) := by
+  obtain ⟨hPl, hOp, hRc, hRcO⟩ := routeReplayValid_parts h
+  cases rep with
+  | zero c a =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨fun _ => .inl ⟨c, rfl, hPl c rfl⟩, fun hp => ?_⟩
+    rcases hrun with ⟨hp', -⟩ | ⟨hp', -⟩ <;> rw [hp] at hp' <;> cases hp'
+  | opt c optArt =>
+    obtain ⟨rfl, hrun, -⟩ := h
+    refine ⟨fun _ => ?_, fun hp => ?_⟩
+    · obtain ⟨o, h1, h2⟩ := hOp c rfl
+      exact .inr ⟨c, o, rfl, h1, h2⟩
+    · rcases hrun with ⟨hp', -⟩ | ⟨hp', -⟩ <;> rw [hp] at hp' <;> cases hp'
+  | plainRc c rcArt a =>
+    obtain ⟨rfl, hp, -⟩ := h
+    refine ⟨fun hp' => ?_, fun _ => ?_⟩
+    · rcases hp' with h' | h' <;> rw [hp] at h' <;> cases h'
+    · obtain ⟨r, h1, h2⟩ := hRc c rfl
+      exact .inl ⟨c, r, rfl, h1, h2⟩
+  | rcOpt c optArt =>
+    obtain ⟨rfl, hp, -⟩ := h
+    refine ⟨fun hp' => ?_, fun _ => ?_⟩
+    · rcases hp' with h' | h' <;> rw [hp] at h' <;> cases h'
+    · obtain ⟨o, h1, h2⟩ := hRcO c rfl
+      exact .inr ⟨c, o, rfl, h1, h2⟩
+
+private theorem target_of_checkImmortal {prog : Src.Program} {claim : CompileClaim}
+    {a : Recheck.Artifact} (h : checkImmortalClaimFields prog claim a = true) :
+    ∃ rootId, prog.roots.head? = some (claim.target, rootId) := by
+  unfold checkImmortalClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hhead : prog.roots.head? with
+  | none => simp [hhead] at h
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead] at h
+    by_cases ht : (rootAddr == claim.target) = true
+    · exact ⟨rootId, by rw [eq_of_beq ht]⟩
+    · simp [ht] at h
+
+private theorem target_of_checkOptImmortal {prog : Src.Program} {claim : CompileClaim}
+    {a : OptReplay.OptArtifact} (h : checkOptImmortalClaimFields prog claim a = true) :
+    ∃ rootId, prog.roots.head? = some (claim.target, rootId) := by
+  unfold checkOptImmortalClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hhead : prog.roots.head? with
+  | none => simp [hhead] at h
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead] at h
+    by_cases ht : (rootAddr == claim.target) = true
+    · exact ⟨rootId, by rw [eq_of_beq ht]⟩
+    · simp [ht] at h
+
+private theorem target_of_checkPlainRc {prog : Src.Program} {claim : CompileClaim}
+    {a : Recheck.RcReplay.Artifact} (h : checkPlainRcClaimFields prog claim a = true) :
+    ∃ rootId, prog.roots.head? = some (claim.target, rootId) := by
+  unfold checkPlainRcClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hhead : prog.roots.head? with
+  | none => simp [hhead] at h
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead] at h
+    by_cases ht : (rootAddr == claim.target) = true
+    · exact ⟨rootId, by rw [eq_of_beq ht]⟩
+    · simp [ht] at h
+
+private theorem target_of_checkRcOpt {prog : Src.Program} {claim : CompileClaim}
+    {a : OptReplay.RcOptArtifact} (h : checkRcOptClaimFields prog claim a = true) :
+    ∃ rootId, prog.roots.head? = some (claim.target, rootId) := by
+  unfold checkRcOptClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hhead : prog.roots.head? with
+  | none => simp [hhead] at h
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead] at h
+    by_cases ht : (rootAddr == claim.target) = true
+    · exact ⟨rootId, by rw [eq_of_beq ht]⟩
+    · simp [ht] at h
+
+/-- The claim's target is root 0 of the program a `RouteReplayValid` replay was checked against
+(its claim-fields check). -/
+theorem routeReplayValid_target {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert} {rep : VerifiedReplay}
+    (h : RouteReplayValid cfg inp claim rc rep) :
+    ∃ rootId, inp.program.roots.head? = some (claim.target, rootId) := by
+  cases rep with
+  | zero _ _ => exact target_of_checkImmortal h.2.2.2
+  | opt _ _ => exact target_of_checkOptImmortal h.2.2.2
+  | plainRc _ _ _ => exact target_of_checkPlainRc h.2.2.2.2.2
+  | rcOpt _ _ => exact target_of_checkRcOpt h.2.2.2.2
+
+/-- What `replayRouteCert` and the core rebuild establish, per conjunct: the seed closure of the
+certificate's table and the closure's kernel, table and mode facts, canonical relevance,
+`RouteReplayValid`, the claim's target as root 0, the replay of the certificate by the policy's
+route to the returned artifact, and the core the executable kind builds. -/
+theorem replayRouteCert_body_sound
+    {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
+    {rc : Recheck.RouteCert} {limits : Ix.Kernel.Admission.Limits}
+    {rep : VerifiedReplay} {expectedCore : ByteArray}
+    (hrep : replayRouteCert (Recheck.Config.forInput { names := payload.rootNames } inp)
+      inp claim rc limits = .ok rep)
+    (hcore : rebuildExpectedCore rep.toRecheckArtifact payload.exeKind
+      { stack := payload.stack, region := payload.region } = .ok expectedCore) :
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+    let a := rep.toRecheckArtifact
+    ∃ (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp claim.target tc limits),
+      (rc.table = tc ∧ CompileClaim.checkSeedClosure inp claim.target tc limits = .ok cl) ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      RouteReplayValid cfg inp claim rc rep ∧
+      (∃ rootId, inp.program.roots.head? = some (claim.target, rootId)) ∧
+      ((claim.policy = .immortal ∨ claim.policy = .zeroRc) →
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (claim.policy = .plainRc →
+        (∃ cert rcArt, rc = .rc cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (payload.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a { stack := payload.stack, region := payload.region } = .ok ⟨i, ce⟩ ∧
+          ce.bytes = expectedCore) ∧
+      (payload.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := payload.stack, region := payload.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
+  obtain ⟨⟨cl, hcl⟩, hrel, hvalid, -⟩ := replayRouteCert_sound hrep
+  obtain ⟨hImmRun, hRcRun⟩ := routeReplayValid_runs hvalid
+  have hPlain : payload.exeKind = .plain →
+      ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+        Exe.build rep.toRecheckArtifact { stack := payload.stack, region := payload.region } =
+          .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore := by
+    intro hk
+    unfold rebuildExpectedCore at hcore
+    rw [hk] at hcore
+    obtain ⟨⟨i, ce⟩, hb, hpure⟩ := except_bind_ok hcore
+    cases hpure
+    exact ⟨i, ce, hb, rfl⟩
+  have hMachine : payload.exeKind = .machine →
+      let L : X86.Exe.Machine.Layout := { stack := payload.stack, region := payload.region }
+      ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol
+          rep.toRecheckArtifact.object),
+        Exe.buildMachine rep.toRecheckArtifact L = .ok ⟨root, ce⟩ ∧
+          ce.checked.bytes = expectedCore := by
+    intro hk
+    unfold rebuildExpectedCore at hcore
+    rw [hk] at hcore
+    obtain ⟨⟨root, ce⟩, hb, hpure⟩ := except_bind_ok hcore
+    cases hpure
+    exact ⟨root, ce, hb, rfl⟩
+  exact ⟨rc.table, cl, ⟨rfl, hcl⟩, cl.accepted, cl.tableRestricted, cl.modesOk, hrel, hvalid,
+    routeReplayValid_target hvalid, hImmRun, hRcRun, hPlain, hMachine⟩
 /-- What the text readers of `Check.textInputs` produced: the certificate text is the payload's
 UTF-8 bytes, and the typed certificate is what that text reads as under the payload's route. -/
 theorem _root_.IxCC.Check.textInputs_spec {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
@@ -1693,7 +736,7 @@ theorem _root_.IxCC.Check.core_sound {exeBytes : ByteArray} {ev : Check.Envelope
 
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
-`TypedReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
+`RouteReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
 `RcOptArtifact`) and exact root-0 `abiArity` match.
 Stated at any kernel `limits`. -/
 theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
@@ -1703,13 +746,13 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       .ok (v, rep)) :
     let a := rep.toRecheckArtifact
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (expectedCore : ByteArray),
       let selCfg : Recheck.Config := { names := v.rootNames }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
-      TypedReplayValid cfg inp.program v.claim.policy payload.route certText rep ∧
+      RouteReplayValid cfg inp v.claim rc rep ∧
       (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1730,15 +773,15 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        limits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc limits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -1749,16 +792,16 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →
@@ -1774,22 +817,16 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
   obtain ⟨⟨verified, rep', inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   cases h
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
-  obtain ⟨certText, -, hdec⟩ := Check.textInputs_spec hin
-  obtain ⟨-, hing, henvRoot, hroleAddr, hrep, -, -, -, -, hcore, hcoreEq, hchk, hv01, hv02⟩ :=
-    Check.core_sound ho
-  have hsingleT : verifyCertSinglePassTyped
-      (Recheck.Config.forInput { names := ev.payload.rootNames } inp)
-      inp ev.claim ev.payload.route certText limits = .ok rep' := by
-    unfold verifyCertSinglePassTyped; rw [hdec]; exact hrep
-  obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
-  obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hRcRun, hPlain, hMachine⟩ :=
-    verifyExePayload_body_sound_at hsingle hcore
+  obtain ⟨hass, hing, henvRoot, hroleAddr, hrep, -, -, htyped, hparams, hcore, hcoreEq, hchk, hv01,
+    hv02⟩ := Check.core_sound ho
+  obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, -, hvp, hImmRun, hRcRun, hPlain, hMachine⟩ :=
+    replayRouteCert_body_sound hrep hcore
   rw [hcoreEq] at hext
   rcases hmodes with ⟨hm, hdecP⟩ | ⟨m02, rt, hm, hm02, hkindEq, hproofEmpty, hdecP, hroleSome⟩
   · have hv := hv01 hm
     simp only at hv
     subst hv
-    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, certText, inp, tc, cl, expectedCore,
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl, expectedCore,
       htyped, hparams, hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest,
       hmod, hrel, hass, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
@@ -1805,7 +842,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       hm02Parts.2.2.2.2.2
     have hroleEq : rt = m02.roleTableAddr := hm02Parts.2.2.1.symm
     rw [hroleEq] at hroleSome hm02Hdr
-    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, certText, inp, tc, cl, expectedCore,
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl, expectedCore,
       htyped, hparams, hext,
       .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, rfl, rfl, congrArg some hmetEq.symm,
         hroleSome, hm02Hdr⟩,
@@ -1817,7 +854,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
 
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
-`TypedReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
+`RouteReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
 `RcOptArtifact`) and exact root-0 `abiArity` match.
 The `defaultLimits` instance of `verifyExeBytesTyped_sound_at`. -/
 theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
@@ -1826,13 +863,13 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       .ok (v, rep)) :
     let a := rep.toRecheckArtifact
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (expectedCore : ByteArray),
       let selCfg : Recheck.Config := { names := v.rootNames }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
-      TypedReplayValid cfg inp.program v.claim.policy payload.route certText rep ∧
+      RouteReplayValid cfg inp v.claim rc rep ∧
       (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1853,15 +890,15 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
         Src.KernelFront.defaultLimits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc Src.KernelFront.defaultLimits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -1872,16 +909,16 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →
@@ -1901,7 +938,7 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
     {limits : Ix.Kernel.Admission.Limits}
     (h : verifyExeBytesCore exeBytes extEnv? extEq? limits = .ok (v, a)) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (expectedCore : ByteArray),
@@ -1926,15 +963,15 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        limits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc limits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -1945,16 +982,16 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →
@@ -1981,7 +1018,7 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
     {v : VerifiedExe} {a : Recheck.Artifact}
     (h : verifyExeBytesCore exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok (v, a)) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (expectedCore : ByteArray),
@@ -2006,15 +1043,15 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
         Src.KernelFront.defaultLimits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc Src.KernelFront.defaultLimits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -2025,16 +1062,16 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →
@@ -2063,7 +1100,7 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
     {limits : Ix.Kernel.Admission.Limits}
     (h : verifyExeBytes exeBytes extEnv? extEq? limits = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -2088,15 +1125,15 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        limits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc limits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -2107,16 +1144,16 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →
@@ -2152,7 +1189,7 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
     {v : VerifiedExe}
     (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -2177,15 +1214,15 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
         Src.KernelFront.defaultLimits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
-      checkCertSeedClosure inp v.claim.target v.claim.policy payload.route certText
-        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      (rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp v.claim.target tc Src.KernelFront.defaultLimits = .ok cl) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      checkCertCanonicalRelevance cfg inp v.claim.policy payload.route certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy payload.route certText = true ∧
-      verifyProgramAny cfg inp.program v.claim payload.route certText = true ∧
+      Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+      rc.route = payload.route ∧
+      (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -2196,16 +1233,16 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
       (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
-        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
-        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
       v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
-        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
           rcArt.toRecheckArtifact cert = .ok a) ∨
-        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+        (∃ cert rcOptArt, rc = .rcOpt cert ∧
           OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
           rcOptArt.toRecheckArtifact = a)) ∧
       (v.exeKind = .plain →

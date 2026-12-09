@@ -25,9 +25,9 @@ standalone Linux x86-64 executables (`X86.Exe.Cert`):
      `CompileClaim` wire bytes (`CompileClaim.ofClaimBytes`).
   3. Runs full `Recheck.ingressHints`, `KF-4` pure logical seed-closure checking
      under committed `preludeFor` + committed `defaultBinding` + `N5` mode
-     checking (`CompileClaim.checkCertSeedClosure`), canonical relevance
-     (`Stage A`), Ixon v5 `Definition.asserts` (`EM-0`), and `Recheck.run` /
-     `runWithContracts` / `RcReplay.run` + `CompileClaim.verifyProgram`.
+     checking (`CompileClaim.checkSeedClosure`), canonical relevance
+     (`Stage A`), Ixon v5 `Definition.asserts` (`EM-0`), the route's certified replay and the
+     claim fields, over the typed certificate (`replayRouteCert`).
   4. Deterministically re-assembles `expectedCore` via `Exe.build` or
      `Exe.buildMachine` (`planFor` + `assembleFor` + `checkFor` + `Shell.check`).
   5. Checks exact whole-image equality via `X86.Exe.Cert.checkTrailer` (blocking
@@ -456,134 +456,6 @@ def parseEquationsJson (eqRaw : ByteArray) : Except Err Lean.Json :=
 def routeMismatch (route : Route) (policy : CompilePolicy) : Err :=
   Exe.err "exe.cert.route" (CompileClaim.routeMismatchText route policy)
 
-/-- Extract the `TableCert` from the certificate of `route` (`CompileClaim.tableCertOfText`). -/
-def tableCertOfText (policy : CompilePolicy) (route : Route) (certText : String) :
-    Except String Src.Table.TableCert :=
-  CompileClaim.tableCertOfText policy route certText
-
-/-- Verify the seed closure `S = {target} ∪ theorems(table)` for the certificate of `route`. -/
-def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
-    (policy : CompilePolicy) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except String (Σ tc : Src.Table.TableCert, CompileClaim.ClosureAccepted inp target tc limits) := do
-  let tc ← tableCertOfText policy route certText
-  let acc ← CompileClaim.checkSeedClosure inp target tc limits
-  pure ⟨tc, acc⟩
-
-/-- Verify canonical relevance (`Stage A`) for the certificate of `route`
-(`CompileClaim.checkCertCanonicalRelevance`). -/
-def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  CompileClaim.checkCertCanonicalRelevance cfg inp policy route certText
-
-/-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) and written `@borrowed`/`@unique`
-ownership contracts (`Own.Plain.writtenHonouredE`, O1) for the certificate of `route`
-(`CompileClaim.checkCertDefAsserts`). -/
-def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  CompileClaim.checkCertDefAsserts cfg inp policy route certText
-
-/-- Verify a `CompileClaim` against `P` for the certificate of `route` (`"ixcc/cert/1"`,
-`"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`). -/
-def verifyProgramAny (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (route : Route) (certText : String) : Bool :=
-  c.checkWellFormed &&
-    match P.roots.head? with
-    | some (rootAddr, _) =>
-      if rootAddr == c.target then
-        match c.policy with
-        | .immortal =>
-          match route with
-          | .opt =>
-            match OptReplay.OptReplayCert.ofText certText with
-            | .ok cert =>
-              match OptReplay.runOpt cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkImmortalRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .plain =>
-            match Recheck.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.run cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkImmortalRoot a.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .rc | .rcOpt => false
-        | .zeroRc =>
-          match route with
-          | .opt =>
-            match OptReplay.OptReplayCert.ofText certText with
-            | .ok cert =>
-              match OptReplay.runOptWithContracts cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkImmortalRoot a.front.src root &&
-                    (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .plain =>
-            match Recheck.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.runWithContracts cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkImmortalRoot a.src root &&
-                    (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .rc | .rcOpt => false
-        | .plainRc =>
-          match route with
-          | .rcOpt =>
-            match OptReplay.RcOptReplayCert.ofText certText with
-            | .ok cert =>
-              match OptReplay.runOptRc cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkPlainRcRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .rc =>
-            match Recheck.RcReplay.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.RcReplay.runUnified cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  CompileClaim.checkPlainRcRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
-                | none => false
-              | .error _ => false
-            | .error _ => false
-          | .plain | .opt => false
-      else false
-    | none => false
-
 /-- Convert an `Option` to `Except Err` using error `e`. -/
 def optionToExcept {α : Type} (e : Err) : Option α → Except Err α
   | some a => .ok a
@@ -592,53 +464,6 @@ def optionToExcept {α : Type} (e : Err) : Option α → Except Err α
 /-- Require a boolean predicate, returning `e` when `false`. -/
 def requireBool (cond : Bool) (e : Err) : Except Err Unit :=
   if cond then .ok () else .error e
-
-/-- Replay the certificate of `route` under `policy` to obtain the checked
-`Recheck.Artifact`. -/
-def replayArtifact (cfg : Recheck.Config) (prog : Src.Program)
-    (policy : CompilePolicy) (route : Route) (certText : String) :
-    Except Err Recheck.Artifact :=
-  match policy with
-  | .immortal =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.parse" e
-      let optArt ← OptReplay.runOpt cfg prog cert
-      pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← Recheck.Cert.ofText certText
-      Recheck.run cfg prog cert
-    | .rc | .rcOpt => throw (routeMismatch route policy)
-  | .zeroRc =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.parse" e
-      let optArt ← OptReplay.runOptWithContracts cfg prog cert
-      unless Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc do
-        throw (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-      pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← Recheck.Cert.ofText certText
-      let art ← Recheck.runWithContracts cfg prog cert
-      unless Own.Plain.selectRcPolicyForSrc art.src art.front.fir == .zeroRc do
-        throw (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-      pure art
-    | .rc | .rcOpt => throw (routeMismatch route policy)
-  | .plainRc =>
-    match route with
-    | .rcOpt => do
-      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.parse" e
-      let rcOptArt ← OptReplay.runOptRc cfg prog cert
-      pure rcOptArt.toRecheckArtifact
-    | .rc => do
-      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.parse" e
-      let rcArt ← Recheck.RcReplay.runUnified cfg prog cert
-      rcArt.toRecheckArtifact cert
-    | .plain | .opt => throw (routeMismatch route policy)
 
 /-- Deterministically re-assemble the checked ELF core bytes for `kind` and `layout`. -/
 def rebuildExpectedCore (a : Recheck.Artifact) (kind : ExeKind)
@@ -727,7 +552,7 @@ def checkRcOptClaimFields (prog : Src.Program) (claim : CompileClaim)
       else false
     | none => false
 
-/-- Typed replay outcome of `verifyCertSinglePassTyped`, preserving the exact
+/-- Typed replay outcome of `replayRouteCert`, preserving the exact
 route-specific artifact (including `Recheck.RcReplay.Front` on plain-RC routes
 rather than erasing it to an immortal `Recheck.Front`). -/
 inductive VerifiedReplay where
@@ -840,143 +665,6 @@ def replayRouteCert (cfg : Recheck.Config) (inp : Recheck.Input)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.plainRc cert rcArt a)
     | .plain _ | .opt _ => throw (routeMismatch rc.route claim.policy)
-
-/-- `replayRouteCert` over the replay certificate read from text as the format `route` names
-(`Recheck.RouteCert.decodeText`). Text entry point, scheduled for deletion with trailer format 4. -/
-def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Err VerifiedReplay := do
-  let rc ← Recheck.RouteCert.decodeText route certText
-  replayRouteCert cfg inp claim rc limits
-
-/-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
-Parses `certText` once as the format `route` names and replays `Recheck.run` /
-`Recheck.runWithContracts` / `Recheck.RcReplay.runUnified` / `OptReplay.runOpt` /
-`OptReplay.runOptWithContracts` / `OptReplay.runOptRc` once, while checking the exact same
-logical invariants as `checkCertSeedClosure`, `checkCertCanonicalRelevance`,
-`checkCertDefAsserts`, `replayArtifact`, and `verifyProgramAny`
-(`verifyCertSinglePass_ok_iff`). -/
-def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Err Recheck.Artifact :=
-  match claim.policy with
-  | .immortal =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let optArt ← OptReplay.runOpt cfg inp.program cert
-      let () ← requireBool
-        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let a ← Recheck.run cfg inp.program cert
-      let () ← requireBool
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure a
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
-  | .zeroRc =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let optArt ← OptReplay.runOptWithContracts cfg inp.program cert
-      let () ← requireBool
-        (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
-        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let a ← Recheck.runWithContracts cfg inp.program cert
-      let () ← requireBool
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
-        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure a
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
-  | .plainRc =>
-    match route with
-    | .rcOpt => do
-      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
-      let () ← requireBool
-        (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure rcOptArt.toRecheckArtifact
-    | .rc => do
-      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
-      let () ← requireBool
-        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let a ← rcArt.toRecheckArtifact cert
-      let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure a
-    | .plain | .opt => throw (routeMismatch route claim.policy)
-
-/-- Reference five-pass certificate check (the five independent checks fused by
-`verifyCertSinglePass`). -/
-def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Err Recheck.Artifact := do
-  let _ ← (checkCertSeedClosure inp claim.target claim.policy route certText limits).mapError fun e =>
-    Exe.err "exe.cert.kf4" e
-  let () ← requireBool (checkCertCanonicalRelevance cfg inp claim.policy route certText)
-    (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-  let () ← requireBool (checkCertDefAsserts cfg inp claim.policy route certText)
-    (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-  let a ← replayArtifact cfg inp.program claim.policy route certText
-  let () ← requireBool (verifyProgramAny cfg inp.program claim route certText)
-    (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-  pure a
 
 /-- Inspect the 8-byte `.ix.cert` magic header and mode byte (`0x01` replay,
 `0x02` succinct envelope). -/
