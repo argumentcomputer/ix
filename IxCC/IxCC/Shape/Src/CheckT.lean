@@ -514,117 +514,17 @@ open IxCC.Rt.Rc.Procs.Readback (treeView fieldsView)
 
 /-! ## Tree roots under the trap-allowing judgment
 
-`reads_val` and `rc_view_tree_ok` for `ValOkT`: a value of a shape read at a readback type is
-read at that type, so the tree view accepts it. The cases are those of `Tree.lean`; `ValOkT`'s
-inversions at `.nat` and `.data d` give the same canonical forms as `ValOk`'s. -/
-
-/-- `reads_fields` for `ValsOkT`. -/
-theorem reads_fieldsT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
-    {T : List Lam.CtorInfo} {G : Rt.Sig} {m : List (Nat × Nat)} (n : Nat)
-    (ih : ∀ (v : Value) (σ : Shape) (ty : Rt.FoTy), sizeOf v < n →
-      ValOkT p cert.sig v σ → readsOk m σ ty = true → Reads I T G v ty)
-    (c : CId) (q : Profile) :
-    ∀ (fs : List Value) (fl : List Shape) (i : Nat) (tys : List Rt.FoTy), sizeOf fs < n →
-      ValsOkT p cert.sig fs fl → fieldsRead (I.kept c q) m i fl tys = true →
-      ReadsAll I T G c q i fs tys
-  | [], fl, i, tys, _, hfs, hr => by
-    cases hfs
-    simp only [fieldsRead, List.isEmpty_iff] at hr
-    subst hr
-    exact ⟨[], [], by simp [eraseKept], by simp [obsList], by simp [fieldsView]⟩
-  | v :: vs, fl, i, tys, hn, hfs, hr => by
-    cases hfs with
-    | cons hv hvs =>
-      have hn' : sizeOf v < n ∧ sizeOf vs < n := by
-        simp only [List.cons.sizeOf_spec] at hn
-        omega
-      simp only [fieldsRead] at hr
-      by_cases hk : I.kept c q i = true
-      · simp only [hk, ↓reduceIte] at hr
-        cases tys with
-        | nil => simp at hr
-        | cons ty tys' =>
-          simp only [Bool.and_eq_true] at hr
-          obtain ⟨w, o, hw, ho, ht⟩ := ih v _ ty hn'.1 hv hr.1
-          obtain ⟨ws, os, hks, hos, hfv⟩ :=
-            reads_fieldsT n ih c q vs _ (i + 1) tys' hn'.2 hvs hr.2
-          exact ⟨w :: ws, o :: os, by simp [eraseKept, hks, hk, hw],
-            by simp [obsList, ho, hos], fieldsView_cons ht hfv⟩
-      · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hr
-        obtain ⟨ws, os, hks, hos, hfv⟩ := reads_fieldsT n ih c q vs _ (i + 1) tys hn'.2 hvs hr
-        exact ⟨ws, os, by simp [eraseKept, hks, hk], hos, hfv⟩
-
-/-- `reads_lt` for `ValOkT`. -/
-theorem reads_ltT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
-    {T : List Lam.CtorInfo} {G : Rt.Sig} {m : List (Nat × Nat)}
-    (hm : mapReads I T G cert.datas m = true) :
-    ∀ (n : Nat) (v : Value) (σ : Shape) (ty : Rt.FoTy), sizeOf v < n →
-      ValOkT p cert.sig v σ → readsOk m σ ty = true → Reads I T G v ty
-  | 0, _, _, _, h, _, _ => absurd h (Nat.not_lt_zero _)
-  | n + 1, v, σ, ty, hn, hv, hr => by
-    cases σ with
-    | nat =>
-      cases ty with
-      | nat =>
-        obtain ⟨k, rfl⟩ := hv.nat_inv
-        exact ⟨.lit (.nat k), .nat k, by simp [eraseVal], by simp [obsV], by simp [treeView]⟩
-      | ind _ | arr _ => simp [readsOk] at hr
-    | data d =>
-      cases ty with
-      | nat => simp [readsOk] at hr
-      | arr _ => simp [readsOk] at hr
-      | ind i =>
-        simp only [readsOk, decide_eq_true_eq] at hr
-        obtain ⟨c, ls, ps, fs, D, j, fl, rfl, hD, hc, -, hls, hfs⟩ := hv.data_inv_all
-        have hfn : sizeOf fs < n := by
-          simp only [Value.con.sizeOf_spec] at hn
-          omega
-        have he := List.all_eq_true.1 hm (d, i) hr
-        have hD' : cert.datas[d]? = some D := hD
-        simp only [hD'] at he
-        have hcr := List.all_eq_true.1 he (c, fl) (List.mem_of_getElem? hc)
-        have hcr' : ctorReads I T G m D.ls i c fl = true := hcr
-        unfold ctorReads at hcr'
-        cases hd : I.decl? c with
-        | none => simp [hd] at hcr'
-        | some decl =>
-          cases decl with
-          | ctor s lv ind cidx np nf ty' =>
-            simp only [hd, Bool.and_eq_true, Bool.not_eq_true'] at hcr'
-            obtain ⟨⟨hu, hna⟩, hrest⟩ := hcr'
-            cases hinfo : Fir.CtorInfo.ofKey T (.src (I.alias c)) with
-            | none => simp [hinfo] at hrest
-            | some info =>
-              cases htys : G.ctor? i info.tag with
-              | none => simp [hinfo, htys] at hrest
-              | some tys =>
-                simp only [hinfo, htys] at hrest
-                subst hls
-                obtain ⟨ws, os, hk, ho, hfv⟩ :=
-                  reads_fieldsT n (fun v σ ty h hv hr => reads_ltT hm n v σ ty h hv hr) c _ fs
-                    fl 0 tys hfn hfs hrest
-                refine ⟨.con (I.ctorKey c) ws, .ctor (I.alias c) os, ?_, ?_,
-                  treeView_ctor hinfo htys hfv⟩
-                · rw [eraseVal_con hd (Option.isNone_iff_eq_none.1 hu) hna, hk]
-                  rfl
-                · simp [obsV, IxCC.Lam.Erase.Input.ctorKey, ho]
-          | _ => simp [hd] at hcr'
-    | enum _ => cases ty <;> simp [readsOk] at hr
-    | irr => cases ty <;> simp [readsOk] at hr
-    | fn _ _ => cases ty <;> simp [readsOk] at hr
-    | inter _ _ => cases ty <;> simp [readsOk] at hr
-    | any => cases ty <;> simp [readsOk] at hr
-    | word _ => cases ty <;> simp [readsOk] at hr
-    | natLt _ => cases ty <;> simp [readsOk] at hr
-    | arr _ _ => cases ty <;> simp [readsOk] at hr
+`rc_view_tree_ok` for `ValOkT`: a value of a shape read at a readback type is read at that
+type (`reads_ltT`, `Tree.lean`), so the tree view accepts it. -/
 
 /-- **The tree view accepts every value of a shape read at the root's readback type**, under
 the trap-allowing judgment. -/
 theorem rc_view_tree_okT {f : Recheck.RcReplay.Front} {cert : Cert} {r : Nat} {G : Rt.Sig}
     {ty : Rt.FoTy} {m : List (Nat × Nat)} {ρ : Shape} (hty : f.tys r = some (G, ty))
-    (hm : mapReads (IxCC.Lam.Erase.Input.ofProgram f.src f.checked) f.anf.ctors G cert.datas m =
-      true)
-    (hρ : readsOk m ρ ty = true) (v : Value) (hv : ValOkT f.src cert.sig v ρ) :
+    (hm : mapReads f.src (IxCC.Lam.Erase.Input.ofProgram f.src f.checked) f.anf.ctors G
+      cert.datas m = true)
+    (hρ : readsOk f.src (IxCC.Lam.Erase.Input.ofProgram f.src f.checked) cert.datas m ρ ty =
+      true) (v : Value) (hv : ValOkT f.src cert.sig v ρ) :
     f.view r (Lang.obs (S := CheckedProgram)
       ((IxCC.Lam.Erase.Input.ofProgram f.src f.checked, v) : Lang.Val CheckedProgram)) ≠ none := by
   obtain ⟨w, o, hw, ho, ht⟩ := reads_ltT hm (sizeOf v + 1) v ρ ty (Nat.lt_succ_self _) hv hρ
