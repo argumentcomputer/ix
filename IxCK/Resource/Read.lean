@@ -781,18 +781,43 @@ def recordDefault (c : Ixon.Constant) : Except String Bool := do
     | _ => true
   pure (ok && fieldModesDefault c && noAsserts)
 
+/-- Whether a binder's mode leaves a case shape's reading unchanged: the default, or an
+erased input with the default (shared) result. -/
+def caseBinderMode (m : AllMode) : Bool :=
+  m.isDefault || m == { input := .erased }
+
+/-- Whether a record may be read as a case shape: `recordDefault`, except that a binder may
+also be erased (`caseBinderMode`). An erased binder is a promise the reading keeps: a case
+rule that selects an erased alternative reads an erased binding, which the checker refuses,
+and one that never reads it (a motive) is unaffected. Any other mode (`@[unique]`,
+`@[borrowed]`, `once`, a non-default result) or an assertion keeps the definition's run body,
+where it is checked, and its calls, where its interface is honoured. -/
+def caseRecord (c : Ixon.Constant) : Except String Bool := do
+  let rm ← recordModes c
+  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
+    | .binder m => caseBinderMode m
+    | .share _ => true
+  for root in binderRoots c.info ++ c.sharing do
+    ok := ok && (← letsDefault readFuel root)
+  let noAsserts := match c.info with
+    | .defn d => d.asserts == {}
+    | .muts ms => ms.all fun
+      | .defn d => d.asserts == {}
+      | _ => true
+    | _ => true
+  pure (ok && fieldModesDefault c && noAsserts)
+
 /-- **The case shape of a constant**, if it has one (recognised from the
 records; `fuel` bounds the chain of definitions). Leading λs and application
 spines are read through sharing references (`unshare`, `ixSpineU`, V8). Only a
-record with default modes and no assertions (`recordDefault`) is a case shape: a
-definition that declares modes or assertions keeps its run body, where they are
-checked, and its calls, where its interface is honoured. -/
+record whose binders are default or erased, with default `let`s and fields and no
+assertions (`caseRecord`), is a case shape. -/
 def caseShape (s : Subject) (rt : Array (Ref × RunDef)) : Nat → Ref → Option CaseInfo
   | 0, _ => none
   | fuel + 1, r => do
     guard (!runBound rt r)
     let (c, d) ← definitionAt? s r
-    guard (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true)
+    guard (d.kind == .defn && d.safety == .safe && (caseRecord c).toOption == some true)
     let owner := r.block
     -- the value's λs and the head it applies (through sharing references)
     let mut k := 0
@@ -958,7 +983,7 @@ def matchTree (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (r : Ref) 
     Option CaseInfo := do
   guard (!runBound rt r)
   let (c, d) ← definitionAt? s r
-  guard (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true)
+  guard (d.kind == .defn && d.safety == .safe && (caseRecord c).toOption == some true)
   let (k, body) := lamsU c 4096 d.value
   let (h, args) ← (ixSpineU c 4096 body).toOption
   let hr ← headRefOf s r.block c h

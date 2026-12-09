@@ -1221,7 +1221,7 @@ theorem caseShape_arity_eq_lams_length {s : Subject} {rt : Array (Ref × RunDef)
       simp [hrb] at hcs
     | true =>
       simp only [hrb] at hcs
-      cases hkd : (d.kind == .defn && d.safety == .safe && (recordDefault c).toOption == some true) with
+      cases hkd : (d.kind == .defn && d.safety == .safe && (caseRecord c).toOption == some true) with
       | false =>
         simp [hkd] at hcs
       | true =>
