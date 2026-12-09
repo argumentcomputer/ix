@@ -1,4 +1,5 @@
 import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Tier
 
 /-!
 # The traced optimiser (`Lir.Opt.runTraced`)
@@ -11,7 +12,9 @@ so the program the producer returns is the one the checker rebuilds from the tra
 work leaves no steps.
 
 Each stage returns its result together with the steps it took (a fresh array, appended by the
-caller), so a rollback discards a local array and never copies the accumulated trace.
+caller), so a rollback discards a local array and never copies the accumulated trace. Each run of
+the local pipeline also records a `TierEntry` in the same array, so a rolled-back run's entry is
+discarded with its steps; `runTracedReport` returns the entries beside the trace.
 -/
 
 set_option autoImplicit false
@@ -20,8 +23,23 @@ namespace IxCC.Lir.Opt
 
 open IxCC.Lir (FunId Label Func Program)
 
+/-- What a stage records: a trace step, or a local-pipeline tier entry for the report. -/
+inductive PStep where
+  | step (s : Step)
+  | tier (e : TierEntry)
+
+instance : Coe Step PStep := ⟨.step⟩
+
+def PStep.step? : PStep → Option Step
+  | .step s => some s
+  | .tier _ => none
+
+def PStep.tier? : PStep → Option TierEntry
+  | .step _ => none
+  | .tier e => some e
+
 /-- Steps recorded by a stage. -/
-abbrev Steps := Array Step
+abbrev Steps := Array PStep
 
 /-! ## Coding plans against earlier invariants -/
 
@@ -170,13 +188,12 @@ def localAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
   | some F =>
-      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (p, #[])
-      else match optimizeFuncWithPlan F with
-      | (_, none) => (p, #[])
-      | (G, some pl) =>
+      match tierEntry fi F with
+      | (e, some (G, some pl)) =>
           match keepChecked p fi F G pl with
-          | some (cand, s) => (cand, #[s])
-          | none => (p, #[])
+          | some (cand, s) => (cand, #[.tier { e with applied := true }, .step s])
+          | none => (p, #[.tier e])
+      | (e, _) => (p, #[.tier e])
 
 /-- A validated replacement of `fi` by `G` whose plan is inferred, kept if it checks and leaves
 `fi` well formed. -/
@@ -184,7 +201,7 @@ def inferredAtT (p : Program) (fi : FunId) (F G : Func) : Program × Steps :=
   let pl := inferFuncPlan F G
   if checkFuncWithPlan F G pl then
     match setChecked p fi F G pl with
-    | some (cand, s) => if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+    | some (cand, s) => if checkFuncWf cand fi then (cand, #[.step s]) else (p, #[])
     | none => (p, #[])
   else (p, #[])
 
@@ -226,11 +243,11 @@ def mergeJumpFuncLoopT : Nat → Program → FunId → Steps → Program × Step
           | some (a, b) =>
               match applyStep p (.mergeJump fi a b) with
               | none => (p, acc)
-              | some p1 => mergeJumpFuncLoopT fuel p1 fi (acc.push (.mergeJump fi a b))
+              | some p1 => mergeJumpFuncLoopT fuel p1 fi (acc.push (.step (.mergeJump fi a b)))
 
 /-- Split the critical edges of `fi` if it is not well formed. -/
 def repairEdgesT (q : Program) (fi : FunId) : Program × Steps :=
-  if checkFuncWf q fi then (q, #[]) else (splitCriticalEdgesAt q fi, #[.splitEdges fi])
+  if checkFuncWf q fi then (q, #[]) else (splitCriticalEdgesAt q fi, #[.step (.splitEdges fi)])
 
 /-- `mergeJumpOnlyAt` with its steps. -/
 def mergeJumpOnlyAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -272,21 +289,26 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
         let q1 : Program := { p with funcs := p.funcs.set! fi Fp }
         if Fp == F || !checkFuncWf q1 fi || !(mergeJumpOnlyAtT q1 fi).2.isEmpty then seq ()
         else if isTrivialStub Fp then seq ()
-        else match optimizeFuncWithPlan Fp with
-        | (_, none) => pruneAtT p fi
-        | (G, some pl) =>
-            let pl' := unprunePlan F pl
-            match (if checkFuncWithPlan F G pl' then keepChecked p fi F G pl' else none) with
-            | some (cand, s) => (cand, #[s])
-            | none =>
-                let (q1', s2) := pruneAtT p fi
-                if s2.isEmpty then
-                  let (b1, s3) := mergeJumpOnlyAtT q1' fi
-                  let (b2, s4) := localAtT b1 fi
-                  (b2, s3 ++ s4)
-                else match keepChecked q1' fi Fp G pl with
-                  | some (cand, s) => (cand, s2.push s)
-                  | none => (q1', s2)
+        else
+          let (G, pl?, t, tried) := optimizeFuncTier Fp
+          let e : TierEntry := { fi, blocks := Fp.blocks.size, tier := t, tried }
+          match pl? with
+          | none =>
+              let (q, s) := pruneAtT p fi
+              (q, #[.tier e] ++ s)
+          | some pl =>
+              let pl' := unprunePlan F pl
+              match (if checkFuncWithPlan F G pl' then keepChecked p fi F G pl' else none) with
+              | some (cand, s) => (cand, #[.tier { e with applied := true }, .step s])
+              | none =>
+                  let (q1', s2) := pruneAtT p fi
+                  if s2.isEmpty then
+                    let (b1, s3) := mergeJumpOnlyAtT q1' fi
+                    let (b2, s4) := localAtT b1 fi
+                    (b2, #[.tier e] ++ s3 ++ s4)
+                  else match keepChecked q1' fi Fp G pl with
+                    | some (cand, s) => (cand, (s2.push (.tier { e with applied := true })).push (.step s))
+                    | none => (q1', s2.push (.tier e))
 
 /-- `mergeJumpAt` with its steps. -/
 def mergeJumpAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -327,7 +349,7 @@ def sinkLoadFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
               let s := Step.sinkLoad fi b pos x w ext addr t1 inSub1 t2? inSub2
               match applyStep p s with
               | none => (p, acc)
-              | some p1 => sinkLoadFuncLoopT fuel p1 fi (acc.push s)
+              | some p1 => sinkLoadFuncLoopT fuel p1 fi (acc.push (.step s))
 
 /-- `sinkLoadAt` with its steps. -/
 def sinkLoadAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -354,7 +376,7 @@ def structStepT (p : Program) (fi : FunId) (s : Step) : Option (Program × Steps
   | none => none
   | some p1 =>
       let (q, sc) := cleanupAtT p1 fi
-      some (q, #[s] ++ sc)
+      some (q, #[.step s] ++ sc)
 
 /-- `versionOddFuncLoop` with its steps. -/
 def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
@@ -413,7 +435,7 @@ def ifConvFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
               let s := Step.ifConv fi b (encodeAvail F (computeAvail F))
               match applyStep p s with
               | none => (p, acc)
-              | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push s)
+              | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push (.step s))
 
 /-- `ifConvDiamondStep` with its steps; `none` when the step is rolled back. -/
 def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program × Steps) :=
@@ -425,7 +447,7 @@ def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program 
       let (b2, s4) := pruneLocalAtT a1 fi
       let (b3, s5) := mergeJumpOnlyAtT b2 fi
       let (q2, s6) := compactAtT b3 fi
-      if checkFuncWf q2 fi then some (q2, #[s] ++ s1 ++ s4 ++ s5 ++ s6)
+      if checkFuncWf q2 fi then some (q2, #[.step s] ++ s1 ++ s4 ++ s5 ++ s6)
       else none
 
 /-- `ifConvLoop` with its steps. -/
@@ -469,12 +491,24 @@ def checkedPairsT (p : Program) (pair : Nat → Func × Option FuncPlan) : Progr
     match p.funcs[fi]?, pair fi with
     | some F, (G, some pl) =>
         match setChecked q fi F G pl with
-        | some (q', s) => (q', acc.push s)
+        | some (q', s) => (q', acc.push (.step s))
         | none => (q, acc)
     | _, _ => (q, acc)
 
-/-- `runLocal` with its steps. -/
-def runLocalT (p : Program) : Program × Steps := checkedPairsT p (localOptPair p)
+/-- `runLocal` with its steps and a tier entry for every function. -/
+def runLocalT (p : Program) : Program × Steps :=
+  (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
+    match p.funcs[fi]? with
+    | none => (q, acc)
+    | some F =>
+        match tierEntry fi F with
+        | (e, some (G, some pl)) =>
+            if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then
+              match setChecked q fi F G pl with
+              | some (q', s) => (q', (acc.push (.tier { e with applied := true })).push (.step s))
+              | none => (q, acc.push (.tier e))
+            else (q, acc.push (.tier e))
+        | (e, _) => (q, acc.push (.tier e))
 
 /-- `runLoopVersion` with its steps. -/
 def runLoopVersionT (p : Program) : Program × Steps := checkedPairsT p (loopVersionPair p)
@@ -499,7 +533,7 @@ def stripMine4ProgramFuelT : Nat → Src.NatSet → Program → Steps → Progra
           | none => (p, acc)
           | some q =>
               if !p.wellFormed || q.wellFormed then
-                stripMine4ProgramFuelT fuel (doneFns.insert fi) q (acc.push s)
+                stripMine4ProgramFuelT fuel (doneFns.insert fi) q (acc.push (.step s))
               else (p, acc)
 
 /-- `loopStages` with its steps. -/
@@ -612,10 +646,11 @@ def mergeChecks (p : Program) (t : Trace) : Trace :=
         go ((applyStep cur' s).getD cur') [] ((acc ++ steps).push s) rest
   (go p [] #[] t).toList
 
-/-- **The traced optimiser**: the stages of `Lir.Opt.run`, returning the optimised program and
-the trace that `replayTrace` checks, with consecutive validated replacements of a function merged
-(`mergeChecks`). -/
-def runTraced (p : Program) : Program × Trace :=
+/-- **The traced optimiser** with its tier report: the stages of `Lir.Opt.run`, returning the
+optimised program, the trace that `replayTrace` checks (consecutive validated replacements of a
+function merged by `mergeChecks`), and a `TierEntry` for every run of the local pipeline that was
+not rolled back, in order. -/
+def runTracedReport (p : Program) : Program × Trace × List TierEntry :=
   let (p1, s1) := runLocalT p
   let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1 #[]
   let (p1v, s1v) := versionOddFuncLoopT versionOddFuncFuel .leaf p1m #[]
@@ -628,6 +663,12 @@ def runTraced (p : Program) : Program × Trace :=
   let (p8, s8) := sinkLoadPassLoopT sinkLoadPassFuel .leaf p7 #[]
   let (p9, s9) := loopStagesT p8
   let (p10, s10) := postLoopStagesT (sameFuncs p8 p9) p9
-  (p10, mergeChecks p (s1 ++ s1m ++ s1v ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10).toList)
+  let all := s1 ++ s1m ++ s1v ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10
+  (p10, mergeChecks p (all.filterMap PStep.step?).toList, (all.filterMap PStep.tier?).toList)
+
+/-- **The traced optimiser**: `runTracedReport` without the report. -/
+def runTraced (p : Program) : Program × Trace :=
+  let r := runTracedReport p
+  (r.1, r.2.1)
 
 end IxCC.Lir.Opt

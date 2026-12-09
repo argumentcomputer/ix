@@ -1,4 +1,4 @@
-import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Tier
 
 /-!
 # Local-optimisation tier audit (`Lir.Opt.auditLines`, report only)
@@ -21,33 +21,6 @@ set_option autoImplicit false
 namespace IxCC.Lir.Opt
 
 open IxCC.Lir (Func Program)
-
-/-- The candidate `optimizeFuncWithPlan` keeps for a function. -/
-inductive LocalTier where
-  /-- Not attempted (`isTrivialStub` or more than `maxLocalOptBlocks` blocks). -/
-  | skipped
-  /-- The full pipeline leaves the function as it is. -/
-  | unchanged
-  /-- The full pipeline's result is accepted. -/
-  | full
-  /-- Fallback: GVN with pure LICM (no bounds-check versioning or guard hoisting). -/
-  | pureLicm
-  /-- Fallback: GVN alone. -/
-  | gvnOnly
-  /-- Fallback: only unreachable blocks are pruned. -/
-  | prune
-  /-- Every candidate is rejected; the function is kept unoptimised. -/
-  | rejected
-  deriving DecidableEq, Repr
-
-def LocalTier.text : LocalTier → String
-  | .skipped => "skipped" | .unchanged => "unchanged" | .full => "full"
-  | .pureLicm => "pure-licm" | .gvnOnly => "gvn-only" | .prune => "prune" | .rejected => "none"
-
-/-- Whether the validator rejected the full pipeline's result. -/
-def LocalTier.isFallback : LocalTier → Bool
-  | .pureLicm | .gvnOnly | .prune | .rejected => true
-  | _ => false
 
 /-- The tier `optimizeFuncWithPlan F` keeps, identified from its result. -/
 def localTier (F : Func) : LocalTier :=
