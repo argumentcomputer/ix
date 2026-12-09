@@ -254,7 +254,7 @@ def produceWith (cfg : Config) (inp : Input) : Except Err Produced := do
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 Rt.lower path requires DR3/DR4 Rt.lowerRep" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (xv, _) ← (Xv.Select.run lowered.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa lowered.program).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m => { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError (Err.ofBackend ∘ .stacking)

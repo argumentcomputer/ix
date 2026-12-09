@@ -380,6 +380,24 @@ theorem call_sim_export (hs : Select.select p = .ok q) (hv : Validate.run cfg.en
     (call_mono art.object sym base core₀ flags) hcall
   exact hc.mono fun _ _ h => by obtain ⟨_, h₁, h₂⟩ := h; exact h₁ ▸ h₂
 
+/-- `call_sim_export` for selection for a target (`Select.selectFor`). -/
+theorem call_sim_exportFor {isa : Option Select.IsaTarget} (hs : Select.selectFor isa p = .ok q)
+    (hv : Validate.run cfg.env q outs = .ok l)
+    (he : emit l cfg = .ok art) (hapart : SymbolsApart art) (hf : l.funcs[g]? = some f)
+    (hconv : f.conv = .sysvExport sym) (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
+    (base retAddr : Word) (flags : X86.ByteEval.Flags)
+    (inv : Stacking.Proof.EntryInv { l with main := g } cfg.reps core₀ retAddr args mem ctx)
+    (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
+    Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
+      (fun k => Lir.eval { p with main := g } k args mem ctx) (call art.object sym base core₀ flags) := by
+  obtain ⟨cq, stream, htext, hsym, hends, -⟩ := emitted_call_ends he hapart hf hconv
+  have hcall := X86.ObjectEval.call_sim_of_ends_compact stream htext hsym inv.slot hout (flags := flags)
+    (b := (· / (art.stacked.program.blocks.size + 1)))
+    (fun k => by rw [Nat.mul_div_cancel_left _ (by omega)]; exact Nat.le_refl _) (hends core₀ retAddr ctx args mem inv)
+  have hc := (xl_sim_selectFor (selectFor_withMain hs g) (validate_withMain hv g) args mem ctx).comp
+    (call_mono art.object sym base core₀ flags) hcall
+  exact hc.mono fun _ _ h => by obtain ⟨_, h₁, h₂⟩ := h; exact h₁ ▸ h₂
+
 /-- **A `Nat` argument out of range**: the object's call of the symbol of
 `g` fails with `natOverflow` (the wrapper's status 3). -/
 theorem call_overflow_export (he : emit l cfg = .ok art) (hapart : SymbolsApart art) (hf : l.funcs[g]? = some f)

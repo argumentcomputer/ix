@@ -123,7 +123,7 @@ returns simulates the Lir program from any entry the invariant describes,
 with the clock map `k ↦ (B + 1)(k + 1)`, `B` the stacked program's block
 count. -/
 theorem compile_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact} (h : compile p cfg = .ok art) :
-    ∃ q fired r, Select.run p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
+    ∃ q fired r, Select.runFor cfg.isa p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core) (base retAddr : Word)
         (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
@@ -139,7 +139,7 @@ theorem compile_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact} (h : 
 
 /-- `compile_sim_main` as refinement of behaviours, divergence included. -/
 theorem compile_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact} (h : compile p cfg = .ok art) :
-    ∃ q fired r, Select.run p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
+    ∃ q fired r, Select.runFor cfg.isa p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core) (base retAddr : Word)
         (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
@@ -154,7 +154,7 @@ theorem compile_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact} (
 /-- `compile_sim_main` in the traced vocabulary (`TSim.ofPure`). -/
 theorem compile_tsim_main {Env E : Type} {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compile p cfg = .ok art) :
-    ∃ q fired r, Select.run p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
+    ∃ q fired r, Select.runFor cfg.isa p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧ emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core) (base retAddr : Word)
         (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →

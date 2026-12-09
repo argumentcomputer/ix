@@ -7,6 +7,7 @@ import IxCC.Xv.Stacking.Frame
 import IxCC.X86.Layout.Order
 import IxCC.X86.ELF
 import IxCC.Xv.XlSemantics
+import IxCC.Xv.Select.IsaTarget
 
 /-! # The compiler's certificate and configuration
 
@@ -55,6 +56,11 @@ structure Config where
   /-- Maximum back-end work budget for `checkBackWork` / `Defun.checkSources`
   (defaults to `Anf.maxBackWork = 1 <<< 28` for the native x86 back end). -/
   maxBackWork : Nat := Anf.maxBackWork
+  /-- The target ISA the replay selects for (`Xv.Select.selectFor`); `none` replays
+  `Xv.Select.select`. Routes that do not thread a target replay `select` whatever
+  this says; the verifiers' admission gate (`Xv.Select.programAllowsIsa`) is what
+  refuses their artifacts for a named target. -/
+  isa : Option Xv.Select.IsaTarget := none
   deriving Inhabited
 
 /-- The provenance of an object compiled from the root at `root`: the

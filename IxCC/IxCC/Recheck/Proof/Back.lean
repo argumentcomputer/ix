@@ -19,7 +19,7 @@ same parameter count). An exact call (`call_sim_linked`):
 - `cx_init`: the loaded program's run of `cx_init` returns the same value
   at every clock (`Rt.init_correct_checked_lir`, on the part of the region
   Lir uses); the object's call of `cx_init` simulates it
-  (`Backend.call_sim_export`, the wrapper's entry invariant from the
+  (`Backend.call_sim_exportFor`, the wrapper's entry invariant from the
   driver's contract, `Driver.entryBase_init`);
 - the root: for every memory the object's `cx_init` leaves related to
   Lir's (`Lifted StackFinal`), the invariant holds again (the budget word,
@@ -180,7 +180,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.lowered.init } a.lowered.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.reps, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
+  have hsim₀ := Backend.call_sim_exportFor hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
     D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.lowered.program with main := a.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := by rw [hinitEq]; exact hinit
@@ -223,7 +223,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (Backend.call_sim_export hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (Backend.call_sim_exportFor hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_

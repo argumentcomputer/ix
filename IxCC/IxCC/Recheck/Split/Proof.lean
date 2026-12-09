@@ -1483,7 +1483,12 @@ private theorem ofBackendClean_mapError_eq {α : Type} (m : Except Backend.Error
 /-- `backTypedSplit` agrees identically with `Recheck.backTyped`. -/
 theorem backTypedSplit_eq (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
     backTypedSplit cfg l root c = Recheck.backTyped cfg l root c := by
-  unfold backTypedSplit Recheck.backTyped
+  unfold backTypedSplit
+  cases hi : cfg.isa
+  case some => rfl
+  dsimp only
+  unfold Recheck.backTyped
+  rw [hi, Xv.Select.selectFor_none]
   have hb := backHalfSplit_eq l.program c.alloc c.frames c.order
     (Recheck.backendConfig cfg l root c).reps (Recheck.backendConfig cfg l root c).env
     (Recheck.backendConfig cfg l root c).provenance ofBackendClean
@@ -1494,14 +1499,16 @@ theorem backTypedSplit_eq (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) 
                  env := (Recheck.backendConfig cfg l root c).env } : Backend.Config) =
       Recheck.backendConfig cfg l root c := by
     cases hbc : Recheck.backendConfig cfg l root c with
-    | mk layouts order reps provenance env layoutOpts =>
+    | mk layouts order reps provenance env layoutOpts isa =>
         have hl : layouts = some c.frames := by
           have := congrArg Backend.Config.layouts hbc; simpa [Recheck.backendConfig] using this.symm
         have ho : order = some c.order := by
           have := congrArg Backend.Config.order hbc; simpa [Recheck.backendConfig] using this.symm
         have hlo : layoutOpts = { relaxShort := true, alignLoops := true } := by
           have := congrArg Backend.Config.layoutOpts hbc; simpa [Recheck.backendConfig, Rt.Lowered.config] using this.symm
-        subst hl; subst ho; subst hlo; rfl
+        have hi : isa = none := by
+          have := congrArg Backend.Config.isa hbc; simpa [Recheck.backendConfig, Rt.Lowered.config] using this.symm
+        subst hl; subst ho; subst hlo; subst hi; rfl
   have henv : (Recheck.backendConfig cfg l root c).env = Recheck.replayEnv cfg c := rfl
   rw [hcfg, henv]
   cases Xv.Select.select l.program with
@@ -1535,9 +1542,15 @@ theorem backTypedSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
     (backTypedSplitMemo memo cfg l root c).1 = Recheck.backTyped cfg l root c ∧
     (backTypedSplitMemo memo cfg l root c).2.Valid := by
   unfold backTypedSplitMemo
+  cases hi : cfg.isa
+  case some => exact ⟨rfl, hm⟩
+  dsimp only
   have h := backHalfSplitMemo_eq hm l.program c.alloc c.frames c.order
     (Recheck.backendConfig cfg l root c).reps (Recheck.backendConfig cfg l root c).env ofBackendClean
-  exact ⟨h.1.trans (backTypedSplit_eq cfg l root c), h.2⟩
+  have e := backTypedSplit_eq cfg l root c
+  unfold backTypedSplit at e
+  rw [hi] at e
+  exact ⟨h.1.trans e, h.2⟩
 
 /-- `runTypedSplit` agrees identically with `Recheck.runTyped`. -/
 theorem runTypedSplit_eq (cfg : Config) (P : Src.Program) (c : Cert) :
@@ -1755,10 +1768,10 @@ end SoundnessCorollaries
 private theorem backendConfig_reconstruct (bcfg : Backend.Config)
     (frames : List Xv.Stacking.FrameLayout) (order : X86.Layout.Order)
     (hl : bcfg.layouts = some frames) (ho : bcfg.order = some order)
-    (hlo : bcfg.layoutOpts = { relaxShort := true, alignLoops := true }) :
+    (hlo : bcfg.layoutOpts = { relaxShort := true, alignLoops := true }) (hi : bcfg.isa = none) :
     ({ layouts := some frames, order := some order, reps := bcfg.reps,
        provenance := bcfg.provenance, env := bcfg.env } : Backend.Config) = bcfg := by
-  cases bcfg; simp only at hl ho hlo; subst hl; subst ho; subst hlo; rfl
+  cases bcfg; simp only at hl ho hlo hi; subst hl; subst ho; subst hlo; subst hi; rfl
 
 private theorem backHalf_bind_flat {α : Type} (lir : Lir.Program) (alloc : List Xv.Alloc.Output)
     (bcfg : Backend.Config) (onBackendErr : Backend.Error → Err)
@@ -1795,7 +1808,12 @@ private theorem backHalf_bind_flat {α : Type} (lir : Lir.Program) (alloc : List
 /-- Exact equality of `runOptSplit` with `Recheck.OptReplay.runOpt`. -/
 theorem runOptSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.OptReplayCert) :
     runOptSplit cfg P cert = OptReplay.runOpt cfg P cert := by
-  unfold runOptSplit OptReplay.runOpt
+  unfold runOptSplit
+  cases hi : cfg.isa
+  case some => rfl
+  dsimp only
+  unfold OptReplay.runOpt
+  rw [hi]
   cases Recheck.runLir cfg P cert.base with
   | error _ => rfl
   | ok f =>
@@ -1811,7 +1829,7 @@ theorem runOptSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.OptRep
             bcfg.reps bcfg.env bcfg.provenance Err.ofBackend
           have hcfg : ({ layouts := some cert.base.frames, order := some cert.base.order,
                          reps := bcfg.reps, provenance := bcfg.provenance, env := bcfg.env } : Backend.Config) = bcfg :=
-            backendConfig_reconstruct bcfg cert.base.frames cert.base.order rfl rfl rfl
+            backendConfig_reconstruct bcfg cert.base.frames cert.base.order rfl rfl rfl rfl
           rw [hb, hcfg]
           exact backHalf_bind_flat compactLir cert.base.alloc bcfg Err.ofBackend _
 
@@ -1821,8 +1839,13 @@ theorem runOptSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
     (runOptSplitMemo memo cfg P cert).1 = OptReplay.runOpt cfg P cert ∧
     (runOptSplitMemo memo cfg P cert).2.Valid := by
   unfold runOptSplitMemo
+  cases hi : cfg.isa
+  case some => exact ⟨rfl, hm⟩
+  dsimp only
   rw [← runOptSplit_eq]
   unfold runOptSplit
+  rw [hi]
+  dsimp only
   cases Recheck.runLir cfg P cert.base with
   | error _ => exact ⟨rfl, hm⟩
   | ok f =>
@@ -1841,7 +1864,12 @@ theorem runOptSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
 /-- Exact equality of `runOptRcSplit` with `Recheck.OptReplay.runOptRc`. -/
 theorem runOptRcSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOptReplayCert) :
     runOptRcSplit cfg P cert = OptReplay.runOptRc cfg P cert := by
-  unfold runOptRcSplit OptReplay.runOptRc
+  unfold runOptRcSplit
+  cases hi : cfg.isa
+  case some => rfl
+  dsimp only
+  unfold OptReplay.runOptRc
+  rw [hi]
   cases RcReplay.runFrontUnified cfg P cert.rc with
   | error _ => rfl
   | ok f =>
@@ -1857,7 +1885,7 @@ theorem runOptRcSplit_eq (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOp
             bcfg.reps bcfg.env bcfg.provenance Err.ofBackend
           have hcfg : ({ layouts := some cert.rc.base.frames, order := some cert.rc.base.order,
                          reps := bcfg.reps, provenance := bcfg.provenance, env := bcfg.env } : Backend.Config) = bcfg :=
-            backendConfig_reconstruct bcfg cert.rc.base.frames cert.rc.base.order rfl rfl rfl
+            backendConfig_reconstruct bcfg cert.rc.base.frames cert.rc.base.order rfl rfl rfl rfl
           rw [hb, hcfg]
           exact backHalf_bind_flat compactLir cert.rc.base.alloc bcfg Err.ofBackend _
 
@@ -1867,8 +1895,13 @@ theorem runOptRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
     (runOptRcSplitMemo memo cfg P cert).1 = OptReplay.runOptRc cfg P cert ∧
     (runOptRcSplitMemo memo cfg P cert).2.Valid := by
   unfold runOptRcSplitMemo
+  cases hi : cfg.isa
+  case some => exact ⟨rfl, hm⟩
+  dsimp only
   rw [← runOptRcSplit_eq]
   unfold runOptRcSplit
+  rw [hi]
+  dsimp only
   cases RcReplay.runFrontUnified cfg P cert.rc with
   | error _ => exact ⟨rfl, hm⟩
   | ok f =>
@@ -1901,7 +1934,7 @@ theorem runRcSplit_eq (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
         f.reps rcEnv bcfg.provenance Err.ofBackend
       have hcfg : ({ layouts := some c.base.frames, order := some c.base.order,
                      reps := f.reps, provenance := bcfg.provenance, env := rcEnv } : Backend.Config) = bcfg :=
-        backendConfig_reconstruct bcfg c.base.frames c.base.order rfl rfl rfl
+        backendConfig_reconstruct bcfg c.base.frames c.base.order rfl rfl rfl rfl
       unfold RcReplay.backTyped
       rw [hb, hcfg]
 
@@ -1943,7 +1976,7 @@ theorem runRcUnifiedSplit_eq (cfg : Config) (P : Src.Program) (c : RcReplay.Cert
         f.reps rcEnv bcfg.provenance Err.ofBackend
       have hcfg : ({ layouts := some c.base.frames, order := some c.base.order,
                      reps := f.reps, provenance := bcfg.provenance, env := rcEnv } : Backend.Config) = bcfg :=
-        backendConfig_reconstruct bcfg c.base.frames c.base.order rfl rfl rfl
+        backendConfig_reconstruct bcfg c.base.frames c.base.order rfl rfl rfl rfl
       rw [hb, hcfg]
       exact backHalf_bind_flat f.lowered.program c.base.alloc bcfg Err.ofBackend _
 

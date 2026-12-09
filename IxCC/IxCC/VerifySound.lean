@@ -105,26 +105,50 @@ def Replayed.policyTier : Replayed → Nat
   | .opt _ _ => 0
   | .rcOpt _ _ => 1
 
+/-- The ISA admission gate on a replay: `some rep` exactly when the replayed program's every
+instruction is admitted by the verifier's target `cfg.isa` (always, when no target is named).
+The gate is recomputed from the replayed program, so a certificate whose routes the selection
+target does not reach is refused rather than trusted. -/
+def Replayed.gate (cfg : Recheck.Config) (rep : Replayed) : Option Replayed :=
+  if Xv.Select.programAllowsIsa cfg.isa rep.artifact.backend.program then some rep else none
+
+theorem Replayed.gate_eq {cfg : Recheck.Config} {rep rep' : Replayed}
+    (h : Replayed.gate cfg rep = some rep') : rep' = rep := by
+  unfold Replayed.gate at h
+  split at h
+  · exact (Option.some.inj h).symm
+  · cases h
+
+theorem Replayed.gate_allows {cfg : Recheck.Config} {rep rep' : Replayed}
+    (h : Replayed.gate cfg rep = some rep') :
+    Xv.Select.programAllowsIsa cfg.isa rep'.artifact.backend.program = true := by
+  have e := Replayed.gate_eq h
+  subst e
+  unfold Replayed.gate at h
+  split at h
+  · assumption
+  · cases h
+
 /-- Single replay dispatching on `ZeroOrRcRawCert` (zero JSON, zero duplicate passes). The `--opt`
 certificates (IxMP lane R, E6) replay through `OptReplay.runOpt` and the algebraic
 `OptReplay.runOptRcRaw`: the certified `Lir.Opt.run` pipeline, then the certificate's optimised
-program checked by the proved validator (`checkOptCert`). -/
+program checked by the proved validator (`checkOptCert`). Every replay passes `Replayed.gate`. -/
 def replayOne (cfg : Recheck.Config) (P : Src.Program) : ZeroOrRcRawCert → Option Replayed
   | .zero c =>
     match Recheck.run cfg P c with
-    | .ok a => some (.zero c a)
+    | .ok a => Replayed.gate cfg (.zero c a)
     | .error _ => none
   | .plainRc c =>
     match Recheck.RcReplay.runRawFull cfg P c with
-    | .ok full => some (.plainRc c full)
+    | .ok full => Replayed.gate cfg (.plainRc c full)
     | .error _ => none
   | .opt c =>
     match Recheck.OptReplay.runOpt cfg P c with
-    | .ok a => some (.opt c a)
+    | .ok a => Replayed.gate cfg (.opt c a)
     | .error _ => none
   | .rcOpt c =>
     match Recheck.OptReplay.runOptRcRaw cfg P c with
-    | .ok a => some (.rcOpt c a)
+    | .ok a => Replayed.gate cfg (.rcOpt c a)
     | .error _ => none
 
 /-! ## Zero-`String` kernel-reducible executable rebuild (`buildExeK`) -/
@@ -309,8 +333,8 @@ theorem replayOne_zero {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cer
   cases hrun : Recheck.run cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the algebraic plain-RC case. -/
 theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
@@ -321,8 +345,8 @@ theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.RcReplay.runRawFull cfg P c with
   | error e => simp [hrun] at h
   | ok full =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨full, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨full, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the immortal / zero-RC `--opt` case (IxMP lane R, E6). -/
 theorem replayOne_opt {cfg : Recheck.Config} {P : Src.Program}
@@ -333,8 +357,8 @@ theorem replayOne_opt {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.OptReplay.runOpt cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the plain-RC `--opt` case (IxMP lane R, E6): the
 algebraic replay, and the `runOptRc` replay of the proof-only JSON certificate it stands for. -/
@@ -347,8 +371,33 @@ theorem replayOne_rcOpt {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.OptReplay.runOptRcRaw cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, Replayed.gate_eq h⟩
+
+/-- **ISA admission of every accepted replay**: whatever `replayOne` returns runs only
+instructions the verifier's target `cfg.isa` admits. With `cfg.isa = some .base`, an artifact
+selected for `.v3` (any `mulx`/`rorx`/`shlx`/`shrx`/`sarx`/`adcx`/`adox` row) is refused. -/
+theorem replayOne_isa {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {rep : Replayed} (h : replayOne cfg P cert = some rep) :
+    Xv.Select.programAllowsIsa cfg.isa rep.artifact.backend.program = true := by
+  unfold replayOne at h
+  cases cert with
+  | zero c =>
+    cases hrun : Recheck.run cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
+  | plainRc c =>
+    cases hrun : Recheck.RcReplay.runRawFull cfg P c with
+    | error e => simp [hrun] at h
+    | ok full => simp only [hrun] at h; exact Replayed.gate_allows h
+  | opt c =>
+    cases hrun : Recheck.OptReplay.runOpt cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
+  | rcOpt c =>
+    cases hrun : Recheck.OptReplay.runOptRcRaw cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
 
 /-- **Shipped-file production core verifier**: checks exact deterministic
 `.ix.cert` trailer assembly (`X86.Exe.Cert.checkTrailer core payload shipped`)

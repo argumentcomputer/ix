@@ -1,4 +1,5 @@
 import IxCC.Xv.Syntax
+import IxCC.X86.Basic
 
 /-!
 # Target ISA gating for instruction selection (`Xv.Select.IsaTarget`)
@@ -76,7 +77,38 @@ theorem mulWideOp_base_isBase : IsaTarget.base.mulWideOp.isBase = true := rfl
 theorem mulWideOp_allows (t : IsaTarget) : t.allowsOp t.mulWideOp = true := by
   cases t <;> rfl
 
+/-! ### Admission of a typed x86 program
+
+The checker's gate on what a replay laid out: every table row of the typed
+program is admitted by the target, including the rows `vec`/`vec16` lower to
+and the flag producer of each branch. -/
+
+/-- Whether every row of a typed x86 instruction is admitted by `t`. -/
+def instrAllows (t : IsaTarget) : X86.Instr → Bool
+  | .op o _ => t.allowsOp o
+  | .fused p _ c _ => t.allowsOp p && t.allowsOp c
+  | .chain first rest => t.allowsOp first.1 && rest.all fun r => t.allowsOp r.1
+  | .call _ | .callRuntime _ | .unwind _ => true
+
+/-- Whether every row of a typed x86 block, its branch's flag producer
+included, is admitted by `t`. -/
+def blockAllows (t : IsaTarget) (b : X86.Block) : Bool :=
+  b.instructions.toList.all t.instrAllows &&
+    match b.terminator with
+    | .branch p .. => t.allowsOp p
+    | _ => true
+
+/-- Whether every row of a typed x86 program is admitted by `t`. -/
+def programAllows (t : IsaTarget) (p : X86.Program) : Bool :=
+  p.blocks.toList.all t.blockAllows
+
 end IsaTarget
+
+/-- The checker's admission of a typed x86 program for an optional target: no
+constraint when none is named. -/
+def programAllowsIsa : Option IsaTarget → X86.Program → Bool
+  | none, _ => true
+  | some t, p => t.programAllows p
 
 /-- Whether every `X86.Op` inside an Xv instruction is admitted by `t`. -/
 def instAllowsIsa (t : IsaTarget) : Inst VReg → Bool

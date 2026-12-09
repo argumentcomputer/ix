@@ -482,7 +482,8 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
               | some root =>
                 if CompileClaim.checkImmortalRoot a.src root &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some a.backend.encoded.text.size
                 else none
               | none => none
@@ -498,7 +499,8 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
                 if CompileClaim.checkImmortalRoot a.src root &&
                     (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some a.backend.encoded.text.size
                 else none
               | none => none
@@ -513,7 +515,8 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
               | some root =>
                 if CompileClaim.checkPlainRcRoot a.front.src root &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some a.backend.encoded.text.size
                 else none
               | none => none
@@ -576,7 +579,8 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
               | some root =>
                 if CompileClaim.checkImmortalRoot a.src root &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some (a.backend.encoded.text.size, a.backend.program)
                 else none
               | none => none
@@ -592,7 +596,8 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
                 if CompileClaim.checkImmortalRoot a.src root &&
                     (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some (a.backend.encoded.text.size, a.backend.program)
                 else none
               | none => none
@@ -607,7 +612,8 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
               | some root =>
                 if CompileClaim.checkPlainRcRoot a.front.src root &&
                     (root.params == sip.claim.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) then
+                    (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) &&
+                    Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program then
                   some (a.backend.encoded.text.size, a.backend.program)
                 else none
               | none => none

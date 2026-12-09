@@ -632,7 +632,7 @@ def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err 
   let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := optCompactBackendConfig cfg f cert.base gcMap
-  let xv ← (Xv.Select.select compactLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
   (Xv.Validate.program bcfg.env xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -782,7 +782,7 @@ def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
   let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f cert.rc.base gcMap
-  let xv ← (Xv.Select.select compactLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
   (Xv.Validate.program bcfg.env xv cert.rc.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.rc.base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -879,7 +879,7 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
-  let (xv, _) ← (Xv.Select.run compactLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer compactEnv xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
@@ -915,7 +915,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
-  let (xv, _) ← (Xv.Select.run compactLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer compactEnv xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
@@ -978,7 +978,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     if front.fir.hasArrPrim then { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
     else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
   let rcEnv := remapXlEnv gcMap rcEnv0
-  let (xv, _) ← (Xv.Select.run compactLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program

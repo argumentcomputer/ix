@@ -219,13 +219,18 @@ secret data.
 
 ## 6. Processor and ISA assumptions
 
-- **BMI2 can be required.** `Xv.Select.selectMulWide` (`IxCC/Xv/Select/Rules.lean`) emits
-  `mulx` unconditionally for every `mulWide64` limb operation. The BigNat runtime and the limb
-  primitives produce such operations. A file that contains `mulx` needs a BMI2 processor and
-  gets `SIGILL` without one.
+- **The default build assumes an x86-64-v3 processor.** Without `--isa`,
+  `Xv.Select.selectMulWide` (`IxCC/Xv/Select/Rules.lean`) emits `mulx` for every `mulWide64`
+  limb operation. The BigNat runtime and the limb primitives produce such operations. A file
+  that contains `mulx` needs a BMI2 processor and gets `SIGILL` without one.
+- **`--isa base|v3` binds a target on the `--opt` routes only.** `compile --isa base` selects
+  portable x86-64-v1 rows (`mul r/m64` for `mulx`). `compile` and `check-cert` with `--isa`
+  refuse a certificate whose replayed program runs an instruction the target does not admit
+  (`Xv.Select.programAllowsIsa`, also a conjunct of `CompileClaim.verifyProgram` and of the
+  `Ring0` checks). `--isa` is refused with `--no-opt`, `--bignat`, `--stdin` and
+  `--embed-cert`.
 - **The ISA is not recorded.** No ISA tier appears in the claim, the certificate or the
-  trailer, and the CLI has no `--isa` option. `IsaTarget.base` exists, but the default
-  selector does not use it.
+  trailer. `verify-exe` replays every executable with no target, so it never enforces one.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.

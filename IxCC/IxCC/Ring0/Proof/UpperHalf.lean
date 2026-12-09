@@ -1979,7 +1979,8 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (root.params == u.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == u.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.object == u.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa u.cfg.isa a.backend.program) <;> simp
         | zeroRc =>
           simp only
           cases hcert : Recheck.Cert.ofText u.certText with
@@ -1997,7 +1998,8 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                   (root.params == u.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == u.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.object == u.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa u.cfg.isa a.backend.program) <;> simp
         | plainRc =>
           simp only
           cases hcert : Recheck.RcReplay.Cert.ofText u.certText with
@@ -2014,7 +2016,8 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkPlainRcRoot a.front.src root &&
                   (root.params == u.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.backend.object == u.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.backend.object == u.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa u.cfg.isa a.backend.program) <;> simp
       · simp [htarget]
 
 /-- **Admitted Ring-0 Upper-Half SIP Read+Write Frame Theorem (`admittedRing0Sip_rw_frame`)**:

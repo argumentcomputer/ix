@@ -829,7 +829,7 @@ theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
           unfold checkImmortalRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -939,7 +939,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
+                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
                 unfold checkImmortalRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -1012,7 +1012,7 @@ theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩
+          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, -⟩
           unfold checkImmortalRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -1138,7 +1138,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩
+                rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, -⟩
                 unfold checkImmortalRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -1211,7 +1211,7 @@ theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
         | none => simp [hahead] at hver
         | some root =>
           simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
           unfold checkPlainRcRoot at hrootOk
           rw [Bool.and_eq_true] at hrootOk
           rcases hrootOk with ⟨hnatParams, htySome⟩
@@ -1328,7 +1328,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
               | none => simp [hahead] at hver
               | some root =>
                 simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-                rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
+                rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, -⟩
                 unfold checkPlainRcRoot at hrootOk
                 rw [Bool.and_eq_true] at hrootOk
                 rcases hrootOk with ⟨hnatParams, htySome⟩

@@ -19,7 +19,7 @@ import IxCC.X86.BlockSharing
 `Backend.compile` takes a Lir program to a checked ELF object:
 
 ```text
-Lir ─Select.run→ Xv ─Alloc.run (linear scan, validated; all-slots fallback)→ Xl
+Lir ─Select.runFor cfg.isa→ Xv ─Alloc.run (linear scan, validated; all-slots fallback)→ Xl
     ─stacking (FrameLayout per function, checked)→ X86 ─tunnel→ ─order (checked)→ ─linearize→
     ─Program.check→ E1 bytes ─Stream.encode (E2 check)→ ─ELF.writeChecked→ object
 ```
@@ -51,6 +51,9 @@ structure Config where
   env : Xl.Env := {}
   /-- Code-layout optimization controls (`relaxShort` and 16-byte `alignLoops` enabled by default). -/
   layoutOpts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true }
+  /-- The target ISA selection rewrites for (`Select.runFor`); `none` is `Select.run`'s
+  selection. -/
+  isa : Option Select.IsaTarget := none
 
 inductive Error where
   | select (why : String)
@@ -178,7 +181,7 @@ def emit (p : LProgram) (cfg : Config) : Except Error Artifact := do
 /-- Lir to an ELF object: selection, the given allocator, then `emit`. -/
 def compileWith (alloc : VProgram → Except String LProgram) (p : Lir.Program) (cfg : Config) :
     Except Error Artifact := do
-  let (xv, _) ← (Select.run p).mapError fun e => .select s!"{e.form}: {e.reason}"
+  let (xv, _) ← (Select.runFor cfg.isa p).mapError fun e => .select s!"{e.form}: {e.reason}"
   let xl ← (alloc xv).mapError .alloc
   emit xl cfg
 

@@ -133,6 +133,56 @@ def select (p : Lir.Program) : Except Error VProgram := do
   let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
   return Vec16.optProgram { funcs := funcs.toArray, main := p.main }
 
+/-! ## Target ISA
+
+`select` is the selection every certified route replays when no target is
+named. It is neither `.base` nor `.v3`: its rules emit BMI2 `mulx` for every
+widening multiply and portable rows otherwise. A named target rewrites the
+selected program instruction by instruction, so the rewritten program
+simulates the selected one with the identity clock
+(`Select.Proof.retarget_sim`):
+
+- `.base`: `mulx` becomes `mul r/m64` (`demoteMulxInst`), so every row the
+  rules emit is portable x86-64-v1;
+- `.v3`: variable 32/64-bit shifts and constant rotates become BMI2
+  `shlx`/`shrx`/`sarx`/`rorx` (`upgradeBmi2Inst`), then adjacent independent
+  carry chains fuse into ADX `adcx`/`adox` chains (`CarryChain.optAdxBody`).
+
+The rewrites map over lists, not `Array.map`, so the recheck path stays
+kernel-evaluable. -/
+
+/-- The instruction rewrite of a target. -/
+def retargetInst : IsaTarget → Inst VReg → Inst VReg
+  | .base => demoteMulxInst
+  | .v3 => upgradeBmi2Inst
+
+def retargetBlock (t : IsaTarget) (b : Block VReg) : Block VReg :=
+  { b with body := (b.body.toList.map (retargetInst t)).toArray }
+
+/-- ADX dual-carry fusion of every block of a function (`CarryChain.optAdxFunc`). -/
+def adxFunc (f : Func VReg) : Func VReg :=
+  if !CarryChain.hasChainCandidate f then f
+  else { f with blocks := (f.blocks.toList.map fun b =>
+    { b with body := (CarryChain.optAdxBody b.body.toList).toArray }).toArray }
+
+def retargetFunc : IsaTarget → Func VReg → Func VReg
+  | .base, f => { f with blocks := (f.blocks.toList.map (retargetBlock .base)).toArray }
+  | .v3, f => adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .v3)).toArray }
+
+/-- Rewrite a selected program for target `t`. -/
+def retarget (t : IsaTarget) (p : VProgram) : VProgram :=
+  { p with funcs := (p.funcs.toList.map (retargetFunc t)).toArray }
+
+/-- Selection for an optional target: `select` itself when none is named. -/
+def selectFor : Option IsaTarget → Lir.Program → Except Error VProgram
+  | none, p => select p
+  | some t, p => (select p).map (retarget t)
+
+/-- `run` for an optional target, with `run`'s firing statistics. -/
+def runFor : Option IsaTarget → Lir.Program → Except Error (VProgram × Std.TreeMap String Nat compare)
+  | none, p => run p
+  | some t, p => (run p).map fun (q, fired) => (retarget t q, fired)
+
 /-- The rule names `run` reports, in table order. -/
 def ruleNames : List String :=
   ["br", "cmp.rr", "cmp.imm8", "cmp.imm32", "cmp.swap", "cmp.testSelf",

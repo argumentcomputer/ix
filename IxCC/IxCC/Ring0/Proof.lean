@@ -1193,7 +1193,8 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program) <;> simp
         | zeroRc =>
           simp only
           cases hcert : Recheck.Cert.ofText sip.certText with
@@ -1211,7 +1212,8 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program) <;> simp
         | plainRc =>
           simp only
           cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
@@ -1228,7 +1230,8 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkPlainRcRoot a.front.src root &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash)) <;> simp
+                  (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.isa a.backend.program) <;> simp
       · simp [htarget]
 
 /-- **End-to-End Ring-0 Certified-Compilation Admission Theorem (`verifyRing0Sip_sound`)**:

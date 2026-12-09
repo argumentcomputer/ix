@@ -142,4 +142,26 @@ theorem xl_func {p : Lir.Program} {q : VProgram} {env : Xl.Env} {outs : List All
   obtain ⟨xf, hxf, hc', hp'⟩ := validate_func hv hvf
   exact ⟨xf, hxf, hc'.trans hc, hp'.trans (by rw [hp])⟩
 
+/-- Selection for a target keeps each function's convention and parameters. -/
+theorem selectFor_func {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram}
+    (h : Select.selectFor isa p = .ok q) {g : Lir.FunId} {f : Lir.Func} (hf : p.funcs[g]? = some f) :
+    ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
+  obtain ⟨q₀, hs, rfl⟩ := Select.Proof.selectFor_spec h
+  obtain ⟨vf₀, hvf₀, hc, hp⟩ := select_func hs hf
+  cases isa with
+  | none => exact ⟨vf₀, hvf₀, hc, hp⟩
+  | some t =>
+    refine ⟨Select.retargetFunc t vf₀, ?_, (Select.Proof.retargetFunc_conv t vf₀).trans hc,
+      (Select.Proof.retargetFunc_params t vf₀).trans hp⟩
+    simp [Select.Proof.retargetOpt, Select.Proof.retarget_getElem?, hvf₀]
+
+/-- `xl_func` for selection for a target (`Select.selectFor`). -/
+theorem xl_funcFor {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram} {env : Xl.Env}
+    {outs : List Alloc.Output} {l : LProgram}
+    (hs : Select.selectFor isa p = .ok q) (hv : Validate.run env q outs = .ok l) {g : Lir.FunId} {f : Lir.Func}
+    (hf : p.funcs[g]? = some f) : ∃ xf, l.funcs[g]? = some xf ∧ xf.conv = f.conv ∧ xf.params.length = f.params.length := by
+  obtain ⟨vf, hvf, hc, hp⟩ := selectFor_func hs hf
+  obtain ⟨xf, hxf, hc', hp'⟩ := validate_func hv hvf
+  exact ⟨xf, hxf, hc'.trans hc, hp'.trans (by rw [hp])⟩
+
 end IxCC.Backend

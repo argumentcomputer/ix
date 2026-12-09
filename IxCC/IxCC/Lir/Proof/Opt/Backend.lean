@@ -36,7 +36,7 @@ same value relation (`Lifted StackFinal`) and composed clock map
 theorem compileOpt_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -57,7 +57,7 @@ theorem compileOpt_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact}
 theorem compileOpt_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -77,7 +77,7 @@ theorem compileOpt_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact
 theorem compileOpt_tsim_main {Env E : Type} {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -97,7 +97,7 @@ theorem compileWithOptCert_sim_main {cert p : Lir.Program} {cfg : Config} {art :
     (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -123,7 +123,7 @@ theorem compileWithOptCert_refines_main {cert p : Lir.Program} {cfg : Config} {a
     (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -144,7 +144,7 @@ theorem compileWithOptCert_tsim_main {Env E : Type} {cert p : Lir.Program} {cfg 
     {art : Artifact} (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)

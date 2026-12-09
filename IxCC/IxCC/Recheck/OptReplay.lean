@@ -153,7 +153,7 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
     {bcfg : Backend.Config} {art : Backend.Artifact} {g : Lir.FunId} {f : Xv.Func Xv.Loc}
     {sym : String}
     (ho : checkOptCert p optLir optPlan = .ok q)
-    (hs : Xv.Select.select q = .ok xv)
+    {isa : Option Xv.Select.IsaTarget} (hs : Xv.Select.selectFor isa q = .ok xv)
     (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
     (he : Backend.emit xl bcfg = .ok art)
     (hapart : Backend.SymbolsApart art)
@@ -167,7 +167,7 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
       (fun k => Lir.eval { p with main := g } k args mem ctx)
       (call art.object sym base core₀ flags) := by
   have h1 := checkOptCert_sim_at ho g args mem ctx
-  have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
+  have h2 := Backend.call_sim_exportFor hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
 private theorem program_main_lt_of_wellFormed {p : Lir.Program}
@@ -218,7 +218,7 @@ theorem call_sim_export_opt_run {p optLir q : Lir.Program} {optPlan : Option Lir
     {sym : String}
     (ho : checkOptCert (Lir.Opt.run p) optLir optPlan = .ok q)
     (hg : g < p.funcs.size)
-    (hs : Xv.Select.select q = .ok xv)
+    {isa : Option Xv.Select.IsaTarget} (hs : Xv.Select.selectFor isa q = .ok xv)
     (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
     (he : Backend.emit xl bcfg = .ok art)
     (hapart : Backend.SymbolsApart art)
@@ -233,7 +233,7 @@ theorem call_sim_export_opt_run {p optLir q : Lir.Program} {optPlan : Option Lir
       (fun k => Lir.eval { p with main := g } k args mem ctx)
       (call art.object sym base core₀ flags) := by
   have h1 := checkOptCert_run_sim_at ho hg args mem ctx
-  have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
+  have h2 := Backend.call_sim_exportFor hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
 /-- Composing `Lir.Opt.run` + `checkOptCert` + `Lir.Gc.compactExports` with selection,
@@ -248,7 +248,7 @@ theorem call_sim_export_opt_run_gc {p optLir q : Lir.Program} {optPlan : Option 
     (hG : q.funcs[g]? = some G)
     (hGconv : G.conv = .sysvExport sym)
     (hmap : (Lir.Gc.compactExports q).2[g]? = some (some g'))
-    (hs : Xv.Select.select (Lir.Gc.compactExports q).1 = .ok xv)
+    {isa : Option Xv.Select.IsaTarget} (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports q).1 = .ok xv)
     (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
     (he : Backend.emit xl bcfg = .ok art)
     (hapart : Backend.SymbolsApart art)
@@ -266,7 +266,7 @@ theorem call_sim_export_opt_run_gc {p optLir q : Lir.Program} {optPlan : Option 
   have hgc := Lir.Gc.compactExports_sim_sysvExport hG hGconv hmap args mem ctx
   have h12 := (h1.comp (Lir.eval_mono { (Lir.Gc.compactExports q).1 with main := g' } args mem ctx) hgc).mono
     fun _ _ ⟨_, heq1, heq2⟩ => heq1.trans heq2
-  have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
+  have h2 := Backend.call_sim_exportFor hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h12.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
 /-! ## Zero-RC / Immortal Certified `--opt` Replay Proofs -/
@@ -288,7 +288,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
     (h : runOpt cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
     checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
-    Xv.Select.select (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
+    Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
     Xv.Validate.run (optCompactBackendConfig cfg a.front cert.base (Lir.Gc.compactExports a.optLir).2).env
       a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optCompactBackendConfig cfg a.front cert.base (Lir.Gc.compactExports a.optLir).2) = .ok a.backend ∧
@@ -303,7 +303,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select (Lir.Gc.compactExports optLir).1 with
+      cases hs : Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports optLir).1 with
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
@@ -378,7 +378,7 @@ theorem runOpt_root {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a :
   have hGconv' : G.conv = .sysvExport sym := hGconv.trans hconv
   obtain ⟨fn', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv'
-  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hs hv hG'
+  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hs hv hG'
   refine ⟨fn', G, xf, hG, hGconv', hmap, hxf, hxc.trans hG'conv, ?_, ?_⟩
   · rw [hxp, hG'par, hGpar, hpar]
     show fd.params.length = ((a.front.cfg.fun? fn).map (·.params.length)).getD 0
@@ -402,7 +402,7 @@ theorem runOpt_init {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a :
   obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_run_func ho hinit
   obtain ⟨init', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv
-  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hs hv hG'
+  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hs hv hG'
   exact ⟨init', G, xf, hG, hGconv, hmap, hxf, hxc.trans hG'conv, by rw [hxp, hG'par, hGpar]; rfl⟩
 
 private def optEntryOf (a : OptArtifact) (r fn : Nat) : Rt.Entry :=
@@ -773,7 +773,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     (h : runOptRc cfg P cert = .ok a) :
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
     checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
-    Xv.Select.select (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
+    Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
     Xv.Validate.run (rcOptCompactBackendConfig cfg a.front cert.rc.base (Lir.Gc.compactExports a.optLir).2).env
       a.xv cert.rc.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (rcOptCompactBackendConfig cfg a.front cert.rc.base (Lir.Gc.compactExports a.optLir).2) = .ok a.backend ∧
@@ -788,7 +788,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select (Lir.Gc.compactExports optLir).1 with
+      cases hs : Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports optLir).1 with
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
@@ -863,7 +863,7 @@ theorem runOptRc_root {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
   have hGconv' : G.conv = .sysvExport symbol := hGconv.trans convention
   obtain ⟨fn', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv'
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG'
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor hs hv hG'
   refine ⟨fn', G, xf, hG, hGconv', hmap, xfLookup, xfConv.trans hG'conv, ?_, notInit, notDrop, ?_⟩
   · rw [xfParams, hG'par, hGpar, params]
     simp [Recheck.cfgParams, fdLookup]
@@ -890,7 +890,7 @@ theorem runOptRc_init {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
   have hGconv' : G.conv = .sysvExport Rt.Procs.initSymbol := hGconv.trans convention
   obtain ⟨init', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv'
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG'
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor hs hv hG'
   refine ⟨init', G, xf, hG, hGconv', hmap, xfLookup, xfConv.trans hG'conv, by rw [xfParams, hG'par, hGpar, params], ?_⟩
   change Lir.Gc.remapReps (Lir.Gc.compactExports a.optLir).2
     (rcOptBackendConfig cfg a.front cert.rc.base).reps init' = some [.word, .word]
@@ -1254,7 +1254,7 @@ theorem runOpt_roots {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select (Lir.Gc.compactExports optLir).1 with
+      cases hs : Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports optLir).1 with
       | error _ => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
@@ -1298,7 +1298,7 @@ theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select (Lir.Gc.compactExports optLir).1 with
+      cases hs : Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports optLir).1 with
       | error _ => simp [hs] at h
       | ok xv =>
         simp only [hs] at h

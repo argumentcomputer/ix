@@ -578,20 +578,29 @@ def ofBackendClean : Backend.Error → Err
 
 /-! ## Top-level split & memoized recheck drivers -/
 
-/-- Split twin of `Recheck.backTyped`. -/
+/-- Split twin of `Recheck.backTyped`. The per-function split selects with
+`Xv.Select.select`, so a named target (`cfg.isa`) runs `Recheck.backTyped`
+itself. -/
 def backTypedSplit (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) :=
-  let bcfg := Recheck.backendConfig cfg l root c
-  backHalfSplit l.program c.alloc c.frames c.order bcfg.reps bcfg.env ofBackendClean
+  match cfg.isa with
+  | some _ => Recheck.backTyped cfg l root c
+  | none =>
+    let bcfg := Recheck.backendConfig cfg l root c
+    backHalfSplit l.program c.alloc c.frames c.order bcfg.reps bcfg.env ofBackendClean
 
-/-- Memoized split twin of `Recheck.backTyped`. -/
+/-- Memoized split twin of `Recheck.backTyped` (`Recheck.backTyped` itself, the
+memo unchanged, for a named target). -/
 def backTypedSplitMemo (memo : FuncMemo) (cfg : Config) (l : Rt.Lowered)
     (root : Ixon.Address) (c : Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) × FuncMemo :=
-  let bcfg := Recheck.backendConfig cfg l root c
-  backHalfSplitMemo memo l.program c.alloc c.frames c.order bcfg.reps bcfg.env ofBackendClean
+  match cfg.isa with
+  | some _ => (Recheck.backTyped cfg l root c, memo)
+  | none =>
+    let bcfg := Recheck.backendConfig cfg l root c
+    backHalfSplitMemo memo l.program c.alloc c.frames c.order bcfg.reps bcfg.env ofBackendClean
 
 /-- Split twin of `Recheck.runTyped`. -/
 def runTypedSplit (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Typed := do
@@ -651,95 +660,109 @@ def runSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program) (c : Cert) :
 
 /-! ## Split & memoized drivers for `--opt` (`OptReplay`) and plain-RC (`RcReplay`) -/
 
-/-- Split twin of `Recheck.OptReplay.runOpt`. -/
+/-- Split twin of `Recheck.OptReplay.runOpt` (`runOpt` itself for a named target, whose
+selection the per-function split does not run). -/
 def runOptSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.OptReplayCert) :
-    Except Err OptReplay.OptArtifact := do
-  let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
-  let (compactLir, gcMap) := Lir.Gc.compactExports optLir
-  let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
-  let (xv, xl, stacked, program, exports) ←
-    backHalfSplit compactLir cert.base.alloc cert.base.frames cert.base.order bcfg.reps bcfg.env
-      Err.ofBackend
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports
-    (OptReplay.optProvenance cfg f)).mapError Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.exports.zip f.lowered.roots))
-  let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
-  pure { front := f, optLir, xv, xl, backend, roots }
+    Except Err OptReplay.OptArtifact :=
+  match cfg.isa with
+  | some _ => OptReplay.runOpt cfg P cert
+  | none => do
+    let f ← Recheck.runLir cfg P cert.base
+    let structLir := Lir.Opt.run f.lowered.program
+    let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
+    let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+    let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
+    let (xv, xl, stacked, program, exports) ←
+      backHalfSplit compactLir cert.base.alloc cert.base.frames cert.base.order bcfg.reps bcfg.env
+        Err.ofBackend
+    Recheck.checkSymbols stacked.exports
+    let backend ← (Backend.finish xl.main stacked program exports
+      (OptReplay.optProvenance cfg f)).mapError Err.ofBackend
+    let rows := (List.range f.src.roots.length).zip
+      (f.src.roots.zip (f.cfg.exports.zip f.lowered.roots))
+    let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
+    pure { front := f, optLir, xv, xl, backend, roots }
 
-/-- Memoized split twin of `Recheck.OptReplay.runOpt`. -/
+/-- Memoized split twin of `Recheck.OptReplay.runOpt` (`runOpt` itself for a named target). -/
 def runOptSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
     (cert : OptReplay.OptReplayCert) : Except Err OptReplay.OptArtifact × FuncMemo :=
-  match Recheck.runLir cfg P cert.base with
-  | .error e => (.error e, memo)
-  | .ok f =>
-      let structLir := Lir.Opt.run f.lowered.program
-      match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
-      | .error e => (.error e, memo)
-      | .ok optLir =>
-          let (compactLir, gcMap) := Lir.Gc.compactExports optLir
-          let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
-          let (res, memo') :=
-            backHalfSplitMemo memo compactLir cert.base.alloc cert.base.frames cert.base.order
-              bcfg.reps bcfg.env Err.ofBackend
-          let out : Except Err OptReplay.OptArtifact := do
-            let (xv, xl, stacked, program, exports) ← res
-            Recheck.checkSymbols stacked.exports
-            let backend ← (Backend.finish xl.main stacked program exports
-              (OptReplay.optProvenance cfg f)).mapError Err.ofBackend
-            let rows := (List.range f.src.roots.length).zip
-              (f.src.roots.zip (f.cfg.exports.zip f.lowered.roots))
-            let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
-            pure { front := f, optLir, xv, xl, backend, roots }
-          (out, memo')
+  match cfg.isa with
+  | some _ => (OptReplay.runOpt cfg P cert, memo)
+  | none =>
+    match Recheck.runLir cfg P cert.base with
+    | .error e => (.error e, memo)
+    | .ok f =>
+        let structLir := Lir.Opt.run f.lowered.program
+        match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
+        | .error e => (.error e, memo)
+        | .ok optLir =>
+            let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+            let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
+            let (res, memo') :=
+              backHalfSplitMemo memo compactLir cert.base.alloc cert.base.frames cert.base.order
+                bcfg.reps bcfg.env Err.ofBackend
+            let out : Except Err OptReplay.OptArtifact := do
+              let (xv, xl, stacked, program, exports) ← res
+              Recheck.checkSymbols stacked.exports
+              let backend ← (Backend.finish xl.main stacked program exports
+                (OptReplay.optProvenance cfg f)).mapError Err.ofBackend
+              let rows := (List.range f.src.roots.length).zip
+                (f.src.roots.zip (f.cfg.exports.zip f.lowered.roots))
+              let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
+              pure { front := f, optLir, xv, xl, backend, roots }
+            (out, memo')
 
-/-- Split twin of `Recheck.OptReplay.runOptRc`. -/
+/-- Split twin of `Recheck.OptReplay.runOptRc` (`runOptRc` itself for a named target). -/
 def runOptRcSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOptReplayCert) :
-    Except Err OptReplay.RcOptArtifact := do
-  let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
-  let (compactLir, gcMap) := Lir.Gc.compactExports optLir
-  let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
-  let (xv, xl, stacked, program, exports) ←
-    backHalfSplit compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
-      bcfg.reps bcfg.env Err.ofBackend
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports
-    (OptReplay.rcOptProvenance cfg f)).mapError Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
-  pure { front := f, optLir, xv, xl, backend, roots }
+    Except Err OptReplay.RcOptArtifact :=
+  match cfg.isa with
+  | some _ => OptReplay.runOptRc cfg P cert
+  | none => do
+    let f ← RcReplay.runFrontUnified cfg P cert.rc
+    let structLir := Lir.Opt.run f.lowered.program
+    let optLir ← OptReplay.checkOptCert structLir cert.optLir cert.optPlan
+    let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+    let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
+    let (xv, xl, stacked, program, exports) ←
+      backHalfSplit compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+        bcfg.reps bcfg.env Err.ofBackend
+    Recheck.checkSymbols stacked.exports
+    let backend ← (Backend.finish xl.main stacked program exports
+      (OptReplay.rcOptProvenance cfg f)).mapError Err.ofBackend
+    let rows := (List.range f.src.roots.length).zip
+      (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
+    let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
+    pure { front := f, optLir, xv, xl, backend, roots }
 
-/-- Memoized split twin of `Recheck.OptReplay.runOptRc`. -/
+/-- Memoized split twin of `Recheck.OptReplay.runOptRc` (`runOptRc` itself for a named
+target). -/
 def runOptRcSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
     (cert : OptReplay.RcOptReplayCert) : Except Err OptReplay.RcOptArtifact × FuncMemo :=
-  match RcReplay.runFrontUnified cfg P cert.rc with
-  | .error e => (.error e, memo)
-  | .ok f =>
-      let structLir := Lir.Opt.run f.lowered.program
-      match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
-      | .error e => (.error e, memo)
-      | .ok optLir =>
-          let (compactLir, gcMap) := Lir.Gc.compactExports optLir
-          let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
-          let (res, memo') :=
-            backHalfSplitMemo memo compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
-              bcfg.reps bcfg.env Err.ofBackend
-          let out : Except Err OptReplay.RcOptArtifact := do
-            let (xv, xl, stacked, program, exports) ← res
-            Recheck.checkSymbols stacked.exports
-            let backend ← (Backend.finish xl.main stacked program exports
-              (OptReplay.rcOptProvenance cfg f)).mapError Err.ofBackend
-            let rows := (List.range f.src.roots.length).zip
-              (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-            let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
-            pure { front := f, optLir, xv, xl, backend, roots }
-          (out, memo')
+  match cfg.isa with
+  | some _ => (OptReplay.runOptRc cfg P cert, memo)
+  | none =>
+    match RcReplay.runFrontUnified cfg P cert.rc with
+    | .error e => (.error e, memo)
+    | .ok f =>
+        let structLir := Lir.Opt.run f.lowered.program
+        match OptReplay.checkOptCert structLir cert.optLir cert.optPlan with
+        | .error e => (.error e, memo)
+        | .ok optLir =>
+            let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+            let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
+            let (res, memo') :=
+              backHalfSplitMemo memo compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
+                bcfg.reps bcfg.env Err.ofBackend
+            let out : Except Err OptReplay.RcOptArtifact := do
+              let (xv, xl, stacked, program, exports) ← res
+              Recheck.checkSymbols stacked.exports
+              let backend ← (Backend.finish xl.main stacked program exports
+                (OptReplay.rcOptProvenance cfg f)).mapError Err.ofBackend
+              let rows := (List.range f.src.roots.length).zip
+                (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
+              let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
+              pure { front := f, optLir, xv, xl, backend, roots }
+            (out, memo')
 
 /-- Split twin of `Recheck.RcReplay.run`. -/
 def runRcSplit (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :

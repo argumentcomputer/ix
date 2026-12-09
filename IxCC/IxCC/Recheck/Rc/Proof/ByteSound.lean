@@ -1315,7 +1315,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.front.lowered.init } a.front.lowered.repsBytes) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.repsBytes, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt_run ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
+  have hsim₀ := call_sim_export_opt_run (isa := none) ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
     [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret D.flags hinv₀ hD.retOut
   have hreps : mainReps { a.xl with main := fn } bcfg.reps = [.word] := by
     show mainReps { a.xl with main := fn } a.front.lowered.repsBytes = [.word]
@@ -1423,7 +1423,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
           { toEntryBase := hbase
             args := by rw [hreps, wrapperArgs_one_word]
             fit := by rw [hreps]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_opt_run ho hfnLt hs hv' he hapart hxf
+        have hsim₁ := (call_sim_export_opt_run (isa := none) ho hfnLt hs hv' he hapart hxf
             (hxfc.trans (hGfconv.trans hFconv)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -1833,7 +1833,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
     { toEntryBase := X86.Driver.entryBase_init hD _
       args := by rw [hrepsInit]; rfl
       fit := by rw [hrepsInit]; exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt_run ho hinitLt hsel hv' hemit hapart hxi
+  have hsim₀ := call_sim_export_opt_run (isa := none) ho hinitLt hsel hv' hemit hapart hxi
     (hxic.trans (hGiconv.trans hinitC)) [D.size, D.budget] D.lirMem D.ctx
     core₀ D.base D.ret D.flags hinv₀ hD.retOut
   cases hlay : layList D mem'.bytes bs with
@@ -1926,7 +1926,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
           { toEntryBase := hbase
             args := by rw [hrepsEntry, wrapperArgs_one_word]
             fit := by rw [hrepsEntry]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_opt_run ho hEntryLt hsel hv' hemit hapart hxf
+        have hsim₁ := (call_sim_export_opt_run (isa := none) ho hEntryLt hsel hv' hemit hapart hxf
             (hxfc.trans (hGfconv.trans hEntryC)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk

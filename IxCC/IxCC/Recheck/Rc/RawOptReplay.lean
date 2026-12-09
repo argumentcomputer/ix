@@ -44,7 +44,7 @@ def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (lir 
   let optLir ← checkOptCert structLir lir plan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f base gcMap
-  let xv ← (Xv.Select.select compactLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
   (Xv.Validate.program bcfg.env xv base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
