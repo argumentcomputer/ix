@@ -79,7 +79,38 @@ environment IxCK's reader read (`Ix.Kernel.Model`, `Ix.Kernel.Denotes`).
 - the single root of a plain (argv) or `--stdin` executable;
 - `Nat` parameters;
 - a result of type `Nat` or an enumeration, including `Bool` (`Ground.resTy`, `FoTy`);
-- policies `immortal`, `zeroRc` and `plainRc`, with or without `--opt`.
+- policies `immortal`, `zeroRc` and `plainRc`, with or without `--opt`;
+- programs whose source uses `Array` internally (the array route below).
+
+**The array route.** A plain executable whose program the scalar shape check refuses is checked
+on the array route instead, at both `grounded` and `shaped`. The status line and `verify-exe`
+say `trap-allowing`. A program the scalar shape check accepts never takes this route, and a
+program the scalar grounding refuses after its shape passed stays refused.
+
+| | Scalar route | Array route |
+|---|---|---|
+| Shape check | `checkArtifactShape` (`SrcShape.certOk`): `NeverWrong` | `checkArtifactShapeT` (`SrcShape.certOkT`): `NeverStuck` |
+| Grounding check | `groundShapeCheck`, `groundShapeCheckRc`, `groundShapeCheckRcFront` | `groundShapeCheckA`, `groundShapeCheckRcFrontA` (`IxCC/Ground/Pipeline.lean`; Route M + `Array` check) |
+| Verifier | `Exe.Cert.verifyExeBytesGrounded` | `Exe.Cert.verifyExeBytesGroundedT` |
+| Verifier decomposition | `verifyExeBytesGrounded_sound` | `verifyExeBytesGroundedT_sound` |
+| File theorem | `correctGroundedShipped_of_verifyExeBytesGrounded` | `correctGroundedShippedA_of_verifyExeBytesGroundedT` |
+| Grounding lemmas | `groundShapeCheck_sound`, ... | `groundShapeCheckSrcA_sound`, `GroundOkRAL.toS` (`IxCCCorrect/GroundArrayL.lean`) |
+| Shipped tiers | `tier1Clauses_of_outcomeR`, `Opt.tier12_shipped`, `RcOpt.tier12_shipped` | `tier12_shippedTS`, `Rc.tier12_shippedTS`, `Opt.tier12_shippedTS`, `RcOpt.tier12_shippedTS` |
+
+Both file theorems conclude the same `LayoutIs claim exe ∧ Tier1 claim envBytes exe ∧
+Tier2 claim exe`. The difference is in the runs they allow:
+
+- On the array route the source may **trap**: reach an empty recursor at a relevant major
+  premise, for example an `Array` index out of bounds or `panic!`.
+- The executable then reports the trap on standard error and exits with a nonzero status
+  (`PlainExeOutcomeT` = `PlainExeOutcome ∨ TrapReported`).
+- Such a run prints nothing beyond a prefix of a rendered answer and never exits 0, so it is one
+  of the failing runs `Tier1` already leaves unconstrained (§3). `Tier2` holds on it too.
+- A scalar-route executable never traps. An array-route executable may trap, but a trap is never
+  printed as an answer.
+
+`Compile.compileCertifiedGrounded_sound` does not cover the array route; on it, only the
+`--embed-cert` / `verify-exe` file theorem applies.
 
 ## 2. What falls back to shaped, and what shaped means
 
@@ -107,6 +138,11 @@ below it.
   - no kernel-meaning statement;
   - SrcEval's adequacy to the kernel is assumed, not proved;
   - the certificate is bound existentially (`SourceToday`, `IxCCCorrect/Today.lean`, weakness W1).
+- On the array route (`trap-allowing`), the verifier is `verifyExeBytesShapedT`
+  (`verifyExeBytesShapedT_sound_at`; `checkArtifactShapeT` gives `NeverStuck`), and the file
+  theorem is `IxCC.verifyExeBytesCertified_plain_trailer_sound_at` (`IxCC/Exe/Plain/OptTrap.lean`)
+  at shape mode `.array`: `PlainExeOutcomeT` against SrcEval, a trap reported rather than
+  printed, and `¬ Unspecified` and `Kept`.
 - For `--machine`, the theorem is `machine_shippedNoWrong_of_verifyExeBytesShaped` (same file).
 - With several roots, the file theorems speak about the claim's target (root 0). At compile
   time, `checkAllRootsShape` checks the shape of every root.
@@ -209,8 +245,8 @@ limits:
 
 | Level | Theorems |
 |---|---|
-| grounded | `Exe.Cert.verifyExeBytesGrounded_sound`, `correctGroundedShipped_of_verifyExeBytesGrounded` |
-| shaped | `verifyExeBytesShaped_sound_at`, `correctTodayShippedNoWrongAt_of_verifyExeBytesShaped` |
+| grounded | `Exe.Cert.verifyExeBytesGrounded_sound`, `correctGroundedShipped_of_verifyExeBytesGrounded`; arrays: `Exe.Cert.verifyExeBytesGroundedT_sound`, `correctGroundedShippedA_of_verifyExeBytesGroundedT` |
+| shaped | `verifyExeBytesShaped_sound_at`, `correctTodayShippedNoWrongAt_of_verifyExeBytesShaped`; arrays: `verifyExeBytesShapedT_sound_at` |
 | replay-only | `Exe.Cert.verifyExeBytes_sound_at` |
 
 `IxCC.verifyExeBytesCertified_sound_at` and `verifyExeBytesShapeChecked_sound_at`
