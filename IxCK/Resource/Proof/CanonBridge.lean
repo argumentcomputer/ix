@@ -845,14 +845,102 @@ private theorem Cls.beq_true_imp {a b : Cls} (h : (a == b) = true) : a = b := by
 private theorem Cls.beq_false_imp {a b : Cls} (h : (a == b) = false) : a ≠ b := by
   intro heq; subst heq; cases a <;> cases h
 
+/-- Unconditional positive soundness of `oIsIrrM`: preserves `CSOK` and `true` implies `IrrTypeA`. -/
+theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) :
+    ∀ (n d : Nat) (T : KExpr) (st st' : CState .anon) (b : Bool),
+      CSOK .verified env st → Expr.WScoped d T →
+      (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) n d T).run st = .ok (b, st') →
+      CSOK .verified env st' ∧ (b = true → IrrTypeA env d T) := by
+  intro n
+  induction n with
+  | zero =>
+    intro _ _ _ _ _ _ _ h
+    exact False.elim (OracleM_throw_elim h)
+  | succ n ih =>
+    intro d T st st' b hs hw h
+    let k := coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel
+    change (oIsIrrM k (n + 1) d T).run st = .ok (b, st') at h
+    unfold oIsIrrM at h
+    obtain ⟨oW, st1, hw1, h1⟩ := OracleM_bind_elim h
+    obtain ⟨hs1, hWspec⟩ := oWhnfM_sound henv fuel d hs hw hw1
+    cases oW with
+    | none =>
+      obtain ⟨rfl, rfl⟩ := OracleM_pure_elim h1
+      exact ⟨hs1, fun h => by cases h⟩
+    | some W =>
+      obtain ⟨hwW, hredW⟩ := hWspec W rfl
+      have hPost : ∀ (st1' : CState .anon), CSOK .verified env st1' →
+          (do
+            let tyOfW ← oInferM k d W
+            if let some S := tyOfW then
+              let sortOfW ← oWhnfM k d S
+              if let some (.sort u) := sortOfW then
+                match Level.isEquiv u .zero with
+                | some true => return true
+                | some false => return false
+                | none => throw "decline: the level comparison ran out of fuel"
+            return false : OracleM Bool).run st1' = .ok (b, st') →
+          CSOK .verified env st' ∧ (b = true → IrrTypeA env d T) := by
+        intro st1' hs1' hrem
+        obtain ⟨tyOfW, st2, hinf, hrem2⟩ := OracleM_bind_elim hrem
+        obtain ⟨hs2, hinfSpec⟩ := oInferM_sound henv fuel d hs1' hwW hinf
+        cases tyOfW with
+        | none =>
+          obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem2
+          exact ⟨hs2, fun h => by cases h⟩
+        | some S =>
+          obtain ⟨hwS, hinfA⟩ := hinfSpec S rfl
+          dsimp only at hrem2
+          obtain ⟨sortOfW, st3, hwSrun, hrem3⟩ := OracleM_bind_elim hrem2
+          obtain ⟨hs3, hsortSpec⟩ := oWhnfM_sound henv fuel d hs2 hwS hwSrun
+          cases sortOfW with
+          | none =>
+            obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem3
+            exact ⟨hs3, fun h => by cases h⟩
+          | some sw =>
+            cases sw with
+            | sort u =>
+              obtain ⟨_, hredSort⟩ := hsortSpec (.sort u) rfl
+              dsimp only at hrem3
+              cases heqv : Level.isEquiv u .zero with
+              | none =>
+                rw [heqv] at hrem3
+                obtain ⟨_, _, hth, _⟩ := OracleM_bind_elim hrem3
+                exact False.elim (OracleM_throw_elim hth)
+              | some b' =>
+                cases b' with
+                | true =>
+                  rw [heqv] at hrem3
+                  obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem3
+                  exact ⟨hs3, fun _ => .prop hredW hinfA hredSort (Ix.Kernel.Rules.isEquiv_zero_sound heqv)⟩
+                | false =>
+                  rw [heqv] at hrem3
+                  obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem3
+                  exact ⟨hs3, fun h => by cases h⟩
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrem3
+              exact ⟨hs3, fun h => by cases h⟩
+      cases W with
+      | sort u =>
+        obtain ⟨rfl, rfl⟩ := OracleM_pure_elim h1
+        exact ⟨hs1, fun _ => .sort hredW⟩
+      | forallE A B bm =>
+        simp only [Expr.WScoped] at hwW
+        have hwBody : Expr.WScoped (d + 1) (B.instantiate1 (.fvar d A)) :=
+          Expr.WScoped.instantiate1 hwW.1 0 hwW.2
+        obtain ⟨hs2, hirrB⟩ := ih (d + 1) _ st1 st' b hs1 hwBody h1
+        exact ⟨hs2, fun hb => .former hredW (hirrB hb)⟩
+      | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+        exact hPost st1 hs1 h1
+
 private theorem oTypeClassM_ind_sound {env : Env .anon} (henv : EnvWF env)
     {sh : Key .anon → Option (List CtorShape)} (hsh : ShapesWScoped sh)
     {K : Nat → KExpr → Prop} (fuel n : Nat)
     (hkeep : (∃ I cs, sh I = some cs) →
-      ∀ (path : List InstKey) (d : Nat) (T : KExpr) (st st' : CState .anon) (c : Cls),
+      ∀ (d : Nat) (T : KExpr) (st st' : CState .anon),
       CSOK .verified env st → Expr.WScoped d T →
-      (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) sh n path d T).run st
-        = .ok (c, st') → c ≠ .irr → K d T)
+      (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) n d T).run st
+        = .ok (false, st') → K d T)
     (ih : ∀ (path : List InstKey) (d : Nat) (T : KExpr) (st st' : CState .anon) (c : Cls),
       CSOK .verified env st → Expr.WScoped d T →
       (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) sh n path d T).run st
@@ -873,8 +961,7 @@ private theorem oTypeClassM_ind_sound {env : Env .anon} (henv : EnvWF env)
          let here : InstKey := (W.getAppFn, args.take ((cs.head?.map (·.nParams)).getD 0))
          if path.contains here then return .val
          let path := here :: path
-         let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := do
-           pure ((← oTypeClassM k sh n path d' A) == .irr)
+         let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := oIsIrrM k n d' A
          let mut fields : List (List (Nat × KExpr)) := []
          for c in cs do
            let some T' := instParams c.type (args.take c.nParams) | return .val
@@ -916,17 +1003,13 @@ private theorem oTypeClassM_ind_sound {env : Env .anon} (henv : EnvWF env)
       exact ⟨hs3, (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
     · let here : InstKey := (W.getAppFn, W.getAppArgs.take ((cs.head?.map (·.nParams)).getD 0))
       let path' : List InstKey := here :: path
-      let irrAt : Nat → KExpr → OracleM Bool := fun d' A => do
-        pure ((← oTypeClassM k sh n path' d' A) == .irr)
+      let irrAt : Nat → KExpr → OracleM Bool := fun d' A => oIsIrrM k n d' A
       have hirrAt : ∀ d' A stA stB b, CSOK .verified env stA → Expr.WScoped d' A →
           (irrAt d' A).run stA = .ok (b, stB) →
           CSOK .verified env stB ∧ (b = true → IrrTypeA env d' A) ∧ (b = false → K d' A) := by
         intro d' A stA stB b hsA hwA hrun
-        obtain ⟨cb, stM, htc, hpure⟩ := OracleM_bind_elim hrun
-        obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hpure
-        obtain ⟨hsM, hirrA, _, _⟩ := ih path' d' A stA stM cb hsA hwA htc
-        exact ⟨hsM, fun hbeq => hirrA (Cls.beq_true_imp hbeq),
-          fun hne => hkeep ⟨I, cs, hshI⟩ path' d' A stA stM cb hsA hwA htc (Cls.beq_false_imp hne)⟩
+        obtain ⟨hsB, hirrA⟩ := oIsIrrM_sound henv fuel n d' A stA stB b hsA hwA hrun
+        exact ⟨hsB, hirrA, fun hfalse => hkeep ⟨I, cs, hshI⟩ d' A stA stB hsA hwA (hfalse ▸ hrun)⟩
       obtain ⟨loopRes, st4, hloop, hpost⟩ := OracleM_bind_elim hind
       obtain ⟨hs4, hsomeV, hnoneV⟩ :=
         forIn_ctorShapes_sound (K := K) (WScoped_getAppArgs hwW) hirrAt cs [] st3 st4 loopRes hs3
@@ -1073,10 +1156,10 @@ private theorem oTypeClassM_head_sound {env : Env .anon} (henv : EnvWF env)
     {sh : Key .anon → Option (List CtorShape)} (hsh : ShapesWScoped sh)
     {K : Nat → KExpr → Prop} (fuel n : Nat)
     (hkeep : (∃ I cs, sh I = some cs) →
-      ∀ (path : List InstKey) (d : Nat) (T : KExpr) (st st' : CState .anon) (c : Cls),
+      ∀ (d : Nat) (T : KExpr) (st st' : CState .anon),
       CSOK .verified env st → Expr.WScoped d T →
-      (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) sh n path d T).run st
-        = .ok (c, st') → c ≠ .irr → K d T)
+      (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) n d T).run st
+        = .ok (false, st') → K d T)
     (ih : ∀ (path : List InstKey) (d : Nat) (T : KExpr) (st st' : CState .anon) (c : Cls),
       CSOK .verified env st → Expr.WScoped d T →
       (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) sh n path d T).run st
@@ -1098,8 +1181,7 @@ private theorem oTypeClassM_head_sound {env : Env .anon} (henv : EnvWF env)
            let here : InstKey := (W.getAppFn, args.take ((cs.head?.map (·.nParams)).getD 0))
            if path.contains here then return .val
            let path := here :: path
-           let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := do
-             pure ((← oTypeClassM k sh n path d' A) == .irr)
+           let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := oIsIrrM k n d' A
            let mut fields : List (List (Nat × KExpr)) := []
            for c in cs do
              let some T' := instParams c.type (args.take c.nParams) | return .val
@@ -1149,11 +1231,10 @@ theorem oTypeClassM_soundK {env : Env .anon} (henv : EnvWF env)
     {sh : Key .anon → Option (List CtorShape)} (hsh : ShapesWScoped sh)
     {K : Nat → KExpr → Prop} (fuel : Nat)
     (hkeep : (∃ I cs, sh I = some cs) →
-      ∀ (m : Nat) (path : List InstKey) (d : Nat) (T : KExpr)
-      (st st' : CState .anon) (c : Cls),
+      ∀ (m d : Nat) (T : KExpr) (st st' : CState .anon),
       CSOK .verified env st → Expr.WScoped d T →
-      (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) sh m path d T).run st
-        = .ok (c, st') → c ≠ .irr → K d T) :
+      (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel) m d T).run st
+        = .ok (false, st') → K d T) :
     ∀ (n : Nat) (path : List InstKey) (d : Nat) (T : KExpr)
       (st st' : CState .anon) (c : Cls),
       CSOK .verified env st → Expr.WScoped d T →
@@ -1199,8 +1280,7 @@ theorem oTypeClassM_soundK {env : Env .anon} (henv : EnvWF env)
               let here : InstKey := (W.getAppFn, args.take ((cs.head?.map (·.nParams)).getD 0))
               if path.contains here then return .val
               let path := here :: path
-              let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := do
-                pure ((← oTypeClassM k sh n path d' A) == .irr)
+              let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := oIsIrrM k n d' A
               let mut fields : List (List (Nat × KExpr)) := []
               for c in cs do
                 let some T' := instParams c.type (args.take c.nParams) | return .val
@@ -1273,27 +1353,15 @@ theorem oTypeClassM_soundK {env : Env .anon} (henv : EnvWF env)
         simp only [Expr.WScoped] at hwW
         have hwBody : Expr.WScoped (d + 1) (B.instantiate1 (.fvar d A)) :=
           Expr.WScoped.instantiate1 hwW.1 0 hwW.2
-        obtain ⟨cb, st2, hr, hfin⟩ := OracleM_bind_elim h1
-        obtain ⟨hs2, hirrB, _, _⟩ := ih path (d + 1) _ st1 st2 cb hs1 hwBody hr
-        cases cb with
-        | irr =>
-          have heq : (Cls.irr == Cls.irr) = true := rfl
-          simp only [heq, ↓reduceIte] at hfin
+        obtain ⟨b, st2, hr, hfin⟩ := OracleM_bind_elim h1
+        obtain ⟨hs2, hirrB⟩ := oIsIrrM_sound henv fuel n (d + 1) _ st1 st2 b hs1 hwBody hr
+        cases b with
+        | true =>
+          simp only [↓reduceIte] at hfin
           obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hfin
           exact ⟨hs2, fun _ => .former hredW (hirrB rfl), (fun h => by cases h), (fun h => by cases h)⟩
-        | imm =>
-          have hne : (Cls.imm == Cls.irr) = false := rfl
-          simp only [hne, Bool.false_eq_true, ↓reduceIte] at hfin
-          obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hfin
-          exact ⟨hs2, (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
-        | leaf =>
-          have hne : (Cls.leaf == Cls.irr) = false := rfl
-          simp only [hne, Bool.false_eq_true, ↓reduceIte] at hfin
-          obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hfin
-          exact ⟨hs2, (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
-        | val =>
-          have hne : (Cls.val == Cls.irr) = false := rfl
-          simp only [hne, Bool.false_eq_true, ↓reduceIte] at hfin
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hfin
           obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hfin
           exact ⟨hs2, (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
       | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
@@ -1314,7 +1382,7 @@ theorem oTypeClassM_sound {env : Env .anon} (henv : EnvWF env)
       (c = .irr → IrrTypeA env d T) ∧
       (c = .imm → ImmTA env sh d T) ∧
       (c = .leaf → LeafTA env sh d T) :=
-  oTypeClassM_soundK henv hsh (K := fun _ _ => True) fuel (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
+  oTypeClassM_soundK henv hsh (K := fun _ _ => True) fuel (fun _ _ _ _ _ _ _ _ _ => trivial)
 
 /-- **Unconditional positive soundness of `oracleClassifier.type`** into annotated kernel rules. -/
 theorem oTypeClass_sound {env : Env .anon} (henv : EnvWF env)
@@ -2973,10 +3041,10 @@ structure OracleCanonBridgeOn (Dom : KExpr → Prop) (lim : OracleLimits) (env :
     LeafTK env sh (fun d' A => ¬ IrrType env d' A) d T → LeafT env sh d T
   inferA_to_infer : ∀ d e T, Expr.WScoped d e → Dom e → InferA env d e T → Infer env .full d e T
   oType_not_irr : (∃ I cs, sh I = some cs) →
-    ∀ m path d T st st' c,
+    ∀ m d T st st',
     CSOK .verified env st → Expr.WScoped d T →
-    (oTypeClassM (coreKnotI .verified (Ix.Kernel.mkFEnv env) lim.fuel) sh m path d T).run st
-      = .ok (c, st') → c ≠ .irr → ¬ IrrType env d T
+    (oIsIrrM (coreKnotI .verified (Ix.Kernel.mkFEnv env) lim.fuel) m d T).run st
+      = .ok (false, st') → ¬ IrrType env d T
   type_not_irr : ∀ d T c, Expr.WScoped d T → Dom T →
     (oracleClassifier env sh lim).type d T = .ok c → c ≠ .irr → ¬ IrrType env d T
   type_not_imm : ∀ d T c, Expr.WScoped d T → Dom T →

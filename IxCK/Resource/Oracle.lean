@@ -116,6 +116,29 @@ def keptFields (env : Env .anon) (lim : OracleLimits) (irr : Nat → KExpr → E
 head constant with its levels, and the first `nParams` arguments. -/
 abbrev InstKey := KExpr × List KExpr
 
+/-- **Irrelevance-only check** (`Sort`, `∀` ending in irrelevant, or sort `Prop`) over a prebuilt
+cached kernel knot `k`, without walking inductive constructor fields (which can never return
+`.irr`). Using `oIsIrrM` inside `oTypeClassM`'s `∀` codomain and `keptFieldsM` eliminates
+exponential constructor-tree blowup on large closures (e.g., `IxCCAiur.IxVM.verify`). -/
+def oIsIrrM (k : Ix.Kernel.Cached.CoreFnsI .anon) :
+    Nat → Nat → KExpr → OracleM Bool
+  | 0, _, _ => throw "decline: the class oracle's depth limit"
+  | n + 1, d, T => do
+    let some W ← oWhnfM k d T | return false
+    match W with
+    | .sort _ => return true
+    | .forallE A B _ => oIsIrrM k n (d + 1) (B.instantiate1 (.fvar d A))
+    | _ =>
+      let tyOfW ← oInferM k d W
+      if let some S := tyOfW then
+        let sortOfW ← oWhnfM k d S
+        if let some (.sort u) := sortOfW then
+          match Ix.Kernel.Level.isEquiv u .zero with
+          | some true => return true
+          | some false => return false
+          | none => throw "decline: the level comparison ran out of fuel"
+      return false
+
 /-- **The class of the terms of type `T`** over a prebuilt cached kernel knot
 `k`, threading `CState` across sub-queries. See `oTypeClass` for the full
 specification of the depth limit and V7 path guard. -/
@@ -130,7 +153,7 @@ def oTypeClassM (k : Ix.Kernel.Cached.CoreFnsI .anon)
     match W with
     | .sort _ => return .irr
     | .forallE A B _ =>
-      if (← oTypeClassM k sh n path (d + 1) (B.instantiate1 (.fvar d A))) == .irr then
+      if (← oIsIrrM k n (d + 1) (B.instantiate1 (.fvar d A))) then
         return .irr
       else
         return .val
@@ -156,8 +179,7 @@ def oTypeClassM (k : Ix.Kernel.Cached.CoreFnsI .anon)
       let here : InstKey := (W.getAppFn, args.take ((cs.head?.map (·.nParams)).getD 0))
       if path.contains here then return .val
       let path := here :: path
-      let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := do
-        pure ((← oTypeClassM k sh n path d' A) == .irr)
+      let irrAt (d' : Nat) (A : KExpr) : OracleM Bool := oIsIrrM k n d' A
       let mut fields : List (List (Nat × KExpr)) := []
       for c in cs do
         let some T' := instParams c.type (args.take c.nParams) | return .val
