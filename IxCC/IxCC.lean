@@ -571,6 +571,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsShared
 import IxCC.Rt.Rc.Array.Proof.OpsGrow
 import IxCC.Rt.Rc.Array.Proof.OpsCopying
 import IxCC.Rt.Rc.Array.Proof.OpsExtract
+import IxCC.Rt.Rc.Array.Proof.OpsLimbs
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse

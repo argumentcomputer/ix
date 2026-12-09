@@ -647,6 +647,38 @@ def wrapCopySliceRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
     -- 8: empty extract from src into empty dst
     { term := .ret [i 1] }]
 
+/-- `natToLimbs(n) -> a`, with `t` the `.packed .w64` table: the limbs of a natural as a fresh
+`.packed .w64` array. The argument is a tagged immediate `2m + 1` or the address of the
+natural's leaf cell (`BigNat.NatLeafCell`, an even word), which is read, not released:
+* `m = 0` has no limb: the empty array immediate `1`;
+* `0 < m < 2^63` is one limb: a fresh cell holding `m`;
+* a leaf cell's limbs are copied by `extract` into a fresh array cell. A leaf cell and an array
+  cell share their physical layout but not their `Own` body, so the result is never the leaf
+  cell itself. -/
+def wrapToLimbs (t : ArrWrapperFns) : Func where
+  name := "rt_rc_nat_to_limbs"
+  params := [0]
+  results := 1
+  blocks := #[
+    -- 0: an immediate, or a leaf cell
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 3) },
+    -- 1: the immediate's natural
+    { body := #[.assign 1 (.bin .shr .w64 (v 0) (i 1))]
+      term := .br .eq .w64 (v 1) (i 0) (to 4) (to 2) },
+    -- 2: one limb
+    { body := #[
+        .call [2] t.ops.alloc [i 1],
+        .store .w64 (cellAddr 2 24) (v 1),
+        .store .w64 (cellAddr 2 8) (i 1)]
+      term := .ret [v 2] },
+    -- 3: a copy of the leaf cell's limbs
+    { body := #[
+        .assign 3 (.load .w64 .zero (cellAddr 0 8)),
+        .call [4] t.extract [v 0, i 0, v 3]]
+      term := .ret [v 4] },
+    -- 4: zero has no limb
+    { term := .ret [i 1] }]
+
 /-- The 10 per-kind `Ops` procedures for one packed element kind `k` (reusing shared `classFor`,
 `classWords`, `size`, `allocCell`). -/
 def packedKindProcs (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
