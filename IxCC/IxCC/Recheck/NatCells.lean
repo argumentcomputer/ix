@@ -1,0 +1,96 @@
+import IxCC.Recheck.OptReplayCore
+import IxCC.Cfg.Rc.NatCells
+import IxCC.X86.Exe.ValidateK
+import IxCC.CompileClaim
+
+/-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
+
+`ixcc compile --nat-cells` (only with `--replay-only`): the plain-RC `--opt` producer
+(`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.NatCells.lowerPublic`
+(design `plans/onerc/design.md` §10.2.4). It emits an object and no certificate: there is no
+replay, so nothing about the object is checked beyond what the producer's own steps check.
+
+Known gaps of this staging route, each recorded in the design:
+* the ownership candidate is the default mode's (no `natCells` producer exists), which takes no
+  token for a `Nat` result; a cell a library entry returns is therefore made static
+  (`Rt.NatCells.markStatic`): it is never released;
+* with no library entry linked (`slow` empty) every slow edge fails with `natOverflow`. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Recheck.NatCells
+
+open IxCC.Recheck.OptReplay (remapXlEnv)
+
+/-- What `produceObject` gives: the object and the roots (`Recheck.rootsOf`) of `src`. -/
+structure Produced where
+  backend : Backend.Artifact
+  src : Src.Program
+  roots : List Root
+
+/-- The executable writer's input for the first root (`Exe.fragment`'s rules: at most
+`maxParams` `Nat` parameters, a `Nat` or a field-less constructor result). -/
+def exeInput (p : Produced) (layout : X86.Exe.Layout) : Except Err X86.Exe.Input := do
+  let err := fun (code message : String) => ({ stage := .exe, code, message } : Err)
+  let some root := p.roots.head? | throw (err "exe.root" "the program has no root")
+  unless root.params ≤ maxParams && CompileClaim.rootParamsAllNat p.src root do
+    throw (err "exe.params" s!"root {root.name}: an executable passes at most {maxParams} Nat parameters")
+  let result ← match root.ty with
+    | some (_, .nat) => pure X86.Exe.ResultKind.nat
+    | some (sig, .ind i) =>
+      if CompileClaim.isImmortalViewType sig (.ind i) then
+        pure (.enum ((sig.inds[i]?.map List.length).getD 0))
+      else throw (err "exe.result" s!"root {root.name} returns constructors with fields")
+    | none => throw (err "exe.result" s!"root {root.name} has no readback type")
+  unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
+  pure { object := p.backend.object, root := root.symbol, arity := root.params, result, layout }
+
+/-- The executable of the first root, without a certificate. -/
+def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := do
+  let i ← exeInput p layout
+  match X86.Exe.writeCheckedK i with
+  | .ok c => pure c.bytes
+  | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
+
+/-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
+def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSlow := {}) :
+    Except Err Produced := do
+  let cfg := cfg.forInput inp
+  let front ← RcReplay.produceFir cfg inp
+  RcReplay.withPlainRcProposal front fun _ ownJson => do
+    let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+      throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+    let candidate :=
+      if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
+    unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows
+        admittedOwn.uniqs do
+      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+    if !(Rt.lowerStrs candidate.base).isEmpty then
+      throw { stage := .rt, code := "rt.string",
+              message := "surviving string literal on the plain-RC path" }
+    let lowered ← (Cfg.Rc.NatCells.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
+        candidate admittedOwn.borrows admittedOwn.uniqs {} slow).mapError fun message =>
+      { stage := .rt, code := "rc.lower", message }
+    let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
+    let layout : Cfg.Rc.Native.Layout :=
+      ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
+    let env := remapXlEnv gcMap { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
+    let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
+    let allocated ← (Xv.Alloc.runProducer env xv).mapError fun message =>
+      { stage := .alloc, code := "alloc.fallback", message }
+    let provenance := cfg.provenance.getD
+      (.ixir1Policy ((front.src.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
+    let bcfg : Backend.Config :=
+      { lowered.runtime.config provenance with
+        layouts := some (Xv.Stacking.produce allocated.program)
+        reps := Lir.Gc.remapReps gcMap lowered.reps, env }
+    let (stacked, program, exports) ← (Backend.lay allocated.program bcfg).mapError Err.ofBackend
+    let backend ← (Backend.finish allocated.program.main stacked program exports provenance).mapError
+      Err.ofBackend
+    let rows := (List.range front.src.roots.length).zip
+      (front.src.roots.zip (candidate.base.exports.zip lowered.runtime.roots))
+    pure { backend, src := front.src, roots := Recheck.rootsOf cfg front.src candidate.base lowered.runtime rows }
+
+end IxCC.Recheck.NatCells

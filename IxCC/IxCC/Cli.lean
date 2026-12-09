@@ -22,13 +22,14 @@ import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
 import IxCC.Cli.Thread
 import IxCC.X86.Ct.Check
+import IxCC.Recheck.NatCells
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]
+    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]] [--nat-cells]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
@@ -290,6 +291,9 @@ structure Options where
   /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
   (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
   bignat : Bool := false
+  /-- `--nat-cells`: the uncertified big-`Nat` staging route (`Recheck.NatCells.produceObject`):
+  naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`. -/
+  natCells : Bool := false
   /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` or pre-compiled
   `ixcc/bignat-compiled/1` library JSON for `--bignat`, `check-cert`, or `verify-exe`. -/
   bignatLib : Option FilePath := none
@@ -373,6 +377,9 @@ def usage : String :=
     "      verify-exe, which reports and never accepts below the level an executable records;",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
     "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
+    "  --nat-cells (with --replay-only, -o only): uncertified big-Nat staging route; naturals from",
+    "      2^63 on as leaf cells; emits an object and no certificate (no replay); refused at every",
+    "      other level;",
     "--split-recheck and --check-ct are experimental and need --experimental; their results are",
     "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
@@ -517,6 +524,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--uncertified" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
+  | "--nat-cells" :: rest => parseRest { o with natCells := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
   | "--expect-bignat-digest" :: a :: rest =>
@@ -633,6 +641,16 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   let lvl := o.effectiveCertLevel
   if cmd == .compile && lvl != .replayOnly && o.bignat then
     throw s!"{lvl.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
+  if o.natCells && cmd != .compile then throw "--nat-cells applies only to compile"
+  if o.natCells && lvl != .replayOnly then
+    throw s!"{lvl.render} mode refuses --nat-cells (an uncertified staging route with no certificate; \
+      pass --replay-only)"
+  if o.natCells && (o.bignat || o.cert.isSome || o.emitCert.isSome || o.embedCert ||
+      o.signatures.isSome || !o.dumps.isEmpty || o.stdin || o.machine || o.stats ||
+      (o.rcExplicit && o.rc == .off) || (o.optExplicit && !o.opt)) then
+    throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... --replay-only \
+      [-o OUT.o] [--exe FILE --no-embed-cert [--stack BYTES] [--region BYTES]] [--rc auto|on] \
+      [--isa base|v3]"
   if cmd == .compile && lvl == .grounded && o.machine then
     throw "--certified (grounded) refuses --machine (HOOK (b) grounding covers plain executables only; pass --shape-only or --uncertified)"
   if o.bignat && cmd == .checkCert then throw "--bignat applies only to compile"
@@ -2062,6 +2080,15 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
+  if o.natCells then
+    let p ← phase .declined (lift fun _ => withRetry cfg fun cfg => Recheck.NatCells.produceObject cfg inp)
+    let mut outputs : Array Output := #[]
+    if let some f := o.out then outputs := outputs.push { path := f, bytes := p.backend.object }
+    if let some f := o.exe then
+      let bytes ← phase .declined (lift fun _ => Recheck.NatCells.buildExe p o.layout)
+      outputs := outputs.push { path := f, bytes, executable := true }
+    return { outputs, stdout := #["certification: none (--nat-cells: uncertified staging route; \
+      no certificate, no replay)", requiresLine p.backend.program] }
   -- Load or bootstrap-compile the pure-Lean BigNat runtime library when `--bignat`
   -- was requested, or load strictly from `--bignat-lib FILE` when verifying a cert.
   let (bigNatLib?, tLib?) ←

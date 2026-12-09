@@ -1,0 +1,97 @@
+import IxCC.Cfg.Rc.ArrayInline
+import IxCC.Rt.NatCells.LowerRaw
+
+/-! # The RC array lowering with naturals' leaf cells (`IxCC.Cfg.Rc.NatCells`)
+
+Staging twins of `ArrayInline.lowerNative` and `lowerPublic` for the big-`Nat` switch `natCells`
+(design `plans/onerc/design.md` §10.2.4): the array consumption runs with `natCells := true`, the
+raw layout keeps only registers and returns its certificate bounds below their width
+(`cellsLayout`), and the functions lower through `Rt.NatCells` (tag tests, slow edges). Only the
+uncertified `--nat-cells` route calls these; nothing is proved about them. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Cfg.Rc.NatCells
+
+open IxCC.Cfg.Rc.Native
+open IxCC.Cfg.Rc.ArrayNative
+open IxCC.Cfg.Rc.ArrayInline
+
+/-- The raw layout with cells: a raw register or return whose certified shape is not bounded by
+its width becomes tagged (a raw slot cannot hold a cell, which an unbounded natural may need), so
+`natRaw64`'s overflow-checked form is never reached. Bounded ones stay raw. -/
+def cellsLayout (L : Raw.ArrLayout) : Raw.ArrLayout :=
+  { L with
+    vars := Src.NatMap.ofList (L.vars.toList.map fun (f, m) =>
+      (f, Src.NatMap.ofList (m.toList.filter fun (x, w) =>
+        ((L.cert.fn f).var x).le (.natLt w.size))))
+    rets := Src.NatMap.ofList (L.rets.toList.filter fun (f, w) =>
+      (L.cert.fn f).ret.le (.natLt w.size)) }
+
+/-- The cell tables of a consumed program: `ArrayNative.rawTables` over `cellsLayout`, the slow
+entries `slow`, and the tagged registers each function knows to be immediates. -/
+def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) :
+    Rt.NatCells.CellTables :=
+  let R := rawTables l L consumed
+  let imm : Src.NatMap Src.NatSet := Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
+    (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))
+  { R with slow, immVar := fun f x => (imm.getD f .leaf).contains x }
+
+/-- `ArrayInline.lowerNative` with cells. -/
+def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) : Except String Rt.Lowered := do
+  unless checkScopedProgram F bodies P borrows uniqs do
+    throw "unchecked RC Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  (Rt.checkSwitches P.base).mapError (·.render)
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  let arrL := verifiedArrLayout F
+  unless Raw.arrLayoutOk F arrL do
+    throw "verified array layout check declined"
+  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
+  let pairs ← consumeAll P arrL uniqSets true true
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let ctables := cellTables l (cellsLayout arrL) consumed slow
+  let funcs ← (Rt.NatCells.functions ctables consumed roots (List.range P.base.size)).mapError
+    Rt.Error.render
+  let program : Lir.Program := (inlineProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  program.check
+  return {
+    program
+    init := l.init
+    natPow := l.init + 1
+    natGcd := l.init + 2
+    roots }
+
+/-- `ArrayInline.lowerPublic` with cells. -/
+def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) : Except String Public.Lowered := do
+  let original ← lowerNative config F bodies P borrows uniqs ll slow
+  let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let drop := original.program.funcs.size
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push (Public.dropWrapper layout.decProc) }
+  program.check
+  return { runtime := { original with program }, drop }
+
+end IxCC.Cfg.Rc.NatCells
