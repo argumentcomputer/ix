@@ -2926,7 +2926,7 @@ theorem consumer_no_False_hyps_satisfiable :
     have hLkNone : lookupRoleByAddr rt a = none := by
       unfold lookupRoleByAddr
       rw [hByAddr]
-      unfold addrNatInsert addrNatLookup
+      unfold addrNatInsert addrNatLookup addrNatLookupLeaf
       dsimp only
       have hdeq : digestWordsEq zeroDigestWords a = false := by
         cases hq : digestWordsEq zeroDigestWords a with

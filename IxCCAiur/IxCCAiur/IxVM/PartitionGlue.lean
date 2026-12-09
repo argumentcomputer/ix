@@ -997,10 +997,7 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
     cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
       cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
       simp only [constTrieDescendRem, hq]
-    all_goals
-      first
-      | exact constTrieDescendRem_insertAux_ne hne v rem _
-      | rfl
+    all_goals exact constTrieDescendRem_insertAux_ne hne v rem _
 
 private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
@@ -1136,6 +1133,78 @@ private theorem addrNatBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ 
       cases h2 : digestWordsEq ek k with
       | true => rfl
       | false => exact addrNatBucketLookup_insert_ne hne v rest
+
+private def addrNatDescendRem (rk : RadixKey) : Nat → AddrNatTrie → AddrNatTrie
+  | 0, t => t
+  | rem + 1, t =>
+    match t with
+    | .branch c0 c1 c2 c3 =>
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => addrNatDescendRem rk rem c0
+      | .q1 => addrNatDescendRem rk rem c1
+      | .q2 => addrNatDescendRem rk rem c2
+      | .q3 => addrNatDescendRem rk rem c3
+    | _ => t
+
+private theorem addrNatPick_eq (c : Nat) (t : AddrNatTrie) :
+    addrNatPick c t =
+      match t with
+      | .branch c0 c1 c2 c3 =>
+        match quadOfCrumb c with
+        | .q0 => c0 | .q1 => c1 | .q2 => c2 | .q3 => c3
+      | _ => t := by
+  cases t with
+  | empty | leaf _ _ | bucket _ => rfl
+  | branch _ _ _ _ =>
+    match c with
+    | 0 | 1 | 2 | _ + 3 => rfl
+
+private theorem addrNatDescendRem_nonBranch (rk : RadixKey) :
+    ∀ (rem : Nat) (t : AddrNatTrie),
+      (match t with | .branch .. => False | _ => True) →
+      addrNatDescendRem rk rem t = t
+  | 0, _, _ => rfl
+  | _ + 1, .empty, _ | _ + 1, .leaf _ _, _ | _ + 1, .bucket _, _ => rfl
+  | _ + 1, .branch .., h => False.elim h
+
+private theorem addrNatPick_step (rk : RadixKey) (rem c : Nat) (t : AddrNatTrie)
+    (hc : radixKeyQuadAtRem rk rem = quadOfCrumb c) :
+    addrNatDescendRem rk (rem + 1) t = addrNatDescendRem rk rem (addrNatPick c t) := by
+  cases t with
+  | empty | leaf _ _ | bucket _ =>
+    simp only [addrNatPick, addrNatDescendRem]
+    exact (addrNatDescendRem_nonBranch rk rem _ trivial).symm
+  | branch c0 c1 c2 c3 =>
+    simp only [addrNatDescendRem, hc, addrNatPick_eq]
+    cases quadOfCrumb c <;> rfl
+
+private theorem addrNatLookupAux_eq_descendRem (k : DigestWords) (t : AddrNatTrie) :
+    addrNatLookupAux k.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
+  rw [addrNatPick_step _ 5 _ _ rfl,
+      addrNatPick_step _ 4 _ _ rfl,
+      addrNatPick_step _ 3 _ _ rfl,
+      addrNatPick_step _ 2 _ _ rfl]
+  unfold addrNatLookupAux
+  dsimp only
+  cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
+      (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
+        (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
+          (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  | empty | leaf _ _ | bucket _ =>
+    exact (addrNatDescendRem_nonBranch _ 2 _ trivial).symm
+  | branch a0 a1 a2 a3 =>
+    rw [addrNatPick_step _ 1 _ _ rfl, addrNatPick_step _ 0 _ _ rfl]
+    rfl
+
+private theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) :
+    addrNatLookup t k = addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) 6 t) k := by
+  cases t with
+  | empty => rfl
+  | leaf _ _ => rfl
+  | bucket _ => rfl
+  | branch _ _ _ _ =>
+    unfold addrNatLookup
+    rw [addrNatLookupAux_eq_descendRem]
 
 private theorem addrNatSplitLeaf_self (k ek : DigestWords) (v ev : Nat) :
     ∀ (rem : Nat),
@@ -1275,10 +1344,7 @@ private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠
     cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
       cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
       simp only [addrNatDescendRem, hq]
-    all_goals
-      first
-      | exact addrNatDescendRem_insertAux_ne hne v rem _
-      | rfl
+    all_goals exact addrNatDescendRem_insertAux_ne hne v rem _
 
 private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
     (k : DigestWords) :
@@ -4322,7 +4388,9 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
       have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-      rw [hmkEq, hlen0, Nat.zero_add] at hchk
+      have hctx0 : mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts)
+          (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hctx0] at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => simp only [hl] at hchk; exact nomatch hchk
@@ -5287,13 +5355,13 @@ theorem partitionScheduleFrom_envModelT (W : Type u) [SetTheory W] {n : Nat}
     (hM0 : EnvModelT W .verified X₀)
     (hsched : PartitionScheduleFrom n X₀ leafEnvs X) :
     EnvModelT W .verified X ∧
-    (∀ j : Fin n, EnvExtThmBlind (leafEnvs j) X) ∧
+    (∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) ∧
     Nonempty (Ix.Kernel.Model W X) ∧
     Ix.Kernel.Consistent X ∧
     (∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False) := by
-  have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtThmBlind (leafEnvs j) X := by
+  have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
     induction hsched with
-    | empty => exact ⟨hM0, fun _ => EnvExtThmBlind.of_envExt (envExt_empty X₀)⟩
+    | empty => exact ⟨hM0, fun _ => EnvExtCoherent.of_envExt (envExt_empty X₀)⟩
     | step _ hstep ih => exact partition_step_envModelT hstep ih.1 ih.2
   obtain ⟨hM, hExt⟩ := hcore
   have hM' := hM
@@ -5372,7 +5440,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
     (hGlue : ShardGluesFrom rt st seeds res X X') :
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind res.2 X' ∧
+    EnvExtCoherent res.2 X' ∧
     (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
     LeafScheduleFrom Env.empty X res.2 X' ∧
     ShardDeclKeptIn rt st X' := by
@@ -5391,7 +5459,9 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
       have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-      rw [hmkEq, hlen0, Nat.zero_add] at hchk
+      have hctx0 : mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts)
+          (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hctx0] at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel preOk ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => simp only [hl] at hchk; exact nomatch hchk
@@ -5411,7 +5481,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
           obtain ⟨ht', _, _, hag', _, _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
             checkDeclsTrieFinalLoop_leafSchedule hglue hinv hwfT hag0 hnlaEnd hcaps0
               StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
-              (PrimEnableValidND.empty PrimEnable.none) hM (EnvExtThmBlind.of_envExt (envExt_empty X)) hl
+              (PrimEnableValidND.empty PrimEnable.none) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hl
           have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
             rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
           exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
@@ -5462,7 +5532,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
         obtain ⟨ht', _, _, hag', _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
           execInterleavedFinalLoop_leafSchedule hglue' hinv hwfT hag0 hnlaEnd hcaps0
             StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
-            (PrimEnableValidND.empty p) hM (EnvExtThmBlind.of_envExt (envExt_empty X)) hexec
+            (PrimEnableValidND.empty p) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hexec
         have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
           rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
         exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
@@ -5491,7 +5561,7 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
     EnvExt X₀ Xfin ∧
     EnvModelT V .verified Xfin ∧
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
-    (∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin) ∧
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
       SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
@@ -5592,7 +5662,7 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
       cases j with
       | mk v hv =>
         cases v with
-        | zero => exact hx1.trans (EnvExtThmBlind.of_envExt hX1Fin)
+        | zero => exact hx1.trans (EnvExtCoherent.of_envExt hX1Fin)
         | succ k => exact hTailExt ⟨k, Nat.lt_of_succ_lt_succ hv⟩
     · intro j a ha
       cases j with
@@ -5609,7 +5679,7 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
 
 /-- **Soundness of `ShardExecChain` (`A1`)**:
 turns any universe-free `ShardExecChain rtB X₀ execs Xfin` plus `EnvModelT V .verified X₀` into
-`EnvExt X₀ Xfin`, `EnvModelT V .verified Xfin`, `PartitionScheduleFrom`, per-shard `EnvExtThmBlind`,
+`EnvExt X₀ Xfin`, `EnvModelT V .verified Xfin`, `PartitionScheduleFrom`, per-shard `EnvExtCoherent`,
 per-shard `SeedStoredInEnv`, AND per-shard `ShardDeclKeptIn`! -/
 theorem shardExecChain_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     {X₀ Xfin : Env .anon}
@@ -5619,7 +5689,7 @@ theorem shardExecChain_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     EnvExt X₀ Xfin ∧
     EnvModelT V .verified Xfin ∧
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
-    (∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin) ∧
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
       SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) :=
@@ -5919,7 +5989,7 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       Ix.Kernel.Consistent X_final ∧
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
-      (∀ j : Fin shards.length, EnvExtThmBlind (leafRess j).2 X_final) ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
       (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
@@ -5952,7 +6022,7 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       obtain ⟨hPeB, hPrimX⟩ := bindingLeafWitness_primEqnEnv V hBindW
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
           SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
-        seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
+        seedsStored_to_glued hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
         have hMBW : EnvModelT W .verified resB.2 :=
@@ -6091,7 +6161,7 @@ theorem gluePartition_schedule_and_model (V : Type w) [SetTheory V]
       Ix.Kernel.Consistent X_final ∧
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length envB leafEnvs X_final ∧
-      (∀ j : Fin shards.length, EnvExtThmBlind (leafEnvs j) X_final) ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafEnvs j) X_final) ∧
       (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
       (∀ j : Fin shards.length,
         shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some (leafSeeds j) ∧
@@ -6998,15 +7068,8 @@ theorem stepAssumedAt_axio_coherent_in_glued (V : Type w) [SetTheory V]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
       cases hMem; exact Or.inr rfl
   obtain ⟨cX, hFindX, hConstCoh⟩ := hCoh.coherent (.axiomInfo cv) hMem
-  have hcXEq : cX = .axiomInfo cv := by
-    unfold ConstCoherent at hConstCoh
-    cases cX with
-    | axiomInfo cvX =>
-      simp only [Ix.Kernel.ConstantInfo.eraseThmVal] at hConstCoh
-      exact hConstCoh.symm
-    | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
-      simp only [Ix.Kernel.ConstantInfo.eraseThmVal] at hConstCoh
-      exact nomatch hConstCoh
+  have hcXEq : cX = .axiomInfo cv :=
+    ConstantInfo.canonCoherent_eq_nonThmProj_mp hConstCoh.symm rfl
   subst hcXEq
   have hInX : Ix.Kernel.ConstantInfo.axiomInfo cv ∈ X.consts := List.mem_of_find?_eq_some hFindX
   have hOrig := partitionScheduleFrom_const_origin hSched (.axiomInfo cv) hInX
@@ -7440,6 +7503,7 @@ private theorem checkDeclTrieFinal_ne_env_of_defn_cp {fuel : Nat} {pre : Bool} {
     env' ≠ env := by
   unfold checkDeclTrieFinal at h
   dsimp only at h
+  split at h; · exact nomatch h
   cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) with
   | true => rw [hct] at h; exact nomatch h
   | false =>
@@ -7516,6 +7580,7 @@ private theorem checkDeclTrieFinal_ne_env_of_thm_cp {fuel : Nat} {pre : Bool} {e
     env' ≠ env := by
   unfold checkDeclTrieFinal at h
   dsimp only at h
+  split at h; · exact nomatch h
   by_cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
   · simp only [hct, ↓reduceIte] at h; exact nomatch h
   · simp only [hct] at h
@@ -7536,6 +7601,7 @@ private theorem checkDeclTrieFinal_ne_env_of_opaque_cp {fuel : Nat} {pre : Bool}
     env' ≠ env := by
   unfold checkDeclTrieFinal at h
   dsimp only at h
+  split at h; · exact nomatch h
   simp only [hnotTrust, Bool.false_eq_true, ↓reduceIte] at h
   by_cases hct : (keyIsCompilerTrustAxiomFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
   · simp only [hct, ↓reduceIte] at h; exact nomatch h
@@ -7559,6 +7625,7 @@ private theorem checkDeclTrieFinal_ne_env_of_axiom_cp {fuel : Nat} {pre : Bool} 
     env' ≠ env := by
   unfold checkDeclTrieFinal at h
   dsimp only at h
+  split at h; · exact nomatch h
   have hqF : keyEqFO cv.name quotSoundName = false := by
     rw [keyEqFO_eq, beq_eq_false_iff_ne]; exact hnotQuot
   simp only [hqF, hnotTrust, Bool.false_eq_true, ↓reduceIte] at h
@@ -7670,7 +7737,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     (hnop : NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
     (hM : EnvModelT V .verified X)
-    (hx : EnvExtThmBlind envLeaf X)
+    (hx : EnvExtCoherent envLeaf X)
     (h : checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, envLeaf) ds = .ok (ctx', limit', envLeaf')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -7683,7 +7750,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     PrimEnableValidND ctx'.prim X' ∧
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind envLeaf' X' ∧
+    EnvExtCoherent envLeaf' X' ∧
     LeafScheduleGluedPrim envLeaf X envLeaf' X' ∧
     (∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
   induction hglue generalizing ctx' limit' envLeaf' with
@@ -7708,7 +7775,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
     obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, _, _, hstep1⟩ :=
       checkDeclTrieFinal_step_rulesJNDIn hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
-        (EnvExtAssumed.of_envExtThmBlind hx) hSCX hprimX hchk
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
     have hS1 : StoreInv env1 := by
       rcases hstep1 with rfl | hrun
       · exact hS
@@ -7741,14 +7808,14 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
           subst ha; rfl
     have hXX1 : EnvExt X X1 := hEqX.symm ▸ hXX₁
     have hM1 : EnvModelT V .verified X1 := hEqX.symm ▸ hM₁
-    have hx1 : EnvExtThmBlind env1 X1 := hEqX.symm ▸ hx₁
+    have hx1 : EnvExtCoherent env1 X1 := hEqX.symm ▸ hx₁
     have hprimX1 : PrimEnableValidND ctx1.prim X1 := hp1.symm ▸ hEqX.symm ▸ hprimX₁
     have hlstep1 : LeafStepGluedPrim envLeaf X env1 X1 :=
       .owned hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprimX hchk
         hnlm hfresh hfreshInd hfreshPt hX1
     have hkept1 : DeclKeptIn env1 d :=
       checkDeclTrieFinal_keptIn_gluedPrim hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
-        (EnvExtAssumed.of_envExtThmBlind hx) hSCX hprimX hchk
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
     have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
     obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
       ih hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM1 hx1 h
@@ -7773,7 +7840,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
     obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, _, _, hstep1⟩ :=
       checkDeclTrieFinal_step_rulesJNDIn hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
-        (EnvExtAssumed.of_envExtThmBlind hx) hSCX hprimX hchk
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
     have hS1 : StoreInv env1 := by
       rcases hstep1 with rfl | hrun
       · exact hS
@@ -7788,7 +7855,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     have hprimX1 : PrimEnableValidND ctx1.prim X := hp1.symm ▸ hprimX
     have hkept1 : DeclKeptIn env1 d :=
       checkDeclTrieFinal_keptIn_gluedPrim hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
-        (EnvExtAssumed.of_envExtThmBlind hx) hSCX hprimX hchk
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
     have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
     obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
       ih hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM1 hx1 h
@@ -7873,7 +7940,7 @@ theorem execInterleavedFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory 
     (hnop : NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
     (hM : EnvModelT V .verified X)
-    (hx : EnvExtThmBlind envLeaf X)
+    (hx : EnvExtCoherent envLeaf X)
     (h : execInterleavedFinalLoop ev (ctx, limit, envLeaf) steps = some (ctx', limit', envLeaf')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -7885,7 +7952,7 @@ theorem execInterleavedFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory 
     PrimEnableValidND ctx'.prim X' ∧
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind envLeaf' X' ∧
+    EnvExtCoherent envLeaf' X' ∧
     LeafScheduleGluedPrim envLeaf X envLeaf' X' ∧
     (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
       ∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
@@ -7906,8 +7973,8 @@ theorem execInterleavedFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory 
     obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
       advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
     have hp1 : ctx1.prim = ctx.prim := advanceAssumedListFinal_prim hadv
-    have hx1 : EnvExtThmBlind env1 X :=
-      henv1 ▸ installIdempSpec_preserves_envExtThmBlind hx hbatch.coh
+    have hx1 : EnvExtCoherent env1 X :=
+      henv1 ▸ installIdempSpec_preserves_envExtCoherent hx hbatch.coh
     have hS1 : StoreInv env1 :=
       henv1 ▸ storeInv_installIdempSpec_of_coherent hS (EnvModelT.storeInv hM) hx hbatch.coh
         (henv1 ▸ hrc1) hbatch.resolves hbatch.projHeads
@@ -8005,13 +8072,13 @@ theorem partitionScheduleFromGluedPrim_envModelT (W : Type u) [SetTheory W] {n :
     (hM0 : EnvModelT W .verified X₀)
     (hsched : PartitionScheduleFromGluedPrim n X₀ leafEnvs X) :
     EnvModelT W .verified X ∧
-    (∀ j : Fin n, EnvExtThmBlind (leafEnvs j) X) ∧
+    (∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) ∧
     Nonempty (Ix.Kernel.Model W X) ∧
     Ix.Kernel.Consistent X ∧
     (∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False) := by
-  have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtThmBlind (leafEnvs j) X := by
+  have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
     induction hsched with
-    | empty => exact ⟨hM0, fun _ => EnvExtThmBlind.of_envExt (envExt_empty X₀)⟩
+    | empty => exact ⟨hM0, fun _ => EnvExtCoherent.of_envExt (envExt_empty X₀)⟩
     | step _ hstep ih => exact partitionStepGluedPrim_envModelT hstep ih.1 ih.2
   obtain ⟨hM, hExt⟩ := hcore
   have hM' := hM
@@ -8107,7 +8174,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
     (hGlue : ShardGluesFromCompositional rt st seeds res X X') :
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind res.2 X' ∧
+    EnvExtCoherent res.2 X' ∧
     (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
     LeafScheduleGluedPrim Env.empty X res.2 X' ∧
     ShardDeclKeptIn rt st X' := by
@@ -8126,7 +8193,9 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
       have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-      rw [hmkEq, hlen0, Nat.zero_add] at hchk
+      have hctx0 : mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts)
+          (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hctx0] at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel preOk ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => simp only [hl] at hchk; exact nomatch hchk
@@ -8146,7 +8215,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
           obtain ⟨ht', _, _, hag', _, _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
             checkDeclsTrieFinalLoop_leafSchedule_gluedPrim hglue hinv hwfT hag0 hnlaEnd hcaps0
               StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
-              (hPrimX PrimEnable.none) hM (EnvExtThmBlind.of_envExt (envExt_empty X)) hl
+              (hPrimX PrimEnable.none) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hl
           have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
             rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
           exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
@@ -8197,7 +8266,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
         obtain ⟨ht', _, _, hag', _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
           execInterleavedFinalLoop_leafSchedule_gluedPrim hglue' hinv hwfT hag0 hnlaEnd hcaps0
             StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
-            (hPrimX p) hM (EnvExtThmBlind.of_envExt (envExt_empty X)) hexec
+            (hPrimX p) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hexec
         have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
           rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
         exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
@@ -8241,7 +8310,7 @@ theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRol
     EnvExt X₀ Xfin ∧
     EnvModelT V .verified Xfin ∧
     PartitionScheduleFromGluedPrim execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
-    (∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin) ∧
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
       SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
@@ -8328,7 +8397,7 @@ theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRol
       cases j with
       | mk val hv =>
         cases val with
-        | zero => exact hx1.trans (EnvExtThmBlind.of_envExt hX1Fin)
+        | zero => exact hx1.trans (EnvExtCoherent.of_envExt hX1Fin)
         | succ k => exact hTailExt ⟨k, Nat.lt_of_succ_lt_succ hv⟩
     · intro j a ha
       cases j with
@@ -8429,7 +8498,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       (shards ≠ [] → X_final.consts ≠ []) ∧
       PartitionScheduleFromGluedPrim shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
-      (∀ j : Fin shards.length, EnvExtThmBlind (leafRess j).2 X_final) ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
       (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
@@ -8465,7 +8534,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
       obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
           SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
-        seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
+        seedsStored_to_glued hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
         have hMBW : EnvModelT W .verified resB.2 :=
@@ -9198,6 +9267,8 @@ theorem execInterleavedFinalLoop_compositional_primAll_no_leaf_primValid (W : Ty
     have h16 : fk + 16 = (fk + 15) + 1 := rfl
     rw [h16]
     unfold checkDeclTrieFinal
+    have hanch : declAnchorOkFO witnessDecl4 = true := rfl
+    rw [hanch]; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     dsimp only [witnessDecl4]
     have hguard : (keyIsCompilerTrustFO witnessKey4 ||
         (ctx1.prim.any && keyIsEnabledPrimOpFO ctx1.prim witnessKey4)) = false := rfl
@@ -9321,7 +9392,7 @@ theorem execInterleavedFinalLoop_compositional_primAll_no_leaf_primValid (W : Ty
       (FinalCapsMatch.mkFinalEnvWithPrim (prim := PrimEnable.none) hag1_0)
       StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
       (PrimEnableValidND.none Env.empty) (EnvModelT.empty (V := W))
-      (EnvExtThmBlind.refl Env.empty) hloop1).2.2.2.2.2.2.2.2.2.2.1
+      (EnvExtCoherent.refl Env.empty) hloop1).2.2.2.2.2.2.2.2.2.2.1
   have hPrimX1 : PrimEnableValidND primEnableAll ⟨[witnessCi1]⟩ := by
     have hNoRole : ∀ r : Role, ((⟨[witnessCi1]⟩ : Env .anon).eraseThmVals.find? (.role r)).isSome = false := by
       intro r; rfl
@@ -9353,7 +9424,7 @@ theorem execInterleavedFinalLoop_compositional_primAll_no_leaf_primValid (W : Ty
       (NoLateAux.of_bound (fun _ _ _ hf => mkFinalTrie_bound planned hf))
       (FinalCapsMatch.mkFinalEnvWithPrim (prim := primEnableAll) hag0)
       StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
-      hPrimX1 hM1 (EnvExtThmBlind.of_envExt (envExt_empty ⟨[witnessCi1]⟩)) hexec
+      hPrimX1 hM1 (EnvExtCoherent.of_envExt (envExt_empty ⟨[witnessCi1]⟩)) hexec
   rw [hp2] at hPrimX2
   have hCons2 : Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ := by
     obtain ⟨⟨mp, _⟩, _⟩ := hM2

@@ -115,11 +115,12 @@ runs:
             --profile-rows "$PWD/tools/ixvm-c-pgo.json"
             --hot-row-threshold 80000
             --cold-row-threshold 10000
+            --auto-group-max-members 64
           )
         fi
         lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
           "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
-          --preset ixvm --certified-build \
+          --preset ixvm --certified-build --stream-elim \
           --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
           "${pgo_args[@]}" \
           --root IxCCAiur.IxVM.verify \

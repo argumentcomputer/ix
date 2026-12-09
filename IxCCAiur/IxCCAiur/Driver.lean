@@ -6006,9 +6006,9 @@ def compileTypedPackage (l : TypedLinked)
   let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
   let finalGroups := match groupPlan? with
     | some plan =>
-      sanitizeGroupPlan artifact.entries chips plan
+      sanitizeGroupPlan artifact.entries physChips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
-        (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (chipMaxDeg := chipMaxDegMapOf physChipList)
         (maxMemberConstraintDeg := maxPlanDeg)
         (excludeChips := vecPinned)
         (skipAutoGroup := vectorize.explicitChipNames)

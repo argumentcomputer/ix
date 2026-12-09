@@ -301,11 +301,19 @@ private theorem advanceAssumedListFinal_noLateAux_cs {ctx ctx' : FinalEnv .anon}
     by_cases hrcOk : (addedRecCtorsOkIdx ctx.trie lim1 cis && assumedReservedBasisListOkFO cis) = true
     · simp only [hrcOk, ↓reduceIte] at h
       have ht := Option.some.inj h
-      have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
+      have hcEq : (if (!ctx.prim.natAssumed && listHasNatOpRoleFO cis) = true then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1) = ctx' := congrArg Prod.fst ht
       have hlEq : lim1 = limit' := congrArg (fun p => p.2.1) ht
       subst hcEq; subst hlEq
       obtain ⟨hle, hno⟩ := advanceAssumedIdempLoop_noLateAux_cs hinv limit hl
-      refine ⟨refreshFinalEnvCaps_trie ctx lim1, hle, fun hnext k c ci' hk hgt => ?_⟩
+      have htrie : (if (!ctx.prim.natAssumed && listHasNatOpRoleFO cis) = true then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1).trie = ctx.trie := by
+        split
+        · rw [disableNatOpsFinalEnv_trie, refreshFinalEnvCaps_trie]
+        · exact refreshFinalEnvCaps_trie ctx lim1
+      refine ⟨htrie, hle, fun hnext k c ci' hk hgt => ?_⟩
       by_cases hc : c ≤ lim1
       · exact addedNoBackAuxOneIdx_spec (hno k c ci' hk hgt hc)
       · have hn := hnext k c ci' hk (by omega)
@@ -590,29 +598,45 @@ theorem DeclKeptIn.mono_find {env env' : Env .anon}
     exact ⟨type', hann, hmono hf⟩
   | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
 
-theorem DeclKeptIn.to_glued {env X : Env .anon} (hx : EnvExtThmBlind env X)
+theorem DeclKeptIn.to_glued {env X : Env .anon} (hx : EnvExtCoherent env X)
     {d : Declaration .anon} (h : DeclKeptIn env d) : DeclKeptIn X d := by
   cases d with
   | defnDecl cv _ hint =>
     obtain ⟨type', value', hann, hf⟩ := h
-    exact ⟨type', value', hann, hx.find hf⟩
+    obtain ⟨cX, hfX, hcoh⟩ := hx.find hf
+    have hcX : cX = .defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint :=
+      ConstantInfo.canonCoherent_eq_nonThmProj_mp hcoh.symm rfl
+    subst hcX
+    exact ⟨type', value', hann, hfX⟩
   | thmDecl cv _ =>
     obtain ⟨type', value', hann, hf⟩ := h
-    obtain ⟨valueX, hfX⟩ := hx.find hf
+    obtain ⟨cX, hfX, hcoh⟩ := hx.find hf
+    have h1 : cX.canonCoherent = .thmInfo ⟨cv.name, cv.levelParams, type'⟩ (.bvar 0) :=
+      hcoh.symm
+    obtain ⟨_, valueX, hcX⟩ := ConstantInfo.canonCoherent_eq_thmInfo_iff.mp h1
+    subst hcX
     exact ⟨type', valueX, hann, hfX⟩
   | opaqueDecl cv _ =>
     intro hnt
     obtain ⟨type', hann, hf⟩ := h hnt
-    exact ⟨type', hann, hx.find hf⟩
+    obtain ⟨cX, hfX, hcoh⟩ := hx.find hf
+    have hcX : cX = .axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :=
+      ConstantInfo.canonCoherent_eq_nonThmProj_mp hcoh.symm rfl
+    subst hcX
+    exact ⟨type', hann, hfX⟩
   | axiomDecl cv =>
     intro hnt hnq hns
     obtain ⟨type', hann, hf⟩ := h hnt hnq hns
-    exact ⟨type', hann, hx.find hf⟩
+    obtain ⟨cX, hfX, hcoh⟩ := hx.find hf
+    have hcX : cX = .axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :=
+      ConstantInfo.canonCoherent_eq_nonThmProj_mp hcoh.symm rfl
+    subst hcX
+    exact ⟨type', hann, hfX⟩
   | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
 
 theorem DeclKeptIn.weaken {X X' : Env .anon} (hExt : EnvExt X X')
     {d : Declaration .anon} (h : DeclKeptIn X d) : DeclKeptIn X' d :=
-  h.to_glued (EnvExtThmBlind.of_envExt hExt)
+  h.to_glued (EnvExtCoherent.of_envExt hExt)
 
 theorem checkDeclTrieFinal_keptIn
     {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
@@ -666,7 +690,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule {V : Type w} [SetTheory V]
     (hnop : NatOpGuardInv envLeaf)
     (hprim : PrimEnableValidND ctx.prim envLeaf)
     (hM : EnvModelT V .verified X)
-    (hx : EnvExtThmBlind envLeaf X)
+    (hx : EnvExtCoherent envLeaf X)
     (h : checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, envLeaf) ds = .ok (ctx', limit', envLeaf')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -679,7 +703,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule {V : Type w} [SetTheory V]
     PrimEnableValidND ctx'.prim envLeaf' ∧
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind envLeaf' X' ∧
+    EnvExtCoherent envLeaf' X' ∧
     LeafScheduleFrom envLeaf X envLeaf' X' ∧
     (∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
   induction hglue generalizing ctx' limit' envLeaf' with
@@ -794,7 +818,7 @@ theorem execInterleavedFinalLoop_leafSchedule {V : Type w} [SetTheory V]
     (hnop : NatOpGuardInv envLeaf)
     (hprim : PrimEnableValidND ctx.prim envLeaf)
     (hM : EnvModelT V .verified X)
-    (hx : EnvExtThmBlind envLeaf X)
+    (hx : EnvExtCoherent envLeaf X)
     (h : execInterleavedFinalLoop ev (ctx, limit, envLeaf) steps = some (ctx', limit', envLeaf')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -805,7 +829,7 @@ theorem execInterleavedFinalLoop_leafSchedule {V : Type w} [SetTheory V]
     FinalEnvAgree envLeaf' ctx' ∧
     EnvExt X X' ∧
     EnvModelT V .verified X' ∧
-    EnvExtThmBlind envLeaf' X' ∧
+    EnvExtCoherent envLeaf' X' ∧
     LeafScheduleFrom envLeaf X envLeaf' X' ∧
     (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
       ∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
@@ -826,8 +850,8 @@ theorem execInterleavedFinalLoop_leafSchedule {V : Type w} [SetTheory V]
     obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
       advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
     have hp1 : ctx1.prim = ctx.prim := advanceAssumedListFinal_prim hadv
-    have hx1 : EnvExtThmBlind env1 X :=
-      henv1 ▸ installIdempSpec_preserves_envExtThmBlind hx hbatch.coh
+    have hx1 : EnvExtCoherent env1 X :=
+      henv1 ▸ installIdempSpec_preserves_envExtCoherent hx hbatch.coh
     have hS1 : StoreInv env1 :=
       henv1 ▸ storeInv_installIdempSpec_of_coherent hS (EnvModelT.storeInv hM) hx hbatch.coh
         (henv1 ▸ hrc1) hbatch.resolves hbatch.projHeads
@@ -923,7 +947,7 @@ theorem runInterleavedWith_conditional_sound_keptIn (V : Type w) [SetTheory V]
         some (planned, steps) ∧
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       FinalTrieInv res.1.trie ∧
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
@@ -975,7 +999,7 @@ theorem runInterleavedWith_conditional_sound_keptIn (V : Type w) [SetTheory V]
           FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
         have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
           NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (envExt_empty X)
+        have hExt0 : EnvExtCoherent Env.empty X := EnvExtCoherent.of_envExt (envExt_empty X)
         obtain ⟨ht', _, _, hag', _, _, hfa', hXX', hM', hx', hsched, hkept⟩ :=
           execInterleavedFinalLoop_leafSchedule hStepsGlue hinv hwfT hag0 hnlaEnd hcaps0
             StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
@@ -1008,7 +1032,7 @@ theorem runInterleavedWith_conditional_sound (V : Type w) [SetTheory V]
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       FinalTrieInv res.1.trie ∧
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
@@ -1032,7 +1056,7 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       FinalTrieInv res.1.trie ∧
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
@@ -1056,7 +1080,7 @@ theorem runCertifiedKernelTrie_leafSchedule_keptIn (V : Type w) [SetTheory V]
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       FinalTrieInv res.1.trie ∧
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
@@ -1078,7 +1102,9 @@ theorem runCertifiedKernelTrie_leafSchedule_keptIn (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
       have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-      rw [hmkEq, hlen0, Nat.zero_add] at hchk
+      have hctx0 : mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts)
+          (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hctx0] at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => simp only [hl] at hchk; exact nomatch hchk
@@ -1099,7 +1125,7 @@ theorem runCertifiedKernelTrie_leafSchedule_keptIn (V : Type w) [SetTheory V]
             FinalCapsMatch.mkFinalEnv hag0
           have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
             NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-          have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (envExt_empty X)
+          have hExt0 : EnvExtCoherent Env.empty X := EnvExtCoherent.of_envExt (envExt_empty X)
           obtain ⟨X', hdsGlue⟩ := hCoh planned hplan
           obtain ⟨ht', _, _, hag', hcaps', _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
             checkDeclsTrieFinalLoop_leafSchedule hdsGlue hinv hwfT hag0 hnlaEnd hcaps0
@@ -1126,7 +1152,7 @@ theorem runCertifiedKernelTrie_leafSchedule (V : Type w) [SetTheory V]
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       FinalTrieInv res.1.trie ∧
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
@@ -1184,36 +1210,47 @@ theorem SeedStoredInEnv.not_empty (rt : WRoleTable) (hashWordsFn : ByteList → 
     rw [hinfo] at h
     simp [Env.find?, Env.empty] at h
 
-private theorem find?_isSome_of_envExtThmBlind {env X : Env .anon} (hx : EnvExtThmBlind env X)
+private theorem find?_isSome_of_envExtCoherent {env X : Env .anon} (hx : EnvExtCoherent env X)
     {k : Key .anon} (h : (env.find? k).isSome = true) : (X.find? k).isSome = true := by
-  have h1 : (env.eraseThmVals.find? k).isSome = true := by
-    rw [Env.find?_eraseThmVals_isSome]; exact h
-  cases hf : env.eraseThmVals.find? k with
-  | none => rw [hf] at h1; exact nomatch h1
+  cases hf : env.find? k with
+  | none => rw [hf] at h; exact nomatch h
   | some c =>
-    have hfX := hx.toEnvExt_eraseThmVals.find hf
-    rw [← Env.find?_eraseThmVals_isSome, hfX]; rfl
+    obtain ⟨cX, hfX, _⟩ := hx.find hf
+    rw [hfX]; rfl
+
+theorem SeedCtorKeysStored.weaken_coherent {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {env X : Env .anon} (hx : EnvExtCoherent env X) {blockAddr : DigestWords} {idx : Nat}
+    {ctors : List WCtor} (h : SeedCtorKeysStored rt hashWordsFn env blockAddr idx ctors) :
+    SeedCtorKeysStored rt hashWordsFn X blockAddr idx ctors :=
+  fun ct hct => find?_isSome_of_envExtCoherent hx (h ct hct)
 
 theorem SeedCtorKeysStored.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {env X : Env .anon} (hx : EnvExtThmBlind env X) {blockAddr : DigestWords} {idx : Nat}
     {ctors : List WCtor} (h : SeedCtorKeysStored rt hashWordsFn env blockAddr idx ctors) :
     SeedCtorKeysStored rt hashWordsFn X blockAddr idx ctors :=
-  fun ct hct => find?_isSome_of_envExtThmBlind hx (h ct hct)
+  h.weaken_coherent (EnvExtCoherent.of_envExtThmBlind hx)
 
-theorem SeedMutsKeysStored.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {env X : Env .anon} (hx : EnvExtThmBlind env X) {blockAddr : DigestWords} :
+theorem SeedMutsKeysStored.weaken_coherent {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {env X : Env .anon} (hx : EnvExtCoherent env X) {blockAddr : DigestWords} :
     ∀ {idx : Nat} {ms : List WMutConst},
       SeedMutsKeysStored rt hashWordsFn env blockAddr idx ms →
       SeedMutsKeysStored rt hashWordsFn X blockAddr idx ms
   | _, [], _ => trivial
   | idx, m :: rest, ⟨h1, h2, h3⟩ => by
-    refine ⟨find?_isSome_of_envExtThmBlind hx h1, ?_, weaken_thmBlind hx h3⟩
+    refine ⟨find?_isSome_of_envExtCoherent hx h1, ?_, weaken_coherent hx h3⟩
     cases m with
-    | indc ind => exact h2.weaken_thmBlind hx
+    | indc ind => exact h2.weaken_coherent hx
     | defn _ | recr _ => trivial
 
-theorem SeedStoredInEnv.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {st : LoadedEnv} {env X : Env .anon} (hx : EnvExtThmBlind env X) {addr : DigestWords}
+theorem SeedMutsKeysStored.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {env X : Env .anon} (hx : EnvExtThmBlind env X) {blockAddr : DigestWords}
+    {idx : Nat} {ms : List WMutConst}
+    (h : SeedMutsKeysStored rt hashWordsFn env blockAddr idx ms) :
+    SeedMutsKeysStored rt hashWordsFn X blockAddr idx ms :=
+  h.weaken_coherent (EnvExtCoherent.of_envExtThmBlind hx)
+
+theorem SeedStoredInEnv.weaken_coherent {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {env X : Env .anon} (hx : EnvExtCoherent env X) {addr : DigestWords}
     (h : SeedStoredInEnv rt hashWordsFn st env addr) :
     SeedStoredInEnv rt hashWordsFn st X addr := by
   obtain ⟨lc, hlk, hinfo⟩ := h
@@ -1221,16 +1258,22 @@ theorem SeedStoredInEnv.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteLis
   cases hci : lc.c.info with
   | muts ms =>
     rw [hci] at hinfo
-    exact ⟨hinfo.1, hinfo.2.weaken_thmBlind hx⟩
+    exact ⟨hinfo.1, hinfo.2.weaken_coherent hx⟩
   | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
     rw [hci] at hinfo
-    exact find?_isSome_of_envExtThmBlind hx hinfo
+    exact find?_isSome_of_envExtCoherent hx hinfo
+
+theorem SeedStoredInEnv.weaken_thmBlind {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {env X : Env .anon} (hx : EnvExtThmBlind env X) {addr : DigestWords}
+    (h : SeedStoredInEnv rt hashWordsFn st env addr) :
+    SeedStoredInEnv rt hashWordsFn st X addr :=
+  h.weaken_coherent (EnvExtCoherent.of_envExtThmBlind hx)
 
 theorem SeedStoredInEnv.weaken {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {st : LoadedEnv} {X X' : Env .anon} (hExt : EnvExt X X') {addr : DigestWords}
     (h : SeedStoredInEnv rt hashWordsFn st X addr) :
     SeedStoredInEnv rt hashWordsFn st X' addr :=
-  h.weaken_thmBlind (EnvExtThmBlind.of_envExt hExt)
+  h.weaken_coherent (EnvExtCoherent.of_envExt hExt)
 
 private theorem seedCtorsStored_spec {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {trie : FinalTrie .anon} {env : Env .anon} (hEq : ∀ k, finalFind? trie k = env.find? k)
@@ -1284,7 +1327,7 @@ glued environment `X'` under `SeedStoredInEnv`. -/
 theorem seedsStored_to_glued {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {st : LoadedEnv} {trie : FinalTrie .anon} {envLeaf X' : Env .anon}
     (hEq : ∀ k, finalFind? trie k = envLeaf.find? k)
-    (hx : EnvExtThmBlind envLeaf X') :
+    (hx : EnvExtCoherent envLeaf X') :
     ∀ {seeds : List DigestWords},
       seedsStored rt hashWordsFn st trie seeds = true →
       ∀ s ∈ seeds, SeedStoredInEnv rt hashWordsFn st X' s
@@ -1296,7 +1339,7 @@ theorem seedsStored_to_glued {rt : WRoleTable} {hashWordsFn : ByteList → Diges
     | true =>
       rw [ha] at h
       rcases List.mem_cons.mp hmem with rfl | hrest
-      · apply SeedStoredInEnv.weaken_thmBlind hx
+      · apply SeedStoredInEnv.weaken_coherent hx
         unfold seedStored at ha
         cases hlk : constTrieLookup st.consts s with
         | none => rw [hlk] at ha; exact nomatch ha
@@ -1340,7 +1383,7 @@ theorem runInterleavedWith_conditional_sound_with_seeds_keptIn (V : Type w) [Set
         some (planned, steps) ∧
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       (∀ s ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' s) ∧
       LeafScheduleFrom Env.empty X res.2 X' ∧
       (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
@@ -1373,7 +1416,7 @@ theorem runInterleavedWith_conditional_sound_with_seeds (V : Type w) [SetTheory 
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       (∀ s ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' s) ∧
       LeafScheduleFrom Env.empty X res.2 X' := by
   obtain ⟨_, _, X', _, hXX', hM', hx', hcov, hsched, _⟩ :=
@@ -1396,7 +1439,7 @@ theorem runInterleaved_conditional_sound_with_seeds (V : Type w) [SetTheory V]
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
-      EnvExtThmBlind res.2 X' ∧
+      EnvExtCoherent res.2 X' ∧
       (∀ s ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' s) ∧
       LeafScheduleFrom Env.empty X res.2 X' :=
   runInterleavedWith_conditional_sound_with_seeds V (allowNativePrims := true) hM hLeaf hRun hSeeds
@@ -3630,7 +3673,7 @@ private theorem checkDecl_witness1_of (f : Nat) (ctx0 : FinalEnv .anon)
   rw [hdv]; dsimp only
   have hno : keyListContainsFO natOpNames witnessKey1 = false := rfl
   have hdm : keyListContainsFO natDivModNames witnessKey1 = false := rfl
-  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]; rfl
 
 theorem checkDecl_witness1 (f : Nat) :
     checkDeclTrieFinal (f + 16) true []
@@ -3806,7 +3849,7 @@ theorem checkDecl_witness4 (f : Nat) :
   rw [hdv]; dsimp only
   have hno : keyListContainsFO natOpNames witnessKey4 = false := rfl
   have hdm : keyListContainsFO natDivModNames witnessKey4 = false := rfl
-  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]; rfl
 
 /-- **Positive Control 1 (`SelfContainedLeafCoherent` non-vacuity)**:
 concrete self-contained definition leaf (`d₁ : Type 0 := Prop`) satisfies
@@ -3840,7 +3883,9 @@ theorem selfContainedLeafCoherent_inhabited_defn :
     simp only [Bool.false_eq_true, ↓reduceIte]
     have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) [witnessCi1] = mkFinalTrie [witnessCi1] := rfl
     have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-    rw [hmkEq, hlen0, Nat.zero_add]
+    have hctx0 : mkFinalEnvWith (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts)
+        (mkFinalTrie [witnessCi1]) 0 = mkFinalEnv (mkFinalTrie [witnessCi1]) 0 := rfl
+    rw [hmkEq, hlen0, Nat.zero_add, hctx0]
     unfold checkDeclsTrieFinalLoop
     rw [hchk1]
     rfl
@@ -4177,7 +4222,7 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
     checkDeclsTrieFinalLoop_leafSchedule hds1 hinv1 hwfT1 hag01 hnlaEnd1 hcaps01
       StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
       (PrimEnableValidND.empty PrimEnable.none) (EnvModelT.empty (V := V))
-      (EnvExtThmBlind.of_envExt (envExt_empty Env.empty)) hloop1
+      (EnvExtCoherent.of_envExt (envExt_empty Env.empty)) hloop1
   obtain ⟨X2, hExt12, hM2, hx2, _, _, _, _⟩ :=
     runInterleavedWith_conditional_sound V (allowNativePrims := false)
       hM1 (fun _ _ _ => hComp) hRun2
@@ -4228,8 +4273,10 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
     exact congrArg Prod.snd (Option.some.inj (hRun2.symm.trans hrunExact))
   have hres2Find4 : res2.2.find? witnessKey4 = some witnessCi4 := by
     rw [hres2Eq]; decide
-  have hfind4 : X2.find? witnessKey4 = some witnessCi4 :=
-    hx2.find hres2Find4
+  have hfind4 : X2.find? witnessKey4 = some witnessCi4 := by
+    obtain ⟨cX, hfX, hcoh⟩ := hx2.find hres2Find4
+    have hcX : cX = witnessCi4 := ConstantInfo.canonCoherent_eq_nonThmProj_mp hcoh.symm rfl
+    exact hcX ▸ hfX
   have hfind1Init : (⟨[witnessCi1]⟩ : Env .anon).find? witnessKey1 = some witnessCi1 := by
     decide
   exact ⟨hSC, hDefn, hOpaq, hThm, hComp, hIdemp,
