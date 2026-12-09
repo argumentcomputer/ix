@@ -379,23 +379,27 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
         cases hiy : Γ.isImm y
         · cases hwu : (Γ₁.isUniq y && Γ₁.tokens y == 1) with
           | true =>
-            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₂.addUniqOwn x) := by
+            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors =
+                .ok ((Γ₂.addUniqOwn x).markDun x (Γ₁.isDun y && Γ₁.tokens y == 1)) := by
               simp only [bindCtx, hy, hiy₁, hiy, h₁.pbrw y, hwu, Bool.and_false,
                 Bool.false_eq_true, ↓reduceIte] <;> rfl
             refine checkCode_bind_of hknown hb ?_
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+            exact lowerCode_checks functions k
+              ((canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
           | false =>
-            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₂.addOwn x 1) := by
+            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors =
+                .ok ((Γ₂.addOwn x 1).markDun x (Γ₁.isDun y && Γ₁.tokens y == 1)) := by
               simp only [bindCtx, hy, hiy₁, hiy, h₁.pbrw y, hwu, Bool.and_false,
                 Bool.false_eq_true, ↓reduceIte] <;> rfl
             refine checkCode_bind_of hknown hb ?_
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+            exact lowerCode_checks functions k
+              ((canon_bindOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
         · have hΓ : Γ₁ = Γ₂ := by simp [Ctx.take, hiy₁, hiy] at hy; exact hy
           subst hΓ
           cases huy : Γ₁.isUniq y with

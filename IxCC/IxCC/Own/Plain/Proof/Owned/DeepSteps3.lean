@@ -733,6 +733,11 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
           | error _ => simp [ht, bind, Except.bind] at hbind
           | ok Γ₁ =>
             simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hbind
+            obtain ⟨Γo, hbind, hΓ'⟩ : ∃ Γo, (if Γ.isDun y && (Γ.ctx.tokens y == 1) then Γ₁.addDunOwn x
+                else if Γ.ctx.isUniq y && (Γ.ctx.tokens y == 1) then Γ₁.addUniqOwn x
+                else Γ₁.addOwn x 1) = Γo ∧
+                Γ' = { Γo with ctx := Γo.ctx.markDun x (Γ.ctx.isDun y && Γ.ctx.tokens y == 1) } :=
+              ⟨_, rfl, hbind.symm⟩
             obtain ⟨htc, _, hniT⟩ := DeepCtx.take_ctx ht
             have hwk1 := Ctx.take_weaker htc
             have havy : Γ.ctx.avail y = true := by
@@ -748,7 +753,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
               · rw [hEq1]
                 simp only [Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase, hzne, ↓reduceIte]
                 exact st.dunSubUniq z hzd
-            have hsub' : ∀ z, Γ'.isDun z = true → Γ'.ctx.isUniq z = true := by
+            have hsubO : ∀ z, Γo.isDun z = true → Γo.ctx.isUniq z = true := by
               intro z hz
               rw [← hbind] at hz ⊢
               cases hwd : (Γ.isDun y && (Γ.ctx.tokens y == 1)) with
@@ -781,11 +786,15 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
               have h1 := st.flat.counts k
               have h2 := flat'.counts k
               omega
+            have hsub' : ∀ z, Γ'.isDun z = true → Γ'.ctx.isUniq z = true := by
+              subst hΓ'; exact hsubO
             have hdun' : ∀ z, Γ'.isDun z = true →
                 ∃ u, (ρo.insert x v).get? z = some u ∧
                   DeepUniqVal F.ctors H external (owned' ++ slotVals) u strictCtor0 := by
               apply st.transportDun (fun z => z ≠ x ∧ Γ.isDun z = true) flat' (IsoPreserved.refl H _) hsub'
               intro z hzd hnim
+              replace hzd : Γo.isDun z = true := by subst hΓ'; exact hzd
+              replace hnim : Γo.ctx.isImm z = false := by subst hΓ'; exact hnim
               by_cases hzx : z = x
               · subst z
                 right
@@ -844,11 +853,11 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
                   exact (hwk1.isImm z).symm.trans h1
                 exact ⟨⟨hzx, hzd0⟩, hzd0, hnim0, Src.NatMap.get?_insert_ne _ _ hzx⟩
             have hrsetEq : Γ'.ctx.rset = Γ.ctx.rset := by
-              rw [← hbind]
+              rw [hΓ']; show Γo.ctx.rset = Γ.ctx.rset; rw [← hbind]
               cases (Γ.isDun y && (Γ.ctx.tokens y == 1)) <;>
                 (try cases (Γ.ctx.isUniq y && (Γ.ctx.tokens y == 1))) <;> exact hwk1.rset
             have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-              rw [← hbind]
+              rw [hΓ']; show Γo.ctx.pbrw = Γ.ctx.pbrw; rw [← hbind]
               cases (Γ.isDun y && (Γ.ctx.tokens y == 1)) <;>
                 (try cases (Γ.ctx.isUniq y && (Γ.ctx.tokens y == 1))) <;> exact hwk1.pbrw
             refine ⟨v, H, owned', hev,
@@ -860,6 +869,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
                  · rw [Src.NatMap.get?_insert_ne _ _ hzx]
                    apply st.isoNoVar k hk z
                    apply hwk1.avail
+                   simp only [hΓ', Ctx.avail_markDun] at hz
                    rw [← hbind] at hz
                    cases hwd : (Γ.isDun y && (Γ.ctx.tokens y == 1)) with
                    | true =>

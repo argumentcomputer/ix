@@ -504,13 +504,23 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             have : u' = v := Option.some.inj (hu'.symm.trans hv); subst this
             have hvU : UniqVal F.ctors H external ((u' :: owned₁) ++ slotVals) u' strictCtor0 :=
               hvu.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])
-            exact ⟨u', H, u' :: owned₁, hev, pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v, same, sameP⟩
+            refine ⟨u', H, u' :: owned₁, hev,
+              (pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v).markDun (fun hdd => ?_), same, sameP⟩
+            obtain ⟨hdy, -⟩ := (Bool.and_eq_true _ _).mp hdd
+            obtain ⟨u'', hu'', hdv⟩ := st.dunOk y hdy
+            have : u'' = u' := Option.some.inj (hu''.symm.trans hu')
+            subst this
+            exact ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+              hdv.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])⟩
           · have hwuF : (Γ.isUniq y && Γ.tokens y == 1) = false := by
               cases hb : (Γ.isUniq y && Γ.tokens y == 1)
               · rfl
               · exact absurd hb hwu
             simp only [hwuF, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨v, H, v :: owned₁, hev, pre₁.bindOwned hx hd hbal' hpriv_v, same, sameP⟩
+            refine ⟨v, H, v :: owned₁, hev,
+              (pre₁.bindOwned hx hd hbal' hpriv_v).markDun (fun hdd => ?_), same, sameP⟩
+            obtain ⟨hdy, htk⟩ := (Bool.and_eq_true _ _).mp hdd
+            exact (hwu (by simp [st.dunSubUniq y hdy, htk])).elim
     | lit l =>
       cases hc
       have : w = .lit l := (Option.some.inj (Result.ofOption_ok hw)).symm; subst this
@@ -818,13 +828,23 @@ theorem arg_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
           have : u' = v := Option.some.inj (hu'.symm.trans hv); subst this
           have hvU : UniqVal ctors H external ((u' :: owned₁) ++ slotVals) u' strictCtor0 :=
             hvu.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])
-          exact ⟨u', u' :: owned₁, hv, pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v, hs.symm⟩
+          refine ⟨u', u' :: owned₁, hv,
+            (pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v).markDun (fun hdd => ?_), hs.symm⟩
+          obtain ⟨hdy, -⟩ := (Bool.and_eq_true _ _).mp hdd
+          obtain ⟨u'', hu'', hdv⟩ := st.dunOk y hdy
+          have : u'' = u' := Option.some.inj (hu''.symm.trans hu')
+          subst this
+          exact ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+            hdv.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])⟩
         · have hwuF : (Γ.isUniq y && Γ.tokens y == 1) = false := by
             cases hb : (Γ.isUniq y && Γ.tokens y == 1)
             · rfl
             · exact absurd hb hwu
           simp only [hwuF, Bool.false_eq_true, ↓reduceIte]
-          exact ⟨v, v :: owned₁, hv, pre₁.bindOwned hx hd hbal' hpriv_v, hs.symm⟩
+          refine ⟨v, v :: owned₁, hv,
+            (pre₁.bindOwned hx hd hbal' hpriv_v).markDun (fun hdd => ?_), hs.symm⟩
+          obtain ⟨hdy, htk⟩ := (Bool.and_eq_true _ _).mp hdd
+          exact (hwu (by simp [st.dunSubUniq y hdy, htk])).elim
   | lit l =>
     cases hc
     have : w = .lit l := (Option.some.inj hw).symm; subst this

@@ -486,7 +486,8 @@ def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
     else do
       let wasUniq := Γ.isUniq y && Γ.tokens y == 1
       let Γ₁ ← Γ.take y
-      return if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      return (if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1).markDun x
+        (Γ.isDun y && Γ.tokens y == 1)
   | .arg _ => .ok (Γ.setImmUniq x)
   | .ctor c args =>
     if c.arity == 0 then .ok (if ctor0Valid ctors c then Γ.setImmUniq x else Γ.setImm x)
@@ -1375,7 +1376,8 @@ def bindStepDeep (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .le
       let wasUniq := Γ.ctx.isUniq y && Γ.ctx.tokens y == 1
       let wasDun := Γ.isDun y && Γ.ctx.tokens y == 1
       let Γ₁ ← Γ.take y
-      return if wasDun then Γ₁.addDunOwn x else if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      let Γ₂ := if wasDun then Γ₁.addDunOwn x else if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      return { Γ₂ with ctx := Γ₂.ctx.markDun x (Γ.ctx.isDun y && Γ.ctx.tokens y == 1) }
   | .arg _ => .ok (Γ.setImmDun x)
   | .ctor c args =>
     if c.arity == 0 then
