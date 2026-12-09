@@ -179,7 +179,9 @@ def wrapSize (t : ArrWrapperFns) : Func where
       term := .ret [v 3] }]
 
 /-- `arrGet(a, idx) -> elem`:
-traps on empty array or out-of-bounds index; otherwise returns borrowed element `a[idx >>> 1]`. -/
+traps on empty array or out-of-bounds index; otherwise returns borrowed element `a[n]` of the
+natural `n` that `idx` denotes. `idx` is decoded by `ror (w - 1), 1`: a natural held in a leaf cell
+decodes to a word `≥ 2^63`, which the bounds test of `Ops.get` sends to the trap. -/
 def wrapGet (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_get"
   params := [0, 1]
@@ -188,13 +190,15 @@ def wrapGet (t : ArrWrapperFns) : Func where
     { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
     { term := .trap, cold := true },
     { body := #[
-        .assign 2 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 4 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 2 (.bin .ror .w64 (v 4) (i 1)),
         .call [3] t.get [v 0, v 2]]
       term := .ret [v 3] }]
 
 /-- `arrSet(a, idx, val) -> a'`:
 traps on empty array or out-of-bounds index; otherwise delegates to `Ops.set .boxed`,
-releases the overwritten element via `decArr`, and returns `a'`. -/
+releases the overwritten element via `decArr`, and returns `a'`. `idx` is decoded as in
+`wrapGet`. -/
 def wrapSet (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_set"
   params := [0, 1, 2]
@@ -203,7 +207,8 @@ def wrapSet (t : ArrWrapperFns) : Func where
     { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
     { term := .trap, cold := true },
     { body := #[
-        .assign 3 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 6 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 3 (.bin .ror .w64 (v 6) (i 1)),
         .call [4, 5] t.set [v 0, v 3, v 2],
         .call [] t.ops.dec [v 5]]
       term := .ret [v 4] }]

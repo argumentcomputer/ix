@@ -194,8 +194,8 @@ def siteTemps : ArrSite → Nat
   | .alloc .. => 5
   | .arrEmpty .. => 1
   | .arrSize .. => 3
-  | .arrGet .. => 2
-  | .arrSet _ _ _ _ k => if k.isBoxed then 7 else 5
+  | .arrGet .. => 3
+  | .arrSet _ _ _ _ k => if k.isBoxed then 8 else 5
   | .arrPush .. => 6
   | .arrSetUniq _ _ _ _ k => ArrayUniq.setUniqTemps k
   | .arrEnsureUniq .. => ArrayUniq.ensureUniqTemps
@@ -236,6 +236,15 @@ def elemAddrK (k : ElemKind) (arr idx : Lir.VReg) : Lir.Addr :=
 
 def elemAddr (arr idx : Lir.VReg) : Lir.Addr :=
   elemAddrK .boxed arr idx
+
+/-- The statements that decode array index `idx` into `t0`, in reverse order (as prepended to an
+open block's accumulator). A boxed index is a tagged natural, decoded by `ror (w - 1), 1` through
+`tX`: `2n + 1` gives `n`, and a natural held in a leaf cell (an even address) gives a word
+`≥ 2^63`, which the bounds test sends to the trap. A packed index is a raw word. -/
+def idxDecodeRev (k : ElemKind) (t0 tX : Lir.VReg) (idx : Lir.Arg) : List Lir.Stmt :=
+  if k.isBoxed then
+    [.assign t0 (.bin .ror .w64 (.v tX) (.imm 1)), .assign tX (.bin .sub .w64 idx (.imm 1))]
+  else [.assign t0 (.arg idx)]
 
 /-- Expand one statement into emitted closed blocks plus updated open-block state
 `(prefixBlocks, cur', nextTmp', params', acc')`. -/
@@ -363,11 +372,8 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
     let t1 := nextTmp + 1
     let trapLbl := cur + 2
     let contLbl := cur + 3
-    let idxStmt : Lir.Stmt :=
-      if k.isBoxed then .assign t0 (.bin .shr .w64 idx (.imm 1))
-      else .assign t0 (.arg idx)
     let b0 : Lir.Block :=
-      { params, body := (idxStmt :: acc).reverse.toArray
+      { params, body := (idxDecodeRev k t0 (nextTmp + 2) idx ++ acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=
@@ -378,16 +384,14 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
       { body := #[]
         term := .trap
         cold := true }
-    ([b0, b1, bTrap], contLbl, nextTmp + 2, [],
+    ([b0, b1, bTrap], contLbl, nextTmp + 3, [],
       [Lir.Stmt.assign dst (.load k.width .zero (elemAddrK k arr t0))])
   | some (.arrSet dst arr idx val k) =>
     let t0 := nextTmp
     let tVal := nextTmp + 1
     let tSz := nextTmp + 2
     let tRc := nextTmp + 3
-    let idxStmt : Lir.Stmt :=
-      if k.isBoxed then .assign t0 (.bin .shr .w64 idx (.imm 1))
-      else .assign t0 (.arg idx)
+    let idxStmts := idxDecodeRev k t0 (nextTmp + 7) idx
     if k.isBoxed then
       let tOld := nextTmp + 4
       let tRes := nextTmp + 5
@@ -396,7 +400,7 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
       let trapLbl := cur + 6
       let joinLbl := cur + 7
       let b0 : Lir.Block :=
-        { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+        { params, body := (Lir.Stmt.assign tVal (.arg val) :: (idxStmts ++ acc)).reverse.toArray
           term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
           cold }
       let b1 : Lir.Block :=
@@ -427,14 +431,14 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
         { body := #[]
           term := .trap
           cold := true }
-      ([b0, b1, b2, bStore, bDec, bSlow, bTrap], joinLbl, nextTmp + 7, [dst], [])
+      ([b0, b1, b2, bStore, bDec, bSlow, bTrap], joinLbl, nextTmp + 8, [dst], [])
     else
       let tRes := nextTmp + 4
       let slowLbl := cur + 4
       let trapLbl := cur + 5
       let joinLbl := cur + 6
       let b0 : Lir.Block :=
-        { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+        { params, body := (Lir.Stmt.assign tVal (.arg val) :: (idxStmts ++ acc)).reverse.toArray
           term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
           cold }
       let b1 : Lir.Block :=

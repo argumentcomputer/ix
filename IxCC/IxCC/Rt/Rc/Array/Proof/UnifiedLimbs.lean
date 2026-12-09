@@ -190,6 +190,33 @@ theorem natDecode_word {H : Heap nc} {addresses : AddressMap} {mem : Memory} {ex
     exact absurd hge (by omega)
 
 
+/-- A natural below `2^63` is never held in a leaf cell (leaf cells hold canonical naturals
+`≥ natCellMin`), so an operand denoting it is its literal. -/
+theorem natIn_lit_of_lt {H : Heap nc} {v : RVal} {n : Nat} (hn : v.natIn H = some n)
+    (hlt : n < 2 ^ 63) : v = .lit (.nat n) := by
+  cases v with
+  | lit lv =>
+    cases lv with
+    | nat m => simp only [Own.RVal.natIn, Option.some.injEq] at hn; rw [hn]
+    | str _ => simp [Own.RVal.natIn] at hn
+  | ctor0 _ => cases nc <;> simp [Own.RVal.natIn] at hn
+  | erased => cases nc <;> simp [Own.RVal.natIn] at hn
+  | loc l =>
+    cases nc with
+    | false => simp [Own.RVal.natIn] at hn
+    | true =>
+      simp only [Own.RVal.natIn] at hn
+      cases hc : H.cell? l with
+      | none => simp [hc] at hn
+      | some c =>
+        cases c with
+        | dead => simp [hc] at hn
+        | live refs m b =>
+          simp only [hc] at hn
+          have hge := (Own.natCell?_eq_some hn).2
+          unfold Own.natCellMin at hge
+          omega
+
 /-- The external counts after an allocating array result: one more reference to the fresh
 location. -/
 private theorem balance_fresh_arr {H : Heap nc} {external : Nat → Nat}

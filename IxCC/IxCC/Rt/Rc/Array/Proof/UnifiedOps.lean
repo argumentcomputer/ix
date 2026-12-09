@@ -382,7 +382,7 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
     {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
@@ -400,7 +400,7 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := hno.asNat_val hnat; subst hveq
+        have hivIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -417,8 +417,8 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
           simp only [Own.Plain.consumedVals, Own.Plain.arrSig, Own.Plain.placeVal, dropAll,
             Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
-          have hext : arrNextExternal external .get [a, .lit (.nat idx)] fs[idx] = external :=
+          obtain ⟨xi, m, hsub, hror, hm64, hm1, hm2⟩ := natDecode_word h hw1 hivIn
+          have hext : arrNextExternal external .get [a, iv] fs[idx] = external :=
             arrNextExternal_same rfl (fun _ => by simp [arrResTokens, Own.Plain.arrSig, refsIn])
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨_, rfl, _, _⟩ |
@@ -426,16 +426,19 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
           · cases hlt
           · have hltX : idx < xs.length := by rw [← listRel_len hrelA]; exact hlt
             have hgetR := get_returns (ctx := context) hok.get hac.arrRead hltX
+            rw [hm1 (by have := hac.arrRead.len_lt; omega)] at hror
             refine ⟨slot.address, w1, rfl, Or.inl ⟨xs[idx], mem, bump, addresses, slots, lists, 1,
               ?_, h.congr_external hext.symm, listRel_get hrelA idx hlt hltX,
               fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
             refine returns1_of_star (lbl := 2)
-              (env' := ((env2 slot.address w1).insert 2 (UInt64.ofNat idx)).insert 3 xs[idx])
+              (env' := (((env2 slot.address w1).insert 4 xi).insert 2 (UInt64.ofNat idx)).insert 3 xs[idx])
               hfn rfl rfl (by arg_eval) (fun rest => ?_)
             refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env2; arg_eval) (by arg_eval) heven
               (evalArgs_nil _) rfl rfl ?_
             refine star_assign hfn rfl (by body_pos) rfl
-              (rhs_bin_eval (by unfold env2; arg_eval) (by arg_eval) hshr) ?_
+              (rhs_bin_eval (by unfold env2; arg_eval) (by arg_eval) hsub) ?_
+            refine star_assign hfn rfl (by body_pos) rfl
+              (rhs_bin_eval (by arg_eval) (by arg_eval) hror) ?_
             exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
               (evalArgs2 (by unfold env2; arg_eval) (by arg_eval)) hok.get rfl hgetR (.refl _) rfl
   | [], heval | [_], heval | _ :: _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
@@ -446,7 +449,7 @@ theorem wrapGet_spec_trapN {P : Program} {t : ArrStaticFns}
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word}
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
@@ -462,7 +465,7 @@ theorem wrapGet_spec_trapN {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := hno.asNat_val hnat; subst hveq
+        have hivIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -481,8 +484,7 @@ theorem wrapGet_spec_trapN {P : Program} {t : ArrStaticFns}
         | none =>
           have hge : fs.length ≤ idx := by
             have := List.getElem?_eq_none_iff.mp hget; simpa using this
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
-          have hidx64 : idx < 2 ^ 64 := by unfold Rt.natLimit at hidxLt; omega
+          obtain ⟨xi, m, hsub, hror, hm64, hm1, hm2⟩ := natDecode_word h hw1 hivIn
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨rfl, rfl, rfl, hodd⟩ |
             ⟨l, refs, cap, body, slot, xs, rfl, _, _, rfl, _, _, _, _, rfl, heven, hac, hrelA⟩
@@ -491,21 +493,28 @@ theorem wrapGet_spec_trapN {P : Program} {t : ArrStaticFns}
               (star_br_true_fwd hfn rfl rfl rfl rfl (by unfold env2; arg_eval) (by arg_eval) hodd
                 (evalArgs_nil _) rfl rfl (.refl _))
               (reaches_trap_blk hfn rfl rfl rfl)
-          · have hgeX : xs.length ≤ idx := by rw [← listRel_len hrelA]; exact hge
+          · have hgeX : xs.length ≤ m := by
+              have hlen := hac.arrRead.len_lt
+              have := listRel_len hrelA
+              by_cases hi : idx < 2 ^ 63
+              · rw [hm1 hi]; omega
+              · have := hm2 (by omega); omega
             refine ⟨slot.address, w1, rfl, fun rest => ⟨1, fun clock => ?_⟩⟩
             have hpre : Sem.Star (semStep P)
                 (State.mk mem context (Frame.mk fn 0 0 (env2 slot.address w1) [] :: rest)) 0
-                (State.mk mem context (Frame.mk fn 2 1
-                  ((env2 slot.address w1).insert 2 (UInt64.ofNat idx)) [] :: rest)) := by
+                (State.mk mem context (Frame.mk fn 2 2
+                  (((env2 slot.address w1).insert 4 xi).insert 2 (UInt64.ofNat m)) [] :: rest)) := by
               refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env2; arg_eval) (by arg_eval) heven
                 (evalArgs_nil _) rfl rfl ?_
+              refine star_assign hfn rfl (by body_pos) rfl
+                (rhs_bin_eval (by unfold env2; arg_eval) (by arg_eval) hsub) ?_
               exact star_assign hfn rfl (by body_pos) rfl
-                (rhs_bin_eval (by unfold env2; arg_eval) (by arg_eval) hshr) (.refl _)
-            have hcall := reaches_call (context := context) (lbl := 2) (pos := 1)
-              (env := (env2 slot.address w1).insert 2 (UInt64.ofNat idx)) (rest := rest)
+                (rhs_bin_eval (by arg_eval) (by arg_eval) hror) (.refl _)
+            have hcall := reaches_call (context := context) (lbl := 2) (pos := 2)
+              (env := ((env2 slot.address w1).insert 4 xi).insert 2 (UInt64.ofNat m)) (rest := rest)
               (k := clock) hfn rfl (by body_pos) rfl
               (evalArgs2 (by unfold env2; arg_eval) (by arg_eval))
-              hok.get rfl (get_traps (ctx := context) hok.get hac.arrRead hgeX hidx64 _ clock)
+              hok.get rfl (get_traps (ctx := context) hok.get hac.arrRead hgeX hm64 _ clock)
             have hcomb := Sem.Reaches.star hpre hcall
             rwa [show clock + 1 + 0 = clock + 1 by omega] at hcomb
   | [], heval | [_], heval | _ :: _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
@@ -518,7 +527,7 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word}
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .set vs)
@@ -534,7 +543,7 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := hno.asNat_val hnat; subst hveq
+        have hivIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -551,7 +560,7 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
             dsimp only at heval
             have hofOpt : ∀ {α : Type} {o : Option α}, Sem.Result.ofOption o ≠ .trap := by
               intro α o; cases o <;> simp [Sem.Result.ofOption]
-            cases hin : Own.Plain.inPlace H .set [a, .lit (.nat idx), v] with
+            cases hin : Own.Plain.inPlace H .set [a, iv, v] with
             | some p =>
               rw [hin] at heval; dsimp only at heval
               unfold Own.Plain.placeInPlace at heval
@@ -565,8 +574,7 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
               | none => rw [hi] at heval; cases heval
               | some H₁ => rw [hi] at heval; exact hofOpt heval
         · have hge : fs.length ≤ idx := by omega
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
-          have hidx64 : idx < 2 ^ 64 := by unfold Rt.natLimit at hidxLt; omega
+          obtain ⟨xi, m, hsub, hror, hm64, hm1, hm2⟩ := natDecode_word h hw1 hivIn
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨rfl, rfl, rfl, hodd⟩ |
             ⟨l, refs, cap, body, slot, xs, rfl, _, _, rfl, _, _, _, _, rfl, heven, hac, hrelA⟩
@@ -575,21 +583,28 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
               (star_br_true_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) hodd
                 (evalArgs_nil _) rfl rfl (.refl _))
               (reaches_trap_blk hfn rfl rfl rfl)
-          · have hgeX : xs.length ≤ idx := by rw [← listRel_len hrelA]; exact hge
+          · have hgeX : xs.length ≤ m := by
+              have hlen := hac.arrRead.len_lt
+              have := listRel_len hrelA
+              by_cases hi : idx < 2 ^ 63
+              · rw [hm1 hi]; omega
+              · have := hm2 (by omega); omega
             refine ⟨slot.address, w1, w2, rfl, fun rest => ⟨1, fun clock => ?_⟩⟩
             have hpre : Sem.Star (semStep P)
                 (State.mk mem context (Frame.mk fn 0 0 (env3 slot.address w1 w2) [] :: rest)) 0
-                (State.mk mem context (Frame.mk fn 2 1
-                  ((env3 slot.address w1 w2).insert 3 (UInt64.ofNat idx)) [] :: rest)) := by
+                (State.mk mem context (Frame.mk fn 2 2
+                  (((env3 slot.address w1 w2).insert 6 xi).insert 3 (UInt64.ofNat m)) [] :: rest)) := by
               refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) heven
                 (evalArgs_nil _) rfl rfl ?_
+              refine star_assign hfn rfl (by body_pos) rfl
+                (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hsub) ?_
               exact star_assign hfn rfl (by body_pos) rfl
-                (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hshr) (.refl _)
-            have hcall := reaches_call (context := context) (lbl := 2) (pos := 1)
-              (env := (env3 slot.address w1 w2).insert 3 (UInt64.ofNat idx)) (rest := rest)
+                (rhs_bin_eval (by arg_eval) (by arg_eval) hror) (.refl _)
+            have hcall := reaches_call (context := context) (lbl := 2) (pos := 2)
+              (env := ((env3 slot.address w1 w2).insert 6 xi).insert 3 (UInt64.ofNat m)) (rest := rest)
               (k := clock) hfn rfl (by body_pos) rfl
               (evalArgs3 (by unfold env3; arg_eval) (by arg_eval) (by unfold env3; arg_eval))
-              hok.set rfl (set_traps (ctx := context) hok.set hac.arrRead hgeX hidx64 _ clock)
+              hok.set rfl (set_traps (ctx := context) hok.set hac.arrRead hgeX hm64 _ clock)
             have hcomb := Sem.Reaches.star hpre hcall
             rwa [show clock + 1 + 0 = clock + 1 by omega] at hcomb
   | [], heval | [_], heval | [_, _], heval | _ :: _ :: _ :: _ :: _, heval =>
@@ -601,7 +616,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
     {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .set).args vs) ≤ external k)
     (hdup : ∀ v ∈ vs, CanDup H v)
@@ -622,27 +637,31 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := hno.asNat_val hnat; subst hveq
+        have hivIn : iv.natIn H = some idx := by rw [← Own.PVal.asNat_val]; exact hnat
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
         by_cases hlt : idx < fs.length
         · simp only [hlt, ↓reduceIte, Own.pmodel, ← List.map_set, Own.Plain.pvals_map] at heval
-          obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
+          obtain ⟨xi, m, hsub, hror, hm64, hm1, hm2⟩ := natDecode_word h hw1 hivIn
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨_, rfl, _, _⟩ |
             ⟨l, refs, cap, bodyA, slotA, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl, heven, hacA, hrelA⟩
           · cases hlt
           · have hltX : idx < xs.length := by rw [← listRel_len hrelA]; exact hlt
-            let e2 := (env3 slotA.address w1 w2).insert 3 (UInt64.ofNat idx)
+            rw [hm1 (by have := hacA.arrRead.len_lt; omega)] at hror
+            obtain rfl := natIn_lit_of_lt hivIn (by have := hacA.arrRead.len_lt; omega)
+            let e2 := ((env3 slotA.address w1 w2).insert 6 xi).insert 3 (UInt64.ofNat idx)
             have hto2 : ∀ rest, Sem.Star (semStep P)
                 (State.mk mem context (Frame.mk fn 0 0 (env3 slotA.address w1 w2) [] :: rest)) 0
-                (State.mk mem context (Frame.mk fn 2 1 e2 [] :: rest)) := by
+                (State.mk mem context (Frame.mk fn 2 2 e2 [] :: rest)) := by
               intro rest
               refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env3; arg_eval) (by arg_eval) heven
                 (evalArgs_nil _) rfl rfl ?_
+              refine star_assign hfn rfl (by body_pos) rfl
+                (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hsub) ?_
               exact star_assign hfn rfl (by body_pos) rfl
-                (rhs_bin_eval (by unfold env3; arg_eval) (by arg_eval) hshr) (.refl _)
+                (rhs_bin_eval (by arg_eval) (by arg_eval) hror) (.refl _)
             have hcons' : ∀ k, refsIn k [.loc l, v] ≤ external k := by
               simpa [Own.Plain.consumedVals, Own.Plain.arrSig] using hcons
             have hvMem : v ∈ [.loc l, .lit (.nat idx), v] := by simp
@@ -3762,13 +3781,13 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
       | get =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_okN hok hfn h hHok hno hc0 hrel
+        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_okN hok hfn h hHok hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 <;> exact hkIn) heval
         exact ⟨env2 w0 w1, bindParams_2, hout⟩
       | set =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_okN hok hfn h hHok hno hc0 hcons hdup hbnd hrel
+        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_okN hok hfn h hHok hc0 hcons hdup hbnd hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 <;> exact hkIn) heval
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
       | push =>
@@ -3809,13 +3828,13 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
       | get =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
-        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_trapN hok hfn h hHok hno hc0 hrel
+        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_trapN hok hfn h hHok hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 <;> exact hkIn) htrap
         exact ⟨env2 w0 w1, bindParams_2, hout⟩
       | set =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
-        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_trapN hok hfn h hHok hno hc0 hrel
+        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_trapN hok hfn h hHok hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 <;> exact hkIn) htrap
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
   | packed pw =>
@@ -3982,7 +4001,7 @@ theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .get H H' res addresses mem
         (arrNextExternal external .get vs res) context base bump limit :=
-  wrapGet_spec_okN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+  wrapGet_spec_okN hok hfn h hHok hc0 hrel hkIn heval
 
 theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
@@ -3996,7 +4015,7 @@ theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
     (heval : Own.Plain.evalArr H .get vs = .trap) :
     ∃ w0 w1, ws = [w0, w1] ∧ ArrTrapOutcome P fn (env2 w0 w1) mem context :=
-  wrapGet_spec_trapN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+  wrapGet_spec_trapN hok hfn h hHok hc0 hrel hkIn heval
 
 theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
@@ -4010,7 +4029,7 @@ theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .set vs)
     (heval : Own.Plain.evalArr H .set vs = .trap) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧ ArrTrapOutcome P fn (env3 w0 w1 w2) mem context :=
-  wrapSet_spec_trapN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+  wrapSet_spec_trapN hok hfn h hHok hc0 hrel hkIn heval
 
 theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
@@ -4029,7 +4048,7 @@ theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
         (arrNextExternal external .set vs res) context base bump limit :=
-  wrapSet_spec_okN hok hfn h hHok (Own.noNatCell_default _) hc0 hcons hdup hbnd hrel hkIn heval
+  wrapSet_spec_okN hok hfn h hHok hc0 hcons hdup hbnd hrel hkIn heval
 
 theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
