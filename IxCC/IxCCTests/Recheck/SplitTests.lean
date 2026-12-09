@@ -25,7 +25,7 @@ Verifies:
    - cache isolation when `env.allowRbp` changes.
 4. Full end-to-end `Recheck.runSplit` / `Recheck.runSplitMemo` vs `Recheck.run` on
    real `Src.Program` + `Recheck.Cert` fixtures (positive + tampered certificates)
-   and measured incremental speedup on an 80-function program (`main : IO Unit`).
+   and measured incremental speedup on an 80-function program (`IxCCTests.Recheck.SplitTests.main : IO Unit`).
 -/
 
 set_option autoImplicit false
@@ -516,5 +516,3 @@ def main : IO Unit := do
   IO.println "SplitTests: ALL PASSED"
 
 end IxCCTests.Recheck.SplitTests
-
-def main : IO Unit := IxCCTests.Recheck.SplitTests.main

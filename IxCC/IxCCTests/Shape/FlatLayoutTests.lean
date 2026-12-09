@@ -12,7 +12,7 @@ Covers:
    tail padding, `flattenLeaves`, `flatCapOfClass` / `flatCellWords`, and negative controls
    (cycles, empty structs, zero-length arrays, invalid enums, oversized layouts > `maxCellWords`,
    and tampered/misaligned/overlapping `FlatLayout` records).
-3. Live `clang` SysV x86-64 C-ABI differential test (`main : IO Unit`) verifying exact
+3. Live `clang` SysV x86-64 C-ABI differential test (`runClangDifferential : IO Unit`) verifying exact
    agreement on `sizeof` (`stride`), `_Alignof` (`align`), and every field `offsetof` across
    18 C structs.
 -/
@@ -405,5 +405,3 @@ def runClangDifferential : IO Unit := do
   IO.println s!"PASS: {passed}/{diffSuite.length} SysV x86-64 structs matched clang sizeof/_Alignof/offsetof bit-for-bit ({totalLeaves} flattened scalar leaves verified)."
 
 end IxCCTests.Shape.FlatLayoutTests
-
-def main : IO Unit := IxCCTests.Shape.FlatLayoutTests.runClangDifferential

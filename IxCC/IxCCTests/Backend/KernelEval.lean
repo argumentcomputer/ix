@@ -34,7 +34,7 @@ set_option maxRecDepth 100000 in
 example : shape leaf = some [14, 12, 2, 1, 9] := by decide +kernel
 
 set_option maxRecDepth 100000 in
-example : shape calls = some [13, 11, 1, 11, 9, 1, 1, 9] := by decide +kernel
+example : shape calls = some [13, 11, 1, 11, 7, 1, 1, 9] := by decide +kernel
 
 set_option maxRecDepth 100000 in
 example : shape deep = some [14, 12, 1, 3, 1, 1, 5, 0, 0, 0, 2, 1, 1, 1, 1, 9] := by decide +kernel

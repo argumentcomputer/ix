@@ -31,8 +31,8 @@ below is the verifier's own, at the stage and code the test names.
   point: an ill-typed record the program never reaches declines the artifact.
 * **The root signature checks, the specialisation bound and the
   frontier dedupe of the layout's reachability walk**.
-* **The `--rc auto` immortal fallback** on the hostile annotated
-  program, and `check-cert` refusing `--rc`.
+* **`--rc auto` on a written `@unique` contract**: the hostile annotated
+  program compiles under plain RC, and `check-cert` refuses `--rc`.
 * **A certificate's `lazy` rows** (on the committed fixture
   `phase2-closures/sparse`, not the builder): a row for an ordinary
   definition, a sparse casesOn's row at another arity, or its row beside a
@@ -434,7 +434,7 @@ def reachDedupe (a : Assert) : IO String := do
   expect a ((X86.Layout.reach m (2 * n + 1) {} [0, 1]).size == 2 * n) "S10: reach misses blocks"
   return s!"S10: {n} balanced joins, widest frontier {widest} entries, every block reached"
 
-/-! ## `--rc auto` and `makeClaim` fall back to the immortal policy -/
+/-! ## `--rc auto` and `makeClaim` on a written `@unique` contract -/
 
 /-- A one-constructor, two-field structure over the type at `field`, with its
 recursor (`Support.Bound.addSimple`). -/
@@ -444,7 +444,8 @@ def addPair (env : Env) (field : Addr) : Env × IxCCTests.Support.Bound.Ind :=
 /-- The hostile `auto` program with a claim-eligible first root, `main : E := idc c₁`;
 `Box := mk E E`, `Two := mk Box Box`, `dupf (b : Box) : Two := Two.mk b b`
 (duplicates a heap parameter) and `lin (1 c : E) : E := c` (a linear binder
-contract, which puts the program outside `Own.Plain.programDomain`). -/
+contract: outside `Own.Plain.programDomain`, inside the contract-aware
+`Own.Plain.contractProgramDomain`, and honoured by the plain-RC replay). -/
 def autoEnv (env0 : Env) : Env × List (String × Addr) := Id.run do
   let b := base env0 3
   let (e, box) := addPair b.env b.enumI
@@ -476,33 +477,35 @@ def cli (args : List String) : IO (Except Recheck.Err Unit) := do
   let o ← IO.ofExcept (IxCC.Cli.parse args)
   (IxCC.Cli.execute o).run
 
-def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
+def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let (env, roots) := autoEnv (← loadBase)
   let bs := bytes env
   let json := sidecar roots
   let inp ← ofErr "auto: ingress" (Recheck.ingress bs json [])
   let cfg := Recheck.Config.forInput {} inp
-  -- plain RC is selected, and refused
+  -- plain RC is selected; the written contract leaves the plain domain but not the
+  -- contract-aware one, and the replay honours it
   let front ← ofErr "auto: produceFir" (Recheck.RcReplay.produceFir cfg inp)
   expect a (Own.Plain.selectRcPolicyForSrc front.src front.fir == .plainRc) "auto: plain RC not selected"
-  expect a (!Own.Plain.programDomain front.fir) "auto: the program is in the plain-RC domain"
-  expect a (Recheck.RcReplay.produce cfg inp matches .error _) "auto: plain RC accepted the program"
-  -- `produceAuto` falls back to the immortal policy, and says why
+  expect a (Recheck.RcReplay.autoPolicy front == .plainRc) "auto: --rc auto does not route to plain RC"
+  expect a (!Own.Plain.programDomain front.firRawOpt) "auto: the written contract is in the plain domain"
+  expect a (Own.Plain.contractProgramDomain front.enrichedFir)
+    "auto: the written contract is outside the contract-aware domain"
+  expect a (Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf)
+    "auto: the written contract is not honoured"
+  expect a (Recheck.RcReplay.produce cfg inp matches .ok _) "auto: plain RC refused the program"
   match Recheck.RcReplay.produceAuto cfg inp with
-  | .ok (.immortal cert art _ reason) =>
-    expect a (reason.code == "own.plain") s!"auto: the plain-RC refusal is {reason.render}"
-    let again ← ofErr "auto: Recheck.run" (Recheck.run cfg inp.program cert)
-    expect a (again.object == art.object) "auto: the fallback's object is not Recheck.run's"
-  | .ok _ => expect a false "auto: produceAuto did not fall back to the immortal policy"
+  | .ok (.plainRc ..) => expect a true ""
+  | .ok _ => expect a false "auto: produceAuto did not compile under plain RC"
   | .error e => expect a false s!"auto: produceAuto refused the program: {e.render}"
-  -- the claim binds the policy compiled under, and verifies
+  -- the claim binds the policy compiled under, and verifies under that policy only
   let (claim, text, elf) ← IO.ofExcept (CompileClaim.makeClaim cfg bs json)
-  expect a (claim.policy == .immortal) "auto: makeClaim's claim does not bind the immortal policy"
+  expect a (claim.policy == .plainRc) "auto: makeClaim's claim does not bind the plain-RC policy"
   expect a (claim.elfHash == Address.blake3Pure elf) "auto: the claim's hash is not the object's"
   expect a (CompileClaim.verifyBytes cfg bs json claim text) "auto: verifyBytes refused makeClaim's claim"
-  expect a (!CompileClaim.verifyBytes cfg bs json { claim with policy := .plainRc } text)
-    "auto: verifyBytes accepted the claim under the plain-RC policy"
-  -- the command line: `--rc auto` compiles under the immortal policy, `--rc on` refuses
+  expect a (!CompileClaim.verifyBytes cfg bs json { claim with policy := .immortal } text)
+    "auto: verifyBytes accepted the claim under the immortal policy"
+  -- the command line: `--rc auto` and `--rc on` both compile under plain RC
   IO.FS.writeBinFile (dir / "c.ixe") bs
   IO.FS.writeFile (dir / "c.json") json.pretty
   let common := [(dir / "c.ixe").toString, "--equations", (dir / "c.json").toString]
@@ -511,19 +514,20 @@ def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc auto refused: {e.render}"
   let certText := (← IO.FS.readFile (dir / "auto.cert")).trimAscii.toString
-  expect a (!certText.startsWith "[\"ixcc/rc-cert/2\"") "auto: compile --rc auto emitted a plain-RC certificate"
+  expect a (certText.startsWith "[\"ixcc/rc-cert/2\"" || certText.startsWith "[\"ixcc/rc-opt-cert/1\"")
+    s!"auto: compile --rc auto did not emit a plain-RC certificate: {certText.take 40}"
   match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: check-cert refused --rc auto's certificate: {e.render}"
   match ← cli (["compile"] ++ common ++ ["--rc", "on", "--uncertified", "-o", (dir / "on.o").toString]) with
-  | .ok () => expect a false "auto: compile --rc on accepted the program"
-  | .error e => expect a (e.code == "own.plain") s!"auto: compile --rc on refused it with {e.render}"
+  | .ok () => expect a true ""
+  | .error e => expect a false s!"auto: compile --rc on refused it with {e.render}"
   -- `check-cert` takes its policy from the certificate: `--rc` is a usage error
   expect a (!(IxCC.Cli.parse (["check-cert"] ++ common ++ ["--cert", "c.cert", "--rc", "auto"])).toBool)
     "check-cert accepted --rc"
-  return "R1's auto program: plain RC selected and refused (own.plain); produceAuto, makeClaim and \
-    compile --rc auto fall back to the immortal policy (claim verified); --rc on still refuses; \
-    check-cert --rc is a usage error"
+  return "R1's auto program: its written unique contract is honoured, so plain RC is selected and \
+    accepted; produceAuto, makeClaim and compile --rc auto compile under plain RC (claim verified, \
+    refused under the immortal policy); check-cert --rc is a usage error"
 
 /-! ## Middle-end budgets -/
 

@@ -14,7 +14,7 @@ The downloaded archive's SHA-256 is
 archive, inspected entry points and unfinished adapter pins. The metadata
 is integrity-pinned by the trust ledger. The archive is not a build input.
 
-## Inspected coverage (all 288 `Op.rows`, 34 mnemonics, 27 control rows)
+## Inspected coverage (288 of the 345 `Op.rows`: 34 of 76 mnemonics, all 27 control rows)
 
 | Emitted forms | Snapshot implementation |
 | --- | --- |
@@ -33,6 +33,15 @@ memory operands. There are no reference pseudo-opcodes to assume. The model
 sets IMUL CF/OF from signed-product overflow and leaves SF/ZF undefined,
 matching the local model's explicit unknown flags. Mapping an entry point is
 source inspection, not a decode or execution equivalence theorem.
+
+The other 57 rows (42 mnemonics) were added to the table after this
+inspection and have no entry-point mapping yet: `dec`, `idiv`, `cdq`/`cqo`,
+`lzcnt`/`tzcnt`, the SSE2/SSSE3/SSE4.2 vector and `popcnt` rows, AES-NI and
+`pclmulqdq`, the BMI2 (`rorx`, `shlx`, `shrx`, `sarx`, `mulx`) and ADX
+(`adcx`, `adox`) rows. The metadata lists them in
+`table_summary.unmapped_mnemonics`; `IxCCTests.X86.ReferenceModelTests`
+fails when the metadata's counts or mnemonic lists disagree with `Op.rows`,
+or when a table mnemonic is neither mapped nor listed as unmapped.
 
 ## Build readiness and route
 
@@ -76,10 +85,10 @@ reference steps are concrete:
    return addresses and external procedure contracts. Only that theorem
    can discharge the ISA ledger entry.
 
-## Concrete Dual-Track S0/S1/S2 Bridge Plan (All 288 `Op.rows`)
+## Concrete Dual-Track S0/S1/S2 Bridge Plan (the 288 mapped `Op.rows`)
 
 [`x86-reference-model.json`](x86-reference-model.json) now includes 36 canonical
-`reference_vectors` covering all 34 mnemonics (including 32-bit zero-extension,
+`reference_vectors` covering the 34 mapped mnemonics (including 32-bit zero-extension,
 8-bit partial-register preservation, `IMUL`/`DIV` undefined-flag semantics,
 `ADC`/`SBB` carry chains, `BSR` nonzero precondition, `SETcc`/`CMOVcc`,
 `PUSH`/`POP`, `CALL`/`RET`, short/near jumps, and multi-byte NOPs) together with
@@ -107,7 +116,7 @@ a machine-readable `bridge_plan`.
 ### Track B (Cross-Validation S0/S1): `sail-x86-from-acl2` (`0c6c023d...`)
 - **S0 step:** Build the pinned `0c6c023d...` C emulator (`set64bit=1, app_view=1`)
   inside a reproducible Nix derivation and run all 36 `reference_vectors` plus
-  randomized per-row differential tests across all 288 `Op.rows` against
+  randomized per-row differential tests across the 288 mapped `Op.rows` against
   `IxCC.X86.ByteEval.step`.
 - **S1 step:** Pin `sail >= 0.19` + `lean-sail`, generate Lean 4 definitions from
   the pinned Sail snapshot, and audit generated axioms under Lean 4.34.1.

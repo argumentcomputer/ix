@@ -58,13 +58,16 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 /-! ## `--bignat` implicit RC resolution & explicit conflict rejection -/
 
-#guard expectOk (base ++ ["--bignat"]) fun o =>
+-- `--bignat` needs `--uncertified` (the certified levels refuse it)
+#guard expectErr (base ++ ["--bignat"])
+
+#guard expectOk (base ++ ["--uncertified", "--bignat"]) fun o =>
   o.bignat && o.rc == .off && !o.rcExplicit && o.opt
 
-#guard expectOk (base ++ ["--bignat", "--no-opt"]) fun o =>
+#guard expectOk (base ++ ["--uncertified", "--bignat", "--no-opt"]) fun o =>
   o.bignat && o.rc == .off && !o.opt && o.optExplicit
 
-#guard expectOk (base ++ ["--bignat", "--rc", "off"]) fun o =>
+#guard expectOk (base ++ ["--uncertified", "--bignat", "--rc", "off"]) fun o =>
   o.bignat && o.rc == .off && o.rcExplicit
 
 #guard expectErr (base ++ ["--bignat", "--rc", "on"])
@@ -80,11 +83,11 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   o.cert == some "c.json" && !o.optExplicit && !o.defaultPath
 
 #guard expectOk ["verify-exe", "a.out"] fun o =>
-  o.command == "verify-exe" && !o.optExplicit && !o.grounded
+  o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .shaped
 
 #guard expectOk ["verify-exe", "a.out", "--grounded", "--expect-target", sampleAddr,
     "--expect-env", sampleAddr] fun o =>
-  o.grounded && o.expectTarget == some (Ixon.Address.replicate 7) &&
+  o.effectiveCertLevel == .grounded && o.expectTarget == some (Ixon.Address.replicate 7) &&
   o.expectEnv == some (Ixon.Address.replicate 7)
 
 /-! ## Negative controls: misplaced `--opt`/`--no-opt` and removed legacy flags -/
@@ -96,11 +99,10 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectErr ["verify-exe", "a.out", "--opt"]
 #guard expectErr ["verify-exe", "a.out", "--no-opt"]
 
--- Retired / removed flags rejected cleanly as unknown options
-#guard expectErr (base ++ ["--uncertified"])
-#guard expectErr (base ++ ["--uncertified", "--opt"])
-#guard expectErr (base ++ ["--uncertified", "--bignat"])
-#guard expectErr ["verify-exe", "a.out", "--strict-shape"]
+-- Certification level flags, and a removed flag rejected as an unknown option
+#guard expectOk (base ++ ["--uncertified"]) fun o => o.effectiveCertLevel == .replayOnly
+#guard expectOk ["verify-exe", "a.out", "--strict-shape"] fun o => o.effectiveCertLevel == .shaped
+#guard expectErr (base ++ ["--grounded", "--uncertified"])
 #guard expectErr (base ++ ["--no-typecheck"])
 
 -- Output / input clash controls intact
@@ -124,22 +126,28 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 /-! ## `--split-recheck` & `--check-ct` parsing, path routing, and CT policy -/
 
-#guard expectOk (base ++ ["--split-recheck"]) fun o =>
+-- both are experimental: refused without `--experimental`, which refuses to stand alone
+#guard expectErr (base ++ ["--split-recheck"])
+#guard expectErr (base ++ ["--check-ct"])
+#guard expectErr (base ++ ["--experimental"])
+
+#guard expectOk (base ++ ["--experimental", "--split-recheck"]) fun o =>
   o.splitRecheck && !o.checkCt && !o.defaultPath
 
-#guard expectOk (base ++ ["--no-opt", "--split-recheck"]) fun o =>
+#guard expectOk (base ++ ["--no-opt", "--experimental", "--split-recheck"]) fun o =>
   !o.opt && o.splitRecheck && !o.defaultPath
 
-#guard expectOk (base ++ ["--check-ct"]) fun o =>
+#guard expectOk (base ++ ["--experimental", "--check-ct"]) fun o =>
   o.checkCt && !o.splitRecheck && !o.defaultPath
 
-#guard expectOk (base ++ ["--no-opt", "--check-ct"]) fun o =>
+#guard expectOk (base ++ ["--no-opt", "--experimental", "--check-ct"]) fun o =>
   !o.opt && o.checkCt && !o.defaultPath
 
-#guard expectOk (base ++ ["--split-recheck", "--check-ct"]) fun o =>
+#guard expectOk (base ++ ["--experimental", "--split-recheck", "--check-ct"]) fun o =>
   o.splitRecheck && o.checkCt && !o.defaultPath
 
-#guard expectOk ["check-cert", "c.ixe", "--cert", "c.json", "--split-recheck", "--check-ct"] fun o =>
+#guard expectOk ["check-cert", "c.ixe", "--cert", "c.json", "--experimental", "--split-recheck",
+    "--check-ct"] fun o =>
   o.command == "check-cert" && o.splitRecheck && o.checkCt
 
 #guard expectErr ["verify-exe", "a.out", "--split-recheck"]

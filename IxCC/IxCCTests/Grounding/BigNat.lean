@@ -202,7 +202,7 @@ def run : IO Bool := do
 
     let cfg0 : Recheck.Config := { names := bigNatRoots }
     let cfg0 := cfg0.forInput k
-    let tblCfg : Src.Table.Config := { cfg0.table with limbPins }
+    let tblCfg : Src.Table.Config := { cfg0.table with limbPins, arrayHints := true }
     let (table, diags, stats) := Src.Table.build tblCfg P k.hints.proposals
     if stats.arrayAccepted.size != 7 || stats.limbAccepted.size != 5 then
       for d in diags do

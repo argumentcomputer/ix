@@ -222,31 +222,39 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
   stage rows "checkParams" fun _ => Recheck.checkParams cfg C (C.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rt.lower" fun _ => (Rt.lower { names := cfg.names } C).mapError Recheck.Err.ofRt
   let (alloc, frames, order) ← back rows cfg.env lowered.program lowered.reps
-  return { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order }
+  return { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
+           allowRbp := cfg.env.allowRbp }
 
-/-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcCert`). -/
+/-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
+map). It lowers as the replay (`RcReplay.runFront`) does, through `Raw.withLayout` and
+`Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that
+lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
   let ownJson ← stage rows "own.encode" fun _ => .ok (Own.Plain.Certificate.encode own.bodies)
   let admitted ← stage rows "own.admit" fun _ =>
     (Own.Plain.Certificate.admit f.fir ownJson).mapError (errOf .cert "own.plain")
-  let candidate ← stage rows "rc.generate" fun _ =>
+  let candidate₀ ← stage rows "rc.generate" fun _ =>
     match Cfg.Rc.generate f.fir admitted.bodies with
     | some c => .ok c
     | none => .error (errOf .rt "rc.cfg" "ownership candidate lowering declined")
+  let candidate := Cfg.Rc.Raw.withLayout f.fir candidate₀
   stage rows "rc.scope" fun _ =>
-    if Cfg.Rc.checkScopedProgram f.fir admitted.bodies candidate then .ok ()
+    if Cfg.Rc.checkScopedProgramAuto f.fir admitted.bodies candidate admitted.borrows admitted.uniqs
+    then .ok ()
     else .error (errOf .rt "rc.scope" "scoped dense-source RC gate refused")
   stage rows "checkParams" fun _ =>
     Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rc.lower" fun _ =>
-    (Cfg.Rc.Public.lower { names := cfg.names } f.fir admitted.bodies candidate).mapError (errOf .rt "rc.lower")
+    (Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
+      admitted.uniqs).mapError (errOf .rt "rc.lower")
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout := ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let (alloc, frames, order) ← back rows (layout.env cfg.env) lowered.runtime.program reps
   let base : Recheck.Cert :=
-    { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order }
+    { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
+      allowRbp := cfg.env.allowRbp }
   return { base, own := ownJson }
 
 /-- `Recheck.run` from Cfg on, step by step. -/

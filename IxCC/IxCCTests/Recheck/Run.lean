@@ -278,8 +278,8 @@ def main (args : List String) : IO UInt32 := do
     part a "Stage A in check-cert, the kernel's acceptance of the whole closure, N4, N6 and S10 (B2-4)" do
       return #[← Hostile.cliStageA a, ← Hostile.kernelWhole a, ← Hostile.rootChecks a,
         ← Hostile.reachDedupe a]
-    part a "the --rc auto immortal fallback and check-cert --rc (B1-6, B1-8)" do
-      return #[← Hostile.autoFallback a]
+    part a "--rc auto on a written @unique contract and check-cert --rc (B1-6, B1-8)" do
+      return #[← Hostile.autoWritten a]
     part a "a certificate's lazy rows: a pinned row or a sparse casesOn, nothing else" do
       return #[← Hostile.sparseLazy a]
     part a "erased parameters: what a caller drops, no route's run behaviour reads (C2PRE)"

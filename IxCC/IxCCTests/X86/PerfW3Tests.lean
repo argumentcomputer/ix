@@ -744,5 +744,3 @@ def runAll : IO Unit := do
   printlnFlush "=== PerfW3Tests: ALL CHECKS PASSED ==="
 
 end IxCCTests.X86.PerfW3Tests
-
-def main : IO Unit := IxCCTests.X86.PerfW3Tests.runAll

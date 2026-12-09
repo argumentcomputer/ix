@@ -1040,6 +1040,3 @@ def runAll : IO UInt32 := do
     return 1
 
 end IxCCTests.Sys.SessionTests
-
-def main : IO UInt32 :=
-  IxCCTests.Sys.SessionTests.runAll

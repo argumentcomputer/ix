@@ -819,5 +819,3 @@ def runAll : IO UInt32 := do
   return 0
 
 end IxCCTests.X86.Ix10IsaTests
-
-def main : IO UInt32 := IxCCTests.X86.Ix10IsaTests.runAll

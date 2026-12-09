@@ -486,6 +486,3 @@ def runAll : IO UInt32 := do
     return 1
 
 end IxCCTests.Sys.ThreadTests
-
-def main : IO UInt32 :=
-  IxCCTests.Sys.ThreadTests.runAll

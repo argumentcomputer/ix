@@ -509,5 +509,3 @@ def runAll : IO UInt32 := do
   return 0
 
 end IxCCTests.X86.Avx2Tests
-
-def main : IO UInt32 := IxCCTests.X86.Avx2Tests.runAll
