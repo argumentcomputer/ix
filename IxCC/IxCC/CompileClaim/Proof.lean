@@ -779,14 +779,6 @@ theorem rcOptRun_goesWrong_plainRoot {cfg : Recheck.Config} {P : Src.Program}
 /-! ## Program-level soundness (`verifyProgramRc`: standard `"ixcc/cert/1"` / `"ixcc/rc-cert/2"`
 and certified `--opt` `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`) -/
 
-/-- `verifyProgram` on text that reads as `rc` is `verifyProgramRc` on `rc`. -/
-theorem verifyProgram_eq_of_decodeText {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {route : Route} {certText : String} {rc : Recheck.RouteCert}
-    (h : Recheck.RouteCert.decodeText route certText = .ok rc) :
-    verifyProgram cfg P c route certText = verifyProgramRc cfg P c rc := by
-  unfold verifyProgram
-  simp only [h]
-
 /-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
 under `.immortal` policy. -/
 theorem verifyProgramRc_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program}
@@ -1356,119 +1348,6 @@ theorem verifyProgramRc_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
       obtain ⟨rootAddr, rootId⟩ := pair
       simp [hhead, hpol] at hver
 
-/-- Standard-certificate (`Recheck.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
-under `.immortal` policy. -/
-theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String} {cert : Recheck.Cert}
-    (hpol : c.policy = .immortal)
-    (hcert : Recheck.Cert.ofText certText = .ok cert)
-    (hver : verifyProgram cfg P c .plain certText = true) :
-    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
-      (sig : Rt.Sig) (ty : Rt.FoTy),
-      c.WellFormed ∧
-      P.roots.head? = some (c.target, rootId) ∧
-      Recheck.run cfg P cert = .ok a ∧
-      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
-      a.roots.head? = some root ∧
-      rootParamsAllNat a.src root = true ∧
-      root.ty = some (sig, ty) ∧
-      isImmortalViewType sig ty = true ∧
-      root.params = c.abiArity ∧
-      Ixon.Address.blake3Pure a.object = c.elfHash ∧
-      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
-      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
-        ∀ (i : Nat × List Nat), a.front.Covered cert i →
-          (∀ k w, Lang.run (a.linked D) i k = .ok w →
-            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
-              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
-          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
-          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
-            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
-              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  exact verifyProgramRc_immortal_sound_std hpol
-    ((verifyProgram_eq_of_decodeText
-      (Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert)).symm.trans hver)
-
-/-- Standard-certificate (`Recheck.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
-under `.zeroRc` policy. -/
-theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String} {cert : Recheck.Cert}
-    (hpol : c.policy = .zeroRc)
-    (hcert : Recheck.Cert.ofText certText = .ok cert)
-    (hver : verifyProgram cfg P c .plain certText = true) :
-    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
-      (sig : Rt.Sig) (ty : Rt.FoTy),
-      c.WellFormed ∧
-      P.roots.head? = some (c.target, rootId) ∧
-      Recheck.runWithContracts cfg P cert = .ok a ∧
-      Recheck.run cfg P cert = .ok a ∧
-      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
-      Own.Plain.selectRcPolicyForSrc a.src a.front.fir = .zeroRc ∧
-      Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
-      a.roots.head? = some root ∧
-      rootParamsAllNat a.src root = true ∧
-      root.ty = some (sig, ty) ∧
-      isImmortalViewType sig ty = true ∧
-      root.params = c.abiArity ∧
-      Ixon.Address.blake3Pure a.object = c.elfHash ∧
-      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
-      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
-          (Own.Plain.Program.canonical a.fir) ∧
-        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
-        ∀ (i : Nat × List Nat), a.front.Covered cert i →
-          (∀ k w, Lang.run (a.linked D) i k = .ok w →
-            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
-              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
-          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
-          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
-            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
-              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  exact verifyProgramRc_zeroRc_sound_std hpol
-    ((verifyProgram_eq_of_decodeText
-      (Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert)).symm.trans hver)
-
-/-- Standard-certificate (`RcReplay.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
-under `.plainRc` policy. -/
-theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String} {cert : Recheck.RcReplay.Cert}
-    (hpol : c.policy = .plainRc)
-    (hcert : Recheck.RcReplay.Cert.ofText certText = .ok cert)
-    (hver : verifyProgram cfg P c .rc certText = true) :
-    ∃ (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
-      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
-      c.WellFormed ∧
-      P.roots.head? = some (c.target, rootId) ∧
-      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
-      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
-      a.roots.head? = some root ∧
-      rootParamsAllNat a.front.src root = true ∧
-      root.ty = some (sig, ty) ∧
-      root.params = c.abiArity ∧
-      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
-      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
-      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
-        ∀ (i : Nat × List Nat), a.front.Covered cert i →
-          (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
-            (∃ sourceClock value,
-              Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
-                i sourceClock = .ok value ∧
-              a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
-          (¬ a.front.GoesWrong i →
-            ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
-          ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
-              i clock = .timeout) →
-            (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
-              ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource) := by
-  exact verifyProgramRc_plainRc_sound_std hpol
-    ((verifyProgram_eq_of_decodeText
-      (Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert)).symm.trans hver)
-
 /-- End-to-end byte-level soundness of `CompileClaim.verifyBytesRc` under `.immortal` policy
 (covering both standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`),
 exposing `Recheck.ingressHints`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
@@ -1892,19 +1771,18 @@ the shape view the same guarantees hold, and its last case is exactly a
 result off the shape (`Recheck.ShapeClaim`, `verifyProgramRc_immortal_shape`
 and its `.zeroRc` and `verifyBytes` forms). -/
 
-/-- Standard-certificate (`Recheck.Cert.ofText`) root-shape guarantee under `.immortal`. -/
-theorem verifyProgram_immortal_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String} {cert : Recheck.Cert}
+/-- Standard-certificate root-shape guarantee under `.immortal`. -/
+theorem verifyProgramRc_immortal_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .immortal)
-    (hcert : Recheck.Cert.ofText certText = .ok cert)
-    (hver : verifyProgram cfg P c .plain certText = true) :
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
     ∃ (a : Recheck.Artifact) (root : Recheck.Root),
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
   obtain ⟨a, _, root, sig, ty, _, _, hrun, _, hahead, hnat, hty, hview, -⟩ :=
-    verifyProgram_immortal_sound_std hpol hcert hver
+    verifyProgramRc_immortal_sound_std hpol hver
   have hok : checkImmortalRoot a.src root = true := by
     simp [checkImmortalRoot, hnat, hty, hview]
   exact ⟨a, root, hrun, hahead, hok,
@@ -1940,19 +1818,18 @@ theorem verifyProgramRc_immortal_rootShape {cfg : Recheck.Config} {P : Src.Progr
     exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok,
       optRun_goesWrong_immortalRoot hrun hahead hok⟩
 
-/-- Standard-certificate (`Recheck.Cert.ofText`) root-shape guarantee under `.zeroRc`. -/
-theorem verifyProgram_zeroRc_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String} {cert : Recheck.Cert}
+/-- Standard-certificate root-shape guarantee under `.zeroRc`. -/
+theorem verifyProgramRc_zeroRc_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .zeroRc)
-    (hcert : Recheck.Cert.ofText certText = .ok cert)
-    (hver : verifyProgram cfg P c .plain certText = true) :
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
     ∃ (a : Recheck.Artifact) (root : Recheck.Root),
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
   obtain ⟨a, _, root, sig, ty, _, _, _, hrun, _, _, _, hahead, hnat, hty, hview, -⟩ :=
-    verifyProgram_zeroRc_sound_std hpol hcert hver
+    verifyProgramRc_zeroRc_sound_std hpol hver
   have hok : checkImmortalRoot a.src root = true := by
     simp [checkImmortalRoot, hnat, hty, hview]
   exact ⟨a, root, hrun, hahead, hok,

@@ -353,11 +353,11 @@ def stage (name : String) (bs : ByteArray) (json : Lean.Json)
         target := (P.roots.head?.map (·.1)).getD default, policy := .immortal
         abiArity := 0, elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
     let text := base.toText
-    let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
+    let sip : SipText := { cfg, claim, text, driver }
     let rs := [("verifyBytes", CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text),
       ("checkClaim", (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk),
       ("Ring0Sip.verifyBytes", sip.verifyBytes bs json),
-      ("verifyProgram", CompileClaim.verifyProgram cfg P claim claim.policy.stdRoute text),
+      ("verifyProgram", verifyProgramText cfg P claim claim.policy.stdRoute text),
       ("checkClaimProgram", (IxCCTests.Recheck.Hostile.checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk),
       ("Ring0Sip.verifyProgram", sip.verifyProgram P)]
     return s!"verify: {rs.map fun (n, b) => s!"{n} {b}"}"
@@ -470,7 +470,7 @@ def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json
                                 elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
   let word := fun (b : Bool) => if b then "accepted" else "refused"
   let cfg : Recheck.Config := {}
-  let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
+  let sip : SipText := { cfg, claim, text, driver }
   let outs := #[s!"verifyBytes {word (CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text)}",
     s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
@@ -598,7 +598,7 @@ def entryPoints (dir : System.FilePath) (label : String) (bs : ByteArray) (json 
   let text := cert.toText
   let word := fun (b : Bool) => if b then "accepted" else "refused"
   let cfg := match inp? with | .inr inp => Recheck.Config.forInput {} inp | .inl _ => {}
-  let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
+  let sip : SipText := { cfg, claim, text, driver }
   let bytesLevel := [s!"verifyBytes {word (CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text)}",
     s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
@@ -614,7 +614,7 @@ def entryPoints (dir : System.FilePath) (label : String) (bs : ByteArray) (json 
       let cc ← match ← checkCert dir cert [] with
         | .ok () => pure "accepted"
         | .error e => pure s!"refused ({e.stage.name}: {e.code})"
-      pure [s!"verifyProgram {word (CompileClaim.verifyProgram cfg P claim claim.policy.stdRoute text)}",
+      pure [s!"verifyProgram {word (verifyProgramText cfg P claim claim.policy.stdRoute text)}",
         s!"checkClaimProgram {word (IxCCTests.Recheck.Hostile.checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk}",
         s!"Ring0Sip.verifyProgram {word (sip.verifyProgram P)}", s!"Recheck.run {run}", s!"check-cert {cc}"]
   return s!"{label} ({bs.size} bytes): {", ".intercalate (bytesLevel ++ rest)}"

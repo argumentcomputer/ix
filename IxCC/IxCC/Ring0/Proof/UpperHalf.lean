@@ -1942,11 +1942,13 @@ theorem fuelMetered_terminates {text : ByteArray} {R : SipRegion}
 /-! ## 6. Admitted Ring-0 Upper-Half SIP Read+Write Frame Theorem -/
 
 /-- Single-pass `UpperHalfSip.verifyProgram` is logically equivalent to
-`CompileClaim.verifyProgram` together with `checkUpperCanonical` on the verified
+the certificate being along the policy's standard route, `CompileClaim.verifyProgramRc`,
+and `checkUpperCanonical` on the verified
 `.text` size. -/
 theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
     u.verifyProgram P = true ↔
-      CompileClaim.verifyProgram u.cfg P u.claim u.claim.policy.stdRoute u.certText = true ∧
+      u.rc.route = u.claim.policy.stdRoute ∧
+      CompileClaim.verifyProgramRc u.cfg P u.claim u.rc = true ∧
       (match u.toRing0Sip.verifiedTextSize? P with
        | some textSize => checkUpperCanonical (u.sipRegion textSize)
        | none => false) = true := by
@@ -1955,15 +1957,12 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
   cases hpol : u.claim.policy with
   | immortal =>
     simp only
-    cases hcert : Recheck.Cert.ofText u.certText with
-    | error e =>
-      rw [verifyProgram_plain_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : u.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .plain u.certText = .ok (.plain cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : u.claim.checkWellFormed
@@ -1991,15 +1990,12 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
           · simp [htarget]
   | zeroRc =>
     simp only
-    cases hcert : Recheck.Cert.ofText u.certText with
-    | error e =>
-      rw [verifyProgram_plain_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : u.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .plain u.certText = .ok (.plain cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : u.claim.checkWellFormed
@@ -2028,15 +2024,12 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
           · simp [htarget]
   | plainRc =>
     simp only
-    cases hcert : Recheck.RcReplay.Cert.ofText u.certText with
-    | error e =>
-      rw [verifyProgram_rc_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : u.rc with
+    | plain _ | opt _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .rc u.certText = .ok (.rc cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | rc cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : u.claim.checkWellFormed
@@ -2117,19 +2110,19 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
          res₁.fuelRemaining = res₂.fuelRemaining ∧
          StateAgreeOn R.allowedRead res₁.final res₂.final ∧
          res₁.trace.map StepRecord.obs = res₂.trace.map StepRecord.obs) := by
-  obtain ⟨hclaimVer, hupCheck⟩ := (verifyProgramUpperHalf_iff u P).mp hver
+  obtain ⟨hroute, hclaimVer, hupCheck⟩ := (verifyProgramUpperHalf_iff u P).mp hver
   have hstreamAndOk :
       ∃ (program : X86.Program) (encoded : X86.Encode.Output),
         UpperCanonicalOk (u.sipRegion encoded.text.size) ∧
         (∃ plan, X86.StreamCompact.Valid program plan encoded) := by
     cases hpol : u.claim.policy with
     | immortal =>
-      cases hcert : Recheck.Cert.ofText u.certText with
-      | error _ =>
-        simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
-      | ok cert =>
+      cases hcert : u.rc with
+      | opt _ | rc _ | rcOpt _ =>
+        simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+      | plain cert =>
         obtain ⟨a, _, _, _, _, _, _, hrun, _⟩ :=
-          CompileClaim.verifyProgram_immortal_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+          CompileClaim.verifyProgramRc_immortal_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
@@ -2137,12 +2130,12 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
         exact ⟨a.backend.checked.program, a.backend.encoded, hUp,
           ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩⟩
     | zeroRc =>
-      cases hcert : Recheck.Cert.ofText u.certText with
-      | error _ =>
-        simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
-      | ok cert =>
+      cases hcert : u.rc with
+      | opt _ | rc _ | rcOpt _ =>
+        simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+      | plain cert =>
         obtain ⟨a, _, _, _, _, _, _, hrunC, hrun, _⟩ :=
-          CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+          CompileClaim.verifyProgramRc_zeroRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
@@ -2150,12 +2143,12 @@ theorem admittedRing0Sip_rw_frame {u : UpperHalfSip} {P : Src.Program}
         exact ⟨a.backend.checked.program, a.backend.encoded, hUp,
           ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩⟩
     | plainRc =>
-      cases hcert : Recheck.RcReplay.Cert.ofText u.certText with
-      | error _ =>
-        simp [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert] at hupCheck
-      | ok cert =>
+      cases hcert : u.rc with
+      | plain _ | opt _ | rcOpt _ =>
+        simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+      | rc cert =>
         obtain ⟨a, _, _, _, _, _, _, hrun, _⟩ :=
-          CompileClaim.verifyProgram_plainRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+          CompileClaim.verifyProgramRc_plainRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
         simp only [UpperHalfSip.toRing0Sip, Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hupCheck
         have hUp := (checkUpperCanonical_iff _).mp hupCheck
         obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun

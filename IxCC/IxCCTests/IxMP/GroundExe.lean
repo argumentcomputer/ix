@@ -152,10 +152,13 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let equations ← match Exe.Cert.parseEquationsJson eqRaw with
     | .ok j => pure j
     | .error e => IO.println s!"equations: {e.render}"; return none
+  let hints ← match Recheck.hintsOfJson equations with
+    | .ok h => pure h
+    | .error e => IO.println s!"equations: {e.render}"; return none
   -- ingress as `verify-exe` does it
   let selCfg : Recheck.Config := { names := payload.rootNames }
-  let roots := CompileClaim.selectTargetRoots selCfg equations cclaim.target
-  let inp ← match Recheck.ingress envBytes equations roots Src.KernelFront.defaultLimits with
+  let roots := CompileClaim.selectTargetRootsH selCfg hints cclaim.target
+  let inp ← match Recheck.ingressHints envBytes hints roots Src.KernelFront.defaultLimits with
     | .ok i => pure i
     | .error e => IO.println s!"ingress: {e.render}"; return none
   let cfg := Recheck.Config.forInput selCfg inp

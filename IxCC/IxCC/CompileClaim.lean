@@ -493,14 +493,6 @@ def verifyProgramRc (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
       else false
     | none => false
 
-/-- `verifyProgramRc` on certificate text read as the format `route` names
-(`Recheck.RouteCert.decodeText`); unreadable text is refused. -/
-def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (route : Route)
-    (certText : String) : Bool :=
-  match Recheck.RouteCert.decodeText route certText with
-  | .ok rc => verifyProgramRc cfg P c rc
-  | .error _ => false
-
 /-- Select the root names for `verifyBytes`: use `cfg.names` when provided, or
 the sidecar root matching `target` when the sidecar lists multiple roots. -/
 def selectTargetRootsH (cfg : Recheck.Config) (hints : Src.Hints) (target : Ixon.Address) :
@@ -512,123 +504,6 @@ def selectTargetRootsH (cfg : Recheck.Config) (hints : Src.Hints) (target : Ixon
       match hints.roots.find? (·.1 == target) with
       | some (_, some name) => [name]
       | _ => []
-
-/-- `selectTargetRootsH` on the sidecar's JSON text; text that is not a sidecar selects
-`cfg.names`. -/
-def selectTargetRoots (cfg : Recheck.Config) (equations : Lean.Json) (target : Ixon.Address) : List String :=
-  match Src.Hints.ofK1Json equations with
-  | .ok hints => selectTargetRootsH cfg hints target
-  | .error _ => cfg.names
-
-theorem selectTargetRoots_of_ok {cfg : Recheck.Config} {equations : Lean.Json}
-    {hints : Src.Hints} (h : Src.Hints.ofK1Json equations = .ok hints) (target : Ixon.Address) :
-    selectTargetRoots cfg equations target = selectTargetRootsH cfg hints target := by
-  simp [selectTargetRoots, h]
-
-/-- Verify that the serialized certificate's relevance annotation equals the
-output of the relevance annotator over the kernel's acceptance
-(`inp.kernel.annotateChecked`) on the validated table (`Stage A`,
-`Recheck.checkCanonicalRelevance`). -/
-def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .plain =>
-      match Recheck.Cert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance
-      | .error _ => false
-    | .opt =>
-      match Recheck.OptReplay.OptReplayCert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-      | .error _ => false
-    | .rc | .rcOpt => false
-  | .plainRc =>
-    match route with
-    | .rc =>
-      match Recheck.RcReplay.Cert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-      | .error _ => false
-    | .rcOpt =>
-      match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
-      | .error _ => false
-    | .plain | .opt => false
-
-/-- Verify that any decoded Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`,
-`@[bounded_stack]`) in `inp.kernel.rd` and written `@borrowed`/`@unique` ownership contracts
-(`Own.Plain.writtenHonouredE`, O1) hold on the verified artifact (`EM-0`). -/
-def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (route : Route) (certText : String) : Bool :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .plain =>
-      match Recheck.Cert.ofText certText with
-      | .ok cert =>
-        match Recheck.run cfg inp.program cert with
-        | .ok a => (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .opt =>
-      match Recheck.OptReplay.OptReplayCert.ofText certText with
-      | .ok cert =>
-        match Recheck.OptReplay.runOpt cfg inp.program cert with
-        | .ok a => (Recheck.OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .rc | .rcOpt => false
-  | .plainRc =>
-    match route with
-    | .rc =>
-      match Recheck.RcReplay.Cert.ofText certText with
-      | .ok cert =>
-        match Recheck.RcReplay.runUnified cfg inp.program cert with
-        | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .rcOpt =>
-      match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-      | .ok cert =>
-        match Recheck.OptReplay.runOptRc cfg inp.program cert with
-        | .ok a => (Recheck.OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
-        | .error _ => false
-      | .error _ => false
-    | .plain | .opt => false
-
-/-- Extract the `TableCert` from the certificate of `route` (`ixcc/cert/1`, `ixcc/rc-cert/2`,
-`ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`). -/
-def tableCertOfText (policy : CompilePolicy) (route : Route) (certText : String) :
-    Except String Src.Table.TableCert :=
-  match policy with
-  | .immortal | .zeroRc =>
-    match route with
-    | .plain =>
-      match Recheck.Cert.ofText certText with
-      | .ok cert => .ok cert.table
-      | .error e => .error e.render
-    | .opt => (·.base.table) <$> Recheck.OptReplay.OptReplayCert.ofText certText
-    | .rc | .rcOpt => .error (routeMismatchText route policy)
-  | .plainRc =>
-    match route with
-    | .rc =>
-      match Recheck.RcReplay.Cert.ofText certText with
-      | .ok cert => .ok cert.base.table
-      | .error e => .error e
-    | .rcOpt => (·.rc.base.table) <$> Recheck.OptReplay.RcOptReplayCert.ofText certText
-    | .plain | .opt => .error (routeMismatchText route policy)
-
-/-- Verify the seed closure `S = {target} ∪ theorems(table)` for `certText` via
-the pure logical certified kernel entry `Ix.Kernel.Admission.checkBytes` under
-committed `preludeFor` and committed `defaultBinding`, plus `N5` mode checking
-(`KF-4` + `SP-0`). -/
-def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
-    (policy : CompilePolicy) (route : Route) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except String (Σ tc : Src.Table.TableCert, ClosureAccepted inp target tc limits) := do
-  let tc ← tableCertOfText policy route certText
-  let acc ← checkSeedClosure inp target tc limits
-  pure ⟨tc, acc⟩
 
 /-- Verify that any decoded Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`,
 `@[bounded_stack]`) in `inp.kernel.rd` and written `@borrowed`/`@unique` ownership contracts

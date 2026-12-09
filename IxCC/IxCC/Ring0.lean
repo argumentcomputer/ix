@@ -39,13 +39,13 @@ frame theorems (`multi_sip_frame`, `pairwiseDisjointSips_frame`) live in
      / `RcReplay.sound`), not by `Stream.check` alone.
 
 2. **Certified-Compilation Admission & Driver Checking**:
-   - `Ring0Sip.verifyProgram` runs `CompileClaim.verifyProgram` (which replays
+   - `Ring0Sip.verifyProgram` runs `CompileClaim.verifyProgramRc` (which replays
      the full compiler certificate via `Recheck.run`, `Recheck.runWithContracts`,
      or `Recheck.RcReplay.run` and checks `elfHash`, `target`, `abiArity`, and
      observable root signatures) AND checks `sip.driver.checkCanonical textSize`
      so `sip.driver.CanonicalOk textSize` is verified executable data, never an
      unverified external hypothesis.
-   - `Ring0Sip.verifyBytes` runs `Recheck.ingress`, so the certified kernel's acceptance of
+   - `Ring0Sip.verifyBytes` runs `Recheck.ingressHints`, so the certified kernel's acceptance of
      the whole role-bound environment (not optional), and Stage A over the kernel's annotator.
 
 3. **Hardware Assumptions Outside the Byte Model**:
@@ -429,11 +429,12 @@ end KernelPageTables
 /-! ## 3. Ring-0 SIP Bundle & Executable Admission Checkers -/
 
 /-- A Ring-0 Software-Isolated Process (SIP) bundle combining compiler configuration,
-certified `CompileClaim`, proof certificate text, and Ring-0 `X86.Driver` layout. -/
+certified `CompileClaim`, the typed replay certificate (read along the policy's standard
+route: `.plain` or `.rc`), and Ring-0 `X86.Driver` layout. -/
 structure Ring0Sip where
   cfg      : Recheck.Config
   claim    : CompileClaim
-  certText : String
+  rc       : Recheck.RouteCert
   driver   : X86.Driver
 
 namespace Ring0Sip
@@ -443,28 +444,28 @@ returning `none` if certificate parsing or replay fails. -/
 def verifiedTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :=
   match sip.claim.policy with
   | .immortal =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.run sip.cfg P cert with
       | .ok a => some a.backend.encoded.text.size
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .zeroRc =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.runWithContracts sip.cfg P cert with
       | .ok a => some a.backend.encoded.text.size
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .rc cert =>
       match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some a.backend.encoded.text.size
       | .error _ => none
-    | .error _ => none
+    | _ => none
 
-/-- Verify `sip.claim` against `P` and `sip.certText` in a single certificate
+/-- Verify `sip.claim` against `P` and `sip.rc` in a single certificate
 replay pass and return `some a.backend.encoded.text.size` on success, or `none`
 on failure. -/
 def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :=
@@ -474,8 +475,8 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
       if rootAddr == sip.claim.target then
         match sip.claim.policy with
         | .immortal =>
-          match Recheck.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .plain cert =>
             match Recheck.run sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -488,10 +489,10 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
         | .zeroRc =>
-          match Recheck.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .plain cert =>
             match Recheck.runWithContracts sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -505,10 +506,10 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
         | .plainRc =>
-          match Recheck.RcReplay.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .rc cert =>
             match Recheck.RcReplay.runUnified sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -521,7 +522,7 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
       else none
     | none => none
   else none
@@ -540,28 +541,28 @@ certificate replay fails. -/
 def verifiedX86Program? (sip : Ring0Sip) (P : Src.Program) : Option X86.Program :=
   match sip.claim.policy with
   | .immortal =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.run sip.cfg P cert with
       | .ok a => some a.backend.program
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .zeroRc =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.runWithContracts sip.cfg P cert with
       | .ok a => some a.backend.program
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .rc cert =>
       match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some a.backend.program
       | .error _ => none
-    | .error _ => none
+    | _ => none
 
-/-- Verify `sip.claim` against `P` and `sip.certText` in a single certificate
+/-- Verify `sip.claim` against `P` and `sip.rc` in a single certificate
 replay pass and return `some (a.backend.encoded.text.size, a.backend.program)`
 on success, or `none` on failure. -/
 def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã— X86.Program) :=
@@ -571,8 +572,8 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
       if rootAddr == sip.claim.target then
         match sip.claim.policy with
         | .immortal =>
-          match Recheck.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .plain cert =>
             match Recheck.run sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -585,10 +586,10 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
         | .zeroRc =>
-          match Recheck.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .plain cert =>
             match Recheck.runWithContracts sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -602,10 +603,10 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
         | .plainRc =>
-          match Recheck.RcReplay.Cert.ofText sip.certText with
-          | .ok cert =>
+          match sip.rc with
+          | .rc cert =>
             match Recheck.RcReplay.runUnified sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
@@ -618,7 +619,7 @@ def verifyProgramWithProgram? (sip : Ring0Sip) (P : Src.Program) : Option (Nat Ã
                 else none
               | none => none
             | .error _ => none
-          | .error _ => none
+          | _ => none
       else none
     | none => none
   else none
@@ -641,23 +642,21 @@ def verifyProgramScalarOnly (sip : Ring0Sip) (P : Src.Program) : Bool :=
   | none => false
 
 /-- Verify a `Ring0Sip`'s compilation claim and canonical driver contract from
-raw `.ixe` environment bytes and sidecar equations JSON.
-Ingress runs the kernel's acceptance; `checkCertSeedClosure` (`KF-4` + `SP-0` + `N5`)
-independently checks the seed closure `S = {target} âˆª theorems(table)` under committed
+raw `.ixe` environment bytes and the typed sidecar `hints`.
+Ingress runs the kernel's acceptance; `checkSeedClosure` (`KF-4` + `SP-0` + `N5`)
+independently checks the seed closure `S = {target} âˆª theorems(sip.rc.table)` under committed
 `preludeFor` + `defaultBinding`; Stage A enforces canonical relevance; and
-`checkCertDefAsserts` enforces decoded Ixon v5 `Definition.asserts` (`EM-0`). -/
-def verifyBytes (sip : Ring0Sip) (envBytes : ByteArray) (equations : Lean.Json) : Bool :=
-  match Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) with
+`checkDefAssertsRc` enforces decoded Ixon v5 `Definition.asserts` (`EM-0`). -/
+def verifyBytes (sip : Ring0Sip) (envBytes : ByteArray) (hints : Src.Hints) : Bool :=
+  match Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) with
   | .error _ => false
   | .ok input =>
     (input.env.root == sip.claim.env && input.env.bindingAddress == sip.claim.roleTable) &&
-    (CompileClaim.checkCertSeedClosure input sip.claim.target sip.claim.policy
-      sip.claim.policy.stdRoute sip.certText).isOk &&
-    CompileClaim.checkCertCanonicalRelevance sip.cfg input sip.claim.policy
-      sip.claim.policy.stdRoute sip.certText &&
-    CompileClaim.checkCertDefAsserts sip.cfg input sip.claim.policy
-      sip.claim.policy.stdRoute sip.certText &&
+    (CompileClaim.checkSeedClosure input sip.claim.target sip.rc.table
+      Src.KernelFront.defaultLimits).isOk &&
+    Recheck.checkCanonicalRelevance sip.cfg input sip.rc.table sip.rc.relevance &&
+    CompileClaim.checkDefAssertsRc sip.cfg input sip.rc &&
     sip.verifyProgram input.program
 
 end Ring0Sip

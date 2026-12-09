@@ -1047,7 +1047,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert = .ok (a.src, a.checked) ∧
       a.roots.head? = some root ∧
@@ -1066,7 +1066,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.runWithContracts sip.cfg P cert = .ok a ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert = .ok (a.src, a.checked) ∧
@@ -1090,7 +1090,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .rc cert ∧
       Recheck.RcReplay.runUnified sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
       a.roots.head? = some root ∧
@@ -1155,28 +1155,13 @@ theorem ring0Safety_of_parts {sip : Ring0Sip} {Covered : (Nat × List Nat) → P
     · intro kpt hkpt
       exact kernelTablesPreserved_of_session_runCalls (s := s) hOk' (hs ▸ hkpt) hcalls
 
-/-- `CompileClaim.verifyProgram` refuses text the standard reader of its route refuses. -/
-theorem verifyProgram_plain_ofText_error {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {t : String} {e : Recheck.Err} (h : Recheck.Cert.ofText t = .error e) :
-    CompileClaim.verifyProgram cfg P c .plain t = false := by
-  unfold CompileClaim.verifyProgram Recheck.RouteCert.decodeText
-  rw [h]
-  rfl
-
-/-- `CompileClaim.verifyProgram` refuses text the plain-RC reader refuses. -/
-theorem verifyProgram_rc_ofText_error {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {t : String} {e : String} (h : Recheck.RcReplay.Cert.ofText t = .error e) :
-    CompileClaim.verifyProgram cfg P c .rc t = false := by
-  unfold CompileClaim.verifyProgram Recheck.RouteCert.decodeText Recheck.RcReplay.Cert.parse
-  rw [h]
-  rfl
-
-/-- Single-pass `Ring0Sip.verifyProgram` is logically equivalent to
-`CompileClaim.verifyProgram` together with `sip.driver.checkCanonical` on
-`sip.verifiedTextSize? P`. -/
+/-- Single-pass `Ring0Sip.verifyProgram` is logically equivalent to the certificate being
+along the policy's standard route, `CompileClaim.verifyProgramRc`, and
+`sip.driver.checkCanonical` on `sip.verifiedTextSize? P`. -/
 theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
     sip.verifyProgram P = true ↔
-      CompileClaim.verifyProgram sip.cfg P sip.claim sip.claim.policy.stdRoute sip.certText = true ∧
+      sip.rc.route = sip.claim.policy.stdRoute ∧
+      CompileClaim.verifyProgramRc sip.cfg P sip.claim sip.rc = true ∧
       (match sip.verifiedTextSize? P with
        | some textSize => sip.driver.checkCanonical textSize
        | none => false) = true := by
@@ -1185,15 +1170,12 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
   cases hpol : sip.claim.policy with
   | immortal =>
     simp only
-    cases hcert : Recheck.Cert.ofText sip.certText with
-    | error e =>
-      rw [verifyProgram_plain_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .plain sip.certText = .ok (.plain cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : sip.claim.checkWellFormed
@@ -1221,15 +1203,12 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
           · simp [htarget]
   | zeroRc =>
     simp only
-    cases hcert : Recheck.Cert.ofText sip.certText with
-    | error e =>
-      rw [verifyProgram_plain_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .plain sip.certText = .ok (.plain cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : sip.claim.checkWellFormed
@@ -1258,15 +1237,12 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
           · simp [htarget]
   | plainRc =>
     simp only
-    cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-    | error e =>
-      rw [verifyProgram_rc_ofText_error hcert]
-      simp only [Bool.false_eq_true, false_and, iff_false]
+    cases hrc : sip.rc with
+    | plain _ | opt _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
       rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
-    | ok cert =>
-      have hd : Recheck.RouteCert.decodeText .rc sip.certText = .ok (.rc cert) :=
-        Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert
-      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+    | rc cert =>
+      simp only [Recheck.RouteCert.route, true_and]
       unfold CompileClaim.verifyProgramRc
       simp only [hpol]
       cases hwf : sip.claim.checkWellFormed
@@ -1302,16 +1278,17 @@ It holds for every `P`; that the check runs within an 8 MiB stack assumes
 theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true) :
     AdmittedRing0Sip sip P := by
-  obtain ⟨hclaimVer, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
+  obtain ⟨hroute, hclaimVer, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
   unfold AdmittedRing0Sip
   cases hpol : sip.claim.policy with
   | immortal =>
-    cases hcert : Recheck.Cert.ofText sip.certText with
-    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
-    | ok cert =>
+    cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
         hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_immortal_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+        CompileClaim.verifyProgramRc_immortal_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1324,12 +1301,13 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
         hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
         ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
   | zeroRc =>
-    cases hcert : Recheck.Cert.ofText sip.certText with
-    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
-    | ok cert =>
+    cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront,
         hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+        CompileClaim.verifyProgramRc_zeroRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1343,12 +1321,13 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
         hsemD.1, hsemD.2.1,
         ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2.2⟩
   | plainRc =>
-    cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-    | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
-    | ok cert =>
+    cases hcert : sip.rc with
+    | plain _ | opt _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | rc cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
         hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ :=
-        CompileClaim.verifyProgram_plainRc_sound_std hpol hcert (by rwa [hpol] at hclaimVer)
+        CompileClaim.verifyProgramRc_plainRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
         (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
@@ -1374,20 +1353,20 @@ entry ran on exactly the envelope's binding section, records and blobs, and acce
 `inp.program` built by `Src.Ingress.readConsts`
 from the records of `inp.env` the seeds reach (`Src.Ingress.reach`) and the selected roots,
 with the pins of the kernel's admitted table, and read
-against the kernel's reading (`Recheck.ingress_parts`), and canonical relevance (`Stage A`):
+against the kernel's reading (`Recheck.ingressHints_parts`), and canonical relevance (`Stage A`):
 the certificate's table passes `Src.Table.ofCert` and its annotation is exactly
 `inp.kernel.annotateChecked { inp.program with table }` (`Recheck.checkCanonicalRelevance_iff`,
-for the certificate `sip.certText` parses to under the claim's policy). Its program satisfies
+for the certificate `sip.rc`). Its program satisfies
 the non-vacuous `AdmittedRing0Sip sip inp.program`.
 As for `CompileClaim.verifyBytes_*_sound`, these facts bind `a.src` to
 `(inp.env, cert.table)`; they do not relate it semantically to `inp.program` (open item S6 in
 `IxCC/docs/certification-design.md`). -/
 theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
-    {equations : Lean.Json}
-    (hver : sip.verifyBytes envBytes equations = true) :
+    {hints : Src.Hints}
+    (hver : sip.verifyBytes envBytes hints = true) :
     ∃ inp : Recheck.Input,
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) = .ok inp ∧
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) = .ok inp ∧
       Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
       Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
       Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
@@ -1396,12 +1375,11 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
         inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
       Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
       inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-      (∃ rawHints chosen records rawProg,
-        Src.Hints.ofK1Json equations = .ok rawHints ∧
-        Recheck.selectRoots rawHints.roots
-          (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) = .ok chosen ∧
+      (∃ chosen records rawProg,
+        Recheck.selectRoots hints.roots
+          (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) = .ok chosen ∧
         chosen.isEmpty = false ∧
-        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
+        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of hints
           (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
         Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
         inp.program = { rawProg with
@@ -1411,66 +1389,65 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
       inp.env.bindingAddress = sip.claim.roleTable ∧
       (∃ (tc : Src.Table.TableCert)
          (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-        CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
-          Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+        sip.rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp sip.claim.target tc Src.KernelFront.defaultLimits = .ok cl ∧
         Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
           Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
         CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
         CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-      CompileClaim.checkCertCanonicalRelevance sip.cfg inp sip.claim.policy sip.claim.policy.stdRoute sip.certText = true ∧
-      CompileClaim.checkCertDefAsserts sip.cfg inp sip.claim.policy sip.claim.policy.stdRoute sip.certText = true ∧
+      Recheck.checkCanonicalRelevance sip.cfg inp sip.rc.table sip.rc.relevance = true ∧
+      CompileClaim.checkDefAssertsRc sip.cfg inp sip.rc = true ∧
       (match sip.claim.policy with
        | .immortal | .zeroRc =>
          ∃ (cert : Recheck.Cert) (table : Src.Table),
-           Recheck.Cert.ofText sip.certText = .ok cert ∧
+           sip.rc = .plain cert ∧
            Src.Table.ofCert sip.cfg.table inp.program cert.table = .ok table ∧
            inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance
        | .plainRc =>
          ∃ (cert : Recheck.RcReplay.Cert) (table : Src.Table),
-           Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+           sip.rc = .rc cert ∧
            Src.Table.ofCert sip.cfg.table inp.program cert.base.table = .ok table ∧
            inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance) ∧
       AdmittedRing0Sip sip inp.program := by
   unfold Ring0Sip.verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) with
+  cases hing : Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) with
   | error _ => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true, beq_iff_eq] at hver
     obtain ⟨⟨⟨⟨⟨henvRoot, hrole⟩, hseed⟩, hcanon⟩, hasserts⟩, hprog⟩ := hver
-    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
+    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
     have hkf4 :
         ∃ (tc : Src.Table.TableCert)
           (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-          CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
-            Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+          sip.rc.table = tc ∧
+          CompileClaim.checkSeedClosure inp sip.claim.target tc Src.KernelFront.defaultLimits = .ok cl ∧
           Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
             Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
           CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
           CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
-      cases hcl : CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.claim.policy.stdRoute sip.certText
+      cases hcl : CompileClaim.checkSeedClosure inp sip.claim.target sip.rc.table
           Src.KernelFront.defaultLimits with
       | error _ => rw [hcl] at hseed; cases hseed
-      | ok pair =>
-        exact ⟨pair.1, pair.2, rfl, pair.2.accepted, pair.2.tableRestricted, pair.2.modesOk⟩
+      | ok cl =>
+        exact ⟨sip.rc.table, cl, rfl, hcl, cl.accepted, cl.tableRestricted, cl.modesOk⟩
     have hadm : AdmittedRing0Sip sip inp.program := verifyRing0Sip_sound hprog
     have hann :
         (match sip.claim.policy with
          | .immortal | .zeroRc =>
            ∃ (cert : Recheck.Cert) (table : Src.Table),
-             Recheck.Cert.ofText sip.certText = .ok cert ∧
+             sip.rc = .plain cert ∧
              Src.Table.ofCert sip.cfg.table inp.program cert.table = .ok table ∧
              inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance
          | .plainRc =>
            ∃ (cert : Recheck.RcReplay.Cert) (table : Src.Table),
-             Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+             sip.rc = .rc cert ∧
              Src.Table.ofCert sip.cfg.table inp.program cert.base.table = .ok table ∧
              inp.kernel.annotateChecked { inp.program with table } =
                .ok cert.base.relevance) := by
       have hadm' := hadm
       unfold AdmittedRing0Sip at hadm'
-      unfold CompileClaim.checkCertCanonicalRelevance at hcanon
-      cases hpol : sip.claim.policy <;> simp only [hpol] at hcanon hadm' ⊢
+      cases hpol : sip.claim.policy <;> simp only [hpol] at hadm' ⊢
       · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
         simp only [hcert] at hcanon
         obtain ⟨table, htab, hann⟩ :=
@@ -1508,29 +1485,29 @@ it leaves none of these objects to an existential. -/
 noncomputable def Ring0Sip.artifact? (sip : Ring0Sip) (P : Src.Program) : Option Ring0Artifact :=
   match sip.claim.policy with
   | .immortal =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.run sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.src, a.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .zeroRc =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.runWithContracts sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.src, a.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .rc cert =>
       match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.front.src, a.front.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
 
 /-- The guarantees an admitted SIP's artifact carries:
 1. **No model faults, with no `.ok` premise.** On a covered (`Covered i`:
@@ -1876,24 +1853,26 @@ theorem verifyRing0Sip_rootShape {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true)
     (hpol : sip.claim.policy = .immortal ∨ sip.claim.policy = .zeroRc) :
     ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       CompileClaim.checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
-  obtain ⟨hclaim, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
+  obtain ⟨hroute, hclaim, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
   rcases hpol with h | h
-  · cases hcert : Recheck.Cert.ofText sip.certText with
-    | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
-    | ok cert =>
+  · cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, h, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
       obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
-        CompileClaim.verifyProgram_immortal_rootShape_std h hcert (by rwa [h] at hclaim)
+        CompileClaim.verifyProgramRc_immortal_rootShape_std h (by rw [hcert] at hclaim; exact hclaim)
       exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
-  · cases hcert : Recheck.Cert.ofText sip.certText with
-    | error _ => simp [Ring0Sip.verifiedTextSize?, h, hcert] at hcanonCheck
-    | ok cert =>
+  · cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, h, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
       obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
-        CompileClaim.verifyProgram_zeroRc_rootShape_std h hcert (by rwa [h] at hclaim)
+        CompileClaim.verifyProgramRc_zeroRc_rootShape_std h (by rw [hcert] at hclaim; exact hclaim)
       exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
 
 /-- **Admitted Two-SIP Coexistence & Frame Theorem**:

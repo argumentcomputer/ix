@@ -492,7 +492,7 @@ space, adding `.rodata` segment bounds to `Ring0Sip`. -/
 structure UpperHalfSip where
   cfg        : Recheck.Config
   claim      : CompileClaim
-  certText   : String
+  rc         : Recheck.RouteCert
   driver     : X86.Driver
   rodataBase : Word
   rodataSize : Nat
@@ -501,7 +501,7 @@ namespace UpperHalfSip
 
 /-- Underlying `Ring0Sip` carrying the compiler config, claim, certificate, and driver. -/
 def toRing0Sip (u : UpperHalfSip) : Ring0Sip :=
-  { cfg := u.cfg, claim := u.claim, certText := u.certText, driver := u.driver }
+  { cfg := u.cfg, claim := u.claim, rc := u.rc, driver := u.driver }
 
 /-- The `SipRegion` induced by `u` for a verified `.text` size `textSize`. -/
 def sipRegion (u : UpperHalfSip) (textSize : Nat) : SipRegion :=

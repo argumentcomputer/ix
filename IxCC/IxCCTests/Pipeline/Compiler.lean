@@ -348,7 +348,7 @@ private def setLamContracts : List Ixon.V3.AllMode → Src.Term → Src.Term
 heap closure (`build` + `revAcc` + `sumL`) in memory: every producer entry point
 refuses it (the kernel annotator's correspondence: its modes are not the
 bytes'); with the certificate of the base program's annotation, `Recheck.run`,
-`Recheck.runWithContracts` and `CompileClaim.verifyProgram` accept it on the
+`Recheck.runWithContracts` and `CompileClaim.verifyProgramRc` accept it on the
 `.zeroRc` path. -/
 def contractZeroRc (a : Assert) : IO String := do
   let ixe : FilePath := "fixtures/ownership/OS16-plain.ixe"
@@ -430,20 +430,20 @@ def contractZeroRc (a : Assert) : IO String := do
     { env := baseInp.env.root, roleTable := baseInp.env.bindingAddress, target := rootAddr
       policy := .zeroRc, abiArity := 1, elfHash := Ixon.Address.blake3Pure art.object }
   let osCertText := cert.toText
-  expect a (CompileClaim.verifyProgram cfg annotatedProg osClaim osClaim.policy.stdRoute osCertText)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramText cfg annotatedProg osClaim osClaim.policy.stdRoute osCertText)
     "OS16-contract: CompileClaim.verifyProgram must accept valid zeroRc claim"
   let badAddr := Ixon.Address.blake3Pure (ByteArray.mk #[0xde, 0xad, 0xbe, 0xef])
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with elfHash := badAddr } osClaim.policy.stdRoute osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText cfg annotatedProg { osClaim with elfHash := badAddr } osClaim.policy.stdRoute osCertText)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with target := badAddr } osClaim.policy.stdRoute osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText cfg annotatedProg { osClaim with target := badAddr } osClaim.policy.stdRoute osCertText)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with abiArity := osClaim.abiArity + 1 } osClaim.policy.stdRoute osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText cfg annotatedProg { osClaim with abiArity := osClaim.abiArity + 1 } osClaim.policy.stdRoute osCertText)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered abiArity"
   pure s!"OS16-contract: the producer refuses the heap closure with 1/!/~ contracts set in memory \
     (relevance-oracle: not the bytes' reading); with the base annotation's certificate, run, \
     runWithContracts and CompileClaim.verifyProgram accept it on zeroRc ({art.object.size} bytes)"
 
-/-- Exercise `CompileClaim.produce`, `CompileClaim.verifyProgram`, and
+/-- Exercise `CompileClaim.produce`, `CompileClaim.verifyProgramRc`, and
 `CompileClaim.verifyBytes` on both `.zeroRc` (`gcd`) and `.plainRc`
 (`reverseList`), including negative checks for tampered `elfHash`, `target`,
 and `abiArity`. -/
@@ -459,15 +459,15 @@ def compileClaims (a : Assert) : IO String := do
   expect a (gcdClaim.policy == .zeroRc && gcdClaim.abiArity == 2 &&
       gcdClaim.elfHash == Ixon.Address.blake3Pure gcdElf)
     "gcd CompileClaim: expected zeroRc policy, abiArity 2, and matching PureHash"
-  expect a (CompileClaim.verifyProgram gcdCfg gcdInp.program gcdClaim gcdClaim.policy.stdRoute gcdCert)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramText gcdCfg gcdInp.program gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must accept valid zeroRc claim"
   expect a (CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must accept valid zeroRc claim"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText gcdCfg gcdInp.program { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText gcdCfg gcdInp.program { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText gcdCfg gcdInp.program { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered abiArity"
   expect a (!CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered elfHash"
@@ -478,7 +478,7 @@ def compileClaims (a : Assert) : IO String := do
   let (immClaim, immCert, immElf) ← ofErr "gcd CompileClaim.produce immortal" fun _ =>
     CompileClaim.produce gcdCfg gcdInp .immortal
   expect a (immClaim.policy == .immortal && immElf == gcdElf &&
-      CompileClaim.verifyProgram gcdCfg gcdInp.program immClaim immClaim.policy.stdRoute immCert &&
+      IxCCTests.Recheck.Hostile.verifyProgramText gcdCfg gcdInp.program immClaim immClaim.policy.stdRoute immCert &&
       CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson immClaim immClaim.policy.stdRoute immCert)
     "gcd CompileClaim: immortal policy produce + verifyProgram + verifyBytes"
   -- Heap RC fixture (`reverseList` -> `.plainRc`)
@@ -494,15 +494,15 @@ def compileClaims (a : Assert) : IO String := do
   expect a (rcClaim.policy == .plainRc && rcClaim.abiArity == 2 &&
       rcClaim.elfHash == Ixon.Address.blake3Pure rcElf)
     "reverseList CompileClaim: expected plainRc policy, abiArity 2, and matching PureHash"
-  expect a (CompileClaim.verifyProgram rcCfg rcInp.program rcClaim rcClaim.policy.stdRoute rcCert)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramText rcCfg rcInp.program rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must accept valid plainRc claim"
   expect a (CompileClaim.verifyBytesText rcCfg rcBytes rcJson rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must accept valid plainRc claim"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText rcCfg rcInp.program { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText rcCfg rcInp.program { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramText rcCfg rcInp.program { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered abiArity"
   expect a (!CompileClaim.verifyBytesText rcCfg rcBytes rcJson { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered elfHash"
