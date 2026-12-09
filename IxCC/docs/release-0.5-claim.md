@@ -243,9 +243,10 @@ secret data.
   trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86-64 base` or
   `requires: x86-64-v3`, read off the replayed program (`Exe.Cert.requiredIsaOf`, sound by
   `requiredIsaOf_within`). `verify-exe --isa base|v3` refuses (exit 3) an executable that
-  requires more. The check covers the backend program; the executable shells sit outside it
-  and use only portable rows. `verify-exe` replays for the base target, so `--isa v3` does not
-  combine with `--embed-cert`; a v3 object is checked with `check-cert --isa v3`.
+  requires more. The check covers the backend program. The executable shells (startup, the
+  standard-input reader, the machine driver) sit outside it. That they use only portable rows is
+  established by inspection, not checked. `verify-exe` replays for the base target, so `--isa v3 --exe` needs
+  `--no-embed-cert`; a v3 object is checked with `check-cert --isa v3`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
