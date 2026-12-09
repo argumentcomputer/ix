@@ -269,14 +269,16 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
     {slots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
-    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
+    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool}
+    {jDuns : Own.Plain.JDun}
     (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {j : Fir.JoinId} {args : List Fir.Arg} {captured : List Fir.Var} {Γ₁ Γ₂ : Ctx} {what : String}
     (hΔ : Δ.get? j = some captured)
     (h1 : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
            else Γ.takeOwnedUniqueArgs [] (jUniqs.getD j []) args) = .ok Γ₁)
     (h2 : Γ₁.takeVars captured = .ok Γ₂) (h3 : Γ₂.closed what = .ok ())
+    (hdun : Γ.dunArgs (Own.Plain.zipAnd (jUniqs.getD j []) (jDuns.getD j [])) [] args = true)
     {ef : Fir.JEntry} {restf : List Fir.JEntry} (hl : Fir.lookupJ j Jf = some (ef, restf)) :
     ∃ (vs : List Own.RVal) (ws : List Fir.Val) (eo : Own.Plain.JEntry) (resto : List Own.Plain.JEntry),
       Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
@@ -290,8 +292,9 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
           Own.Plain.OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf []
-            jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok () ∧
+            jUniqs strictCtor0 duns retDun jDuns ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 false
+            duns retDun jDuns = .ok () ∧
           Own.Plain.eraseCode eo.body = ef.body ∧
           Own.Plain.scopeOk functions (lexd ++ ef.params) (Own.Plain.stackArities (ef.after restf)) ef.body = true ∧
           Own.Plain.SameRefs owned owned' ∧
@@ -384,11 +387,14 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
     refine ⟨?_, Fir.Proof.bindAll_get_notin hnp⟩
     rw [entry.params]; exact Own.Plain.get_bindAll_untouched eo.env ef.params vs x hnp
   let us := jUniqs.getD ef.id []
+  let ds := jDuns.getD ef.id []
   have hus_eq : us = jUniqs.getD j [] := by simp [us, hid]
-  have htokB := Ctx.Tokens.enterWith Γd captured ef.params us hnodupE
-  have hown : ∀ y, (Γd.enterWith captured ef.params us).own.contains y = true →
+  have hds_eq : ds = jDuns.getD j [] := by simp [ds, hid]
+  have htokB : Ctx.Tokens (Γd.enterWith captured ef.params us ds) (Γd.entered captured ef.params) :=
+    Ctx.Tokens.ofList hnodupE _ rfl rfl
+  have hown : ∀ y, (Γd.enterWith captured ef.params us ds).own.contains y = true →
       y ∈ Γd.entered captured ef.params := fun y hy => Ctx.ownHas_ofList hnodupE hy
-  have hbrwB : ∀ y, (Γd.enterWith captured ef.params us).brw.get? y = none := fun _ => rfl
+  have hbrwB : ∀ y, (Γd.enterWith captured ef.params us ds).brw.get? y = none := fun _ => rfl
   have hbindParamMem : ∀ y v, y ∈ ef.params → (Own.bindAll eo.env ef.params vs).get? y = some v →
       v ∈ vs := by
     intro y v hy hv
@@ -412,7 +418,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
     exact hget eo.env ef.params vs hvlen hy hv
   have hnodupAll := Own.Plain.fresh_nodup_append hnlex escope.1
   have hpsNodup : ef.params.Nodup := (List.nodup_append.mp hnodupAll).2.1
-  refine ⟨_, Γd.enterWith captured ef.params us, lexd, _, cvsF ++ vs,
+  refine ⟨_, Γd.enterWith captured ef.params us ds, lexd, _, cvsF ++ vs,
     ⟨fun y hy => ?_, ⟨_, htokB, hroots⟩, ⟨[], Ctx.SlotKeys.empty rfl, rfl⟩, hbal,
       fun y hy => ?_, hnodupAll, fun y hy => ?_, fun y hy => ?_, fun y hy => ?_,
       fun y e hy => ?_, fun y key hc => by simp [Ctx.enterWith, Src.NatMap.get?] at hc,
@@ -425,12 +431,18 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
       entry.after_stack tail hnlex escope.1 vs ws, Own.Plain.StackScope.after escope tscope,
       fun y hy => Own.Plain.Ctx.enterWith_dunSubUniq hy,
       fun y hy => by
-        simp only [Ctx.isDun, Ctx.enterWith, Own.Plain.zipAnd_nil_right,
-          Own.Plain.Ctx.entryUniqueParams_nil_right, List.foldl_nil, Own.Plain.contains_interSet,
-          Bool.and_eq_true] at hy
-        obtain ⟨v, _, hv, _, _, himmU, _⟩ := entry.imm y hy.1
-        exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv,
-          Own.Plain.DunVal.of_immUniq (himmU hy.2)⟩⟩,
+        simp only [Ctx.isDun, Ctx.enterWith, Ctx.contains_foldl_insert_unit,
+          Own.Plain.contains_interSet, Bool.and_eq_true] at hy
+        rcases hy with ⟨hi, hu⟩ | hparam
+        · obtain ⟨v, _, hv, _, _, himmU, _⟩ := entry.imm y hi
+          exact ⟨v, by rw [(hbody y (entry.immIn y hi)).1]; exact hv,
+            Own.Plain.DunVal.of_immUniq (himmU hu)⟩
+        · obtain ⟨v, hv, hvD⟩ := arr_bindAll_get_entryUniqueParams eo.env ef.params
+            (Own.Plain.zipAnd us ds) vs hpsNodup hvlen hparam
+          rw [hus_eq, hds_eq] at hvD
+          obtain ⟨a, ha, hev⟩ := Own.Plain.Ctx.dunArgs_vals hdun hvs v hvD
+          exact ⟨v, by rw [entry.params]; exact hv,
+            (st.argDun_val ha hev).sameRefs (fun l => by simpa using hrefs l)⟩⟩,
     entry.typed, entry.erases, by rw [Own.Plain.stackArities_after]; exact escope.2, hrefs,
     ?_, hsav, fun c hc => Own.Plain.fresh_avoids escope.1 hc,
     fun p hp => by
@@ -473,11 +485,11 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
         v, by rw [(hbody y (entry.immIn y hi)).1]; exact hv, (himmU hu).toUniqVal⟩
     · have hyP : y ∈ ef.params := Ctx.entryUniqueParams_mem hparam
       have hyNotLex : y ∉ lexd := fun hx => Own.Plain.fresh_avoids escope.1 hx hyP
-      have hyNotPbrw : (Γd.enterWith captured ef.params us).isPbrw y = false := by
+      have hyNotPbrw : (Γd.enterWith captured ef.params us ds).isPbrw y = false := by
         cases hpb : Γd.isPbrw y with
         | false => exact hpb
         | true => exact absurd (entry.pbrwIn y hpb) hyNotLex
-      have hyTok : (Γd.enterWith captured ef.params us).tokens y = 1 := by
+      have hyTok : (Γd.enterWith captured ef.params us ds).tokens y = 1 := by
         rw [← htokB.count y]
         have hm : y ∈ Γd.entered captured ef.params := List.mem_append_right _ hyP
         have := Ctx.count_nodup hnodupE (y := y)
@@ -532,6 +544,7 @@ theorem ArrActivation.return_value
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {roots : List Own.RVal}
     {retUniq : Bool} {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
     {jUniqs : Own.Plain.JUniq} {uniqVars : Src.NatSet} {strictCtor0 : Bool}
+    {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {arg : Fir.Arg} {sourceFunction : Fir.Fun} {function : Cfg.Fun}
@@ -541,7 +554,7 @@ theorem ArrActivation.return_value
     (before : ArrActivation F P pairs (arrSourceStage P functions main ll) H addresses memory
       external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins (.ret arg)
       (funcFirst bodies source.fn sourceFunction) function source target
-      borrows uniqs retUniq priv rslots slotVals jUniqs uniqSets uniqVars strictCtor0)
+      borrows uniqs retUniq priv rslots slotVals jUniqs uniqSets uniqVars strictCtor0 duns retDun jDuns)
     (sourceLookup : F.fun? source.fn = some sourceFunction)
     (heap : ArrHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists)
@@ -560,6 +573,7 @@ theorem ArrActivation.return_value
       ArrValueCtorOk (arrTablesOf P pairs) value ∧
       (∀ k, priv k → value ≠ .loc k) ∧
       (retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value strictCtor0) ∧
+      (retDun = true → Own.Plain.DeepUniqVal F.ctors H external [value] value strictCtor0) ∧
       Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
         ((arrLayoutOf F).cert.fn source.fn).ret logical ∧
       RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
@@ -567,6 +581,7 @@ theorem ArrActivation.return_value
     Sem.Fails (Lir.semStep (arrSourceStage P functions main ll))
       { mem := memory, ctx := context, stack := target :: callers } := by
   obtain ⟨hretU, Γ', ht, hcl⟩ := Own.Plain.checkCode_ret before.typed
+  have hretD := Own.Plain.checkCode_ret_dun before.typed
   obtain ⟨value, logical, owned₁, ownValue, sourceValue, den, inv₁, refs, hwk⟩ :=
     Own.Plain.takeArg_sem before.owned.takeInv ht
   obtain ⟨toks₁, htok₁, hr₁⟩ := inv₁.roots
@@ -598,6 +613,18 @@ theorem ArrActivation.return_value
       obtain ⟨_, u', hu', hvu⟩ := before.owned.uniqOk y (hretU hru y rfl)
       have : u' = value := Option.some.inj (hu'.symm.trans ownValue); subst this
       exact hvu.sameRefs (fun k => by simpa using refs k)
+  have dunRet : retDun = true →
+      Own.Plain.DeepUniqVal F.ctors H external [value] value strictCtor0 := by
+    intro hrd
+    cases arg with
+    | lit _ | erased =>
+      simp only [Own.evalArg, Option.some.injEq] at ownValue; subst ownValue
+      exact ⟨trivial, fun _ hr =>
+        False.elim (Own.Plain.ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩
+    | var y =>
+      obtain ⟨u', hu', hdu⟩ := before.owned.dunOk y (hretD hrd y rfl)
+      have : u' = value := Option.some.inj (hu'.symm.trans ownValue); subst this
+      exact hdu.1.sameRefs (fun k => by simpa using refs k)
   obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
   have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
   cases hcodeOk with | ret hargOk =>
@@ -658,36 +685,37 @@ theorem ArrActivation.return_value
   · obtain ⟨after, word, trace, hslot, ret⟩ := returned
     rw [hretEq] at hslot
     exact .inl ⟨value, logical, after, word, ownValue, sourceValue, den, balance, heap', trace,
-      ret, hslot, Own.Plain.den_bounded den, compatible, retNoPriv, uniqRet, hretValOk, hretRepOk⟩
+      ret, hslot, Own.Plain.den_bounded den, compatible, retNoPriv, uniqRet, dunRet, hretValOk,
+      hretRepOk⟩
   · exact .inr failure
 
 section Terminals
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **`.ret arg`** on the certified RC array route. -/
 theorem arr_physical_return
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     (arg : Fir.Arg) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   rcases before.return_value admission.scopedProgram admission.arrLayoutParts admission.consuming
       (arrRawSource config F P pairs) main sourceLookup heap callers with success | failure
   · obtain ⟨value, logical, after, word, _, sourceValue, den, balance, afterState, trace, ret,
-      represented, bounded, compatible, retNoPriv, uniqRet, hretValOk, hretRepOk⟩ := success
+      represented, bounded, compatible, retNoPriv, uniqRet, dunRet, hretValOk, hretRepOk⟩ := success
     show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.ret arg))
-      F.ctors retUniq priv _ _ _ _
+      F.ctors retUniq priv _ _ _ _ _
     simp only [Fir.eval_ret, sourceValue, Sem.Result.ofOption]
     let returned : ArrReturned P pairs
         (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses
         external context base limit regionBytes logical F.ctors retUniq priv
         ((arrLayoutOf F).retWidth source.fn) (some memory)
         (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-        (!Own.Plain.mapHasEnsureUnique bodies) := {
+        (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
       heap := H
       addresses := addresses
       memory := memory
@@ -710,6 +738,7 @@ theorem arr_physical_return
       privPreserved := Own.Plain.PrivPreserved.refl
       retNoPriv := retNoPriv
       uniqRet := uniqRet
+      dunRet := dunRet
       liveBack := LiveBack.refl H
       arrKinds := arrKindsPreserved_refl H addresses memory
       retValOk := hretValOk
@@ -720,12 +749,12 @@ theorem arr_physical_return
 /-- **`.trap`** on the certified RC array route. -/
 theorem arr_physical_trap
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+    ArrPhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins .trap)
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_trap]
   obtain ⟨fd, scopeNames, params, acc, next, supply, lower, slotBase, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, saved⟩ := before.layout
@@ -756,18 +785,18 @@ theorem arr_physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {
     (next : ∀ sourceEnv : Fir.Env,
       ArrPhysicalCode F P config pairs main clock
         ({ id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
-           isRec := rec } :: sourceJoins) cont borrows bodies uniqs ll) :
+           isRec := rec } :: sourceJoins) cont borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins
-      (.jp j params captured rec body cont) borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      (.jp j params captured rec body cont) borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins
       (.jp j params rec (Own.Plain.eraseCode body) (Own.Plain.eraseCode cont)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_jp]
-  exact next sourceEnv H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ
+  exact next sourceEnv H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ
     (Δ.insert j captured) sourceEnv ownedEnv roots ((j, live) :: lex) _ sourceFunction function
     source target memory context base bump limit regionBytes slots lists callers sourceLookup
     before.declare heap
@@ -775,6 +804,32 @@ theorem arr_physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {
 end Terminals
 
 /-! ## Section 2: Function Entry Activation (`arr_entry_activation`) -/
+
+/-- `checked_owned_body` at the signature triple the gate validated: the body checks from the
+entry context that marks the deep-unique parameters, under the triple's `duns`, the function's
+`retDun` and its join masks. -/
+theorem arr_checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true) {f : Nat} {source : Fir.Fun}
+    (sourceLookup : F.fun? f = some source) :
+    ∃ body, f < F.size ∧ bodies.get? f = some body ∧ Own.Plain.eraseCode body = source.body ∧
+      checkCode .leaf
+        (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1)
+        body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+        (!Own.Plain.mapHasEnsureUnique bodies) false (Own.Plain.ownSigs F bodies borrows uniqs).duns
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf) = .ok () ∧
+      Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
+      Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
+        (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true := by
+  obtain ⟨body, range, bodyLookup, erased, _, fresh, scope⟩ := checked_owned_body checked sourceLookup
+  obtain ⟨_, _, checkedBodies, _⟩ := checkScopedProgram_ownedParts checked
+  obtain ⟨body', bodyLookup', _, typed⟩ := checkedBodies f source range sourceLookup
+  have hsame : body' = body := Option.some.inj (bodyLookup'.symm.trans bodyLookup)
+  subst hsame
+  exact ⟨body', range, bodyLookup, erased, typed, fresh, scope⟩
 
 /-- Construct the complete source/native `ArrActivation` on function entry under `LowerRaw`. -/
 theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
@@ -1469,6 +1524,37 @@ theorem arr_case_entry {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg
     simp [actualEmpty] at nonempty
   · exact .inr failure
 
+/-- `ownCase_erase` at any deep-uniqueness signatures. -/
+private theorem arr_ownCase_erase (x : Fir.Var) (key : Key.CtorKey) {Δ : JCtx} {Γ : Ctx}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known}
+    {jUniqs : Own.Plain.JUniq} {allowUniqReset natCells : Bool}
+    {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun} :
+    ∀ (alts : List Own.Plain.Alt) (d : Option Own.Plain.Code),
+    Own.Plain.checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset
+      natCells duns retDun jDuns = .ok () →
+    Own.Plain.checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset
+      natCells duns retDun jDuns = .ok () →
+    ∀ fbody, firCase key (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt d) = some fbody →
+    ∃ body Γb, ownCase key alts d = some body ∧ Own.Plain.eraseCode body = fbody ∧
+      checkCode Δ Γb body borrows uniqs retUniq ctors known jUniqs allowUniqReset
+        natCells duns retDun jDuns = .ok () ∧
+      (Γb = Γ ∨ Γb = Γ.setCtor x key)
+  | [], none, _, _, fbody, h => by simp [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase] at h
+  | [], some c, _, ho, fbody, h => by
+    simp only [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase, Option.some.injEq] at h
+    exact ⟨c, Γ, rfl, h, by simpa [Own.Plain.checkOpt] using ho, Or.inl rfl⟩
+  | .mk tag b :: rest, d, ha, ho, fbody, h => by
+    obtain ⟨tb, tr⟩ := Own.Plain.checkAlts_cons ha
+    simp only [Own.Plain.eraseAlts, firCase] at h
+    by_cases ht : tag = key
+    · subst ht
+      simp only [↓reduceIte, Option.some.injEq] at h
+      exact ⟨b, Γ.setCtor x tag, by simp [ownCase], h, tb, Or.inr rfl⟩
+    · simp only [ht, ↓reduceIte] at h
+      obtain ⟨body, Γb, chosen, erased, typed, hΓb⟩ := arr_ownCase_erase x key rest d tr ho fbody h
+      exact ⟨body, Γb, by simp [ownCase, ht, chosen], erased, typed, hΓb⟩
+
 private theorem firCase_hasToList {key : Key.CtorKey} {alts : List Fir.Alt} {d : Option Fir.Code}
     {body : Fir.Code}
     (hal : Fir.altsHaveToList alts = false) (hd : Fir.optHasToList d = false)
@@ -1606,7 +1692,7 @@ section CaseStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 private theorem uniqSetsOk_of_ownCase {uniqs : Own.Plain.UniqSigs} {ctors : List Lam.CtorInfo}
     {jUniqs : Own.Plain.JUniq} {umap : ArrayUniq.UniqSetMap} {U : Src.NatSet}
@@ -1656,14 +1742,14 @@ theorem arr_case_result
     {x : Fir.Var} {alts : List Own.Plain.Alt} {dflt : Option Own.Plain.Code}
     (next : ∀ body : Own.Plain.Code,
       (Own.Plain.eraseCode body).size < (Own.Plain.eraseCode (.case x alts dflt)).size →
-      ArrPhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs ll) :
+      ArrPhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.case x alts dflt)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins
-    (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt))) F.ctors retUniq priv _ _ _ _
+    (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt))) F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_case]
   obtain ⟨hneed, typedAlts, typedOpt⟩ := Own.Plain.checkCode_case before.typed
   cases lookup : sourceEnv.get? x with
@@ -1681,7 +1767,7 @@ theorem arr_case_result
       | some fbody =>
         simp only []
         obtain ⟨body, Γb, chosen, erased, typed, hΓb⟩ :=
-          ownCase_erase x key alts dflt typedAlts typedOpt fbody selected
+          arr_ownCase_erase x key alts dflt typedAlts typedOpt fbody selected
         have havail := Own.Plain.Ctx.need_avail hneed
         obtain ⟨value, actualLogical, ownedLookup, logicalLookup, den⟩ := before.owned.den x havail
         have equal : actualLogical = logical := Option.some.inj (logicalLookup.symm.trans lookup)
@@ -1739,7 +1825,7 @@ theorem arr_case_result
             simpa [Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] using caseScope
           have ownedB : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γb sourceEnv
               ownedEnv roots lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known
-              priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) := by
+              priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns := by
             rcases hΓb with rfl | rfl
             · exact before.owned
             · exact before.owned.setCtor parts.1 ownedLookup ownCtor
@@ -1798,7 +1884,7 @@ theorem arr_case_result
               external live Γb Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins body
               (funcFirst bodies after.fn sourceFunction) function after final
               borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
-              uniqVars (!Own.Plain.mapHasEnsureUnique bodies) :=
+              uniqVars (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
             ⟨ownedB, typed, layout, by simpa only [sameFn] using frame, hshapeB,
               by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused,
               fun hno => by rw [erased]; obtain ⟨hal, hd⟩ := code_hasToList_case (before.noToList hno); exact firCase_hasToList hal hd selected,
@@ -1822,7 +1908,7 @@ theorem arr_case_result
             simp only [Own.Plain.eraseCode, Fir.Code.size]
             omega
           rw [← erased]
-          have hnext := next body smaller H addresses external retUniq priv rslots slotVals jUniqs uniqVars
+          have hnext := next body smaller H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars
             live Γb Δ sourceEnv ownedEnv roots lex ownedJoins
             sourceFunction function after final memory context base bump limit regionBytes slots
             lists callers (by simpa only [sameFn] using sourceLookup) activation heap
@@ -2014,22 +2100,22 @@ section JumpStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **`.jmp j args`** on the certified RC array route. -/
 theorem arr_jump_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll (duns := duns))
     {j : Fir.JoinId} {args : List Fir.Arg}
     (next : ∀ entry rest, Fir.lookupJ j sourceJoins = some (entry, rest) → entry.charged = false →
       ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
-        ArrPhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs ll) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+        ArrPhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs ll (duns := duns)) :
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.jmp j args))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_jmp]
   obtain ⟨captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := Own.Plain.checkCode_jmp_with before.typed
   cases found : Fir.lookupJ j sourceJoins with
@@ -2038,7 +2124,8 @@ theorem arr_jump_result
     obtain ⟨entry, rest⟩ := pair
     simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
     obtain ⟨vs, ws, eo, resto, ownArgs, sourceArgs, lengths, ownedLookup, params, charged, hds,
-      havArgs, body⟩ := arr_jump_body_refs before.owned hΔ h1 h2 h3 found
+      havArgs, body⟩ := arr_jump_body_refs before.owned hΔ h1 h2 h3
+        (Own.Plain.checkCode_jmp_dun before.typed) found
     obtain ⟨skeys, hsk, hsr⟩ := before.owned.slotRoots
     have hw1 : Γ₁.Weaker Γ := by
       split at h1
@@ -2181,7 +2268,7 @@ theorem arr_jump_result
             eo.body (funcFirst bodies after.fn sourceFunction) function after final
             borrows uniqs retUniq priv .leaf [] jUniqs (arrUniqSetsOf F bodies borrows uniqs)
             (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id []))
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, afterLayout, by simpa only [sameFn] using afterFrame, hshapeJ,
             by rw [erased]; exact scope, running, fused,
             fun hno => by rw [erased]; exact (lookupJ_hasToList (before.joinsNoToList hno) found).1,
@@ -2205,7 +2292,7 @@ theorem arr_jump_result
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
           have hnext := next entry rest found isCharged eo.body erased H addresses external retUniq priv
-            .leaf [] jUniqs (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id []))
+            .leaf [] jUniqs retDun jDuns (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id []))
             (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
             after final memory context base bump limit regionBytes slots lists callers
             lookupAfter activation heap'
@@ -2222,7 +2309,7 @@ theorem arr_jump_result
           | succ k =>
             simp only [Sem.later_succ]
             have hnext := smaller k (Nat.lt_succ_self _) (entry.after rest) eo.body H addresses external retUniq priv
-              .leaf [] jUniqs (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id []))
+              .leaf [] jUniqs retDun jDuns (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id []))
               (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
               after final memory context base bump limit regionBytes slots lists callers
               lookupAfter activation heap'
@@ -2492,7 +2579,7 @@ section CallSteps
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 set_option maxHeartbeats 800000 in
 /-- **`.bind x (.call f args) k`** on the certified RC array route (via `CursorRaw.step_call`). -/
@@ -2503,12 +2590,12 @@ theorem arr_call_result
     (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.call f args) k)
       borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.call f args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   have scopeParts : x ∉ live ∧
       ((Own.Plain.signatures F).lookup f = some args.length ∧ args.all (Own.Plain.argIn live) = true) ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -2521,7 +2608,8 @@ theorem arr_call_result
   have programSize : P.base.size = F.size :=
     generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
   have range : f < P.base.size := by simpa only [programSize] using sourceRange
-  obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+  obtain ⟨Γ', hbind0, typed⟩ := Own.Plain.checkCode_bindStep before.typed
+  have hbind : Own.Plain.bindCtx Γ x (.call f args) borrows uniqs F.ctors = .ok Γ' := hbind0
   have hbindOrig : Own.Plain.bindStep Γ x (.call f args) borrows uniqs F.ctors = .ok Γ' := hbind
   simp only [Own.Plain.bindCtx] at hbind
   obtain ⟨Γ₁, taken, hrest⟩ := Own.Plain.except_bind_ok hbind
@@ -2766,7 +2854,7 @@ theorem arr_call_result
       let calleeNative : Lir.Frame := { fn := f, label := offset, pos := 0, env := targetEnv }
       have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
         (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
         (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
@@ -2924,7 +3012,7 @@ theorem arr_call_result
                   finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
                   jUniqs (arrUniqSetsOf F bodies borrows uniqs)
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) :=
+                  (!Own.Plain.mapHasEnsureUnique bodies) .leaf retDun jDuns :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
@@ -2952,7 +3040,7 @@ theorem arr_call_result
                     rw [hr] at hs; exact hs)⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
-                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
+                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
                   (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x) Δ
                   (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
@@ -2992,7 +3080,7 @@ theorem arr_call_result
                   finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
                   jUniqs (arrUniqSetsOf F bodies borrows uniqs)
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) :=
+                  (!Own.Plain.mapHasEnsureUnique bodies) .leaf retDun jDuns :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
@@ -3020,7 +3108,7 @@ theorem arr_call_result
                     rw [hr] at hs; exact hs)⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
-                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
+                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
                   (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
                   (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
@@ -3074,17 +3162,23 @@ theorem arr_tail_result
     (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
     {f : Fir.FunId} {args : List Fir.Arg} :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.tcall f args))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   have scope : (Own.Plain.signatures F).lookup f = some args.length ∧
       args.all (Own.Plain.argIn live) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true] using before.scope
   obtain ⟨calleeSource, calleeRange, calleeLookup, calleeArity⟩ :=
     Own.Plain.signatures_lookup scope.1
   obtain ⟨hretU, Γ', taken, htb, closed⟩ := Own.Plain.checkCode_tcall before.typed
+  have hretDF : retDun = false := by
+    cases hrd : retDun with
+    | false => rfl
+    | true =>
+      have h := (Own.Plain.checkCode_tcall_dun before.typed).1 hrd
+      simp [Src.NatMap.getD, Src.NatMap.get?] at h
   let bs := borrows.getD f []
   let us := (uniqs.getD f ([], false)).1
   let retU := (uniqs.getD f ([], false)).2
@@ -3169,7 +3263,7 @@ theorem arr_tail_result
       | succ next' =>
         simp only [Sem.later_succ]
         have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf) false .leaf
           (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) bs us)
           (sourceFunction.params.map Prod.fst)
           (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
@@ -3181,7 +3275,8 @@ theorem arr_tail_result
         rw [erased, sameFn] at execution
         exact ArrResultAt.prefix trace hreach hpriv history (LiveBack.refl H)
           ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega)
-          (ArrResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩) (fun _ h => h) execution (.inr rfl) (.inr rfl))
+          (ArrResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩)
+            (fun hr => by rw [hretDF] at hr; cases hr) (fun _ h => h) execution (.inr rfl) (.inr rfl))
     · exact ArrResultAt.of_fails failure
   · have terminal : sourceBlock.term = .tcall f args := by
       simp [sourceBlock, Cfg.Proof.tcallTerm, self]
@@ -3251,7 +3346,7 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
             (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
@@ -3288,7 +3383,7 @@ theorem arr_tail_result
                   context base limit regionBytes outVal F.ctors retUniq priv
                   ((arrLayoutOf F).retWidth source.fn) (some memory)
                   (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-                  (!Own.Plain.mapHasEnsureUnique bodies) := {
+                  (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
                 heap := retd.heap, addresses := retd.addresses, memory := retd.memory
                 bump := retd.bump, slots := retd.slots, lists := retd.lists
                 frame := retd.frame, value := retd.value, word := retd.word
@@ -3299,6 +3394,7 @@ theorem arr_tail_result
                 history := retd.history, privPreserved := retd.privPreserved
                 retNoPriv := retd.retNoPriv
                 uniqRet := fun hr => retd.uniqRet (hretU hr)
+                dunRet := fun hr => by rw [hretDF] at hr; cases hr
                 liveBack := retd.liveBack, arrKinds := retd.arrKinds
                 retValOk := hretValOk', retRepOk := hretRepOk' }
               exact .inl ⟨retd', _, trace.trans traceC⟩
@@ -3333,7 +3429,7 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body' H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
             (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
@@ -3375,7 +3471,7 @@ theorem arr_tail_result
                     context base limit regionBytes outVal F.ctors retUniq priv
                     ((arrLayoutOf F).retWidth source.fn) (some memory)
                     (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-                    (!Own.Plain.mapHasEnsureUnique bodies) := {
+                    (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
                   heap := retd.heap, addresses := retd.addresses, memory := retd.memory
                   bump := retd.bump, slots := retd.slots, lists := retd.lists
                   frame := finalFrame, value := retd.value, word := finalW
@@ -3386,6 +3482,7 @@ theorem arr_tail_result
                   history := retd.history, privPreserved := retd.privPreserved
                   retNoPriv := retd.retNoPriv
                   uniqRet := fun hr => retd.uniqRet (hretU hr)
+                  dunRet := fun hr => by rw [hretDF] at hr; cases hr
                   liveBack := retd.liveBack, arrKinds := retd.arrKinds
                   retValOk := hretValOk', retRepOk := hretRepOk' }
                 exact .inl ⟨retd', _, (trace.trans traceC).trans tracePost⟩

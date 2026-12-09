@@ -530,7 +530,7 @@ theorem arr_entry_eval_sim
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf) false .leaf
       (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
         (uniqs.getD root ([], false)).1)
       (sourceFunction.params.map Prod.fst)
@@ -555,7 +555,7 @@ theorem arr_entry_eval_sim
     refine ⟨_, hinit, ?_⟩
     rw [Fir.run_eq, Fir.evalCall_of F (clock + 1) sourceLookup, Fir.callFun, ite_eq_left sourceArity]
     simp only [Sem.later]
-    exact ArrResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
+    exact ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h)
       (ArrResultAt.prefix (originMem₀ := some memory) trace
         (Own.Plain.ReachablePreserved.refl H external)
         Own.Plain.PrivPreserved.refl

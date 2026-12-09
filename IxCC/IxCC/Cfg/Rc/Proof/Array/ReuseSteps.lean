@@ -552,7 +552,7 @@ section ReuseAndReset
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **Reuse a reset slot** (`.reuse x s ctor args uniq k`) on the certified RC array route:
 executes `arrReuseUWrapper` (`uniq = true`) or `arrReuseWrapper` (`uniq = false`, in-place on
@@ -561,15 +561,15 @@ theorem arr_physical_reuse
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, _, bodyScope⟩ := scopeFacts
@@ -748,7 +748,7 @@ theorem arr_physical_reuse
           (Fir.eval F clock (sourceEnv.insert x (.ctor ctor logical)) sourceJoins (Own.Plain.eraseCode k))
           F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
           (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-          (!Own.Plain.mapHasEnsureUnique bodies) := by
+          (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
       intro resAddr Hout memOut bumpOut slotsOut listsOut wCost hHEq hvEq hszOut hcellOut
         hHokOut hhcokOut hreadyOut hak hlb hhist hwrapStar
       subst hHEq; subst hvEq
@@ -918,7 +918,7 @@ theorem arr_physical_reuse
             borrows uniqs retUniq priv (rslots.erase s) slotVals' jUniqs
             (arrUniqSetsOf F bodies borrows uniqs)
             ((ArrayUniq.eraseArgs uniqVars args).insert x)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, afterLayout, hframe', hshape', bodyScope, afterRun, hfused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
             huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk, hpnu',
@@ -935,7 +935,7 @@ theorem arr_physical_reuse
           exact (hpreStar.trans hmid).trans hpostStar
         exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨memOut, rfl, hak⟩ (by omega)
           (next H' (placeAddr addresses H.size resAddr) external retUniq priv (rslots.erase s)
-            slotVals' jUniqs ((ArrayUniq.eraseArgs uniqVars args).insert x) (live ++ [x]) Γ' Δ
+            slotVals' jUniqs retDun jDuns ((ArrayUniq.eraseArgs uniqVars args).insert x) (live ++ [x]) Γ' Δ
             (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x (.loc H.size)) owned'
             lex ownedJoins sourceFunction function
             { source with rest := tail, env := source.env.insert x (.loc H.size) } after memOut
@@ -1064,10 +1064,10 @@ theorem arr_physical_reset
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   obtain ⟨hallow, Γ', hreset, typed⟩ := Own.Plain.checkCode_reset_full before.typed
@@ -1251,7 +1251,7 @@ theorem arr_physical_reset
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
               (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-              (!Own.Plain.mapHasEnsureUnique bodies) := by
+              (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
           intro svOut retW Hout addrsOut memOut slotsOut listsOut wCost hsvEq hHEq hvwOut hbvOut
             hcokOut hW1 hHokOut hhcokOut hreadyOut hak hlb hhist hslotOkNew hwrapStar
           subst hsvEq; subst hHEq
@@ -1291,7 +1291,7 @@ theorem arr_physical_reset
                 { source with rest := tail, env := source.env.insert (slotBase + s) sv } after
                 borrows uniqs retUniq priv (rslots.insert s sv) slotVals' jUniqs
                 (arrUniqSetsOf F bodies borrows uniqs) (uniqVars.erase x)
-                (!Own.Plain.mapHasEnsureUnique bodies) :=
+                (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
               ⟨state, typed, mkAfterLayout sv, hframe', hshape', before.scope, afterRun, hfused',
                 before.noToList, before.joinsNoToList, huok', before.uniqSetsOk, before.joinsUniqOk,
                 before.uniqDecsOk, before.joinsDecsOk, hpnu',
@@ -1322,7 +1322,7 @@ theorem arr_physical_reset
               have hmid := (Sem.Star.single (Lir.semStep_next.mpr hcall1)).trans hwrapStar
               exact (hpreStar.trans hmid).trans hpostStar
             exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨memOut, rfl, hak⟩ (by omega)
-              (next H' addrsOut external retUniq priv (rslots.insert s sv) slotVals' jUniqs
+              (next H' addrsOut external retUniq priv (rslots.insert s sv) slotVals' jUniqs retDun jDuns
                 (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
                 function { source with rest := tail, env := source.env.insert (slotBase + s) sv }
                 after memOut context base bump limit regionBytes slotsOut listsOut callers
@@ -1338,7 +1338,7 @@ theorem arr_physical_reset
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
               (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-              (!Own.Plain.mapHasEnsureUnique bodies) := by
+              (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
           intro himm
           have hevParts : uniq = false ∧ mask = 0 ∧ sv = .erased ∧ H' = H := by
             cases hvxCases : vx with

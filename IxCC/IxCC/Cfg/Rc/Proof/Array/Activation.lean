@@ -2936,10 +2936,10 @@ theorem SlotsNonArr.of_liveBack_owned {nc : Bool} {functions : Own.Plain.Signatu
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
     {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
-    {strictCtor0 : Bool}
+    {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
     (h : SlotsNonArr H Γ rslots)
     (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (hlb : LiveBack H H')
     (hr : ∀ s, Γ'.rset.contains s = true → Γ.rset.contains s = true) :
     SlotsNonArr H' Γ' rslots := by
@@ -2964,10 +2964,10 @@ theorem SlotsNonArr.of_erase {nc : Bool} {functions : Own.Plain.Signatures}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
     {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
-    {strictCtor0 : Bool} {s0 : Nat}
+    {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun} {s0 : Nat}
     (h : SlotsNonArr H Γ rslots)
     (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq ctors K priv rslots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (hlb : LiveBack H H')
     (hr : ∀ s, s ≠ s0 → Γ'.rset.contains s = true → Γ.rset.contains s = true) :
     SlotsNonArr H' Γ' (rslots.erase s0) := by
@@ -3483,9 +3483,9 @@ theorem projOf_none_of_fresh {nc : Bool} {functions : Own.Plain.Signatures} {H :
     {Jo : List Own.Plain.JEntry} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
     {slots : Src.NatMap Own.RVal} {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
-    {strictCtor0 : Bool}
+    {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
     (st : Own.Plain.OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Fir.Var} (hfresh : x ∉ live) :
     Γ.projOf.get? x = none ∧ Γ.isUniq x = false := by
   constructor
@@ -3529,11 +3529,14 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     (jUniqs : Own.Plain.JUniq := .leaf)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
     (uniqVars : Src.NatSet := .leaf)
-    (strictCtor0 : Bool := true) : Prop where
+    (strictCtor0 : Bool := true)
+    (duns : Own.Plain.DunSigs := .leaf) (retDun : Bool := false)
+    (jDuns : Own.Plain.JDun := .leaf) : Prop where
   owned : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv roots
     lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-    jUniqs strictCtor0
-  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 nc = .ok ()
+    jUniqs strictCtor0 duns retDun jDuns
+  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 nc
+    duns retDun jDuns = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
   frame : ArrFrameState F P pairs lp addresses H.size bound function source target uniqSets
   shape : ArrShapeState F H addresses memory source.fn Γ sourceEnv ownedEnv sourceJoins ownedJoins code
@@ -3569,10 +3572,10 @@ theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
     {jUniqs : Own.Plain.JUniq} {uniqSets : ArrayUniq.ProgramUniqSets} {uniqVars : Src.NatSet}
-    {strictCtor0 : Bool}
+    {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
     (before : ArrActivation F P pairs lp H addresses memory external live Γ Δ sourceEnv ownedEnv roots
       lex sourceJoins ownedJoins code bound function source target borrows uniqs retUniq priv
-      rslots slotVals jUniqs uniqSets uniqVars strictCtor0) :
+      rslots slotVals jUniqs uniqSets uniqVars strictCtor0 duns retDun jDuns) :
     EnvSub ownedEnv source.env ∧
     FusedWords addresses
       (RawW.OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
@@ -3597,17 +3600,17 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
     {jUniqs : Own.Plain.JUniq} {uniqSets : ArrayUniq.ProgramUniqSets} {uniqVars : Src.NatSet}
-    {strictCtor0 : Bool}
+    {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
     (before : ArrActivation F P pairs lp H addresses memory external live Γ Δ sourceEnv ownedEnv roots
       lex sourceJoins ownedJoins (.jp j params captured rec body cont) bound function source target
-      borrows uniqs retUniq priv rslots slotVals jUniqs uniqSets uniqVars strictCtor0) :
+      borrows uniqs retUniq priv rslots slotVals jUniqs uniqSets uniqVars strictCtor0 duns retDun jDuns) :
     ArrActivation F P pairs lp H addresses memory external live Γ (Δ.insert j captured) sourceEnv
       ownedEnv roots ((j, live) :: lex)
       ({ id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
          isRec := rec } :: sourceJoins)
       ({ id := j, charged := false, env := ownedEnv, params, body, isRec := rec } :: ownedJoins)
       cont bound function source target borrows uniqs retUniq priv rslots slotVals
-      jUniqs uniqSets uniqVars strictCtor0 := by
+      jUniqs uniqSets uniqVars strictCtor0 duns retDun jDuns := by
   obtain ⟨hnd, hneed, htyped, hcont⟩ := Own.Plain.checkCode_jp_with before.typed
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, decide_eq_true_eq,
@@ -3676,7 +3679,7 @@ structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Pr
     (retW : Option Src.Width := none)
     (originMem : Option X86.Memory := none)
     (retShape : Option (Fir.Shape.ShapeCert × Shape.Shape) := none)
-    (strictCtor0 : Bool := true) where
+    (strictCtor0 : Bool := true) (retDun : Bool := false) where
   heap : Own.Heap nc
   addresses : AddressMap
   memory : X86.Memory
@@ -3700,6 +3703,7 @@ structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Pr
   privPreserved : Own.Plain.PrivPreserved origin heap priv
   retNoPriv : ∀ k, priv k → value ≠ .loc k
   uniqRet : retUniq = true → Own.Plain.UniqVal ctors heap external [value] value strictCtor0
+  dunRet : retDun = true → Own.Plain.DeepUniqVal ctors heap external [value] value strictCtor0
   liveBack : LiveBack origin heap
   arrKinds : match originMem with
     | none => True
@@ -3716,9 +3720,9 @@ def ArrReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.
     {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
     {retW : Option Src.Width} {originMem₀ originMem₁ : Option X86.Memory}
-    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool}
+    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool} {retDun : Bool}
     (after : ArrReturned P pairs lp H₁ addresses₁ external context base limit regionBytes logical
-      ctors retUniq priv retW originMem₁ retShape strictCtor0)
+      ctors retUniq priv retW originMem₁ retShape strictCtor0 retDun)
     (reachable : Own.Plain.ReachablePreserved H₀ H₁ external)
     (hpriv : Own.Plain.PrivPreserved H₀ H₁ priv)
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁)
@@ -3728,7 +3732,7 @@ def ArrReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.
       | some m₀ => ∃ m₁, originMem₁ = some m₁ ∧
           ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ m₀ m₁) :
     ArrReturned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors retUniq priv retW originMem₀ retShape strictCtor0 := {
+      ctors retUniq priv retW originMem₀ retShape strictCtor0 retDun := {
   heap := after.heap, addresses := after.addresses, memory := after.memory, bump := after.bump
   slots := after.slots, lists := after.lists, frame := after.frame, value := after.value
   word := after.word, den := after.den, balance := after.balance, state := after.state
@@ -3740,6 +3744,7 @@ def ArrReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.
   privPreserved := hpriv.trans after.privPreserved
   retNoPriv := after.retNoPriv
   uniqRet := after.uniqRet
+  dunRet := after.dunRet
   liveBack := hlb.trans after.liveBack
   arrKinds := by
     cases originMem₀ with
@@ -3756,15 +3761,16 @@ def ArrReturned.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.P
     {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
     {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
     {retW : Option Src.Width} {originMem originMem' : Option X86.Memory}
-    {retShape retShape' : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 strictCtor0' : Bool}
+    {retShape retShape' : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 strictCtor0' : Bool} {retDun retDun' : Bool}
     (after : ArrReturned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors retUniq priv retW originMem retShape strictCtor0)
+      ctors retUniq priv retW originMem retShape strictCtor0 retDun)
     (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
+    (hretD : retDun' = true → retDun = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
     (hpriv : ∀ l, priv' l → priv l)
     (hom : originMem' = none ∨ originMem' = originMem)
     (hrs : retShape' = none ∨ retShape' = retShape) :
     ArrReturned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors' retUniq' priv' retW originMem' retShape' strictCtor0' := {
+      ctors' retUniq' priv' retW originMem' retShape' strictCtor0' retDun' := {
   heap := after.heap, addresses := after.addresses, memory := after.memory, bump := after.bump
   slots := after.slots, lists := after.lists, frame := after.frame, value := after.value
   word := after.word, den := after.den, balance := after.balance, state := after.state
@@ -3775,6 +3781,8 @@ def ArrReturned.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.P
   retNoPriv := fun k hk => after.retNoPriv k (hpriv k hk)
   uniqRet := fun hr => by
     obtain ⟨hr1, hc, hs⟩ := hret hr; subst hc; subst hs; exact after.uniqRet hr1
+  dunRet := fun hr => by
+    obtain ⟨hr1, hc, hs⟩ := hretD hr; subst hc; subst hs; exact after.dunRet hr1
   liveBack := after.liveBack
   arrKinds := by
     rcases hom with rfl | rfl
@@ -3799,11 +3807,11 @@ def ArrResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
     (retW : Option Src.Width := none)
     (originMem : Option X86.Memory := none)
     (retShape : Option (Fir.Shape.ShapeCert × Shape.Shape) := none)
-    (strictCtor0 : Bool := true) : Prop :=
+    (strictCtor0 : Bool := true) (retDun : Bool := false) : Prop :=
   match result with
   | .ok logical =>
       (∃ after : ArrReturned P pairs lp origin originAddresses external context base limit
-          regionBytes logical ctors retUniq priv retW originMem retShape strictCtor0,
+          regionBytes logical ctors retUniq priv retW originMem retShape strictCtor0 retDun,
         ∃ cost, Sem.Star (Lir.semStep lp) initial cost
           { mem := after.memory, ctx := context, stack := after.frame :: callers }) ∨
       Sem.Fails (Lir.semStep lp) initial
@@ -3820,10 +3828,10 @@ theorem ArrResultAt.of_fails {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp :
     {initial : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
     {retW : Option Src.Width} {originMem : Option X86.Memory}
-    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool}
+    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool} {retDun : Bool}
     (failed : Sem.Fails (Lir.semStep lp) initial) :
     ArrResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial
-      callers result ctors retUniq priv retW originMem retShape strictCtor0 := by
+      callers result ctors retUniq priv retW originMem retShape strictCtor0 retDun := by
   cases result with
   | ok _ | trap => exact .inr failed
   | timeout => exact Sem.Forward.TimeoutOrFail.of_fails failed clock
@@ -3836,19 +3844,20 @@ theorem ArrResultAt.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
     {initial : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
     {retW : Option Src.Width} {originMem originMem' : Option X86.Memory}
-    {retShape retShape' : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 strictCtor0' : Bool}
+    {retShape retShape' : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 strictCtor0' : Bool} {retDun retDun' : Bool}
     (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
+    (hretD : retDun' = true → retDun = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
     (hpriv : ∀ l, priv' l → priv l)
     (execution : ArrResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock
-      initial callers result ctors retUniq priv retW originMem retShape strictCtor0)
+      initial callers result ctors retUniq priv retW originMem retShape strictCtor0 retDun)
     (hom : originMem' = none ∨ originMem' = originMem)
     (hrs : retShape' = none ∨ retShape' = retShape) :
     ArrResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial
-      callers result ctors' retUniq' priv' retW originMem' retShape' strictCtor0' := by
+      callers result ctors' retUniq' priv' retW originMem' retShape' strictCtor0' retDun' := by
   cases result with
   | ok logical =>
     rcases execution with ⟨after, cost, trace⟩ | failed
-    · exact .inl ⟨after.weaken hret hpriv hom hrs, cost, trace⟩
+    · exact .inl ⟨after.weaken hret hretD hpriv hom hrs, cost, trace⟩
     · exact .inr failed
   | trap | timeout | resource _ | stuck => exact execution
 
@@ -3858,7 +3867,7 @@ theorem ArrResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
     {initial middle : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
     {retW : Option Src.Width} {originMem₀ originMem₁ : Option X86.Memory}
-    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool}
+    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool} {retDun : Bool}
     (trace : Sem.Star (Lir.semStep lp) initial cost middle)
     (reachable : Own.Plain.ReachablePreserved H₀ H₁ external)
     (hpriv : Own.Plain.PrivPreserved H₀ H₁ priv)
@@ -3870,9 +3879,9 @@ theorem ArrResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
           ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ m₀ m₁)
     (clockBound : clock₀ ≤ clock₁ + cost)
     (execution : ArrResultAt P pairs lp H₁ addresses₁ external context base limit regionBytes
-      clock₁ middle callers result ctors retUniq priv retW originMem₁ retShape strictCtor0) :
+      clock₁ middle callers result ctors retUniq priv retW originMem₁ retShape strictCtor0 retDun) :
     ArrResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock₀ initial
-      callers result ctors retUniq priv retW originMem₀ retShape strictCtor0 := by
+      callers result ctors retUniq priv retW originMem₀ retShape strictCtor0 retDun := by
   cases result with
   | ok logical =>
     rcases execution with ⟨after, more, rest⟩ | failed
@@ -3894,7 +3903,7 @@ theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
     {body : Nat → Sem.Result Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
     {retW : Option Src.Width} {originMem₀ originMem₁ : Option X86.Memory}
-    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool}
+    {retShape : Option (Fir.Shape.ShapeCert × Shape.Shape)} {strictCtor0 : Bool} {retDun : Bool}
     (trace : Sem.Star (Lir.semStep lp) initial cost middle) (charged : 1 ≤ cost)
     (reachable : Own.Plain.ReachablePreserved H₀ H₁ external)
     (hpriv : Own.Plain.PrivPreserved H₀ H₁ priv)
@@ -3906,10 +3915,10 @@ theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
           ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ m₀ m₁)
     (next : ∀ smaller, clock = smaller + 1 →
       ArrResultAt P pairs lp H₁ addresses₁ external context base limit regionBytes smaller middle
-        callers (body smaller) ctors retUniq priv retW originMem₁ retShape strictCtor0) :
+        callers (body smaller) ctors retUniq priv retW originMem₁ retShape strictCtor0 retDun) :
     ArrResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial
       callers (match clock with | 0 => .timeout | smaller + 1 => body smaller)
-      ctors retUniq priv retW originMem₀ retShape strictCtor0 := by
+      ctors retUniq priv retW originMem₀ retShape strictCtor0 retDun := by
   cases clock with
   | zero => exact Sem.Forward.TimeoutOrFail.star trace fun h => by omega
   | succ smaller =>
@@ -3960,11 +3969,11 @@ def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {})
-    (natCells : Bool := false) : Prop :=
+    (natCells : Bool := false) (duns : Own.Plain.DunSigs := .leaf) : Prop :=
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
     (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
-    (jUniqs : Own.Plain.JUniq) (uniqVars : Src.NatSet)
+    (jUniqs : Own.Plain.JUniq) (retDun : Bool) (jDuns : Own.Plain.JDun) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
     (ownedEnv : Own.Env) (roots : List Own.RVal) (lex : Own.Plain.Joins)
     (ownedJoins : List Own.Plain.JEntry)
@@ -3977,7 +3986,7 @@ def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
       H addresses memory external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins
       code (funcFirst bodies source.fn sourceFunction) function source target
       borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs) uniqVars
-      (!Own.Plain.mapHasEnsureUnique bodies) →
+      (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns →
     ArrHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
     ArrResultAt P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
@@ -3986,7 +3995,7 @@ def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
       (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-      (!Own.Plain.mapHasEnsureUnique bodies)
+      (!Own.Plain.mapHasEnsureUnique bodies) retDun
 
 /-- Single-code slice of `ArrPhysicalAtClock`. -/
 def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
@@ -3995,10 +4004,10 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {})
-    (natCells : Bool := false) : Prop :=
+    (natCells : Bool := false) (duns : Own.Plain.DunSigs := .leaf) : Prop :=
   ∀ (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
-    (jUniqs : Own.Plain.JUniq) (uniqVars : Src.NatSet)
+    (jUniqs : Own.Plain.JUniq) (retDun : Bool) (jDuns : Own.Plain.JDun) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
     (ownedEnv : Own.Env) (roots : List Own.RVal) (lex : Own.Plain.Joins)
     (ownedJoins : List Own.Plain.JEntry)
@@ -4011,7 +4020,7 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
       H addresses memory external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins
       code (funcFirst bodies source.fn sourceFunction) function source target
       borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs) uniqVars
-      (!Own.Plain.mapHasEnsureUnique bodies) →
+      (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns →
     ArrHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
     ArrResultAt P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
@@ -4020,7 +4029,7 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
       (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-      (!Own.Plain.mapHasEnsureUnique bodies)
+      (!Own.Plain.mapHasEnsureUnique bodies) retDun
 
 end IxCC.Cfg.Rc.Proof.Array
 
