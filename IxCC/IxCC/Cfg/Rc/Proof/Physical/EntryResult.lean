@@ -149,35 +149,4 @@ theorem main_entry_resultN {natCells : Bool}
   rw [entered]
   rfl
 
-theorem main_entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
-    {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    {main clock : Nat} (complete : PhysicalAtClock F P config pairs main clock borrows bodies uniqs)
-    {sourceFunction : Fir.Fun} (sourceLookup : F.fun? main = some sourceFunction)
-    {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
-    {values : List Own.RVal} {logical : List Fir.Val} {words : List Lir.Word}
-    (den : Sem.Forall2 (Own.Proof.Den H) values logical)
-    (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD main []) values))
-    (hbrw : ∀ v, v ∈ Own.Plain.selectBorrowedVals (borrows.getD main []) values →
-      Own.Plain.ReachableFrom H external v)
-    (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD main []) (uniqs.getD main ([], false)).1 values →
-      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD main []) values) v)
-    (represented : Rt.Proof.ListRel (fun value word => valueWord addresses value = some word) values words)
-    (entry : ∀ r ∈ (tablesOf P pairs).rawParams main 0, r = false)
-    (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
-    (arity : values.length = sourceFunction.params.length)
-    {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Lir.Word}
-    (heap : HeapState P pairs H addresses memory external
-      (Own.Plain.selectOwnedVals (borrows.getD main []) values)
-      context base bump limit regionBytes slots lists) :
-    let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-    ∃ callee, Lir.State.initial lp words memory context =
-        some {mem := memory, ctx := context, stack := [callee]} ∧
-      ResultAt P pairs lp H addresses external context base limit regionBytes clock
-        {mem := memory, ctx := context, stack := [callee]} [] (Fir.run F (clock+1) main logical) :=
-  main_entry_resultN admission complete sourceLookup den balance hbrw huniq represented entry
-    compatible arity heap
-
 end IxCC.Cfg.Rc.Native.Spec

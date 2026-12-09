@@ -1178,16 +1178,16 @@ fast paths, are in
 [DR1, "The general release's cost"](data-and-roots-design.md#the-general-releases-cost).
 
 A successful physical source completion carries one owned output token.
-`Returned.release_public` in
-[`PublicRelease`](../IxCC/Recheck/Rc/Proof/PublicRelease.lean) executes
-the actual exported `cx_drop` on that exact represented word and restores full
+The release and re-entry theorems were stated for the retired shallow lowering
+(`Cfg.Rc.Public.lower`) and are not yet restated for `Cfg.Rc.Public.lowerUnifiedAuto`.
+They executed the actual exported `cx_drop` on that exact represented word and restored full
 allocator readiness. The caller observes the complete result before dropping
 it; the `.word` export representation passes the original word unchanged,
 including immediates. Ownership comes from the return invariant, never from
 successful readback or a header inspection. With no external owners, the
 ordered-heap invariant proves complete reclamation.
 
-[`recycled_entry`](../IxCC/Recheck/Rc/Proof/Reentry.lean) starts another
+`recycled_entry` started another
 numeric root from that reached heap without resetting the bump pointer or
 free lists. The emitted drop export also has its existing backend ABI
 simulation under `EntryBase`. These are operation-composition results, not an

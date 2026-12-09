@@ -249,7 +249,6 @@ private theorem ctorInfo_ofKey_fields {table : List Lam.CtorInfo} {c : Key.CtorK
 namespace RcReplay
 
 open IxCC.Cfg.Rc.Proof.Array (arr_accepted_init)
-open IxCC.Cfg.Rc.Public.Spec (accepted_init)
 open IxCC.Rt.Rc.Array (ListLayout)
 open IxCC.Rt.Rc (maxClass)
 

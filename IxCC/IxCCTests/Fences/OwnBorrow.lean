@@ -4,7 +4,7 @@ import IxCC.Own.Plain.Proof.Owned.Takes
 import IxCC.Own.Plain.Proof.Owned.Simulation
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Cfg.Rc.Proof.Owned.Admission
-import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
+import IxCC.Cfg.Rc.Proof.Physical.EntryEval
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 
 /-! Exact axiom fences for Track A3: interprocedural `@[borrowed]` parameters,

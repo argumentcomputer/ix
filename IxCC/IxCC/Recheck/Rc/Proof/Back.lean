@@ -12,8 +12,9 @@ import IxCC.Cfg.Rc.Proof.Prune
 import IxCC.Cfg.Rc.Proof.InlineWrappers
 import IxCC.Cfg.Rc.Proof.FastDec
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
-import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
-import IxCC.Cfg.Rc.Proof.Physical.NumericEntry
+import IxCC.Cfg.Rc.Proof.Physical.EntryEval
+import IxCC.Cfg.Rc.Proof.Physical.EntryResult
+import IxCC.Cfg.Rc.Proof.Native.PhysicalSimulation
 
 /-! Root entries of a plain-RC artifact: the loaded Lir program's and the linked object's. -/
 set_option autoImplicit false

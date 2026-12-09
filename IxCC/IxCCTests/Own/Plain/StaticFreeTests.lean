@@ -11,7 +11,7 @@ programs:
    `Cfg.Rc.Native.Spec.{deep_public_entry_eval_sim,deep_numeric_entry}`.
 2. Structural refcount-word hygiene of `Rt.Rc.Gen.freeLeaf` and `Rt.Rc.Gen.freeDeep` (zero live-cell
    refcount reads/tests/writes).
-3. End-to-end `Cfg.Rc.Public.lowerAuto` LIR verification & comparison against shallow `Public.lower`
+3. End-to-end `Cfg.Rc.Public.lowerAuto` LIR verification & comparison against `ArrayPublic.lower`
    across:
    - `dun` tree drop (`.dec` → inlined `tnz` + direct `rt_rc_free_deep`, 0 `rt_rc_dec` calls, 0 `+4`
      refcount accesses in source functions);
@@ -101,7 +101,7 @@ private def isTrappedStub (F : Lir.Func) : Bool :=
 #guard IxCC.Rt.Rc.Gen.freeDeep.blocks.size == 10
 #guard IxCC.Rt.Rc.Gen.dec.blocks.size == 13
 
-/-! ## 3. Source LIR metrics for `Public.lowerAuto` vs `Public.lower` -/
+/-! ## 3. Source LIR metrics for `Public.lowerAuto` vs `ArrayPublic.lower` -/
 
 private structure SourceLirMetrics where
   incCalls : Nat
@@ -152,7 +152,7 @@ private def lowerShallowMetrics (F : Fir.Program) : Option SourceLirMetrics := d
   let uniqs := res.2.2
   let P ← Cfg.Rc.generate F bodies
   guard (Cfg.Rc.checkScopedProgram F bodies P borrows uniqs)
-  match Cfg.Rc.Public.lower {} F bodies P borrows uniqs with
+  match Cfg.Rc.ArrayPublic.lower {} F bodies P borrows uniqs with
   | .ok lowered => some (measureSource P lowered.runtime.program)
   | .error _ => none
 

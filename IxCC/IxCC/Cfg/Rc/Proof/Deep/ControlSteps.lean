@@ -9,8 +9,7 @@ import IxCC.Cfg.Rc.Proof.Physical.TailResult
 import IxCC.Cfg.Rc.Proof.Physical.NumericInputs
 import IxCC.Cfg.Rc.Proof.Physical.ResultEval
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
-import IxCC.Cfg.Rc.Proof.Physical.PublicRoot
-import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
+import IxCC.Cfg.Rc.Proof.Physical.EntryEval
 import IxCC.Cfg.Rc.Proof.Native.CallEntry
 import IxCC.Own.Plain.Proof.Owned.DeepArr
 import IxCC.Own.Plain.Proof.Owned.DeepSimulation
@@ -2440,29 +2439,8 @@ theorem deep_public_entry_eval_sim
     exact (Sem.Sim.comp (Lir.eval_mono _ words memory context) h1 h2).mono
       (by rintro a c ⟨b, hr, rfl⟩; exact hr)
   | false =>
-    obtain ⟨original, native, hEq, _⟩ := Public.Spec.lowerAuto_parts accepted
-    have hlowNat : Native.lower config F bodies P borrows uniqs = .ok original := by
-      unfold Native.lowerAuto at native
-      cases hc : checkProgramAuto F bodies P borrows uniqs with
-      | false =>
-        simp only [hc, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
-          MonadExceptOf.throw, bind, Except.bind] at native
-        cases native
-      | true =>
-        simp only [hc, huse, Bool.false_eq_true, ↓reduceIte] at native
-        exact native
-    obtain ⟨_, _, _, hchkProg, _⟩ := lower_parts hlowNat
-    have hlowPub : Public.lower config F bodies P borrows uniqs = .ok lowered := by
-      rw [← Public.Spec.lowerAuto_eq_lower_of_not_deep huse hchkProg]
-      exact accepted
-    have hgate := admission.gate
-    simp only [checkScopedProgramDeep, Bool.and_eq_true] at hgate
-    have hscoped : checkScopedProgram F bodies P borrows uniqs = true := by
-      simp [checkScopedProgram, hchkProg, hgate.1.2, hgate.2]
-    have admSh : CodeAdmission F bodies P config pairs functions borrows uniqs :=
-      ⟨hscoped, admission.consuming, admission.lowering, admission.switches, admission.rawOk⟩
-    exact public_entry_eval_sim admSh hlowPub sourceLookup den balance hbrw huniq
-      represented entry compatible arity heap
+    obtain ⟨_, native, _, _⟩ := Public.Spec.lowerAuto_parts accepted
+    rw [lowerAuto_useDeep native] at huse; cases huse
 
 private theorem selectUniqueVals_mem_deep :
     ∀ (bs us : List Bool) (vs : List RVal) (v : RVal),

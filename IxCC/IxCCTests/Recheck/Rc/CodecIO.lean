@@ -57,7 +57,7 @@ def read (bundle logs : FilePath) : IO Unit := do
       throw (IO.userError "decoded candidate declined by Cfg")
     unless Cfg.Rc.checkScopedProgram prior.fir own.bodies candidate do
       throw (IO.userError "fresh decoded candidate fails exact scoped/dense-source gate")
-    let lowered ← IO.ofExcept (Cfg.Rc.Native.lower { names := [root] } prior.fir own.bodies candidate)
+    let lowered ← IO.ofExcept ((Cfg.Rc.Public.lowerUnifiedAuto { names := [root] } prior.fir own.bodies candidate).map (·.runtime))
     let artifact ← IO.ofExcept ((lowered.compile (.ixir1Policy (Ixon.Address.replicate 0x55) 1 4)).mapError toString)
     let some (_, symbol) := lowered.roots.head? | throw (IO.userError "missing native root")
     let some (_, c) := inp.program.roots.head? | throw (IO.userError "missing source root")

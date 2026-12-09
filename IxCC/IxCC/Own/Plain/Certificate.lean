@@ -415,7 +415,7 @@ that work over the decoded map (a linear walk; `capturedCode` resolves a jump's 
 checker's `Δ` does) and refuses a certificate past `budget` (by default `Anf.maxCapturedWork`)
 before the checker runs. A refusal is policy, not soundness: acceptance is monotone in the budget
 (`admit_mono`). `RcReplay.runFrontUnified` runs the checker twice more on the admitted map
-(`checkScopedProgram`, `Public.lower`); their bound rests on `admit` having run first on the same
+(`checkScopedProgramAuto`, `Public.lowerUnifiedAuto`); their bound rests on `admit` having run first on the same
 certificate (`RcReplay.runFrontUnified_budget`). -/
 
 mutual

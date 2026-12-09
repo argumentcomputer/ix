@@ -84,29 +84,6 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
   {slots : List Slot} {lists : Nat → List Lir.Word}
 
-theorem entry_eval_sim
-    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    (sourceLookup : F.fun? main = some sourceFunction)
-    (den : Sem.Forall2 (Own.Proof.Den H) values logical)
-    (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD main []) values))
-    (hbrw : ∀ v, v ∈ Own.Plain.selectBorrowedVals (borrows.getD main []) values →
-      Own.Plain.ReachableFrom H external v)
-    (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD main []) (uniqs.getD main ([], false)).1 values →
-      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD main []) values) v)
-    (represented : Rt.Proof.ListRel (fun value word => valueWord addresses value = some word) values words)
-    (entry : ∀ r ∈ (tablesOf P pairs).rawParams main 0, r = false)
-    (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
-    (arity : values.length = sourceFunction.params.length)
-    (heap : HeapState P pairs H addresses memory external
-      (Own.Plain.selectOwnedVals (borrows.getD main []) values)
-      context base bump limit regionBytes slots lists) :
-    let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
-    Sem.Sim (ReturnedOutput P pairs lp H addresses external context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock main logical)
-      (fun clock => Lir.eval lp clock words memory context) :=
-  entry_eval_simN admission sourceLookup den balance hbrw huniq represented entry compatible arity
-    heap
-
 theorem entry_eval_refines
     (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
     (sourceLookup : F.fun? main = some sourceFunction)

@@ -137,26 +137,4 @@ theorem checked_physicalN {natCells : Bool} {F : Fir.Program} {bodies : Src.NatM
   | ind clock smaller =>
     exact eval_physicalN admission main clock smaller
 
-theorem checked_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
-    {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
-    {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) (main : Nat) :
-    ∀ clock, PhysicalAtClock F P config pairs main clock borrows bodies uniqs :=
-  checked_physicalN admission main
-
-
-/-- Successful public admission supplies the complete static contract. The
-physical statement is derived here, rather than carried in that contract. -/
-theorem public_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
-    {P : Program} {config : Rt.Config} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (accepted : Public.lower config F bodies P borrows uniqs = .ok lowered) :
-    ∃ main pairs functions,
-      CodeAdmission F bodies P config pairs functions borrows uniqs ∧
-      P.base.exports.head? = some main ∧
-      ∀ clock, PhysicalAtClock F P config pairs main clock borrows bodies uniqs := by
-  obtain ⟨main, pairs, functions, admission, entry⟩ := CodeAdmission.of_public checked accepted
-  exact ⟨main, pairs, functions, admission, entry, checked_physical admission main⟩
-
 end IxCC.Cfg.Rc.Native.Spec

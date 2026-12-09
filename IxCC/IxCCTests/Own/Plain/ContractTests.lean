@@ -586,7 +586,7 @@ private def arrExtractDunBody : Code :=
   arrExtractDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
 
 /-! ## Phase 1B: End-to-End Live Wiring (`checkOwnedAuto`, `Certificate.admit`,
-`Cfg.Rc.checkScopedProgramAuto`, `Cfg.Rc.Public.lowerAuto`, `RcReplay.admitRaw`) -/
+`Cfg.Rc.checkScopedProgramAuto`, `Cfg.Rc.Public.lowerUnifiedAuto`, `RcReplay.admitRaw`) -/
 
 /-- info: 'IxCC.Own.Plain.checkOwnedAuto_export_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedAuto_export_refines
@@ -631,7 +631,7 @@ private def deepPipelineOk (F : Fir.Program) : Bool :=
     | some cand₀ =>
       let cand := Cfg.Rc.Raw.withLayout F cand₀
       let scopedOk := Cfg.Rc.checkScopedProgramAuto F P.bodies cand P.borrows P.uniqs
-      let loweredOk := (Cfg.Rc.Public.lowerAuto { names := ["entry"] } F P.bodies cand P.borrows P.uniqs).isOk
+      let loweredOk := (Cfg.Rc.Public.lowerUnifiedAuto { names := ["entry"] } F P.bodies cand P.borrows P.uniqs).isOk
       -- Strictly promoted by deep uniqueness: 0 dynamic resets, ≥ 1 static-unique reset/reuse,
       -- rejected by shallow `checkOwned` (proving the deep path actually fired!), accepted end-to-end.
       stats.1 == 0 && stats.2.1 == 0 && stats.2.2.1 ≥ 1 && stats.2.2.2.1 == 0 && stats.2.2.2.2 ≥ 1 &&
@@ -800,7 +800,7 @@ private def withTightVars (F : Fir.Program) : Fir.Program :=
 annotated `Fir.Program` via the exact production lowering chain:
 `FirOpt.runRaw` / `plainLowerFir` -> `Live.liveMapDeep` -> `Certificate.admit` ->
 `Cfg.Rc.generate` -> `Cfg.Rc.Raw.withLayout` -> `Cfg.Rc.checkScopedProgramAuto` ->
-`Cfg.Rc.Public.lowerAuto` -> `Lir.Opt.run`. -/
+`Cfg.Rc.Public.lowerUnifiedAuto` -> `Lir.Opt.run`. -/
 private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
     Option (Recheck.DefAsserts.CheckCtx × Recheck.DefAsserts.CheckCtx) :=
   let Fraw := withTightVars F
@@ -821,7 +821,7 @@ private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
       let cand := Cfg.Rc.Raw.withLayout Fnorm cand₀
       if !Cfg.Rc.checkScopedProgramAuto Fnorm P.bodies cand P.borrows P.uniqs then none
       else
-        match Cfg.Rc.Public.lowerAuto { names := ["entry"] } Fnorm P.bodies cand P.borrows P.uniqs with
+        match Cfg.Rc.Public.lowerUnifiedAuto { names := ["entry"] } Fnorm P.bodies cand P.borrows P.uniqs with
         | .error _ => none
         | .ok lowered =>
           let lay : Cfg.Rc.Native.Layout :=
@@ -878,7 +878,7 @@ private def a1LiveCheck : Bool :=
 -- A2 Live Gate (`--rc on` AND `--rc on --opt`):
 -- Annotated `@unique` / `@borrowed` state updater (`a2Prog`), list reversal (`listRevProg`),
 -- and binary tree update (`treeProg`) ALL lower through `plainLowerFir` + `Certificate.admit` +
--- `Cfg.Rc.Public.lowerAuto` + `Lir.Opt.run` and pass `writtenHonoured` in `DefAsserts.check`!
+-- `Cfg.Rc.Public.lowerUnifiedAuto` + `Lir.Opt.run` and pass `writtenHonoured` in `DefAsserts.check`!
 private def a2LiveCheck (F : Fir.Program) (useDeep : Bool) : Bool :=
   match buildLiveRcCtxs F useDeep with
   | none => false

@@ -1,6 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Native.Activation
 import IxCC.Cfg.Rc.Proof.Native.Outcome
-import IxCC.Cfg.Rc.Proof.Native.InitialStages
+import IxCC.Cfg.Rc.Proof.Native.SourceStages
 import IxCC.Cfg.Rc.Proof.Physical.Admission
 import IxCC.Cfg.Rc.Proof.CheckN
 
@@ -38,18 +38,6 @@ theorem CodeAdmission.rawOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
     (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells) :
     Raw.rawOk P.raw (consumed P pairs) = true :=
   admission.rawChecked
-
-theorem CodeAdmission.of_public {config : Rt.Config} {F : Fir.Program}
-    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (accepted : Public.lower config F bodies P borrows uniqs = .ok lowered) :
-    ∃ main pairs functions, CodeAdmission F bodies P config pairs functions borrows uniqs ∧
-      P.base.exports.head? = some main := by
-  obtain ⟨original, native, _, _⟩ := Public.Spec.lower_parts accepted
-  obtain ⟨main, pairs, functions, _, switches, entry, _, consuming, rawChecked, lowering, _⟩ :=
-    lower_parts native
-  exact ⟨main, pairs, functions, ⟨checked, consuming, lowering, switches, rawChecked⟩, entry⟩
 
 /-- Recursive code simulation at a source clock, over the Own code and the typing context. Every
 physical continuation starts at the exact current Cfg/native cursor, with all source and caller

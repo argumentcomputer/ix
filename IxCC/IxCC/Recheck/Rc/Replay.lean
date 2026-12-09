@@ -294,8 +294,9 @@ structure Artifact where
 /-! ## Certified RC Array & Unified Replay
 
 The plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnifiedAuto`):
-* Array-free programs execute `Cfg.Rc.Public.lowerAuto` + `Layout.env`
-* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
+* Array-free programs admitted with deep uniqueness execute `Cfg.Rc.Public.lowerAuto` +
+  `Layout.env`
+* Every other program lowers through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
   width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
   `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
   per-procedure clobbers `layout.arrEnv`). -/

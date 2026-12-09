@@ -15,7 +15,7 @@ over it are made by hand:
 * **at the boundary, hand-made Fir** with a certificate of no action, through the verifier's text
   admission (`Certificate.ofText`): function parameters (512 functions of 2,048, `trap` bodies) and
   join parameters (64 functions each declaring 8 joins of 2,048), exactly at the limit admitted and
-  then lowered (`Cfg.Rc.generate`, `checkScopedProgram`, `Public.lower`); one parameter more
+  then lowered (`Cfg.Rc.generate`, `checkScopedProgram`, `Public.lowerUnifiedAuto`); one parameter more
   refused with `own.cert.params`, the total and the limit; the over-limit function form admitted at
   a limit equal to its total (monotonicity, `admit_params_mono`); `ofTextContract` refuses too;
 * **a registered root** (`Closures.stateLoop`, 129 parameters after P5 dead-parameter stripping
@@ -76,7 +76,7 @@ def atLimit (label : String) (F : Fir.Program) : IO Unit := do
     | .error e => fail s!"{label}: refused at the limit: {e}"
   let some cand := Cfg.Rc.generate F own.bodies | fail s!"{label}: generate declined"
   unless Cfg.Rc.checkScopedProgram F own.bodies cand do fail s!"{label}: checkScopedProgram refused"
-  match Cfg.Rc.Public.lower {} F own.bodies cand with
+  match Cfg.Rc.Public.lowerUnifiedAuto {} F own.bodies cand with
   | .ok _ => pure ()
   | .error e => fail s!"{label}: lowering refused: {e}"
   IO.println s!"PASS parameter total at the limit ({label}, {total}): admitted from text and lowered ({(← IO.monoMsNow) - t0} ms)"

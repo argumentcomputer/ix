@@ -967,10 +967,9 @@ the MirageOS-style split the IxOS design already uses. (b) is needed only
 for programs that must interleave effects within one computation.
 
 **Proof obligation.** (a): a session theorem in which each call's state
-argument is the previous call's owned result. Today's operations exist for
-numeric roots: `Returned.release_public`
-([`Recheck/Rc/Proof/PublicRelease.lean:46`](../IxCC/Recheck/Rc/Proof/PublicRelease.lean))
-and `recycled_entry` ([`Recheck/Rc/Proof/Reentry.lean:33`](../IxCC/Recheck/Rc/Proof/Reentry.lean)).
+argument is the previous call's owned result. The per-call release and re-entry operations
+(`Returned.release_public`, `recycled_entry`) were proved only for the retired shallow lowering
+and must be restated over `Cfg.Rc.Public.lowerUnifiedAuto`.
 They need a heap argument (DR6) and an induction over the session. (b): the
 traced simulation through every level, an oracle-indexed source semantics,
 and an event-preserving x86 call into the host.

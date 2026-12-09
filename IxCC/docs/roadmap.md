@@ -1084,10 +1084,10 @@ ownership checker's own, which the captured-work budget bounds
   the id limit (1,000,000: ids are dense, so it takes more than a million
   reached constants or Anf globals; 1,540 on the corpus). If one is reached,
   the compile declines (or falls back) with its reason, as for the others.
-- `RcReplay.runFront` runs the ownership check three times on the same map:
+- `RcReplay.runFrontUnified` runs the ownership check three times on the same map:
   at admission (`Own.Plain.Certificate.admit`), in the program gate
-  (`checkScopedProgram`'s `checkProgram`) and in the lowering
-  (`Native.lower`'s `checkProgram`); the budget bounds each run, and the
+  (`checkScopedProgramAuto`) and in the lowering
+  (`ArrayPublic.lower`'s or `Native.lowerAuto`'s gate); the budget bounds each run, and the
   proofs use each, but two of the runs could be read from the first.
 
 ### Resource soundness
