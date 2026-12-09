@@ -26,7 +26,7 @@ links each emitted ELF64 `.o` into a standalone seccomp-confined x86-64 executab
    and `Array (List Nat)`, 16 KB arena reclamation + `cx_drop` zero bump growth, heap exhaustion
    OOM refusal (status 1), and invalid `ListLayout` fail-closed gate;
 7. Byte-identity control: an array-free program produces the same ELF `.o` bytes under the
-   unified replay as under `Cfg.Rc.Public.lower`;
+   unified replay as under a direct `Cfg.Rc.Public.lowerUnifiedAuto`;
 8. Full `Lam → Anf → Fir.lowerArr → produceArrAnf → runArrFir → ELF64 → native x86-64` pipeline
    (verifying `Anf.run == Fir.run == native x86-64`, OOB trap agreement, `Fir.lower` `.arrays`
    preservation, and `ofList`/`toList` through `Anf → Fir.lowerArr → x86-64`). -/
@@ -83,6 +83,24 @@ def maxJoinOpt : Option Fir.Code → Nat
   | none => 0
   | some c => maxJoinCode c
 end
+
+/-- The array lowering's program before `ArrayInline.inlineProgram` (what
+`Cfg.Rc.ArrayInline.lowerNative` inlines), with critical edges split: the baseline the inline
+tests compare call counts and element specialisation against. -/
+def preInline (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Cfg.Rc.Program) (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) :
+    Except String Lir.Program := do
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Cfg.Rc.Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayout F
+  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL (Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs)
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let funcs ← (Rt.LowerRaw.functions (Cfg.Rc.ArrayNative.rawTables l arrL consumed) consumed roots
+    (List.range P.base.size)).mapError Rt.Error.render
+  pure (Cfg.Rc.ArrayNative.rawProgram l funcs main).splitCriticalEdges
 
 def mkFun (id : Nat) (params : List Nat) (body : Fir.Code) : Fir.Fun :=
   { key := .const id []
@@ -1101,9 +1119,9 @@ def run (logs : System.FilePath) : IO Nat := do
     let some cand := Cfg.Rc.generate prog own.bodies
       | throw (IO.userError "FAIL RcLowerTest 9: Cfg.Rc.generate returned none")
     let cfg9 : Rt.Config := { names }
-    let rawL ← match Cfg.Rc.ArrayNative.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
-      | .ok l => pure l
-      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayNative.lower: {e}")
+    let rawP ← match preInline cfg9 prog own.bodies cand own.borrows own.uniqs with
+      | .ok p => pure p
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 preInline: {e}")
     let inlL ← match Cfg.Rc.ArrayPublic.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
       | .ok l => pure l
       | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayPublic.lower: {e}")
@@ -1127,7 +1145,7 @@ def run (logs : System.FilePath) : IO Nat := do
     let art ← match Backend.finish allocated.program.main stacked program exports provenance with
       | .ok a => pure a
       | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Backend.finish: {reprStr e}")
-    pure (rawL.program, inlL.runtime.program, art)
+    pure (rawP, inlL.runtime.program, art)
   let countHotCalls (F : Lir.Func) (target : Lir.FunId) : Nat :=
     F.blocks.foldl (init := 0) fun acc b =>
       if b.cold then acc else
@@ -1372,13 +1390,13 @@ def run (logs : System.FilePath) : IO Nat := do
     | .error e => throw (IO.userError s!"FAIL RcLowerTest 11 admit: {e}")
   let some cand11 := Cfg.Rc.generate progSpec own11.bodies
     | throw (IO.userError "FAIL RcLowerTest 11: Cfg.Rc.generate returned none")
-  let raw11 ← match Cfg.Rc.ArrayNative.lower { names := ["spec_driver"] } progSpec own11.bodies cand11 own11.borrows own11.uniqs with
-    | .ok l => pure l
-    | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: ArrayNative.lower failed: {e}")
+  let raw11 ← match preInline { names := ["spec_driver"] } progSpec own11.bodies cand11 own11.borrows own11.uniqs with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: preInline failed: {e}")
   let lay11 : Cfg.Rc.Native.Layout := ⟨cand11.base.size, cand11.base.ctors.filter (fun c => c.arity > 0)⟩
   -- In f1 (funId 1), param 0 is the u8 array -> must specialize arrGet to static `.packed .w8`!
   let mut sawU8Single := false
-  if let some f1 := raw11.program.funcs[1]? then
+  if let some f1 := raw11.funcs[1]? then
     for blk in f1.blocks do
       for s in blk.body do
         if let some (.arrGet _ _ _ (.packed .w8)) := Cfg.Rc.ArrayInline.classify lay11 s then
@@ -1388,7 +1406,7 @@ def run (logs : System.FilePath) : IO Nat := do
   specChecks := specChecks + 1
   -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to static `.packed .w32`!
   let mut sawU32Primary := false
-  if let some f2 := raw11.program.funcs[2]? then
+  if let some f2 := raw11.funcs[2]? then
     for blk in f2.blocks do
       for s in blk.body do
         if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay11 s then
@@ -1397,7 +1415,7 @@ def run (logs : System.FilePath) : IO Nat := do
     throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to static `.packed .w32`")
   specChecks := specChecks + 1
   -- Verify the inlined + split-critical-edges program passes `Lir.Program.check` cleanly.
-  let inl11 := (Cfg.Rc.ArrayInline.inlineProgram lay11 raw11.program).splitCriticalEdges
+  let inl11 := (Cfg.Rc.ArrayInline.inlineProgram lay11 raw11).splitCriticalEdges
   match Lir.Program.check inl11 with
   | .ok () => specChecks := specChecks + 1
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: inlineProgram Lir.Program.check failed: {e}")
@@ -1436,12 +1454,12 @@ def run (logs : System.FilePath) : IO Nat := do
     | .error e => throw (IO.userError s!"FAIL RcLowerTest 12 admit: {e}")
   let some cand12 := Cfg.Rc.generate progFieldScalar own12.bodies
     | throw (IO.userError "FAIL RcLowerTest 12: Cfg.Rc.generate returned none")
-  let raw12 ← match Cfg.Rc.ArrayNative.lower { names := ["fieldtree_scalar"] } progFieldScalar own12.bodies cand12 own12.borrows own12.uniqs with
-    | .ok l => pure l
-    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: ArrayNative.lower failed: {e}")
+  let raw12 ← match preInline { names := ["fieldtree_scalar"] } progFieldScalar own12.bodies cand12 own12.borrows own12.uniqs with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: preInline failed: {e}")
   let lay12 : Cfg.Rc.Native.Layout := ⟨cand12.base.size, cand12.base.ctors.filter (fun c => c.arity > 0)⟩
   let mut sawFieldU32Single := false
-  if let some f1 := raw12.program.funcs[1]? then
+  if let some f1 := raw12.funcs[1]? then
     for blk in f1.blocks do
       for s in blk.body do
         if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay12 s then
@@ -1449,7 +1467,7 @@ def run (logs : System.FilePath) : IO Nat := do
   unless sawFieldU32Single do
     throw (IO.userError "FAIL RcLowerTest 12: expected struct-projected scalar to preserve static `.packed .w32`")
   fieldChecks := fieldChecks + 1
-  let inl12 := (Cfg.Rc.ArrayInline.inlineProgram lay12 raw12.program).splitCriticalEdges
+  let inl12 := (Cfg.Rc.ArrayInline.inlineProgram lay12 raw12).splitCriticalEdges
   match Lir.Program.check inl12 with
   | .ok () => fieldChecks := fieldChecks + 1
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: inlineProgram Lir.Program.check failed: {e}")

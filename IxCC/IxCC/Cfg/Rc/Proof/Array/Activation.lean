@@ -1275,7 +1275,7 @@ theorem rawPublicArrProgram_arrReuseRuntimeFuncs {l : Layout} {funcs : List Lir.
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 
 /-- The array lowering's uniqueness facts (`DropUniq.collectAll`: unique `set` sites and unique
-releases), as `ArrayNative.lower` and `ArrayInline.lowerNative` compute them. -/
+releases), as `ArrayInline.lowerNative` computes them. -/
 abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) : ArrayUniq.ProgramUniqSets :=
   DropUniq.collectAll F bodies borrows uniqs

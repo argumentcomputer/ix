@@ -27,7 +27,7 @@ import IxCC.Fir.Proof.Unfold
 /-! # Certified RC Array Control-Flow Step Lemmas (`ControlSteps.lean`)
 
 Proves all control-flow and terminal `ArrPhysicalCode` step lemmas for the certified RC array
-route (`ArrayNative.lower` / `ArrayPublic.lower`) with width-indexed raw scalars and static
+route (`ArrayPublic.lower`) with width-indexed raw scalars and static
 `ElemKind` arrays:
 * Section 0: Shape & representation helpers for args, params, returns, and join jumps.
 * Section 1: Terminals & join declaration (`arr_physical_return`, `arr_physical_trap`,

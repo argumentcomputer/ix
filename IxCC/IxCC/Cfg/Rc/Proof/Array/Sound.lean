@@ -10,7 +10,7 @@ import IxCC.Fir.Proof.Mono
 /-! # End-to-End Soundness for Certified RC Arrays Lowering (`Sound.lean`)
 
 Composes the step lemmas in `BasicSteps.lean` and `ControlSteps.lean` into the complete end-to-end
-soundness chain for the certified RC array route (`ArrayNative.lower` / `ArrayPublic.lower`):
+soundness chain for the certified RC array route (`ArrayPublic.lower`):
 * `arr_bind_result`, `eval_physical_arr`, `checked_physical_arr`, `public_physical_arr`:
   well-founded simulation over arbitrary checked `Own.Plain.Code` for all 12/12 `Src.ArrOp`s
   (including boxed `ofList` and `toList`) via `arr_wrapper_spec` and `Gen.decArr` via

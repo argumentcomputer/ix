@@ -518,48 +518,4 @@ def verifiedArrLayout (F : Fir.Program) : Raw.ArrLayout :=
   let L := Raw.inferArr F
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
 
-/-- Lower a checked `Cfg.Rc.Program` (potentially containing any of the 12 `Src.ArrOp`s) to a
-checked `Rt.Lowered` program using unified `Gen.decArr`, static `ElemKind` specialization, and
-unboxed fixed-width scalars via `Rt.LowerRaw`. -/
-def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : ListLayout := {}) : Except String Rt.Lowered := do
-  unless checkScopedProgram F bodies P borrows uniqs do
-    throw "unchecked RC Cfg candidate"
-  unless !P.base.ctors.any (·.key == .arr) do
-    throw "constructor table must not contain the reserved array key"
-  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
-    throw "known Nat constructors must not use the reserved array key"
-  unless ll.ok do
-    throw "list layout tags exceed physical header"
-  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
-      listLayoutMatches P.base.ctors P.base.known ll do
-    throw "list constructor pins must match list layout when toList or pinned List is used"
-  (Rt.checkSwitches P.base).mapError (·.render)
-  let some main := P.base.exports.head? | throw "no exports"
-  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
-    throw "constructor table has a layout the counted heap does not allocate"
-  let arrL := verifiedArrLayout F
-  unless Raw.arrLayoutOk F arrL do
-    throw "verified array layout check declined"
-  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
-  let pairs ← consumeAll P arrL uniqSets
-  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  let named := P.base.exports.zipIdx.map fun (f, i) =>
-    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
-  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let rtables := rawTables l arrL consumed
-  let funcs ← (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
-    Rt.Error.render
-  let program : Lir.Program := (rawProgram l funcs main ll).splitCriticalEdges
-  program.check
-  return {
-    program
-    init := l.init
-    natPow := l.init + 1
-    natGcd := l.init + 2
-    roots }
-
 end IxCC.Cfg.Rc.ArrayNative
