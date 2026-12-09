@@ -7456,15 +7456,20 @@ def primDisableBySteps (p : PrimEnable) : List InterleavedStep → PrimEnable
     | .owned ds _ => primDisableBySteps (primDisableByDecls p ds) rest
 
 /-- Compute the non-circular per-shard `PrimEnable` configuration for a planned interleaved
-shard: enable each non-`Nat` primitive family present in `final` unless an owned declaration
-in `steps` defines an equation-specified operation of that family (`strOfList` needs no
-equation contract and is enabled whenever `String.ofList` is present in `final`). -/
+shard under assumed-binding validators (`4`/`11`, where a verified `Binding` claim certifies
+assumed role operations including `Nat` ops `41..55`): enable each non-`Nat` primitive family
+present in `final` unless an owned declaration in `steps` defines an equation-specified
+operation of that family (`strOfList` needs no equation contract and is enabled whenever
+`String.ofList` is present in `final`), and set `natAssumed := true` so `advanceAssumedListFinal`
+preserves native `Nat`-op reduction (`Finding 55` disables `natOps` only on validators `3`/`10`,
+which force `PrimEnable.none` with `natAssumed = false`). -/
 def primEnableForPlan (final : FinalTrie .anon) (steps : List InterleavedStep) : PrimEnable :=
   let init : PrimEnable :=
     { int := finalHasIntPrimOps final
       bitVec := finalHasBitVecPrimOps final
       str := finalHasStrPrimOps final
-      strOfList := (final.find? stringOfListName).isSome }
+      strOfList := (final.find? stringOfListName).isSome
+      natAssumed := true }
   if init.int || init.bitVec || init.str then primDisableBySteps init steps else init
 
 /-- True iff `validator` assumes the role table (validators `4` and `11`, discharged

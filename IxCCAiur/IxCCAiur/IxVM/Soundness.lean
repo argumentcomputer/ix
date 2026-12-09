@@ -716,11 +716,19 @@ private theorem advanceAssumedListFinal_noLateAux {ctx ctx' : FinalEnv .anon}
     by_cases hrcOk : (addedRecCtorsOkIdx ctx.trie lim1 cis && assumedReservedBasisListOkFO cis) = true
     · simp only [hrcOk, ↓reduceIte] at h
       have ht := Option.some.inj h
-      have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
+      have hcEq : (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1) = ctx' := congrArg Prod.fst ht
       have hlEq : lim1 = limit' := congrArg (fun p => p.2.1) ht
       subst hcEq; subst hlEq
       obtain ⟨hle, hno⟩ := advanceAssumedIdempLoop_noLateAux hinv limit hl
-      refine ⟨refreshFinalEnvCaps_trie_ixvm ctx lim1, hle, fun hnext k c ci' hk hgt => ?_⟩
+      have htrie : (if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then
+          disableNatOpsFinalEnv (refreshFinalEnvCaps ctx lim1)
+        else refreshFinalEnvCaps ctx lim1).trie = ctx.trie := by
+        split
+        · rw [disableNatOpsFinalEnv_trie]; exact refreshFinalEnvCaps_trie_ixvm ctx lim1
+        · exact refreshFinalEnvCaps_trie_ixvm ctx lim1
+      refine ⟨htrie, hle, fun hnext k c ci' hk hgt => ?_⟩
       by_cases hc : c ≤ lim1
       · exact addedNoBackAuxOneIdx_spec (hno k c ci' hk hgt hc)
       · have hn := hnext k c ci' hk (by omega)
@@ -1379,10 +1387,10 @@ private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
       have hlenEmpty : (Env.empty (md := .anon)).consts.length = 0 := rfl
       have hcEmpty : (Env.empty (md := .anon)).consts = [] := rfl
       rw [htriEq, hlenEmpty, hcEmpty] at hchk
-      simp only [addedRecCtorsOkIdx, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-        Nat.zero_add] at hchk
+      simp only [addedRecCtorsOkIdx, listHasNatOpRoleFO, Bool.not_true, Bool.not_false,
+        Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hchk
       cases hloop : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel pre ev
-          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+          (mkFinalEnvWith true (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => rw [hloop] at hchk; cases hchk
       | ok fin =>
         obtain ⟨ctx', limit', env'⟩ := fin
@@ -1397,7 +1405,7 @@ private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
           subst hlimEq
           have hinv := mkFinalTrie_inv planned
           have hag0 := mkFinalTrie_agree planned
-          have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+          have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := true) hag0
           have hnlaEnd : NoLateAux (mkFinalTrie planned) planned.length :=
             NoLateAux.of_bound (fun _ _ _ hf => mkFinalTrie_bound planned hf)
           obtain ⟨htEq, _, _, hag', _, _, _, _, _⟩ :=
@@ -1408,7 +1416,7 @@ private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
           have hidx := hag' k
           rw [← hidx]
           unfold finalFind? indexedFind?
-          dsimp only [mkFinalEnv]
+          dsimp only [mkFinalEnvWith]
           cases hf : (mkFinalTrie planned).find? k with
           | none => rfl
           | some p =>

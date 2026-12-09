@@ -3255,7 +3255,7 @@ private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory 
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -3268,7 +3268,7 @@ private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory 
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
