@@ -157,8 +157,12 @@ resultType: …`.
 
   If the gate accepts, the build is `grounded` with no note, at the default level and under
   `--grounded`. The status line is `certification: grounded, data result (… object-level …;
-  not Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_object_sound)`, not the `Nat` root's
-  Tier1/Tier2 line. It names the statement below. A data root has no executable (`exe.result`),
+  not Tier1/Tier2; THEOREM)`, not the `Nat` root's Tier1/Tier2 line. THEOREM is the statement
+  below for the route that grounded the root (`Cli.groundedDataTheorem`):
+  `IxCC.Correct.checkGroundReplayExt_object_sound` for `--no-opt` without a sidecar,
+  `IxCC.Correct.checkArtifactGroundedExt_object_sound` for `--opt`, and
+  `IxCC.Correct.checkArtifactGroundedExt_object_sound_rc` for `--no-opt` with a sidecar or a
+  given certificate. A data root has no executable (`exe.result`),
   so there is no trailer for it and `verify-exe` never reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** The default level and
   `--grounded` refuse it with grounding's own `resultType` refusal, which also carries the
@@ -201,14 +205,20 @@ judgment's value typing at the root's data type, but it is not proved here. The 
 therefore: when SrcEval's value reads back as a kernel term, that term is the kernel's meaning
 of the call.
 
-On the `--opt` route, `checkArtifactGroundedExt_ground` reduces the gate to the same
-`groundCheckExtRes` on the replayed artifact's source, and `groundCheckExtRes_sound` gives the
-kernel half for that source. There is no file-level theorem for `-o`.
+On the `--opt` route the statement is `IxCC.Correct.checkArtifactGroundedExt_object_sound`
+(`IxCCCorrect/GroundExtRes.lean`), with the same conclusions. Hypotheses:
+- the plain-RC optimised replay (`runOptRc`) produced the artifact;
+- `Exe.Cert.checkArtifactShape` accepted its projection at the root's arity;
+- `Exe.Cert.checkArtifactGroundedExt` returned `(args, res)`.
 
-On the `--opt` route, `Exe.Cert.checkArtifactShape_plainRc_notWrong` gives the same
-never-goes-wrong premise for `rcOpt_sound_of_neverWrong` (`IxCCCorrect/VerifySound.lean`).
-There is no file-level theorem for `-o` (§9): what the harness reads from the heap object is
-its own decoding of the view.
+It composes `checkArtifactGroundedExt_ground` and `groundCheckExtRes_sound` (the kernel half),
+`Exe.Cert.checkArtifactShape_plainRc_notWrong` (never goes wrong) and
+`rcOpt_sound_of_neverWrong` (`IxCC/VerifySound.lean`, the object refines SrcEval).
+`IxCC.Correct.checkArtifactGroundedExt_object_sound_rc` is the same statement for the
+unoptimised plain-RC replay that `compile` checks through `Cli.compileCore` (a sidecar or a
+given certificate), from `rc_sound_of_neverWrong`. All three are object-level: there is no
+file-level theorem for `-o` (§9), and what the harness reads from the heap object is its own
+decoding of the view.
 
 The trap-allowing shape check on the plain-RC route (`checkShapeRcT`, `--no-opt`;
 `checkArtifactShapeT`, `--opt`) accepts the same roots: `rcDataRootOk`, a `Nat` or a
@@ -230,7 +240,7 @@ reason, and every build record (`build.json`) records the level the binary got:
 
 | fixture | `entry` result | level | why |
 |---|---|---|---|
-| `list-qsort` | `Nat × Nat` | grounded (data result), default | data root the shape check types; the data-result gate grounds it |
+| `list-qsort` | `Nat × Nat` | grounded (data result), default | data root the shape check types; the data-result gate grounds it. Object statement: `checkArtifactGroundedExt_object_sound` on the `--opt` rows, on the `--no-opt` rows `checkArtifactGroundedExt_object_sound_rc` with the frozen `--equations` sidecar and `checkGroundReplayExt_object_sound` without it |
 | `reverse` | `Nat × Nat` | grounded (data result), default | as `list-qsort` |
 | `const_fold` | `Nat × Nat` | grounded (data result), default | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only, `--replay-only` | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |

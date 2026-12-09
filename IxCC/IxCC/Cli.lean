@@ -1519,8 +1519,26 @@ def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
       certificate and no end-to-end claim"
   else line
 
+/-- The plain-RC route that grounded a data-result object, which fixes its object-level theorem. -/
+inductive DataRoute where
+  /-- `--no-opt`, sidecar-free: `Compile.checkGroundReplayExt` on the replay. -/
+  | noOpt
+  /-- `--no-opt` through `compileCore`: `Exe.Cert.checkArtifactGroundedExt` on the projection. -/
+  | rc
+  /-- `--opt`: `Exe.Cert.checkArtifactGroundedExt` on the optimized replay's projection. -/
+  | opt
+
+/-- The theorem stating the object-level claim of a grounded data result on `route`. -/
+def groundedDataTheorem : DataRoute → String
+  | .noOpt => "IxCC.Correct.checkGroundReplayExt_object_sound"
+  | .rc => "IxCC.Correct.checkArtifactGroundedExt_object_sound_rc"
+  | .opt => "IxCC.Correct.checkArtifactGroundedExt_object_sound"
+
+/-- The certification line for a build at `lvl`. A grounded data result names the
+object-level theorem of `dataRoute`, the route that grounded it. -/
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
-    (trapAllowed : Bool := false) (dataResult : Bool := false) : String :=
+    (trapAllowed : Bool := false) (dataResult : Bool := false)
+    (dataRoute : DataRoute := .noOpt) : String :=
   match lvl with
   | .shaped =>
     if trapAllowed then
@@ -1532,10 +1550,10 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
         grounding not run — kernel meaning not established)"
   | .grounded =>
     if dataResult then
-      "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
+      s!"certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
         verified; object-level: a returned value is the view of SrcEval's value, and that value's \
         kernel reading denotes the kernel's meaning of the call, per reading; not Tier1/Tier2; \
-        IxCC.Correct.checkGroundReplayExt_object_sound)"
+        {groundedDataTheorem dataRoute})"
     else if trapAllowed then
       "certification: grounded, trap-allowing (HOOK (a) array shape + HOOK (b) kernel-meaning \
         Tier1/Tier2 grounding verified; the source may trap and the executable reports it, never \
@@ -1905,7 +1923,8 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
           (fun _ => checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
             (dataResults := o.exe.isNone))
           (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a))
-        status := some (certStatusLine .grounded (trapAllowed := t) (dataResult := d))
+        status := some (certStatusLine .grounded (trapAllowed := t) (dataResult := d)
+          (dataRoute := if cliCert matches .plainRcOpt _ then .opt else .rc))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"
