@@ -372,8 +372,35 @@ fn check_v7_inputs_before_system_new(
 /// - restricts `preamble.messages` strictly to valid, ordered, non-overlapping
 ///   `MEMSEG` closure pairs for the system's segmented ROM widths (so systems
 ///   without segmented ROM reject ANY non-empty `preamble.messages`).
+#[cfg(test)]
 fn validate_v7_preamble_with<SC, C>(
   system: &System<SC>,
+  min_log_degree: usize,
+  claims: &[C],
+  preamble: &BatchPreamble<SC>,
+  allow_normalized_empty: bool,
+  max_linear_tensor_cap: u128,
+) -> Result<(), String>
+where
+  SC: ProofConfig,
+  SC::Pcs: Pcs<F = Val>,
+  C: AsRef<[Val]>,
+{
+  let admission = batch::analyze_system_admission(&system.circuits);
+  validate_v7_preamble_with_admission(
+    system,
+    &admission,
+    min_log_degree,
+    claims,
+    preamble,
+    allow_normalized_empty,
+    max_linear_tensor_cap,
+  )
+}
+
+fn validate_v7_preamble_with_admission<SC, C>(
+  system: &System<SC>,
+  admission: &batch::SystemAdmission,
   min_log_degree: usize,
   claims: &[C],
   preamble: &BatchPreamble<SC>,
@@ -409,12 +436,12 @@ where
   if headers.is_empty() || headers.len() > MAX_V7_BATCH_SHARDS {
     return Err("invalid batch shard count".into());
   }
-  if batch::has_forbidden_memseg(&system.circuits) {
+  if admission.has_forbidden_memseg {
     return Err(
       "non-canonical circuit contains forbidden MEMSEG = 16 lookup".into(),
     );
   }
-  if batch::has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
+  if admission.has_unsegmented_rom && headers.len() != 1 {
     return Err(
       "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
         .into(),
@@ -427,10 +454,7 @@ where
   {
     return Err("batch public claims mismatch".into());
   }
-  let mut rom_widths: Vec<u64> =
-    system.circuits.iter().filter_map(batch::circuit_memseg_width).collect();
-  rom_widths.sort_unstable();
-  rom_widths.dedup();
+  let rom_widths = &admission.rom_widths;
   let mut field_lookup_budget = claims
     .len()
     .checked_add(preamble.messages.len())
@@ -473,7 +497,7 @@ where
       {
         return Err("fixed table height mismatch".into());
       }
-      let weight = u128::from(batch::circuit_row_weight(circuit));
+      let weight = u128::from(admission.row_weights[ci]);
       weighted_rows = height
         .checked_mul(weight)
         .and_then(|w| weighted_rows.checked_add(w))
@@ -661,6 +685,7 @@ impl Default for V7Parameters {
 pub struct V7Backend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7Config>,
+  admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7Config>,
   tables: Vec<tables::FixedTable>,
   rom: rom::Rom,
@@ -836,6 +861,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      admission: std::sync::OnceLock::new(),
       key,
       tables,
       rom,
@@ -847,6 +873,12 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       placements,
       parameters,
     })
+  }
+
+  fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
   }
 
   fn witness_view(&self) -> witness::WitnessView<'_, '_, B> {
@@ -895,8 +927,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
   }
 
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_shape_for(
+    check_shape_for_with_weights(
       &self.system.circuits,
+      Some(&self.admission().row_weights),
       self.max_log_degree(),
       self.system.config.min_log_degree(),
       active,
@@ -1000,8 +1033,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       );
     }
     let claim = self.claim(entry, args, output)?;
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.system.config.min_log_degree(),
       &[claim.as_slice()],
       &proof.preamble,
@@ -1061,8 +1095,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     {
       return Err("invalid batch shard count".into());
     }
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.system.config.min_log_degree(),
       claims,
       &proof.preamble,
@@ -1083,6 +1118,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7ZkConfig>,
+  admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7ZkConfig>,
   tables: Vec<tables::FixedTable>,
   rom: rom::Rom,
@@ -1259,6 +1295,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      admission: std::sync::OnceLock::new(),
       key,
       tables,
       rom,
@@ -1270,6 +1307,12 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       placements,
       parameters,
     })
+  }
+
+  fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
   }
 
   fn witness_view(&self) -> witness::WitnessView<'_, '_, B> {
@@ -1320,8 +1363,9 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
   }
 
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_shape_for(
+    check_shape_for_with_weights(
       &self.system.circuits,
+      Some(&self.admission().row_weights),
       self.max_log_degree(),
       self.min_log_degree(),
       active,
@@ -1425,8 +1469,9 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       );
     }
     let claim = self.claim(entry, args, output)?;
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.min_log_degree(),
       &[claim.as_slice()],
       &proof.preamble,
