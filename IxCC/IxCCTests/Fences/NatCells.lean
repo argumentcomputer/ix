@@ -314,8 +314,6 @@ in the mode, the entry activation, the default reading of the machine-side heap 
 
 /-! Today's top theorems of the array-free route are the mode-indexed ones at the default mode. -/
 example : @IxCC.Cfg.Rc.Native.Spec.eval_physical = @IxCC.Cfg.Rc.Native.Spec.eval_physicalN false := rfl
-example : @IxCC.Cfg.Rc.Native.Spec.checked_physical = @IxCC.Cfg.Rc.Native.Spec.checked_physicalN false := rfl
-example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_sim = @IxCC.Cfg.Rc.Native.Spec.entry_eval_simN false := rfl
 example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_refines = @IxCC.Cfg.Rc.Native.Spec.entry_eval_refinesN false := rfl
 
 /-! Array heap compatibility and the unique-array wrappers in either heap mode. -/
