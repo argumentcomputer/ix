@@ -78,6 +78,23 @@ def Entry.observe (e : Entry) (fuel : Nat) (vals : List Word) (m : X86.Memory) :
   | some (sig, ty), [w] => readback sig fuel m ty w
   | _, _ => none
 
+/-- A result read back at an entry's type with `Nat`s of any size: a `Nat`
+word may also point to a `BigNat` limb cell. -/
+def Entry.observeBig (e : Entry) (fuel : Nat) (vals : List Word) (m : X86.Memory) : Option Obs :=
+  match e.ty, vals with
+  | some (sig, ty), [w] => readbackBig sig fuel m ty w
+  | _, _ => none
+
+/-- The arbitrary-precision observation extends the small one. -/
+theorem Entry.observeBig_of_observe {e : Entry} {fuel : Nat} {vals : List Word}
+    {m : X86.Memory} {o : Obs} (h : e.observe fuel vals m = some o) :
+    e.observeBig fuel vals m = some o := by
+  unfold observe at h
+  unfold observeBig
+  split at h
+  · exact readbackBig_of_readback _ _ _ _ _ _ h
+  · contradiction
+
 /-- `Nat` inputs as tagged words, if each is below `2^63`. -/
 def natWords (ns : List Nat) : Option (List Word) := ns.mapM natWord
 

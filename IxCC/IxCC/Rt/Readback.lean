@@ -439,4 +439,73 @@ theorem readbackBig_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read
             | ok v => exact readbackBig_congr_read64 hr sig fuel p.1 v
           · rfl
 
+private theorem mapM_some_of_some {α β : Type} {f g : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, (∀ x ∈ xs, ∀ y, f x = some y → g x = some y) →
+      xs.mapM f = some ys → xs.mapM g = some ys
+  | [], _, _, h => h
+  | x :: xs, ys, hfg, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind] at h ⊢
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      cases hxs : xs.mapM f with
+      | none => simp [hx, hxs] at h
+      | some zs =>
+        simp only [hx, hxs, Option.bind_some] at h
+        rw [hfg x List.mem_cons_self y hx,
+          mapM_some_of_some (fun x' hx' => hfg x' (List.mem_cons_of_mem _ hx')) hxs]
+        exact h
+
+/-- `readbackBig` extends `readback`: wherever the small-`Nat` observation is
+defined, the arbitrary-precision one is defined and equal. -/
+theorem readbackBig_of_readback (sig : Sig) (m : X86.Memory) :
+    ∀ (fuel : Nat) (ty : FoTy) (w : Word) (o : Obs),
+      readback sig fuel m ty w = some o → readbackBig sig fuel m ty w = some o
+  | fuel, .nat, w, o, h => by
+    have hodd : w &&& 1 = 1 := by
+      unfold readback at h
+      split at h
+      · exact beq_iff_eq.mp ‹_›
+      · contradiction
+    rw [readbackBig_nat_eq_readback_of_odd hodd]
+    exact h
+  | 0, .ind i, w, o, h => by
+    unfold readback at h
+    unfold readbackBig
+    split
+    · split at h
+      · exact h
+      · contradiction
+    · split at h
+      · contradiction
+      · exact h
+  | fuel + 1, .ind i, w, o, h => by
+    unfold readback at h
+    unfold readbackBig
+    split
+    · split at h
+      · exact h
+      · contradiction
+    · split at h
+      · contradiction
+      · revert h
+        cases m.read64? w with
+        | error _ => exact id
+        | ok hd =>
+          dsimp only
+          cases sig.ctor? i (((hd >>> 16) &&& 0xFFFF).toNat) with
+          | none => exact id
+          | some tys =>
+            dsimp only
+            split
+            · intro h
+              obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
+              rw [mapM_some_of_some (ys := vs) (fun p _ y hy => by
+                revert hy
+                cases m.read64? (w + UInt64.ofNat (8 + 8 * p.2)) with
+                | error _ => exact id
+                | ok v => exact readbackBig_of_readback sig m fuel p.1 v y) hvs]
+              rfl
+            · exact id
+
 end IxCC.Rt
