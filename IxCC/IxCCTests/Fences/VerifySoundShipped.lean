@@ -56,23 +56,17 @@ preserves the production import boundary (`IxCC.Tools.BuildGraph.beside`). -/
 /-- info: 'IxCC.verifySoundShippedMode02CoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifySoundShippedMode02CoreWithAsserts_ok
 
-/--
-info: 'IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound' depends on axioms: [propext,
+/-- info: 'IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound' depends on axioms: [propext,
  Classical.choice,
- Quot.sound]
--/
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound
 
-/--
-info: 'IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound_at' depends on axioms: [propext,
+/-- info: 'IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound_at' depends on axioms: [propext,
  Classical.choice,
- Quot.sound]
--/
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.verifyExeBytesShapeChecked_plain_trailer_sound_at
 
-/--
-info: 'IxCC.Exe.Plain.verifyExeBytesCertified_plain_trailer_sound_at' depends on axioms: [propext,
+/-- info: 'IxCC.Exe.Plain.verifyExeBytesCertified_plain_trailer_sound_at' depends on axioms: [propext,
  Classical.choice,
- Quot.sound]
--/
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.verifyExeBytesCertified_plain_trailer_sound_at
