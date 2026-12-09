@@ -303,7 +303,7 @@ two links taken as hypotheses instead of proved for the shipped circuit:
 
 * IxCC's reading of `verify` computes `verify` (for every input, `Src.run` on
   the reading returns what `verify` returns);
-* size bounds on the big-number arithmetic of 23 compiled functions.
+* size bounds on the big-number arithmetic of 31 compiled functions.
 
 So today: `verify` is sound and consistent, by the theorem above; the circuit is
 sound and consistent given those two links. -/

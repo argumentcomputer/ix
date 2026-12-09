@@ -527,10 +527,31 @@ def exprMentionsConstFO (T : Key md) : Expr md → Bool
     exprMentionsConstFO T ty || exprMentionsConstFO T v || exprMentionsConstFO T b
   | .proj s _ e => keyEqFO s T || exprMentionsConstFO T e
 
-/-- Guarded first-order `Expr.allLevelParamsDefined` (O(1) subtree skip whenever
-`!exprHasLevelParamFO e`, zero `List.all` / `List.contains`). -/
+/-- Check whether `params` equals the contiguous range `[i, i+1, ..., i+k-1]`,
+returning `some (i + k)`. -/
+def levelParamsRangeFrom (i : Nat) : List LevelParam → Option Nat
+  | [] => some i
+  | p :: ps => if Nat.beq p i then levelParamsRangeFrom (i + 1) ps else none
+
+/-- O(|params|) contiguous-range classifier for declaration level-parameter lists:
+returns `some n` iff `params` is `[0, ..., n - 1]` or `[n - 1, 0, ..., n - 2]`
+(covering 100% of Lean/Ixon declarations including large eliminators), certifying
+`∀ p, p ∈ params ↔ p < n`. -/
+@[inline] def levelParamsRangeLen (params : List LevelParam) : Option Nat :=
+  match params with
+  | [] => some 0
+  | p :: ps =>
+    if Nat.beq p 0 then levelParamsRangeFrom 1 ps
+    else
+      match levelParamsRangeFrom 0 ps with
+      | some m => if Nat.beq p m then some (m + 1) else none
+      | none => none
+
+/-- Guarded first-order `Expr.allLevelParamsDefined` fallback for non-contiguous
+`params` (O(1) subtree skip whenever `exprMaxLevelParamFO e = 0`, zero
+`List.all` / `List.contains`). -/
 def exprAllLevelParamsDefinedGoFO (params : List LevelParam) (e : Expr md) : Bool :=
-  if !exprHasLevelParamFO e then true
+  if Nat.beq (exprMaxLevelParamFO e) 0 then true
   else
     match e with
     | .bvar _ => true
@@ -550,20 +571,22 @@ def exprAllLevelParamsDefinedGoFO (params : List LevelParam) (e : Expr md) : Boo
     | .lit _ => true
     | .proj _ _ sub => exprAllLevelParamsDefinedGoFO params sub
 
-/-- First-order `Expr.allLevelParamsDefined` (O(1) short-circuit on
-`!exprHasLevelParamFO e` or `params = []` without calling
-`exprAllLevelParamsDefinedGoFO`). -/
+/-- First-order `Expr.allLevelParamsDefined` backed by 1-argument pointer-memoized
+`exprMaxLevelParamFO`: O(1) comparison `m ≤ n` whenever `params` is a contiguous
+range `[0..n-1]` (or large-eliminator `[n-1, 0..n-2]`), with exact fallback to
+`exprAllLevelParamsDefinedGoFO` for arbitrary non-contiguous `params`. -/
 @[inline] def exprAllLevelParamsDefinedFO (params : List LevelParam) (e : Expr md) : Bool :=
-  if !exprHasLevelParamFO e then true
+  let m := exprMaxLevelParamFO e
+  if Nat.beq m 0 then true
   else
-    match params with
-    | [] => false
-    | _ :: _ => exprAllLevelParamsDefinedGoFO params e
+    match levelParamsRangeLen params with
+    | some n => Nat.ble m n
+    | none => exprAllLevelParamsDefinedGoFO params e
 
 /-- Guarded first-order `Expr.instantiateLevelParams` (O(1) subtree skip whenever
-`!exprHasLevelParamFO e`, zero `List.map` / `PropWhen.bindZ` closures). -/
+`exprMaxLevelParamFO e = 0`, zero `List.map` / `PropWhen.bindZ` closures). -/
 def exprInstLevelParamsGoFO (ks : List LevelParam) (us : List Level) (e : Expr md) : Expr md :=
-  if !exprHasLevelParamFO e then e
+  if Nat.beq (exprMaxLevelParamFO e) 0 then e
   else
     match e with
     | .bvar i => .bvar i
@@ -584,13 +607,13 @@ def exprInstLevelParamsGoFO (ks : List LevelParam) (us : List Level) (e : Expr m
     | .proj s i sub => .proj s i (exprInstLevelParamsGoFO ks us sub)
 
 /-- First-order `Expr.instantiateLevelParams` (O(1) short-circuit on `ks = []`
-or `!exprHasLevelParamFO e`). -/
+or `exprMaxLevelParamFO e = 0`). -/
 @[inline] def exprInstLevelParamsFO (ks : List LevelParam) (us : List Level)
     (e : Expr md) : Expr md :=
   match ks with
   | [] => e
   | _ :: _ =>
-    if !exprHasLevelParamFO e then e
+    if Nat.beq (exprMaxLevelParamFO e) 0 then e
     else exprInstLevelParamsGoFO ks us e
 
 /-- First-order `Expr.erasePwEq` (nested single-scrutinee `match`, zero `DecidableEq`). -/
@@ -731,6 +754,15 @@ def piSortTeleLenFO : Expr md → Option Nat
 @[inline] def projEntryTypeAtClosedFO? (entry : ProjEntry md) (us : List Level)
     (targs : List (Expr md)) (pe : Expr md) : Option (Expr md) :=
   let subs := pe :: targs.reverse
+  if allBVarClosedFO subs then
+    some (instantiateListClosedFO (exprInstLevelParamsFO entry.levelParams us entry.body) subs 0)
+  else none
+
+/-- Reversed-spine twin of `projEntryTypeAtClosedFO?`: accepts `targsRev` directly
+from 1-arg `collectAppSpineRev` with zero `List.reverse` allocation. -/
+@[inline] def projEntryTypeAtClosedRevFO? (entry : ProjEntry md) (us : List Level)
+    (targsRev : List (Expr md)) (pe : Expr md) : Option (Expr md) :=
+  let subs := pe :: targsRev
   if allBVarClosedFO subs then
     some (instantiateListClosedFO (exprInstLevelParamsFO entry.levelParams us entry.body) subs 0)
   else none

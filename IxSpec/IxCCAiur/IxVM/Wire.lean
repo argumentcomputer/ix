@@ -923,9 +923,13 @@ def parseBytesNAux (acc : ByteList) : Nat → ByteList → ParseBytes
   | n + 1, .cons b rest => parseBytesNAux (.cons b acc) n rest
   | _ + 1, .nil => { ok := false, bytes := .nil, rest := .nil }
 
-/-- Consume exactly `n` bytes from a `ByteList`. -/
+/-- Consume exactly `n` bytes from a `ByteList`. On short buffer (`ok = false`), preserves
+the original input buffer `s` in `rest` (matching `IxCodec::read_bytes_slice`). -/
 def parseBytesN (n : Nat) (s : ByteList) : ParseBytes :=
-  parseBytesNAux .nil n s
+  let r := parseBytesNAux .nil n s
+  match r.ok with
+  | true => r
+  | false => { ok := false, bytes := .nil, rest := s }
 
 /-- Consume a 32-byte address as a `ByteList`. -/
 def parseAddrBytes (s : ByteList) : ParseAddr :=
@@ -935,14 +939,25 @@ def parseAddrBytes (s : ByteList) : ParseAddr :=
 /-- `2^32`, strictly below the `2^56` scalar bound. -/
 def two32 : Nat := 4294967296
 
-/-- Add a small `Nat` offset `off` (split as `offHi * 2^32 + offLo`) to a
-64-bit `(hi32, lo32)` pair, rejecting overflow at `2^64`. -/
-def addU64Split (offHi offLo hi32 lo32 : Nat) : Bool × Nat × Nat :=
+/-- Monomorphic result of `addU64Split`, avoiding polymorphic `Bool × Nat × Nat` (`Prod`)
+so `BigNatLower.bigDataFields` never pollutes `Prod` across the kernel. -/
+structure AddU64Split where
+  ok : Bool
+  hi : Nat
+  lo : Nat
+  deriving BEq, DecidableEq, Repr
+
+/-- Add a small `Nat` offset `off` (split as `offHi * 2^32 + offLo`, with `offLo, lo32 < 2^32`)
+to a 64-bit `(hi32, lo32)` pair, rejecting overflow at `2^64`. Uses a branch on `sumLo < two32`
+rather than `div/mod two32` to avoid wide arithmetic in `BigNatLower`. -/
+def addU64Split (offHi offLo hi32 lo32 : Nat) : AddU64Split :=
   let sumLo := offLo + lo32
-  let carry := sumLo / two32
-  let outLo := sumLo % two32
-  let sumHi := offHi + hi32 + carry
-  if sumHi < two32 then (true, sumHi, outLo) else (false, 0, 0)
+  if sumLo < two32 then
+    let sumHi := offHi + hi32
+    if sumHi < two32 then { ok := true, hi := sumHi, lo := sumLo } else { ok := false, hi := 0, lo := 0 }
+  else
+    let sumHi := offHi + hi32 + 1
+    if sumHi < two32 then { ok := true, hi := sumHi, lo := sumLo - two32 } else { ok := false, hi := 0, lo := 0 }
 
 /-- Read `k` little-endian bytes (`k ∈ {2, 3, 4}`) into one `Nat < 2^32`. -/
 def parseU32TrimmedLE : Nat → ByteList → ParseU8
@@ -962,22 +977,22 @@ def parseTagNWide (flag c r2 r3 r4 r5Lo : Nat) (s : ByteList) : ParseTagN :=
     let x := parseU32TrimmedLE 2 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r2 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r2 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 1 =>
     let x := parseU32TrimmedLE 3 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r3 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r3 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 2 =>
     let x := parseU32TrimmedLE 4 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r4 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r4 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 3 =>
     let pLo := popWordLE s
@@ -987,13 +1002,15 @@ def parseTagNWide (flag c r2 r3 r4 r5Lo : Nat) (s : ByteList) : ParseTagN :=
       let pHi := popWordLE pLo.rest
       match pHi.ok with
       | true =>
-        let (ok, hi, lo) := addU64Split 1 r5Lo pHi.word pLo.word
-        { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := pHi.rest }
+        let r := addU64Split 1 r5Lo pHi.word pLo.word
+        { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := pHi.rest }
       | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | _ => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
 
 /-- First-order Ixon v5 `TagN(0)` decoder (`f = 0`: counts and indices).
-Rungs: `R1=128, R2=16512, R3=82048, R4=16859264, R5=2^32+16859264`. -/
+Rungs: `R1=128, R2=16512, R3=82048, R4=16859264, R5=2^32+16859264`.
+On failure (`ok = false`), normalizes dead fields and preserves `rest = s`
+(matching `IxCodec::read_tag0`). -/
 def parseTagN0 (s : ByteList) : ParseTagN :=
   match s with
   | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
@@ -1002,11 +1019,14 @@ def parseTagN0 (s : ByteList) : ParseTagN :=
       { ok := true, flag := 0, lo32 := b, hi32 := 0, rest := rest }
     else if b < 192 then
       match rest with
-      | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
+      | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
       | .cons lo rest2 =>
         { ok := true, flag := 0, lo32 := 128 + (b - 128) * 256 + lo, hi32 := 0, rest := rest2 }
     else
-      parseTagNWide 0 (b - 192) 16512 82048 16859264 16859264 rest
+      let r := parseTagNWide 0 (b - 192) 16512 82048 16859264 16859264 rest
+      match r.ok with
+      | true => r
+      | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
 
 /-- Zero-allocation byte-skip result. -/
 structure SkipRes where
@@ -1019,11 +1039,20 @@ def skipBytes4 : ByteList → SkipRes
   | .cons _ (.cons _ (.cons _ (.cons _ rest))) => { ok := true, rest := rest }
   | s => { ok := false, rest := s }
 
-/-- Skip exactly `n` bytes from a `ByteList` without allocating. -/
-def skipBytesN : Nat → ByteList → SkipRes
+/-- Internal structural loop for `skipBytesN`. -/
+def skipBytesNAux : Nat → ByteList → SkipRes
   | 0, s => { ok := true, rest := s }
-  | n + 1, .cons _ rest => skipBytesN n rest
+  | n + 1, .cons _ rest => skipBytesNAux n rest
   | _ + 1, .nil => { ok := false, rest := .nil }
+
+/-- Skip exactly `n` bytes from a `ByteList` without allocating. On short buffer
+(`ok = false`), preserves the original input buffer `s` in `rest`
+(matching `IxCodec::skip_bytes_n`). -/
+def skipBytesN (n : Nat) (s : ByteList) : SkipRes :=
+  let r := skipBytesNAux n s
+  match r.ok with
+  | true => r
+  | false => { ok := false, rest := s }
 
 /-- Skip a 32-byte address without allocating. -/
 def skipAddrBytes (s : ByteList) : SkipRes :=
@@ -1035,7 +1064,8 @@ def skipAddrsN (n : Nat) (s : ByteList) : SkipRes :=
 
 /-- First-order Ixon v5 `TagN(2)` decoder (`f = 2`: universe terms).
 Rungs: `R1=32, R2=4128, R3=69664, R4=16846880, R5=2^32+16846880`.
-Uses Tier-2 `splitTag2` (zero `divmod_56`). -/
+Uses Tier-2 `splitTag2` (zero `divmod_56`). On failure (`ok = false`), normalizes
+dead fields and preserves `rest = s` (matching `IxCodec::read_tag2`). -/
 def parseTagN2 (s : ByteList) : ParseTagN :=
   match s with
   | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
@@ -1049,15 +1079,19 @@ def parseTagN2 (s : ByteList) : ParseTagN :=
       match Nat.blt p 48 with
       | true =>
         match rest with
-        | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
+        | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
         | .cons lo rest2 =>
           { ok := true, flag := flag, lo32 := 32 + (p - 32) * 256 + lo, hi32 := 0, rest := rest2 }
       | false =>
-        parseTagNWide flag (p - 48) 4128 69664 16846880 16846880 rest
+        let r := parseTagNWide flag (p - 48) 4128 69664 16846880 16846880 rest
+        match r.ok with
+        | true => r
+        | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
 
 /-- First-order Ixon v5 `TagN(4)` decoder (`f = 4`: expressions, constants, claims).
 Rungs: `R1=8, R2=1032, R3=66568, R4=16843784, R5=2^32+16843784`.
-Uses Tier-2 `splitTag4` (zero `divmod_56`). -/
+Uses Tier-2 `splitTag4` (zero `divmod_56`). On failure (`ok = false`), normalizes
+dead fields and preserves `rest = s` (matching `IxCodec::read_tag4`). -/
 def parseTagN4 (s : ByteList) : ParseTagN :=
   match s with
   | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
@@ -1071,11 +1105,14 @@ def parseTagN4 (s : ByteList) : ParseTagN :=
       match Nat.blt p 12 with
       | true =>
         match rest with
-        | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := .nil }
+        | .nil => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
         | .cons lo rest2 =>
           { ok := true, flag := flag, lo32 := 8 + (p - 8) * 256 + lo, hi32 := 0, rest := rest2 }
       | false =>
-        parseTagNWide flag (p - 12) 1032 66568 16843784 16843784 rest
+        let r := parseTagNWide flag (p - 12) 1032 66568 16843784 16843784 rest
+        match r.ok with
+        | true => r
+        | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
 
 /-! ## Section 4: Exact `IxVM` Claim Header Decoder (`run_claim`) -/
 
@@ -1252,10 +1289,10 @@ def blake3HashWords (bs : ByteList) : DigestWords :=
   | .nil => { w0 := 0, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
   | .cons b _ => { w0 := b, w1 := b, w2 := b, w3 := b, w4 := b, w5 := b, w6 := b, w7 := b }
 
-/-- Constant large fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) for Ixon v5 &
+/-- Constant large fuel (`2^62 - 1`, matching `--preset ixvm`'s `fuelEraseMin = 2^62 - 1`) for Ixon v5 &
 AssumptionTree wire parsers/skippers. Eliminates full-buffer `byteListLen` pre-walks and enables
-exact `FuelErase` at `minFuel = 2^61` (erased on `Fir` before lowering to Goldilocks `2^56`). -/
-def wireParseFuel : Nat := 2305843009213693952
+exact `FuelErase` at `minFuel = 2^62 - 1` (erased on `Fir` before lowering to Goldilocks `2^56`). -/
+def wireParseFuel : Nat := 4611686018427387903
 
 /-- `@[circuit_intrinsic "ixvm.io.read_channel_words"]`: query `ixvm.io.info(channel, [w0..w7])`
 directly from 9 flat scalar fields (zero `DigestWords`/`Obj` boxing or `_to_addr32` conversion)

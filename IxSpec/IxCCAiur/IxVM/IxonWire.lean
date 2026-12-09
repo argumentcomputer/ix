@@ -225,6 +225,37 @@ def splitRadix6Fast (w : Nat) : SplitRadix6 :=
     d5 := quadOfCrumb c1.c1,
     hi := 0 }
 
+/-- Boxed 2-constructor radix key handle (`TypedRep.dataIsPtr = true` → 1-word `&D` pointer
+across recursive trie insert calls instead of 15 unboxed words for `DigestWords` + `SplitRadix6`).
+Because `DigestWords` has width `8 > thresh(2) = 4`, `dataFieldNeedsPtr = true`, so the cell is
+`[tag, &DigestWords, c0, c1, c2, c3, c4, c5]` = 8 words (reusing `<ROM:8>`), and storing the raw
+`0..3` crumb `Nat`s keeps `mkRadixKey` completely branch-free (zero lifted join points). -/
+inductive RadixKey where
+  | mk (k : DigestWords) (c0 c1 c2 c3 c4 c5 : Nat)
+  | dummy
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Pre-split the low 12 bits of `k.w0` into 6 base-4 crumb digits inside a 1-word boxed `RadixKey`. -/
+def mkRadixKey (k : DigestWords) : RadixKey :=
+  let b0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)
+  let b1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div k.w0 256))
+  .mk k b0.c0 b0.c1 b0.c2 b0.c3 b1.c0 b1.c1
+
+/-- Extract the `Quad` digit at countdown step `rem'` (`5 → c0`, `4 → c1`, ..., `0 → c5`),
+without dereferencing the boxed `&DigestWords` pointer. -/
+def radixKeyQuadAtRem (rk : RadixKey) (rem' : Nat) : Quad :=
+  match rk with
+  | .mk _ c0 c1 c2 c3 c4 c5 =>
+    let c := match rem' with
+      | 5 => c0
+      | 4 => c1
+      | 3 => c2
+      | 2 => c3
+      | 1 => c4
+      | _ => c5
+    quadOfCrumb c
+  | .dummy => .q0
+
 /-- Collision bucket for `AddrNatTrie` (rare 12-bit `w0` collisions, verified via `digestWordsEq`). -/
 inductive AddrNatBucket where
   | nil
@@ -255,73 +286,127 @@ def addrNatBucketInsert (k : DigestWords) (v : Nat) : AddrNatBucket → AddrNatB
     | true => .cons ek v rest
     | false => .cons ek ev (addrNatBucketInsert k v rest)
 
-def addrNatLookupAux (k : DigestWords) (r : SplitRadix6) (depth : Nat) : AddrNatTrie → Nat
+/-- Single 4-way radix step (2 input words `(c, t)` → 1 output word). -/
+def addrNatPick (c : Nat) : AddrNatTrie → AddrNatTrie
+  | .branch c0 c1 c2 c3 =>
+    match c with
+    | 0 => c0
+    | 1 => c1
+    | 2 => c2
+    | _ => c3
+  | t => t
+
+/-- Descend up to 6 radix-4 levels in `AddrNatTrie` using only the 1-word `w0` key and 1-word
+trie pointer (`2` input words vs `17`), computing byte-1 crumbs lazily only when depth > 4. -/
+def addrNatLookupAux (w0 : Nat) (t : AddrNatTrie) : AddrNatTrie :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
+  let t4 := addrNatPick c0.c3 (addrNatPick c0.c2 (addrNatPick c0.c1 (addrNatPick c0.c0 t)))
+  match t4 with
+  | .branch .. =>
+    let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
+    addrNatPick c1.c1 (addrNatPick c1.c0 t4)
+  | _ => t4
+
+/-- Leaf/bucket terminal check for `addrNatLookup` (outlined so `addrNatLookup` has one `digestWordsEq`). -/
+def addrNatLookupLeaf (t : AddrNatTrie) (k : DigestWords) : Nat :=
+  match t with
   | .empty => 0
   | .leaf ek ev =>
     match digestWordsEq ek k with
     | true => ev
     | false => 0
   | .bucket es => addrNatBucketLookup k es
-  | .branch c0 c1 c2 c3 =>
-    let nd := Nat.succ depth
-    match quadAt r depth with
-    | .q0 => addrNatLookupAux k r nd c0
-    | .q1 => addrNatLookupAux k r nd c1
-    | .q2 => addrNatLookupAux k r nd c2
-    | .q3 => addrNatLookupAux k r nd c3
+  | .branch .. => 0
 
 def addrNatLookup (t : AddrNatTrie) (k : DigestWords) : Nat :=
   match t with
   | .empty => 0
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => ev
-    | false => 0
-  | .branch .. => addrNatLookupAux k (splitRadix6Fast k.w0) 0 t
-  | .bucket es => addrNatBucketLookup k es
+  | .branch .. => addrNatLookupLeaf (addrNatLookupAux k.w0 t) k
+  | _ => addrNatLookupLeaf t k
 
-def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
-    Nat → Nat → AddrNatTrie → AddrNatTrie
-  | 0, _, t =>
+/-- Split two distinct leaves along remaining countdown `rem` (`≤ 6`) using boxed `RadixKey`s. -/
+def addrNatSplitLeaf (rk erk : RadixKey) (v ev : Nat) (leafNew leafOld : AddrNatTrie) :
+    Nat → AddrNatTrie
+  | 0 =>
+    match rk with
+    | .mk k .. =>
+      match erk with
+      | .mk ek .. => .bucket (.cons k v (.cons ek ev .nil))
+      | .dummy => leafNew
+    | .dummy => leafOld
+  | rem + 1 =>
+    let q := radixKeyQuadAtRem rk rem
+    let eq := radixKeyQuadAtRem erk rem
+    match q with
+    | .q0 =>
+      match eq with
+      | .q0 => .branch (addrNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty .empty
+      | .q1 => .branch leafNew leafOld .empty .empty
+      | .q2 => .branch leafNew .empty leafOld .empty
+      | .q3 => .branch leafNew .empty .empty leafOld
+    | .q1 =>
+      match eq with
+      | .q0 => .branch leafOld leafNew .empty .empty
+      | .q1 => .branch .empty (addrNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty
+      | .q2 => .branch .empty leafNew leafOld .empty
+      | .q3 => .branch .empty leafNew .empty leafOld
+    | .q2 =>
+      match eq with
+      | .q0 => .branch leafOld .empty leafNew .empty
+      | .q1 => .branch .empty leafOld leafNew .empty
+      | .q2 => .branch .empty .empty (addrNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty
+      | .q3 => .branch .empty .empty leafNew leafOld
+    | .q3 =>
+      match eq with
+      | .q0 => .branch leafOld .empty .empty leafNew
+      | .q1 => .branch .empty leafOld .empty leafNew
+      | .q2 => .branch .empty .empty leafOld leafNew
+      | .q3 => .branch .empty .empty .empty (addrNatSplitLeaf rk erk v ev leafNew leafOld rem)
+
+/-- Terminal `.empty`/`.leaf`/`.bucket`/`rem = 0` handler outlined out of `addrNatInsertAux`
+so the hot `.branch` descent stays `4` input words wide with zero `DigestWords` columns. -/
+def addrNatInsertLeaf (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNatTrie
+  | 0, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => .bucket (.cons k v (.cons ek ev .nil))
+      | .bucket es => .bucket (addrNatBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+  | rem + 1, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => addrNatSplitLeaf rk (mkRadixKey ek) v ev (.leaf k v) t (rem + 1)
+      | .bucket es => .bucket (addrNatBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+
+def addrNatInsertAux (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNatTrie
+  | 0, t => addrNatInsertLeaf rk v 0 t
+  | rem + 1, t =>
     match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false => .bucket (.cons k v (.cons ek ev .nil))
-    | .bucket es => .bucket (addrNatBucketInsert k v es)
-    | .branch .. => t
-  | rem + 1, depth, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false =>
-        let eq := quadAt (splitRadix6Fast ek.w0) depth
-        let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
-        let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
-        let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
-        let c3 := match eq with | .q3 => .leaf ek ev | .q0 | .q1 | .q2 => .empty
-        let nd := Nat.succ depth
-        match quadAt r depth with
-        | .q0 => .branch (addrNatInsertAux k v r rem nd c0) c1 c2 c3
-        | .q1 => .branch c0 (addrNatInsertAux k v r rem nd c1) c2 c3
-        | .q2 => .branch c0 c1 (addrNatInsertAux k v r rem nd c2) c3
-        | .q3 => .branch c0 c1 c2 (addrNatInsertAux k v r rem nd c3)
-    | .bucket es => .bucket (addrNatBucketInsert k v es)
     | .branch c0 c1 c2 c3 =>
-      let nd := Nat.succ depth
-      match quadAt r depth with
-      | .q0 => .branch (addrNatInsertAux k v r rem nd c0) c1 c2 c3
-      | .q1 => .branch c0 (addrNatInsertAux k v r rem nd c1) c2 c3
-      | .q2 => .branch c0 c1 (addrNatInsertAux k v r rem nd c2) c3
-      | .q3 => .branch c0 c1 c2 (addrNatInsertAux k v r rem nd c3)
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => .branch (addrNatInsertAux rk v rem c0) c1 c2 c3
+      | .q1 => .branch c0 (addrNatInsertAux rk v rem c1) c2 c3
+      | .q2 => .branch c0 c1 (addrNatInsertAux rk v rem c2) c3
+      | .q3 => .branch c0 c1 c2 (addrNatInsertAux rk v rem c3)
+    | _ => addrNatInsertLeaf rk v (rem + 1) t
 
 def addrNatInsert (t : AddrNatTrie) (k : DigestWords) (v : Nat) : AddrNatTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux k v (splitRadix6Fast k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux (mkRadixKey k) v 6 t
 
 /-- Membership check using `AddrNatTrie` as an address set (`0` = absent, `> 0` = present). -/
 def addrSetContains (t : AddrNatTrie) (k : DigestWords) : Bool :=
@@ -364,73 +449,125 @@ def blobBucketInsert (k : DigestWords) (v : ByteList) : BlobBucket → BlobBucke
     | true => .cons ek v rest
     | false => .cons ek ev (blobBucketInsert k v rest)
 
-def blobTrieLookupAux (k : DigestWords) (r : SplitRadix6) (depth : Nat) : BlobTrie → Option ByteList
+/-- Single 4-way radix step for `BlobTrie` (`2` input words `(c, t)` → `1` output word). -/
+def blobTriePick (c : Nat) : BlobTrie → BlobTrie
+  | .branch c0 c1 c2 c3 =>
+    match c with
+    | 0 => c0
+    | 1 => c1
+    | 2 => c2
+    | _ => c3
+  | t => t
+
+/-- Descend up to 6 radix-4 levels in `BlobTrie` using only `(w0, t)` (`2` input words vs `17`). -/
+def blobTrieLookupAux (w0 : Nat) (t : BlobTrie) : BlobTrie :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
+  let t4 := blobTriePick c0.c3 (blobTriePick c0.c2 (blobTriePick c0.c1 (blobTriePick c0.c0 t)))
+  match t4 with
+  | .branch .. =>
+    let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
+    blobTriePick c1.c1 (blobTriePick c1.c0 t4)
+  | _ => t4
+
+/-- Leaf/bucket terminal check for `blobTrieLookup`. -/
+def blobTrieLookupLeaf (t : BlobTrie) (k : DigestWords) : Option ByteList :=
+  match t with
   | .empty => none
   | .leaf ek ev =>
     match digestWordsEq ek k with
     | true => some ev
     | false => none
   | .bucket es => blobBucketLookup k es
-  | .branch c0 c1 c2 c3 =>
-    let nd := Nat.succ depth
-    match quadAt r depth with
-    | .q0 => blobTrieLookupAux k r nd c0
-    | .q1 => blobTrieLookupAux k r nd c1
-    | .q2 => blobTrieLookupAux k r nd c2
-    | .q3 => blobTrieLookupAux k r nd c3
+  | .branch .. => none
 
 def blobTrieLookup (t : BlobTrie) (k : DigestWords) : Option ByteList :=
   match t with
   | .empty => none
-  | .leaf ek ev =>
-    match digestWordsEq ek k with
-    | true => some ev
-    | false => none
-  | .branch .. => blobTrieLookupAux k (splitRadix6Fast k.w0) 0 t
-  | .bucket es => blobBucketLookup k es
+  | .branch .. => blobTrieLookupLeaf (blobTrieLookupAux k.w0 t) k
+  | _ => blobTrieLookupLeaf t k
 
-def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
-    Nat → Nat → BlobTrie → BlobTrie
-  | 0, _, t =>
+/-- Split two distinct `BlobTrie` leaves along remaining countdown `rem` (`≤ 6`). -/
+def blobTrieSplitLeaf (rk erk : RadixKey) (v ev : ByteList) (leafNew leafOld : BlobTrie) :
+    Nat → BlobTrie
+  | 0 =>
+    match rk with
+    | .mk k .. =>
+      match erk with
+      | .mk ek .. => .bucket (.cons k v (.cons ek ev .nil))
+      | .dummy => leafNew
+    | .dummy => leafOld
+  | rem + 1 =>
+    let q := radixKeyQuadAtRem rk rem
+    let eq := radixKeyQuadAtRem erk rem
+    match q with
+    | .q0 =>
+      match eq with
+      | .q0 => .branch (blobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty .empty
+      | .q1 => .branch leafNew leafOld .empty .empty
+      | .q2 => .branch leafNew .empty leafOld .empty
+      | .q3 => .branch leafNew .empty .empty leafOld
+    | .q1 =>
+      match eq with
+      | .q0 => .branch leafOld leafNew .empty .empty
+      | .q1 => .branch .empty (blobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty
+      | .q2 => .branch .empty leafNew leafOld .empty
+      | .q3 => .branch .empty leafNew .empty leafOld
+    | .q2 =>
+      match eq with
+      | .q0 => .branch leafOld .empty leafNew .empty
+      | .q1 => .branch .empty leafOld leafNew .empty
+      | .q2 => .branch .empty .empty (blobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty
+      | .q3 => .branch .empty .empty leafNew leafOld
+    | .q3 =>
+      match eq with
+      | .q0 => .branch leafOld .empty .empty leafNew
+      | .q1 => .branch .empty leafOld .empty leafNew
+      | .q2 => .branch .empty .empty leafOld leafNew
+      | .q3 => .branch .empty .empty .empty (blobTrieSplitLeaf rk erk v ev leafNew leafOld rem)
+
+/-- Terminal `.empty`/`.leaf`/`.bucket`/`rem = 0` handler outlined out of `blobTrieInsertAux`. -/
+def blobTrieInsertLeaf (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → BlobTrie
+  | 0, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => .bucket (.cons k v (.cons ek ev .nil))
+      | .bucket es => .bucket (blobBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+  | rem + 1, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => blobTrieSplitLeaf rk (mkRadixKey ek) v ev (.leaf k v) t (rem + 1)
+      | .bucket es => .bucket (blobBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+
+def blobTrieInsertAux (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → BlobTrie
+  | 0, t => blobTrieInsertLeaf rk v 0 t
+  | rem + 1, t =>
     match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false => .bucket (.cons k v (.cons ek ev .nil))
-    | .bucket es => .bucket (blobBucketInsert k v es)
-    | .branch .. => t
-  | rem + 1, depth, t =>
-    match t with
-    | .empty => .leaf k v
-    | .leaf ek ev =>
-      match digestWordsEq ek k with
-      | true => .leaf ek v
-      | false =>
-        let eq := quadAt (splitRadix6Fast ek.w0) depth
-        let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
-        let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
-        let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
-        let c3 := match eq with | .q3 => .leaf ek ev | .q0 | .q1 | .q2 => .empty
-        let nd := Nat.succ depth
-        match quadAt r depth with
-        | .q0 => .branch (blobTrieInsertAux k v r rem nd c0) c1 c2 c3
-        | .q1 => .branch c0 (blobTrieInsertAux k v r rem nd c1) c2 c3
-        | .q2 => .branch c0 c1 (blobTrieInsertAux k v r rem nd c2) c3
-        | .q3 => .branch c0 c1 c2 (blobTrieInsertAux k v r rem nd c3)
-    | .bucket es => .bucket (blobBucketInsert k v es)
     | .branch c0 c1 c2 c3 =>
-      let nd := Nat.succ depth
-      match quadAt r depth with
-      | .q0 => .branch (blobTrieInsertAux k v r rem nd c0) c1 c2 c3
-      | .q1 => .branch c0 (blobTrieInsertAux k v r rem nd c1) c2 c3
-      | .q2 => .branch c0 c1 (blobTrieInsertAux k v r rem nd c2) c3
-      | .q3 => .branch c0 c1 c2 (blobTrieInsertAux k v r rem nd c3)
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => .branch (blobTrieInsertAux rk v rem c0) c1 c2 c3
+      | .q1 => .branch c0 (blobTrieInsertAux rk v rem c1) c2 c3
+      | .q2 => .branch c0 c1 (blobTrieInsertAux rk v rem c2) c3
+      | .q3 => .branch c0 c1 c2 (blobTrieInsertAux rk v rem c3)
+    | _ => blobTrieInsertLeaf rk v (rem + 1) t
 
 def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux (mkRadixKey k) v 6 t
 
 /-- Model-advice key override entry: maps a channel-2 model record address to its
 `IxCK` `auxKey ... .model` / `auxKey (auxKey ... .model) (.iota j)` key, plus
@@ -1753,7 +1890,26 @@ structure ParseWMutConsts where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
-def parseWMutConsts (fuel : Nat) (acc : WConstRefs) : Nat → ByteList → ParseWMutConsts
+/-- True iff every entry of `ms` is `.defn`. -/
+def wMutConstsAllDefn : List WMutConst → Bool
+  | [] => true
+  | .defn _ :: rest => wMutConstsAllDefn rest
+  | .indc _ :: _ | .recr _ :: _ => false
+
+/-- True iff `ms` contains zero `.defn` entries (every entry is `.indc` or `.recr`). -/
+def wMutConstsNoDefn : List WMutConst → Bool
+  | [] => true
+  | .defn _ :: _ => false
+  | .indc _ :: rest | .recr _ :: rest => wMutConstsNoDefn rest
+
+/-- True iff `ms` is homogeneous: either all `.defn` or all `.indc`/`.recr` (never mixed). -/
+def wMutConstsHomogeneous (ms : List WMutConst) : Bool :=
+  wMutConstsAllDefn ms || wMutConstsNoDefn ms
+
+/-- Parse `n` `WMutConst` entries enforcing fail-closed block homogeneity:
+`mode = 0` (undecided), `mode = 1` (all `.defn`), `mode = 2` (all `.indc`/`.recr`).
+Any block mixing `.defn` (tag `0`) with `.indc`/`.recr` (tags `1`/`2`) is rejected. -/
+def parseWMutConstsAux (fuel : Nat) (acc : WConstRefs) (mode : Nat) : Nat → ByteList → ParseWMutConsts
   | 0, s => { ok := true, vals := [], refs := acc, rest := s }
   | n + 1, s =>
     let fail : ParseWMutConsts := { ok := false, vals := [], refs := acc, rest := s }
@@ -1763,33 +1919,182 @@ def parseWMutConsts (fuel : Nat) (acc : WConstRefs) : Nat → ByteList → Parse
     | true =>
       match pTag.val with
       | 0 =>
-        let pD := parseWDef fuel acc pTag.rest
-        match pD.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pD.refs n pD.rest
-          match pRest.ok with
+        match Nat.beq mode 2 with
+        | true => fail
+        | false =>
+          let pD := parseWDef fuel acc pTag.rest
+          match pD.ok with
           | false => fail
-          | true => { ok := true, vals := .defn pD.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pD.refs 1 n pD.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .defn pD.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | 1 =>
-        let pI := parseWInd fuel acc pTag.rest
-        match pI.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pI.refs n pI.rest
-          match pRest.ok with
+        match Nat.beq mode 1 with
+        | true => fail
+        | false =>
+          let pI := parseWInd fuel acc pTag.rest
+          match pI.ok with
           | false => fail
-          | true => { ok := true, vals := .indc pI.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pI.refs 2 n pI.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .indc pI.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | 2 =>
-        let pR := parseWRec fuel acc pTag.rest
-        match pR.ok with
-        | false => fail
-        | true =>
-          let pRest := parseWMutConsts fuel pR.refs n pR.rest
-          match pRest.ok with
+        match Nat.beq mode 1 with
+        | true => fail
+        | false =>
+          let pR := parseWRec fuel acc pTag.rest
+          match pR.ok with
           | false => fail
-          | true => { ok := true, vals := .recr pR.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
+          | true =>
+            let pRest := parseWMutConstsAux fuel pR.refs 2 n pR.rest
+            match pRest.ok with
+            | false => fail
+            | true => { ok := true, vals := .recr pR.val :: pRest.vals, refs := pRest.refs, rest := pRest.rest }
       | _ => fail
+
+def parseWMutConsts (fuel : Nat) (acc : WConstRefs) (n : Nat) (s : ByteList) : ParseWMutConsts :=
+  parseWMutConstsAux fuel acc 0 n s
+
+theorem parseWMutConstsAux_allDefn : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts},
+    parseWMutConstsAux fuel acc 1 n s = res → res.ok = true →
+    wMutConstsAllDefn res.vals = true
+  | _, 0, _, _, _, h, _ => by
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | fuel, n + 1, acc, s, res, h, ht => by
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 =>
+        simp only [htv] at h
+        generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
+        cases hpDOk : pD.ok with
+        | false => simp only [hpDOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpDOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pD.refs 1 n pD.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsAllDefn]
+            exact parseWMutConstsAux_allDefn fuel n hpRestDef hpRestOk
+      | 1 => simp only [htv] at h; subst h; cases ht
+      | 2 => simp only [htv] at h; subst h; cases ht
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
+
+theorem parseWMutConstsAux_noDefn : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts},
+    parseWMutConstsAux fuel acc 2 n s = res → res.ok = true →
+    wMutConstsNoDefn res.vals = true
+  | _, 0, _, _, _, h, _ => by
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | fuel, n + 1, acc, s, res, h, ht => by
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 => simp only [htv] at h; subst h; cases ht
+      | 1 =>
+        simp only [htv] at h
+        generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
+        cases hpIOk : pI.ok with
+        | false => simp only [hpIOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpIOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pI.refs 2 n pI.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsNoDefn]
+            exact parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk
+      | 2 =>
+        simp only [htv] at h
+        generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
+        cases hpROk : pR.ok with
+        | false => simp only [hpROk] at h; subst h; cases ht
+        | true =>
+          simp only [hpROk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pR.refs 2 n pR.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsNoDefn]
+            exact parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
+
+theorem parseWMutConsts_homogeneous {fuel n : Nat} {acc : WConstRefs} {s : ByteList}
+    {res : ParseWMutConsts}
+    (h : parseWMutConsts fuel acc n s = res) (ht : res.ok = true) :
+    wMutConstsHomogeneous res.vals = true := by
+  unfold parseWMutConsts at h
+  cases n with
+  | zero =>
+    simp only [parseWMutConstsAux] at h; subst h; rfl
+  | succ n =>
+    unfold parseWMutConstsAux at h; dsimp only at h
+    generalize hpTagDef : parseU8 s = pTag at h
+    cases hpTagOk : pTag.ok with
+    | false => simp only [hpTagOk] at h; subst h; cases ht
+    | true =>
+      simp only [hpTagOk] at h
+      match htv : pTag.val with
+      | 0 =>
+        simp only [htv] at h
+        generalize hpDDef : parseWDef fuel acc pTag.rest = pD at h
+        cases hpDOk : pD.ok with
+        | false => simp only [hpDOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpDOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pD.refs 1 n pD.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsAllDefn,
+              parseWMutConstsAux_allDefn fuel n hpRestDef hpRestOk, Bool.true_or]
+      | 1 =>
+        simp only [htv] at h
+        generalize hpIDef : parseWInd fuel acc pTag.rest = pI at h
+        cases hpIOk : pI.ok with
+        | false => simp only [hpIOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpIOk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pI.refs 2 n pI.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsNoDefn,
+              parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk, Bool.or_true]
+      | 2 =>
+        simp only [htv] at h
+        generalize hpRDef : parseWRec fuel acc pTag.rest = pR at h
+        cases hpROk : pR.ok with
+        | false => simp only [hpROk] at h; subst h; cases ht
+        | true =>
+          simp only [hpROk] at h
+          generalize hpRestDef : parseWMutConstsAux fuel pR.refs 2 n pR.rest = pRest at h
+          cases hpRestOk : pRest.ok with
+          | false => simp only [hpRestOk] at h; subst h; cases ht
+          | true =>
+            simp only [hpRestOk] at h; subst h
+            simp only [wMutConstsHomogeneous, wMutConstsNoDefn,
+              parseWMutConstsAux_noDefn fuel n hpRestDef hpRestOk, Bool.or_true]
+      | _ + 3 => simp only [htv] at h; subst h; cases ht
 
 structure ParseWConstInfo where
   ok : Bool
@@ -1921,6 +2226,18 @@ structure ParseWBinderNode where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
+/-- Cold `.ifAllZero` arm outlined out of `parseWBinderNode` so the hot
+`never`/`zero`/`undecided`/`share` binder-node paths stay narrow in Aiur. -/
+def parseWBinderNodeIfAllZero (modeCode : Nat) (rest : ByteList) : ParseWBinderNode :=
+  let pCnt := parseTagN0Small rest
+  match pCnt.ok with
+  | false => { ok := false, val := .never 0, rest := rest }
+  | true =>
+    let pPs := parseTagN0List pCnt.val pCnt.rest
+    match pPs.ok with
+    | true => { ok := true, val := .ifAllZero pPs.vals modeCode, rest := pPs.rest }
+    | false => { ok := false, val := .never 0, rest := rest }
+
 def parseWBinderNode (s : ByteList) : ParseWBinderNode :=
   let pB := parseU8 s
   match pB.ok with
@@ -1931,28 +2248,20 @@ def parseWBinderNode (s : ByteList) : ParseWBinderNode :=
       let pV := parseTagN0Small pB.rest
       match pV.ok with
       | true => { ok := true, val := .share pV.val, rest := pV.rest }
-      | false => { ok := false, val := .never 0, rest := s }
+      | false => { ok := false, val := .never 0, rest := pB.rest }
     | false =>
       let sp := splitByte8 pB.val
       let modeCode := sp.q
       let tag := sp.r
       match validAllModeCode modeCode with
-      | false => { ok := false, val := .never 0, rest := s }
+      | false => { ok := false, val := .never 0, rest := pB.rest }
       | true =>
         match tag with
         | 0 => { ok := true, val := .never modeCode, rest := pB.rest }
         | 1 => { ok := true, val := .zero modeCode, rest := pB.rest }
-        | 2 =>
-          let pCnt := parseTagN0Small pB.rest
-          match pCnt.ok with
-          | false => { ok := false, val := .never 0, rest := s }
-          | true =>
-            let pPs := parseTagN0List pCnt.val pCnt.rest
-            match pPs.ok with
-            | true => { ok := true, val := .ifAllZero pPs.vals modeCode, rest := pPs.rest }
-            | false => { ok := false, val := .never 0, rest := s }
+        | 2 => parseWBinderNodeIfAllZero modeCode pB.rest
         | 4 => { ok := true, val := .undecided modeCode, rest := pB.rest }
-        | _ => { ok := false, val := .never 0, rest := s }
+        | _ => { ok := false, val := .never 0, rest := pB.rest }
 
 structure ParseWBinderNodeList where
   ok : Bool
@@ -2885,7 +3194,7 @@ structure WRoleEvEntry where
   deriving BEq, DecidableEq, Repr
 
 /-- Pure radix-indexed decoded `RoleTable` (zero `Std.HashSet`, zero `Array`,
-O(1) `byAddr` & `byRole` lookups and O(R) duplicate-address check built in one pass). -/
+O(1) `byAddr`, `byRole`, & `evProofSet` lookups and O(R) duplicate-address check built in one pass). -/
 structure WRoleTable where
   version : Nat
   bound : List WRoleBinding
@@ -2893,6 +3202,7 @@ structure WRoleTable where
   byAddr : AddrNatTrie := .empty
   byRole : IdxDigestTree := .empty
   hasDupAddr : Bool := false
+  evProofSet : AddrNatTrie := .empty
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Balanced binary-tree chunks for `roleOfIdx?` (`0 .. 107`), keeping each
@@ -3204,63 +3514,66 @@ def parseRoleBindings (n : Nat) (s : ByteList) : ParseRoleBindings :=
 structure ParseRoleEvItems where
   ok : Bool
   vals : List WRoleEvidence
+  evSet : AddrNatTrie
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
-def parseRoleEvItems : Nat → ByteList → ParseRoleEvItems
-  | 0, s => { ok := true, vals := [], rest := s }
+def parseRoleEvItems (evSet : AddrNatTrie) : Nat → ByteList → ParseRoleEvItems
+  | 0, s => { ok := true, vals := [], evSet := evSet, rest := s }
   | n + 1, s =>
     let pTag := parseU8 s
     match pTag.ok with
-    | false => { ok := false, vals := [], rest := s }
+    | false => { ok := false, vals := [], evSet := evSet, rest := s }
     | true =>
       match pTag.val with
       | 0 =>
-        let pRest := parseRoleEvItems n pTag.rest
+        let pRest := parseRoleEvItems evSet n pTag.rest
         match pRest.ok with
-        | true => { ok := true, vals := .defeq :: pRest.vals, rest := pRest.rest }
-        | false => { ok := false, vals := [], rest := s }
+        | true => { ok := true, vals := .defeq :: pRest.vals, evSet := pRest.evSet, rest := pRest.rest }
+        | false => { ok := false, vals := [], evSet := evSet, rest := s }
       | 1 =>
         let pA := parseAddrWords pTag.rest
         match pA.ok with
-        | false => { ok := false, vals := [], rest := s }
+        | false => { ok := false, vals := [], evSet := evSet, rest := s }
         | true =>
-          let pRest := parseRoleEvItems n pA.rest
+          let pRest := parseRoleEvItems (addrSetInsert evSet pA.addr) n pA.rest
           match pRest.ok with
-          | true => { ok := true, vals := .proof pA.addr :: pRest.vals, rest := pRest.rest }
-          | false => { ok := false, vals := [], rest := s }
-      | _ => { ok := false, vals := [], rest := s }
+          | true => { ok := true, vals := .proof pA.addr :: pRest.vals, evSet := pRest.evSet, rest := pRest.rest }
+          | false => { ok := false, vals := [], evSet := evSet, rest := s }
+      | _ => { ok := false, vals := [], evSet := evSet, rest := s }
 
 structure ParseRoleEvEntries where
   ok : Bool
   vals : List WRoleEvEntry
+  evSet : AddrNatTrie
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
-def parseRoleEvEntries : Nat → ByteList → ParseRoleEvEntries
-  | 0, s => { ok := true, vals := [], rest := s }
+def parseRoleEvEntries (evSet : AddrNatTrie) : Nat → ByteList → ParseRoleEvEntries
+  | 0, s => { ok := true, vals := [], evSet := evSet, rest := s }
   | n + 1, s =>
     let pR := parseU8 s
     match pR.ok && Nat.blt pR.val 108 with
-    | false => { ok := false, vals := [], rest := s }
+    | false => { ok := false, vals := [], evSet := evSet, rest := s }
     | true =>
       let pK := parseU8 pR.rest
       match pK.ok with
-      | false => { ok := false, vals := [], rest := s }
+      | false => { ok := false, vals := [], evSet := evSet, rest := s }
       | true =>
-        let pItems := parseRoleEvItems pK.val pK.rest
+        let pItems := parseRoleEvItems evSet pK.val pK.rest
         match pItems.ok with
-        | false => { ok := false, vals := [], rest := s }
+        | false => { ok := false, vals := [], evSet := evSet, rest := s }
         | true =>
-          let pRest := parseRoleEvEntries n pItems.rest
+          let pRest := parseRoleEvEntries pItems.evSet n pItems.rest
           match pRest.ok with
           | true =>
-            { ok := true, vals := { roleIdx := pR.val, items := pItems.vals } :: pRest.vals, rest := pRest.rest }
-          | false => { ok := false, vals := [], rest := s }
+            { ok := true, vals := { roleIdx := pR.val, items := pItems.vals } :: pRest.vals,
+              evSet := pRest.evSet, rest := pRest.rest }
+          | false => { ok := false, vals := [], evSet := evSet, rest := s }
 
 /-- Canonical first-order decoder of the `0xE8 0x03` role-table binding section
 (`IxCK/Kernel/Ixon/RoleTable.lean:181-194`), rejecting trailing bytes and
-non-ascending role indices while populating radix indices `byAddr` & `byRole` in one pass. -/
+non-ascending role indices while populating radix indices `byAddr`, `byRole`, & `evProofSet` in one pass. -/
 def parseWRoleTableExact (bs : ByteList) : Option WRoleTable :=
   match bs with
   | .cons b0 (.cons b1 (.cons ver (.cons n rest0))) =>
@@ -3273,7 +3586,7 @@ def parseWRoleTableExact (bs : ByteList) : Option WRoleTable :=
       | true =>
         match pBound.rest with
         | .cons m rest1 =>
-          let pEv := parseRoleEvEntries m rest1
+          let pEv := parseRoleEvEntries .empty m rest1
           match pEv.ok with
           | false => none
           | true =>
@@ -3284,7 +3597,8 @@ def parseWRoleTableExact (bs : ByteList) : Option WRoleTable :=
                 some {
                   version := ver, bound := pBound.vals, evidence := pEv.vals,
                   byAddr := pBound.byAddr, byRole := pBound.byRole,
-                  hasDupAddr := pBound.hasDupAddr
+                  hasDupAddr := pBound.hasDupAddr,
+                  evProofSet := pEv.evSet
                 }
               | false => none
             | .cons _ _ => none
@@ -4152,9 +4466,9 @@ def wExprToKernelExprTreeFuel
     | .letTail _ _ => none
     | .share idx => idxExprLookup shareTree idx
 
-/-- Syntactic depth fuel (`2^61`, matching `--preset ixvm`'s `fuelEraseMin = 2^61`) for
-`WExpr → Expr` conversion (enables exact `FuelErase` at `minFuel = 2^61`). -/
-def wExprDepthFuel : Nat := 2305843009213693952
+/-- Syntactic depth fuel (`2^62 - 1`, matching `--preset ixvm`'s `fuelEraseMin = 2^62 - 1`) for
+`WExpr → Expr` conversion (enables exact `FuelErase` at `minFuel = 2^62 - 1`). -/
+def wExprDepthFuel : Nat := 4611686018427387903
 
 /-- Convert `c.sharing` ONCE bottom-up in forward index order `0, 1, ..., S-1` into an
 `IdxExprTree` (preserving DAG sharing and matching `IxCK/Kernel/Ixon/Reader.lean:724`:
@@ -5170,5 +5484,34 @@ private def sampleAssumedThmBytes : ByteList :=
   wLetHdrNonDep 0 == false && wLetHdrNonDep 5 == true &&
   p.refs.hasNatLit && p.refs.hasStrLit &&
   p.refs.blobRefs.length == 2 && p.refs.constRefs.length == 3
+
+-- Finding 23 Layer 1: parseWMutConsts rejects mixed .indc+.defn (B_EMPTY/B_PUNIT),
+-- .defn+.indc, .defn+.recr, and .recr+.defn while accepting homogeneous blocks.
+#guard
+  let sort0 := serWExpr (.sort 0)
+  let ref0 := serWExpr (.ref 0 .nil)
+  let indBody : ByteList :=
+    .cons 0 (.cons 0 (.cons 0 (.cons 0 (byteListAppend sort0 (.cons 0 .nil)))))
+  let defBody : ByteList :=
+    .cons 9 (.cons 0 (byteListAppend ref0 sort0))
+  let recBody : ByteList :=
+    .cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (byteListAppend sort0 (.cons 0 .nil)))))))
+  let tagInd : ByteList := .cons 1 indBody
+  let tagDef : ByteList := .cons 0 defBody
+  let tagRec : ByteList := .cons 2 recBody
+  -- Sanity: each individual entry parses cleanly
+  (parseWInd 64 emptyWConstRefs indBody).ok &&
+  (parseWDef 64 emptyWConstRefs defBody).ok &&
+  (parseWRec 64 emptyWConstRefs recBody).ok &&
+  -- Negative controls: ALL mixed blocks rejected fail-closed!
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagInd tagDef)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagInd)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagRec)).ok &&
+  !(parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagRec tagDef)).ok &&
+  -- Positive controls: homogeneous all-.defn and .indc+.recr blocks still parse cleanly!
+  let pHomDef := parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagDef tagDef)
+  let pHomInd := parseWMutConsts 64 emptyWConstRefs 2 (byteListAppend tagInd tagRec)
+  pHomDef.ok && wMutConstsAllDefn pHomDef.vals && wMutConstsHomogeneous pHomDef.vals &&
+  pHomInd.ok && wMutConstsNoDefn pHomInd.vals && wMutConstsHomogeneous pHomInd.vals
 
 end IxCCAiur.IxVM.IxonWire
