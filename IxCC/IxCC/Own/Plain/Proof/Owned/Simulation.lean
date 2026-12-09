@@ -849,7 +849,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       have hs : (signatures F).lookup f = some args.length ∧ args.all (argIn live) = true := by
         simpa [rhsIn, Bool.and_eq_true] using hr
       obtain ⟨fd, hf, _, _⟩ := signatures_lookup hs.1
-      have hbc : bindCtx Γ x (.call f args) borrows uniqs F.ctors = .ok Γ' := hbs
+      have hbc : bindCtx Γ x (.call f args) borrows uniqs F.ctors duns = .ok Γ' := hbs
       simp only [bindCtx] at hbc
       obtain ⟨Γ₁, ht, hbc'⟩ := except_bind_ok hbc
       obtain ⟨⟨⟩, hchk, hΓ⟩ := except_bind_ok hbc'
@@ -989,7 +989,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       rw [Fir.eval_bindCall, hws, eval_bindCall, hvs]
       simp only [Result.ofOption, Result.bind_ok]
       apply ResultRelFull.bind_frame_full hcall
-      intro w v H' hd' hb' _ hreach' hpriv' hretNoPriv' hretU' _
+      intro w v H' hd' hb' _ hreach' hpriv' hretNoPriv' hretU' hretD'
       have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
       have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
         have hr' := balance_resume hb'
@@ -1007,17 +1007,24 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
             obtain ⟨b, hc, hextH, hedge, _⟩ := hvU0
             simp only [holdRoots, refsIn_append] at hextH
             exact ⟨b, hc, by omega, hedge, by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-        have st' := pre₃.bindUniqOwned hx hd' hbal_after hvU
-          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
+        have st' := (pre₃.bindUniqOwned hx hd' hbal_after hvU
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))).markDun
+          (d := (duns.getD f ([], false)).2 && true) (fun hd =>
+            ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+              DunVal.of_balance hbal_after ⟨hvU, fun q hq => by
+                obtain ⟨b, hc, he, hl⟩ := (hretD' (by simpa using hd)).2 q hq
+                exact ⟨b, hc, by simp only [holdRoots] at he; omega, hl⟩⟩⟩)
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
       | false =>
-        simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed'
+        simp only [hru, Bool.false_eq_true, ↓reduceIte, Bool.and_false, Ctx.markDun_false] at typed'
         have st' := pre₃.bindOwned hx hd' hbal_after
           (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
     · have hn : ∀ f args, r ≠ .call f args := fun f args h => call ⟨f, args, h⟩
+      have hbs : bindStep Γ x r borrows uniqs F.ctors nc = .ok Γ' :=
+        (bindStep_duns_of_not_call hn).symm.trans hbs
       show ResultRelFull H external priv F.ctors retUniq allowUniqReset retDun
         (Fir.eval F k ρf Jf (.bind x r (eraseCode c'))) _
       rw [Fir.eval_bindRhs F k ρf Jf x r (eraseCode c') hn,

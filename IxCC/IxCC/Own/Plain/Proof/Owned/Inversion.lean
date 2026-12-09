@@ -44,7 +44,7 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
     (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
-    ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells = .ok Γ' ∧
+    ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells duns = .ok Γ' ∧
       checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok () := by
   simp only [checkCode] at h
   cases hk : Γ.known x
@@ -53,11 +53,21 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
     · simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
       cases h
     simp only [hd, ↓reduceIte] at h
-    cases hb : bindStep Γ x r borrows uniqs ctors natCells with
+    cases hb : bindStep Γ x r borrows uniqs ctors natCells duns with
     | error e => rw [hb] at h; cases h
     | ok Γ' => rw [hb] at h; exact ⟨Γ', rfl, h⟩
   · simp only [hk, ↓reduceIte] at h
     cases h
+
+/-- The deep-uniqueness signatures change only a call's step. -/
+theorem bindStep_duns_of_not_call {Γ : Ctx} {x : Var} {r : Fir.Rhs} {borrows : BorrowSigs}
+    {uniqs : UniqSigs} {ctors : List Lam.CtorInfo} {natCells : Bool} {duns : DunSigs}
+    (hn : ∀ f args, r ≠ .call f args) :
+    bindStep Γ x r borrows uniqs ctors natCells duns = bindStep Γ x r borrows uniqs ctors natCells := by
+  cases r with
+  | call f args => exact absurd rfl (hn f args)
+  | arg a => cases a <;> rfl
+  | _ => rfl
 
 /-- With no deep-uniqueness signatures every binding passes the call-argument rule. -/
 theorem Ctx.callDunOk_leaf (Γ : Ctx) (r : Fir.Rhs) (borrows : BorrowSigs) :

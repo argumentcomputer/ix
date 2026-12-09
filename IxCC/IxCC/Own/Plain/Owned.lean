@@ -510,7 +510,8 @@ def nodupFrom (seen : Src.NatSet) : List Var → Bool
 def nodupVars (xs : List Var) : Bool := nodupFrom .leaf xs
 
 def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) : Except String Ctx :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (duns : DunSigs := .leaf) :
+    Except String Ctx :=
   match r with
   | .arg (.var y) =>
     if Γ.isImm y then .ok (if Γ.isUniq y then Γ.setImmUniq x else Γ.setImm x)
@@ -530,7 +531,8 @@ def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
     let Γ₁ ← Γ.takeOwnedUniqueArgs bs us args
     Γ₁.checkCallBorrowed bs args
     let Γ₂ := (Γ₁.clearBorrowedUniq bs args).release
-    return if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1
+    return (if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).markDun x
+      ((duns.getD f ([], false)).2 && retU)
   | .proj y key idx => do
     Γ.need y "projected"
     let Γ' := if Γ.isImm y then Γ.setImmUniq x else if Γ.isPbrw y then Γ.setPbrw x else Γ.setBorrow x
@@ -605,11 +607,11 @@ with `primSig`), every other right-hand side by `bindCtx`. It is `bindCtx` on ev
 side but an array primitive (`bindStep_eq_bindCtx`), which it checks under `arrSig`, the
 signature `Own.Plain.evalArr` meets (`arr_step`, `Proof/Owned/Array.lean`). -/
 def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (natCells : Bool := false) :
-    Except String Ctx :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) : Except String Ctx :=
   match r with
   | .prim op args => primStep Γ (primSig ctors op args.length natCells) x args
-  | r => bindCtx Γ x r borrows uniqs ctors
+  | r => bindCtx Γ x r borrows uniqs ctors duns
 
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
 abbrev JCtx := Src.NatMap (List Var)
@@ -660,7 +662,7 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     if Γ.known x then throw s!"v{x} rebound"
     unless Γ.callDunOk r borrows duns do
       throw s!"v{x}: an argument passed to a deep-unique parameter is not deeply unique"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
+    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells duns) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"

@@ -294,6 +294,11 @@ variable (d : Bool)
 @[simp] theorem avail_markDun : (Γ.markDun x d).avail y = Γ.avail y := rfl
 @[simp] theorem known_markDun : (Γ.markDun x d).known y = Γ.known y := rfl
 @[simp] theorem markDun_false : Γ.markDun x false = Γ := rfl
+/-- Under empty deep-uniqueness signatures a call result is never marked deeply unique. -/
+@[simp] theorem markDun_leafSig (f : Nat) (b : Bool) :
+    Γ.markDun x ((Src.NatMap.getD (.leaf : DunSigs) f ([], false)).2 && b) = Γ := rfl
+@[simp] theorem getD_leafDunSigs (f : Nat) :
+    Src.NatMap.getD (.leaf : DunSigs) f ([], false) = ([], false) := rfl
 theorem isDun_markDun :
     (Γ.markDun x d).isDun y = (d && decide (y = x) || Γ.isDun y) := by
   cases d
