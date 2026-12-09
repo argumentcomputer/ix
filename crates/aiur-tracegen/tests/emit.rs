@@ -1,4 +1,5 @@
 //! Emission from the grouped fixture shared with `aiur`'s own tests.
+#![cfg(feature = "emit")]
 use aiur_tracegen::cuda::{Selection, emit};
 
 use aiur::trace::TraceArtifact;

@@ -206,10 +206,11 @@ also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots.
 Supported outer lowerings:
 - `compiled-trace-v1` (tag `2`, pinned 1-hop default),
 - `lean-tiling2-v1` (tag `3`, pinnable for `1..=8` hops): Lean's narrow tiling v2 lowering
-  (`MultiStark.StarkShrinkNarrow`, with zero-row `Blake3::compress_channel_carrier` in
-  `Aiur/Aiur/Library/Blake3Narrow.lean` keeping `Blake3::g_function`, `UInt8::from_field`,
-  and `UInt32::xor` present outside `Blake3::compress` when laid out wide in Option B mixed
-  tiling so `tiling_export2`'s `chooseCarriers` attaches it at `cap = 0`),
+  (`MultiStark.StarkShrinkNarrow`, using `Aiur/Aiur/Library/Blake3Narrow.lean` with factored
+  `take_block`, unrolled `Blake3::compress`, and zero-row `Blake3::compress_channel_carrier`
+  keeping `Blake3::g_function`, `UInt8::from_field`, and `UInt32::xor` present outside
+  `Blake3::compress` when laid out wide in Option B mixed tiling so `tiling_export2`'s
+  `chooseCarriers` attaches it at `cap = 0`),
 - `lean-wide-v1` (tag `1`, `--dev-keys` only, when `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE`
   are set or `MultiStark/.lake/build/bin/wide_export` exists).
 

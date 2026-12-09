@@ -567,7 +567,7 @@ mod tests {
       |key: &mut EncodedKey| key.circuits[2].preprocessed_height = 3,
       |key: &mut EncodedKey| {
         key.circuits[2].preprocessed =
-          Some(RowMajorMatrix::new(vec![Bn254.zero(); 2], 1))
+          Some(Arc::new(RowMajorMatrix::new(vec![Bn254.zero(); 2], 1)))
       },
       |key: &mut EncodedKey| key.preprocessing = None,
       |key: &mut EncodedKey| key.transcript = 255,

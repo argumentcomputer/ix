@@ -21,10 +21,10 @@ import MultiStark.Modules.CompressWrap
 /-! # Narrow-tiling multi-arity outer-hop shrinker (`MultiStark.StarkShrinkNarrow`)
 
 Composes the Track C4 4-hop `<500 KiB` Goldilocks shrinker programs using:
-* `Aiur.Library.Blake3Narrow` (non-`inline` `Blake3::g_function` so
-  `Periodic.mixed_heap_sound` / `tiling_export2` can keep `Blake3::g_function`
-  as a dedicated wide unit while narrow-tiling `Blake3::compress` and the rest
-  of the recursive verifier),
+* `Aiur.Library.Blake3Narrow` (non-`inline` `Blake3::g_function` and factored
+  `take_block` via `take_u32` / `take4_u32` so `Periodic.mixed_heap_sound` /
+  `tiling_export2` can keep `Blake3::g_function` as a dedicated wide unit while
+  narrow-tiling `Blake3::compress` and the rest of the recursive verifier),
 * `MultiStark.Source.pcsMultiArity` (2/4/8-ary FRI folding with
   `max_log_arity ∈ {1, 2, 3}` and `log_final_poly_len ∈ {0, 8}` Horner eval),
 * `MultiStark.Source.starkVerifierOuterHop` (admitting strictly the CertiFRI-proved

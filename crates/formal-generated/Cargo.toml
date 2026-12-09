@@ -22,7 +22,7 @@ multi-stark = { workspace = true }
 record-pool = { path = "../record-pool", optional = true }
 
 [build-dependencies]
-aiur-tracegen = { path = "../aiur-tracegen", optional = true }
+aiur-tracegen = { path = "../aiur-tracegen", default-features = false, optional = true }
 
 [lints]
 workspace = true

@@ -51,6 +51,62 @@ where
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
+  if let ["--check-tiling2", outerDir] := args then
+    let dir := System.FilePath.mk outerDir
+    let manifestPath := dir / "manifest.json"
+    let text ← IO.FS.readFile manifestPath
+    let j ← IO.ofExcept ((Lean.Json.parse text).mapError fun e =>
+      s!"{manifestPath}: invalid JSON: {e}")
+    let ver ← IO.ofExcept ((j.getObjValAs? Nat "version").mapError fun e =>
+      s!"{manifestPath}: version: {e}")
+    unless ver == 1 do
+      throw (IO.userError s!"{manifestPath}: unsupported version {ver} (expected 1)")
+    let hops ← IO.ofExcept ((j.getObjValAs? Nat "hops").mapError fun e =>
+      s!"{manifestPath}: hops: {e}")
+    if hops == 0 then return 0
+    let isSafeName (s : String) : Bool :=
+      !s.isEmpty && !s.contains '/' && !s.contains '\\' &&
+        s != "." && s != ".." && (s.splitOn "..").length == 1
+    let checkFile (label name wantHex : String) : IO Unit := do
+      unless isSafeName name do
+        throw (IO.userError s!"{manifestPath}: invalid {label} filename '{name}'")
+      let path := dir / name
+      unless ← path.pathExists do
+        throw (IO.userError s!"{manifestPath}: missing {label} file {path}")
+      let got := toString (Address.blake3 (← IO.FS.readBinFile path))
+      unless got == wantHex do
+        throw (IO.userError s!"{path}: BLAKE3 mismatch ({got} != {wantHex})")
+    let metaFile ← IO.ofExcept ((j.getObjValAs? String "meta_file").mapError fun e =>
+      s!"{manifestPath}: meta_file: {e}")
+    let metaHex ← IO.ofExcept ((j.getObjValAs? String "meta_blake3").mapError fun e =>
+      s!"{manifestPath}: meta_blake3: {e}")
+    checkFile "meta_file" metaFile metaHex
+    let entries ← IO.ofExcept ((j.getObjVal? "entries").mapError fun e =>
+      s!"{manifestPath}: entries: {e}")
+    for mode in #["stark", "stark-zk"] do
+      for prof in #["balanced", "fast", "compact"] do
+        let key := s!"{mode}-{prof}"
+        let entry ← IO.ofExcept ((entries.getObjVal? key).mapError fun _ =>
+          s!"{manifestPath}: missing entries.{key}")
+        let vkFile ← IO.ofExcept ((entry.getObjValAs? String "vk_file").mapError fun e =>
+          s!"{manifestPath}: entries.{key}.vk_file: {e}")
+        let vkHex ← IO.ofExcept ((entry.getObjValAs? String "vk_blake3").mapError fun e =>
+          s!"{manifestPath}: entries.{key}.vk_blake3: {e}")
+        checkFile s!"entries.{key}.vk_file" vkFile vkHex
+    return 0
+  if let ["--tiling2", bundleDir, outDir] := args then
+    let gpus := (← Ix.Cli.FormalAiur.resources).gpus
+    let (hasDevice, device) ← if gpus > 0 then
+        let first := ((← IO.getEnv "MULTI_STARK_CUDA_DEVICE").bind String.toNat?).getD 0
+        pure (true, first.toUInt32)
+      else
+        pure (false, (0 : UInt32))
+    let cacheDir ← match ← IO.getEnv "IX_PROVER_KEY_CACHE" with
+      | some d => pure d
+      | none => pure ""
+    let lines ← StarkShrinker.exportTiling2PinsRaw bundleDir outDir hasDevice device cacheDir
+    IO.print lines
+    return 0
   let opts ← IO.ofExcept (parseKeysArgs args)
   let registry ← Ix.FormalProver.Registry.new
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]

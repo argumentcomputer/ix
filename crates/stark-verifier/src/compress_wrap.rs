@@ -79,6 +79,18 @@ pub fn spill_dir_from_env() -> Result<Option<Option<PathBuf>>, String> {
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
+/// Optional native executor callback tried before the Aiur bytecode interpreter
+/// during [`Wrapper::execute_with_hook`]. Returning `None` falls back to the
+/// interpreter.
+pub type ExecuteHook = fn(
+  &CheckedProgram<NativeField<Val>>,
+  &PreparedHints<'_, NativeField<Val>>,
+  &str,
+  Vec<Val>,
+) -> Option<
+  Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>,
+>;
+
 /// An independently authorized root statement, before recursive claim encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Statement {
@@ -1557,6 +1569,16 @@ impl Wrapper {
   }
 
   pub fn execute<'a>(&self, input: &'a Input) -> Result<Executed<'a>, String> {
+    self.execute_with_hook(input, None)
+  }
+
+  /// Like [`Self::execute`], trying `native_execute` (when supplied) before
+  /// falling back to the Aiur bytecode interpreter.
+  pub fn execute_with_hook<'a>(
+    &self,
+    input: &'a Input,
+    native_execute: Option<ExecuteHook>,
+  ) -> Result<Executed<'a>, String> {
     let args = self.program.field().decode(&input.statement.arguments())?;
     let advice = crate::advice(
       self.program.field(),
@@ -1564,9 +1586,12 @@ impl Wrapper {
       &input.claims_bytes,
       &input.proof,
     )?;
-    let record = self
-      .prepare_hints(&advice)?
-      .execute(&self.entry, args.clone())
+    let prepared = self.prepare_hints(&advice)?;
+    let record = native_execute
+      .and_then(|hook| {
+        hook(&self.program, &prepared, &self.entry, args.clone())
+      })
+      .unwrap_or_else(|| prepared.execute(&self.entry, args.clone()))
       .map_err(|error| format!("compression wrapper execution: {error}"))?;
     if !record.output.is_empty() {
       return Err("compression wrapper returned a non-unit value".into());

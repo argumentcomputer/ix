@@ -57,13 +57,14 @@ def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --self-test | --help] [--with-aggr-c] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
   "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
-  "Supports optional pinned `binding <64-hex>` (IxVM-A) and `binding-c <64-hex>` (IxVM-C) lines."
+  "Supports optional pinned `aggregation-c`, `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines."
 
 inductive Mode where
   | check
   | update
+  | updateTiling2 (bundleDir : String)
   | selfTest
   | help
   deriving BEq, Repr
@@ -95,6 +96,11 @@ where
       go rest (some .check) binding? bindingC? withAggrC
     | "--update" :: rest, none, binding?, bindingC?, withAggrC =>
       go rest (some .update) binding? bindingC? withAggrC
+    | "--update-tiling2" :: dir :: rest, none, binding?, bindingC?, withAggrC =>
+      if dir.isEmpty then .error "--update-tiling2 requires a bundle directory"
+      else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC
+    | "--update-tiling2" :: [], _, _, _, _ =>
+      .error "--update-tiling2 requires a bundle directory"
     | "--self-test" :: rest, none, binding?, bindingC?, withAggrC =>
       go rest (some .selfTest) binding? bindingC? withAggrC
     | "--help" :: rest, none, binding?, bindingC?, withAggrC
@@ -629,6 +635,106 @@ def checkIxvmProofIdentityJson (jsonText : String) (expected : CompiledIxvmKeyPi
     throw s!"ixvm-c entry function index {idx} != pinned {expected.entry}"
   return ()
 
+/-- Validate the shape of a `lean-tiling2-v1` shrinker pin line:
+`shrinker <stark|stark-zk> <balanced|fast|compact> <1..8> lean-tiling2-v1 <64-lower-hex>`. -/
+def isValidTiling2ShrinkerPinLine (line : String) : Bool :=
+  match line.trimAscii.toString.splitOn " " with
+  | ["shrinker", mode, prof, hopsStr, "lean-tiling2-v1", digest] =>
+    (mode == "stark" || mode == "stark-zk") &&
+    (prof == "balanced" || prof == "fast" || prof == "compact") &&
+    (match hopsStr.toNat? with | some h => 1 ≤ h && h ≤ 8 | none => false) &&
+    isLowerHex64 digest
+  | _ => false
+
+/-- Partition `text` into lines without `lean-tiling2-v1` shrinker pins and any
+validated `lean-tiling2-v1` shrinker pin lines. Refuses malformed lines. -/
+def splitOptionalTiling2Pins (text : String) : Except String (String × Array String) := do
+  let mut kept : Array String := #[]
+  let mut tiling2 : Array String := #[]
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "shrinker " && (trimmed.splitOn " ").contains "lean-tiling2-v1" then
+      unless isValidTiling2ShrinkerPinLine trimmed do
+        throw s!"malformed `lean-tiling2-v1` shrinker pin line `{trimmed}`"
+      tiling2 := tiling2.push trimmed
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, tiling2)
+
+/-- Append validated `lean-tiling2-v1` shrinker pin lines to rendered pin text,
+preserving a single trailing newline. -/
+def withOptionalTiling2Pins (base : String) (lines : Array String) : String :=
+  if lines.isEmpty then base
+  else
+    let prefix_ := if base.endsWith "\n" then base else base ++ "\n"
+    prefix_ ++ "\n".intercalate lines.toList ++ "\n"
+
+private def isSafeSingleFileName (s : String) : Bool :=
+  !s.isEmpty && !s.contains '/' && !s.contains '\\' &&
+    s != "." && s != ".." && (s.splitOn "..").length == 1
+
+/-- Check structural consistency between `tools/ep1-tiling2/manifest.json` and
+the `lean-tiling2-v1` lines in `tools/formal-aiur.keys`, returning the pinned
+hop count (`0` when unpopulated). -/
+def checkTiling2ManifestConsistency (manifestJson : String)
+    (tiling2Pins : Array String) : Except String Nat := do
+  let j ← Lean.Json.parse manifestJson |>.mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: invalid JSON: {e}"
+  let ver ← (j.getObjValAs? Nat "version").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: version: {e}"
+  unless ver == 1 do
+    throw s!"tools/ep1-tiling2/manifest.json: unsupported version {ver} (expected 1)"
+  let hops ← (j.getObjValAs? Nat "hops").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: hops: {e}"
+  if hops == 0 then
+    unless tiling2Pins.isEmpty do
+      throw s!"tools/formal-aiur.keys has {tiling2Pins.size} lean-tiling2-v1 pin(s), \
+        but tools/ep1-tiling2/manifest.json has hops=0"
+    return 0
+  unless 1 ≤ hops && hops ≤ 8 do
+    throw s!"tools/ep1-tiling2/manifest.json: invalid hops {hops} (expected 1..8)"
+  if tiling2Pins.isEmpty then
+    throw s!"tools/ep1-tiling2/manifest.json pins hops={hops}, but tools/formal-aiur.keys \
+      has no lean-tiling2-v1 shrinker lines"
+  let metaFile ← (j.getObjValAs? String "meta_file").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_file: {e}"
+  let metaHex ← (j.getObjValAs? String "meta_blake3").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_blake3: {e}"
+  unless isSafeSingleFileName metaFile do
+    throw s!"tools/ep1-tiling2/manifest.json: invalid meta_file '{metaFile}'"
+  unless isLowerHex64 metaHex do
+    throw s!"tools/ep1-tiling2/manifest.json: malformed meta_blake3 '{metaHex}'"
+  let entries ← (j.getObjVal? "entries").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: entries: {e}"
+  let mut pinKeys : Array String := #[]
+  for line in tiling2Pins do
+    match line.trimAscii.toString.splitOn " " with
+    | ["shrinker", mode, prof, hopsStr, "lean-tiling2-v1", _] =>
+      unless hopsStr.toNat? == some hops do
+        throw s!"tools/formal-aiur.keys line `{line}` hops disagrees with \
+          tools/ep1-tiling2/manifest.json hops={hops}"
+      let key := s!"{mode}-{prof}"
+      if pinKeys.contains key then
+        throw s!"duplicate lean-tiling2-v1 pin for '{key}' in tools/formal-aiur.keys"
+      pinKeys := pinKeys.push key
+    | _ => throw s!"malformed lean-tiling2-v1 pin line `{line}`"
+  for mode in #["stark", "stark-zk"] do
+    for prof in #["balanced", "fast", "compact"] do
+      let key := s!"{mode}-{prof}"
+      unless pinKeys.contains key do
+        throw s!"tools/formal-aiur.keys is missing lean-tiling2-v1 pin for '{key}'"
+      let entry ← (entries.getObjVal? key).mapError fun _ =>
+        s!"tools/ep1-tiling2/manifest.json is missing entries.{key}"
+      let vkFile ← (entry.getObjValAs? String "vk_file").mapError fun e =>
+        s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_file: {e}"
+      let vkHex ← (entry.getObjValAs? String "vk_blake3").mapError fun e =>
+        s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_blake3: {e}"
+      unless isSafeSingleFileName vkFile do
+        throw s!"tools/ep1-tiling2/manifest.json: invalid entries.{key}.vk_file '{vkFile}'"
+      unless isLowerHex64 vkHex do
+        throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
+  return hops
+
 /-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
 equal to the toolchain sysroot, which differs from an outer shell where
 `LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
@@ -900,6 +1006,26 @@ def selfTest : IO Unit := do
     "checkIxvmProofIdentityJson accepts matching identity.json"
   ensure ((checkIxvmProofIdentityJson goodIdentity { expectedPin with key := hexC }).toOption.isNone)
     "checkIxvmProofIdentityJson rejects mismatched key_digest"
+  let t2Line := s!"shrinker stark balanced 4 lean-tiling2-v1 {hexA}"
+  ensure (isValidTiling2ShrinkerPinLine t2Line) "valid lean-tiling2-v1 shrinker line accepted"
+  ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 9 lean-tiling2-v1 {hexA}")
+    "hops > 8 lean-tiling2-v1 line rejected"
+  ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 4 lean-tiling2-v1 {hexBad}")
+    "non-hex lean-tiling2-v1 line rejected"
+  let withT2 := withOptionalTiling2Pins sampleBase #[t2Line]
+  match splitOptionalTiling2Pins withT2 with
+  | .ok (stripped, extracted) =>
+    ensure (stripped == sampleBase) "splitOptionalTiling2Pins restores base cleanly"
+    ensure (extracted == #[t2Line]) "splitOptionalTiling2Pins preserves lean-tiling2-v1 line"
+  | _ => throw <| IO.userError "splitOptionalTiling2Pins failed on valid input"
+  ensure ((parseOptions ["--update-tiling2", "/tmp/bundle"]).toOption ==
+    some { mode := .updateTiling2 "/tmp/bundle", bindingDigest? := none, compiledBindingDigest? := none })
+    "--update-tiling2 option parsing"
+  let emptyManifest := "{\"version\":1,\"hops\":0,\"meta_file\":\"\",\"meta_blake3\":\"\",\"entries\":{}}"
+  ensure ((checkTiling2ManifestConsistency emptyManifest #[]).toOption == some 0)
+    "unpopulated manifest matches empty tiling2 pins"
+  ensure ((checkTiling2ManifestConsistency emptyManifest #[t2Line]).toOption.isNone)
+    "unpopulated manifest rejects non-empty tiling2 pins"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Build `key-parity` once per invocation, surfacing diagnostics on failure. -/
@@ -1279,6 +1405,59 @@ def run (opts : Options) : IO UInt32 := do
   let pinPath := repoRoot / pinRelPath
   let compiledPinPath := repoRoot / compiledPinRelPath
 
+  if let .updateTiling2 bundleDir := mode then
+    let buildOut ← IO.Process.output {
+      cmd := "lake"
+      args := #["build", "formal-keys"]
+      cwd := some repoRoot
+      env
+    }
+    unless buildOut.exitCode == 0 do
+      if !buildOut.stdout.isEmpty then IO.eprint buildOut.stdout
+      if !buildOut.stderr.isEmpty then IO.eprint buildOut.stderr
+      IO.eprintln s!"[check-formal-keys] `lake build formal-keys` failed with exit code {buildOut.exitCode}"
+      return buildOut.exitCode
+    let outDir := repoRoot / "tools" / "ep1-tiling2"
+    let child ← IO.Process.spawn {
+      cmd := "lake"
+      args := #["exe", "formal-keys", "--tiling2", bundleDir, outDir.toString]
+      cwd := some repoRoot
+      env
+      stdout := .piped
+      stderr := .inherit
+    }
+    let derivedT2 ← child.stdout.readToEnd
+    let exeCode ← child.wait
+    unless exeCode == 0 do
+      IO.eprintln s!"[check-formal-keys] `lake exe formal-keys --tiling2` failed with exit code {exeCode}"
+      return exeCode
+    let newT2Lines := (derivedT2.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
+    if newT2Lines.isEmpty then
+      IO.eprintln "[check-formal-keys] `formal-keys --tiling2` emitted no pin lines"
+      return 1
+    for line in newT2Lines do
+      unless isValidTiling2ShrinkerPinLine line do
+        IO.eprintln s!"[check-formal-keys] malformed derived tiling2 pin line: {line}"
+        return 1
+    unless ← pinPath.pathExists do
+      IO.eprintln s!"VERIFYING KEYS MISSING: committed pin file {pinRelPath} does not exist"
+      return 1
+    let committed ← IO.FS.readFile pinPath
+    let (noT2, _) ← match splitOptionalTiling2Pins committed with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
+        return 1
+    let (noBinding, existingBinding?) ← match splitBindingLine noT2 with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID BINDING PIN in {pinRelPath}: {e}"
+        return 1
+    let updated := withBindingLine (withOptionalTiling2Pins noBinding newT2Lines) existingBinding?
+    IO.FS.writeFile pinPath updated
+    IO.println s!"updated {outDir} and {newT2Lines.size} lean-tiling2-v1 pin line(s) in {pinRelPath}"
+    return 0
+
   -- Build `formal-keys` quietly on success; surface diagnostics on failure.
   let buildOut ← IO.Process.output {
     cmd := "lake"
@@ -1351,7 +1530,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
       return 1
-  let (actualNoBindC, _) ← match splitCompiledBindingLine actualNoCompiled with
+  let (actualNoT2, _) ← match splitOptionalTiling2Pins actualNoCompiled with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid lean-tiling2-v1 line: {e}"
+      return 1
+  let (actualNoBindC, _) ← match splitCompiledBindingLine actualNoT2 with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding-c line: {e}"
@@ -1365,6 +1549,16 @@ def run (opts : Options) : IO UInt32 := do
   let kpBuildCode ← buildKeyParity repoRoot env
   unless kpBuildCode == 0 do
     return kpBuildCode
+
+  let existingTiling2 ←
+    if ← pinPath.pathExists then
+      let existing ← IO.FS.readFile pinPath
+      match splitOptionalTiling2Pins existing with
+      | .ok (_, t2) => pure t2
+      | .error e =>
+        IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
+        return 1
+    else pure #[]
 
   if mode == .update then
     let existingPinDigest? ←
@@ -1461,9 +1655,11 @@ def run (opts : Options) : IO UInt32 := do
     let candidateText :=
       withCompiledBindingLine
         (withBindingLine
-          (withOptionalCompiledAggrPin
-            (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
-            aggrCPin?)
+          (withOptionalTiling2Pins
+            (withOptionalCompiledAggrPin
+              (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+              aggrCPin?)
+            existingTiling2)
           preservedBinding?)
         preservedCompiledBinding?
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
@@ -1512,7 +1708,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
       return 1
-  let (committedNoBindC, committedCompiledBinding?) ← match splitCompiledBindingLine committedNoCompiled with
+  let (committedNoT2, tiling2Pins) ← match splitOptionalTiling2Pins committedNoCompiled with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoBindC, committedCompiledBinding?) ← match splitCompiledBindingLine committedNoT2 with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID COMPILED BINDING PIN in {pinRelPath}: {e}"
@@ -1545,7 +1746,6 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"COMPILED IXVM PIN DIGEST MISMATCH: {pinRelPath} pins {committedPinDigest?}, \
         derived {derivedPinDigest}"
       return 1
-
   unless committedBody == actualBody do
     IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
     let diffText := formatLineDiff committedBody actualBody
@@ -1554,8 +1754,34 @@ def run (opts : Options) : IO UInt32 := do
     IO.eprintln ""
     IO.eprintln "Review the change. If it is intended, update the pins in a separate commit (see Scripts/CheckFormalKeys.lean)."
     return 1
+  let outerDir := repoRoot / "tools" / "ep1-tiling2"
+  let manifestPath := outerDir / "manifest.json"
+  unless ← manifestPath.pathExists do
+    IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
+    return 1
+  let manifestText ← IO.FS.readFile manifestPath
+  let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
+    | .ok h => pure h
+    | .error e =>
+      IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+      return 1
+  if pinnedHops > 0 then
+    let checkOut ← IO.Process.output {
+      cmd := "lake"
+      args := #["exe", "formal-keys", "--check-tiling2", outerDir.toString]
+      cwd := some repoRoot
+      env
+    }
+    unless checkOut.exitCode == 0 do
+      if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
+      if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
+      IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
+      return checkOut.exitCode
 
-  IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin)"
+  if tiling2Pins.isEmpty then
+    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin)"
+  else
+    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin and {tiling2Pins.size} lean-tiling2-v1 pin(s))"
   let pinFileCode ← checkCompiledIxvmPinFile repoRoot env compiledPin committedPinDigest?
   unless pinFileCode == 0 do
     return pinFileCode

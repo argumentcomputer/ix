@@ -971,6 +971,26 @@ pub fn chain_hop_statements(
     .expect("validated HopPin list chains statement")
 }
 
+/// Optional native executor callback tried before the Aiur bytecode interpreter
+/// during shrinker verifier execution (intermediate and outer hops). Returning
+/// `None` falls back to the interpreter.
+#[derive(Clone, Copy)]
+pub struct NativeExecuteHook(pub compress_wrap::ExecuteHook);
+
+impl std::fmt::Debug for NativeExecuteHook {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("NativeExecuteHook(..)")
+  }
+}
+
+impl PartialEq for NativeExecuteHook {
+  fn eq(&self, other: &Self) -> bool {
+    std::ptr::fn_addr_eq(self.0, other.0)
+  }
+}
+
+impl Eq for NativeExecuteHook {}
+
 /// Tuning options for [`AiurStarkShrinker`], [`AiurStarkShrinkerVerifier`],
 /// [`AiurTiling2Shrinker`], and [`AiurTiling2Verifier`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1014,17 +1034,70 @@ pub struct AiurShrinkerOptions {
   pub wide_capacities_log: Option<Vec<u8>>,
   /// Enforce the full 128-bit production security floor (`true` in production).
   pub enforce_security_floor: bool,
+  /// Optional native executor hook used for shrinker verifier execution
+  /// (intermediate and outer hops) when a compiled kernel matches the program's
+  /// fingerprint.
+  pub native_execute: Option<NativeExecuteHook>,
 }
 
-/// Default disk-spill directory under `~/.ix/cache/stark-spill` (falling back
-/// to `$TMPDIR/ix-stark-spill` if `HOME` is unset).
-fn default_auto_spill_dir() -> PathBuf {
+/// Default scratch directory under `~/.ix/cache/<subpath>` (or
+/// `$TMPDIR/ix-<subpath>` when `$HOME` is unset).
+fn default_scratch_subdir(subpath: &str) -> PathBuf {
   match std::env::var_os("HOME") {
     Some(home) if !home.is_empty() => {
-      PathBuf::from(home).join(".ix").join("cache").join("stark-spill")
+      PathBuf::from(home).join(".ix").join("cache").join(subpath)
     },
-    _ => std::env::temp_dir().join("ix-stark-spill"),
+    _ => std::env::temp_dir().join(format!("ix-{subpath}")),
   }
+}
+
+/// Default disk-spill directory (`~/.ix/cache/stark-spill`).
+fn default_auto_spill_dir() -> PathBuf {
+  default_scratch_subdir("stark-spill")
+}
+
+fn is_disabled_cache_token(s: &str) -> bool {
+  matches!(
+    s.trim().to_ascii_lowercase().as_str(),
+    "0" | "off" | "none" | "false"
+  )
+}
+
+fn resolve_prover_cache_from(
+  explicit: Option<&Path>,
+  primary_env: Option<&str>,
+  alias_env: Option<&str>,
+) -> Option<PathBuf> {
+  if let Some(dir) = explicit {
+    if let Some(s) = dir.to_str() {
+      let trimmed = s.trim();
+      if trimmed.is_empty() || is_disabled_cache_token(trimmed) {
+        return None;
+      }
+    }
+    return Some(dir.to_path_buf());
+  }
+  for raw in [primary_env, alias_env].into_iter().flatten() {
+    let trimmed = raw.trim();
+    if is_disabled_cache_token(trimmed) {
+      return None;
+    }
+    if !trimmed.is_empty() {
+      return Some(PathBuf::from(trimmed));
+    }
+  }
+  Some(default_scratch_subdir("stark-prover-keys"))
+}
+
+/// Resolve the effective `ProverKeyCache` directory for outer STARK proving.
+/// Honors explicit overrides (treating `0`/`off`/`none`/`false` as disabled),
+/// then `IX_SHRINK_PROVER_CACHE`, then the legacy alias `IX_PROVER_KEY_CACHE`.
+fn resolve_effective_prover_cache_dir(
+  explicit: Option<&Path>,
+) -> Option<PathBuf> {
+  let primary = std::env::var("IX_SHRINK_PROVER_CACHE").ok();
+  let alias = std::env::var("IX_PROVER_KEY_CACHE").ok();
+  resolve_prover_cache_from(explicit, primary.as_deref(), alias.as_deref())
 }
 
 /// Resolve the effective disk-spill directory for STARK proving:
@@ -1085,6 +1158,7 @@ impl Default for AiurShrinkerOptions {
       hop1_params: Parameters::DEFAULT,
       wide_capacities_log: None,
       enforce_security_floor: true,
+      native_execute: None,
     }
   }
 }
@@ -1931,6 +2005,11 @@ impl OuterCircuit {
     } else {
       None
     };
+    let prover_cache_dir = if keep_prover_key {
+      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+    } else {
+      None
+    };
     let config = WideOuterConfig {
       commitment: params.commitment(),
       fri: params.fri(),
@@ -1941,6 +2020,7 @@ impl OuterCircuit {
       fixed_outer_shape: options.effective_fixed_outer_shape(mode),
       device,
       spill_dir,
+      prover_cache_dir,
       keep_prover_key,
       enforce_security_floor: options.enforce_security_floor,
     };
@@ -2221,6 +2301,7 @@ pub struct AiurStarkShrinker {
   params: OuterFriParams,
   hops: u8,
   hop1_pin: Option<Hop1Pin>,
+  native_execute: Option<NativeExecuteHook>,
 }
 
 impl AiurStarkShrinker {
@@ -2258,7 +2339,14 @@ impl AiurStarkShrinker {
       exporter,
     )?;
     keys.check_derived(mode, params, &outer.vk_digest)?;
-    Ok(Self { outer, mode, params, hops, hop1_pin })
+    Ok(Self {
+      outer,
+      mode,
+      params,
+      hops,
+      hop1_pin,
+      native_execute: options.native_execute,
+    })
   }
 
   pub const fn key_policy(&self) -> AiurKeyPolicy {
@@ -2357,8 +2445,19 @@ impl AiurStarkShrinker {
       verified.claims,
       verified.proof,
     )?;
-    let record = stark_verifier::prepare_advice(&self.outer.program, &advice)?
-      .execute(entrypoint.name(), args.clone())
+    let prepared =
+      stark_verifier::prepare_advice(&self.outer.program, &advice)?;
+    let record = self
+      .native_execute
+      .and_then(|hook| {
+        (hook.0)(
+          &self.outer.program,
+          &prepared,
+          entrypoint.name(),
+          args.clone(),
+        )
+      })
+      .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
       .map_err(|e| {
         format!(
           "outer Aiur verifier execution (`{}`) failed: {e}",
@@ -2908,7 +3007,10 @@ pub fn shrink_aiur_2hop_with_packages(
     root.claims,
     root.proof,
   )?;
-  let executed = wrapper.execute(&root_input)?;
+  let executed = wrapper.execute_with_hook(
+    &root_input,
+    config.options.native_execute.map(|hook| hook.0),
+  )?;
   let chosen_layout = match hop1_layout {
     Some(l) => l.clone(),
     None => wrapper.plan_layout(&executed, 0)?,
@@ -3159,22 +3261,45 @@ pub struct Tiling2PinnedVkArtifact<'a> {
   pub entrypoint: AiurEntrypoint,
 }
 
-/// Specification of one intermediate `CompressWrap` hop (`Hop 1`, `Hop 2`, or
-/// `Hop 3`) in a multi-hop (`2..=4` hops) `LeanTiling2V1` shrinker pipeline.
+/// Configuration for an intermediate `LeanTiling2V1` hop (`stage_1_pinning =
+/// true`, transparent Protocol `v6` only, proved via
+/// [`Tiling2OuterBackend::prove_batch_packed`]).
+pub struct IntermediateTiling2Spec<'a> {
+  /// Exported `ix-tiling-v2-layout-1` JSON bytes (`tiling_export2`).
+  pub layout_json: &'a [u8],
+  /// Exported `IXTLFX01` fixed-trace binary.
+  pub fixed_bin: &'a [u8],
+  /// Optional exported `IXTLFX01` table binary (Option B).
+  pub tables_bin: Option<&'a [u8]>,
+  /// Transparent Protocol `v6` FRI parameters for this hop (binary or
+  /// multi-arity).
+  pub params: OuterFriParams,
+  /// LogUp lookup group size (typically `DEFAULT_TILING2_LOOKUP_GROUP_SIZE`).
+  pub lookup_group_size: usize,
+}
+
+/// Specification of one intermediate hop (`Hop 1..hops-1`) in a multi-hop
+/// (`2..=MAX_AIUR_HOPS` hops) `LeanTiling2V1` shrinker pipeline: either a wide
+/// `CompressWrap`/`FixedHop` wrapper (`tiling2 = None`) or a transparent
+/// `LeanTiling2V1` intermediate prover (`tiling2 = Some(...)`).
 pub struct IntermediateHopSpec<'a> {
-  /// Encoded `.ixa` package for this intermediate hop (`CompressWrap::verify_root`).
+  /// Encoded `.ixa` package for this intermediate hop (`CompressWrap::verify_root`
+  /// or `FixedHop::verify_root`).
   pub package: &'a [u8],
-  /// Binary STARK parameters for this hop (used when `outer_fri` is `None`,
-  /// e.g. `Parameters::DEFAULT` on Hop 1/2).
+  /// Binary STARK parameters for wide hops when `outer_fri` and `tiling2` are
+  /// `None` (e.g. `Parameters::DEFAULT` on Hop 1).
   pub params: Parameters,
-  /// Optional multi-arity outer FRI preset (e.g. `AIUR_DEFAULT_PARAMS`
-  /// `lb=4, q=58, qpow=28, mla=3, lfp=8` on Hop 3). When `Some`, builds the
-  /// hop wrapper with `Wrapper::new_with_fri` under `OUTER_SHAPE_LIMITS`.
+  /// Optional multi-arity outer FRI preset for wide hops (e.g.
+  /// `AIUR_DEFAULT_PARAMS`). Ignored when `tiling2` is `Some`.
   pub outer_fri: Option<OuterFriParams>,
-  /// Optional explicit `CompressWrap` layout; planned dynamically if `None`.
+  /// Optional explicit `CompressWrap` layout for wide hops; planned dynamically
+  /// if `None`.
   pub layout: Option<&'a Layout>,
-  /// Optional Lean `WideExport` tool for this hop (binary hops only).
+  /// Optional Lean `WideExport` tool for wide binary hops.
   pub exporter: Option<&'a dyn WideExporter>,
+  /// Optional `LeanTiling2V1` configuration for transparent `stage_1_pinning`
+  /// intermediate hops.
+  pub tiling2: Option<IntermediateTiling2Spec<'a>>,
 }
 
 fn verify_tiling2_artifact_pin(
@@ -3209,6 +3334,7 @@ pub struct AiurTiling2Shrinker {
   hop_pins: Vec<HopPin>,
   key_policy: AiurKeyPolicy,
   vk_digest: [u8; 32],
+  native_execute: Option<NativeExecuteHook>,
 }
 
 impl AiurTiling2Shrinker {
@@ -3265,7 +3391,9 @@ impl AiurTiling2Shrinker {
       lookup_group_size: options.lookup_group_size,
       device,
       spill_dir,
-      prover_cache_dir: options.prover_cache_dir.clone(),
+      prover_cache_dir: resolve_effective_prover_cache_dir(
+        options.prover_cache_dir.as_deref(),
+      ),
       keep_prover_key: true,
       enforce_security_floor: options.enforce_security_floor,
       stage_1_pinning: false,
@@ -3315,6 +3443,7 @@ impl AiurTiling2Shrinker {
       hop_pins,
       key_policy,
       vk_digest,
+      native_execute: options.native_execute,
     })
   }
 
@@ -3436,8 +3565,13 @@ impl AiurTiling2Shrinker {
       verified.claims,
       verified.proof,
     )?;
-    let record = stark_verifier::prepare_advice(&self.program, &advice)?
-      .execute(self.entrypoint.name(), args.clone())
+    let prepared = stark_verifier::prepare_advice(&self.program, &advice)?;
+    let record = self
+      .native_execute
+      .and_then(|hook| {
+        (hook.0)(&self.program, &prepared, self.entrypoint.name(), args.clone())
+      })
+      .unwrap_or_else(|| prepared.execute(self.entrypoint.name(), args.clone()))
       .map_err(|e| {
         format!(
           "outer tiling2 Aiur verifier execution (`{}`) failed: {e}",
@@ -3546,9 +3680,287 @@ pub fn shrink_aiur_tiling2(
   shrink_aiur_nhop_tiling2(&[], outer, root, config)
 }
 
-/// End-to-end `1..=4`-hop `LeanTiling2V1` shrink:
-/// 1. Executes each intermediate hop in `intermediate_hops` (0..=3 hops),
-///    deriving its [`HopPin`], proving the normalized `BatchProof`, and
+fn detect_wide_intermediate_entry(
+  pkg: &Package,
+) -> Result<&'static str, String> {
+  if pkg.program.entries.iter().any(|e| e.name == FIXED_HOP_ROOT_ENTRYPOINT) {
+    Ok(FIXED_HOP_ROOT_ENTRYPOINT)
+  } else if pkg
+    .program
+    .entries
+    .iter()
+    .any(|e| e.name == COMPRESS_WRAP_ENTRYPOINT)
+  {
+    Ok(COMPRESS_WRAP_ENTRYPOINT)
+  } else {
+    Err(format!(
+      "intermediate hop package exposes neither `{FIXED_HOP_ROOT_ENTRYPOINT}` nor `{COMPRESS_WRAP_ENTRYPOINT}`"
+    ))
+  }
+}
+
+fn build_wide_intermediate_wrapper(
+  spec: &IntermediateHopSpec<'_>,
+  hop_idx: usize,
+  device: Option<i32>,
+  hop_spill: Option<PathBuf>,
+) -> Result<Wrapper, String> {
+  let pkg = Package::decode(spec.package)?;
+  let entry = detect_wide_intermediate_entry(&pkg)?;
+  if let Some(outer_fri) = spec.outer_fri {
+    if spec.exporter.is_some() {
+      return Err(format!(
+        "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",
+        hop_idx + 1
+      ));
+    }
+    let w = Wrapper::new_with_fri_and_entry(
+      pkg,
+      outer_fri.commitment(),
+      outer_fri.fri(),
+      crate::params::OUTER_SHAPE_LIMITS,
+      device,
+      entry,
+    )?
+    .with_spill_dir(hop_spill)?;
+    if let Some(layout) = spec.layout {
+      w.validate_layout(layout)?;
+    }
+    Ok(w)
+  } else if entry != COMPRESS_WRAP_ENTRYPOINT {
+    if spec.exporter.is_some() {
+      return Err(format!(
+        "hop {}: `{entry}` intermediate hop does not support WideExporter",
+        hop_idx + 1
+      ));
+    }
+    let w = Wrapper::new_with_entry(pkg, spec.params, device, entry)?
+      .with_spill_dir(hop_spill)?;
+    if let Some(layout) = spec.layout {
+      w.validate_layout(layout)?;
+    }
+    Ok(w)
+  } else {
+    build_hop1_wrapper(pkg, spec.params, spec.layout, device, spec.exporter)?
+      .with_spill_dir(hop_spill)
+  }
+}
+
+/// Derived pinned verification assets for a `1..=MAX_AIUR_HOPS`-hop
+/// `LeanTiling2V1` shrinker chain across all admitted `(mode, profile)` pairs.
+pub struct Tiling2ChainArtifacts {
+  pub hops: u8,
+  pub pins: AiurPins,
+  pub entrypoint: AiurEntrypoint,
+  pub claim_shape: Tiling2ClaimShape,
+  pub hop_pins: Vec<HopPin>,
+  /// `(mode, params, compact_outer_vk_bytes)` in [`AIUR_PROFILES`] order.
+  pub outer_vks: Vec<(ShrinkMode, OuterFriParams, Vec<u8>)>,
+}
+
+impl Tiling2ChainArtifacts {
+  /// Render canonical `outer-meta.json` matching `parse_tiling2_pinned_meta`
+  /// and Lean `StarkShrinker.parseTiling2PinnedMeta`.
+  pub fn render_pinned_meta_json(&self) -> Result<String, String> {
+    let hop_pins_json: Vec<serde_json::Value> = self
+      .hop_pins
+      .iter()
+      .map(|hp| {
+        let shape_json = hp.tiling2_claim_shape.as_ref().map(|cs| {
+          serde_json::json!({
+            "shard_width": cs.shard_width,
+            "request_template": cs.request_template,
+          })
+        });
+        serde_json::json!({
+          "vk_digest": hex_digest(&hp.vk_digest),
+          "entry_call_channel": hp.entry_call_channel,
+          "entry_fn_index": hp.entry_fn_index,
+          "tiling2_claim_shape": shape_json,
+        })
+      })
+      .collect();
+    let doc = serde_json::json!({
+      "entrypoint": self.entrypoint.name(),
+      "shard_width": self.claim_shape.shard_width,
+      "request_template": self.claim_shape.request_template,
+      "hop_pins": hop_pins_json,
+    });
+    serde_json::to_string_pretty(&doc)
+      .map(|s| format!("{s}\n"))
+      .map_err(|e| format!("serialize tiling2 pinned metadata JSON: {e}"))
+  }
+}
+
+/// Derive the `tools/formal-aiur.keys` `lean-tiling2-v1` pin lines, compact
+/// outer verifying keys (`outer-*.vk`), and canonical `outer-meta.json` for a
+/// `1..=MAX_AIUR_HOPS`-hop chain without proving.
+pub fn derive_tiling2_chain_artifacts(
+  intermediate_hops: &[IntermediateHopSpec<'_>],
+  outer: Tiling2ArtifactSet<'_>,
+  options: &AiurShrinkerOptions,
+  device: Option<i32>,
+) -> Result<Tiling2ChainArtifacts, String> {
+  let hops = u8::try_from(intermediate_hops.len() + 1)
+    .ok()
+    .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+    .ok_or_else(|| {
+      format!(
+        "unsupported tiling2 hop count {} (expected 1..={MAX_AIUR_HOPS})",
+        intermediate_hops.len() + 1
+      )
+    })?;
+  let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
+  for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
+    if let Some(t2) = &spec.tiling2 {
+      if spec.exporter.is_some() || spec.layout.is_some() {
+        return Err(format!(
+          "hop {}: tiling2 intermediate hop does not accept wide layout or WideExporter",
+          hop_idx + 1
+        ));
+      }
+      let layout = Tiling2Layout::parse(t2.layout_json)?;
+      verify_tiling2_artifact_pin(&layout, spec.package)?;
+      let fixed =
+        Tiling2FixedMatrices::load(&layout, t2.fixed_bin, t2.tables_bin)?;
+      let pkg = Package::decode(spec.package)?;
+      let (_, _, program, _) = load_program_and_plan(pkg)?;
+      let entrypoint = AiurEntrypoint::detect(&program)?;
+      if !entrypoint.is_statement_root() {
+        return Err(format!(
+          "hop {}: tiling2 intermediate hop requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+          hop_idx + 1,
+          entrypoint.name()
+        ));
+      }
+      let hop_spill = resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        options.enforce_security_floor && t2.params.log_blowup >= 4,
+      )?;
+      let prover_cache_dir = if device.is_some() {
+        resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+      } else {
+        None
+      };
+      let backend_cfg = Tiling2OuterConfig {
+        mode: ShrinkMode::Stark128,
+        params: t2.params,
+        lookup_group_size: t2.lookup_group_size,
+        device,
+        spill_dir: hop_spill,
+        prover_cache_dir,
+        keep_prover_key: device.is_some(),
+        enforce_security_floor: options.enforce_security_floor,
+        stage_1_pinning: true,
+      };
+      let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+      let claim_shape = backend.layout().claim_shape()?;
+      let vk_bytes = backend.verifying_key_bytes()?;
+      let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
+      hop_pins.push(HopPin::tiling2(vk_digest, claim_shape));
+      drop(backend);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    } else {
+      let wrapper =
+        build_wide_intermediate_wrapper(spec, hop_idx, device, None)?;
+      hop_pins.push(HopPin::from_wrapper(&wrapper)?);
+      drop(wrapper);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+    }
+  }
+
+  let outer_layout = Tiling2Layout::parse(outer.layout_json)?;
+  verify_tiling2_artifact_pin(&outer_layout, outer.outer_package)?;
+  let outer_pkg = Package::decode(outer.outer_package)?;
+  let (_, _, outer_program, _) = load_program_and_plan(outer_pkg)?;
+  let entrypoint = AiurEntrypoint::detect(&outer_program)?;
+  if hops >= 2 && !entrypoint.is_statement_root() {
+    return Err(format!(
+      "{hops}-hop tiling2 shrinker requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+      entrypoint.name()
+    ));
+  }
+  drop(outer_program);
+
+  let mut pin_entries = Vec::with_capacity(AIUR_PROFILES.len());
+  let mut outer_vks = Vec::with_capacity(AIUR_PROFILES.len());
+  let mut outer_claim_shape: Option<Tiling2ClaimShape> = None;
+  let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+  for (mode, params) in AIUR_PROFILES {
+    let layout = Tiling2Layout::parse(outer.layout_json)?;
+    let fixed =
+      Tiling2FixedMatrices::load(&layout, outer.fixed_bin, outer.tables_bin)?;
+    let spill_dir = resolve_effective_spill_dir(
+      options.spill_dir.as_deref(),
+      options.enforce_security_floor && params.log_blowup >= 4,
+    )?;
+    let prover_cache_dir = if device.is_some() {
+      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+    } else {
+      None
+    };
+    let backend_cfg = Tiling2OuterConfig {
+      mode,
+      params,
+      lookup_group_size: options.lookup_group_size,
+      device,
+      spill_dir,
+      prover_cache_dir,
+      keep_prover_key: device.is_some(),
+      enforce_security_floor: options.enforce_security_floor,
+      stage_1_pinning: false,
+    };
+    let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+    let claim_shape = backend.layout().claim_shape()?;
+    let (entry_call_channel, entry_function_index) =
+      claim_shape.entry_header_words();
+    let prep_roots = backend.preprocessed_roots();
+    let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+      &AiurVkPreimage {
+        mode,
+        params,
+        hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy: AiurKeyPolicy::Pinned,
+        zk_randomizer_width: backend.zk_randomizer_width(),
+        min_log_degree: backend.min_log_degree(),
+        entry_call_channel,
+        entry_function_index,
+        hop1_pin: hop1_pin.as_ref(),
+        system_vk_digest: &backend.vk_digest(),
+        preprocessed_roots: prep_roots.as_deref(),
+      },
+      &hop_pins,
+      Some((entrypoint, &claim_shape)),
+    )?;
+    if outer_claim_shape.is_none() {
+      outer_claim_shape = Some(claim_shape);
+    }
+    pin_entries.push(AiurPin::tiling2(mode, params, hops, vk_digest));
+    outer_vks.push((mode, params, backend.verifying_key_bytes()?));
+    drop(backend);
+    #[cfg(feature = "cuda")]
+    multi_stark::cuda::release_device_memory();
+  }
+  let claim_shape =
+    outer_claim_shape.ok_or("AIUR_PROFILES must be non-empty")?;
+  Ok(Tiling2ChainArtifacts {
+    hops,
+    pins: AiurPins::new(pin_entries)?,
+    entrypoint,
+    claim_shape,
+    hop_pins,
+    outer_vks,
+  })
+}
+
+/// End-to-end `1..=MAX_AIUR_HOPS`-hop `LeanTiling2V1` shrink:
+/// 1. Executes each intermediate hop in `intermediate_hops`
+///    (`0..=MAX_AIUR_HOPS - 1` hops), deriving its [`HopPin`], proving the
+///    normalized `BatchProof` via streaming `prove_stage_1_streaming` with
+///    optional disk spill (`--spill-dir` / `IX_SHRINK_SPILL_DIR`), and
 ///    immediately dropping the hop's prover key and releasing CUDA VRAM.
 /// 2. Proves the final outer `LeanTiling2V1` hop (Option B 4-circuit mixed
 ///    compact or Option C 1-circuit `SingleCircuit`, `v6` or `v6-zk`,
@@ -3582,47 +3994,122 @@ pub fn shrink_aiur_nhop_tiling2(
 
   for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
     let t_hop = Instant::now();
+    if let Some(t2) = &spec.tiling2 {
+      if spec.exporter.is_some() || spec.layout.is_some() {
+        return Err(format!(
+          "hop {}: tiling2 intermediate hop does not accept wide layout or WideExporter",
+          hop_idx + 1
+        ));
+      }
+      let hop_spill = resolve_effective_spill_dir(
+        config.options.spill_dir.as_deref(),
+        config.options.enforce_security_floor && t2.params.log_blowup >= 4,
+      )?;
+      let layout = Tiling2Layout::parse(t2.layout_json)?;
+      verify_tiling2_artifact_pin(&layout, spec.package)?;
+      let fixed =
+        Tiling2FixedMatrices::load(&layout, t2.fixed_bin, t2.tables_bin)?;
+      let pkg = Package::decode(spec.package)?;
+      let (_, _, program, plan) = load_program_and_plan(pkg)?;
+      let entrypoint = AiurEntrypoint::detect(&program)?;
+      if !entrypoint.is_statement_root() {
+        return Err(format!(
+          "hop {}: tiling2 intermediate hop requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+          hop_idx + 1,
+          entrypoint.name()
+        ));
+      }
+      let backend_cfg = Tiling2OuterConfig {
+        mode: ShrinkMode::Stark128,
+        params: t2.params,
+        lookup_group_size: t2.lookup_group_size,
+        device: config.device,
+        spill_dir: hop_spill,
+        prover_cache_dir: resolve_effective_prover_cache_dir(
+          config.options.prover_cache_dir.as_deref(),
+        ),
+        keep_prover_key: true,
+        enforce_security_floor: config.options.enforce_security_floor,
+        stage_1_pinning: true,
+      };
+      let mut backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+      let claim_shape = backend.layout().claim_shape()?;
+      let vk_bytes = backend.verifying_key_bytes()?;
+      let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
+      let pin = HopPin::tiling2(vk_digest, claim_shape.clone());
+      let prev_claims_digest = *blake3::hash(&cur_claims).as_bytes();
+      let args = entrypoint.args(&cur_key_digest, &prev_claims_digest);
+      let advice = stark_verifier::advice(
+        program.field(),
+        &cur_key,
+        &cur_claims,
+        &cur_proof,
+      )?;
+      let prepared = stark_verifier::prepare_advice(&program, &advice)?;
+      let record = config
+        .options
+        .native_execute
+        .and_then(|hook| {
+          (hook.0)(&program, &prepared, entrypoint.name(), args.clone())
+        })
+        .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
+        .map_err(|e| {
+          format!(
+            "hop {} tiling2 execution (`{}`) failed: {e}",
+            hop_idx + 1,
+            entrypoint.name()
+          )
+        })?;
+      if !record.output.is_empty() {
+        return Err(format!(
+          "hop {} tiling2 execution returned a non-unit value",
+          hop_idx + 1
+        ));
+      }
+      let public_args = plan.public_args(&record, entrypoint.name(), &args)?;
+      let wide_claim =
+        plan.public_claim(entrypoint.name(), &public_args, &record.output)?;
+      let trace = plan.generate(&record, entrypoint.name(), &args, false)?;
+      let (packed_traces, packed_claims) =
+        backend.pack_witness(&plan, &record, &trace, &wide_claim)?;
+      drop(trace);
+      drop(record);
+      let expected_narrow_claims = claim_shape.encode_claims(&args)?;
+      if packed_claims != expected_narrow_claims {
+        return Err(format!(
+          "hop {} tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape",
+          hop_idx + 1
+        ));
+      }
+      let (narrow_claims, batch, _) =
+        backend.prove_batch_packed(packed_traces, packed_claims, true)?;
+      prev_hops_ms += t_hop.elapsed().as_secs_f64() * 1000.0;
+
+      cur_key_digest = vk_digest;
+      cur_key = vk_bytes;
+      cur_claims = stark_verifier::claims_bytes(&narrow_claims);
+      cur_proof = batch.to_bytes().map_err(|e| {
+        format!("hop {} tiling2 proof serialization failed: {e}", hop_idx + 1)
+      })?;
+      cur_shape = crate::params::OUTER_SHAPE_LIMITS;
+      hop_pins.push(pin);
+
+      drop(backend);
+      drop(plan);
+      drop(program);
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+      continue;
+    }
+
     let hop_log_blowup =
       spec.outer_fri.map_or(spec.params.log_blowup, |f| f.log_blowup);
     let hop_spill = resolve_effective_spill_dir(
       config.options.spill_dir.as_deref(),
       config.options.enforce_security_floor && hop_log_blowup >= 4,
     )?;
-    let wrapper = if let Some(outer_fri) = spec.outer_fri {
-      outer_fri.check_pinned().map_err(|e| {
-        format!(
-          "hop {}: multi-arity pinned intermediate hop rejected: {e}",
-          hop_idx + 1
-        )
-      })?;
-      if spec.exporter.is_some() {
-        return Err(format!(
-          "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",
-          hop_idx + 1
-        ));
-      }
-      let w = Wrapper::new_with_fri(
-        Package::decode(spec.package)?,
-        outer_fri.commitment(),
-        outer_fri.fri(),
-        crate::params::OUTER_SHAPE_LIMITS,
-        config.device,
-      )?
-      .with_spill_dir(hop_spill)?;
-      if let Some(layout) = spec.layout {
-        w.validate_layout(layout)?;
-      }
-      w
-    } else {
-      build_hop1_wrapper(
-        Package::decode(spec.package)?,
-        spec.params,
-        spec.layout,
-        config.device,
-        spec.exporter,
-      )?
-      .with_spill_dir(hop_spill)?
-    };
+    let wrapper =
+      build_wide_intermediate_wrapper(spec, hop_idx, config.device, hop_spill)?;
     let pin = HopPin::from_wrapper(&wrapper)?;
     let input = compress_wrap::Input::from_bytes_with_shape(
       &cur_key,
@@ -3633,7 +4120,10 @@ pub fn shrink_aiur_nhop_tiling2(
     )
     .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
     let executed = wrapper
-      .execute(&input)
+      .execute_with_hook(
+        &input,
+        config.options.native_execute.map(|hook| hook.0),
+      )
       .map_err(|e| format!("hop {} execution failed: {e}", hop_idx + 1))?;
     let chosen_layout = match spec.layout {
       Some(l) => l.clone(),
@@ -3831,7 +4321,7 @@ impl AiurTiling2Verifier {
         lookup_group_size: options.lookup_group_size,
         device: None,
         spill_dir: None,
-        prover_cache_dir: options.prover_cache_dir.clone(),
+        prover_cache_dir: None,
         keep_prover_key: false,
         enforce_security_floor: options.enforce_security_floor,
         stage_1_pinning: false,
@@ -6995,5 +7485,36 @@ mod tests {
       err.contains("leaves preprocessed circuit 0 inactive"),
       "unexpected zk error: {err}"
     );
+  }
+
+  #[test]
+  fn resolve_prover_cache_honors_disable_tokens_and_alias() {
+    for off in ["0", "off", "NONE", "False", "  "] {
+      assert_eq!(
+        resolve_prover_cache_from(Some(Path::new(off)), None, None),
+        None
+      );
+    }
+    assert_eq!(
+      resolve_prover_cache_from(
+        Some(Path::new("/tmp/explicit")),
+        Some("0"),
+        Some("/tmp/alias")
+      ),
+      Some(PathBuf::from("/tmp/explicit"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("0"), Some("/tmp/alias")),
+      None
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("/tmp/primary"), Some("/tmp/alias")),
+      Some(PathBuf::from("/tmp/primary"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("  "), Some("/tmp/alias")),
+      Some(PathBuf::from("/tmp/alias"))
+    );
+    assert_eq!(resolve_prover_cache_from(None, None, Some("off")), None);
   }
 }

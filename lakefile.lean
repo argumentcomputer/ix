@@ -80,10 +80,14 @@ section FFI
 def enabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
-/-- Whether compiled formal CUDA trace writers are enabled
-(`IX_FORMAL_COMPILED_TRACE=1`). -/
-def formalCompiledTraceEnabled : IO Bool :=
-  return (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
+/-- Whether compiled formal CUDA trace writers are enabled: explicit
+`IX_FORMAL_COMPILED_TRACE=1`, or implied by `IX_CUDA=1` unless
+`IX_FORMAL_COMPILED_TRACE=0`. -/
+def formalCompiledTraceEnabled : IO Bool := do
+  match ← IO.getEnv "IX_FORMAL_COMPILED_TRACE" with
+  | some "0" | some "false" | some "no" => return false
+  | some "1" | some "true" | some "yes" => return true
+  | _ => enabled "IX_CUDA"
 
 /-- Whether the Rust archives are built with CUDA: IX_CUDA, or
 IX_FORMAL_COMPILED_TRACE=1, which implies it. -/
@@ -214,7 +218,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -414,6 +418,16 @@ input_file ixvmCPin where
 whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
   needs := #[formalAiurKeys, ixvmCPin]
+
+/-- The committed outer-VK and metadata digest manifest for pinned multi-hop
+`lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
+input_file formalTiling2Keys where
+  path := "tools/ep1-tiling2/manifest.json"
+  text := true
+
+/-- The `lean-tiling2-v1` outer manifest, embedded in `FormalTiling2Keys`. -/
+lean_lib FormalTiling2Keys where
+  needs := #[formalTiling2Keys]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not

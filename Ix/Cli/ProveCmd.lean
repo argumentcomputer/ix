@@ -3,6 +3,7 @@ public import Cli
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CompressCmd
+public import Ix.TracingTexray
 
 /-!
   `ix prove`: generate a STARK proof against an `Ix.Claim`. Mirrors
@@ -24,6 +25,22 @@ namespace Ix.Cli.ProveCmd
 private def nonAggregateFlags : Array String :=
   #["shards-only", "assume-binding", "keep-going", "claim", "cells"]
 
+/-- Install the texray subscriber when `IX_TEXRAY=1` or `IX_TEXRAY_JSON` is
+    set; a no-op when neither is configured. -/
+private def initTexray : IO Unit := do
+  let streaming ← TracingTexray.enabled
+  let jsonPath? ← match ← IO.getEnv "IX_TEXRAY_JSON" with
+    | some path => pure (if path.isEmpty then none else some path)
+    | none => pure none
+  if !streaming && jsonPath?.isNone then return
+  TracingTexray.init {
+    namePrefixes := "aiur/,stark/,cuda/"
+    trackRam := streaming
+    streaming := streaming
+  }
+  if let some path := jsonPath? then
+    TracingTexray.jsonSink path
+
 def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
   try
     FormalAiur.rejectIxvmACompiledConflict p
@@ -40,6 +57,12 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
       if p.hasFlag flag then
         IO.eprintln s!"--{flag} cannot be combined with --aggregate, --lanes or --compress"
         return 1
+    if p.hasFlag "no-assume-binding" && p.hasFlag "binding-proof" then
+      IO.eprintln "--no-assume-binding cannot be combined with --binding-proof"
+      return 1
+  else if p.hasFlag "no-assume-binding" then
+    IO.eprintln "--no-assume-binding requires --aggregate, --lanes or --compress"
+    return 1
   let ixePath : Option String := (p.flag? "ixe").map (·.as! String)
   -- Compression continues from a whole environment's aggregate root. The
   -- controller discharges `--assume-binding` at the root before it is wrapped.
@@ -53,21 +76,34 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
       match Ix.Cli.CompressCmd.finalOf output with
       | .error e => IO.eprintln s!"--compress: {e}"; return 1
       | .ok zk =>
+        let compact ← Ix.Cli.CompressCmd.resolveCompact p
         let opts : Ix.Cli.CompressCmd.Options :=
-          { stark := some zk, devKeys := p.hasFlag "dev-keys" }
+          { stark := some zk
+            compact
+            devKeys := p.hasFlag "dev-keys"
+            spillDir := (p.flag? "spill-dir").map (·.as! String)
+            oneHop := p.hasFlag "1hop"
+            tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String) }
         try
-          IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
+          let setup ← Ix.Cli.CompressCmd.preflight p opts
+          Ix.Cli.CompressCmd.checkTiling2Bundle opts
+          IO.eprintln s!"Compression will use {setup}."
           pure (some opts)
         catch e => IO.eprintln s!"--compress: {e}"; return 1
+  if compress?.isNone then
+    for flag in #["compact", "balanced", "spill-dir", "1hop", "tiling2-bundle"] do
+      if p.hasFlag flag then
+        IO.eprintln s!"--{flag} requires --compress stark or --compress stark-zk"; return 1
   try
     FormalAiur.checkDevKeysIxvmGuard p (allowOuterDevKeys := compress?.isSome)
   catch e =>
     IO.eprintln s!"{e}"; return 1
+  initTexray
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
-    let onRoot : Address → IO Unit := match compress? with
-      | none => fun _ => pure ()
-      | some opts => fun addr => do
-        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts))
+    let onRoot : Address → FormalAggregate.VerifyContext → IO Unit := match compress? with
+      | none => fun _ _ => pure ()
+      | some opts => fun addr vctx => do
+        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts (some vctx)))
     FormalAggregate.runPipeline p onRoot
   else
     FormalAiur.run p true
@@ -115,7 +151,8 @@ def proveCmd : Cli.Cmd := `[Cli|
     "shards" : String;  "With --ixes and no --shard: prove only these leaves — `K`, `a-b`, or a comma list of those — in one process (one env load); every other leaf is carried over unchanged by --out-ixes."
     "shards-only";      "With --ixe and --ixes: prove each shard's claim and stop. This is the default; the flag makes it explicit and rejects --aggregate, --lanes and --compress."
     "out-ixes" : String; "Write the partition this run actually proved — splits included — as a `.ixes` manifest to this path: the manifest `ix verify --ixes` checks these proofs against, and the one the next run of this env should start from. Skipped if any shard failed."
-    "binding-proof" : String; "With --lanes, --aggregate or --compress: a proof of the `binding` claim for the env's role binding (`ix prove-binding`), as a file or store address. Every claim then assumes its binding instead of validating it, and the controller discharges that condition once, at the root and before the root is wrapped, so the binding's roles are validated once per aggregate rather than in every claim."
+    "binding-proof" : String; "With --lanes, --aggregate or --compress: a proof of the `binding` claim for the env's role binding (`ix prove-binding`), as a file or store address. Every claim then assumes its binding instead of validating it, and the controller discharges that condition once, at the root and before the root is wrapped, so the binding's roles are validated once per aggregate rather than in every claim. Multi-shard aggregates with ≥8 shards without --binding-proof or --no-assume-binding prove or reuse this automatically."
+    "no-assume-binding"; "With --lanes, --aggregate or --compress: validate the environment's role binding inside every shard proof instead of automatically proving or reusing a single binding proof and discharging it at the aggregate root (default for ≥8 shards)."
     "assume-binding";  "With --ixes: prove each shard's claim assuming the env's role binding meets the specifications (validator 4) instead of validating its roles in every shard proof. With --lanes, --aggregate or --compress it requires --binding-proof, which discharges the assumption at the root; otherwise `ix aggregate --binding-proof` discharges it, and `ix verify --binding-proof` checks the claims beside a proof of the binding claim."
     "exec-only";        "Execute each shard and measure its projected prover peak, splitting over-budget shards as usual, but never start a STARK. The cheap way to audit a partition's split behavior at scale."
     "trace-shards";     "With --shards-only, --shard or --shards (always on when aggregating): prove an over-budget shard as a batch of trace shards that each fit --max-ram, from one execution, instead of cutting it into parts; a shard no trace-shard count can fit stops the run rather than being cut. With --exec-only, reports the planned shard count and the heaviest shard's projected peak without proving."
@@ -126,6 +163,11 @@ def proveCmd : Cli.Cmd := `[Cli|
     "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
     "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
     "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark` (v6) or `stark-zk` (hiding v6-zk; `stark-128` and `stark-128-zk` are accepted as aliases), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root, a legacy pairing endpoint not supported in production."
+    "compact"; "With --compress stark / stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8), the default; overrides IX_AIUR_SHRINK_FAST_POW."
+    "balanced"; "With --compress stark / stark-zk: use COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8) instead of the default ULTRA_COMPACT_400KB_ZK."
+    "spill-dir" : String; "With --compress stark / stark-zk: directory for disk-backed LDE matrix spilling (overrides IX_SHRINK_SPILL_DIR)."
+    "1hop"; "With --compress stark / stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB) instead of the default multi-hop lean-tiling2-v1 shrinker (~400 KiB)."
+    "tiling2-bundle" : String; "With --compress stark / stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and .lake/aiur/tiling2-4hop)."
     "dev-keys"; "With --compress (unpinned development shrinker keys, as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result) or with an explicit custom compiled IxVM-C override (--ixvm-compiled, --aiur-artifact, or non-pinned IX_IXVM_COMPILED_ARTIFACT). Bare --dev-keys cannot bypass the committed ixvm-c pin and is unsupported with --ixvm-a (not production-secure)."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 

@@ -121,6 +121,7 @@ private def recursionNodupText (prog : Program MultiStark.F)
 
 elab "#recursion_nodup" : command => do
   let b3Targets : List (String × String) := [
+    ("Blake3::take_block", "MultiStarkSource.Aggregate.Blake3.take_block"),
     ("Blake3::finish", "MultiStarkSource.Aggregate.Blake3.finish"),
     ("Blake3::compress_chunks", "MultiStarkSource.Aggregate.Blake3.compress_chunks"),
     ("Blake3::compress_block", "MultiStarkSource.Aggregate.Blake3.compress_block"),
@@ -1472,10 +1473,12 @@ theorem subClosed_narrow_of_rec {types : Types} {e : Generic.Expr F}
 
 /-! ## Shared function correspondence `NarrowRec ↔ Recursion` (O(N), zero AST `BEq`) -/
 
-/-- A function of `NarrowRec` is either excluded or agrees in `(name, typeParams, params, body)`
-with a function in `MultiStarkSource.Recursion.functions`. -/
+/-- A function of `NarrowRec` is either excluded, semantically overridden (`blake3Overrides`),
+or agrees in `(name, typeParams, params, body)` with a function in
+`MultiStarkSource.Recursion.functions`. -/
 def FnSharedWithRec (f : Generic.Function F) : Prop :=
   f.name ∈ NarrowRecElab.narrowExcluded ∨
+  f.name ∈ NarrowRecElab.blake3Overrides ∨
   ∃ r ∈ MultiStarkSource.Recursion.functions,
     f.name = r.name ∧ f.typeParams = r.typeParams ∧ f.params = r.params ∧ f.body = r.body
 
@@ -1484,12 +1487,17 @@ theorem fnShared_of_mem {f r : Generic.Function F}
     (hn : f.name = r.name) (htp : f.typeParams = r.typeParams)
     (hp : f.params = r.params) (hb : f.body = r.body) :
     FnSharedWithRec f :=
-  .inr ⟨r, hr, hn, htp, hp, hb⟩
+  .inr (.inr ⟨r, hr, hn, htp, hp, hb⟩)
 
 theorem fnShared_of_excluded {f : Generic.Function F} {s : String}
     (hs : s ∈ NarrowRecElab.narrowExcluded) (hn : f.name = s) :
     FnSharedWithRec f :=
   .inl (hn ▸ hs)
+
+theorem fnShared_of_override {f : Generic.Function F} {s : String}
+    (hs : s ∈ NarrowRecElab.blake3Overrides) (hn : f.name = s) :
+    FnSharedWithRec f :=
+  .inr (.inl (hn ▸ hs))
 
 end Refine.Outer
 
@@ -1512,9 +1520,14 @@ elab "#narrow_shared_facts" : command => do
   for s in narrowExcluded do
     exIdx := exIdx.insert s eidx
     eidx := eidx + 1
+  let mut ovIdx : Std.HashMap String Nat := {}
+  let mut oidx := 0
+  for s in blake3Overrides do
+    ovIdx := ovIdx.insert s oidx
+    oidx := oidx + 1
   let mut missing : List String := []
   for f in nFns do
-    if !exIdx.contains f.name then
+    if !exIdx.contains f.name && !ovIdx.contains f.name then
       match rIdx[f.name]? with
       | none => missing := missing ++ [s!"{f.name} (not in Recursion)"]
       | some k =>
@@ -1531,6 +1544,7 @@ elab "#narrow_shared_facts" : command => do
   let pred := mkConst ``Refine.Outer.FnSharedWithRec
   let recFnsConst := mkConst ``MultiStarkSource.Recursion.functions
   let exListConst := mkConst ``Refine.Outer.NarrowRecElab.narrowExcluded
+  let ovListConst := mkConst ``Refine.Outer.NarrowRecElab.blake3Overrides
   let mkArr (a b : Lean.Expr) : Lean.Expr := Lean.Expr.forallE `_ a b .default
   let mkMem (ty listTy listVal x : Lean.Expr) : Lean.Expr :=
     mkAppN (mkConst ``Membership.mem [0, 0])
@@ -1550,6 +1564,11 @@ elab "#narrow_shared_facts" : command => do
   for i in [0:exConsts.size] do
     let j := exConsts.size - 1 - i
     exSuf := exSuf.set! j (mkApp3 (mkConst ``List.cons [0]) strType exConsts[j]! exSuf[j + 1]!)
+  let ovConsts : Array Lean.Expr := blake3Overrides.toArray.map fun s => Lean.toExpr s
+  let mut ovSuf : Array Lean.Expr := Array.replicate (ovConsts.size + 1) (mkApp (mkConst ``List.nil [0]) strType)
+  for i in [0:ovConsts.size] do
+    let j := ovConsts.size - 1 - i
+    ovSuf := ovSuf.set! j (mkApp3 (mkConst ``List.cons [0]) strType ovConsts[j]! ovSuf[j + 1]!)
   let proofVal : Lean.Expr ← liftTermElabM do
     let rec buildRecLets (i : Nat) (curH : Lean.Expr) (rMems : Array Lean.Expr) :
         MetaM Lean.Expr := do
@@ -1591,34 +1610,65 @@ elab "#narrow_shared_facts" : command => do
               let body ← buildExLets (j + 1) nextE (eMems.push memS)
               Meta.mkLetFVars #[p] body
           else
-            let mut tailList := mkApp (mkConst ``List.nil [0]) fnType
-            let mut tailProof := mkApp2 (mkConst ``Refine.Outer.forall_mem_nil_intro) fnType pred
-            for f in nFns.reverse do
-              let fConst := mkConst (MultiStarkSource.Elab.functionName `Refine.Outer.NarrowRec f.name)
-              let fProof : Lean.Expr :=
-                match exIdx[f.name]? with
-                | some ej =>
-                  let sExpr := exConsts[ej]!
-                  mkAppN (mkConst ``Refine.Outer.fnShared_of_excluded)
-                    #[fConst, sExpr, eMems[ej]!,
-                      mkApp2 (mkConst ``Eq.refl [1]) strType sExpr]
-                | none =>
-                  let rk := rIdx[f.name]!
-                  let rConst := rConsts[rk]!
-                  mkAppN (mkConst ``Refine.Outer.fnShared_of_mem)
-                    #[fConst, rConst, rMems[rk]!,
-                      mkApp2 (mkConst ``Eq.refl [1]) strType (mkProj ``Aiur.Generic.Function 0 rConst),
-                      mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) strType)
-                        (mkProj ``Aiur.Generic.Function 1 rConst),
-                      mkApp2 (mkConst ``Eq.refl [1])
-                        (mkApp (mkConst ``List [0]) (mkApp2 (mkConst ``Prod [0, 0]) strType (mkConst ``Aiur.Generic.Ty)))
-                        (mkProj ``Aiur.Generic.Function 2 rConst),
-                      mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Aiur.Generic.Expr) fieldType)
-                        (mkProj ``Aiur.Generic.Function 4 rConst)]
-              tailProof := mkAppN (mkConst ``Refine.Outer.forall_mem_cons_intro)
-                #[fnType, pred, fConst, tailList, fProof, tailProof]
-              tailList := mkApp3 (mkConst ``List.cons [0]) fnType fConst tailList
-            return tailProof
+            let rec buildOvLets (k : Nat) (curO : Lean.Expr) (oMems : Array Lean.Expr) :
+                MetaM Lean.Expr := do
+              if h'' : k < ovConsts.size then
+                let s := ovConsts[k]
+                let tail := ovSuf[k + 1]!
+                let stepVal := mkAppN (mkConst ``Refine.Outer.mem_step)
+                  #[strType, s, tail, ovListConst, curO]
+                let stepTy := mkApp2 (mkConst ``And)
+                  (mkMem strType strListType ovListConst s)
+                  (mkAllMem strType strListType tail ovListConst)
+                Meta.withLetDecl (`op ++ Name.mkNum .anonymous k) stepTy stepVal fun p => do
+                  let memS := mkAppN (mkConst ``And.left)
+                    #[mkMem strType strListType ovListConst s,
+                      mkAllMem strType strListType tail ovListConst, p]
+                  let nextO := mkAppN (mkConst ``And.right)
+                    #[mkMem strType strListType ovListConst s,
+                      mkAllMem strType strListType tail ovListConst, p]
+                  let body ← buildOvLets (k + 1) nextO (oMems.push memS)
+                  Meta.mkLetFVars #[p] body
+              else
+                let mut tailList := mkApp (mkConst ``List.nil [0]) fnType
+                let mut tailProof := mkApp2 (mkConst ``Refine.Outer.forall_mem_nil_intro) fnType pred
+                for f in nFns.reverse do
+                  let fConst := mkConst (MultiStarkSource.Elab.functionName `Refine.Outer.NarrowRec f.name)
+                  let fProof : Lean.Expr :=
+                    match exIdx[f.name]? with
+                    | some ej =>
+                      let sExpr := exConsts[ej]!
+                      mkAppN (mkConst ``Refine.Outer.fnShared_of_excluded)
+                        #[fConst, sExpr, eMems[ej]!,
+                          mkApp2 (mkConst ``Eq.refl [1]) strType sExpr]
+                    | none =>
+                      match ovIdx[f.name]? with
+                      | some oj =>
+                        let sExpr := ovConsts[oj]!
+                        mkAppN (mkConst ``Refine.Outer.fnShared_of_override)
+                          #[fConst, sExpr, oMems[oj]!,
+                            mkApp2 (mkConst ``Eq.refl [1]) strType sExpr]
+                      | none =>
+                        let rk := rIdx[f.name]!
+                        let rConst := rConsts[rk]!
+                        mkAppN (mkConst ``Refine.Outer.fnShared_of_mem)
+                          #[fConst, rConst, rMems[rk]!,
+                            mkApp2 (mkConst ``Eq.refl [1]) strType (mkProj ``Aiur.Generic.Function 0 rConst),
+                            mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) strType)
+                              (mkProj ``Aiur.Generic.Function 1 rConst),
+                            mkApp2 (mkConst ``Eq.refl [1])
+                              (mkApp (mkConst ``List [0]) (mkApp2 (mkConst ``Prod [0, 0]) strType (mkConst ``Aiur.Generic.Ty)))
+                              (mkProj ``Aiur.Generic.Function 2 rConst),
+                            mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Aiur.Generic.Expr) fieldType)
+                              (mkProj ``Aiur.Generic.Function 4 rConst)]
+                  tailProof := mkAppN (mkConst ``Refine.Outer.forall_mem_cons_intro)
+                    #[fnType, pred, fConst, tailList, fProof, tailProof]
+                  tailList := mkApp3 (mkConst ``List.cons [0]) fnType fConst tailList
+                return tailProof
+            let ovId := Lean.Expr.lam `x strType
+              (Lean.Expr.lam `hx (mkMem strType strListType ovListConst (mkBVar 0)) (mkBVar 0) .default)
+              .default
+            buildOvLets 0 ovId #[]
         let exId := Lean.Expr.lam `x strType
           (Lean.Expr.lam `hx (mkMem strType strListType exListConst (mkBVar 0)) (mkBVar 0) .default)
           .default
@@ -1674,6 +1724,7 @@ private theorem findFunction?_of_mem' {p : Generic.Program F}
 
 private def narrowFnExprOk (f : Generic.Function F) : Bool :=
   NarrowRecElab.narrowExcluded.contains f.name ||
+    NarrowRecElab.blake3Overrides.contains f.name ||
     narrowFastExprOk narrowGlobalTrie narrowExcludedTrie f.body
 
 private theorem list_all_take_drop {α : Type} {p : α → Bool} {l : List α} {k : Nat}
@@ -1769,112 +1820,127 @@ decreasing_by
   all_goals simp_wf
   all_goals have := List.sizeOf_lt_of_mem hv; omega
 
-/-- **One-way sub-world embedding `NarrowRec.W → MultiStarkSource.Aggregate.W`** on all shared
-functions (`IsNarrowShared`), factored through `MultiStarkSource.Recursion.W` via
-`rec_to_aggr_subWorld`. -/
-theorem narrow_to_aggr_subWorld :
-    SubWorld NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared := by
-  have hFuncToRec : ∀ name sf, IsNarrowShared name →
-      NarrowRec.program.sourceFunction? name = some sf →
-      MultiStarkSource.Recursion.program.sourceFunction? name = some sf ∧
-        ∃ f ∈ NarrowRec.functions, f.name ∉ NarrowRecElab.narrowExcluded ∧ f.body = sf.body := by
-    intro name sf hS h1
-    simp only [Generic.Program.sourceFunction?, bind, Option.bind] at h1 ⊢
-    cases hsym : (Instance.ofSymbol name).toOption with
-    | none => simp [hsym] at h1
-    | some key =>
-      simp only [IsNarrowShared, hsym] at hS
-      simp only [hsym] at h1 ⊢
-      cases hff : NarrowRec.program.findFunction? key.name with
-      | none => simp [hff] at h1
-      | some f =>
-        have hmem : f ∈ NarrowRec.functions := List.mem_of_find?_eq_some hff
-        have hfName : f.name = key.name := by simpa using List.find?_some hff
-        have hNotEx : f.name ∉ NarrowRecElab.narrowExcluded := by rw [hfName]; exact hS
-        have hSh := (narrow_shared_with_rec f hmem).resolve_left hNotEx
-        obtain ⟨r, hrMem, hfn, hftp, hfp, hfb⟩ := hSh
-        have hffR : MultiStarkSource.Recursion.program.findFunction? key.name = some r := by
-          rw [← hfName, hfn]
-          exact findFunction?_of_mem' NarrowRec.recFunctionNames_nodup hrMem
-        simp only [hff, hffR, ← hftp, ← hfp, ← hfb] at h1 ⊢
-        cases hargs : (arguments f.typeParams key.types).toOption with
-        | none => simp [hargs] at h1
-        | some types =>
-          simp only [hargs] at h1 ⊢
-          have hsf : sf = SourceFunction.mk types
-              (List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params) f.body := by
-            simp only [pure, Option.some.injEq] at h1
-            exact h1.symm
-          exact ⟨h1, f, hmem, hNotEx, by rw [hsf]⟩
-  have hPrepToRec : ∀ name, IsNarrowShared name → ∀ args triple,
-      NarrowRec.W.prepare name args = .ok triple →
-      MultiStarkSource.Recursion.W.prepare name args = .ok triple := by
-    intro name hS args triple hprep
-    simp only [NarrowRec.W, MultiStarkSource.Recursion.W, NarrowRec.source,
-      MultiStarkSource.Recursion.source, Source.world, sourceWorld] at hprep ⊢
-    cases h1 : NarrowRec.program.sourceFunction? name with
-    | some sf =>
-      obtain ⟨h2, -⟩ := hFuncToRec name sf hS h1
-      simpa only [h1, h2, NarrowRec.enum_eq_rec] using hprep
-    | none =>
-      rw [h1] at hprep
-      cases hl : lookupMap IxVM.coreTables name args with
-      | error _ => simp [hl, bind, Except.bind] at hprep
-      | ok c =>
-        have hfm : ∃ m ∈ NarrowRec.source.tables.maps, m.name = name := by
-          unfold lookupMap at hl
-          cases hm : IxVM.coreTables.findMap? name with
-          | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
-          | some m =>
-            exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
-        obtain ⟨m, hmMem, rfl⟩ := hfm
-        have hmChk := List.all_eq_true.mp narrow_maps_not_rec m hmMem
-        simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne] at hmChk
-        have hsym : Instance.ofSymbol m.name = .ok ⟨m.name, []⟩ :=
-          Instance.ofSymbol_symbol ⟨m.name, []⟩ (fun _ => head_ne_of_bytes hmChk.1)
-        have hnone := findFunction?_none_of_key_not_mem hmChk.2
-        have h2 : MultiStarkSource.Recursion.program.sourceFunction? m.name = none := by
-          simp [Generic.Program.sourceFunction?, hsym, Except.toOption, hnone]
-        rw [h2]
-        simpa [hl] using hprep
-  refine ⟨?_, ?_, ?_⟩
-  · intro name hS args triple hprep
-    exact rec_to_aggr_subWorld.prepare name (isRecCallee_of_isNarrowShared hS) args triple
-      (hPrepToRec name hS args triple hprep)
-  · intro T c ht
-    exact rec_to_aggr_subWorld.typed T c ht
-  · intro name hS args types locals expr hprep
-    have hRecPrep := hPrepToRec name hS args (types, locals, expr) hprep
-    have hRecClosed := rec_to_aggr_subWorld.closed name (isRecCallee_of_isNarrowShared hS)
-      args types locals expr hRecPrep
-    cases h1 : NarrowRec.program.sourceFunction? name with
-    | some sf =>
-      obtain ⟨rfl, -, rfl⟩ := Source.world_prepare_of_sourceFunction h1 hprep
-      obtain ⟨-, f, hmem, hNotEx, hbodyEq⟩ := hFuncToRec name sf hS h1
-      have hnoAll := List.all_eq_true.mp narrow_exprOk_all f hmem
-      simp only [narrowFnExprOk, Bool.or_eq_true] at hnoAll
-      have hno : narrowFastExprOk narrowGlobalTrie narrowExcludedTrie f.body = true :=
-        hnoAll.resolve_left (fun hc => hNotEx (List.contains_iff_mem.mp hc))
-      rw [← hbodyEq] at hRecClosed ⊢
-      exact subClosed_narrow_of_rec_fast hRecClosed hno
-    | none =>
-      simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1] at hprep
-      cases hl : lookupMap IxVM.coreTables name args with
-      | error _ => simp [hl, bind, Except.bind] at hprep
-      | ok c =>
-        simp [hl, bind, Except.bind, pure, Except.pure] at hprep
-        obtain ⟨rfl, rfl, rfl⟩ := hprep
-        exact subClosed_narrow_of_rec_fast hRecClosed (narrowFastExprOk_constantExpr c)
+/-- The two `Blake3Narrow` functions whose bodies differ from `MultiStarkSource.Recursion`
+and is bridged semantically (`cs' ⊆ cs`): `Blake3::take_block`. -/
+private def IsBlake3Override (name : String) : Prop :=
+  match (Instance.ofSymbol name).toOption with
+  | some k => k.name ∈ NarrowRecElab.blake3Overrides
+  | none => False
 
-/-- Transfer any observed derivation of a shared function (`IsNarrowShared`) from `NarrowRec.W`
-into `MultiStarkSource.Aggregate.W` with identical call trace `cs`. -/
-theorem narrow_to_aggr_obs {name : String} {args : List (SourceValue F)}
-    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (ob : ObsFn NarrowRec.W name args h r h' cs) (hc : IsNarrowShared name) :
-    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
-  ObsFn.transferSub narrow_to_aggr_subWorld ob hc
+private theorem narrow_to_aggr_func_to_rec (name : String) (sf : SourceFunction F)
+    (hS : IsNarrowShared name) (hNO : ¬ IsBlake3Override name)
+    (h1 : NarrowRec.program.sourceFunction? name = some sf) :
+    MultiStarkSource.Recursion.program.sourceFunction? name = some sf ∧
+      ∃ f ∈ NarrowRec.functions,
+        f.name ∉ NarrowRecElab.narrowExcluded ∧
+        f.name ∉ NarrowRecElab.blake3Overrides ∧
+        f.body = sf.body := by
+  simp only [Generic.Program.sourceFunction?, bind, Option.bind] at h1 ⊢
+  cases hsym : (Instance.ofSymbol name).toOption with
+  | none => simp [hsym] at h1
+  | some key =>
+    simp only [IsNarrowShared, hsym] at hS
+    simp only [IsBlake3Override, hsym] at hNO
+    simp only [hsym] at h1 ⊢
+    cases hff : NarrowRec.program.findFunction? key.name with
+    | none => simp [hff] at h1
+    | some f =>
+      have hmem : f ∈ NarrowRec.functions := List.mem_of_find?_eq_some hff
+      have hfName : f.name = key.name := by simpa using List.find?_some hff
+      have hNotEx : f.name ∉ NarrowRecElab.narrowExcluded := by rw [hfName]; exact hS
+      have hNotOv : f.name ∉ NarrowRecElab.blake3Overrides := by rw [hfName]; exact hNO
+      have hSh := ((narrow_shared_with_rec f hmem).resolve_left hNotEx).resolve_left hNotOv
+      obtain ⟨r, hrMem, hfn, hftp, hfp, hfb⟩ := hSh
+      have hffR : MultiStarkSource.Recursion.program.findFunction? key.name = some r := by
+        rw [← hfName, hfn]
+        exact findFunction?_of_mem' NarrowRec.recFunctionNames_nodup hrMem
+      simp only [hff, hffR, ← hftp, ← hfp, ← hfb] at h1 ⊢
+      cases hargs : (arguments f.typeParams key.types).toOption with
+      | none => simp [hargs] at h1
+      | some types =>
+        simp only [hargs] at h1 ⊢
+        have hsf : sf = SourceFunction.mk types
+            (List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params) f.body := by
+          simp only [pure, Option.some.injEq] at h1
+          exact h1.symm
+        exact ⟨h1, f, hmem, hNotEx, hNotOv, by rw [hsf]⟩
 
-/-! ## Expression and argument transfer along a `SubWorld` -/
+private theorem narrow_to_rec_prepare (name : String)
+    (hS : IsNarrowShared name) (hNO : ¬ IsBlake3Override name)
+    (args : List (SourceValue F)) (triple : Types × Environment F Nat × Generic.Expr F)
+    (hprep : NarrowRec.W.prepare name args = .ok triple) :
+    MultiStarkSource.Recursion.W.prepare name args = .ok triple := by
+  simp only [NarrowRec.W, MultiStarkSource.Recursion.W, NarrowRec.source,
+    MultiStarkSource.Recursion.source, Source.world, sourceWorld] at hprep ⊢
+  cases h1 : NarrowRec.program.sourceFunction? name with
+  | some sf =>
+    obtain ⟨h2, -⟩ := narrow_to_aggr_func_to_rec name sf hS hNO h1
+    simpa only [h1, h2, NarrowRec.enum_eq_rec] using hprep
+  | none =>
+    rw [h1] at hprep
+    cases hl : lookupMap IxVM.coreTables name args with
+    | error _ => simp [hl, bind, Except.bind] at hprep
+    | ok c =>
+      have hfm : ∃ m ∈ NarrowRec.source.tables.maps, m.name = name := by
+        unfold lookupMap at hl
+        cases hm : IxVM.coreTables.findMap? name with
+        | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
+        | some m =>
+          exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
+      obtain ⟨m, hmMem, rfl⟩ := hfm
+      have hmChk := List.all_eq_true.mp narrow_maps_not_rec m hmMem
+      simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne] at hmChk
+      have hsym : Instance.ofSymbol m.name = .ok ⟨m.name, []⟩ :=
+        Instance.ofSymbol_symbol ⟨m.name, []⟩ (fun _ => head_ne_of_bytes hmChk.1)
+      have hnone := findFunction?_none_of_key_not_mem hmChk.2
+      have h2 : MultiStarkSource.Recursion.program.sourceFunction? m.name = none := by
+        simp [Generic.Program.sourceFunction?, hsym, Except.toOption, hnone]
+      rw [h2]
+      simpa [hl] using hprep
+
+private theorem narrow_to_aggr_prepare (name : String)
+    (hS : IsNarrowShared name) (hNO : ¬ IsBlake3Override name)
+    (args : List (SourceValue F)) (triple : Types × Environment F Nat × Generic.Expr F)
+    (hprep : NarrowRec.W.prepare name args = .ok triple) :
+    MultiStarkSource.Aggregate.W.prepare name args = .ok triple :=
+  rec_to_aggr_subWorld.prepare name (isRecCallee_of_isNarrowShared hS) args triple
+    (narrow_to_rec_prepare name hS hNO args triple hprep)
+
+private theorem narrow_to_aggr_typed (T : Aiur.Ty) (c : Constant F)
+    (ht : NarrowRec.W.typed T c = true) :
+    MultiStarkSource.Aggregate.W.typed T c = true :=
+  rec_to_aggr_subWorld.typed T c ht
+
+private theorem narrow_to_aggr_closed (name : String)
+    (hS : IsNarrowShared name) (hNO : ¬ IsBlake3Override name)
+    (args : List (SourceValue F)) (types : Types) (locals : Environment F Nat)
+    (expr : Generic.Expr F) (hprep : NarrowRec.W.prepare name args = .ok (types, locals, expr)) :
+    SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types expr := by
+  have hRecPrep := narrow_to_rec_prepare name hS hNO args (types, locals, expr) hprep
+  have hRecClosed := rec_to_aggr_subWorld.closed name (isRecCallee_of_isNarrowShared hS)
+    args types locals expr hRecPrep
+  cases h1 : NarrowRec.program.sourceFunction? name with
+  | some sf =>
+    obtain ⟨rfl, -, rfl⟩ := Source.world_prepare_of_sourceFunction h1 hprep
+    obtain ⟨-, f, hmem, hNotEx, hNotOv, hbodyEq⟩ := narrow_to_aggr_func_to_rec name sf hS hNO h1
+    have hnoAll := List.all_eq_true.mp narrow_exprOk_all f hmem
+    simp only [narrowFnExprOk, Bool.or_eq_true] at hnoAll
+    have hno : narrowFastExprOk narrowGlobalTrie narrowExcludedTrie f.body = true :=
+      (hnoAll.resolve_left (fun hc =>
+        hc.elim (fun h1 => hNotEx (List.contains_iff_mem.mp h1))
+                (fun h2 => hNotOv (List.contains_iff_mem.mp h2))))
+    rw [← hbodyEq] at hRecClosed ⊢
+    exact subClosed_narrow_of_rec_fast hRecClosed hno
+  | none =>
+    simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1] at hprep
+    cases hl : lookupMap IxVM.coreTables name args with
+    | error _ => simp [hl, bind, Except.bind] at hprep
+    | ok c =>
+      simp [hl, bind, Except.bind, pure, Except.pure] at hprep
+      obtain ⟨rfl, rfl, rfl⟩ := hprep
+      exact subClosed_narrow_of_rec_fast hRecClosed (narrowFastExprOk_constantExpr c)
+
+/-! ## Step-wise expression/argument transfer with call-subset preservation -/
 
 private theorem subClosed_head' {w₁ w₂ : World F} {S : String → Prop} {types : Types}
     {e : Generic.Expr F} {es : List (Generic.Expr F)}
@@ -1895,126 +1961,369 @@ private theorem subArm_closed' {w₁ w₂ : World F} {S : String → Prop} {type
   obtain ⟨p, hp⟩ := MultiStarkSource.Transfer.selectArm_mem sel
   exact h _ hp
 
-theorem obsExpr_transferSub {w₁ w₂ : World F} {S : String → Prop}
-    (sub : SubWorld w₁ w₂ S) {types : Types} {locals : Environment F Nat}
+private theorem subset_append_both {α : Type} {a a' b b' : List α}
+    (ha : a' ⊆ a) (hb : b' ⊆ b) : a' ++ b' ⊆ a ++ b := fun _ hx => by
+  simp only [List.mem_append] at hx ⊢
+  exact hx.elim (fun h => .inl (ha h)) (fun h => .inr (hb h))
+
+private theorem subset_call_append {α : Type} {x : α} {a a' b b' : List α}
+    (ha : a' ⊆ a) (hb : b' ⊆ b) : a' ++ x :: b' ⊆ a ++ x :: b := fun _ hx => by
+  simp only [List.mem_append, List.mem_cons] at hx ⊢
+  rcases hx with h1 | rfl | h2
+  · exact .inl (ha h1)
+  · exact .inr (.inl rfl)
+  · exact .inr (.inr (hb h2))
+
+private theorem obsExpr_transfer_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {types : Types} {locals : Environment F Nat}
     {expr : Generic.Expr F} {before after : Heap F} {result : SourceValue F}
     {calls : List (Call F)}
-    (ev : ObsExpr w₁ types locals expr before result after calls)
-    (hc : SubClosed w₁ w₂ S types expr) :
-    ObsExpr w₂ types locals expr before result after calls := by
-  revert hc
+    (hlen : calls.length ≤ n)
+    (ev : ObsExpr NarrowRec.W types locals expr before result after calls)
+    (hc : SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types expr) :
+    ∃ calls', ObsExpr MultiStarkSource.Aggregate.W types locals expr before result after calls' ∧
+      calls' ⊆ calls := by
+  revert hlen hc
   induction ev using ObsExpr.rec
     (motive_2 := fun types locals exprs before values after calls _ =>
-      (∀ e ∈ exprs, SubClosed w₁ w₂ S types e) →
-        ObsArgs w₂ types locals exprs before values after calls)
-    (motive_3 := fun name args before result after calls _ =>
-      S name → ObsFn w₂ name args before result after calls)
+      calls.length ≤ n →
+      (∀ e ∈ exprs, SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types e) →
+      ∃ calls', ObsArgs MultiStarkSource.Aggregate.W types locals exprs before values after calls' ∧
+        calls' ⊆ calls)
+    (motive_3 := fun _ _ _ _ _ _ _ => True)
     (motive_4 := fun types locals expr before target result after calls _ =>
-      SubClosed w₁ w₂ S types expr → ObsExit w₂ types locals expr before target result after calls)
+      calls.length ≤ n →
+      SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types expr →
+      ∃ calls', ObsExit MultiStarkSource.Aggregate.W types locals expr before target result after calls' ∧
+        calls' ⊆ calls)
     (motive_5 := fun types locals exprs before target result after calls _ =>
-      (∀ e ∈ exprs, SubClosed w₁ w₂ S types e) →
-        ObsArgsExit w₂ types locals exprs before target result after calls) with
-  | block _ ih => intro hc; cases hc with | control h => exact .block (ih h)
-  | blockExit _ ih => intro hc; cases hc with | control h => exact .blockExit (ih h)
-  | literal => intro _; exact .literal
-  | var lookup => intro _; exact .var lookup
+      calls.length ≤ n →
+      (∀ e ∈ exprs, SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types e) →
+      ∃ calls', ObsArgsExit MultiStarkSource.Aggregate.W types locals exprs before target result after calls' ∧
+        calls' ⊆ calls) with
+  | block _ ih => intro hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .block d', hs⟩
+  | blockExit _ ih => intro hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .blockExit d', hs⟩
+  | literal => intro _ _; exact ⟨[], .literal, List.Subset.refl _⟩
+  | var lookup => intro _ _; exact ⟨[], .var lookup, List.Subset.refl _⟩
   | global lookup interpreted _ ih =>
-    intro hc; cases hc with
+    intro hlen hc; cases hc with
     | global agree body =>
-      exact .global (agree _ lookup) interpreted (ih (body _ _ lookup interpreted))
-  | tuple _ ih => intro hc; cases hc with | tuple h => exact .tuple (ih h)
-  | array _ ih => intro hc; cases hc with | array h => exact .array (ih h)
-  | «repeat» _ ih => intro hc; cases hc with | «repeat» h => exact .«repeat» (ih h)
-  | index _ projected ih => intro hc; cases hc with | index h => exact .index (ih h) projected
-  | slice _ sliced ih => intro hc; cases hc with | slice h => exact .slice (ih h) sliced
-  | builtin _ applied ih => intro hc; cases hc with | builtin h => exact .builtin (ih h) applied
-  | update _ updated ih => intro hc; cases hc with | update h => exact .update (ih h) updated
-  | record _ ih => intro hc; cases hc with | record h => exact .record (ih h)
-  | member _ projected ih => intro hc; cases hc with | member h => exact .member (ih h) projected
-  | construct _ ih => intro hc; cases hc with | construct h => exact .construct (ih h)
-  | constructAs _ ih => intro hc; cases hc with | constructAs h => exact .constructAs (ih h)
-  | project _ projected ih => intro hc; cases hc with | project h => exact .project (ih h) projected
+      obtain ⟨cs', d', hs⟩ := ih hlen (body _ _ lookup interpreted)
+      exact ⟨cs', .global (agree _ lookup) interpreted d', hs⟩
+  | tuple _ ih => intro hlen hc; cases hc with | tuple h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .tuple d', hs⟩
+  | array _ ih => intro hlen hc; cases hc with | array h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .array d', hs⟩
+  | «repeat» _ ih => intro hlen hc; cases hc with | «repeat» h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .«repeat» d', hs⟩
+  | index _ projected ih => intro hlen hc; cases hc with | index h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .index d' projected, hs⟩
+  | slice _ sliced ih => intro hlen hc; cases hc with | slice h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .slice d' sliced, hs⟩
+  | builtin _ applied ih => intro hlen hc; cases hc with | builtin h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .builtin d' applied, hs⟩
+  | update _ updated ih => intro hlen hc; cases hc with | update h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .update d' updated, hs⟩
+  | record _ ih => intro hlen hc; cases hc with | record h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .record d', hs⟩
+  | member _ projected ih => intro hlen hc; cases hc with | member h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .member d' projected, hs⟩
+  | construct _ ih => intro hlen hc; cases hc with | construct h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .construct d', hs⟩
+  | constructAs _ ih => intro hlen hc; cases hc with | constructAs h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .constructAs d', hs⟩
+  | project _ projected ih => intro hlen hc; cases hc with | project h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .project d' projected, hs⟩
   | letValue _ matched _ ih₁ ih₂ =>
-    intro hc; cases hc with
+    intro hlen hc; cases hc with
     | letValue pat value body =>
-      exact .letValue (ih₁ value) ((pat _ _).symm.trans matched) (ih₂ body)
-  | store _ ih => intro hc; cases hc with | store h => exact .store (ih h)
-  | load _ loaded ih => intro hc; cases hc with | load h => exact .load (ih h) loaded
-  | hint _ typed ih => intro hc; cases hc with | hint key => exact .hint (ih key) (sub.typed _ _ typed)
-  | neg _ operation ih => intro hc; cases hc with | neg h => exact .neg (ih h) operation
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) body
+      exact ⟨c1' ++ c2', .letValue d1' ((pat _ _).symm.trans matched) d2', subset_append_both hs1 hs2⟩
+  | store _ ih => intro hlen hc; cases hc with | store h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .store d', hs⟩
+  | load _ loaded ih => intro hlen hc; cases hc with | load h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .load d' loaded, hs⟩
+  | hint _ typed ih => intro hlen hc; cases hc with | hint key =>
+    obtain ⟨cs', d', hs⟩ := ih hlen key; exact ⟨cs', .hint d' (narrow_to_aggr_typed _ _ typed), hs⟩
+  | neg _ operation ih => intro hlen hc; cases hc with | neg h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .neg d' operation, hs⟩
   | binary _ _ operation ih₁ ih₂ =>
-    intro hc; cases hc with | binary l r => exact .binary (ih₁ l) (ih₂ r) operation
-  | call _ _ ih₁ ih₂ =>
-    intro hc; cases hc with | call callee items => exact .call (ih₁ items) (ih₂ callee)
+    intro hlen hc; cases hc with | binary l r =>
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) l
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) r
+      exact ⟨c1' ++ c2', .binary d1' d2' operation, subset_append_both hs1 hs2⟩
+  | call _ evCallee ih₁ _ =>
+    intro hlen hc; cases hc with | call callee items =>
+      simp only [List.length_append, List.length_cons] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) items
+      obtain ⟨c2', d2', hs2⟩ := ihFn (by omega) callee evCallee
+      exact ⟨c1' ++ _ :: c2', .call d1' d2', subset_call_append hs1 hs2⟩
   | matchValue _ selected _ ih₁ ih₂ =>
-    intro hc; cases hc with
+    intro hlen hc; cases hc with
     | matchValue value pats bodies =>
-      exact .matchValue (ih₁ value)
-        ((selectArm_agree pats).symm.trans selected)
-        (ih₂ (subArm_closed' bodies selected))
-  | nil => exact .nil
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subArm_closed' bodies selected)
+      exact ⟨c1' ++ c2', .matchValue d1' ((selectArm_agree pats).symm.trans selected) d2',
+        subset_append_both hs1 hs2⟩
+  | nil => rename_i hlen hc; exact ⟨[], .nil, List.Subset.refl _⟩
   | cons _ _ ih₁ ih₂ =>
-    rename_i hc; exact .cons (ih₁ (subClosed_head' hc)) (ih₂ (subClosed_tail' hc))
-  | intro prepared _ ih =>
-    rename_i hS; exact .intro (sub.prepare _ hS _ _ prepared) (ih (sub.closed _ hS _ _ _ _ prepared))
-  | returned prepared _ ih =>
-    rename_i hS; exact .returned (sub.prepare _ hS _ _ prepared) (ih (sub.closed _ hS _ _ _ _ prepared))
-  | exit _ ih => rename_i hc; cases hc with | control h => exact .exit (ih h)
-  | exitPayload _ ih => rename_i hc; cases hc with | control h => exact .exitPayload (ih h)
-  | fromBlock different _ ih => rename_i hc; cases hc with | control h => exact .fromBlock different (ih h)
+    rename_i hlen hc
+    simp only [List.length_append] at hlen
+    obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) (subClosed_head' hc)
+    obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subClosed_tail' hc)
+    exact ⟨c1' ++ c2', .cons d1' d2', subset_append_both hs1 hs2⟩
+  | intro _ _ _ => trivial
+  | returned _ _ _ => trivial
+  | exit _ ih => rename_i hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .exit d', hs⟩
+  | exitPayload _ ih => rename_i hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .exitPayload d', hs⟩
+  | fromBlock different _ ih => rename_i hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromBlock different d', hs⟩
   | fromGlobal lookup interpreted _ ih =>
-    rename_i hc; cases hc with
+    rename_i hlen hc; cases hc with
     | global agree body =>
-      exact .fromGlobal (agree _ lookup) interpreted (ih (body _ _ lookup interpreted))
-  | fromTuple _ ih => rename_i hc; cases hc with | tuple h => exact .fromTuple (ih h)
-  | fromArray _ ih => rename_i hc; cases hc with | array h => exact .fromArray (ih h)
-  | fromRepeat _ ih => rename_i hc; cases hc with | «repeat» h => exact .fromRepeat (ih h)
-  | fromIndex _ ih => rename_i hc; cases hc with | index h => exact .fromIndex (ih h)
-  | fromSlice _ ih => rename_i hc; cases hc with | slice h => exact .fromSlice (ih h)
-  | fromBuiltin _ ih => rename_i hc; cases hc with | builtin h => exact .fromBuiltin (ih h)
-  | fromUpdate _ ih => rename_i hc; cases hc with | update h => exact .fromUpdate (ih h)
-  | fromRecord _ ih => rename_i hc; cases hc with | record h => exact .fromRecord (ih h)
-  | fromMember _ ih => rename_i hc; cases hc with | member h => exact .fromMember (ih h)
-  | fromConstruct _ ih => rename_i hc; cases hc with | construct h => exact .fromConstruct (ih h)
-  | fromConstructAs _ ih => rename_i hc; cases hc with | constructAs h => exact .fromConstructAs (ih h)
-  | fromProject _ ih => rename_i hc; cases hc with | project h => exact .fromProject (ih h)
-  | fromLetValue _ ih => rename_i hc; cases hc with | letValue _ h _ => exact .fromLetValue (ih h)
+      obtain ⟨cs', d', hs⟩ := ih hlen (body _ _ lookup interpreted)
+      exact ⟨cs', .fromGlobal (agree _ lookup) interpreted d', hs⟩
+  | fromTuple _ ih => rename_i hlen hc; cases hc with | tuple h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromTuple d', hs⟩
+  | fromArray _ ih => rename_i hlen hc; cases hc with | array h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromArray d', hs⟩
+  | fromRepeat _ ih => rename_i hlen hc; cases hc with | «repeat» h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromRepeat d', hs⟩
+  | fromIndex _ ih => rename_i hlen hc; cases hc with | index h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromIndex d', hs⟩
+  | fromSlice _ ih => rename_i hlen hc; cases hc with | slice h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromSlice d', hs⟩
+  | fromBuiltin _ ih => rename_i hlen hc; cases hc with | builtin h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromBuiltin d', hs⟩
+  | fromUpdate _ ih => rename_i hlen hc; cases hc with | update h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromUpdate d', hs⟩
+  | fromRecord _ ih => rename_i hlen hc; cases hc with | record h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromRecord d', hs⟩
+  | fromMember _ ih => rename_i hlen hc; cases hc with | member h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromMember d', hs⟩
+  | fromConstruct _ ih => rename_i hlen hc; cases hc with | construct h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromConstruct d', hs⟩
+  | fromConstructAs _ ih => rename_i hlen hc; cases hc with | constructAs h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromConstructAs d', hs⟩
+  | fromProject _ ih => rename_i hlen hc; cases hc with | project h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromProject d', hs⟩
+  | fromLetValue _ ih => rename_i hlen hc; cases hc with | letValue _ h _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromLetValue d', hs⟩
   | letBody _ matched _ ih₁ ih₂ =>
-    rename_i hc; cases hc with
+    rename_i hlen hc; cases hc with
     | letValue pat value body =>
-      exact .letBody (ih₁ value) ((pat _ _).symm.trans matched) (ih₂ body)
-  | fromStore _ ih => rename_i hc; cases hc with | store h => exact .fromStore (ih h)
-  | fromLoad _ ih => rename_i hc; cases hc with | load h => exact .fromLoad (ih h)
-  | fromHint _ ih => rename_i hc; cases hc with | hint h => exact .fromHint (ih h)
-  | fromNeg _ ih => rename_i hc; cases hc with | neg h => exact .fromNeg (ih h)
-  | binaryLeft _ ih => rename_i hc; cases hc with | binary l _ => exact .binaryLeft (ih l)
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) body
+      exact ⟨c1' ++ c2', .letBody d1' ((pat _ _).symm.trans matched) d2', subset_append_both hs1 hs2⟩
+  | fromStore _ ih => rename_i hlen hc; cases hc with | store h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromStore d', hs⟩
+  | fromLoad _ ih => rename_i hlen hc; cases hc with | load h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromLoad d', hs⟩
+  | fromHint _ ih => rename_i hlen hc; cases hc with | hint h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromHint d', hs⟩
+  | fromNeg _ ih => rename_i hlen hc; cases hc with | neg h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromNeg d', hs⟩
+  | binaryLeft _ ih => rename_i hlen hc; cases hc with | binary l _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen l; exact ⟨cs', .binaryLeft d', hs⟩
   | binaryRight _ _ ih₁ ih₂ =>
-    rename_i hc; cases hc with | binary l r => exact .binaryRight (ih₁ l) (ih₂ r)
-  | fromCall _ ih => rename_i hc; cases hc with | call _ items => exact .fromCall (ih items)
-  | fromMatchValue _ ih => rename_i hc; cases hc with | matchValue value _ _ => exact .fromMatchValue (ih value)
+    rename_i hlen hc; cases hc with | binary l r =>
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) l
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) r
+      exact ⟨c1' ++ c2', .binaryRight d1' d2', subset_append_both hs1 hs2⟩
+  | fromCall _ ih => rename_i hlen hc; cases hc with | call _ items =>
+    obtain ⟨cs', d', hs⟩ := ih hlen items; exact ⟨cs', .fromCall d', hs⟩
+  | fromMatchValue _ ih => rename_i hlen hc; cases hc with | matchValue value _ _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen value; exact ⟨cs', .fromMatchValue d', hs⟩
   | matchBody _ selected _ ih₁ ih₂ =>
-    rename_i hc; cases hc with
+    rename_i hlen hc; cases hc with
     | matchValue value pats bodies =>
-      exact .matchBody (ih₁ value)
-        ((selectArm_agree pats).symm.trans selected)
-        (ih₂ (subArm_closed' bodies selected))
-  | head _ ih => rename_i hc; exact .head (ih (subClosed_head' hc))
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subArm_closed' bodies selected)
+      exact ⟨c1' ++ c2', .matchBody d1' ((selectArm_agree pats).symm.trans selected) d2',
+        subset_append_both hs1 hs2⟩
+  | head _ ih => rename_i hlen hc; obtain ⟨cs', d', hs⟩ := ih hlen (subClosed_head' hc); exact ⟨cs', .head d', hs⟩
   | tail _ _ ih₁ ih₂ =>
-    rename_i hc; exact .tail (ih₁ (subClosed_head' hc)) (ih₂ (subClosed_tail' hc))
+    rename_i hlen hc
+    simp only [List.length_append] at hlen
+    obtain ⟨c1', d1', hs1⟩ := ih₁ (by omega) (subClosed_head' hc)
+    obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subClosed_tail' hc)
+    exact ⟨c1' ++ c2', .tail d1' d2', subset_append_both hs1 hs2⟩
 
-theorem obsArgs_transferSub {w₁ w₂ : World F} {S : String → Prop}
-    (sub : SubWorld w₁ w₂ S) {types : Types} {locals : Environment F Nat}
+private theorem obsArgs_transfer_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {types : Types} {locals : Environment F Nat}
     {exprs : List (Generic.Expr F)} {before after : Heap F} {values : List (SourceValue F)}
     {calls : List (Call F)}
-    (ev : ObsArgs w₁ types locals exprs before values after calls)
-    (hc : ∀ e ∈ exprs, SubClosed w₁ w₂ S types e) :
-    ObsArgs w₂ types locals exprs before values after calls := by
-  have ht := obsExpr_transferSub sub (.tuple ev) (.tuple hc)
-  cases ht with | tuple items => exact items
+    (hlen : calls.length ≤ n)
+    (ev : ObsArgs NarrowRec.W types locals exprs before values after calls)
+    (hc : ∀ e ∈ exprs, SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types e) :
+    ∃ calls', ObsArgs MultiStarkSource.Aggregate.W types locals exprs before values after calls' ∧
+      calls' ⊆ calls := by
+  obtain ⟨cs', ht, hs⟩ := obsExpr_transfer_step ihFn hlen (.tuple ev) (.tuple hc)
+  cases ht with | tuple items => exact ⟨cs', items, hs⟩
 
-/-! ## `Blake3Narrow` delta: `NarrowRec.W` → `MultiStarkSource.Aggregate.W` for `Blake3::hash` -/
+private theorem obsExit_transfer_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {types : Types} {locals : Environment F Nat}
+    {expr : Generic.Expr F} {before after : Heap F} {target : ExitTarget} {result : SourceValue F}
+    {calls : List (Call F)}
+    (hlen : calls.length ≤ n)
+    (ev : ObsExit NarrowRec.W types locals expr before target result after calls)
+    (hc : SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types expr) :
+    ∃ calls', ObsExit MultiStarkSource.Aggregate.W types locals expr before target result after calls' ∧
+      calls' ⊆ calls := by
+  revert hlen hc
+  induction ev using ObsExit.rec
+    (motive_1 := fun _ _ _ _ _ _ _ _ => True)
+    (motive_2 := fun _ _ _ _ _ _ _ _ => True)
+    (motive_3 := fun _ _ _ _ _ _ _ => True)
+    (motive_5 := fun types locals exprs before target result after calls _ =>
+      calls.length ≤ n →
+      (∀ e ∈ exprs, SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types e) →
+      ∃ calls', ObsArgsExit MultiStarkSource.Aggregate.W types locals exprs before target result after calls' ∧
+        calls' ⊆ calls) with
+  | block _ _ | blockExit _ _ | literal | var _ | global _ _ _ _ | tuple _ _ | array _ _
+  | «repeat» _ _ | index _ _ _ | slice _ _ _ | builtin _ _ _ | update _ _ _ | record _ _
+  | member _ _ _ | construct _ _ | constructAs _ _ | project _ _ _ | letValue _ _ _ _ _
+  | store _ _ | load _ _ _ | hint _ _ _ | neg _ _ _ | binary _ _ _ _ _ | call _ _ _ _
+  | matchValue _ _ _ _ _ | nil | cons _ _ _ _ | intro _ _ _ | returned _ _ _ => trivial
+  | exit ev _ => intro hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := obsExpr_transfer_step ihFn hlen ev h; exact ⟨cs', .exit d', hs⟩
+  | exitPayload _ ih => intro hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .exitPayload d', hs⟩
+  | fromBlock different _ ih => intro hlen hc; cases hc with | control h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromBlock different d', hs⟩
+  | fromGlobal lookup interpreted _ ih =>
+    intro hlen hc; cases hc with
+    | global agree body =>
+      obtain ⟨cs', d', hs⟩ := ih hlen (body _ _ lookup interpreted)
+      exact ⟨cs', .fromGlobal (agree _ lookup) interpreted d', hs⟩
+  | fromTuple _ ih => intro hlen hc; cases hc with | tuple h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromTuple d', hs⟩
+  | fromArray _ ih => intro hlen hc; cases hc with | array h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromArray d', hs⟩
+  | fromRepeat _ ih => intro hlen hc; cases hc with | «repeat» h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromRepeat d', hs⟩
+  | fromIndex _ ih => intro hlen hc; cases hc with | index h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromIndex d', hs⟩
+  | fromSlice _ ih => intro hlen hc; cases hc with | slice h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromSlice d', hs⟩
+  | fromBuiltin _ ih => intro hlen hc; cases hc with | builtin h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromBuiltin d', hs⟩
+  | fromUpdate _ ih => intro hlen hc; cases hc with | update h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromUpdate d', hs⟩
+  | fromRecord _ ih => intro hlen hc; cases hc with | record h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromRecord d', hs⟩
+  | fromMember _ ih => intro hlen hc; cases hc with | member h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromMember d', hs⟩
+  | fromConstruct _ ih => intro hlen hc; cases hc with | construct h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromConstruct d', hs⟩
+  | fromConstructAs _ ih => intro hlen hc; cases hc with | constructAs h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromConstructAs d', hs⟩
+  | fromProject _ ih => intro hlen hc; cases hc with | project h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromProject d', hs⟩
+  | fromLetValue _ ih => intro hlen hc; cases hc with | letValue _ h _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromLetValue d', hs⟩
+  | letBody ev1 matched _ _ ih₂ =>
+    intro hlen hc; cases hc with
+    | letValue pat value body =>
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := obsExpr_transfer_step ihFn (by omega) ev1 value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) body
+      exact ⟨c1' ++ c2', .letBody d1' ((pat _ _).symm.trans matched) d2', subset_append_both hs1 hs2⟩
+  | fromStore _ ih => intro hlen hc; cases hc with | store h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromStore d', hs⟩
+  | fromLoad _ ih => intro hlen hc; cases hc with | load h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromLoad d', hs⟩
+  | fromHint _ ih => intro hlen hc; cases hc with | hint h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromHint d', hs⟩
+  | fromNeg _ ih => intro hlen hc; cases hc with | neg h =>
+    obtain ⟨cs', d', hs⟩ := ih hlen h; exact ⟨cs', .fromNeg d', hs⟩
+  | binaryLeft _ ih => intro hlen hc; cases hc with | binary l _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen l; exact ⟨cs', .binaryLeft d', hs⟩
+  | binaryRight ev1 _ _ ih₂ =>
+    intro hlen hc; cases hc with | binary l r =>
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := obsExpr_transfer_step ihFn (by omega) ev1 l
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) r
+      exact ⟨c1' ++ c2', .binaryRight d1' d2', subset_append_both hs1 hs2⟩
+  | fromCall _ ih => intro hlen hc; cases hc with | call _ items =>
+    obtain ⟨cs', d', hs⟩ := ih hlen items; exact ⟨cs', .fromCall d', hs⟩
+  | fromMatchValue _ ih => intro hlen hc; cases hc with | matchValue value _ _ =>
+    obtain ⟨cs', d', hs⟩ := ih hlen value; exact ⟨cs', .fromMatchValue d', hs⟩
+  | matchBody ev1 selected _ _ ih₂ =>
+    intro hlen hc; cases hc with
+    | matchValue value pats bodies =>
+      simp only [List.length_append] at hlen
+      obtain ⟨c1', d1', hs1⟩ := obsExpr_transfer_step ihFn (by omega) ev1 value
+      obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subArm_closed' bodies selected)
+      exact ⟨c1' ++ c2', .matchBody d1' ((selectArm_agree pats).symm.trans selected) d2',
+        subset_append_both hs1 hs2⟩
+  | head _ ih => rename_i hlen hc; obtain ⟨cs', d', hs⟩ := ih hlen (subClosed_head' hc); exact ⟨cs', .head d', hs⟩
+  | tail ev1 _ _ ih₂ =>
+    rename_i hlen hc
+    simp only [List.length_append] at hlen
+    obtain ⟨c1', d1', hs1⟩ := obsExpr_transfer_step ihFn (by omega) ev1 (subClosed_head' hc)
+    obtain ⟨c2', d2', hs2⟩ := ih₂ (by omega) (subClosed_tail' hc)
+    exact ⟨c1' ++ c2', .tail d1' d2', subset_append_both hs1 hs2⟩
 
-section Blake3NarrowDelta
+/-! ## Constant evaluation for `UInt32::ZERO` preserves heap and records no calls -/
+
+private theorem narrow_u32_zero_const :
+    ∀ fns tabs mps,
+      elaborateConst (tinyNarrowConstProg fns tabs mps) "UInt32::ZERO" (.array .field 4) =
+        .ok (.repeat (.global "UInt8::BYTE_0" (some .field)) 4) := by
+  intro fns tabs mps; with_unfolding_all rfl
+
+private theorem narrow_u8_byte0_inv {locals : Environment F Nat} {h h' : Heap F}
+    {r : SourceValue F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals (.global "UInt8::BYTE_0" (some .field)) h r h' cs) :
+    h' = h ∧ cs = [] := by
+  have hok := narrowGlobalTrie_lookup_ok (name := "UInt8::BYTE_0") (v := (.field, true)) (by decide +kernel)
+  obtain ⟨-, v, hlu, -⟩ := hok
+  cases ev with
+  | global hl hi dv =>
+    simp only [Generic.Ty.subst, hlu] at hl; cases hl
+    simp [Consts.toExpr, pure, Except.pure] at hi; subst hi
+    obtain ⟨-, hh, hc⟩ := dv.literal_inv
+    exact ⟨hh, hc⟩
+
+private theorem narrow_u32_zero_inv {locals : Environment F Nat} {h h' : Heap F}
+    {r : SourceValue F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals (.global "UInt32::ZERO" (some (.array .field 4))) h r h' cs) :
+    h' = h ∧ cs = [] := by
+  have h1 : elaborateConst NarrowRec.program "UInt32::ZERO" (.array .field 4) =
+      .ok (.repeat (.global "UInt8::BYTE_0" (some .field)) 4) :=
+    narrow_u32_zero_const NarrowRec.functions IxVM.genericTables MultiStarkSource.Recursion.maps
+  have hlu : NarrowRec.W.constant "UInt32::ZERO" (.array .field 4) =
+      .ok (.repeat (.global "UInt8::BYTE_0" (some .field)) 4) := by
+    simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1, Except.mapError]
+  cases ev with
+  | global hl hi dv =>
+    simp only [Generic.Ty.subst, hlu] at hl; cases hl
+    simp [Consts.toExpr, bind, Except.bind, pure, Except.pure] at hi; subst hi
+    obtain ⟨_, d0, rfl⟩ := dv.repeat_inv
+    exact narrow_u8_byte0_inv d0
+
+/-! ## Semantic bridge for `Blake3::take_block` (`take_u32` → `take4_u32` → `take_block`) -/
 
 private theorem function_inv_prep {s : Source F} {name : String} {sf : SourceFunction F}
     (hfn : s.program.sourceFunction? name = some sf)
@@ -2067,6 +2376,942 @@ private theorem isRec_b3 (name : String)
     IsRecCallee name :=
   isRecCallee_plain (fun e => hneq (congrArg (fun s => s.toByteArray.data.toList.head?) e)) hh
 
+private theorem isNarrow_u32_from_bytes : IsNarrowShared "UInt32::from_bytes" :=
+  isNarrowShared_of_contains "UInt32::from_bytes" (by decide +kernel) (by decide +kernel)
+
+private theorem aggr_u32_from_bytes_inv {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes" [v] h r h' cs) :
+    r = v ∧ h' = h ∧ cs = [] := by
+  have body := ev.function_inv MultiStarkSource.Aggregate.UInt32.from_bytes.lookup (by decide +kernel)
+  dsimp only [MultiStarkSource.Aggregate.UInt32.from_bytes] at body
+  obtain ⟨lv, rfl, rfl⟩ := body.var_inv
+  simp at lv
+  exact ⟨lv.symm, rfl, rfl⟩
+
+private theorem aggr_u32_from_bytes_intro {v : SourceValue F} {h : Heap F} {cs : List (Call F)}
+    (ev : ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes" [v] h v h cs) :
+    ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes" [v] h v h [] := by
+  obtain ⟨-, -, rfl⟩ := aggr_u32_from_bytes_inv ev
+  exact ev
+
+/-- Result of reading `n` bytes from a linked `Lists::Node` stream in heap `h`. -/
+private inductive TakeBytes (h : Heap F) :
+    Nat → SourceValue F → Option (List (SourceValue F) × SourceValue F) → Prop where
+  | zero {p : SourceValue F} : TakeBytes h 0 p (some ([], p))
+  | nil {n : Nat} {p : SourceValue F}
+      (hld : loadValue h p = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" [])) :
+      TakeBytes h (n + 1) p none
+  | consNone {n : Nat} {p b l : SourceValue F}
+      (hld : loadValue h p = .ok (.construct IxVM.Refinement.byteStreamEnum "Cons" [b, l]))
+      (ht : TakeBytes h n l none) :
+      TakeBytes h (n + 1) p none
+  | consSome {n : Nat} {p b l tail : SourceValue F} {bs : List (SourceValue F)}
+      (hld : loadValue h p = .ok (.construct IxVM.Refinement.byteStreamEnum "Cons" [b, l]))
+      (ht : TakeBytes h n l (some (bs, tail))) :
+      TakeBytes h (n + 1) p (some (b :: bs, tail))
+
+private theorem TakeBytes.append_none {h : Heap F} {m k : Nat} {p mid : SourceValue F}
+    {bs : List (SourceValue F)}
+    (h1 : TakeBytes h m p (some (bs, mid))) (h2 : TakeBytes h k mid none) :
+    TakeBytes h (m + k) p none := by
+  induction m generalizing p bs with
+  | zero =>
+    cases h1
+    simpa using h2
+  | succ m ih =>
+    cases h1 with
+    | consSome hld ht =>
+      rw [Nat.succ_add]
+      exact .consNone hld (ih ht)
+
+private theorem TakeBytes.append_some {h : Heap F} {m k : Nat} {p mid tail : SourceValue F}
+    {bs1 bs2 : List (SourceValue F)}
+    (h1 : TakeBytes h m p (some (bs1, mid))) (h2 : TakeBytes h k mid (some (bs2, tail))) :
+    TakeBytes h (m + k) p (some (bs1 ++ bs2, tail)) := by
+  induction m generalizing p bs1 with
+  | zero =>
+    cases h1
+    simpa using h2
+  | succ m ih =>
+    cases h1 with
+    | consSome hld ht =>
+      rw [Nat.succ_add, List.cons_append]
+      exact .consSome hld (ih ht)
+
+private theorem byteStream_match_step {locals : Environment F Nat}
+    {vName bName : String} {ptr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {nodeTy : Generic.Ty} {eNil eCons : Generic.Expr F}
+    (ev : ObsExpr NarrowRec.W [] locals
+      (.matchValue (.load (.var vName))
+        [(.construct nodeTy "Nil" [], eNil),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], eCons)]) h r h' cs)
+    (hNode : constructorName [] nodeTy = IxVM.Refinement.byteStreamEnum)
+    (hv : locals.find? (·.1 == vName) = some (vName, ptr)) :
+    (loadValue h ptr = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" []) ∧
+      ObsExpr NarrowRec.W [] locals eNil h r h' cs) ∨
+    (∃ b l, loadValue h ptr = .ok (.construct IxVM.Refinement.byteStreamEnum "Cons" [b, l]) ∧
+      ObsExpr NarrowRec.W [] ((bName, b) :: ("l", l) :: locals) eCons h r h' cs) := by
+  obtain ⟨_, _, bs, _, _, _, dscr, sel, dbr, hcs⟩ := ev.matchValue_inv
+  obtain ⟨_, dv, hld⟩ := dscr.load_inv
+  obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+  rw [hv] at lv; cases lv
+  simp only [List.nil_append] at hcs; subst hcs
+  rcases selectArm_cons_inv sel with ⟨hm0, rfl⟩ | ⟨-, sel1⟩
+  · obtain ⟨ys, hys, hlen, ml⟩ := matchPattern_construct_inv hm0
+    rcases ys with _ | ⟨_, _⟩ <;> simp at hlen
+    simp [matchListWith, pure, Except.pure] at ml; subst ml
+    rw [hNode] at hys; subst hys
+    exact .inl ⟨hld, dbr⟩
+  · rcases selectArm_cons_inv sel1 with ⟨hm1, rfl⟩ | ⟨-, sel2⟩
+    · obtain ⟨ys, hys, hlen, ml⟩ := matchPattern_construct_inv hm1
+      rcases ys with _ | ⟨b, _ | ⟨l, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
+      simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml
+      subst ml
+      rw [hNode] at hys; subst hys
+      exact .inr ⟨b, l, hld, dbr⟩
+    · exact (selectArm_nil_inv sel2).elim
+
+private theorem take_u32_short_inv {locals : Environment F Nat} {inp r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals
+      (.tuple [.literal 0, .global "UInt32::ZERO" (some (.array .field 4)), .var "input"]) h r h' cs)
+    (hv : locals.find? (·.1 == "input") = some ("input", inp)) :
+    ∃ z, r = .tuple [.field 0, z, inp] ∧ h' = h ∧ cs = [] := by
+  obtain ⟨_, dargs, rfl⟩ := ev.tuple_inv
+  obtain ⟨_, _, _, _, _, rfl, d0, da1, rfl⟩ := dargs.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d0.literal_inv
+  obtain ⟨z, _, _, _, _, rfl, dz, da2, rfl⟩ := da1.cons_inv
+  obtain ⟨rfl, rfl⟩ := narrow_u32_zero_inv dz
+  obtain ⟨_, _, _, _, _, rfl, di, da3, rfl⟩ := da2.cons_inv
+  obtain ⟨li, rfl, rfl⟩ := di.var_inv
+  rw [hv] at li; cases li
+  obtain ⟨rfl, rfl, rfl⟩ := da3.nil_inv
+  exact ⟨z, rfl, rfl, rfl⟩
+
+private theorem narrow_take_u32_inv {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hlen : cs.length ≤ n)
+    (ob : ObsFn NarrowRec.W "Blake3::take_u32" [inp] h r h' cs) :
+    (∃ z, r = .tuple [.field 0, z, inp] ∧ h' = h ∧ TakeBytes h 4 inp none) ∨
+    (∃ b0 b1 b2 b3 tail,
+      r = .tuple [.field 1, .tuple [b0, b1, b2, b3], tail] ∧ h' = h ∧
+      TakeBytes h 4 inp (some ([b0, b1, b2, b3], tail)) ∧
+      ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes"
+        [.tuple [b0, b1, b2, b3]] h (.tuple [b0, b1, b2, b3]) h [] ∧
+      ⟨"UInt32::from_bytes", [.tuple [b0, b1, b2, b3]], h⟩ ∈ cs) := by
+  obtain ⟨-, body⟩ := function_inv_prep NarrowRec.Blake3.take_u32.lookup (by decide +kernel) ob
+  change ObsExpr NarrowRec.W [] [("input", inp)] NarrowRec.Blake3.take_u32.body h r h' cs at body
+  dsimp only [NarrowRec.Blake3.take_u32] at body
+  rcases byteStream_match_step body (by decide +kernel) (by rfl) with ⟨hld0, d0⟩ | ⟨b0, l0, hld0, d0⟩
+  · obtain ⟨z, rfl, rfl, -⟩ := take_u32_short_inv d0 (by rfl)
+    exact .inl ⟨z, rfl, rfl, .nil hld0⟩
+  · rcases byteStream_match_step d0 (by decide +kernel) (by rfl) with ⟨hld1, d1⟩ | ⟨b1, l1, hld1, d1⟩
+    · obtain ⟨z, rfl, rfl, -⟩ := take_u32_short_inv d1 (by rfl)
+      exact .inl ⟨z, rfl, rfl, .consNone hld0 (.nil hld1)⟩
+    · rcases byteStream_match_step d1 (by decide +kernel) (by rfl) with ⟨hld2, d2⟩ | ⟨b2, l2, hld2, d2⟩
+      · obtain ⟨z, rfl, rfl, -⟩ := take_u32_short_inv d2 (by rfl)
+        exact .inl ⟨z, rfl, rfl, .consNone hld0 (.consNone hld1 (.nil hld2))⟩
+      · rcases byteStream_match_step d2 (by decide +kernel) (by rfl) with ⟨hld3, d3⟩ | ⟨b3, l3, hld3, d3⟩
+        · obtain ⟨z, rfl, rfl, -⟩ := take_u32_short_inv d3 (by rfl)
+          exact .inl ⟨z, rfl, rfl, .consNone hld0 (.consNone hld1 (.consNone hld2 (.nil hld3)))⟩
+        · obtain ⟨_, dargs, rfl⟩ := d3.tuple_inv
+          obtain ⟨_, _, _, _, _, rfl, d1v, da1, rfl⟩ := dargs.cons_inv
+          obtain ⟨rfl, rfl, rfl⟩ := d1v.literal_inv
+          obtain ⟨w, _, _, cfb, _, rfl, dfb, da2, rfl⟩ := da1.cons_inv
+          obtain ⟨vs, _, cfa, cfc, dfa, evFb, hcf⟩ := dfb.call_inv
+          obtain ⟨arr, _, _, _, _, rfl, darr, daNil, rfl⟩ := dfa.cons_inv
+          obtain ⟨rfl, rfl, rfl⟩ := daNil.nil_inv
+          obtain ⟨_, daB, rfl⟩ := darr.array_inv
+          obtain ⟨_, _, _, _, _, rfl, db0, daB1, rfl⟩ := daB.cons_inv
+          obtain ⟨lb0, rfl, rfl⟩ := db0.var_inv; simp at lb0; subst lb0
+          obtain ⟨_, _, _, _, _, rfl, db1, daB2, rfl⟩ := daB1.cons_inv
+          obtain ⟨lb1, rfl, rfl⟩ := db1.var_inv; simp at lb1; subst lb1
+          obtain ⟨_, _, _, _, _, rfl, db2, daB3, rfl⟩ := daB2.cons_inv
+          obtain ⟨lb2, rfl, rfl⟩ := db2.var_inv; simp at lb2; subst lb2
+          obtain ⟨_, _, _, _, _, rfl, db3, daB4, rfl⟩ := daB3.cons_inv
+          obtain ⟨lb3, rfl, rfl⟩ := db3.var_inv; simp at lb3; subst lb3
+          obtain ⟨rfl, rfl, rfl⟩ := daB4.nil_inv
+          rw [instanceName_plain_some] at evFb hcf
+          simp only [List.nil_append] at hcf; subst hcf
+          obtain ⟨cfb', evFbA, -⟩ := ihFn (by simp at hlen; omega) isNarrow_u32_from_bytes evFb
+          obtain ⟨rfl, rfl, rfl⟩ := aggr_u32_from_bytes_inv evFbA
+          obtain ⟨_, _, _, _, _, rfl, dl3, da3, rfl⟩ := da2.cons_inv
+          obtain ⟨ll3, rfl, rfl⟩ := dl3.var_inv; simp at ll3; subst ll3
+          obtain ⟨rfl, rfl, rfl⟩ := da3.nil_inv
+          exact .inr ⟨b0, b1, b2, b3, l3, rfl, rfl,
+            .consSome hld0 (.consSome hld1 (.consSome hld2 (.consSome hld3 .zero))),
+            evFbA, by simp⟩
+
+private theorem take4_short_inv {locals : Environment F Nat} {inp r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals
+      (.tuple [.literal 0, .repeat (.global "UInt32::ZERO" (some (.array .field 4))) 4, .var "input"]) h r h' cs)
+    (hv : locals.find? (·.1 == "input") = some ("input", inp)) :
+    ∃ z, r = .tuple [.field 0, z, inp] ∧ h' = h ∧ cs = [] := by
+  obtain ⟨_, dargs, rfl⟩ := ev.tuple_inv
+  obtain ⟨_, _, _, _, _, rfl, d0, da1, rfl⟩ := dargs.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d0.literal_inv
+  obtain ⟨z, _, _, _, _, rfl, dz, da2, rfl⟩ := da1.cons_inv
+  obtain ⟨_, dz0, rfl⟩ := dz.repeat_inv
+  obtain ⟨rfl, rfl⟩ := narrow_u32_zero_inv dz0
+  obtain ⟨_, _, _, _, _, rfl, di, da3, rfl⟩ := da2.cons_inv
+  obtain ⟨li, rfl, rfl⟩ := di.var_inv
+  rw [hv] at li; cases li
+  obtain ⟨rfl, rfl, rfl⟩ := da3.nil_inv
+  exact ⟨_, rfl, rfl, rfl⟩
+
+private theorem take_u32_let_match_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {locals : Environment F Nat} {vName okName wName : String}
+    {ptr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {eZero eSucc : Generic.Expr F}
+    (ev : ObsExpr NarrowRec.W [] locals
+      (.letValue (.tuple [.bind okName, .bind wName, .bind "l"])
+        (.call "Blake3::take_u32" (some []) [.var vName])
+        (.matchValue (.var okName) [(.literal 0, eZero), (.wildcard, eSucc)])) h r h' cs)
+    (hlen : cs.length ≤ n)
+    (hv : locals.find? (·.1 == vName) = some (vName, ptr)) :
+    (∃ z c1 c2, TakeBytes h 4 ptr none ∧
+      ObsExpr NarrowRec.W [] ((okName, .field 0) :: (wName, z) :: ("l", ptr) :: locals) eZero h r h' c2 ∧
+      cs = c1 ++ c2) ∨
+    (∃ b0 b1 b2 b3 tail c1 c2,
+      TakeBytes h 4 ptr (some ([b0, b1, b2, b3], tail)) ∧
+      ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes"
+        [.tuple [b0, b1, b2, b3]] h (.tuple [b0, b1, b2, b3]) h [] ∧
+      ⟨"UInt32::from_bytes", [.tuple [b0, b1, b2, b3]], h⟩ ∈ c1 ∧
+      ObsExpr NarrowRec.W []
+        ((okName, .field 1) :: (wName, .tuple [b0, b1, b2, b3]) :: ("l", tail) :: locals)
+        eSucc h r h' c2 ∧
+      cs = c1 ++ c2) := by
+  obtain ⟨vtu, mtu, bs, c1, c2, dtu, hmt, dm, hcs⟩ := ev.letValue_inv
+  obtain ⟨vs, _, cfa, cfc, dfa, evTu, hctu⟩ := dtu.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dv, daNil, rfl⟩ := dfa.cons_inv
+  obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+  rw [hv] at lv; cases lv
+  obtain ⟨rfl, rfl, rfl⟩ := daNil.nil_inv
+  rw [instanceName_plain_some] at evTu hctu
+  simp only [List.nil_append] at hctu; subst hctu
+  obtain ⟨ys, hys, hlen3, ml⟩ := matchPattern_tuple_inv hmt
+  rcases ys with _ | ⟨y0, _ | ⟨y1, _ | ⟨y2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen3
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml
+  subst hys ml
+  have hlenCfc : cfc.length < n := by rw [hcs] at hlen; simp at hlen; omega
+  rcases narrow_take_u32_inv ihFn (Nat.le_of_lt hlenCfc) evTu with
+    ⟨z, hz, hmEq, htb⟩ | ⟨b0, b1, b2, b3, tail, hw, hmEq, htb, evFb, hmemFb⟩
+  · subst hmEq
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hz
+    obtain ⟨rfl, hy1, rfl⟩ := hz; subst hy1
+    obtain ⟨_, _, bsM, _, _, _, dok, sel, dbr, hcm⟩ := dm.matchValue_inv
+    obtain ⟨lok, rfl, rfl⟩ := dok.var_inv; simp at lok; subst lok
+    rcases selectArm_cons_inv sel with ⟨hm0, rfl⟩ | ⟨hno0, _⟩
+    · have hbs0 := (matchPattern_literal_eq hm0).2; subst hbs0
+      simp only [List.nil_append] at hcm; subst hcm
+      exact .inl ⟨y1, _, _, htb, dbr, hcs⟩
+    · have h0 : ∀ m, NarrowRec.W.matchPattern [] m (.literal 0) (.field 0) = .ok (some []) := fun _ => by
+        simp [SourceSemantics.World.matchPattern, matchPatternWith, Aiur.Pattern.bindings]
+      rw [h0] at hno0; cases hno0
+  · subst hmEq
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hw
+    obtain ⟨rfl, hy1, hy2⟩ := hw; subst hy1 hy2
+    obtain ⟨_, _, bsM, _, _, _, dok, sel, dbr, hcm⟩ := dm.matchValue_inv
+    obtain ⟨lok, rfl, rfl⟩ := dok.var_inv; simp at lok; subst lok
+    rcases selectArm_cons_inv sel with ⟨hm0, -⟩ | ⟨-, sel1⟩
+    · have h10 := Value.field.inj (matchPattern_literal_eq hm0).1
+      exact absurd h10 one_ne_zero
+    · rcases selectArm_cons_inv sel1 with ⟨hmW, rfl⟩ | ⟨-, sel2⟩
+      · have hbsW := matchPattern_wildcard_inv hmW; subst hbsW
+        simp only [List.nil_append] at hcm; subst hcm
+        exact .inr ⟨b0, b1, b2, b3, y2, _, _, htb, evFb, List.mem_cons_of_mem _ hmemFb, dbr, hcs⟩
+      · exact (selectArm_nil_inv sel2).elim
+
+private theorem narrow_take4_u32_inv {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hlen : cs.length ≤ n)
+    (ob : ObsFn NarrowRec.W "Blake3::take4_u32" [inp] h r h' cs) :
+    (∃ z, r = .tuple [.field 0, z, inp] ∧ h' = h ∧ TakeBytes h 16 inp none) ∨
+    (∃ (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 tail : SourceValue F),
+      let w0 : SourceValue F := .tuple [b0, b1, b2, b3]
+      let w1 : SourceValue F := .tuple [b4, b5, b6, b7]
+      let w2 : SourceValue F := .tuple [b8, b9, b10, b11]
+      let w3 : SourceValue F := .tuple [b12, b13, b14, b15]
+      r = .tuple [.field 1, .tuple [w0, w1, w2, w3], tail] ∧ h' = h ∧
+      TakeBytes h 16 inp (some ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15], tail)) ∧
+      (∀ w ∈ [w0, w1, w2, w3],
+        ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes" [w] h w h [] ∧
+        ⟨"UInt32::from_bytes", [w], h⟩ ∈ cs)) := by
+  obtain ⟨-, body⟩ := function_inv_prep NarrowRec.Blake3.take4_u32.lookup (by decide +kernel) ob
+  change ObsExpr NarrowRec.W [] [("input", inp)] NarrowRec.Blake3.take4_u32.body h r h' cs at body
+  dsimp only [NarrowRec.Blake3.take4_u32] at body
+  rcases take_u32_let_match_step ihFn body hlen (by rfl) with
+    ⟨_, _, _, htb0, dz0, _⟩ | ⟨b0, b1, b2, b3, l0, c0a, c0b, htb0, ev0, hm0, d1, hc0⟩
+  · obtain ⟨z, rfl, rfl, -⟩ := take4_short_inv dz0 (by rfl)
+    exact .inl ⟨z, rfl, rfl, by
+      cases htb0 with
+      | nil hld => exact .nil hld
+      | consNone hld ht =>
+        cases ht with
+        | nil hld1 => exact .consNone hld (.nil hld1)
+        | consNone hld1 ht1 =>
+          cases ht1 with
+          | nil hld2 => exact .consNone hld (.consNone hld1 (.nil hld2))
+          | consNone hld2 ht2 =>
+            cases ht2 with
+            | nil hld3 => exact .consNone hld (.consNone hld1 (.consNone hld2 (.nil hld3)))
+            | consNone _ ht3 => cases ht3⟩
+  · have hlen1 : c0b.length ≤ n := by rw [hc0] at hlen; simp at hlen; omega
+    rcases take_u32_let_match_step ihFn d1 hlen1 (by rfl) with
+      ⟨_, _, _, htb1, dz1, _⟩ | ⟨b4, b5, b6, b7, l1, c1a, c1b, htb1, ev1, hm1, d2, hc1⟩
+    · obtain ⟨z, rfl, rfl, -⟩ := take4_short_inv dz1 (by rfl)
+      have h12 : TakeBytes h' 12 l0 none := by
+        cases htb1 with
+        | nil hld => exact .nil hld
+        | consNone hld ht =>
+          cases ht with
+          | nil hld1 => exact .consNone hld (.nil hld1)
+          | consNone hld1 ht1 =>
+            cases ht1 with
+            | nil hld2 => exact .consNone hld (.consNone hld1 (.nil hld2))
+            | consNone hld2 ht2 =>
+              cases ht2 with
+              | nil hld3 => exact .consNone hld (.consNone hld1 (.consNone hld2 (.nil hld3)))
+              | consNone _ ht3 => cases ht3
+      exact .inl ⟨z, rfl, rfl, htb0.append_none h12⟩
+    · have hlen2 : c1b.length ≤ n := by rw [hc1] at hlen1; simp at hlen1; omega
+      rcases take_u32_let_match_step ihFn d2 hlen2 (by rfl) with
+        ⟨_, _, _, htb2, dz2, _⟩ | ⟨b8, b9, b10, b11, l2, c2a, c2b, htb2, ev2, hm2, d3, hc2⟩
+      · obtain ⟨z, rfl, rfl, -⟩ := take4_short_inv dz2 (by rfl)
+        have h8 : TakeBytes h' 8 l1 none := by
+          cases htb2 with
+          | nil hld => exact .nil hld
+          | consNone hld ht =>
+            cases ht with
+            | nil hld1 => exact .consNone hld (.nil hld1)
+            | consNone hld1 ht1 =>
+              cases ht1 with
+              | nil hld2 => exact .consNone hld (.consNone hld1 (.nil hld2))
+              | consNone hld2 ht2 =>
+                cases ht2 with
+                | nil hld3 => exact .consNone hld (.consNone hld1 (.consNone hld2 (.nil hld3)))
+                | consNone _ ht3 => cases ht3
+        exact .inl ⟨z, rfl, rfl, (htb0.append_some htb1).append_none h8⟩
+      · have hlen3 : c2b.length ≤ n := by rw [hc2] at hlen2; simp at hlen2; omega
+        rcases take_u32_let_match_step ihFn d3 hlen3 (by rfl) with
+          ⟨_, _, _, htb3, dz3, _⟩ | ⟨b12, b13, b14, b15, l3, c3a, c3b, htb3, ev3, hm3, d4, hc3⟩
+        · obtain ⟨z, rfl, rfl, -⟩ := take4_short_inv dz3 (by rfl)
+          exact .inl ⟨z, rfl, rfl, ((htb0.append_some htb1).append_some htb2).append_none htb3⟩
+        · obtain ⟨_, dargs, rfl⟩ := d4.tuple_inv
+          obtain ⟨_, _, _, _, _, rfl, d1v, da1, rfl⟩ := dargs.cons_inv
+          obtain ⟨rfl, rfl, rfl⟩ := d1v.literal_inv
+          obtain ⟨_, _, _, _, _, rfl, darr, da2, rfl⟩ := da1.cons_inv
+          obtain ⟨_, daW, rfl⟩ := darr.array_inv
+          obtain ⟨_, _, _, _, _, rfl, dw0, daW1, rfl⟩ := daW.cons_inv
+          obtain ⟨lw0, rfl, rfl⟩ := dw0.var_inv; simp at lw0; subst lw0
+          obtain ⟨_, _, _, _, _, rfl, dw1, daW2, rfl⟩ := daW1.cons_inv
+          obtain ⟨lw1, rfl, rfl⟩ := dw1.var_inv; simp at lw1; subst lw1
+          obtain ⟨_, _, _, _, _, rfl, dw2, daW3, rfl⟩ := daW2.cons_inv
+          obtain ⟨lw2, rfl, rfl⟩ := dw2.var_inv; simp at lw2; subst lw2
+          obtain ⟨_, _, _, _, _, rfl, dw3, daW4, rfl⟩ := daW3.cons_inv
+          obtain ⟨lw3, rfl, rfl⟩ := dw3.var_inv; simp at lw3; subst lw3
+          obtain ⟨rfl, rfl, rfl⟩ := daW4.nil_inv
+          obtain ⟨_, _, _, _, _, rfl, dl3, da3, rfl⟩ := da2.cons_inv
+          obtain ⟨ll3, rfl, rfl⟩ := dl3.var_inv; simp at ll3; subst ll3
+          obtain ⟨rfl, rfl, rfl⟩ := da3.nil_inv
+          refine .inr ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, l3,
+            rfl, rfl, ?_, ?_⟩
+          · exact ((htb0.append_some htb1).append_some htb2).append_some htb3
+          · intro w hw
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+            rcases hw with rfl | rfl | rfl | rfl
+            · exact ⟨ev0, by rw [hc0]; simp [hm0]⟩
+            · exact ⟨ev1, by rw [hc0, hc1]; simp [hm1]⟩
+            · exact ⟨ev2, by rw [hc0, hc1, hc2]; simp [hm2]⟩
+            · exact ⟨ev3, by rw [hc0, hc1, hc2, hc3]; simp [hm3]⟩
+
+private theorem TakeBytes.weaken_none {h : Heap F} {m k : Nat} {p : SourceValue F}
+    (hle : m ≤ k) (ht : TakeBytes h m p none) : TakeBytes h k p none := by
+  induction m generalizing p k with
+  | zero => cases ht
+  | succ m ih =>
+    cases ht with
+    | nil hld =>
+      cases k with
+      | zero => omega
+      | succ _ => exact .nil hld
+    | consNone hld ht' =>
+      cases k with
+      | zero => omega
+      | succ k' => exact .consNone hld (ih (by omega) ht')
+
+private theorem take4_u32_let_match_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {locals : Environment F Nat} {vName okName qName : String}
+    {ptr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {eZero eSucc : Generic.Expr F}
+    (ev : ObsExpr NarrowRec.W [] locals
+      (.letValue (.tuple [.bind okName, .bind qName, .bind "l"])
+        (.call "Blake3::take4_u32" (some []) [.var vName])
+        (.matchValue (.var okName) [(.literal 0, eZero), (.wildcard, eSucc)])) h r h' cs)
+    (hlen : cs.length ≤ n)
+    (hv : locals.find? (·.1 == vName) = some (vName, ptr)) :
+    (∃ z c1 c2, TakeBytes h 16 ptr none ∧
+      ObsExpr NarrowRec.W [] ((okName, .field 0) :: (qName, z) :: ("l", ptr) :: locals) eZero h r h' c2 ∧
+      cs = c1 ++ c2) ∨
+    (∃ (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 tail : SourceValue F)
+      (c1 c2 : List (Call F)),
+      let w0 : SourceValue F := .tuple [b0, b1, b2, b3]
+      let w1 : SourceValue F := .tuple [b4, b5, b6, b7]
+      let w2 : SourceValue F := .tuple [b8, b9, b10, b11]
+      let w3 : SourceValue F := .tuple [b12, b13, b14, b15]
+      TakeBytes h 16 ptr (some ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15], tail)) ∧
+      (∀ w ∈ [w0, w1, w2, w3],
+        ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes" [w] h w h [] ∧
+        ⟨"UInt32::from_bytes", [w], h⟩ ∈ c1) ∧
+      ObsExpr NarrowRec.W []
+        ((okName, .field 1) :: (qName, .tuple [w0, w1, w2, w3]) :: ("l", tail) :: locals)
+        eSucc h r h' c2 ∧
+      cs = c1 ++ c2) := by
+  obtain ⟨vq, mq, bs, c1, c2, dq, hmt, dm, hcs⟩ := ev.letValue_inv
+  obtain ⟨vs, _, cfa, cfc, dfa, evQ, hcq⟩ := dq.call_inv
+  obtain ⟨_, _, _, _, _, rfl, dv, daNil, rfl⟩ := dfa.cons_inv
+  obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+  rw [hv] at lv; cases lv
+  obtain ⟨rfl, rfl, rfl⟩ := daNil.nil_inv
+  rw [instanceName_plain_some] at evQ hcq
+  simp only [List.nil_append] at hcq; subst hcq
+  obtain ⟨ys, hys, hlen3, ml⟩ := matchPattern_tuple_inv hmt
+  rcases ys with _ | ⟨y0, _ | ⟨y1, _ | ⟨y2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen3
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml
+  subst hys ml
+  have hlenCfc : cfc.length < n := by rw [hcs] at hlen; simp at hlen; omega
+  rcases narrow_take4_u32_inv ihFn (Nat.le_of_lt hlenCfc) evQ with
+    ⟨z, hz, hmEq, htb⟩ |
+    ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, tail, hw, hmEq, htb, hfb⟩
+  · subst hmEq
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hz
+    obtain ⟨rfl, hy1, rfl⟩ := hz; subst hy1
+    obtain ⟨_, _, bsM, _, _, _, dok, sel, dbr, hcm⟩ := dm.matchValue_inv
+    obtain ⟨lok, rfl, rfl⟩ := dok.var_inv; simp at lok; subst lok
+    rcases selectArm_cons_inv sel with ⟨hm0, rfl⟩ | ⟨hno0, _⟩
+    · have hbs0 := (matchPattern_literal_eq hm0).2; subst hbs0
+      simp only [List.nil_append] at hcm; subst hcm
+      exact .inl ⟨y1, _, _, htb, dbr, hcs⟩
+    · have h0 : ∀ m, NarrowRec.W.matchPattern [] m (.literal 0) (.field 0) = .ok (some []) := fun _ => by
+        simp [SourceSemantics.World.matchPattern, matchPatternWith, Aiur.Pattern.bindings]
+      rw [h0] at hno0; cases hno0
+  · subst hmEq
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hw
+    obtain ⟨rfl, hy1, hy2⟩ := hw; subst hy1 hy2
+    obtain ⟨_, _, bsM, _, _, _, dok, sel, dbr, hcm⟩ := dm.matchValue_inv
+    obtain ⟨lok, rfl, rfl⟩ := dok.var_inv; simp at lok; subst lok
+    rcases selectArm_cons_inv sel with ⟨hm0, -⟩ | ⟨-, sel1⟩
+    · exact absurd (Value.field.inj (matchPattern_literal_eq hm0).1) one_ne_zero
+    · rcases selectArm_cons_inv sel1 with ⟨hmW, rfl⟩ | ⟨-, sel2⟩
+      · have hbsW := matchPattern_wildcard_inv hmW; subst hbsW
+        simp only [List.nil_append] at hcm; subst hcm
+        exact .inr ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, y2,
+          _, _, htb, fun w hw => let ⟨e, m⟩ := hfb w hw; ⟨e, List.mem_cons_of_mem _ m⟩, dbr, hcs⟩
+      · exact (selectArm_nil_inv sel2).elim
+
+private theorem take_block_short_expr_inv {locals : Environment F Nat} {r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals (.construct "Blake3::BlockRead" (some []) "Short" []) h r h' cs) :
+    r = .construct "Blake3::BlockRead" "Short" [] ∧ h' = h ∧ cs = [] := by
+  obtain ⟨_, dargs, rfl⟩ := ev.construct_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs.nil_inv
+  exact ⟨by rw [instanceName_plain_some], rfl, rfl⟩
+
+private theorem take_block_build_short_step {locals : Environment F Nat}
+    {vName bName : String} {ptr : SourceValue F} {h : Heap F} {m : Nat}
+    {nodeTy : Generic.Ty} {next : Generic.Expr F}
+    (hNode : constructorName [] nodeTy = IxVM.Refinement.byteStreamEnum)
+    (hv : locals.find? (·.1 == vName) = some (vName, ptr))
+    (htb : TakeBytes h (m + 1) ptr none)
+    (hCons : ∀ b l, TakeBytes h m l none →
+      ObsExpr MultiStarkSource.Aggregate.W [] ((bName, b) :: ("l", l) :: locals) next h
+        (.construct "Blake3::BlockRead" "Short" []) h []) :
+    ObsExpr MultiStarkSource.Aggregate.W [] locals
+      (.matchValue (.load (.var vName))
+        [(.construct nodeTy "Nil" [], .construct "Blake3::BlockRead" (some []) "Short" []),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], next)]) h
+      (.construct "Blake3::BlockRead" "Short" []) h [] := by
+  cases htb with
+  | nil hld =>
+    have hsel : SourceSemantics.selectArm MultiStarkSource.Aggregate.W [] h
+        (.construct IxVM.Refinement.byteStreamEnum "Nil" [])
+        [(.construct nodeTy "Nil" [], .construct "Blake3::BlockRead" (some []) "Short" []),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], next)] =
+        .ok (some ([], .construct "Blake3::BlockRead" (some []) "Short" [])) := by
+      simp [SourceSemantics.selectArm, SourceSemantics.World.matchPattern, matchPatternWith, hNode, matchListWith,
+        bind, Except.bind, pure, Except.pure]
+    refine .matchValue (.load (.var hv) hld) hsel ?_
+    simpa [instanceName_plain_some] using
+      (ObsExpr.construct (world := MultiStarkSource.Aggregate.W) (types := [])
+        (locals := locals) (name := "Blake3::BlockRead") (args := some []) (ctor := "Short") .nil)
+  | @consNone _ _ b l hld ht =>
+    have hsel : SourceSemantics.selectArm MultiStarkSource.Aggregate.W [] h
+        (.construct IxVM.Refinement.byteStreamEnum "Cons" [b, l])
+        [(.construct nodeTy "Nil" [], .construct "Blake3::BlockRead" (some []) "Short" []),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], next)] =
+        .ok (some ([(bName, b), ("l", l)], next)) := by
+      simp [SourceSemantics.selectArm, SourceSemantics.World.matchPattern, matchPatternWith, hNode, matchListWith,
+        bind, Except.bind, pure, Except.pure]
+    exact .matchValue (.load (.var hv) hld) hsel (hCons b l ht)
+
+private theorem u32_from_bytes_call_expr {locals : Environment F Nat}
+    {n0 n1 n2 n3 : String} {b0 b1 b2 b3 : SourceValue F} {h : Heap F}
+    (h0 : locals.find? (·.1 == n0) = some (n0, b0))
+    (h1 : locals.find? (·.1 == n1) = some (n1, b1))
+    (h2 : locals.find? (·.1 == n2) = some (n2, b2))
+    (h3 : locals.find? (·.1 == n3) = some (n3, b3))
+    (ev : ObsFn MultiStarkSource.Aggregate.W "UInt32::from_bytes"
+      [.tuple [b0, b1, b2, b3]] h (.tuple [b0, b1, b2, b3]) h []) :
+    ObsExpr MultiStarkSource.Aggregate.W [] locals
+      (.call "UInt32::from_bytes" (some []) [.array [.var n0, .var n1, .var n2, .var n3]])
+      h (.tuple [b0, b1, b2, b3]) h [⟨"UInt32::from_bytes", [.tuple [b0, b1, b2, b3]], h⟩] := by
+  have dArr : ObsExpr MultiStarkSource.Aggregate.W [] locals
+      (.array [.var n0, .var n1, .var n2, .var n3]) h (.tuple [b0, b1, b2, b3]) h [] :=
+    .array (.cons (.var h0) (.cons (.var h1) (.cons (.var h2) (.cons (.var h3) .nil))))
+  have hc := ObsExpr.call (types := []) (args := [.array [.var n0, .var n1, .var n2, .var n3]])
+    (name := "UInt32::from_bytes") (typeArgs := some [])
+    (.cons dArr .nil) (by rw [instanceName_plain_some]; exact ev)
+  rw [instanceName_plain_some] at hc
+  simpa using hc
+
+private theorem idx_var_inv {locals : Environment F Nat} {vName : String} {i : Nat}
+    {val r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsExpr NarrowRec.W [] locals (.index (.var vName) i) h r h' cs)
+    (hv : locals.find? (·.1 == vName) = some (vName, val)) :
+    projectValue val i = .ok r ∧ h' = h ∧ cs = [] := by
+  cases ev with
+  | index dv hproj =>
+    obtain ⟨lv, rfl, rfl⟩ := dv.var_inv
+    rw [hv] at lv; cases lv
+    exact ⟨hproj, rfl, rfl⟩
+
+private theorem take_block_build_some_step {locals : Environment F Nat}
+    {vName bName : String} {ptr b tail r : SourceValue F} {bs : List (SourceValue F)}
+    {h : Heap F} {m : Nat} {nodeTy : Generic.Ty} {next : Generic.Expr F} {cs : List (Call F)}
+    (hNode : constructorName [] nodeTy = IxVM.Refinement.byteStreamEnum)
+    (hv : locals.find? (·.1 == vName) = some (vName, ptr))
+    (htb : TakeBytes h (m + 1) ptr (some (b :: bs, tail)))
+    (hCons : ∀ l, TakeBytes h m l (some (bs, tail)) →
+      ObsExpr MultiStarkSource.Aggregate.W [] ((bName, b) :: ("l", l) :: locals) next h r h cs) :
+    ObsExpr MultiStarkSource.Aggregate.W [] locals
+      (.matchValue (.load (.var vName))
+        [(.construct nodeTy "Nil" [], .construct "Blake3::BlockRead" (some []) "Short" []),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], next)]) h r h cs := by
+  cases htb with
+  | @consSome _ _ _ l _ _ hld ht =>
+    have hsel : SourceSemantics.selectArm MultiStarkSource.Aggregate.W [] h
+        (.construct IxVM.Refinement.byteStreamEnum "Cons" [b, l])
+        [(.construct nodeTy "Nil" [], .construct "Blake3::BlockRead" (some []) "Short" []),
+         (.construct nodeTy "Cons" [.bind bName, .bind "l"], next)] =
+        .ok (some ([(bName, b), ("l", l)], next)) := by
+      simp [SourceSemantics.selectArm, SourceSemantics.World.matchPattern, matchPatternWith, hNode, matchListWith,
+        bind, Except.bind, pure, Except.pure]
+    exact .matchValue (.load (.var hv) hld) hsel (hCons l ht)
+
+set_option maxHeartbeats 2400000 in
+private theorem narrow_take_block_step {n : Nat}
+    (ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs)
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hlen : cs.length ≤ n)
+    (ob : ObsFn NarrowRec.W "Blake3::take_block" args h r h' cs) :
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::take_block" args h r h' cs' ∧ cs' ⊆ cs := by
+  obtain ⟨hprep, body⟩ := function_inv_prep NarrowRec.Blake3.take_block.lookup (by decide +kernel) ob
+  have hRecPrep := prepare_narrow_to_rec_sameParams NarrowRec.Blake3.take_block.lookup
+    NarrowRec.rec_Blake3_take_block_lookup rfl hprep
+  have hIsRec := isRec_b3 "Blake3::take_block" (by decide +kernel) (by decide +kernel)
+  have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
+  have hArgsLen : args.length = 1 := by
+    simp only [NarrowRec.source, Source.world, sourceWorld,
+      NarrowRec.Blake3.take_block.lookup] at hprep
+    have hty := (SourceFunction.prepare_iff.mp hprep).1
+    have hlenEq := congrArg List.length hty
+    simp [NarrowRec.Blake3.take_block] at hlenEq
+    omega
+  rcases args with _ | ⟨inp, _ | ⟨_, _⟩⟩ <;> simp at hArgsLen
+  change ObsExpr NarrowRec.W [] [("input", inp)] NarrowRec.Blake3.take_block.body h r h' cs at body
+  dsimp only [NarrowRec.Blake3.take_block] at body
+  have hNode : constructorName [] (.named "Lists::Node" [.field]) =
+      IxVM.Refinement.byteStreamEnum := by decide +kernel
+  have hBuildShort : ∀ (htb : TakeBytes h 64 inp none),
+      ObsExpr MultiStarkSource.Aggregate.W [] [("input", inp)]
+        MultiStarkSource.Aggregate.Blake3.take_block.body h
+        (.construct "Blake3::BlockRead" "Short" []) h [] := by
+    intro htb
+    dsimp only [MultiStarkSource.Aggregate.Blake3.take_block]
+    repeat
+      refine take_block_build_short_step hNode (by simp) htb fun _ _ htb' => ?_
+      clear htb
+      have htb := htb'; clear htb'
+    cases htb
+  rcases take4_u32_let_match_step ihFn body hlen (by rfl) with
+    ⟨_, _, _, htb0, dz0, _⟩ |
+    ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, l0, c0a, c0b, htb0, hfb0, d1, hc0⟩
+  · obtain ⟨rfl, rfl, -⟩ := take_block_short_expr_inv dz0
+    exact ⟨[], .intro hAggrPrep (hBuildShort (htb0.weaken_none (k := 64) (by omega))), List.nil_subset _⟩
+  · have hlen1 : c0b.length ≤ n := by rw [hc0] at hlen; simp at hlen; omega
+    rcases take4_u32_let_match_step ihFn d1 hlen1 (by rfl) with
+      ⟨_, _, _, htb1, dz1, _⟩ |
+      ⟨b16, b17, b18, b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31, l1, c1a, c1b, htb1, hfb1, d2, hc1⟩
+    · obtain ⟨rfl, rfl, -⟩ := take_block_short_expr_inv dz1
+      exact ⟨[], .intro hAggrPrep (hBuildShort (htb0.append_none (htb1.weaken_none (k := 48) (by omega)))),
+        List.nil_subset _⟩
+    · have hlen2 : c1b.length ≤ n := by rw [hc1] at hlen1; simp at hlen1; omega
+      rcases take4_u32_let_match_step ihFn d2 hlen2 (by rfl) with
+        ⟨_, _, _, htb2, dz2, _⟩ |
+        ⟨b32, b33, b34, b35, b36, b37, b38, b39, b40, b41, b42, b43, b44, b45, b46, b47, l2, c2a, c2b, htb2, hfb2, d3, hc2⟩
+      · obtain ⟨rfl, rfl, -⟩ := take_block_short_expr_inv dz2
+        exact ⟨[], .intro hAggrPrep (hBuildShort ((htb0.append_some htb1).append_none (htb2.weaken_none (k := 32) (by omega)))),
+          List.nil_subset _⟩
+      · have hlen3 : c2b.length ≤ n := by rw [hc2] at hlen2; simp at hlen2; omega
+        rcases take4_u32_let_match_step ihFn d3 hlen3 (by rfl) with
+          ⟨_, _, _, htb3, dz3, _⟩ |
+          ⟨b48, b49, b50, b51, b52, b53, b54, b55, b56, b57, b58, b59, b60, b61, b62, b63, l3, c3a, c3b, htb3, hfb3, d4, hc3⟩
+        · obtain ⟨rfl, rfl, -⟩ := take_block_short_expr_inv dz3
+          exact ⟨[], .intro hAggrPrep (hBuildShort (((htb0.append_some htb1).append_some htb2).append_none htb3)),
+            List.nil_subset _⟩
+        · obtain ⟨_, dC, rfl⟩ := d4.construct_inv
+          obtain ⟨_, _, _, _, _, rfl, dArr, da1, rfl⟩ := dC.cons_inv
+          obtain ⟨_, _, _, _, _, rfl, dL, da2, rfl⟩ := da1.cons_inv
+          obtain ⟨rfl, rfl, rfl⟩ := da2.nil_inv
+          obtain ⟨lL, rfl, rfl⟩ := dL.var_inv; simp at lL; subst lL
+          obtain ⟨_, daE0, rfl⟩ := dArr.array_inv
+          obtain ⟨_, _, _, _, _, rfl, e0, daE1, rfl⟩ := daE0.cons_inv
+          obtain ⟨p0, rfl, rfl⟩ := idx_var_inv e0 (by rfl); simp [projectValue, pure, Except.pure] at p0; subst p0
+          obtain ⟨_, _, _, _, _, rfl, e1, daE2, rfl⟩ := daE1.cons_inv
+          obtain ⟨p1, rfl, rfl⟩ := idx_var_inv e1 (by rfl); simp [projectValue, pure, Except.pure] at p1; subst p1
+          obtain ⟨_, _, _, _, _, rfl, e2, daE3, rfl⟩ := daE2.cons_inv
+          obtain ⟨p2, rfl, rfl⟩ := idx_var_inv e2 (by rfl); simp [projectValue, pure, Except.pure] at p2; subst p2
+          obtain ⟨_, _, _, _, _, rfl, e3, daE4, rfl⟩ := daE3.cons_inv
+          obtain ⟨p3, rfl, rfl⟩ := idx_var_inv e3 (by rfl); simp [projectValue, pure, Except.pure] at p3; subst p3
+          obtain ⟨_, _, _, _, _, rfl, e4, daE5, rfl⟩ := daE4.cons_inv
+          obtain ⟨p4, rfl, rfl⟩ := idx_var_inv e4 (by rfl); simp [projectValue, pure, Except.pure] at p4; subst p4
+          obtain ⟨_, _, _, _, _, rfl, e5, daE6, rfl⟩ := daE5.cons_inv
+          obtain ⟨p5, rfl, rfl⟩ := idx_var_inv e5 (by rfl); simp [projectValue, pure, Except.pure] at p5; subst p5
+          obtain ⟨_, _, _, _, _, rfl, e6, daE7, rfl⟩ := daE6.cons_inv
+          obtain ⟨p6, rfl, rfl⟩ := idx_var_inv e6 (by rfl); simp [projectValue, pure, Except.pure] at p6; subst p6
+          obtain ⟨_, _, _, _, _, rfl, e7, daE8, rfl⟩ := daE7.cons_inv
+          obtain ⟨p7, rfl, rfl⟩ := idx_var_inv e7 (by rfl); simp [projectValue, pure, Except.pure] at p7; subst p7
+          obtain ⟨_, _, _, _, _, rfl, e8, daE9, rfl⟩ := daE8.cons_inv
+          obtain ⟨p8, rfl, rfl⟩ := idx_var_inv e8 (by rfl); simp [projectValue, pure, Except.pure] at p8; subst p8
+          obtain ⟨_, _, _, _, _, rfl, e9, daE10, rfl⟩ := daE9.cons_inv
+          obtain ⟨p9, rfl, rfl⟩ := idx_var_inv e9 (by rfl); simp [projectValue, pure, Except.pure] at p9; subst p9
+          obtain ⟨_, _, _, _, _, rfl, e10, daE11, rfl⟩ := daE10.cons_inv
+          obtain ⟨p10, rfl, rfl⟩ := idx_var_inv e10 (by rfl); simp [projectValue, pure, Except.pure] at p10; subst p10
+          obtain ⟨_, _, _, _, _, rfl, e11, daE12, rfl⟩ := daE11.cons_inv
+          obtain ⟨p11, rfl, rfl⟩ := idx_var_inv e11 (by rfl); simp [projectValue, pure, Except.pure] at p11; subst p11
+          obtain ⟨_, _, _, _, _, rfl, e12, daE13, rfl⟩ := daE12.cons_inv
+          obtain ⟨p12, rfl, rfl⟩ := idx_var_inv e12 (by rfl); simp [projectValue, pure, Except.pure] at p12; subst p12
+          obtain ⟨_, _, _, _, _, rfl, e13, daE14, rfl⟩ := daE13.cons_inv
+          obtain ⟨p13, rfl, rfl⟩ := idx_var_inv e13 (by rfl); simp [projectValue, pure, Except.pure] at p13; subst p13
+          obtain ⟨_, _, _, _, _, rfl, e14, daE15, rfl⟩ := daE14.cons_inv
+          obtain ⟨p14, rfl, rfl⟩ := idx_var_inv e14 (by rfl); simp [projectValue, pure, Except.pure] at p14; subst p14
+          obtain ⟨_, _, _, _, _, rfl, e15, daE16, rfl⟩ := daE15.cons_inv
+          obtain ⟨p15, rfl, rfl⟩ := idx_var_inv e15 (by rfl); simp [projectValue, pure, Except.pure] at p15; subst p15
+          obtain ⟨rfl, rfl, rfl⟩ := daE16.nil_inv
+          have htb64 := ((htb0.append_some htb1).append_some htb2).append_some htb3
+          simp only [List.cons_append, List.nil_append] at htb64
+          obtain ⟨ev0, hm0⟩ := hfb0 (.tuple [b0, b1, b2, b3]) (by simp)
+          obtain ⟨ev1, hm1⟩ := hfb0 (.tuple [b4, b5, b6, b7]) (by simp)
+          obtain ⟨ev2, hm2⟩ := hfb0 (.tuple [b8, b9, b10, b11]) (by simp)
+          obtain ⟨ev3, hm3⟩ := hfb0 (.tuple [b12, b13, b14, b15]) (by simp)
+          obtain ⟨ev4, hm4⟩ := hfb1 (.tuple [b16, b17, b18, b19]) (by simp)
+          obtain ⟨ev5, hm5⟩ := hfb1 (.tuple [b20, b21, b22, b23]) (by simp)
+          obtain ⟨ev6, hm6⟩ := hfb1 (.tuple [b24, b25, b26, b27]) (by simp)
+          obtain ⟨ev7, hm7⟩ := hfb1 (.tuple [b28, b29, b30, b31]) (by simp)
+          obtain ⟨ev8, hm8⟩ := hfb2 (.tuple [b32, b33, b34, b35]) (by simp)
+          obtain ⟨ev9, hm9⟩ := hfb2 (.tuple [b36, b37, b38, b39]) (by simp)
+          obtain ⟨ev10, hm10⟩ := hfb2 (.tuple [b40, b41, b42, b43]) (by simp)
+          obtain ⟨ev11, hm11⟩ := hfb2 (.tuple [b44, b45, b46, b47]) (by simp)
+          obtain ⟨ev12, hm12⟩ := hfb3 (.tuple [b48, b49, b50, b51]) (by simp)
+          obtain ⟨ev13, hm13⟩ := hfb3 (.tuple [b52, b53, b54, b55]) (by simp)
+          obtain ⟨ev14, hm14⟩ := hfb3 (.tuple [b56, b57, b58, b59]) (by simp)
+          obtain ⟨ev15, hm15⟩ := hfb3 (.tuple [b60, b61, b62, b63]) (by simp)
+          let calls16 : List (Call F) :=
+            [⟨"UInt32::from_bytes", [.tuple [b0, b1, b2, b3]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b4, b5, b6, b7]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b8, b9, b10, b11]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b12, b13, b14, b15]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b16, b17, b18, b19]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b20, b21, b22, b23]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b24, b25, b26, b27]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b28, b29, b30, b31]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b32, b33, b34, b35]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b36, b37, b38, b39]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b40, b41, b42, b43]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b44, b45, b46, b47]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b48, b49, b50, b51]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b52, b53, b54, b55]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b56, b57, b58, b59]], h'⟩,
+             ⟨"UInt32::from_bytes", [.tuple [b60, b61, b62, b63]], h'⟩]
+          refine ⟨calls16, .intro hAggrPrep ?_, ?_⟩
+          · change ObsExpr MultiStarkSource.Aggregate.W [] [("input", inp)]
+              MultiStarkSource.Aggregate.Blake3.take_block.body h' _ h' calls16
+            dsimp only [MultiStarkSource.Aggregate.Blake3.take_block]
+            repeat
+              refine take_block_build_some_step hNode (by simp) htb64 fun _ htb' => ?_
+              clear htb64
+              have htb64 := htb'; clear htb'
+            cases htb64
+            rw [← List.append_nil calls16]
+            refine ObsExpr.construct (ObsArgs.cons (ObsExpr.array
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev0)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev1)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev2)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev3)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev4)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev5)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev6)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev7)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev8)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev9)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev10)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev11)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev12)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev13)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev14)
+              (.cons (u32_from_bytes_call_expr (by simp) (by simp) (by simp) (by simp) ev15)
+              .nil)))))))))))))))))
+              (.cons (.var (by simp)) .nil))
+          · intro c hc
+            simp only [calls16, List.mem_cons, List.not_mem_nil, or_false] at hc
+            rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+              rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            · rw [hc0]; simp [hm0]
+            · rw [hc0]; simp [hm1]
+            · rw [hc0]; simp [hm2]
+            · rw [hc0]; simp [hm3]
+            · rw [hc0, hc1]; simp [hm4]
+            · rw [hc0, hc1]; simp [hm5]
+            · rw [hc0, hc1]; simp [hm6]
+            · rw [hc0, hc1]; simp [hm7]
+            · rw [hc0, hc1, hc2]; simp [hm8]
+            · rw [hc0, hc1, hc2]; simp [hm9]
+            · rw [hc0, hc1, hc2]; simp [hm10]
+            · rw [hc0, hc1, hc2]; simp [hm11]
+            · rw [hc0, hc1, hc2, hc3]; simp [hm12]
+            · rw [hc0, hc1, hc2, hc3]; simp [hm13]
+            · rw [hc0, hc1, hc2, hc3]; simp [hm14]
+            · rw [hc0, hc1, hc2, hc3]; simp [hm15]
+
+/-! ## Master transfer `NarrowRec.W → MultiStarkSource.Aggregate.W` (with `cs' ⊆ cs`) -/
+
+private theorem findFunction?_of_sourceFunction?_plain {p : Generic.Program F}
+    {target : String} {sf : SourceFunction F}
+    (htarg : (Instance.ofSymbol target).toOption = some ⟨target, []⟩)
+    (hSF : p.sourceFunction? target = some sf) :
+    ∃ f, p.findFunction? target = some f ∧ f.typeParams = [] := by
+  simp only [Generic.Program.sourceFunction?, htarg, bind, Option.bind] at hSF
+  cases hf : p.findFunction? target with
+  | none => simp [hf] at hSF
+  | some f =>
+    simp only [hf] at hSF
+    cases ha : (arguments f.typeParams []).toOption with
+    | none => simp [ha] at hSF
+    | some _ =>
+      have hlen : f.typeParams.length = 0 := by
+        cases htp : f.typeParams with
+        | nil => rfl
+        | cons _ _ =>
+          simp [htp, arguments, throw, throwThe, MonadExceptOf.throw, Except.toOption] at ha
+      exact ⟨f, rfl, List.eq_nil_of_length_eq_zero hlen⟩
+
+private theorem arguments_nil_eq_ok {ts : List Generic.Ty} {types : Types}
+    (h : (arguments [] ts).toOption = some types) : ts = [] := by
+  cases ts with
+  | nil => rfl
+  | cons _ _ =>
+    simp [arguments, throw, throwThe, MonadExceptOf.throw, Except.toOption] at h
+
+private theorem override_obs_to {name target : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)} {sfN : SourceFunction F}
+    (hsym : (Instance.ofSymbol name).toOption = some ⟨target, []⟩)
+    (htarg : (Instance.ofSymbol target).toOption = some ⟨target, []⟩)
+    (hN : NarrowRec.program.sourceFunction? target = some sfN)
+    (ob : ObsFn NarrowRec.W name args h r h' cs) :
+    ObsFn NarrowRec.W target args h r h' cs := by
+  have hSFN : NarrowRec.program.sourceFunction? name = some sfN := by
+    rw [Generic.Program.sourceFunction?, hsym]
+    simpa [Generic.Program.sourceFunction?, htarg] using hN
+  have hPN : NarrowRec.W.prepare name args = NarrowRec.W.prepare target args := by
+    simp [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, hSFN, hN]
+  cases ob with
+  | intro hp hb => exact .intro (hPN ▸ hp) hb
+  | returned hp hb => exact .returned (hPN ▸ hp) hb
+
+private theorem override_obs_from {name target : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)} {sfA : SourceFunction F}
+    (hsym : (Instance.ofSymbol name).toOption = some ⟨target, []⟩)
+    (htarg : (Instance.ofSymbol target).toOption = some ⟨target, []⟩)
+    (hA : MultiStarkSource.Aggregate.program.sourceFunction? target = some sfA)
+    (ob : ObsFn MultiStarkSource.Aggregate.W target args h r h' cs) :
+    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs := by
+  have hSFA : MultiStarkSource.Aggregate.program.sourceFunction? name = some sfA := by
+    rw [Generic.Program.sourceFunction?, hsym]
+    simpa [Generic.Program.sourceFunction?, htarg] using hA
+  have hPA : MultiStarkSource.Aggregate.W.prepare name args =
+      MultiStarkSource.Aggregate.W.prepare target args := by
+    simp [MultiStarkSource.Aggregate.W, MultiStarkSource.Aggregate.source, Source.world, sourceWorld,
+      hSFA, hA]
+  cases ob with
+  | intro hp hb => exact .intro (hPA.symm ▸ hp) hb
+  | returned hp hb => exact .returned (hPA.symm ▸ hp) hb
+
+private theorem override_types_nil {name target : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)} {ts : List Generic.Ty}
+    {sfN sfR : SourceFunction F}
+    (hsym : (Instance.ofSymbol name).toOption = some ⟨target, ts⟩)
+    (htarg : (Instance.ofSymbol target).toOption = some ⟨target, []⟩)
+    (hN : NarrowRec.program.sourceFunction? target = some sfN)
+    (hR : MultiStarkSource.Recursion.program.sourceFunction? target = some sfR)
+    (ob : ObsFn NarrowRec.W name args h r h' cs) : ts = [] := by
+  have hPrepOk : ∃ t, NarrowRec.W.prepare name args = .ok t := by
+    cases ob with | intro hp _ => exact ⟨_, hp⟩ | returned hp _ => exact ⟨_, hp⟩
+  obtain ⟨t, hp⟩ := hPrepOk
+  simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld] at hp
+  cases hsf : NarrowRec.program.sourceFunction? name with
+  | some sf =>
+    obtain ⟨f, hff, htp⟩ := findFunction?_of_sourceFunction?_plain htarg hN
+    simp only [Generic.Program.sourceFunction?, hsym, hff, htp, bind, Option.bind] at hsf
+    cases ha : (arguments [] ts).toOption with
+    | none => simp [ha] at hsf
+    | some _ => exact arguments_nil_eq_ok ha
+  | none =>
+    rw [hsf] at hp
+    cases hl : lookupMap IxVM.coreTables name args with
+    | error _ => simp [hl, bind, Except.bind] at hp
+    | ok c =>
+      have hfm : ∃ m ∈ NarrowRec.source.tables.maps, m.name = name := by
+        unfold lookupMap at hl
+        cases hm : IxVM.coreTables.findMap? name with
+        | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
+        | some m => exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
+      obtain ⟨m, hmMem, rfl⟩ := hfm
+      have hmChk := List.all_eq_true.mp narrow_maps_not_rec m hmMem
+      simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne] at hmChk
+      have hmSym : (Instance.ofSymbol m.name).toOption = some ⟨m.name, []⟩ := by
+        have hEq := Instance.ofSymbol_symbol ⟨m.name, []⟩ (fun _ => head_ne_of_bytes hmChk.1)
+        simp only [Instance.symbol, List.isEmpty_nil, ↓reduceIte] at hEq
+        rw [hEq]; rfl
+      rw [hmSym] at hsym
+      cases hsym
+      have hnone := findFunction?_none_of_key_not_mem hmChk.2
+      simp [Generic.Program.sourceFunction?, htarg, hnone] at hR
+
+private theorem narrow_to_aggr_obs_sub_le :
+    ∀ n : Nat, ∀ {name : String} {args : List (SourceValue F)}
+      {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
+      cs.length ≤ n → IsNarrowShared name →
+      ObsFn NarrowRec.W name args h r h' cs →
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    have ihFn : ∀ {name args h r h' cs}, cs.length < n → IsNarrowShared name →
+        ObsFn NarrowRec.W name args h r h' cs →
+        ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs :=
+      fun hlt hS ob => ih _ hlt (le_refl _) hS ob
+    intro name args h h' r cs hlen hS ob
+    by_cases hOv : IsBlake3Override name
+    · cases hsym : (Instance.ofSymbol name).toOption with
+      | none => simp [IsBlake3Override, hsym] at hOv
+      | some key =>
+        simp only [IsBlake3Override, hsym, NarrowRecElab.blake3Overrides, List.mem_cons,
+          List.not_mem_nil, or_false] at hOv
+        rcases key with ⟨kname, ktypes⟩
+        simp only at hOv
+        subst hOv
+        have htarg : (Instance.ofSymbol "Blake3::take_block").toOption =
+            some ⟨"Blake3::take_block", []⟩ := by
+          have hEq := Instance.ofSymbol_symbol ⟨"Blake3::take_block", []⟩
+            (fun _ => head_ne_of_bytes (by decide +kernel))
+          simp only [Instance.symbol, List.isEmpty_nil, ↓reduceIte] at hEq
+          rw [hEq]; rfl
+        have htnil := override_types_nil hsym htarg NarrowRec.Blake3.take_block.lookup
+          NarrowRec.rec_Blake3_take_block_lookup ob
+        subst htnil
+        have hAggrSF : MultiStarkSource.Aggregate.program.sourceFunction? "Blake3::take_block" =
+            some ⟨[], MultiStarkSource.Aggregate.Blake3.take_block.params.map
+              (fun p => (p.1, (p.2.subst []).toCore)),
+              MultiStarkSource.Aggregate.Blake3.take_block.body⟩ :=
+          MultiStarkSource.Aggregate.Blake3.take_block.lookup
+        obtain ⟨cs', evA, hsub⟩ := narrow_take_block_step ihFn hlen
+          (override_obs_to hsym htarg NarrowRec.Blake3.take_block.lookup ob)
+        exact ⟨cs', override_obs_from hsym htarg hAggrSF evA, hsub⟩
+    · cases ob with
+      | intro prepared body =>
+        obtain ⟨cs', d', hsub⟩ := obsExpr_transfer_step ihFn hlen body
+          (narrow_to_aggr_closed name hS hOv _ _ _ _ prepared)
+        exact ⟨cs', .intro (narrow_to_aggr_prepare name hS hOv _ _ prepared) d', hsub⟩
+      | returned prepared body =>
+        obtain ⟨cs', d', hsub⟩ := obsExit_transfer_step ihFn hlen body
+          (narrow_to_aggr_closed name hS hOv _ _ _ _ prepared)
+        exact ⟨cs', .returned (narrow_to_aggr_prepare name hS hOv _ _ prepared) d', hsub⟩
+
+/-- Transfer any observed derivation of a shared function (`IsNarrowShared`, including
+`Blake3::take_block` and all of `StarkHash`/`Mmcs`/`Transcript`/`Pcs`)
+from `NarrowRec.W` into `MultiStarkSource.Aggregate.W` with a subset call trace `cs' ⊆ cs`. -/
+theorem narrow_to_aggr_obs_sub {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W name args h r h' cs) (hc : IsNarrowShared name) :
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W name args h r h' cs' ∧ cs' ⊆ cs :=
+  narrow_to_aggr_obs_sub_le cs.length (le_refl _) hc ob
+
+/-- The transferred `MultiStarkSource.Aggregate.W` call trace chosen for `ob`. -/
+noncomputable def narrowToAggrCalls {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W name args h r h' cs) (hc : IsNarrowShared name) : List (Call F) :=
+  (narrow_to_aggr_obs_sub ob hc).choose
+
+/-- Transfer any observed derivation of a shared function (`IsNarrowShared`) from `NarrowRec.W`
+into `MultiStarkSource.Aggregate.W`. -/
+theorem narrow_to_aggr_obs {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W name args h r h' cs) (hc : IsNarrowShared name) :
+    ObsFn MultiStarkSource.Aggregate.W name args h r h' (narrowToAggrCalls ob hc) :=
+  (narrow_to_aggr_obs_sub ob hc).choose_spec.1
+
+/-- Every call in `narrowToAggrCalls ob hc` was already recorded in `cs`. -/
+theorem narrow_to_aggr_obs_subset {name : String} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W name args h r h' cs) (hc : IsNarrowShared name) :
+    narrowToAggrCalls ob hc ⊆ cs :=
+  (narrow_to_aggr_obs_sub ob hc).choose_spec.2
+
+private theorem obsExpr_transferSub_narrow {types : Types} {locals : Environment F Nat}
+    {expr : Generic.Expr F} {before after : Heap F} {result : SourceValue F}
+    {calls : List (Call F)}
+    (ev : ObsExpr NarrowRec.W types locals expr before result after calls)
+    (hc : SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types expr) :
+    ∃ calls', ObsExpr MultiStarkSource.Aggregate.W types locals expr before result after calls' ∧
+      calls' ⊆ calls :=
+  obsExpr_transfer_step (fun _ hS ob => narrow_to_aggr_obs_sub ob hS) (le_refl _) ev hc
+
+private theorem obsArgs_transferSub_narrow {types : Types} {locals : Environment F Nat}
+    {exprs : List (Generic.Expr F)} {before after : Heap F} {values : List (SourceValue F)}
+    {calls : List (Call F)}
+    (ev : ObsArgs NarrowRec.W types locals exprs before values after calls)
+    (hc : ∀ e ∈ exprs, SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared types e) :
+    ∃ calls', ObsArgs MultiStarkSource.Aggregate.W types locals exprs before values after calls' ∧
+      calls' ⊆ calls :=
+  obsArgs_transfer_step (fun _ hS ob => narrow_to_aggr_obs_sub ob hS) (le_refl _) ev hc
+
+section Blake3NarrowDelta
+
 private theorem transfer_let_step {p : Generic.Pattern F} {e b : Generic.Expr F}
     {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
     (hRec : SubClosed MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee []
@@ -2080,16 +3325,17 @@ private theorem transfer_let_step {p : Generic.Pattern F} {e b : Generic.Expr F}
       ObsExpr NarrowRec.W [] (bs ++ locals) b m r h' c2 →
       cs = c1 ++ c2 →
       SubClosed MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee [] b →
-      ObsExpr MultiStarkSource.Aggregate.W [] (bs ++ locals) b m r h' c2) :
-    ObsExpr MultiStarkSource.Aggregate.W [] locals (.letValue p e b) h r h' cs := by
+      ∃ c2', ObsExpr MultiStarkSource.Aggregate.W [] (bs ++ locals) b m r h' c2' ∧ c2' ⊆ c2) :
+    ∃ cs', ObsExpr MultiStarkSource.Aggregate.W [] locals (.letValue p e b) h r h' cs' ∧ cs' ⊆ cs := by
   cases hRec with
   | letValue pat hRecE hRecB =>
     obtain ⟨v, m, bs, c1, c2, evE, hmt, evB, hcs⟩ := ev.letValue_inv
     subst hcs
-    have evE' := obsExpr_transferSub narrow_to_aggr_subWorld evE
+    obtain ⟨c1', evE', hs1⟩ := obsExpr_transferSub_narrow evE
       (subClosed_narrow_of_rec_fast hRecE he)
     have hmt' := (patAgree_narrow_of_rec_fast pat hp m v).symm.trans hmt
-    exact .letValue evE' hmt' (hBody evE hmt evB rfl hRecB)
+    obtain ⟨c2', evB', hs2⟩ := hBody evE hmt evB rfl hRecB
+    exact ⟨c1' ++ c2', .letValue evE' hmt' evB', subset_append_both hs1 hs2⟩
 
 private theorem transfer_tail_call {name : String} {ta : Option (List Generic.Ty)}
     {argEs : List (Generic.Expr F)} {locals : Environment F Nat}
@@ -2103,17 +3349,18 @@ private theorem transfer_tail_call {name : String} {ta : Option (List Generic.Ty
       ObsFn NarrowRec.W (instanceName [] name ta) vs m r h' c2 →
       cs = c1 ++ ⟨instanceName [] name ta, vs, m⟩ :: c2 →
       c2.length < cs.length →
-      ObsFn MultiStarkSource.Aggregate.W (instanceName [] name ta) vs m r h' c2) :
-    ObsExpr MultiStarkSource.Aggregate.W [] locals (.call name ta argEs) h r h' cs := by
+      ∃ c2', ObsFn MultiStarkSource.Aggregate.W (instanceName [] name ta) vs m r h' c2' ∧ c2' ⊆ c2) :
+    ∃ cs', ObsExpr MultiStarkSource.Aggregate.W [] locals (.call name ta argEs) h r h' cs' ∧ cs' ⊆ cs := by
   cases hRec with
   | call _ hRecItems =>
     obtain ⟨vs, m, c1, c2, evArgs, evCallee, hcs⟩ := ev.call_inv
     rw [narrowFastExprOkList_iff] at hArgsOk
-    have evArgs' := obsArgs_transferSub narrow_to_aggr_subWorld evArgs
+    obtain ⟨c1', evArgs', hs1⟩ := obsArgs_transferSub_narrow evArgs
       (fun e he => subClosed_narrow_of_rec_fast (hRecItems e he) (hArgsOk e he))
     have hlt : c2.length < cs.length := by rw [hcs]; simp; omega
     subst hcs
-    exact .call evArgs' (hCallee evArgs evCallee rfl hlt)
+    obtain ⟨c2', evCallee', hs2⟩ := hCallee evArgs evCallee rfl hlt
+    exact ⟨c1' ++ _ :: c2', .call evArgs' evCallee', subset_call_append hs1 hs2⟩
 
 /-- **`Blake3::finish` transfers from `NarrowRec.W` to `MultiStarkSource.Aggregate.W`** whenever
 `block_index ≠ 255` (the unreachable `(255, _) => g_channel_carrier()` arm is skipped). -/
@@ -2121,26 +3368,22 @@ theorem narrow_blake3_finish_to_aggr
     {ba ci cc bd lay r : SourceValue F} {bi : F} {h h' : Heap F} {cs : List (Call F)}
     (hbi : bi ≠ (255 : F))
     (ob : ObsFn NarrowRec.W "Blake3::finish" [ba, .field bi, ci, cc, bd, lay] h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W "Blake3::finish" [ba, .field bi, ci, cc, bd, lay] h r h' cs := by
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::finish" [ba, .field bi, ci, cc, bd, lay] h r h' cs' ∧
+      cs' ⊆ cs := by
   obtain ⟨hprep, body⟩ := function_inv_prep NarrowRec.Blake3.finish.lookup (by decide +kernel) ob
   have hRecPrep := prepare_narrow_to_rec_sameParams NarrowRec.Blake3.finish.lookup
     NarrowRec.rec_Blake3_finish_lookup rfl hprep
   have hIsRec := isRec_b3 "Blake3::finish" (by decide +kernel) (by decide +kernel)
   have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
   have hRecClosed := rec_to_aggr_subWorld.closed _ hIsRec _ _ _ _ hRecPrep
-  refine .intro hAggrPrep ?_
   have hRestOk : narrowFastExprOk narrowGlobalTrie narrowExcludedTrie
       MultiStarkSource.Aggregate.Blake3.finish.body = true := by decide +kernel
   change ObsExpr NarrowRec.W []
     [("byte_acc", ba), ("block_index", .field bi), ("chunk_index", ci),
      ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
     NarrowRec.Blake3.finish.body h r h' cs at body
-  change ObsExpr MultiStarkSource.Aggregate.W []
-    [("byte_acc", ba), ("block_index", .field bi), ("chunk_index", ci),
-     ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
-    MultiStarkSource.Aggregate.Blake3.finish.body h r h' cs
   dsimp only [NarrowRec.Blake3.finish] at body
-  dsimp only [MultiStarkSource.Aggregate.Blake3.finish] at hRecClosed hRestOk ⊢
+  dsimp only [MultiStarkSource.Aggregate.Blake3.finish] at hRecClosed hRestOk
   obtain ⟨v1, m1, bs1, c1a, c1b, d1, mt1, body1, hc1⟩ := body.letValue_inv
   obtain ⟨rfl, rfl, rfl⟩ := d1.literal_inv
   have hbs1 := matchPattern_bind_inv mt1; subst hbs1
@@ -2178,7 +3421,7 @@ theorem narrow_blake3_finish_to_aggr
       SubClosed NarrowRec.W MultiStarkSource.Aggregate.W IsNarrowShared [] a.2 :=
     fun a ha => subClosed_narrow_of_rec_fast (hBodiesRec a ha) (hRestOk.2 a ha).2
   have selAggr := (selectArm_agree hPats).symm.trans selRest
-  have dbrAggr := obsExpr_transferSub narrow_to_aggr_subWorld dbr (subArm_closed' hBodies selRest)
+  obtain ⟨cs', dbrAggr, hsub⟩ := obsExpr_transferSub_narrow dbr (subArm_closed' hBodies selRest)
   subst hc1 hc2 hc3 hcm
   have hmt1' : MultiStarkSource.Aggregate.W.matchPattern [] mscr (.bind "CHUNK_START") (.field 1) =
       .ok (some [("CHUNK_START", .field 1)]) := by
@@ -2189,6 +3432,12 @@ theorem narrow_blake3_finish_to_aggr
   have hmt3' : MultiStarkSource.Aggregate.W.matchPattern [] mscr (.bind "ROOT") (.field 8) =
       .ok (some [("ROOT", .field 8)]) := by
     simp [SourceSemantics.World.matchPattern, matchPatternWith]
+  refine ⟨cs', .intro hAggrPrep ?_, by simpa using hsub⟩
+  change ObsExpr MultiStarkSource.Aggregate.W []
+    [("byte_acc", ba), ("block_index", .field bi), ("chunk_index", ci),
+     ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
+    MultiStarkSource.Aggregate.Blake3.finish.body mscr r h' cs'
+  dsimp only [MultiStarkSource.Aggregate.Blake3.finish]
   refine .letValue .literal hmt1' (.letValue .literal hmt2' (.letValue .literal hmt3' ?_))
   exact .matchValue (.tuple (.cons (.var (by simp)) (.cons (.var (by simp)) .nil))) selAggr dbrAggr
 
@@ -2210,13 +3459,13 @@ private theorem narrow_blake3_chunks_block_to_aggr :
         cs.length ≤ n → k ≤ 63 →
         ObsFn NarrowRec.W "Blake3::compress_chunks" [inp, ba, .field (k : F), ci, cc, bd, lay]
           h r h' cs →
-        ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_chunks"
-          [inp, ba, .field (k : F), ci, cc, bd, lay] h r h' cs) ∧
+        ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_chunks"
+          [inp, ba, .field (k : F), ci, cc, bd, lay] h r h' cs' ∧ cs' ⊆ cs) ∧
       (∀ {inp ba ci cc bd lay r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
         cs.length ≤ n →
         ObsFn NarrowRec.W "Blake3::compress_block" [inp, ba, ci, cc, bd, lay] h r h' cs →
-        ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_block" [inp, ba, ci, cc, bd, lay]
-          h r h' cs) := by
+        ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_block" [inp, ba, ci, cc, bd, lay]
+          h r h' cs' ∧ cs' ⊆ cs) := by
   intro n
   induction n with
   | zero =>
@@ -2259,19 +3508,20 @@ private theorem narrow_blake3_chunks_block_to_aggr :
       have hIsRec := isRec_b3 "Blake3::compress_chunks" (by decide +kernel) (by decide +kernel)
       have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
       have hRecClosed := rec_to_aggr_subWorld.closed _ hIsRec _ _ _ _ hRecPrep
-      refine .intro hAggrPrep ?_
+      suffices ∃ cs', ObsExpr MultiStarkSource.Aggregate.W []
+          [("input", inp), ("byte_acc", ba), ("block_index", .field (k : F)),
+           ("chunk_index", ci), ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
+          MultiStarkSource.Aggregate.Blake3.compress_chunks.body h r h' cs' ∧ cs' ⊆ cs by
+        obtain ⟨cs', dA, hs⟩ := this
+        exact ⟨cs', .intro hAggrPrep dA, hs⟩
       change ObsExpr NarrowRec.W []
         [("input", inp), ("byte_acc", ba), ("block_index", .field (k : F)),
          ("chunk_index", ci), ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
         MultiStarkSource.Aggregate.Blake3.compress_chunks.body h r h' cs at body
-      change ObsExpr MultiStarkSource.Aggregate.W []
-        [("input", inp), ("byte_acc", ba), ("block_index", .field (k : F)),
-         ("chunk_index", ci), ("chunk_count", cc), ("block_digest", bd), ("layer", lay)]
-        MultiStarkSource.Aggregate.Blake3.compress_chunks.body h r h' cs
       dsimp only [MultiStarkSource.Aggregate.Blake3.compress_chunks] at body hRecClosed ⊢
       cases hRecClosed with | matchValue hRecScrut hPatsRec hBodiesRec =>
       obtain ⟨vscr, mscr, bs, bd', cm1, cm2, dscr, sel, dbr, hcm⟩ := body.matchValue_inv
-      have dscr' := obsExpr_transferSub narrow_to_aggr_subWorld dscr
+      obtain ⟨cm1', dscr', hsub1⟩ := obsExpr_transferSub_narrow dscr
         (subClosed_narrow_of_rec_fast hRecScrut (by decide +kernel))
       have hPats : ∀ (a : Generic.Pattern F × Generic.Expr F), a ∈ _ →
         PatAgree NarrowRec.W MultiStarkSource.Aggregate.W [] a.1 :=
@@ -2283,7 +3533,9 @@ private theorem narrow_blake3_chunks_block_to_aggr :
             · cases ha)
       have sel' := (selectArm_agree hPats).symm.trans sel
       subst hcm
-      refine .matchValue dscr' sel' ?_
+      suffices ∃ cm2', ObsExpr MultiStarkSource.Aggregate.W [] _ bd' mscr r h' cm2' ∧ cm2' ⊆ cm2 by
+        obtain ⟨cm2', dbr', hsub2⟩ := this
+        exact ⟨cm1' ++ cm2', .matchValue dscr' sel' dbr', subset_append_both hsub1 hsub2⟩
       rcases selectArm_cons_inv sel with ⟨hm0, rfl⟩ | ⟨-, sel1⟩
       · have hmt0 : bs = [] := by
           obtain ⟨ys, -, hly, ml⟩ := matchPattern_construct_inv hm0
@@ -2324,8 +3576,9 @@ private theorem narrow_blake3_chunks_block_to_aggr :
                 · decide +kernel
                 · cases ha)
           have selBi' := (selectArm_agree hPatsBi').symm.trans selBi
-          subst hcbi
-          refine .matchValue (.var (by simp)) selBi' ?_
+          suffices ∃ cbi2', ObsExpr MultiStarkSource.Aggregate.W [] _ bdBi mbi r h' cbi2' ∧ cbi2' ⊆ cbi2 by
+            obtain ⟨cbi2', dbrBi', hsubBi⟩ := this
+            exact ⟨cbi2', .matchValue (.var (by simp)) selBi' dbrBi', by rw [hcbi]; simpa using hsubBi⟩
           rcases selectArm_cons_inv selBi with ⟨hm63, rfl⟩ | ⟨hno63, selW⟩
           · have hbs63 := (matchPattern_literal_eq hm63).2; subst hbs63
             have hRec63 := hBodiesBi _ List.mem_cons_self
@@ -2339,8 +3592,8 @@ private theorem narrow_blake3_chunks_block_to_aggr :
             obtain ⟨rfl, rfl, rfl⟩ := da6.nil_inv
             rw [instanceName_plain_some] at evCallee ⊢
             have hlen' : c2.length ≤ n := by
-              rw [hcsB] at hlen
-              simp only [List.length_append] at hlen hlt
+              rw [hcsB, hcbi] at hlen
+              simp only [List.length_append, List.length_nil] at hlen hlt
               omega
             exact ih.2 hlen' evCallee
           · rcases selectArm_cons_inv selW with ⟨hmW, rfl⟩ | ⟨-, selN⟩
@@ -2369,8 +3622,8 @@ private theorem narrow_blake3_chunks_block_to_aggr :
               have hcast : ((k : F) + 1) = ((k + 1 : Nat) : F) := by push_cast; rfl
               rw [hcast] at evCallee ⊢
               have hlen' : c2.length ≤ n := by
-                rw [hcsB] at hlen
-                simp only [List.length_append] at hlen hlt
+                rw [hcsB, hcbi] at hlen
+                simp only [List.length_append, List.length_nil] at hlen hlt
                 omega
               exact ih.1 hlen' hk1 evCallee
             · exact (selectArm_nil_inv selN).elim
@@ -2382,7 +3635,10 @@ private theorem narrow_blake3_chunks_block_to_aggr :
       have hIsRec := isRec_b3 "Blake3::compress_block" (by decide +kernel) (by decide +kernel)
       have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
       have hRecClosed := rec_to_aggr_subWorld.closed _ hIsRec _ _ _ _ hRecPrep
-      refine .intro hAggrPrep ?_
+      suffices ∃ cs', ObsExpr MultiStarkSource.Aggregate.W [] _
+          MultiStarkSource.Aggregate.Blake3.compress_block.body h r h' cs' ∧ cs' ⊆ cs by
+        obtain ⟨cs', dA, hs⟩ := this
+        exact ⟨cs', .intro hAggrPrep dA, hs⟩
       change ObsExpr NarrowRec.W [] _ MultiStarkSource.Aggregate.Blake3.compress_block.body h r h' cs at body
       dsimp only [MultiStarkSource.Aggregate.Blake3.compress_block] at body hRecClosed ⊢
       refine transfer_let_step hRecClosed (by decide +kernel) (by decide +kernel) body fun _ _ d1 h1 hRC1 => ?_
@@ -2391,7 +3647,7 @@ private theorem narrow_blake3_chunks_block_to_aggr :
       refine transfer_let_step hRC3 (by decide +kernel) (by decide +kernel) d3 fun _ _ d4 h4 hRC4 => ?_
       cases hRC4 with | matchValue hRecCi hPatsCi hBodiesCi =>
       obtain ⟨vci, mci, bsCi, bdCi, cci1, cci2, dci, selCi, dbrCi, hcci⟩ := d4.matchValue_inv
-      have dci' := obsExpr_transferSub narrow_to_aggr_subWorld dci
+      obtain ⟨cci1', dci', hsubCi⟩ := obsExpr_transferSub_narrow dci
         (subClosed_narrow_of_rec_fast hRecCi (by decide +kernel))
       have hPatsCi' : ∀ (a : Generic.Pattern F × Generic.Expr F), a ∈ _ →
           PatAgree NarrowRec.W MultiStarkSource.Aggregate.W [] a.1 :=
@@ -2403,7 +3659,9 @@ private theorem narrow_blake3_chunks_block_to_aggr :
             · cases ha)
       have selCi' := (selectArm_agree hPatsCi').symm.trans selCi
       subst hcci
-      refine .matchValue dci' selCi' ?_
+      suffices ∃ cci2', ObsExpr MultiStarkSource.Aggregate.W [] _ bdCi mci r h' cci2' ∧ cci2' ⊆ cci2 by
+        obtain ⟨cci2', dbrCi', hsubBr⟩ := this
+        exact ⟨cci1' ++ cci2', .matchValue dci' selCi' dbrCi', subset_append_both hsubCi hsubBr⟩
       rcases selectArm_cons_inv selCi with ⟨-, rfl⟩ | ⟨-, selW⟩
       · have hRCa := hBodiesCi _ List.mem_cons_self
         refine transfer_let_step hRCa (by decide +kernel) (by decide +kernel) dbrCi fun _ _ e1 he1 hRCa1 => ?_
@@ -2453,15 +3711,16 @@ theorem narrow_blake3_compress_chunks_to_aggr
     (hk : k ≤ 63)
     (ob : ObsFn NarrowRec.W "Blake3::compress_chunks" [inp, ba, .field (k : F), ci, cc, bd, lay]
       h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_chunks"
-      [inp, ba, .field (k : F), ci, cc, bd, lay] h r h' cs :=
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::compress_chunks"
+      [inp, ba, .field (k : F), ci, cc, bd, lay] h r h' cs' ∧ cs' ⊆ cs :=
   (narrow_blake3_chunks_block_to_aggr cs.length).1 (le_refl _) hk ob
 
 private theorem narrow_blake3_hash_blocks_to_aggr_le :
     ∀ (n : Nat) {inp bno cc cv lay r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ n →
       ObsFn NarrowRec.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs →
-      ObsFn MultiStarkSource.Aggregate.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs := by
+      ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs' ∧
+        cs' ⊆ cs := by
   intro n
   induction n with
   | zero =>
@@ -2480,12 +3739,15 @@ private theorem narrow_blake3_hash_blocks_to_aggr_le :
     have hIsRec := isRec_b3 "Blake3::hash_blocks" (by decide +kernel) (by decide +kernel)
     have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
     have hRecClosed := rec_to_aggr_subWorld.closed _ hIsRec _ _ _ _ hRecPrep
-    refine .intro hAggrPrep ?_
+    suffices ∃ cs', ObsExpr MultiStarkSource.Aggregate.W [] _
+        MultiStarkSource.Aggregate.Blake3.hash_blocks.body h r h' cs' ∧ cs' ⊆ cs by
+      obtain ⟨cs', dA, hs⟩ := this
+      exact ⟨cs', .intro hAggrPrep dA, hs⟩
     change ObsExpr NarrowRec.W [] _ MultiStarkSource.Aggregate.Blake3.hash_blocks.body h r h' cs at body
     dsimp only [MultiStarkSource.Aggregate.Blake3.hash_blocks] at body hRecClosed ⊢
     cases hRecClosed with | matchValue hRecScrut hPatsRec hBodiesRec =>
     obtain ⟨vscr, mscr, bs, bd', cm1, cm2, dscr, sel, dbr, hcm⟩ := body.matchValue_inv
-    have dscr' := obsExpr_transferSub narrow_to_aggr_subWorld dscr
+    obtain ⟨cm1', dscr', hsub1⟩ := obsExpr_transferSub_narrow dscr
       (subClosed_narrow_of_rec_fast hRecScrut (by decide +kernel))
     have hPats : ∀ (a : Generic.Pattern F × Generic.Expr F), a ∈ _ →
         PatAgree NarrowRec.W MultiStarkSource.Aggregate.W [] a.1 :=
@@ -2497,7 +3759,9 @@ private theorem narrow_blake3_hash_blocks_to_aggr_le :
           · cases ha)
     have sel' := (selectArm_agree hPats).symm.trans sel
     subst hcm
-    refine .matchValue dscr' sel' ?_
+    suffices ∃ cm2', ObsExpr MultiStarkSource.Aggregate.W [] _ bd' mscr r h' cm2' ∧ cm2' ⊆ cm2 by
+      obtain ⟨cm2', dbr', hsub2⟩ := this
+      exact ⟨cm1' ++ cm2', .matchValue dscr' sel' dbr', subset_append_both hsub1 hsub2⟩
     rcases selectArm_cons_inv sel with ⟨-, rfl⟩ | ⟨-, sel1⟩
     · have hRC0 := hBodiesRec _ List.mem_cons_self
       refine transfer_tail_call hRC0 (by decide +kernel) dbr fun evArgs evCallee _ _ => ?_
@@ -2525,8 +3789,8 @@ private theorem narrow_blake3_hash_blocks_to_aggr_le :
         refine transfer_let_step hR8 (by decide +kernel) (by decide +kernel) d8 fun _ _ d9 h9 hR9 => ?_
         refine transfer_let_step hR9 (by decide +kernel) (by decide +kernel) d9 fun _ _ d10 h10 hR10 => ?_
         cases hR10 with | matchValue hRecM hPatsM hBodiesM =>
-        obtain ⟨vm, mm, bsm, bdm, cm1', cm2', dm, selM, dbrM, hcm'⟩ := d10.matchValue_inv
-        have dm' := obsExpr_transferSub narrow_to_aggr_subWorld dm
+        obtain ⟨vm, mm, bsm, bdm, cm1m, cm2m, dm, selM, dbrM, hcm'⟩ := d10.matchValue_inv
+        obtain ⟨cm1m', dm', hsubM1⟩ := obsExpr_transferSub_narrow dm
           (subClosed_narrow_of_rec_fast hRecM (by decide +kernel))
         have hPatsM' : ∀ (a : Generic.Pattern F × Generic.Expr F), a ∈ _ →
             PatAgree NarrowRec.W MultiStarkSource.Aggregate.W [] a.1 :=
@@ -2540,9 +3804,11 @@ private theorem narrow_blake3_hash_blocks_to_aggr_le :
                 · cases ha)
         have selM' := (selectArm_agree hPatsM').symm.trans selM
         subst hcm'
-        refine .matchValue dm' selM' ?_
+        suffices ∃ cm2m', ObsExpr MultiStarkSource.Aggregate.W [] _ bdm mm r h' cm2m' ∧ cm2m' ⊆ cm2m by
+          obtain ⟨cm2m', dbrM', hsubM2⟩ := this
+          exact ⟨cm1m' ++ cm2m', .matchValue dm' selM' dbrM', subset_append_both hsubM1 hsubM2⟩
         rcases selectArm_cons_inv selM with ⟨-, rfl⟩ | ⟨-, selM1⟩
-        · exact obsExpr_transferSub narrow_to_aggr_subWorld dbrM
+        · exact obsExpr_transferSub_narrow dbrM
             (subClosed_narrow_of_rec_fast (hBodiesM _ List.mem_cons_self) (by decide +kernel))
         · rcases selectArm_cons_inv selM1 with ⟨-, rfl⟩ | ⟨-, selM2⟩
           · have hRCa := hBodiesM _ (List.mem_cons_of_mem _ List.mem_cons_self)
@@ -2579,7 +3845,8 @@ private theorem narrow_blake3_hash_blocks_to_aggr_le :
 theorem narrow_blake3_hash_blocks_to_aggr
     {inp bno cc cv lay r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn NarrowRec.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs :=
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::hash_blocks" [inp, bno, cc, cv, lay] h r h' cs' ∧
+      cs' ⊆ cs :=
   narrow_blake3_hash_blocks_to_aggr_le cs.length (le_refl _) ob
 
 private theorem isNarrow_compress_layer : IsNarrowShared "Blake3::compress_layer" :=
@@ -2587,18 +3854,21 @@ private theorem isNarrow_compress_layer : IsNarrowShared "Blake3::compress_layer
 
 set_option maxHeartbeats 800000 in
 /-- **`Blake3::hash` transfers directly from `NarrowRec.W` to `MultiStarkSource.Aggregate.W`**
-with identical call trace `cs`, closing the entire `Blake3Narrow` delta. -/
-theorem narrow_blake3_hash_to_aggr
+with a subset call trace `cs' ⊆ cs`, closing the entire `Blake3Narrow` delta. -/
+theorem narrow_blake3_hash_to_aggr_sub
     {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn NarrowRec.W "Blake3::hash" [inp] h r h' cs) :
-    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h' cs := by
+    ∃ cs', ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h' cs' ∧ cs' ⊆ cs := by
   obtain ⟨hprep, body⟩ := function_inv_prep NarrowRec.Blake3.hash.lookup (by decide +kernel) ob
   have hRecPrep := prepare_narrow_to_rec_sameParams NarrowRec.Blake3.hash.lookup
     NarrowRec.rec_Blake3_hash_lookup rfl hprep
   have hIsRec := isRec_b3 "Blake3::hash" (by decide +kernel) (by decide +kernel)
   have hAggrPrep := rec_to_aggr_subWorld.prepare _ hIsRec _ _ hRecPrep
   have hRecClosed := rec_to_aggr_subWorld.closed _ hIsRec _ _ _ _ hRecPrep
-  refine .intro hAggrPrep ?_
+  suffices ∃ cs', ObsExpr MultiStarkSource.Aggregate.W [] _
+      MultiStarkSource.Aggregate.Blake3.hash.body h r h' cs' ∧ cs' ⊆ cs by
+    obtain ⟨cs', dA, hs⟩ := this
+    exact ⟨cs', .intro hAggrPrep dA, hs⟩
   change ObsExpr NarrowRec.W [] _ MultiStarkSource.Aggregate.Blake3.hash.body h r h' cs at body
   dsimp only [MultiStarkSource.Aggregate.Blake3.hash] at body hRecClosed ⊢
   refine transfer_let_step hRecClosed (by decide +kernel) (by decide +kernel) body fun _ _ d1 _ hRC1 => ?_
@@ -2607,7 +3877,7 @@ theorem narrow_blake3_hash_to_aggr
   obtain ⟨vhb, _, _, _, _, rfl, dhb, daNil, rfl⟩ := dArgs.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := daNil.nil_inv
   have hRecHB := hRecCL _ List.mem_cons_self
-  have dhb' := transfer_tail_call hRecHB (by decide +kernel) dhb fun evArgs evHB _ _ => by
+  obtain ⟨c1', dhb', hs1⟩ := transfer_tail_call hRecHB (by decide +kernel) dhb fun evArgs evHB _ _ => by
     obtain ⟨_, _, _, _, _, rfl, _, da1, rfl⟩ := evArgs.cons_inv
     obtain ⟨_, _, _, _, _, rfl, _, da2, rfl⟩ := da1.cons_inv
     obtain ⟨_, _, _, _, _, rfl, _, da3, rfl⟩ := da2.cons_inv
@@ -2617,9 +3887,30 @@ theorem narrow_blake3_hash_to_aggr
     rw [instanceName_plain_some] at evHB ⊢
     exact narrow_blake3_hash_blocks_to_aggr evHB
   rw [instanceName_plain_some] at evCL
-  have evCL' := narrow_to_aggr_obs evCL isNarrow_compress_layer
+  obtain ⟨c2', evCL', hs2⟩ := narrow_to_aggr_obs_sub evCL isNarrow_compress_layer
   subst hcc
-  exact .call (.cons dhb' .nil) (by rw [instanceName_plain_some]; exact evCL')
+  have hCallA := ObsExpr.call (name := "Blake3::compress_layer") (typeArgs := some [])
+    (.cons dhb' .nil) (by rw [instanceName_plain_some]; exact evCL')
+  rw [instanceName_plain_some, List.append_nil] at hCallA
+  refine ⟨c1' ++ _ :: c2', hCallA, ?_⟩
+  simpa using subset_call_append hs1 hs2
+
+noncomputable def narrowBlake3HashCalls
+    {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "Blake3::hash" [inp] h r h' cs) : List (Call F) :=
+  (narrow_blake3_hash_to_aggr_sub ob).choose
+
+theorem narrow_blake3_hash_to_aggr
+    {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "Blake3::hash" [inp] h r h' cs) :
+    ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [inp] h r h' (narrowBlake3HashCalls ob) :=
+  (narrow_blake3_hash_to_aggr_sub ob).choose_spec.1
+
+theorem narrow_blake3_hash_to_aggr_subset
+    {inp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ob : ObsFn NarrowRec.W "Blake3::hash" [inp] h r h' cs) :
+    narrowBlake3HashCalls ob ⊆ cs :=
+  (narrow_blake3_hash_to_aggr_sub ob).choose_spec.2
 
 end Blake3NarrowDelta
 

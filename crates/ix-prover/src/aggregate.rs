@@ -1244,8 +1244,9 @@ impl Formal {
         .filter(|&n| n > 0)
         .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
       Err(std::env::VarError::NotPresent) => {
-        let cells = usize::try_from(planning::configured_cells()?)
-          .map_err(|e| e.to_string())?;
+        let cells =
+          usize::try_from(planning::configured_cells_for_device(device)?)
+            .map_err(|e| e.to_string())?;
         let mut ws =
           cell_workspace(cells).ok_or("prover workspace budget overflow")?;
         if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
@@ -1279,7 +1280,7 @@ impl Formal {
     };
     let spill_dir = resolve_prover_spill_dir()?;
     let host_ram_limit_bytes = options.max_ram_bytes;
-    ixvm::register_compiled_trace();
+    crate::register_compiled_traces();
     eprintln!(
       "[lanes] active executors: ixvm={}, aggr={}",
       ixvm.program().executor().name(),
@@ -1873,6 +1874,11 @@ fn prove_prepared_with(
   )
 }
 
+fn texray_enabled() -> bool {
+  std::env::var_os("IX_TEXRAY").is_some_and(|v| v == "1")
+    || std::env::var_os("IX_TEXRAY_JSON").is_some_and(|v| !v.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_prepared_with_verify(
   prover: &Prover,
@@ -1915,22 +1921,30 @@ fn prove_prepared_with_verify(
     .as_ref()
     .ok_or("the proving plan has no incremental layout")?;
   let run = pool.install(|| {
-    if verify {
-      prover.prove_prepared(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+    let prove = || {
+      if verify {
+        prover.prove_prepared(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      } else {
+        prover.prove_prepared_unverified(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      }
+    };
+    if texray_enabled() {
+      tracing_texray::examine(tracing::info_span!("aiur/prove", label))
+        .in_scope(prove)
     } else {
-      prover.prove_prepared_unverified(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+      prove()
     }
   })?;
   let circuits = prover.statistics();
@@ -3088,6 +3102,11 @@ impl Backend for Formal {
   }
 
   fn release_device_memory(&self, lane: &Lane) {
+    {
+      let mut last =
+        lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+      *last = None;
+    }
     if lane.device.is_some() {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);

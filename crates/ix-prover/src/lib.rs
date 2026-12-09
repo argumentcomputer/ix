@@ -95,6 +95,17 @@ fn check_authenticated_pin(
   ixvm::pin::check_pin_bytes(&label, &pin_bytes, raw_bytes, digest, None)
 }
 
+/// Execute `entry` via a compiled native executor matching `program` when
+/// feature `native` is enabled and `IX_PROVER_EXECUTOR` is not `interpreter`.
+pub fn try_execute_native(
+  program: &CheckedProgram<NativeField<Val>>,
+  hints: &aiur::hints::PreparedHints<'_, NativeField<Val>>,
+  entry: &str,
+  args: Vec<Val>,
+) -> Option<Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>> {
+  executor::Executor::try_execute_native(program, hints, entry, args)
+}
+
 /// Load and check the compiled package at `path`. A content-addressed file
 /// name must match its contents ([`aiur::artifact::read`]); the digest is the
 /// program's identity.
@@ -231,6 +242,16 @@ fn load_program_with_pin_auth(
 /// native executors with feature `native`.
 pub fn executors() -> &'static [&'static str] {
   executor::Executor::available()
+}
+
+/// Register the compiled CUDA trace writers (`compiled-trace`) for IxVM and
+/// aggregation with `aiur::trace::stark::compiled`.
+pub(crate) fn register_compiled_traces() {
+  ixvm::register_compiled_trace();
+  #[cfg(feature = "compiled-trace")]
+  aiur::trace::stark::compiled::register(
+    &formal_generated::cuda::aggregation::BUNDLE,
+  );
 }
 
 /// Install the texray subscriber. A process has one global subscriber; if

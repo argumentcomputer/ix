@@ -1331,7 +1331,8 @@ private theorem cw_to_aggr_obs {name : String} {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
     (ob : ObsFn NarrowCW.W name args h r h' cs)
     (hnc : IsNotCompressWrap name) (hsh : IsNarrowShared name) :
-    ObsFn MultiStarkSource.Aggregate.W name args h r h' cs :=
+    ObsFn MultiStarkSource.Aggregate.W name args h r h'
+      (narrowToAggrCalls (cw_to_narrow_obs ob hnc) hsh) :=
   narrow_to_aggr_obs (cw_to_narrow_obs ob hnc) hsh
 
 attribute [irreducible] IsNotCompressWrap
@@ -2001,8 +2002,8 @@ private theorem cw_let_read_byte_stream_inv {locals : Environment F Nat}
   rw [instanceName_plain_some] at ev
   have hmt := matchPattern_bind_inv mt
   subst hmt
-  exact ⟨bytes, m, cs1, cs2, cw_to_aggr_obs ev isNotCW_rbs isNarrow_rbs, drest,
-    fun c hc' => by simp [hc, hca, hc'], fun c hc' => by simp [hc, hc']⟩
+  exact ⟨bytes, m, _, cs2, cw_to_aggr_obs ev isNotCW_rbs isNarrow_rbs, drest,
+    fun c hc' => by simp [hc, hca, narrow_to_aggr_obs_subset _ _ hc'], fun c hc' => by simp [hc, hc']⟩
 
 private theorem cw_let_blake3_hash_inv {locals : Environment F Nat}
     {outName bytesName : String} {bytesV : SourceValue F} {rest : Generic.Expr F}
@@ -2021,7 +2022,7 @@ private theorem cw_let_blake3_hash_inv {locals : Environment F Nat}
   rw [instanceName_plain_some] at ev
   have hmt := matchPattern_bind_inv mt
   subst hmt
-  exact ⟨dh, m, cs1, cs2,
+  exact ⟨dh, m, _, cs2,
     narrow_blake3_hash_to_aggr (cw_to_narrow_obs ev isNotCW_b3Hash),
     drest, fun c hc' => by simp [hc, hc']⟩
 
@@ -2141,7 +2142,7 @@ theorem verify_root_compressWrap_narrow_obs {resV stmtV r : SourceValue F} {h h'
   have hsubC9 : c9 ⊆ cs := List.Subset.trans (fun c hc => by simp [hc9, hc]) hsubC8
   refine ⟨rfl, hresEq, sidx, slen, cidx, clen, sbytes, cbytes, kdV, cdV, stBytes, stHash,
     kdPack, cdPack, _, _, _, _, _, _, _, _, _,
-    cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9, csMs,
+    cs1, cs2, cs3, cs4, cs5, _, _, _, _, csMs,
     evRbs1, evRbs2, evH1, evH2, evStmt,
     narrow_blake3_hash_to_aggr (cw_to_narrow_obs evHst isNotCW_b3Hash),
     cw_to_aggr_obs evPst isNotCW_packDigest isNarrow_packDigest,

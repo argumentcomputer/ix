@@ -482,13 +482,15 @@ fn planned_scratch_covers_concurrent_writers() {
   );
   let traces: Vec<_> = device_circuits(&plans)
     .into_iter()
-    .map(|ci| DeviceTrace {
-      record: std::sync::Arc::clone(&device),
-      circuit: ci,
-      base: 0,
-      height: device.height(ci).unwrap(),
-      real_rows: rows[ci],
-      rows: None,
+    .map(|ci| {
+      DeviceTrace::new(
+        std::sync::Arc::clone(&device),
+        ci,
+        0,
+        device.height(ci).unwrap(),
+        rows[ci],
+        None,
+      )
     })
     .collect();
   assert!(!traces.is_empty());
@@ -1740,4 +1742,68 @@ fn vectorized_device_tiles_and_sharded_proofs_match_host() {
       "sharded GPU vs host vectorized proof parity (refs={use_refs})"
     );
   }
+}
+
+#[test]
+fn unset_gpu_trace_mode_requires_gpu_and_device_lookups() {
+  assert_eq!(DevicePlans::default_mode_when_unset(false, true, true), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(false, true, false), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(true, false, true), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(true, false, false), None);
+  assert_eq!(
+    DevicePlans::default_mode_when_unset(true, true, false),
+    Some("generated")
+  );
+  assert_eq!(
+    DevicePlans::default_mode_when_unset(true, true, true),
+    Some("compiled-or-cpu")
+  );
+}
+
+#[test]
+fn write_rows_chunk_cache_handles_boundaries_wrap_and_eviction() {
+  use super::super::gpu::{HostChunkCache, write_rows_chunk_window};
+  use std::sync::Arc;
+
+  // Non-multiple height = 10, chunk_rows = 4 -> chunks [0..4), [4..8), [8..10).
+  let height = 10usize;
+  let chunk_rows = 4usize;
+  // Straddling boundary (rows 3..9: 1 row in chunk 0, 4 in 1, 1 in 2).
+  let mut spans = Vec::new();
+  let (first, total) = (3usize, 6usize);
+  let mut done = 0usize;
+  while done < total {
+    let row = (first + done) % height;
+    let w = write_rows_chunk_window(row, height, chunk_rows, total - done);
+    spans.push(w);
+    done += w.4;
+  }
+  assert_eq!(spans, vec![(0, 0, 4, 3, 1), (1, 4, 4, 0, 4), (2, 8, 2, 0, 1)]);
+
+  // Wrap-around halo across end of trace (rows 9, 0, 1).
+  let mut wrap_spans = Vec::new();
+  let mut done = 0usize;
+  while done < 3 {
+    let row = (9 + done) % height;
+    let w = write_rows_chunk_window(row, height, chunk_rows, 3 - done);
+    wrap_spans.push(w);
+    done += w.4;
+  }
+  assert_eq!(wrap_spans, vec![(2, 8, 2, 1, 1), (0, 0, 4, 0, 2)]);
+
+  // Bounded FIFO cache evicts oldest slot once limit is reached and recycles
+  // uniquely-owned evicted buffers through the spare pool.
+  let mut cache = HostChunkCache::default();
+  cache.insert(0, Arc::new(vec![Val::from_u64(10); 4]), 2);
+  cache.insert(1, Arc::new(vec![Val::from_u64(11); 4]), 2);
+  assert!(cache.get(0).is_some() && cache.get(1).is_some());
+  cache.insert(2, Arc::new(vec![Val::from_u64(12); 4]), 2);
+  assert!(cache.get(0).is_none());
+  assert_eq!(cache.get(1).unwrap()[0], Val::from_u64(11));
+  assert_eq!(cache.get(2).unwrap()[0], Val::from_u64(12));
+  let recycled = cache.take_spare(4).expect("evicted buffer recycled");
+  assert!(recycled.capacity() >= 4 && recycled.is_empty());
+  assert!(cache.take_spare(4).is_none());
+  cache.clear();
+  assert!(cache.get(1).is_none() && cache.get(2).is_none());
 }

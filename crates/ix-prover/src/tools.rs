@@ -830,7 +830,7 @@ pub fn plan(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
   let backend = system.prover(options.device)?;
   // The resident program, system and proving setup all count against the
   // budget's static floor.
@@ -896,7 +896,7 @@ pub fn prove(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
   let mut backend = system.prover(options.device)?;
   backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
   backend.set_host_ram_limit_bytes(options.max_ram_bytes);

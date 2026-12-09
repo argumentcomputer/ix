@@ -273,14 +273,19 @@ preventing a spoofed `"static_hfuel_ok": true` in unsigned `.ixa.pin.json` metad
 def checkStaticHfuelParametric (inlineFuse : Bool)
     (rowCap minFuel inlinedFnCount maxExpandDepth
      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D : Nat)
-    (constFold : Bool := false) : Bool :=
+    (constFold : Bool := false) (joinPointInline : Bool := false) : Bool :=
   let slope :=
-    if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
-    else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    if inlineFuse || joinPointInline then
+      8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    else
+      (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
   let cfSlack := if constFold then constFoldFuelSlack else 0
   let slack :=
     (if inlineFuse then
       (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+    else if joinPointInline then
+      (bindSlope + 1) * (8 * maxExpandDepth + 7) +
         Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
     else
       (bindSlope + 1) * maxExpandDepth +
@@ -300,6 +305,7 @@ structure CompiledIxvmPin where
   paramsEntry : Bool
   constFold : Bool
   inlineFuse : Bool
+  joinPointInline : Bool := false
   fuelEraseMin : Nat
   rowCap? : Option Nat := none
   staticHfuelOk : Bool := false
@@ -318,6 +324,14 @@ private def pinOptBool (j : Json) (pinPath key : String) : Except String (Option
   match j.getObjVal? key with
   | .error _ | .ok .null => .ok none
   | .ok (.bool b) => .ok (some b)
+  | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid boolean field '{key}'"
+
+/-- Parse an optional boolean pin field fail-closed: an absent key defaults to
+`false` for legacy pins, while a present `null` or non-boolean value is rejected. -/
+private def pinOptBoolStrict (j : Json) (pinPath key : String) : Except String Bool :=
+  match j.getObjVal? key with
+  | .error _ => .ok false
+  | .ok (.bool b) => .ok b
   | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid boolean field '{key}'"
 
 private def pinOptNat (j : Json) (pinPath key : String) : Except String (Option Nat) :=
@@ -376,6 +390,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let paramsEntry? ← pinOptBool j pinPath "params_entry"
   let constFold? ← pinOptBool j pinPath "const_fold"
   let inlineFuse? ← pinOptBool j pinPath "inline_fuse"
+  let joinPointInline ← pinOptBoolStrict j pinPath "join_point_inline"
   let fuelEraseMin? ← pinOptNat j pinPath "fuel_erase_min"
   let rowCap? ← pinOptNat j pinPath "row_cap"
   let staticHfuelOk? ← pinOptBool j pinPath "static_hfuel_ok"
@@ -408,6 +423,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     failures := failures.push "const_fold=none (required boolean)"
   if inlineFuse?.isNone then
     failures := failures.push "inline_fuse=none (required boolean)"
+  if joinPointInline then
+    failures := failures.push "join_point_inline=true (required false)"
   match fuelEraseMin? with
   | some n =>
     if n < compiledIxvmMinFuelErase then
@@ -456,8 +473,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     let inf := inlineFuse?.getD false
     let cf := constFold?.getD false
     unless checkStaticHfuelParametric inf rc mf ifc med
-        bsl bsk psl psk rd ud cf do
-      failures := failures.push s!"static_hfuel_ok: parametric clock bound failed for const_fold={cf}, inline_fuse={inf}, row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}"
+        bsl bsk psl psk rd ud cf joinPointInline do
+      failures := failures.push s!"static_hfuel_ok: parametric clock bound failed for const_fold={cf}, inline_fuse={inf}, join_point_inline={joinPointInline}, row_cap={rc}, fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, bind_slope={bsl}, bind_slack={bsk}, ptr_slope={psl}, ptr_slack={psk}, rom_depth={rd}, u32_d={ud}"
   match rootAddress? with
   | some addr =>
     if toString addr != compiledIxvmPinnedRootAddressHex then
@@ -514,7 +531,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
         match scaleRomDepthTo2_39? rc psl rd romDepthPerRow? with
         | some scaledRd =>
           checkStaticHfuelParametric inf compiledIxvmMaxRowCap mf ifc med
-            bsl bsk psl psk scaledRd ud cf
+            bsl bsk psl psk scaledRd ud cf joinPointInline
         | none => false
       else false
     | _, _, _, _, _, _, _, _, _, _, _, _ => false
@@ -530,6 +547,7 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     paramsEntry := paramsEntry?.getD false
     constFold := constFold?.getD false
     inlineFuse := inlineFuse?.getD false
+    joinPointInline
     fuelEraseMin := fuelEraseMin?.getD 0
     rowCap?
     staticHfuelOk := staticHfuelOk?.getD false
@@ -1475,7 +1493,9 @@ def Selected.load (registry : FormalProver.Registry) (path : String) : IO Select
   return { registry, program := ← registry.load path, path }
 
 /-- The program's system under the default STARK parameters, prepared once
-per registry. -/
+per registry. Both `ixvm-a` and pinned `ixvm-c` use `LookupGroupPolicy::FftDominance`
+to match `Aiur.MultiStarkSpec.retune` and the committed `tools/formal-aiur.keys`
+verifying-key pins. -/
 def Selected.system (s : Selected) : IO FormalProver.System :=
   s.registry.system s.program {}
 

@@ -1,5 +1,6 @@
 module
 public import Lean.Data.Json
+public import FormalTiling2Keys
 public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
 public import Ix.Store
@@ -87,6 +88,88 @@ def aiurEnvelopeIsZk (proof : ByteArray) : Option Bool :=
     | _ => none
   else
     none
+
+private def readU16Le (b : ByteArray) (pos : Nat) : Option Nat :=
+  match b.data[pos]?, b.data[pos + 1]? with
+  | some lo, some hi => some (lo.toNat + hi.toNat * 256)
+  | _, _ => none
+
+/-- Outer FRI profile name (`balanced`, `fast`, or `compact`) carried in bytes
+`20..34` of a v3 `IXSTARK6\0` envelope header, or `none` if truncated or not an
+admitted profile. -/
+def aiurEnvelopeProfile (proof : ByteArray) : Option String :=
+  if envelopeVersion proof != some 3 then none
+  else do
+    let base := magic.size + 11
+    let logBlowup ← readU16Le proof base
+    let capHeight ← readU16Le proof (base + 2)
+    let logFinalPoly ← readU16Le proof (base + 4)
+    let maxLogArity ← readU16Le proof (base + 6)
+    let numQueries ← readU16Le proof (base + 8)
+    let commitPow ← readU16Le proof (base + 10)
+    let queryPow ← readU16Le proof (base + 12)
+    if logBlowup == 4 && capHeight == 0 && logFinalPoly == 8 &&
+        maxLogArity == 3 && commitPow == 0 then
+      match numQueries, queryPow with
+      | 58, 28 => some "balanced"
+      | 62, 24 => some "fast"
+      | 55, 30 => some "compact"
+      | _, _ => none
+    else
+      none
+
+/-- Compiled-in outer-VK and metadata digest pin for bundled zero-flag
+`lean-tiling2-v1` verification (`tools/ep1-tiling2/manifest.json`). -/
+structure BundledTiling2Pin where
+  vkFile : String
+  vkDigest : Address
+  metaFile : String
+  metaDigest : Address
+
+/-- Look up the compiled-in `lean-tiling2-v1` outer-VK and metadata pins for
+`(hops, isZk, profile)` from `Ix.FormalTiling2Keys.text`. -/
+def bundledTiling2Pin (hops : Nat) (isZk : Bool) (profile : String) :
+    Except String BundledTiling2Pin := do
+  let j ← Lean.Json.parse Ix.FormalTiling2Keys.text |>.mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: invalid JSON: {e}"
+  let ver ← (j.getObjValAs? Nat "version").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: version: {e}"
+  unless ver == 1 do
+    throw s!"tools/ep1-tiling2/manifest.json: unsupported version {ver} (expected 1)"
+  let pinnedHops ← (j.getObjValAs? Nat "hops").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: hops: {e}"
+  if pinnedHops == 0 then
+    throw "no bundled lean-tiling2-v1 outer VK manifest is committed yet \
+      (tools/ep1-tiling2/manifest.json has hops=0); pass --outer-vk and --outer-meta \
+      explicitly or populate tools/ep1-tiling2/ via \
+      `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 <BUNDLE_DIR>`"
+  unless pinnedHops == hops do
+    throw s!"tools/ep1-tiling2/manifest.json pins {pinnedHops}-hop lean-tiling2-v1, \
+      not {hops}-hop; pass --outer-vk and --outer-meta explicitly for {hops}-hop proofs"
+  let metaFile ← (j.getObjValAs? String "meta_file").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_file: {e}"
+  let metaHex ← (j.getObjValAs? String "meta_blake3").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: meta_blake3: {e}"
+  let some metaDigest := Address.fromString metaHex
+    | throw s!"tools/ep1-tiling2/manifest.json: malformed meta_blake3 '{metaHex}'"
+  let entries ← (j.getObjVal? "entries").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: entries: {e}"
+  let modeName := if isZk then "stark-zk" else "stark"
+  let key := s!"{modeName}-{profile}"
+  let entry ← (entries.getObjVal? key).mapError fun _ =>
+    s!"tools/ep1-tiling2/manifest.json pins no entry for '{key}'"
+  let vkFile ← (entry.getObjValAs? String "vk_file").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_file: {e}"
+  let vkHex ← (entry.getObjValAs? String "vk_blake3").mapError fun e =>
+    s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_blake3: {e}"
+  let some vkDigest := Address.fromString vkHex
+    | throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
+  let isSafeFileName (name : String) : Bool :=
+    !name.isEmpty && !name.contains '/' && !name.contains '\\' &&
+      name != "." && name != ".." && (name.splitOn "..").length == 1
+  if !isSafeFileName vkFile || !isSafeFileName metaFile then
+    throw s!"tools/ep1-tiling2/manifest.json: invalid filename '{vkFile}' / '{metaFile}' for '{key}'"
+  return { vkFile, vkDigest, metaFile, metaDigest }
 
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in
 `tools/formal-aiur.keys`. -/
@@ -355,6 +438,24 @@ recursive verifier artifact `outerArtifact` (which must hash to
 @[extern "rs_stark_shrinker_aiur_pins"]
 opaque aiurPinLines (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray) :
   IO String
+
+/-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) through a
+`1..=8`-hop `lean-tiling2-v1` bundle directory (`<bundleDir>/bundle.json`) into
+a compact (~400 KiB) self-verified `IXSTARK6\0` v3 envelope. -/
+@[extern "rs_stark_shrinker_shrink_aiur_tiling2"]
+opaque shrinkAiurTiling2Raw
+  (bundleDir : @& String)
+  (innerVk innerClaims innerProof : @& ByteArray)
+  (isZk compact hasDevice : Bool) (device : UInt32)
+  (spillDir proverCacheDir pins : @& String) (devKeys : Bool) : IO ByteArray
+
+/-- Derive the 6 `shrinker ... lean-tiling2-v1` pin lines and write the compact
+`outer-*.vk`, `outer-meta.json`, and `manifest.json` verification assets into
+`outDir` from a `lean-tiling2-v1` bundle directory. -/
+@[extern "rs_stark_shrinker_export_tiling2_pins"]
+opaque exportTiling2PinsRaw
+  (bundleDir outDir : @& String) (hasDevice : Bool) (device : UInt32)
+  (proverCacheDir : @& String) : IO String
 
 end Ix.Cli.StarkShrinker
 end

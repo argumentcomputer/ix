@@ -1441,6 +1441,25 @@ def compiledAggrTests : IO Spec := do
   let aggrCPinOk :=
     aggrCParseOk && aggrCCommittedOk && aggrCVkOk &&
     aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail && fixedNoBleedOk
+  let autoBindingDecisionOk :=
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 0 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 1 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      (Ix.Cli.FormalAggregate.autoBindingMinShards - 1) false false &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards true false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false true &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 28 true true
+  let autoBindingCliOk :=
+    parseOk proveCmd ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--no-assume-binding"]) &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd
+      ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate",
+       "--no-assume-binding", "--binding-proof", "b.proof"])
 
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
@@ -1489,6 +1508,8 @@ def compiledAggrTests : IO Spec := do
       (ixvmAConflictOk && defaultLegacyRefused && extractAllowedOk)
     itBool "aggregation-c pin parsing, committed fixed-IxVM-C key/entry enforcement, and --fixed-ixvm-vk/--dynamic-aggr mutual exclusion work and fail closed"
       aggrCPinOk
+    itBool "FormalAggregate.shouldAutoAmortizeBinding and prove --no-assume-binding guard behave and fail closed"
+      (autoBindingDecisionOk && autoBindingCliOk)
 
 def suite : IO Spec := do
   let standing ← standingTests

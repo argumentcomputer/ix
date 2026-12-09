@@ -132,6 +132,7 @@ struct Fake {
   root_shards: usize,
   stuck_at_two: bool,
   single_shard: bool,
+  single_shard_max_shards: usize,
 }
 
 impl Fake {
@@ -149,6 +150,7 @@ impl Fake {
       root_shards: 1,
       stuck_at_two: false,
       single_shard: false,
+      single_shard_max_shards: usize::MAX,
     }
   }
 
@@ -396,6 +398,12 @@ impl Backend for Fake {
       return Ok(None);
     }
     self.record(format!("single {}", proof.shards));
+    if proof.shards > self.single_shard_max_shards {
+      return Err(format!(
+        "single-shard wrap of {} shards exceeds budget",
+        proof.shards
+      ));
+    }
     Ok(Some(FakeProof { outer: root.outer_claim.clone(), shards: 1 }))
   }
 
@@ -542,6 +550,29 @@ fn the_root_ends_in_one_shard_when_the_ordinary_wrap_stalls() {
   lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
   assert_eq!(backend.entries("wrap"), 2);
   assert_eq!(backend.entries("single"), 0);
+
+  // A three-shard root goes straight to one shard via `wrap_root_single`,
+  // avoiding an intermediate 3 -> 2 ordinary wrap.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 3;
+  backend.single_shard = true;
+  lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("wrap"), 0);
+  assert_eq!(backend.entries("single 3"), 1);
+
+  // When a three-shard root does not fit in a single shard, the loop falls
+  // back to an ordinary wrap and finishes cleanly.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 3;
+  backend.single_shard = true;
+  backend.single_shard_max_shards = 2;
+  lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("single 3"), 1);
+  assert_eq!(backend.entries("wrap 3"), 1);
 }
 
 #[test]

@@ -375,6 +375,11 @@
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
             LIBCLANG_PATH = libclangPath;
+            hardeningDisable = [
+              "zerocallusedregs"
+              "strictoverflow"
+              "stackclashprotection"
+            ];
             packages = with pkgs; [
               pkg-config
               openssl

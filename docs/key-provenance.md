@@ -101,7 +101,10 @@ the digest of the Lean key. A Rust key that differs from the Lean key in any byt
   `--outer-meta-digest` (both digests required without `--dev-keys` for file paths; 64-hex store
   addresses self-authenticate), checked live by `OuterCompact.outerAcceptsStrict`,
   `OuterCompact.outerKeyChecksPinnedVk`, `OuterCompact.outerClaimOkTiling2Checked`, and
-  `FormalAggregate.validateOuterInputs`.
+  `FormalAggregate.validateOuterInputs`. No `lean-tiling2-v1` ladder is pinned in
+  `tools/formal-aiur.keys` yet (`tools/ep1-tiling2/manifest.json` currently has `"hops": 0`), so
+  proving/verifying `lean-tiling2-v1` ladders requires `--dev-keys` or explicit
+  `--outer-vk-digest` / `--outer-meta-digest` flags until the final ladder is frozen and pinned.
 - **Compiled IxVM (`ixvm-c`):** No `ixvm-c` line is committed in `tools/formal-aiur.keys` yet;
   production callers verifying compiled IxVM artifacts pass explicit `--ixvm-compiled-digest` /
   `--ixvm-compiled-vk-digest` (plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean
