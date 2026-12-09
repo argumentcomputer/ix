@@ -17,7 +17,11 @@ the replay) on that text before it writes anything. Two parts:
   the certificate text's 512, so `ixcc compile --rc on` declines with the limit's reason and writes
   no object and no certificate, and `--rc auto` falls back to the immortal policy naming that
   reason and writes a certificate `check-cert` accepts; `deep168`'s nests 509 and compiles under
-  every mode, and `check-cert` accepts each certificate written, through the command line. -/
+  every mode, and `check-cert` accepts each certificate written, through the command line;
+* **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
+  and a pair-of-lists root compile under `--rc on --shape-only`, a data root is still refused at
+  the grounded level, and the plain-RC shape check refuses the pair root at another parameter
+  count and under an entry map that does not read it. -/
 
 set_option autoImplicit false
 
@@ -158,10 +162,74 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
     out := out.push s!"{root} --rc {mode}: {what}, certificate nesting {depth}, check-cert accepts it"
   return out
 
-def run : IO UInt32 := do
+/-- `ixcc` in process: the exit code and everything written to standard output and error. -/
+def ixccOut (args : List String) : IO (UInt32 × String) := do
+  let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main args)
+  pure (code, out)
+
+/-- **Data roots at the shaped level** (plain RC): `deep168 : Nat → Nat × Nat` and
+`sharedReverse : Nat → Nat → List Nat × List Nat` compile at `--shape-only` on the default
+(`--opt`) route, `deep168` also on `--no-opt`; the grounded level still refuses a data root;
+and the plain-RC shape check (`Compile.checkShapeRc`, `SrcShape.rcDataRootOk`) refuses the pair
+root at another parameter count and under an entry map that does not read it. -/
+def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
+  let mut out := #[]
+  let deep : FilePath := "fixtures/rc/deep"
+  let real : FilePath := "fixtures/rc/real-source"
+  let shapedLine := "certification: shaped (HOOK (a) shape verified"
+  let accepted : List (String × FilePath × String × List String) :=
+    [("deep168 --opt", deep, "IxCCTests.Cert.Deep.deep168", []),
+     ("deep168 --no-opt", deep, "IxCCTests.Cert.Deep.deep168", ["--no-opt"]),
+     ("sharedReverse --opt", real, "IxCCTests.Own.H0.sharedReverse", [])]
+  for (label, dir, root, extra) in accepted do
+    let obj := work / s!"{label.replace " " "_"}.o"
+    let (code, msg) ← ixccOut (["compile", (dir / "anonymous.ixe").toString, "--equations",
+      (dir / "consumer.equations.json").toString, "--root", root, "--rc", "on", "--shape-only",
+      "-o", obj.toString] ++ extra)
+    expect r (code == 0 && (msg.splitOn shapedLine).length > 1)
+      s!"{label} --rc on --shape-only: exit {code}, expected 0 and the shaped status line: {msg}"
+    expect r (← obj.pathExists) s!"{label} --rc on --shape-only: no object written"
+    out := out.push s!"{label} --rc on --shape-only: accepted, certification: shaped"
+  let obj := work / "deep168.grounded.o"
+  let (code, msg) ← ixccOut ["compile", (deep / "anonymous.ixe").toString, "--equations",
+    (deep / "consumer.equations.json").toString, "--root", "IxCCTests.Cert.Deep.deep168",
+    "--rc", "on", "-o", obj.toString]
+  expect r (code == 1 && (msg.splitOn "ground.").length > 1 && !(← obj.pathExists))
+    s!"deep168 --rc on (grounded): exit {code}, expected 1 with a grounding refusal and no object: {msg}"
+  out := out.push "deep168 --rc on (grounded, the default): refused by the grounding check, no object"
+  let case168 : Case := { label := "deep168", closure := deep / "anonymous.ixe"
+                          equations := deep / "consumer.equations.json"
+                          roots := ["IxCCTests.Cert.Deep.deep168"] }
+  let .ok inp ← ingressOf case168 | do fail r "deep168: ingress refused"; return out
+  let cfg := Config.forInput {} inp
+  match RcReplay.produce cfg inp with
+  | .error e => fail r s!"deep168: the plain-RC producer declines: {e.render}"
+  | .ok (_, a) =>
+    let sc := Compile.shapeCertOf a.front.src
+    expect r (SrcShape.certOk a.front.src sc) "deep168: certOk refuses the shape certificate"
+    expect r (!SrcShape.natRootOk a.front.src sc 0 1) "deep168: natRootOk accepts a pair root"
+    expect r (SrcShape.rcDataRootOk a.front sc 0 1) "deep168: rcDataRootOk refuses the pair root"
+    expect r (!SrcShape.treeRootOk a.front sc [] 0 1)
+      "deep168: treeRootOk accepts the pair root under the empty entry map"
+    expect r ((Compile.checkShapeRc a 1).isOk) "deep168: checkShapeRc refuses at 1 parameter"
+    match Compile.checkShapeRc a 2 with
+    | .ok _ => fail r "deep168: checkShapeRc accepts at 2 parameters"
+    | .error e =>
+      expect r (e.code == "shape.root") s!"deep168 at 2 parameters: refused for another reason: {e.render}"
+    out := out.push "deep168: rcDataRootOk accepts at 1 parameter (natRootOk does not); \
+      refused at 2 parameters (shape.root) and under the empty entry map"
+  return out
+
+def run (args : List String) : IO UInt32 := do
   let r ← IO.mkRef 0
   IO.println "tests-cert-text"
-  let lines ← IO.FS.withTempDir fun work => depthLimit r work
+  if args == ["--data-roots"] then
+    let lines ← IO.FS.withTempDir fun work => dataRoots r work
+    for l in lines do IO.println s!"  {l}"
+    let failures ← r.get
+    IO.println s!"tests-cert-text --data-roots: {if failures == 0 then "ok" else s!"{failures} failures"}"
+    return if failures == 0 then 0 else 1
+  let lines ← IO.FS.withTempDir fun work => return (← depthLimit r work) ++ (← dataRoots r work)
   for l in lines do IO.println s!"  {l}"
   let t0 ← IO.monoMsNow
   let n ← everyRoot r

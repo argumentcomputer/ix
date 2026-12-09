@@ -278,25 +278,32 @@ theorem rc_view_tree_ok {f : Recheck.RcReplay.Front} {cert : Cert} {r : Nat} {G 
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.1 ht
   simp [Recheck.RcReplay.Front.view, Recheck.RcReplay.treeViewOf, hty, ho']
 
-/-- **A tree root of the certificate, on the reference-counted front**: root `r` has an
-instance of `n` `Nat` parameters whose result shape is read at the root's readback
-type, under an entry map `m` that passes. -/
-def treeRootOk (f : Recheck.RcReplay.Front) (sc : Cert) (m : List (Nat × Nat)) (r n : Nat) :
+/-- `treeRootOk` on its inputs: the checked source, the constructor table and the roots'
+readback types. -/
+def treeRootOkOn (src : Src.Program) (checked : Src.Relevance.Checked) (T : List Lam.CtorInfo)
+    (tys : Nat → Option (Rt.Sig × Rt.FoTy)) (sc : Cert) (m : List (Nat × Nat)) (r n : Nat) :
     Bool :=
-  match f.src.roots[r]?, f.tys r with
+  match src.roots[r]?, tys r with
   | some (_, c), some (G, ty) =>
     sc.insts.any fun e =>
       decide (e.1 = c) && decide (e.2.1 = ([] : Levels)) &&
       decide (e.2.2 = arrows (List.replicate n .nat) (resAfter n e.2.2)) &&
       readsOk m (resAfter n e.2.2) ty &&
-      mapReads (IxCC.Lam.Erase.Input.ofProgram f.src f.checked) f.anf.ctors G sc.datas m
+      mapReads (IxCC.Lam.Erase.Input.ofProgram src checked) T G sc.datas m
   | _, _ => false
+
+/-- **A tree root of the certificate, on the reference-counted front**: root `r` has an
+instance of `n` `Nat` parameters whose result shape is read at the root's readback
+type, under an entry map `m` that passes. -/
+def treeRootOk (f : Recheck.RcReplay.Front) (sc : Cert) (m : List (Nat × Nat)) (r n : Nat) :
+    Bool :=
+  treeRootOkOn f.src f.checked f.anf.ctors f.tys sc m r n
 
 /-- **Functional progress at a tree root, from the checks.** -/
 theorem rc_neverWrong_of_treeRoot {f : Recheck.RcReplay.Front} {sc : Cert}
     {m : List (Nat × Nat)} (h : certOk f.src sc = true) {r : Nat} (ns : List Nat)
     (hn : treeRootOk f sc m r ns.length = true) : NeverWrong f.source (r, ns) := by
-  unfold treeRootOk at hn
+  unfold treeRootOk treeRootOkOn at hn
   cases hroot : f.src.roots[r]? with
   | none => simp [hroot] at hn
   | some e =>
@@ -545,5 +552,65 @@ def aritiesFor (src : Src.Program) (sc : Cert) : List Nat :=
     match sc.insts.find? (fun x => x.1 == e.2 && x.2.1 == ([] : Levels)) with
     | some x => natParamsOf x.2.2
     | none => 0
+
+/-! ## The plain-RC root check of the production checkers -/
+
+/-- **The proposed entry map of root `r` at `n` parameters** (untrusted, as `treeMap`), on the
+inputs of `treeRootOkOn`: from the root's first instance at no levels, its result after `n`
+parameters paired with the root's readback inductive; `[]` otherwise. -/
+def treeMapOn (src : Src.Program) (checked : Src.Relevance.Checked) (T : List Lam.CtorInfo)
+    (tys : Nat → Option (Rt.Sig × Rt.FoTy)) (sc : Cert) (r n : Nat) : List (Nat × Nat) :=
+  match src.roots[r]? with
+  | some (_, c) =>
+    match sc.insts.find? (fun x => x.1 == c && x.2.1 == ([] : Levels)), tys r with
+    | some x, some (G, .ind i) =>
+      match resAfter n x.2.2 with
+      | .data d =>
+        treeMap (IxCC.Lam.Erase.Input.ofProgram src checked) T G sc.datas 10000 [(d, i)] []
+      | _ => []
+    | _, _ => []
+  | none => []
+
+/-- **A root of the plain-RC shape checkers**: a `Nat` root, or a tree root (a first-order
+constructor tree of `Nat`s: a pair, a list, a tree of them) under the proposed entry map. -/
+def rcDataRootOk (f : Recheck.RcReplay.Front) (sc : Cert) (r n : Nat) : Bool :=
+  natRootOk f.src sc r n ||
+    treeRootOk f sc (treeMapOn f.src f.checked f.anf.ctors f.tys sc r n) r n
+
+/-- **Functional progress at a root of the plain-RC shape checkers, from the checks.** -/
+theorem rc_neverWrong_of_dataRoot {f : Recheck.RcReplay.Front} {sc : Cert}
+    (h : certOk f.src sc = true) {r : Nat} (ns : List Nat)
+    (hn : rcDataRootOk f sc r ns.length = true) : NeverWrong f.source (r, ns) := by
+  unfold rcDataRootOk at hn
+  simp only [Bool.or_eq_true] at hn
+  rcases hn with hn | hn
+  · exact rc_neverWrong_of_check h ns hn
+  · exact rc_neverWrong_of_treeRoot h ns hn
+
+/-- The readback types of a replayed artifact's roots, as the reference-counted front whose
+projection it is computes them (`Recheck.RcReplay.Front.tys`). -/
+def artTys (a : Recheck.Artifact) (r : Nat) : Option (Rt.Sig × Rt.FoTy) :=
+  (a.src.roots[r]?).bind fun entry => Recheck.rootTy a.src a.cfg entry.2
+
+/-- `rcDataRootOk` on a replayed `Recheck.Artifact` (`RcReplay.Artifact.toRecheckArtifact`,
+`OptReplay.RcOptArtifact.toRecheckArtifact` keep the front's source, annotation, Anf program and
+base Cfg program). -/
+def artDataRootOk (a : Recheck.Artifact) (sc : Cert) (r n : Nat) : Bool :=
+  natRootOk a.src sc r n ||
+    treeRootOkOn a.src a.checked a.anf.ctors (artTys a) sc
+      (treeMapOn a.src a.checked a.anf.ctors (artTys a) sc r n) r n
+
+/-- On a front the artifact agrees with, `artDataRootOk` is `rcDataRootOk`. -/
+theorem rcDataRootOk_of_art {f : Recheck.RcReplay.Front} {a : Recheck.Artifact}
+    (hs : f.src = a.src) (hc : f.checked = a.checked) (ha : f.anf = a.anf)
+    (hcfg : f.cfg.base = a.cfg) {sc : Cert} {r n : Nat} (h : artDataRootOk a sc r n = true) :
+    rcDataRootOk f sc r n = true := by
+  have e : f.tys = artTys a := by
+    funext r
+    simp only [Recheck.RcReplay.Front.tys, artTys, hs, hcfg]
+  unfold rcDataRootOk treeRootOk
+  unfold artDataRootOk at h
+  rw [e, hs, hc, ha]
+  exact h
 
 end IxCC.SrcShape

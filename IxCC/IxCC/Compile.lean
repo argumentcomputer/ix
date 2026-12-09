@@ -4,6 +4,7 @@ import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.Tree
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
@@ -548,16 +549,17 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
 /-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
-`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.natRootOk`. -/
+`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rcDataRootOk` (a `Nat`
+root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
 def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then
     .error (shapeErr "shape.large"
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.front.src sc then
-    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 

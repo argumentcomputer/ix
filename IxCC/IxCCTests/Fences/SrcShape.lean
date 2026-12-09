@@ -166,6 +166,12 @@ case. Each is within
 /-- info: 'IxCC.SrcShape.rcRunShapedTree_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rcRunShapedTree_sound
 
+/-- info: 'IxCC.SrcShape.rc_neverWrong_of_dataRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rc_neverWrong_of_dataRoot
+
+/-- info: 'IxCC.SrcShape.rcDataRootOk_of_art' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rcDataRootOk_of_art
+
 /-- info: 'IxCC.SrcShape.wordEntryOk_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordEntryOk_range
 
