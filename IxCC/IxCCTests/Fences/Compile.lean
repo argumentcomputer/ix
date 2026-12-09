@@ -517,6 +517,27 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.CompileClaim.verifyBytes_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_plainRc_rootShape
 
+/-- info: 'IxCC.Recheck.RcReplay.Front.plainShapeGoesWrong_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.plainShapeGoesWrong_iff
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.sound_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.sound_plainShape
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf
+
+/-- info: 'IxCC.Recheck.RcReplay.Artifact.shapeClaim_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.shapeClaim_unified
+
+/-- info: 'IxCC.CompileClaim.rcOptRun_shapeClaim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.rcOptRun_shapeClaim
+
+/-- info: 'IxCC.CompileClaim.verifyProgram_plainRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_plainRc_shape
+
+/-- info: 'IxCC.CompileClaim.verifyBytes_plainRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_plainRc_shape
+
 /-! The compiler's function-parameter refusal (`rt.fnparam`) agrees with the
 claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
