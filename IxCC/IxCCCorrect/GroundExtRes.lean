@@ -93,15 +93,44 @@ theorem listResFacts_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP} {κ 
     next ci hf => exact ⟨ci, hf, of_decide_eq_true hcons⟩
     next => cases hcons
 
+theorem wordCanonFacts_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {Sl : List CId} {w : IxCC.Src.Width}
+    (h : wordResFactsB p env sch κ lpsOf Sl w = true) :
+    WordCanonFacts p env sch.toGrounding κ lpsOf (· ∈ Sl) w := by
+  unfold wordResFactsB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hE, hW⟩, hk⟩ := h
+  split at hk
+  next tk htk =>
+    obtain ⟨hpins, ⟨kB, kR, kS, hbr⟩, ⟨ta, htow⟩, hin⟩ := width_of hW htk
+    exact ⟨eqBasis_of_check hE, ⟨tk, ta, kB, kR, kS, hbr, htow, hpins, of_decide_eq_true hk⟩,
+      hin⟩
+  next => cases hk
+
+theorem byteArrayResFacts_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP}
+    {κ : CId → KKey} {lpsOf : CId → List Nat} {Sl : List CId} {aux : ArrayAuxKeys}
+    (h : byteArrayResFactsB p env sch κ lpsOf Sl aux = true) :
+    ByteArrayResFacts p env sch.toGrounding κ lpsOf (· ∈ Sl) := by
+  unfold byteArrayResFactsB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hW, hL⟩, hB⟩, hC⟩, hP⟩, hAi⟩, hAm⟩, hpA⟩ := h
+  exact ⟨wordCanonFacts_of_check hW, listResFacts_of_check hL,
+    ⟨aux.ak, aux.lc, arrayBasis_of_check hB, listCanon_of_check hC, arrayPinsOk_of_check hP,
+      hAi, hAm⟩, hpA⟩
+
 theorem extResCanon_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {lc? : Option ListCanonKeys} {S : CId → Prop} :
-    ∀ {t : FoTyExtP}, extResCanonB p env sch κ lpsOf lc? t = true →
-      ExtResCanon p env sch.toGrounding κ lpsOf S t.toGrounding
+    {lpsOf : CId → List Nat} {Sl : List CId} {aux? : Option ArrayAuxKeys} :
+    ∀ {t : FoTyExtP}, extResCanonB p env sch κ lpsOf Sl aux? t = true →
+      ExtResCanon p env sch.toGrounding κ lpsOf (· ∈ Sl) t.toGrounding
   | .nat, _ => trivial
   | .enum _, _ => trivial
   | .word _, h => by simp [extResCanonB] at h
   | .option _, h => by simp [extResCanonB] at h
-  | .byteArray, h => by simp [extResCanonB] at h
+  | .byteArray, h => by
+    simp only [extResCanonB] at h
+    split at h
+    next aux => exact byteArrayResFacts_of_check h
+    next => cases h
   | .pair a b, h => by
     simp only [extResCanonB, Bool.and_eq_true] at h
     obtain ⟨⟨hp, ha⟩, hb⟩ := h

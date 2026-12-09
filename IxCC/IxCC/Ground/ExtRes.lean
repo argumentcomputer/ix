@@ -35,13 +35,17 @@ def ctorInd? (p : Program) (c : CId) : Option CId :=
   | some (.ctor _ _ ind _ _ _ _) => some ind
   | _ => none
 
-/-- A source type as an extended first-order type: `Nat`, a constant (an enumeration), and
-`Prod a b` / `List a` at the program's `Prod` and `List`. -/
+/-- A source type as an extended first-order type: `Nat`, a constant of the shape of `ByteArray`
+(`Exe.byteArrayIds?`), any other constant (an enumeration), and `Prod a b` / `List a` at the
+program's `Prod` and `List`. -/
 def extTyOf? (p : Program) : Nat → Term → Option FoTyExtP
   | 0, _ => none
   | fuel + 1, t =>
     match t with
-    | .const r [] => some (if some r = p.known.nat then .nat else .enum r)
+    | .const r [] =>
+      some (if some r = p.known.nat then .nat
+        else if (Exe.byteArrayIds? p (.const r [])).isSome then .byteArray
+        else .enum r)
     | .app (.app (.const r _) a _ _) b _ _ =>
       if (p.known.prodMk.bind (ctorInd? p)) = some r then
         (extTyOf? p fuel a).bind fun a' => (extTyOf? p fuel b).map fun b' => .pair a' b'
@@ -52,27 +56,45 @@ def extTyOf? (p : Program) : Nat → Term → Option FoTyExtP
       else none
     | _ => none
 
+/-- Root `root`'s declared result type (after its binders); a literal, which reads as no type,
+when the root is not declared. -/
+def resTermOf (p : Program) (root : CId) : Term :=
+  match p.decl? root with
+  | some d => (Src.Term.pis d.type).2
+  | none => .natLit 0
+
 /-- Root `root`'s declared result type as an extended first-order type. -/
 def extResOf? (p : Program) (root : CId) : Option FoTyExtP :=
   match p.decl? root with
   | some d => extTyOf? p 64 (Src.Term.pis d.type).2
   | none => none
 
-/-- The schema of the program's `Prod` and `List`; the word, `Option` and `ByteArray` slots are
-unused by the results `extResOf?` reads and filled with `Prod`'s inductive. -/
-def extSchemaOf? (p : Program) : Option ExtSchemaP := do
-  let mk ← p.known.prodMk
-  let prod ← ctorInd? p mk
+/-- The schema of the program's `Prod`, `List`, words and, when `resTy` has the shape of
+`ByteArray`, of that `ByteArray` and its `Array`. The `Option` slot and the slots the program
+does not have are unused by the results `extResOf?` reads and filled with a placeholder (`Prod`'s
+inductive, else `ByteArray`'s). -/
+def extSchemaOf? (p : Program) (resTy : Term) : Option ExtSchemaP := do
+  let ba? := Exe.byteArrayIds? p resTy
+  let pair? : Option PairSchemaP :=
+    p.known.prodMk.bind fun mk => (ctorInd? p mk).map fun prod => { ind := prod, mkCtor := mk }
+  let fill ← (pair?.map (·.ind)).orElse fun _ => ba?.map (·.baInd)
   let list : ListSchemaP :=
     match p.known.listNil, p.known.listCons with
-    | some nil, some cons => { ind := (ctorInd? p cons).getD prod, nilCtor := nil, consCtor := cons }
-    | _, _ => { ind := prod, nilCtor := prod, consCtor := prod }
+    | some nil, some cons => { ind := (ctorInd? p cons).getD fill, nilCtor := nil, consCtor := cons }
+    | _, _ => { ind := fill, nilCtor := fill, consCtor := fill }
+  let word : IxCC.Src.Width → WordSchemaP := fun w =>
+    match (p.wordCtor? w).bind (ctorInd? p), wordOpId p w .ofNat with
+    | some ind, some ofNat => { ind, ofNat }
+    | _, _ => { ind := fill, ofNat := fill }
   pure {
-    word := fun _ => { ind := prod, ofNat := prod }
-    opt := { ind := prod, noneCtor := prod, someCtor := prod }
-    pair := { ind := prod, mkCtor := mk }
-    list := list
-    byteArray := { ind := prod, mkCtor := prod, arrayInd := prod, arrayMkCtor := prod } }
+    word
+    opt := { ind := fill, noneCtor := fill, someCtor := fill }
+    pair := pair?.getD { ind := fill, mkCtor := fill }
+    list
+    byteArray := match ba? with
+      | some ids => { ind := ids.baInd, mkCtor := ids.baMk, arrayInd := ids.arrInd,
+                      arrayMkCtor := ids.arrMk }
+      | none => { ind := fill, mkCtor := fill, arrayInd := fill, arrayMkCtor := fill } }
 
 /-! ## The canonicalization facts, decided -/
 
@@ -135,17 +157,43 @@ def listResRefusal (p : Program) (env : KEnv) (ls : ListSchemaP) (κ : CId → K
     | some (name, _) => name
     | none => "none"
 
-/-- `ExtResCanon` on the results `extResOf?` reads, decided; `false` on the other shapes. -/
+/-- `WordCanonFacts` at width `w`, decided: the equality basis, the width's stored bridge and
+tower with its constructors in the closure (`widthB`), and the schema's `ofNat` at the tower's. -/
+def wordResFactsB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (Sl : List CId) (w : IxCC.Src.Width) : Bool :=
+  eqBasisB env && widthB p env κ lpsOf Sl w &&
+  match towKeys? p κ w with
+  | some tk => decide (tk.ofNat = κ (sch.word w).ofNat)
+  | none => false
+
+/-- `ByteArrayResFacts`, decided at the array keys `aux` (untrusted): the `UInt8` facts, the
+`List` facts, the stored `Array` basis and pins at the schema's `Array` and `Array.mk`, and the
+program's `Array.mk` pin at the schema's. -/
+def byteArrayResFactsB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (Sl : List CId) (aux : ArrayAuxKeys) : Bool :=
+  wordResFactsB p env sch κ lpsOf Sl .w8 &&
+  listResFactsB p env sch.list κ lpsOf aux.lc &&
+  arrayBasisB env aux.ak && listCanonB env aux.lc && arrayPinsOkB p env κ lpsOf Sl aux.ak &&
+  decide (κ sch.byteArray.arrayInd = aux.ak.array) &&
+  decide (κ sch.byteArray.arrayMkCtor = aux.ak.arrayMk) &&
+  decide (p.known.arrayMk = some sch.byteArray.arrayMkCtor)
+
+/-- `ExtResCanon` on the results `extResOf?` reads, decided at the array keys `aux?`
+(untrusted); `false` on the other shapes. -/
 def extResCanonB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
-    (lpsOf : CId → List Nat) (lc? : Option ListCanonKeys) : FoTyExtP → Bool
+    (lpsOf : CId → List Nat) (Sl : List CId) (aux? : Option ArrayAuxKeys) : FoTyExtP → Bool
   | .nat => true
   | .enum _ => true
   | .pair a b => pairResFactsB env sch.pair κ lpsOf &&
-      extResCanonB p env sch κ lpsOf lc? a && extResCanonB p env sch κ lpsOf lc? b
+      extResCanonB p env sch κ lpsOf Sl aux? a && extResCanonB p env sch κ lpsOf Sl aux? b
   | .list t =>
-    (match lc? with
-     | some lc => listResFactsB p env sch.list κ lpsOf lc
-     | none => false) && extResCanonB p env sch κ lpsOf lc? t
+    (match aux? with
+     | some aux => listResFactsB p env sch.list κ lpsOf aux.lc
+     | none => false) && extResCanonB p env sch κ lpsOf Sl aux? t
+  | .byteArray =>
+    match aux? with
+    | some aux => byteArrayResFactsB p env sch κ lpsOf Sl aux
+    | none => false
   | _ => false
 
 /-- The first conjunct of `groundOkExtProdB` that fails, by name (untrusted, for the refusal
@@ -188,7 +236,7 @@ def groundCheckExtRes (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
   match src.roots.head? with
   | none => .error "noRoot"
   | some (addr, root) =>
-    match extResOf? src root, extSchemaOf? src with
+    match extResOf? src root, extSchemaOf? src (resTermOf src root) with
     | some res, some sch =>
       let κ := keyMap k.rd
       let Sl := closureOfExt src root []
@@ -196,16 +244,75 @@ def groundCheckExtRes (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
       let env' := selEnv src k.acc.env κ Sl
       let keyAt : Ixon.Address → Option KKey :=
         fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
-      let lc? := (arrayAuxOfEnv? k.acc.env keyAt).map (·.lc)
-      if extResCanonB src env' sch κ lpsOf lc? res then
+      let aux? := arrayAuxOfEnv? k.acc.env keyAt
+      if extResCanonB src env' sch κ lpsOf Sl aux? res then
         (groundCheckExt k src ann sch (List.replicate n .nat) res target).mapError fun e =>
           s!"{e} ({groundRefusalExt src sch ann keyAt target addr root (List.replicate n .nat)
             res κ lpsOf Sl env' ((instWalk src [root] instFuel).getD [])})"
       else
         .error s!"resultCanon: the environment does not store the result type's canonical facts \
-          ({listResRefusal src env' sch.list κ lpsOf lc?})"
+          ({listResRefusal src env' sch.list κ lpsOf (aux?.map (·.lc))})"
     | none, _ => .error "resultType: the root's declared result is not a first-order data type"
-    | _, none => .error "resultType: the program has no Prod constructor"
+    | _, none => .error "resultType: the program has neither a Prod constructor nor a ByteArray result"
+
+/-- The decided hypotheses of the array check at `n` `Nat` parameters and an extended result
+type `res` (`GroundedNatALExt`), with the root's key at `target`. -/
+def groundOkBALExt (src : Program) (sch : ExtSchemaP) (ann : Src.Relevance.Ann)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId) (n : Nat)
+    (res : FoTyExtP) (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
+  rootCheckExtPB src env' sch κ Sl ann root (List.replicate n .nat) res &&
+  groundCheckArrL src env' κ lpsOf ann Sl aux &&
+  noCanonAB src env' κ Sl &&
+  litDefsB env' &&
+  instCheckB src env' κ lpsOf [root] Inst &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
+  arrOkCtorPB src ann Inst &&
+  extResCanonB src env' sch κ lpsOf Sl (some aux) res &&
+  decide (addr = target) &&
+  decide (key target = some (κ root))
+
+/-- The constructors a `ByteArray` result is built from (`ByteArray.mk`, `Array.mk`, the `List`
+constructors and the `UInt8` tower), seeded into the closure so that the result's canonical facts
+can name them; none for other results. -/
+def resultSeeds (p : Program) (sch : ExtSchemaP) : FoTyExtP → List CId
+  | .byteArray =>
+    [sch.byteArray.mkCtor, sch.byteArray.arrayMkCtor, sch.list.nilCtor, sch.list.consCtor] ++
+      [p.wordCtor? .w8, p.known.bitVecOfFin, p.known.finMk].filterMap id
+  | _ => []
+
+/-- **Grounding of an array program's data root at `n` `Nat` parameters**: the array check
+(`groundCheckArrL` and its companions, as `groundCheckA`) at the extended result type
+`extResOf?` reads, with `extResCanonB` at the environment's array keys. Returns the result
+type. -/
+def groundCheckAExtRes (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
+    (n : Nat) (target : Ixon.Address) : Except String FoTyExtP :=
+  match src.roots.head? with
+  | none => .error "noRoot"
+  | some (addr, root) =>
+    match extResOf? src root, extSchemaOf? src (resTermOf src root) with
+    | some res, some sch =>
+      let κ := keyMap k.rd
+      let Sl := slWithArraysP src (closureOfExt src root (resultSeeds src sch res))
+      if budgetB src k.acc.env κ Sl then
+        let lpsOf := lpsMap k.acc.env κ
+        let env' := selEnv src k.acc.env κ Sl
+        let Inst := instWithArraysP src ((instWalk src [root] instFuel).getD [])
+        let keyAt : Ixon.Address → Option KKey :=
+          fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+        match arrayAuxOfEnv? k.acc.env keyAt with
+        | some aux =>
+          if groundOkBALExt src sch ann keyAt target addr root n res κ lpsOf Sl env' Inst aux then
+            .ok res
+          else if extResCanonB src env' sch κ lpsOf Sl (some aux) res then
+            .error "groundCheckAExt: the array grounding check refused"
+          else
+            .error "resultCanon: the environment does not store the result type's canonical facts"
+        | none => .error "resultCanon: the environment has no Array keys"
+      else
+        .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
+    | none, _ => .error "resultType: the root's declared result is not a first-order data type"
+    | _, none => .error "resultType: the program has neither a Prod constructor nor a ByteArray result"
 
 /-- An `Except.mapError` that succeeds is the success it maps. -/
 theorem mapError_eq_ok {ε ε' α : Type} {f : ε → ε'} {x : Except ε α} {a : α}

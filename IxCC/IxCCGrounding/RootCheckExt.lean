@@ -2847,14 +2847,15 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
 
 /-! ### Core and checked extended root soundness theorems (`rootSoundExt_of_check`) -/
 
-/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
-from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
-`list`, `byteArray`). -/
-theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
+/-- **Core extended root soundness from the faithfulness facts and the `Nat` basis alone**
+(`rootSoundExt_coreFaith`): the two parts of `GroundFactsWithK` the proof reads, so that a check
+that establishes `FaithWithK` and `NatBasis` without a whole `GroundFactsWithK` (the Route M
+array check) reaches the extended result types. -/
+theorem rootSoundExt_coreFaith {M : Model V env} (hL : LawsCore M)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
     (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
@@ -2868,13 +2869,12 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X := by
-  have hN := hG.natBasis
   have hAll := hAllK k
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
   -- δ on the root
   rw [IxCC.Src.run_eq] at hrun
   obtain ⟨f, hf, happ⟩ := IxCC.Sem.Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
@@ -2905,7 +2905,7 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
           (fun t' ht' => hCs t' (List.mem_cons_of_mem _ ht'))
           hPS'.2 hYs
         have hRelY : RelV M p κ lpsOf (· ∈ Sl) Ok' x Y :=
-          foValExt_relV hL hG.faith hN φ ρ htSt htC hv hPS'.1 hY
+          foValExt_relV hL hfaith hN φ ρ htSt htC hv hPS'.1 hY
         obtain ⟨T, hTD, _⟩ := foTyExt_denotes M hL.cval_params φ htSt
         obtain ⟨Y', T', hY'D, hT'D, hY'Mem⟩ := foValExt_denotes M hL.cval_params φ ρ htSt hv
         have hYeq : Y' = Y := Denotes_functional hY'D hY
@@ -2932,6 +2932,29 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
   obtain ⟨Tres0, hTres0D, _⟩ := foTyExt_denotes M hL.cval_params φ hR.resType
   obtain rfl : Tres = Tres0 := Denotes_functional hTresD (hTres0D (pushAll Es ρ))
   exact relV_foValExt_denotes hL hN φ ρ hR.resType hResC hO hrelv (hTres0D ρ) hXmem
+
+/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
+from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
+`list`, `byteArray`). -/
+theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
+    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
+    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
+    (hOkR : Ok' root [])
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t)
+    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : FoArgsExt p sch κ args xs es)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : FoValExt p sch κ res v eo)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X :=
+  rootSoundExt_coreFaith hL hG.faith hG.natBasis hR hAllK hOkR hArgC hResC hA hPS hrun hO φ ρ X hX
 
 /-- **Checked extended root soundness directly over `env` (`rootSoundExt_678AGWPP_of_check`)**,
 combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
@@ -3099,6 +3122,9 @@ end RootSoundExt
 
 /-- info: 'IxCC.Grounding.rootFactsExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootFactsExt_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExt_coreFaith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreFaith
 
 /-- info: 'IxCC.Grounding.rootSoundExt_coreWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreWK
