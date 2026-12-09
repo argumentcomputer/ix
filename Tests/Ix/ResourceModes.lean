@@ -1600,6 +1600,56 @@ def recTypeCasesTest : LSpec.Spec := do
       failed := failed.push s!"V8 census (ResourceModesRecFixture): gained={gained} lost={lost} changed={changed}"
     expect allOk ("; ".intercalate failed.toList)
 
+def treeFixtureSeeds : List Lean.Name :=
+  [`ModeTreeFixture.mainStep, `ModeTreeFixture.mainDigits, `ModeTreeFixture.mainBoth,
+    `ModeTreeFixture.mainSwapped]
+
+def treeCases : List RecCase := [
+  { label := "two @[unique] discriminants (step.match_1): the result stays unique",
+    entry := `ModeTreeFixture.mainStep, reads := true, accept := true, natValue := some 5,
+    report := [`ModeTreeFixture.step.match_1] },
+  { label := "every field, order-sensitive (digits.match_1)",
+    entry := `ModeTreeFixture.mainDigits, reads := true, accept := true, natValue := some 1234 },
+  { label := "field-less constructors (both.match_1)",
+    entry := `ModeTreeFixture.mainBoth, reads := true, accept := true, natValue := some 3 },
+  { label := "inner fields first (swapped): read as a call",
+    entry := `ModeTreeFixture.mainSwapped, reads := true, accept := true, natValue := some 1234,
+    report := [`ModeTreeFixture.swapped] }
+]
+
+/-- Whether each constant reads as a matcher tree at its full applications (`caseOrTree` with a
+non-empty `inner`); none of them is a single-level case shape. -/
+def treeShapes : List (Lean.Name × Bool) :=
+  [(`ModeTreeFixture.step.match_1, true), (`ModeTreeFixture.digits.match_1, true),
+    (`ModeTreeFixture.both.match_1, true), (`ModeTreeFixture.swapped, false)]
+
+def treeCasesTest : LSpec.Spec := do
+  it "matcher trees (two discriminants): read as nested cases, run, checked" do
+    let b ← expectOk ((← buildFixtureAt "Tests/Ix/ResourceModesTreeFixture.lean" treeFixtureSeeds).mapError
+      (s!"the fixture: {·}"))
+    let mut failed : Array String := #[]
+    for c in treeCases do
+      let (ok, line) := match runRecCase b c with
+        | .ok r => r
+        | .error e => (false, s!"{c.label}: {e}")
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    let s : Subject := { table := b.table, store := b.store, blob := b.blob, seeds := [] }
+    for (n, tree) in treeShapes do
+      let r? := (b.named n).bind (Ix.Kernel.Reader.resolve b.store ·)
+      let (ok, line) := match r? with
+        | none => (false, s!"{n}: no reference")
+        | some r =>
+          let single := (caseShape s #[] 16 r).isSome
+          let isTree := match caseOrTree s #[] 16 r with
+            | some k => !k.inner.isEmpty
+            | none => false
+          (isTree == tree && !single,
+            s!"{n}: {if isTree then "a matcher tree" else "no matcher tree"}{if single then ", a case shape" else ""}")
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    expect failed.isEmpty ("; ".intercalate failed.toList)
+
 /-! ### Annotated Lean source compile, closure completeness, `DefAsserts`, and `0x04` diagnostics -/
 
 private def hasSubstr (haystack needle : String) : Bool :=
@@ -2209,6 +2259,7 @@ public def suite : LSpec.Spec := do
   fastPathCase
   recordCasesTest
   recTypeCasesTest
+  treeCasesTest
   annotatedCompileCasesTest
   completenessAndAssertsTest
   undecidedRoleDiagnosticTest

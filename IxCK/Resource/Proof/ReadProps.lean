@@ -2483,7 +2483,7 @@ inductive ReadDefCase (rd : Reading) (cl : Classifier) (rt : Array (Ref × RunDe
       (ps : Array Param) (res : ResultMode) (rc : Cls) (rs : Skel) (t : Term)
       (hr : r = .member b i) (hx : rd.rcx cl r = .ok x)
       (hsrc : x.c.info = .defn dd ∨ ∃ ms, x.c.info = .muts ms ∧ ms[i]? = some (.defn dd))
-      (hbd : readBody x (caseShape rd.s rt 16) readFuel bodies dd.typ dd.value
+      (hbd : readBody x (caseOrTree rd.s rt 16) readFuel bodies dd.typ dd.value
         (rootKey (rootBase x.c i)) (rootKey (rootBase x.c i + 1)) = .ok (.body ps res rc rs t)) :
       ReadDefCase rd cl rt bodies r (.body ps res rc rs t)
 
@@ -2524,7 +2524,7 @@ theorem readDef_elim {rd : Reading} {cl : Classifier} {rt : Array (Ref × RunDef
         | _, some (.defn d') =>
           let runnable := d'.kind == Ix.DefKind.defn && d'.safety == Ix.DefinitionSafety.safe
           if isExtern rd.s r then externAt x d'.typ (rootKey base)
-          else if runnable then readBody x caseOf readFuel bodies d'.typ d'.value (rootKey base) (rootKey (base + 1))
+          else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d'.typ d'.value (rootKey base) (rootKey (base + 1))
           else stuckAt x d'.typ (rootKey base)
         | _, _ => throw "no constant at this reference") : Except String RunDef) = .ok d →
       ReadDefCase rd cl rt bodies r d := by
@@ -3446,14 +3446,11 @@ def CaseAltDistinct (ca : CaseAlt) : Prop :=
 def CaseInfoDistinct (k : CaseInfo) : Prop :=
   ∀ ca ∈ k.alts.toList, CaseAltDistinct ca
 
-theorem forwarded_distinct {s : Subject} {c : Ixon.Constant} {k m : Nat}
-    {map : Nat → Option FieldArg} {e : Ixon.Expr} {ca : CaseAlt}
-    (h : forwarded s c k m map e = some ca) : CaseAltDistinct ca := by
-  unfold forwarded at h
-  obtain ⟨body, _, h⟩ := Opt_bind_elim h
-  obtain ⟨⟨hd, args⟩, _, h⟩ := Opt_bind_elim h
-  obtain ⟨w, _, h⟩ := Opt_bind_elim h
-  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+theorem forwardArgs_distinct {s : Subject} {c : Ixon.Constant} {m : Nat}
+    {map : Nat → Option FieldArg} {args : Array Ixon.Expr} {out : Array FieldArg}
+    (h : forwardArgs s c m map args = some out) :
+    ∀ i₁ i₂ q : Nat, out[i₁]? = some (FieldArg.field q) → out[i₂]? = some (FieldArg.field q) → i₁ = i₂ := by
+  unfold forwardArgs at h
   have hfor : ∀ (l : List Ixon.Expr) (acc out : Array FieldArg),
       (∀ i₁ i₂ q : Nat, acc[i₁]? = some (FieldArg.field q) → acc[i₂]? = some (FieldArg.field q) → i₁ = i₂) →
       (forIn (m := Option) l acc fun a out =>
@@ -3590,10 +3587,23 @@ theorem forwarded_distinct {s : Subject} {c : Ixon.Constant} {k m : Nat}
           | _ => simp at hstep
   dsimp only at h
   rw [← Array.forIn_toList] at h
-  obtain ⟨out, hfl, h⟩ := Opt_bind_elim h
+  obtain ⟨o, hfl, h⟩ := Opt_bind_elim h
   simp only [Opt_pure, Option.some.injEq] at h
   subst h
-  exact hfor args.toList #[] out (fun _ _ _ h1 => by simp at h1) hfl
+  exact hfor args.toList #[] _ (fun _ _ _ h1 => by simp at h1) hfl
+
+theorem forwarded_distinct {s : Subject} {c : Ixon.Constant} {k m : Nat}
+    {map : Nat → Option FieldArg} {e : Ixon.Expr} {ca : CaseAlt}
+    (h : forwarded s c k m map e = some ca) : CaseAltDistinct ca := by
+  unfold forwarded at h
+  obtain ⟨body, _, h⟩ := Opt_bind_elim h
+  obtain ⟨⟨hd, args⟩, _, h⟩ := Opt_bind_elim h
+  obtain ⟨w, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨out, hout, h⟩ := Opt_bind_elim h
+  simp only [Opt_pure, Option.some.injEq] at h
+  subst h
+  exact forwardArgs_distinct hout
 
 theorem caseShape_distinct {s : Subject} {rt : Array (Ref × RunDef)} :
     ∀ {depth : Nat} {r : Ref} {info : CaseInfo},
@@ -3763,6 +3773,165 @@ theorem caseShape_distinct {s : Subject} {rt : Array (Ref × RunDef)} :
             · exact hacc ca h0
             · exact forwarded_distinct ha
       exact hfor ch.alts.toList #[] alts hchDist (by simp) halts
+
+/-! ### Matcher trees (`matchTree`) -/
+
+/-- `CaseInfoDistinct` at both levels of a matcher tree. -/
+def CaseTreeDistinct (k : CaseInfo) : Prop :=
+  CaseInfoDistinct k ∧ ∀ ic, some ic ∈ k.inner.toList → ∀ ca ∈ ic.alts.toList, CaseAltDistinct ca
+
+theorem leafForwarded_distinct {s : Subject} {c : Ixon.Constant} {k mo mi : Nat}
+    {map : Nat → Option FieldArg} {e : Ixon.Expr} {ca : CaseAlt}
+    (h : leafForwarded s c k mo mi map e = some ca) : CaseAltDistinct ca := by
+  unfold leafForwarded at h
+  obtain ⟨body, _, h⟩ := Opt_bind_elim h
+  obtain ⟨⟨hd, args⟩, _, h⟩ := Opt_bind_elim h
+  obtain ⟨w, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨out, hout, h⟩ := Opt_bind_elim h
+  simp only [Opt_pure, Option.some.injEq] at h
+  subst h
+  exact forwardArgs_distinct hout
+
+theorem leafAlts_distinct {s : Subject} {c : Ixon.Constant} {k mo : Nat} {args : Array Ixon.Expr} :
+    ∀ (cas : List CaseAlt) {out : List CaseAlt},
+      leafAlts s c k mo args cas = some out → ∀ ca ∈ out, CaseAltDistinct ca := by
+  intro cas
+  induction cas with
+  | nil =>
+    intro out h
+    simp only [leafAlts, Option.some.injEq] at h
+    subst h; intro _ hx; cases hx
+  | cons ca0 cas ih =>
+    intro out h
+    unfold leafAlts at h
+    obtain ⟨arg, _, h⟩ := Opt_bind_elim h
+    dsimp only at h
+    obtain ⟨a, ha, h⟩ := Opt_bind_elim h
+    obtain ⟨as, has, h⟩ := Opt_bind_elim h
+    simp only [Opt_pure, Option.some.injEq] at h
+    subst h
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact leafForwarded_distinct ha
+    · exact ih has x hx
+
+theorem innerCaseOf_distinct {s : Subject} {rt : Array (Ref × RunDef)} {fuel : Nat}
+    {owner : Address} {c : Ixon.Constant} {k mo : Nat} {e : Ixon.Expr} {ic : InnerCase}
+    (h : innerCaseOf s rt fuel owner c k mo e = some ic) : ∀ ca ∈ ic.alts.toList, CaseAltDistinct ca := by
+  unfold innerCaseOf at h
+  obtain ⟨body, _, h⟩ := Opt_bind_elim h
+  obtain ⟨⟨hd, args⟩, _, h⟩ := Opt_bind_elim h
+  obtain ⟨hr, _, h⟩ := Opt_bind_elim h
+  obtain ⟨ch, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨a0, _, h⟩ := Opt_bind_elim h
+  obtain ⟨w, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨alts, halts, h⟩ := Opt_bind_elim h
+  simp only [Opt_pure, Option.some.injEq] at h
+  subst h
+  intro ca hca
+  exact leafAlts_distinct _ halts ca (by simpa using hca)
+
+theorem treeAlt_distinct {s : Subject} {rt : Array (Ref × RunDef)} {fuel : Nat}
+    {owner : Address} {c : Ixon.Constant} {k : Nat} {ca : CaseAlt} {arg : Ixon.Expr}
+    {a : CaseAlt × Option InnerCase} (hca : CaseAltDistinct ca)
+    (h : treeAlt s rt fuel owner c k ca arg = some a) :
+    CaseAltDistinct a.1 ∧ ∀ ic, a.2 = some ic → ∀ ca' ∈ ic.alts.toList, CaseAltDistinct ca' := by
+  unfold treeAlt at h
+  split at h
+  · obtain ⟨_, _, h⟩ := Opt_bind_elim h
+    simp only [Opt_pure, Option.some.injEq] at h
+    subst h
+    exact ⟨hca, fun _ hic => by cases hic⟩
+  · dsimp only at h
+    split at h
+    · rename_i a' hf
+      simp only [Option.some.injEq] at h
+      subst h
+      exact ⟨forwarded_distinct hf, fun _ hic => by cases hic⟩
+    · obtain ⟨_, _, h⟩ := Opt_bind_elim h
+      obtain ⟨ic, hic, h⟩ := Opt_bind_elim h
+      simp only [Opt_pure, Option.some.injEq] at h
+      subst h
+      refine ⟨hca, fun ic' hic' => ?_⟩
+      cases hic'
+      exact innerCaseOf_distinct hic
+
+theorem treeAlts_distinct {s : Subject} {rt : Array (Ref × RunDef)} {fuel : Nat}
+    {owner : Address} {c : Ixon.Constant} {k : Nat} {args : Array Ixon.Expr} :
+    ∀ (cas : List CaseAlt) {ts : List (CaseAlt × Option InnerCase)},
+      (∀ ca ∈ cas, CaseAltDistinct ca) →
+      treeAlts s rt fuel owner c k args cas = some ts →
+      (∀ t ∈ ts, CaseAltDistinct t.1) ∧
+        ∀ t ∈ ts, ∀ ic, t.2 = some ic → ∀ ca ∈ ic.alts.toList, CaseAltDistinct ca := by
+  intro cas
+  induction cas with
+  | nil =>
+    intro ts _ h
+    simp only [treeAlts, Option.some.injEq] at h
+    subst h; exact ⟨fun _ hx => (by cases hx), fun _ hx => (by cases hx)⟩
+  | cons ca0 cas ih =>
+    intro ts hcas h
+    unfold treeAlts at h
+    obtain ⟨arg, _, h⟩ := Opt_bind_elim h
+    obtain ⟨a, ha, h⟩ := Opt_bind_elim h
+    obtain ⟨as, has, h⟩ := Opt_bind_elim h
+    simp only [Opt_pure, Option.some.injEq] at h
+    subst h
+    have hhead := treeAlt_distinct (hcas ca0 (List.mem_cons_self ..)) ha
+    obtain ⟨ih1, ih2⟩ := ih (fun x hx => hcas x (List.mem_cons_of_mem _ hx)) has
+    refine ⟨fun x hx => ?_, fun x hx => ?_⟩
+    · rcases List.mem_cons.mp hx with rfl | hx
+      · exact hhead.1
+      · exact ih1 x hx
+    · rcases List.mem_cons.mp hx with rfl | hx
+      · exact hhead.2
+      · exact ih2 x hx
+
+theorem matchTree_distinct {s : Subject} {rt : Array (Ref × RunDef)} {fuel : Nat} {r : Ref}
+    {info : CaseInfo} (h : matchTree s rt fuel r = some info) : CaseTreeDistinct info := by
+  unfold matchTree at h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨⟨c, d⟩, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  generalize lamsU c 4096 d.value = kb at h
+  obtain ⟨k, body⟩ := kb
+  dsimp only at h
+  obtain ⟨⟨hd, args⟩, _, h⟩ := Opt_bind_elim h
+  obtain ⟨hr, _, h⟩ := Opt_bind_elim h
+  obtain ⟨ch, hch, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨a0, _, h⟩ := Opt_bind_elim h
+  obtain ⟨w, _, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  obtain ⟨ts, hts, h⟩ := Opt_bind_elim h
+  obtain ⟨_, _, h⟩ := Opt_bind_elim h
+  simp only [Opt_pure, Option.some.injEq] at h
+  subst h
+  obtain ⟨h1, h2⟩ := treeAlts_distinct _ (caseShape_distinct hch) hts
+  refine ⟨fun ca hca => ?_, fun ic hic => ?_⟩
+  · simp only [List.mem_map] at hca
+    obtain ⟨t, ht, rfl⟩ := hca
+    exact h1 t ht
+  · simp only [List.mem_map] at hic
+    obtain ⟨t, ht, he⟩ := hic
+    exact h2 t ht ic he
+
+theorem caseOrTree_distinct {s : Subject} {rt : Array (Ref × RunDef)} {fuel : Nat} {r : Ref}
+    {info : CaseInfo} (h : caseOrTree s rt fuel r = some info) : CaseTreeDistinct info := by
+  unfold caseOrTree at h
+  cases hcs : caseShape s rt fuel r with
+  | some k =>
+    simp only [hcs, Option.some.injEq] at h
+    subst h
+    exact ⟨fun ca hca => caseShape_distinct hcs ca hca, fun _ hic => by simp at hic⟩
+  | none =>
+    simp only [hcs] at h
+    exact matchTree_distinct h
 
 /-! ### Structural & default-mode preservation of `readTerm` -/
 
@@ -3942,10 +4111,227 @@ theorem array_extract_mem {α : Type} {arr : Array α} {s e : Nat} {x : α}
     rw [Array.size_extract] at hi'; omega
   exact Array.mem_toList_iff.mpr (Array.getElem_mem hlt)
 
+/-! ### Full applications of case shapes (`caseApp`) -/
+
+theorem getD_irr_pres {P : Term → Prop} (hirr : P .irr) {all : Array Term}
+    (hall : ∀ a ∈ all.toList, P a) (i : Nat) : P (all[i]?.getD .irr) := by
+  cases hg : all[i]? with
+  | none => exact hirr
+  | some a => exact hall a (array_mem_toList_of_getElem?' hg)
+
+theorem peelLams_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    (hpeel : ∀ p r rc fvs b, P (.lam p r rc fvs b) → Q p r ∧ P b) :
+    ∀ (m : Nat) {t : Term} {hs : List LamHeader} {b : Term},
+      peelLams m t = some (hs, b) → P t → (∀ x ∈ hs, Q x.1 x.2.1) ∧ P b := by
+  intro m
+  induction m with
+  | zero =>
+    intro t hs b h ht
+    simp only [peelLams, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ hx => (by cases hx), ht⟩
+  | succ m ih =>
+    intro t hs b h ht
+    cases t with
+    | lam p r rc fvs body =>
+      simp only [peelLams] at h
+      obtain ⟨⟨hs', b'⟩, hp, h⟩ := Opt_bind_elim h
+      simp only [Opt_pure, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hq, hb⟩ := hpeel p r rc fvs body ht
+      obtain ⟨hhs, hb'⟩ := ih hp hb
+      refine ⟨fun x hx => ?_, hb'⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hq
+      · exact hhs x hx
+    | _ => simp [peelLams] at h
+
+theorem wrapLams_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    (hwrap : ∀ p r rc (fvs : List Nat) b, Q p r → P b → (∀ x, x ∈ fvs ↔ FreeVarIn 1 b x) →
+      P (.lam p r rc fvs.toArray b)) (n : Nat) (last : Cls) :
+    ∀ (hs : List LamHeader) {t t' : Term}, wrapLams n last hs t = .ok t' →
+      (∀ x ∈ hs, Q x.1 x.2.1) → P t → P t' := by
+  intro hs
+  induction hs with
+  | nil =>
+    intro t t' h _ ht
+    simp only [wrapLams, Ex_pure, Except.ok.injEq] at h
+    exact h ▸ ht
+  | cons hd hs ih =>
+    intro t t' h hq ht
+    obtain ⟨p, r, rc⟩ := hd
+    simp only [wrapLams] at h
+    obtain ⟨b, hb, h⟩ := Ex_bind_elim h
+    obtain ⟨fvs, hfvs, h⟩ := Ex_bind_elim h
+    simp only [Ex_pure, Except.ok.injEq] at h
+    subst h
+    exact hwrap p r _ fvs b (hq _ (List.mem_cons_self ..))
+      (ih hb (fun x hx => hq x (List.mem_cons_of_mem _ hx)) ht) (freeVars_iff hfvs)
+
+theorem peelLeaves_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    (hirr : P .irr) (hpeel : ∀ p r rc fvs b, P (.lam p r rc fvs b) → Q p r ∧ P b)
+    {mo : Nat} {all : Array Term} (hall : ∀ a ∈ all.toList, P a) :
+    ∀ (ls : List CaseAlt) {out : List (List LamHeader × Term)}, peelLeaves mo all ls = some out →
+      ∀ l ∈ out, (∀ x ∈ l.1, Q x.1 x.2.1) ∧ P l.2 := by
+  intro ls
+  induction ls with
+  | nil =>
+    intro out h
+    simp only [peelLeaves, Option.some.injEq] at h
+    subst h; intro _ hl; cases hl
+  | cons l ls ih =>
+    intro out h
+    simp only [peelLeaves] at h
+    obtain ⟨pl, hpl, h⟩ := Opt_bind_elim h
+    obtain ⟨ps, hps, h⟩ := Opt_bind_elim h
+    simp only [Opt_pure, Option.some.injEq] at h
+    subst h
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact peelLams_pres hpeel mo hpl (getD_irr_pres hirr hall l.alt)
+    · exact ih hps x hx
+
+/-- The closure facts `caseApp` preserves a predicate under. -/
+structure CaseAppPres (P : Term → Prop) (Q : Param → ResultMode → Prop)
+    (K : Array CaseAlt → Prop) : Prop where
+  irr : P .irr
+  var : ∀ i c, P (.var i c)
+  case : ∀ k mj alts ex c, K k.alts → P mj → (∀ a ∈ alts.toList, P a) →
+    (∀ a ∈ ex.toList, P a) → P (.case k mj alts ex c)
+  peel : ∀ p r rc fvs b, P (.lam p r rc fvs b) → Q p r ∧ P b
+  wrap : ∀ p r rc (fvs : List Nat) b, Q p r → P b → (∀ x, x ∈ fvs ↔ FreeVarIn 1 b x) →
+    P (.lam p r rc fvs.toArray b)
+  fold : ∀ h all c, P h → (∀ a ∈ all.toList, P a) → P (foldApp h all c)
+
+theorem graftAlt_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    {K : Array CaseAlt → Prop} (H : CaseAppPres P Q K) {n : Nat} {all : Array Term} {c : Cls}
+    (hall : ∀ a ∈ all.toList, P a) {a : CaseAlt} :
+    ∀ {o : Option InnerCase} {t : Term}, graftAlt n all c a o = some t →
+      (∀ ic, o = some ic → K ic.alts) → P t
+  | none, t, h, _ => by
+    simp only [graftAlt, Option.some.injEq] at h
+    subst h; exact getD_irr_pres H.irr hall a.alt
+  | some ic, t, h, hK => by
+    simp only [graftAlt] at h
+    obtain ⟨leaves, hleaves, h⟩ := Opt_bind_elim h
+    have hL := peelLeaves_pres H.irr H.peel hall _ hleaves
+    obtain ⟨⟨hdr, b0⟩, hhd, h⟩ := Opt_bind_elim h
+    have hmem : (hdr, b0) ∈ leaves := by
+      cases leaves with
+      | nil => cases hhd
+      | cons l ls =>
+        simp only [List.head?_cons, Option.some.injEq] at hhd
+        exact hhd ▸ List.mem_cons_self ..
+    obtain ⟨_, _, h⟩ := Opt_bind_elim h
+    split at h
+    · rename_i i ci _
+      have hw : wrapLams n c hdr (Term.case { ind := ic.ind, arity := 0, major := 0, alts := ic.alts }
+          (.var (i + a.args.size) ci) (leaves.map (·.2)).toArray #[] c) = .ok t := by
+        revert h
+        cases wrapLams n c hdr (Term.case { ind := ic.ind, arity := 0, major := 0, alts := ic.alts }
+          (.var (i + a.args.size) ci) (leaves.map (·.2)).toArray #[] c) with
+        | error _ => intro h; cases h
+        | ok v => intro h; cases h; rfl
+      refine wrapLams_pres H.wrap n c hdr hw (hL _ hmem).1 ?_
+      refine H.case _ _ _ _ _ (hK ic rfl) (H.var _ _) ?_ (fun _ hx => by cases hx)
+      intro x hx
+      simp only [List.mem_map] at hx
+      obtain ⟨l, hl, rfl⟩ := hx
+      exact (hL l hl).2
+    · cases h
+
+theorem graftAlts_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    {K : Array CaseAlt → Prop} (H : CaseAppPres P Q K) {n : Nat} {all : Array Term} {c : Cls}
+    (hall : ∀ a ∈ all.toList, P a) :
+    ∀ (as : List CaseAlt) (os : List (Option InnerCase)) {ts : List Term},
+      graftAlts n all c as os = some ts → (∀ ic, some ic ∈ os → K ic.alts) → ∀ t ∈ ts, P t := by
+  intro as
+  induction as with
+  | nil =>
+    intro os ts h _
+    cases os with
+    | nil =>
+      simp only [graftAlts, Option.some.injEq] at h
+      subst h; intro _ hx; cases hx
+    | cons _ _ => simp [graftAlts] at h
+  | cons a as ih =>
+    intro os ts h hK
+    cases os with
+    | nil => simp [graftAlts] at h
+    | cons o os =>
+      simp only [graftAlts] at h
+      obtain ⟨t0, ht0, h⟩ := Opt_bind_elim h
+      obtain ⟨ts', hts', h⟩ := Opt_bind_elim h
+      simp only [Opt_pure, Option.some.injEq] at h
+      subst h
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact graftAlt_pres H hall ht0 (fun ic he => hK ic (he ▸ List.mem_cons_self ..))
+      · exact ih os hts' (fun ic hic => hK ic (List.mem_cons_of_mem _ hic)) x hx
+
+theorem caseApp_pres {P : Term → Prop} {Q : Param → ResultMode → Prop}
+    {K : Array CaseAlt → Prop} (H : CaseAppPres P Q K) {n : Nat} {h : Term} {k : CaseInfo}
+    {all : Array Term} {c : Cls} (hK : K k.alts) (hKi : ∀ ic, some ic ∈ k.inner.toList → K ic.alts)
+    (hh : P h) (hall : ∀ a ∈ all.toList, P a) : P (caseApp n h k all c) := by
+  unfold caseApp
+  split
+  · refine H.case _ _ _ _ _ hK (getD_irr_pres H.irr hall _) ?_ ?_
+    · intro a ha
+      rw [Array.toList_map, List.mem_map] at ha
+      obtain ⟨ca, _, rfl⟩ := ha
+      exact getD_irr_pres H.irr hall _
+    · intro a ha
+      exact hall a (array_extract_mem ha)
+  · cases ht : graftTree n k all c with
+    | none => exact H.fold _ _ _ hh hall
+    | some t =>
+      show P t
+      unfold graftTree at ht
+      obtain ⟨_, _, ht⟩ := Opt_bind_elim ht
+      obtain ⟨alts, halts, ht⟩ := Opt_bind_elim ht
+      simp only [Opt_pure, Option.some.injEq] at ht
+      subst ht
+      refine H.case _ _ _ _ _ hK (getD_irr_pres H.irr hall _) ?_ (fun _ hx => by cases hx)
+      intro x hx
+      exact graftAlts_pres H hall _ _ halts hKi x (by simpa using hx)
+
+theorem caseApp_lamsClosed {n : Nat} {h : Term} {k : CaseInfo} {all : Array Term} {c : Cls}
+    (hh : LamsClosed h) (hall : ∀ a ∈ all.toList, LamsClosed a) : LamsClosed (caseApp n h k all c) :=
+  caseApp_pres (Q := fun _ _ => True) (K := fun _ => True)
+    { irr := .irr, var := fun _ _ => .var
+      case := fun _ _ _ _ _ _ hmj ha hex => .case hmj ha hex
+      peel := fun _ _ _ _ _ hl => (by cases hl with | lam hb _ => exact ⟨trivial, hb⟩)
+      wrap := fun _ _ _ _ _ _ hb hf => .lam hb (fun x => (by simpa using hf x))
+      fold := fun _ _ _ hh ha => foldApp_props.1 hh ha }
+    trivial (fun _ _ => trivial) hh hall
+
+theorem caseApp_caseFieldsDistinct {n : Nat} {h : Term} {k : CaseInfo} {all : Array Term} {c : Cls}
+    (hk : CaseTreeDistinct k)
+    (hh : CaseFieldsDistinct h) (hall : ∀ a ∈ all.toList, CaseFieldsDistinct a) :
+    CaseFieldsDistinct (caseApp n h k all c) :=
+  caseApp_pres (Q := fun _ _ => True) (K := fun alts => ∀ ca ∈ alts.toList, CaseAltDistinct ca)
+    { irr := .irr, var := fun _ _ => .var
+      case := fun _ _ _ _ _ hK hmj ha hex => .case hK hmj ha hex
+      peel := fun _ _ _ _ _ hl => (by cases hl with | lam hb => exact ⟨trivial, hb⟩)
+      wrap := fun _ _ _ _ _ _ hb _ => .lam hb
+      fold := fun _ _ _ hh ha => foldApp_props.2.1 hh ha }
+    hk.1 hk.2 hh hall
+
+theorem caseApp_modesDefault {n : Nat} {h : Term} {k : CaseInfo} {all : Array Term} {c : Cls}
+    (hh : TermModesDefault h) (hall : ∀ a ∈ all.toList, TermModesDefault a) :
+    TermModesDefault (caseApp n h k all c) :=
+  caseApp_pres (Q := fun p r => p.mode = .many ∧ r = .shared) (K := fun _ => True)
+    { irr := .irr, var := fun _ _ => .var
+      case := fun _ _ _ _ _ _ hmj ha hex => .case hmj ha hex
+      peel := fun _ _ _ _ _ hl => (by cases hl with | lam hm hr hb => exact ⟨⟨hm, hr⟩, hb⟩)
+      wrap := fun _ _ _ _ _ hq hb _ => .lam hq.1 hq.2 hb
+      fold := fun _ _ _ hh ha => foldApp_props.2.2 hh ha }
+    trivial (fun _ _ => trivial) hh hall
+
 /-- Every term returned by `readTerm` satisfies `LamsClosed` and `CaseFieldsDistinct` (when
-`caseOf` returns `CaseInfoDistinct` shapes). -/
+`caseOf` returns `CaseTreeDistinct` shapes). -/
 theorem readTerm_struct {x : RCx} {caseOf : Ref → Option CaseInfo}
-    (hcase : ∀ r k, caseOf r = some k → CaseInfoDistinct k) :
+    (hcase : ∀ r k, caseOf r = some k → CaseTreeDistinct k) :
     ∀ {n : Nat} {ctx : List Local} {e : Ixon.Expr} {cs cs' : Cursor} {t : Term} {tc : Cls},
       (readTerm x caseOf n ctx e).run cs = .ok ((t, tc), cs') →
       LamsClosed t ∧ CaseFieldsDistinct t := by
@@ -3987,9 +4373,7 @@ theorem readTerm_struct {x : RCx} {caseOf : Ref → Option CaseInfo}
           | .const r _ =>
             match caseOf r with
             | some k =>
-              if all.size ≥ k.arity then
-                let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) c, c)
+              if all.size ≥ k.arity then return (caseApp n h' k all c, c)
               else pure (foldApp h' all c, c)
             | none => pure (foldApp h' all c, c)
           | _ => pure (foldApp h' all c, c)
@@ -4105,12 +4489,6 @@ theorem readTerm_struct {x : RCx} {caseOf : Ref → Option CaseInfo}
               rcases ha with hp | hb
               · exact ⟨hpreL a hp, hpreC a hp⟩
               · exact hatsOk a hb
-            have hgetOk : ∀ idx : Nat, LamsClosed ((pre ++ ats)[idx]?.getD .irr) ∧
-                CaseFieldsDistinct ((pre ++ ats)[idx]?.getD .irr) := by
-              intro idx
-              cases hg : (pre ++ ats)[idx]? with
-              | none => exact ⟨.irr, .irr⟩
-              | some a => exact hallOk a (array_mem_toList_of_getElem?' hg)
             have hfoldOk : LamsClosed (foldApp h' (pre ++ ats) c0) ∧
                 CaseFieldsDistinct (foldApp h' (pre ++ ats) c0) :=
               ⟨foldApp_props.1 hh'L (fun a ha => (hallOk a ha).1),
@@ -4127,19 +4505,8 @@ theorem readTerm_struct {x : RCx} {caseOf : Ref → Option CaseInfo}
                 split at h
                 · simp only [RM_run_pure, Except.ok.injEq, Prod.mk.injEq] at h
                   obtain ⟨⟨rfl, _⟩, _⟩ := h
-                  refine ⟨.case (hgetOk k.major).1 ?_ ?_, .case (hcase r k hco) (hgetOk k.major).2 ?_ ?_⟩
-                  · intro a ha
-                    rw [Array.toList_map, List.mem_map] at ha
-                    obtain ⟨ca, _, rfl⟩ := ha
-                    exact (hgetOk ca.alt).1
-                  · intro a ha
-                    exact (hallOk a (array_extract_mem ha)).1
-                  · intro a ha
-                    rw [Array.toList_map, List.mem_map] at ha
-                    obtain ⟨ca, _, rfl⟩ := ha
-                    exact (hgetOk ca.alt).2
-                  · intro a ha
-                    exact (hallOk a (array_extract_mem ha)).2
+                  exact ⟨caseApp_lamsClosed hh'L (fun a ha => (hallOk a ha).1),
+                    caseApp_caseFieldsDistinct (hcase r k hco) hh'C (fun a ha => (hallOk a ha).2)⟩
                 · simp only [RM_run_pure, Except.ok.injEq, Prod.mk.injEq] at h
                   obtain ⟨⟨rfl, _⟩, _⟩ := h; exact hfoldOk
             | _ =>
@@ -4238,9 +4605,7 @@ theorem readTerm_modesDefault {x : RCx} {caseOf : Ref → Option CaseInfo}
           | .const r _ =>
             match caseOf r with
             | some k =>
-              if all.size ≥ k.arity then
-                let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) c, c)
+              if all.size ≥ k.arity then return (caseApp n h' k all c, c)
               else pure (foldApp h' all c, c)
             | none => pure (foldApp h' all c, c)
           | _ => pure (foldApp h' all c, c)
@@ -4375,11 +4740,6 @@ theorem readTerm_modesDefault {x : RCx} {caseOf : Ref → Option CaseInfo}
               rcases ha with hp | hb
               · exact hpreD a hp
               · exact hatsD a hb
-            have hgetD : ∀ idx : Nat, TermModesDefault ((pre ++ ats)[idx]?.getD .irr) := by
-              intro idx
-              cases hg : (pre ++ ats)[idx]? with
-              | none => exact .irr
-              | some a => exact hallD a (array_mem_toList_of_getElem?' hg)
             have hfoldD : TermModesDefault (foldApp h' (pre ++ ats) c0) :=
               foldApp_props.2.2 hh'D hallD
             simp only [hspT] at h
@@ -4394,13 +4754,7 @@ theorem readTerm_modesDefault {x : RCx} {caseOf : Ref → Option CaseInfo}
                 split at h
                 · simp only [RM_run_pure, Except.ok.injEq, Prod.mk.injEq] at h
                   obtain ⟨⟨rfl, _⟩, rfl⟩ := h
-                  refine ⟨.case (hgetD k.major) ?_ ?_, hndEnd⟩
-                  · intro a ha
-                    rw [Array.toList_map, List.mem_map] at ha
-                    obtain ⟨ca, _, rfl⟩ := ha
-                    exact hgetD ca.alt
-                  · intro a ha
-                    exact hallD a (array_extract_mem ha)
+                  exact ⟨caseApp_modesDefault hh'D hallD, hndEnd⟩
                 · simp only [RM_run_pure, Except.ok.injEq, Prod.mk.injEq] at h
                   obtain ⟨⟨rfl, _⟩, rfl⟩ := h; exact ⟨hfoldD, hndEnd⟩
             | _ =>
@@ -5043,7 +5397,7 @@ theorem readEquation_props {rd : Reading} {cl : Classifier} {x : RCx}
                     constructor
                     · intro _ _ _ _ _ hEq
                       injection hEq with _ _ _ _ hrhsEq; subst hrhsEq
-                      exact readTerm_struct (fun _ _ hcs => caseShape_distinct hcs) hrhs
+                      exact readTerm_struct (fun _ _ hcs => caseOrTree_distinct hcs) hrhs
                     · intro c hst hdefC
                       obtain ⟨rm, hrm, hbd, _, _⟩ := recordDefault_ok_true hdefC
                       have hfxrm : fx.rm = rm := by
@@ -5201,7 +5555,7 @@ theorem readDef_body_struct {rd : Reading} {cl : Classifier} {rt : Array (Ref ×
         obtain ⟨⟨bt2, bc2⟩, cs3, hrtm, h1⟩ := RM_bind_elim h1
         simp only [RM_run_pure, Except.ok.injEq, Prod.mk.injEq] at h1
         obtain ⟨⟨_, _, rfl, _⟩, _⟩ := h1
-        exact readTerm_struct (fun _ _ hcs => caseShape_distinct hcs) hrtm) hinner
+        exact readTerm_struct (fun _ _ hcs => caseOrTree_distinct hcs) hrtm) hinner
 
 /-- Any `RunDef` read from a record satisfying `recordDefault c = .ok true` has `DefaultIface d`
 (even when bound by `runTable`, because `readEquation` takes the interface from `r`'s own record). -/
@@ -5265,7 +5619,7 @@ theorem readDef_defaultIface {rd : Reading} {cl : Classifier} {rt : Array (Ref �
           (readTele x true (fun ls bd => do
             pure (ls, bd, ← (do
               let (ctx, params) ← openParams x ls
-              let (bt, bc) ← readTerm x (caseShape rd.s rt 16) readFuel ctx bd
+              let (bt, bc) ← readTerm x (caseOrTree rd.s rt 16) readFuel ctx bd
               pure (ctx, params, bt, some bc)))) n acc e).run c0 = .ok (res0, c1) →
           ∀ p ∈ res0.2.2.2.1.toList, p.mode = .many ∧ p.skel.isDefault = true := by
         intro n
@@ -5279,7 +5633,7 @@ theorem readDef_defaultIface {rd : Reading} {cl : Classifier} {rt : Array (Ref �
           have hstop : ∀ {e0}, (do
               pure (acc.reverse, e0, ← ((do
                 let (ctx, params) ← openParams x acc.reverse
-                let (bt, bc) ← readTerm x (caseShape rd.s rt 16) readFuel ctx e0
+                let (bt, bc) ← readTerm x (caseOrTree rd.s rt 16) readFuel ctx e0
                 pure (ctx, params, bt, some bc)) : RM _))).run c0 = .ok (res0, c1) →
               ∀ p ∈ res0.2.2.2.1.toList, p.mode = .many ∧ p.skel.isDefault = true := by
             intro e0 hs

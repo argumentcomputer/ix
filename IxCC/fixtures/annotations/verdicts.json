@@ -14,7 +14,7 @@
       "id": "A-NR1", "annotation": "@[no_rc]", "source": "NR1/Source.lean", "consts": ["runLoop"],
       "fixture": "NR1",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
-      "known_failure": "ix refuses the valid source in its mode check (IxCK.Resource, the certified reading): `revokedUse: a value that may be shared, returned unique: the result`. The front end now strips the annotation copies Lean makes in `loop._sunfold`/`_unsafe_rec`/`_f` and binds `loop` to `loop.eq_def` in the run table; what remains is the reading of `step`, whose two-discriminant `match s, m` compiles to a matcher that is not a case shape (A-NA2); with a one-discriminant `step` the reading of `loop`'s equation is refused instead (`a value that may be shared, at a unique position: a call`)"
+      "known_failure": "ix refuses the valid source in its mode check (IxCK.Resource, the certified reading): `revokedUse: a value that may be shared, at a unique position: a call`, reading `loop` from `loop.eq_def` through the run table. `step`'s two-discriminant `match s, m` reads as a matcher tree (`IxCK.Resource.matchTree`, A-NA2 passes); the refusal is in the recursion through the run table"
     },
     {
       "id": "A-NR2", "annotation": "@[no_rc]", "source": "NR2/Source.lean", "consts": ["runLoop"],
@@ -29,8 +29,7 @@
     {
       "id": "A-NA2", "annotation": "@[no_alloc]", "source": "NA2/Source.lean", "consts": ["entry"],
       "fixture": "NA2",
-      "expect": { "outcome": "refused", "code": "assert.no_alloc", "message_contains": ["step (#", "@[no_alloc]: "] },
-      "known_failure": "ix refuses the valid source in its mode check: `revokedUse: a value that may be shared, returned unique: the result` for `step`. Not specific to @[no_alloc]: the same body with no assertion is refused (`match s, m` over two @[unique] values compiles to `step.match_1`, nested `casesOn`, which `IxCK.Resource.caseShape` does not recognise, so the matcher reads as a run body with a shared result)"
+      "expect": { "outcome": "refused", "code": "assert.no_alloc", "message_contains": ["step (#", "@[no_alloc]: "] }
     },
     {
       "id": "A-BS1", "annotation": "@[bounded_stack]", "source": "BS1/Source.lean", "consts": ["entry"],
