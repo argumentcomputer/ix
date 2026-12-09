@@ -308,11 +308,47 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
   expect a (!vgFib.verified.isBigNat && vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
     "S7-5: verifyExeBytesGrounded verified fib (non-BigNat, plain, grounded)"
-  let vgFibRc ← match Exe.Cert.verifyExeBytesGrounded fibRcBytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib plainRc): {e.render}")
-  expect a (vgFibRc.verified.claim.policy == .plainRc && vgFibRc.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib --rc on (plainRc, grounded)"
+  let rcCode : String := match Exe.Cert.verifyExeBytesGrounded fibRcBytes with
+    | .ok _ => "accepted"
+    | .error e => e.code
+  expect a (rcCode == "ground.opt")
+    s!"S7-5: verifyExeBytesGrounded refuses fib --rc on (plain-RC --opt) with ground.opt (got {rcCode})"
+  -- Grounded `--opt` on the zero-RC route (fib, gcd), and its fail-closed refusals
+  for (name, fixture) in [("fib", "fib"), ("gcd", "gcd")] do
+    let gExe := work / s!"{name}_opt_grounded"
+    let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      ["compile", s!"{fx}/{fixture}.ixe", "--equations", s!"{fx}/{fixture}.equations.json",
+       "--opt", "--grounded", "--exe", gExe.toString, "--embed-cert"])
+    expectEq a gCode 0 s!"S7-5: ixcc compile --opt --grounded ({name}, zero-RC): {gOut}"
+    expect a ((gOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: compile --opt --grounded ({name}) must report grounded certification: {gOut}"
+    let gBytes ← IO.FS.readBinFile gExe
+    let vgOk : Bool := match Exe.Cert.verifyExeBytesGrounded gBytes with
+      | .ok vg => vg.verified.certLevel == .grounded && vg.verified.claim.policy != .plainRc
+      | .error _ => false
+    expect a vgOk s!"S7-5: verifyExeBytesGrounded verifies {name} --opt (zero-RC, grounded)"
+    let vcOk : Bool := match IxCC.verifyExeBytesCertified .grounded gBytes with
+      | .ok c => c.enforcedLevel == .grounded
+      | .error _ => false
+    expect a vcOk s!"S7-5: verifyExeBytesCertified .grounded accepts {name} --opt"
+    let (gvOut, gvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", gExe.toString, "--grounded"])
+    expectEq a gvCode 0 s!"S7-5: ixcc verify-exe --grounded ({name} --opt): {gvOut}"
+  let fibRef := [s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json"]
+  for (label, flags, code) in [
+      ("--opt --grounded --rc on", ["--opt", "--grounded", "--rc", "on"], (2 : UInt32)),
+      ("--opt --grounded --bignat", ["--opt", "--grounded", "--bignat"], 2),
+      ("--opt --grounded --machine", ["--opt", "--grounded", "--machine"], 2)] do
+    let rExe := work / "fib_opt_grounded_refused"
+    let (rOut, rCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ fibRef ++ flags ++ ["--exe", rExe.toString, "--embed-cert"]))
+    expectEq a rCode code s!"S7-5: compile {label} refused: {rOut}"
+    expect a (!(← rExe.pathExists)) s!"S7-5: compile {label} left an executable behind"
+  let (mrOut, mrCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+     "--root", "K1.fib", "--root", "K1.gcd", "--opt", "--grounded",
+     "-o", (work / "k1_multiroot_grounded.o").toString])
+  expect a (mrCode != 0 && (mrOut.splitOn "ground.multiroot").length > 1)
+    s!"S7-5: compile --opt --grounded with several roots refused with ground.multiroot (exit {mrCode}): {mrOut}"
   -- Mode 0x02 default grounded roundtrip
   let fibCertM2Exe := work / "fib_certified_m02"
   let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
@@ -849,6 +885,22 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
         c.enforcedLevel == .grounded && c.shape?.isSome)
       "CertLevel Mode 02 (--opt): grounded exe accepted by verifyExeBytesCertified .grounded"
   | .error e => expect a false s!"CertLevel Mode 02 (--opt): grounded exe refused: {e.render}"
+  -- An `--opt` executable re-stamped `.grounded` whose route has no grounding check (plain-RC
+  -- `--opt`, `--machine`) is refused by the `.grounded` verifier.
+  let (fibRcCoreSz, fibRcPayBytes) ← IO.ofExcept ((extractTrailer fibRcBytes).mapError (·.render))
+  let fibRcPay ← IO.ofExcept ((Payload.decode fibRcPayBytes).mapError (·.render))
+  let fibRcGroundedImg ← IO.ofExcept ((attachTrailer (zeroShdr (fibRcBytes.extract 0 fibRcCoreSz))
+    { fibRcPay with certLevel := .grounded }.encode).mapError (·.render))
+  expect a (!(IxCC.verifyExeBytesCertified .replayOnly fibRcGroundedImg).isOk)
+    "CertLevel: plain-RC --opt exe re-stamped .grounded refused (no grounding check passes)"
+  expect a (!(IxCC.verifyExeBytesCertified .grounded fibRcGroundedImg).isOk)
+    "CertLevel: plain-RC --opt exe re-stamped .grounded refused at minLevel=.grounded"
+  let (machCoreSz, machPayBytes) ← IO.ofExcept ((extractTrailer machBytes).mapError (·.render))
+  let machPay ← IO.ofExcept ((Payload.decode machPayBytes).mapError (·.render))
+  let machGroundedImg ← IO.ofExcept ((attachTrailer (zeroShdr (machBytes.extract 0 machCoreSz))
+    { machPay with certLevel := .grounded }.encode).mapError (·.render))
+  expect a (!(IxCC.verifyExeBytesCertified .replayOnly machGroundedImg).isOk)
+    "CertLevel: --machine exe re-stamped .grounded refused"
   -- Anti-downgrade on `--bignat`: stamping `.grounded` on a BigNat exe MUST be refused even with
   -- `minLevel = .replayOnly` AND valid `bnTrustDig`!
   let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))

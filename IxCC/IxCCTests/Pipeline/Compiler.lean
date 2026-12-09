@@ -791,10 +791,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
   let mut out := #[]
   -- A. certification levels: default `--shape-only` on the optimised route and `--grounded` on
-  -- `--no-opt`; `--grounded` fails closed on `--opt` and `--bignat`; `--bignat` needs `--uncertified`
+  -- `--no-opt`; `--grounded` grounds zero-RC `--opt` but fails closed on `--opt` under `--rc on`,
+  -- `--machine`, and `--bignat`; `--bignat` needs `--uncertified`
   for (flags, needle) in [
-      (["--grounded"], "refuses --opt"),
-      (["--opt", "--grounded"], "refuses --opt"),
+      (["--grounded", "--rc", "on"], "refuses --opt"),
+      (["--opt", "--grounded", "--rc", "on"], "refuses --opt"),
+      (["--opt", "--grounded", "--machine", "--exe", (w / "refused.exe").toString], "refuses --machine"),
+      (["--opt", "--grounded", "--bignat"], "refuses --bignat"),
       (["--bignat"], "refuses --bignat"),
       (["--no-opt", "--bignat"], "refuses --bignat"),
       (["--shape-only", "--bignat"], "refuses --bignat"),
@@ -804,6 +807,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
+  let gOptExe := w / "fib.opt.grounded.exe"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--opt", "--grounded",
+    "--exe", gOptExe.toString, "--embed-cert"])
+  expectEq a code 0 s!"fib --opt --grounded (zero-RC): exit code ({msg})"
+  expect a (has msg "certification: grounded") s!"fib --opt --grounded: status line must state grounded: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
+  expectEq a code 0 s!"fib --opt --grounded verify-exe --grounded: exit code ({msg})"
   let certObj := w / "fib.noopt.o"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
   expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
@@ -900,7 +910,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a verBnOptUnpinned 3 "fib --bignat --opt verify-exe --uncertified (unpinned fail-closed): exit code"
   let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe --uncertified (mode 0x02): exit code ({verBnOptMsg})"
-  out := out.push "certification levels: --grounded refuses --opt, --bignat refused without --uncertified; \
+  out := out.push "certification levels: --grounded grounds zero-RC --opt and refuses --opt under --rc on, \
+    --machine, --bignat; --bignat refused without --uncertified; \
     --no-opt grounded (1,1), default opt shaped (1,2), --uncertified --bignat --no-opt (4,1) & --bignat (4,2) \
     pass --emit-cert/check-cert (fail-closed unpinned & mismatched --bignat-lib exit 3) and --exe --embed-cert \
     (Mode 01/02)/verify-exe with honest level reporting"
