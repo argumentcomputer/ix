@@ -330,11 +330,11 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
     { body := #[
         .call [5] t.size [v 0],
         .assign 17 (.bin .sub .w64 (v 1) (i 1)),
-        .assign 13 (.bin .ror .w64 (v 17) (i 1)),
-        .assign 18 (.bin .sub .w64 (v 4) (i 1)),
-        .assign 15 (.bin .ror .w64 (v 18) (i 1)),
-        .assign 6 (.select .ult .w64 (v 13) (v 5) (v 13) (v 5)),
-        .assign 7 (.select .ult .w64 (v 15) (v 5) (v 15) (v 5)),
+        .assign 18 (.bin .ror .w64 (v 17) (i 1)),
+        .assign 19 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 20 (.bin .ror .w64 (v 19) (i 1)),
+        .assign 6 (.select .ult .w64 (v 18) (v 5) (v 18) (v 5)),
+        .assign 7 (.select .ult .w64 (v 20) (v 5) (v 20) (v 5)),
         .assign 8 (.bin .add .w64 (v 6) (v 7)),
         .assign 9 (.select .ult .w64 (v 8) (v 5) (v 8) (v 5))]
       term := .br .ult .w64 (v 6) (v 9) (to 4) (to 8) },
@@ -351,12 +351,12 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
       term := .ret [v 12] },
     -- 7: both non-empty -> Ops.copySlice .boxed
     { body := #[
-        .assign 17 (.bin .sub .w64 (v 1) (i 1)),
-        .assign 13 (.bin .ror .w64 (v 17) (i 1)),
-        .assign 18 (.bin .sub .w64 (v 3) (i 1)),
-        .assign 14 (.bin .ror .w64 (v 18) (i 1)),
-        .assign 19 (.bin .sub .w64 (v 4) (i 1)),
-        .assign 15 (.bin .ror .w64 (v 19) (i 1)),
+        .assign 21 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 13 (.bin .ror .w64 (v 21) (i 1)),
+        .assign 22 (.bin .sub .w64 (v 3) (i 1)),
+        .assign 14 (.bin .ror .w64 (v 22) (i 1)),
+        .assign 23 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 15 (.bin .ror .w64 (v 23) (i 1)),
         .call [16] t.copySlice [v 0, v 13, v 2, v 14, v 15]]
       term := .ret [v 16] },
     -- 8: empty extract from src into empty dst

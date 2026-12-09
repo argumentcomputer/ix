@@ -3130,7 +3130,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                   rw [hl1] at hselL
                   have hselMin := select_ult_min hsum64 (b := ys.length) (by omega)
                   let e3 := (((((((((env5 slotS.address w1 1 w3 w4).insert 5 (UInt64.ofNat ys.length)).insert 17
-                    x1).insert 13 (UInt64.ofNat sOff')).insert 18 x4).insert 15 (UInt64.ofNat len')).insert 6
+                    x1).insert 18 (UInt64.ofNat sOff')).insert 19 x4).insert 20 (UInt64.ofNat len')).insert 6
                     (UInt64.ofNat s1)).insert 7 (UInt64.ofNat l1)).insert 8
                     (UInt64.ofNat (s1 + l1))).insert 9 (UInt64.ofNat (min (s1 + l1) ys.length))
                   have hpre3 : ∀ rest, Sem.Star (semStep P)
@@ -3376,8 +3376,8 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                       cCS + 1, ?_, hready3.congr_external hextEq, placeAddr_new _ _ _,
                       fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hrd', hwr'⟩
                     refine returns1_of_star (lbl := 7)
-                      (env' := (((((((env5 slotS.address w1 slotD.address w3 w4).insert 17 x1).insert 13
-                        (UInt64.ofNat sOff')).insert 18 x3).insert 14 (UInt64.ofNat dOff')).insert 19 x4).insert 15
+                      (env' := (((((((env5 slotS.address w1 slotD.address w3 w4).insert 21 x1).insert 13
+                        (UInt64.ofNat sOff')).insert 22 x3).insert 14 (UInt64.ofNat dOff')).insert 23 x4).insert 15
                         (UInt64.ofNat len')).insert 16 b)
                       hfn rfl rfl (by arg_eval) (fun rest => ?_)
                     refine star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env5; arg_eval) (by arg_eval) hevenD
@@ -3401,8 +3401,8 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                         (by arg_eval) (by arg_eval))
                       hok.copySlice rfl hcsRet (.refl _) (by omega)
                   · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
-                    let e7 := ((((((env5 slotS.address w1 slotD.address w3 w4).insert 17 x1).insert 13
-                      (UInt64.ofNat sOff')).insert 18 x3).insert 14 (UInt64.ofNat dOff')).insert 19 x4).insert 15
+                    let e7 := ((((((env5 slotS.address w1 slotD.address w3 w4).insert 21 x1).insert 13
+                      (UInt64.ofNat sOff')).insert 22 x3).insert 14 (UInt64.ofNat dOff')).insert 23 x4).insert 15
                       (UInt64.ofNat len')
                     obtain ⟨c, hc⟩ := hfailCS ({ fn, label := 7, pos := 7, env := e7, dsts := [16] } :: rest)
                     refine ⟨c + 1, fun clock => ?_⟩
@@ -3722,7 +3722,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
 /-! ## Master Dispatch Theorem (`arr_wrapper_spec` — 12/12 `Src.ArrOp`s) -/
 
 /-- The 10 non-list array operations do not inspect `lc`. -/
-private theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
+theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
     Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by
