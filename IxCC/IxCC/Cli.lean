@@ -11,6 +11,7 @@ import IxCC.Anf.Print
 import IxCC.Fir.Print
 import IxCC.Cfg.Print
 import IxCC.Lir.Print
+import IxCC.Lir.Opt.Audit
 import IxCC.Xv.Print
 import IxCC.Exe
 import IxCC.Exe.Cert
@@ -2128,6 +2129,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
         "lir.opt: enabled (BigNatReplay + certified OptReplay; covered by LIR opt replay)"
       else
         "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
+      for l in Lir.Opt.auditLines a.lowered.program do stdout := stdout.push l
     if o.splitRecheck then
       stdout := stdout.push "split-recheck: enabled (Recheck.Split per-function back-half rechecker)"
     for l in statsLines a r.outcomes do stdout := stdout.push l

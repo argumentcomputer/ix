@@ -362,7 +362,14 @@ private def foldConstIndex (env : Src.NatMap Arg) (m : Addr) : Addr :=
   | none => m
 
 /-- Fold constant index OR small-offset symbolic index `(idx0 + k) * s + disp → idx0 * s + (disp + k * s)`
-(eliminates per-lane `shr` / `add` index temps in unrolled and stencil array loops). -/
+(eliminates per-lane `shr` / `add` index temps in unrolled and stencil array loops).
+
+The validator must be able to re-establish `x = idx0 + k`: `x` or `idx0` is defined in the
+current segment, or `idx0` is an opaque value (a block parameter, say). Otherwise both were
+computed in earlier blocks, and a register the target keeps crosses the validator's block
+invariants under its name, without its definition: the relation is lost there, and the fold, which
+only replaces one live register by another, would get the whole function's local optimisation
+rejected. -/
 private def foldAddrIndex (sc : GvnScope) (sg : SegOpt) (m0 : Addr) : Addr :=
   let m := foldConstIndex sc.copyMap m0
   match m.index with
@@ -372,7 +379,8 @@ private def foldAddrIndex (sc : GvnScope) (sg : SegOpt) (m0 : Addr) : Addr :=
       | .bin .add .w64 baseIdx (.imm k) =>
           match immAsSmallInt? k, symAsArg sc sg baseIdx with
           | some ki, some (.v idx0) =>
-              if -16 ≤ ki && ki ≤ 16 then
+              if -16 ≤ ki && ki ≤ 16 && (sg.localDefs.contains x || sg.localDefs.contains idx0 ||
+                    symOf sc idx0 == .reg idx0) then
                 let d' := m.disp + ki * Int.ofNat s.word.toNat
                 if fitsI32 d' then { m with index := some (idx0, s), disp := d' } else m
               else m
