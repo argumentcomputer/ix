@@ -2745,20 +2745,54 @@ def implicitDepsForConst (rt : WRoleTable) (addr : DigestWords)
     | none => []
   listAppendDigestWords litAddrs roleAddrs
 
-/-- Implicit prerequisite constant addresses for an **assumed / behind-frontier** constant:
-only literal support roles (`.nat` / `.string` / `.list` / `.char`) and `Quot`'s `.eq` dependency
-(skips `Nat.div`/`Nat.mod` certification prerequisites since assumed constants are not re-checked). -/
+/-- Prerequisite roles required by `Ix.Kernel.natOpGuard` when a `Nat` op role (`41..55`)
+is assumed behind the frontier (`P0 F60`, keeping 4-arg `implicitDepsForAssumedConst`). -/
+def natOpAssumedRoles (idx : Nat) : List Role :=
+  match Nat.ble 41 idx && Nat.ble idx 55 with
+  | false => []
+  | true =>
+    match Nat.ble idx 42 with
+    | true => [.nat]
+    | false =>
+      match Nat.beq idx 43 with
+      | true => [.nat, .natPred]
+      | false =>
+        match Nat.beq idx 44 with
+        | true => [.nat, .natAdd]
+        | false =>
+          match Nat.beq idx 45 with
+          | true => [.nat, .natAdd, .natMul]
+          | false =>
+            match Nat.ble idx 47 with
+            | true => [.nat, .bool, .boolTrue, .boolFalse]
+            | false =>
+              match Nat.ble idx 49 with
+              | true => [.nat, .natPred, .natSub, .natBle, .bool, .boolTrue, .boolFalse]
+              | false =>
+                match Nat.beq idx 50 with
+                | true => [.nat, .natBle, .natMod, .bool, .boolTrue, .boolFalse]
+                | false =>
+                  match Nat.beq idx 52 with
+                  | true => [.nat, .natAdd, .natSub, .natMul, .natBle, .natDiv, .natMod, .bool, .boolTrue, .boolFalse]
+                  | false =>
+                    match Nat.ble idx 53 with
+                    | true => [.nat, .natAdd, .natMul, .natBle, .natDiv, .natMod, .bool, .boolTrue, .boolFalse]
+                    | false =>
+                      match Nat.beq idx 54 with
+                      | true => [.nat, .natSub, .natMul, .natBle, .bool, .boolTrue, .boolFalse]
+                      | false => [.nat, .natSub, .natBle, .natDiv, .bool, .boolTrue, .boolFalse]
+
 def implicitDepsForAssumedConst (rt : WRoleTable) (addr : DigestWords)
     (hasNatLit hasStrLit : Bool) : List DigestWords :=
   let litAddrs := lookupRoleListAddrs rt (litImplicitRoles hasNatLit hasStrLit)
-  let quotAddrs := match lookupRoleByAddr rt addr with
+  let roleAddrs := match lookupRoleByAddr rt addr with
     | some r =>
       let idx := roleIdx r
       match Nat.ble 32 idx && Nat.ble idx 36 with
       | true => lookupRoleListAddrs rt [.eq]
-      | false => []
+      | false => lookupRoleListAddrs rt (natOpAssumedRoles idx)
     | none => []
-  listAppendDigestWords litAddrs quotAddrs
+  listAppendDigestWords litAddrs roleAddrs
 
 /-- Resolve all indices `idxs` through `refsTree : IdxDigestTree` (`O(log_4 R)` per index). -/
 def resolveRefAddrsTree (refsTree : IdxDigestTree) : List Nat → Option (List DigestWords)
@@ -3256,17 +3290,19 @@ def buildSynthRecRules (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
         some ({ ctor := cKey, nfields := nF, ctorParams := 0, fire := .inert,
                 rhs := Ix.Kernel.Expr.resetMeta rhs } :: restRs)
 
-def normCtorListForSynth (trie : FinalTrie .anon) (T : Key .anon) (nP : Nat) :
-    List (ConstantVal .anon × Nat) → Option (List (ConstantVal .anon × Nat))
+def normCtorListForSynth (trie : FinalTrie .anon) (T : Key .anon) (nP : Nat)
+    (cs : List (ConstantVal .anon × Nat)) (natOps : Bool := true) :
+    Option (List (ConstantVal .anon × Nat)) :=
+  match cs with
   | [] => some []
   | (cvC, nF) :: rest =>
-    match checkConstantValFast trie cvC with
+    match checkConstantValFast trie cvC natOps with
     | .error _ => none
     | .ok cvCa0 =>
-      match normCtorValFast trie T nP nF cvC cvCa0 with
+      match normCtorValFast trie T nP nF cvC cvCa0 natOps with
       | .error _ => none
       | .ok cvCa =>
-        match normCtorListForSynth trie T nP rest with
+        match normCtorListForSynth trie T nP rest natOps with
         | none => none
         | some restN => some ((cvCa, nF) :: restN)
 
@@ -3295,13 +3331,14 @@ telescopes (e.g. `ObjectProperty D`, `MorphismProperty C`, `Presieve X`, `HomRel
 recursive constructor field domains via `normCtorValFast` when needed. Zero TCB: unmodified
 `Ix.Kernel.checkNativeFast` kernel-checks the resulting declaration in full. -/
 def synthRecIfMissingFallback (trie : FinalTrie .anon) (cvT : ConstantVal .anon)
-    (cs : List (ConstantVal .anon × Nat)) (numParams indIndices : Nat) :
+    (cs : List (ConstantVal .anon × Nat)) (numParams indIndices : Nat)
+    (natOps : Bool := true) :
     Option (List (ConstantInfo .anon)) :=
   let nTele := Nat.add numParams indIndices
-  match checkConstantValFast trie cvT with
+  match checkConstantValFast trie cvT natOps with
   | .error _ => none
   | .ok cvTa0 =>
-    match checkSumTeleFast trie cvT nTele cvTa0 with
+    match checkSumTeleFast trie cvT nTele cvTa0 natOps with
     | .error _ => none
     | .ok (cvTa, _) =>
       let tty := cvTa.type
@@ -3309,7 +3346,7 @@ def synthRecIfMissingFallback (trie : FinalTrie .anon) (cvT : ConstantVal .anon)
       | some recs => some recs
       | none =>
         let trie1 := trie.overlay (.indInfo cvTa {})
-        match normCtorListForSynth trie1 cvT.name numParams cs with
+        match normCtorListForSynth trie1 cvT.name numParams cs natOps with
         | none => none
         | some csNorm => synthRecFromParts cvT tty numParams indIndices csNorm
 
@@ -3320,7 +3357,7 @@ Unmodified `Ix.Kernel.checkDeclsPure` checks the entire inductive + constructors
 synthesized recursor + projection table (zero TCB). -/
 def synthRecIfMissing (trieOpt : Option (FinalTrie .anon))
     (indInfos ctorInfos : List (ConstantInfo .anon))
-    (numParams indIndices : Nat) : Option (List (ConstantInfo .anon)) :=
+    (numParams indIndices : Nat) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   match indInfos with
   | [] => none
   | firstCi :: moreInds =>
@@ -3342,7 +3379,7 @@ def synthRecIfMissing (trieOpt : Option (FinalTrie .anon))
           | none =>
             match trieOpt with
             | none => none
-            | some trie => synthRecIfMissingFallback trie cvT cs numParams indIndices
+            | some trie => synthRecIfMissingFallback trie cvT cs numParams indIndices natOps
       | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => none
 
 /-! ### Channel-7 Modeled-Inductive Advice (`Ix/IxVM/Model.lean` & `KernelModeled.lean`) -/
@@ -3746,39 +3783,6 @@ def skipModelWitnesses : Nat → ByteList → SkipRes
                 | true => skipModelWitnesses n pSteps.rest
             | false => { ok := false, rest := s }
 
-/-- Parsed header of a channel-7 modeled-inductive advice payload (`Ix/IxVM/Model.lean:552-563`). -/
-structure ParseModelPayloadHead where
-  ok : Bool
-  recBlock : DigestWords
-  advice : List DigestWords
-  tail : ByteList
-  deriving BEq, DecidableEq
-
-def parseModelPayloadHead (bs : ByteList) : ParseModelPayloadHead :=
-  let fail : ParseModelPayloadHead :=
-    { ok := false, recBlock := zeroDigestWords, advice := [], tail := bs }
-  let pRec := parseAddrWords bs
-  match pRec.ok with
-  | false => fail
-  | true =>
-    let pNA := parseTagN0Small pRec.rest
-    match pNA.ok with
-    | false => fail
-    | true =>
-      let pAdv := parseAddrWordsList pNA.val pNA.rest
-      match pAdv.ok with
-      | false => fail
-      | true =>
-        let pNW := parseTagN0Small pAdv.rest
-        match pNW.ok with
-        | false => fail
-        | true =>
-          let pWit := skipModelWitnesses pNW.val pNW.rest
-          match pWit.ok with
-          | false => fail
-          | true =>
-            { ok := true, recBlock := pRec.addr, advice := pAdv.vals, tail := pWit.rest }
-
 /-- Parsed channel-7 outside-reference witness (`Ix/IxVM/Model.lean:556-560`). -/
 inductive ModelWitness where
   | basisRole (x : DigestWords)
@@ -3855,6 +3859,39 @@ def parseModelWitnessList : Nat → ByteList → Option (List ModelWitness × By
                       | some (ws, rem) =>
                         some (.memberProj pAddr.addr steps pIdx.val pC1.val :: ws, rem)
             | false => none
+
+/-- Parsed header of a channel-7 modeled-inductive advice payload (`Ix/IxVM/Model.lean:552-563`). -/
+structure ParseModelPayloadHead where
+  ok : Bool
+  recBlock : DigestWords
+  advice : List DigestWords
+  witnesses : List ModelWitness := []
+  tail : ByteList
+  deriving BEq, DecidableEq
+
+def parseModelPayloadHead (bs : ByteList) : ParseModelPayloadHead :=
+  let fail : ParseModelPayloadHead :=
+    { ok := false, recBlock := zeroDigestWords, advice := [], witnesses := [], tail := bs }
+  let pRec := parseAddrWords bs
+  match pRec.ok with
+  | false => fail
+  | true =>
+    let pNA := parseTagN0Small pRec.rest
+    match pNA.ok with
+    | false => fail
+    | true =>
+      let pAdv := parseAddrWordsList pNA.val pNA.rest
+      match pAdv.ok with
+      | false => fail
+      | true =>
+        let pNW := parseTagN0Small pAdv.rest
+        match pNW.ok with
+        | false => fail
+        | true =>
+          match parseModelWitnessList pNW.val pNW.rest with
+          | none => fail
+          | some (ws, rem) =>
+            { ok := true, recBlock := pRec.addr, advice := pAdv.vals, witnesses := ws, tail := rem }
 
 structure ParseModelPayloadWitnessHead where
   ok : Bool
@@ -4323,7 +4360,7 @@ Fails closed (`none`) if any `.defn` appears in `ms`, or if a modeled block has 
 standalone recursor outside `recBlock`. -/
 def convertMutsIndBlockCircuit (rt : WRoleTable) (st : LoadedEnv)
     (trieOpt : Option (FinalTrie .anon)) (blockAddr : DigestWords) (c : WConstant)
-    (ms : List WMutConst) : Option (Declaration .anon) :=
+    (ms : List WMutConst) (natOps : Bool := true) : Option (Declaration .anon) :=
   match wMutConstsNoDefn ms with
   | false => none
   | true =>
@@ -4362,10 +4399,13 @@ def convertMutsIndBlockCircuit (rt : WRoleTable) (st : LoadedEnv)
     | some (indInfos, ctorInfos, ctorKeys, numParams, indIndices, indLvls, firstIndAddr) =>
       match addrDigestLookup st.modelRecBlocks blockAddr with
       | some recBlock =>
-        match allIndOwnedRecsMatchBlockCircuit st blockAddr recBlock 0 ms with
-        | false => none
-        | true =>
-          match convertModelRecBlockCircuit rt st recBlock indLvls ctorKeys with
+        match mutsHasRecr ms with
+        | true => none
+        | false =>
+          match allIndOwnedRecsMatchBlockCircuit st blockAddr recBlock 0 ms with
+          | false => none
+          | true =>
+            match convertModelRecBlockCircuit rt st recBlock indLvls ctorKeys with
           | none => none
           | some modelRecs =>
             some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos modelRecs)) numParams)
@@ -4396,7 +4436,7 @@ def convertMutsIndBlockCircuit (rt : WRoleTable) (st : LoadedEnv)
             let allRecs := listAppendConstInfo blockRecs extRecs
             match allRecs with
             | [] =>
-              match synthRecIfMissing trieOpt indInfos ctorInfos numParams indIndices with
+              match synthRecIfMissing trieOpt indInfos ctorInfos numParams indIndices natOps with
               | some sRecs =>
                 some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos sRecs)) numParams)
               | none => none
@@ -4408,11 +4448,11 @@ block shape (homogeneous, zero `.defn`, converts cleanly to `.indDecl block 0` w
 `basisPinHitFO block = some .punitK`). Guards `alreadyPUnit`/`skipPU` fail-closed. -/
 def isCanonicalPUnitMutsBlockCircuit (rt : WRoleTable) (st : LoadedEnv)
     (trieOpt : Option (FinalTrie .anon)) (blockAddr : DigestWords) (c : WConstant)
-    (ms : List WMutConst) : Bool :=
+    (ms : List WMutConst) (natOps : Bool := true) : Bool :=
   match wMutConstsNoDefn ms with
   | false => false
   | true =>
-    match convertMutsIndBlockCircuit rt st trieOpt blockAddr c ms with
+    match convertMutsIndBlockCircuit rt st trieOpt blockAddr c ms natOps with
     | none => false
     | some d =>
       match d with
@@ -4479,7 +4519,7 @@ Fails closed (`none`) if any `.defn` appears in `ms`, or if a modeled block has 
 standalone recursor outside `recBlock`. -/
 def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (trieOpt : Option (FinalTrie .anon)) (blockAddr : DigestWords)
-    (c : WConstant) (ms : List WMutConst) : Option (Declaration .anon) :=
+    (c : WConstant) (ms : List WMutConst) (natOps : Bool := true) : Option (Declaration .anon) :=
   match wMutConstsNoDefn ms with
   | false => none
   | true =>
@@ -4518,10 +4558,13 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
     | some (indInfos, ctorInfos, ctorKeys, numParams, indIndices, indLvls, firstIndAddr) =>
       match addrDigestLookup st.modelRecBlocks blockAddr with
       | some recBlock =>
-        match allIndOwnedRecsMatchBlock hashWordsFn st blockAddr recBlock 0 ms with
-        | false => none
-        | true =>
-          match convertModelRecBlock rt hashWordsFn st recBlock indLvls ctorKeys with
+        match mutsHasRecr ms with
+        | true => none
+        | false =>
+          match allIndOwnedRecsMatchBlock hashWordsFn st blockAddr recBlock 0 ms with
+          | false => none
+          | true =>
+            match convertModelRecBlock rt hashWordsFn st recBlock indLvls ctorKeys with
           | none => none
           | some modelRecs =>
             some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos modelRecs)) numParams)
@@ -4550,7 +4593,7 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
             let allRecs := listAppendConstInfo blockRecs extRecs
             match allRecs with
             | [] =>
-              match synthRecIfMissing trieOpt indInfos ctorInfos numParams indIndices with
+              match synthRecIfMissing trieOpt indInfos ctorInfos numParams indIndices natOps with
               | some sRecs =>
                 some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos sRecs)) numParams)
               | none => none
@@ -4560,11 +4603,11 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
 /-- Host-parameterized twin of `isCanonicalPUnitMutsBlockCircuit`. -/
 def isCanonicalPUnitMutsBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (trieOpt : Option (FinalTrie .anon)) (blockAddr : DigestWords)
-    (c : WConstant) (ms : List WMutConst) : Bool :=
+    (c : WConstant) (ms : List WMutConst) (natOps : Bool := true) : Bool :=
   match wMutConstsNoDefn ms with
   | false => false
   | true =>
-    match convertMutsIndBlock rt hashWordsFn st trieOpt blockAddr c ms with
+    match convertMutsIndBlock rt hashWordsFn st trieOpt blockAddr c ms natOps with
     | none => false
     | some d =>
       match d with
@@ -4825,7 +4868,7 @@ def zetaElimAssumedFuel : Nat → Ix.Kernel.Expr .anon → Ix.Kernel.Expr .anon
 short-circuits in O(1) when `!hasLetFO` and otherwise zeta-eliminates
 syntactically with zero kernel calls; otherwise annotates against `mkFinalEnvAt0 trie₀`
 via `annotateFinal` (`preAnnotated := false`). -/
-def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) :
+def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) (natOps : Bool := true) :
     Option (Ix.Kernel.Expr .anon) :=
   match r with
   | .fail => none
@@ -4834,7 +4877,7 @@ def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) :
     | false => some e
     | true => some (zetaElimAssumedFuel wExprDepthFuel e)
   | .okUnannot e =>
-    match annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 e with
+    match annotateFinal claimKernelFuel (mkFinalEnvAt0With natOps trie₀) false 0 e with
     | .ok eA => some eA
     | .error _ => none
 
@@ -4887,6 +4930,176 @@ def basisKindOfRoleAddr? (rt : WRoleTable) (addr : DigestWords) : Option BasisKi
   | some r => basisKindOfRoleIdx? (roleIdx r)
   | none => none
 
+/-- Match any basis package role key (`Nat/Eq/PUnit/Empty/False/Quot`, types, ctors, recs, sound). -/
+def basisKindOfRoleKey? : Key .anon → Option BasisKind
+  | .id _ | .aux _ _ => none
+  | .role r => basisKindOfRoleIdx? (roleIdx r)
+
+/-- O(1) first-order tag for `BasisKind`. -/
+def basisKindTag : BasisKind → Nat
+  | .natK => 0
+  | .eqK => 1
+  | .punitK => 2
+  | .emptyK => 3
+  | .falseK => 4
+  | .quotK => 5
+
+def basisKindEq (a b : BasisKind) : Bool :=
+  Nat.beq (basisKindTag a) (basisKindTag b)
+
+def expectedBasisParams : BasisKind → Nat
+  | .eqK => 2
+  | .natK => 0
+  | .punitK => 0
+  | .emptyK => 0
+  | .falseK => 0
+  | .quotK => 2
+
+def basisRecPinOfKind? : BasisKind → Option (ConstantInfo .anon)
+  | .natK => some natRecRaw
+  | .eqK => some eqRecRaw
+  | .punitK => some punitRecRaw
+  | .emptyK => some emptyRecRaw
+  | .falseK => some falseRecRaw
+  | .quotK => none
+
+def basisIndLvlsOfKind : BasisKind → Nat
+  | .natK => 0
+  | .eqK => 1
+  | .punitK => 1
+  | .emptyK => 0
+  | .falseK => 0
+  | .quotK => 1
+
+def basisCtorKeysOfKind : BasisKind → List (Key .anon)
+  | .natK => [natZeroName, natSuccName]
+  | .eqK => [eqReflName]
+  | .punitK => [punitUnitName]
+  | .emptyK => []
+  | .falseK => []
+  | .quotK => [quotMkName]
+
+/-- **P0 F57:** Verify that an assumed inductive `.muts` block matches the exact pinned raw
+basis package `bk` (`Nat`, `Eq`, `PUnit`, `Empty`, `False`): homogeneous (no `.defn`),
+converts cleanly via `convertMutsIndBlockCircuit`, has exact `expectedBasisParams bk` +
+`indParamsOkFO`, and hits `basisPinHitFO block == some bk`. -/
+def isCanonicalBasisMutsBlockCircuit (rt : WRoleTable) (bk : BasisKind)
+    (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst) : Bool :=
+  match wMutConstsNoDefn ms with
+  | false => false
+  | true =>
+    match convertMutsIndBlockCircuit rt default none blockAddr c ms with
+    | none => false
+    | some d =>
+      match d with
+      | .indDecl block nP =>
+        match Nat.beq nP (expectedBasisParams bk) && indParamsOkFO nP block with
+        | false => false
+        | true =>
+          match basisPinHitFO block with
+          | some bk' => basisKindEq bk bk'
+          | none => false
+      | .axiomDecl _ | .defnDecl _ _ _ | .thmDecl _ _ | .opaqueDecl _ _ | .basisDecl _ | .quotDecl _ _ => false
+
+/-- Host-parameterized twin of `isCanonicalBasisMutsBlockCircuit`. -/
+def isCanonicalBasisMutsBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (bk : BasisKind) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst) : Bool :=
+  match wMutConstsNoDefn ms with
+  | false => false
+  | true =>
+    match convertMutsIndBlock rt hashWordsFn default none blockAddr c ms with
+    | none => false
+    | some d =>
+      match d with
+      | .indDecl block nP =>
+        match Nat.beq nP (expectedBasisParams bk) && indParamsOkFO nP block with
+        | false => false
+        | true =>
+          match basisPinHitFO block with
+          | some bk' => basisKindEq bk bk'
+          | none => false
+      | .axiomDecl _ | .defnDecl _ _ _ | .thmDecl _ _ | .opaqueDecl _ _ | .basisDecl _ | .quotDecl _ _ => false
+
+/-- **P0 F57:** Verify that a singleton recursor `.muts [.recr r]` matches the pinned
+basis recursor `basisRecPinOfKind? bk` via `canonInfoEqFO`. -/
+def verifyBasisRecPinCircuit (rt : WRoleTable) (bk : BasisKind)
+    (blockAddr : DigestWords) (blkC : WConstant) (r : WRec) : Bool :=
+  match basisRecPinOfKind? bk with
+  | none => false
+  | some bRec =>
+    let rAddr := mutMemberProjAddrCircuit blockAddr 0 (.recr r)
+    let rKey := keyOfAddr rt rAddr
+    let refsTree := buildIdxDigestTree blkC.refs
+    let refKeysTree := buildRefKeysTreeWith rt .empty blkC.refs
+    let recurKeysTree := idxKeyInsert .empty 0 rKey
+    match convertWRec rKey (basisIndLvlsOfKind bk) (basisCtorKeysOfKind bk) r
+            blkC.sharing refsTree refKeysTree recurKeysTree blkC.univs .empty with
+    | none => false
+    | some rInfo => canonInfoEqFO rInfo bRec
+
+def verifyBasisRecPin (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (bk : BasisKind) (blockAddr : DigestWords) (blkC : WConstant) (r : WRec) : Bool :=
+  match basisRecPinOfKind? bk with
+  | none => false
+  | some bRec =>
+    let rAddr := mutMemberProjAddr hashWordsFn blockAddr 0 (.recr r)
+    let rKey := keyOfAddr rt rAddr
+    let refsTree := buildIdxDigestTree blkC.refs
+    let refKeysTree := buildRefKeysTreeWith rt .empty blkC.refs
+    let recurKeysTree := idxKeyInsert .empty 0 rKey
+    match convertWRec rKey (basisIndLvlsOfKind bk) (basisCtorKeysOfKind bk) r
+            blkC.sharing refsTree refKeysTree recurKeysTree blkC.univs .empty with
+    | none => false
+    | some rInfo => canonInfoEqFO rInfo bRec
+
+/-- **P0 F57:** Verify that a standalone `.recr r` bound to basis role `bk` matches
+`basisRecPinOfKind? bk` via `canonInfoEqFO`. -/
+def verifyBasisStandaloneRecPin (rt : WRoleTable) (bk : BasisKind)
+    (addr : DigestWords) (recC : WConstant) (r : WRec) : Bool :=
+  match basisRecPinOfKind? bk with
+  | none => false
+  | some bRec =>
+    let rKey := keyOfAddr rt addr
+    let refsTree := buildIdxDigestTree recC.refs
+    let refKeysTree := buildRefKeysTreeWith rt .empty recC.refs
+    let recurKeysTree := idxKeyInsert .empty 0 rKey
+    match convertWRec rKey (basisIndLvlsOfKind bk) (basisCtorKeysOfKind bk) r
+            recC.sharing refsTree refKeysTree recurKeysTree recC.univs .empty with
+    | none => false
+    | some rInfo => canonInfoEqFO rInfo bRec
+
+/-- **P0 F57:** Verify that an assumed `.quot q` record matches `quotPinHitFO q.kind cv`. -/
+def verifyAssumedQuotPin (rt : WRoleTable) (addr : DigestWords) (c : WConstant) (q : WQuot) : Bool :=
+  let selfKey := keyOfAddr rt addr
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTreeWith rt .empty c.refs
+      recurKeysTree := idxKeyInsert .empty 0 selfKey
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs := .empty }
+  let rctx := mkRootConvCtx conv [] false 0 c.sharing
+  match (convertRootSlotCtx rctx 0 q.typ).toExpr? with
+  | none => false
+  | some tyE => quotPinHitFO q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩
+
+/-- **P0 F57:** Verify that an assumed `Quot.sound` `.axio a` record is safe and matches
+`quotSoundAxiomCanonEqFO cv`. -/
+def verifyAssumedQuotSoundPin (rt : WRoleTable) (addr : DigestWords) (c : WConstant) (a : WAxiom) : Bool :=
+  match a.isUnsafe with
+  | true => false
+  | false =>
+    let selfKey := keyOfAddr rt addr
+    let conv : ConvCtx :=
+      { refsTree := buildIdxDigestTree c.refs
+        refKeysTree := buildRefKeysTreeWith rt .empty c.refs
+        recurKeysTree := idxKeyInsert .empty 0 selfKey
+        univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+        blobs := .empty }
+    let rctx := mkRootConvCtx conv [] false 0 c.sharing
+    match (convertRootSlotCtx rctx 0 a.typ).toExpr? with
+    | none => false
+    | some tyE => quotSoundAxiomCanonEqFO ⟨selfKey, levelParamsRange a.lvls, tyE⟩
+
 def listReverseConstInfoAux : List (ConstantInfo .anon) → List (ConstantInfo .anon) → List (ConstantInfo .anon)
   | [], acc => acc
   | ci :: rest, acc => listReverseConstInfoAux rest (ci :: acc)
@@ -4928,9 +5141,10 @@ def piResultSortAssumedAux (ctx₀ : FinalEnv .anon) (depth : Nat) :
           piResultSortAssumedAux ctx₀ (Nat.succ depth) rem (instantiate1FO body (.fvar depth dom))
         | .bvar _ | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .letE .. | .lit _ | .proj .. => none
 
-def piResultSortAssumed (trie₀ : FinalTrie .anon) (ty : Ix.Kernel.Expr .anon) (nBinders : Nat) :
+def piResultSortAssumed (trie₀ : FinalTrie .anon) (ty : Ix.Kernel.Expr .anon) (nBinders : Nat)
+    (natOps : Bool := true) :
     Option Ix.Kernel.Level :=
-  piResultSortAssumedAux (mkFinalEnvAt0 trie₀) 0 nBinders ty
+  piResultSortAssumedAux (mkFinalEnvAt0With natOps trie₀) 0 nBinders ty
 
 /-- Peel `nP` leading parameter Pis and check whether any of the next `nF` field domains
 syntactically mentions `T` (first-order `is_rec` scan matching `nativeRawRec`). -/
@@ -4981,8 +5195,8 @@ def inferStructFieldSortsAssumedAux (ctx₀ : FinalEnv .anon) (depth : Nat) :
   | _ + 1, _, _ => none
 
 def inferStructFieldSortsAssumed (trie₀ : FinalTrie .anon) (cty : Ix.Kernel.Expr .anon)
-    (nP nF : Nat) : Option (List Ix.Kernel.Level) :=
-  inferStructFieldSortsAssumedAux (mkFinalEnvAt0 trie₀) 0 nP nF cty
+    (nP nF : Nat) (natOps : Bool := true) : Option (List Ix.Kernel.Level) :=
+  inferStructFieldSortsAssumedAux (mkFinalEnvAt0With natOps trie₀) 0 nP nF cty
 
 /-- Monomorphic indexed lookup on `List Level` (zero polymorphic `List.getD`). -/
 def listGetDLevel : List Ix.Kernel.Level → Nat → Ix.Kernel.Level
@@ -5076,7 +5290,10 @@ def nestedRuleShapeAssumed (tyA : Ix.Kernel.Expr .anon) (mI rP cnP : Nat) :
 /-- Metadata of the major inductive family eliminated by a recursor `r`. -/
 structure MajorIndInfo where
   blockAddr : DigestWords
+  tKey : Key .anon
   indLvls : Nat
+  nParams : Nat
+  nIndices : Nat
   ctorKeys : List (Key .anon)
   singleFormer : Bool
 
@@ -5132,7 +5349,10 @@ def majorIndInfoCircuit (rt : WRoleTable) (st : LoadedEnv) (recC : WConstant) (r
               | some sf =>
                 some {
                   blockAddr := mBlock
+                  tKey := keyOfAddr rt (mutMemberProjAddrCircuit mBlock mPos (.indc mInd))
                   indLvls := mInd.lvls
+                  nParams := mInd.params
+                  nIndices := mInd.indices
                   ctorKeys := wCtorKeysCircuit rt mBlock mPos mInd.ctors
                   singleFormer := sf
                 }
@@ -5169,7 +5389,10 @@ def majorIndInfo (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st 
               | some sf =>
                 some {
                   blockAddr := mBlock
+                  tKey := keyOfAddr rt (mutMemberProjAddr hashWordsFn mBlock mPos (.indc mInd))
                   indLvls := mInd.lvls
+                  nParams := mInd.params
+                  nIndices := mInd.indices
                   ctorKeys := wCtorKeys rt hashWordsFn mBlock mPos mInd.ctors
                   singleFormer := sf
                 }
@@ -5182,7 +5405,8 @@ def buildAssumedRecRules
     (rctx : RootConvCtx)
     (rKey : Key .anon) (kty : Ix.Kernel.Expr .anon)
     (majorIdx rulePrefix : Nat) (singleFormer : Bool)
-    (rootIdx : Nat) (cKeys : List (Key .anon)) (rules : List WRecRule) :
+    (rootIdx : Nat) (cKeys : List (Key .anon)) (rules : List WRecRule)
+    (natOps : Bool := true) :
     Option (List (RecRule .anon)) :=
   match cKeys with
   | [] =>
@@ -5194,7 +5418,7 @@ def buildAssumedRecRules
     | [] => none
     | rr :: rrs =>
       let rRhs := convertRootSlotCtx rctx rootIdx rr.rhs
-      match finalizeAssumedExpr trieRule rRhs with
+      match finalizeAssumedExpr trieRule rRhs natOps with
       | none => none
       | some krhs =>
         match indexedFind? trie₀ 0 cKey with
@@ -5218,16 +5442,146 @@ def buildAssumedRecRules
                 fire := fire, rhs := krhs, paramsBlind := blind }
             let rl := recRuleBitsIdx trie₀ rKey rl0
             match buildAssumedRecRules trie₀ trieRule rctx rKey kty majorIdx rulePrefix singleFormer
-                    (Nat.succ rootIdx) cks rrs with
+                    (Nat.succ rootIdx) cks rrs natOps with
             | some rest => some (rl :: rest)
             | none => none
           | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .recInfo .. | .projInfo _ => none
 
+/-- **F44 Gap 2:** Normalize a 1-inductive non-modeled type telescope: O(1) fast path via
+`stripPisFO`, falling back to `checkSumTeleFast` on `def`-aliased inductive telescopes. -/
+def normAssumedIndType (trie : FinalTrie .anon) (cvT : ConstantVal .anon)
+    (nTele : Nat) (natOps : Bool := true) : Option (ConstantVal .anon × Ix.Kernel.Level) :=
+  match stripPisFO nTele cvT.type with
+  | some p =>
+    match p.2 with
+    | .sort s => some (cvT, s)
+    | .bvar _ | .fvar .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit _ | .proj .. =>
+      match checkSumTeleFast trie cvT nTele cvT natOps with
+      | .ok r => some r
+      | .error _ => none
+  | none =>
+    match checkSumTeleFast trie cvT nTele cvT natOps with
+    | .ok r => some r
+    | .error _ => none
+
+/-- **F44 Gap 3:** Normalize a 1-inductive non-modeled constructor type: O(1) fast path when
+`!ctorFieldMentionsConst`, falling back to `normCtorValFast` on `def`-hidden recursive domains. -/
+def normAssumedCtor (trie : FinalTrie .anon) (T : Key .anon) (nP nF : Nat)
+    (cvC : ConstantVal .anon) (natOps : Bool := true) : Option (ConstantVal .anon) :=
+  match ctorFieldMentionsConst T nP nF cvC.type with
+  | false => some cvC
+  | true =>
+    match normCtorValFast trie T nP nF cvC cvC natOps with
+    | .ok cvCa => some cvCa
+    | .error _ => none
+
+def normAssumedCtorList (trie : FinalTrie .anon) (T : Key .anon) (natOps : Bool := true) :
+    List (ConstantVal .anon × Nat × Nat) → Option (List (ConstantVal .anon × Nat × Nat))
+  | [] => some []
+  | (cvC, nP, nF) :: rest =>
+    match normAssumedCtor trie T nP nF cvC natOps with
+    | none => none
+    | some cvCa =>
+      match normAssumedCtorList trie T natOps rest with
+      | none => none
+      | some restN => some ((cvCa, nP, nF) :: restN)
+
+def lookupAssumedCtorsA (trie : FinalTrie .anon) (nP : Nat) :
+    List (Key .anon) → Option (List (ConstantVal .anon × Nat))
+  | [] => some []
+  | cKey :: rest =>
+    match indexedFind? trie 0 cKey with
+    | none => none
+    | some ci =>
+      match ci with
+      | .ctorInfo cvC cnP cnF =>
+        match Nat.beq cnP nP with
+        | false => none
+        | true =>
+          match lookupAssumedCtorsA trie nP rest with
+          | none => none
+          | some restCs => some ((cvC, cnF) :: restCs)
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .recInfo .. | .projInfo _ => none
+
+def buildNativeRecRhss (T : Key .anon) (lps : List LevelParam) (elim : LevelParam)
+    (large : Bool) (nP nIdx : Nat) (tty : Ix.Kernel.Expr .anon)
+    (ctors4 : List (Key .anon × Nat × Ix.Kernel.Expr .anon × List Nat))
+    (recC : Key .anon) (rlvls : List Ix.Kernel.Level) :
+    Nat → Nat → Option (List (Ix.Kernel.Expr .anon))
+  | 0, _ => some []
+  | k + 1, j =>
+    match structRecRhsRFast T lps elim large nP nIdx tty ctors4 recC rlvls j with
+    | none => none
+    | some rhs =>
+      match buildNativeRecRhss T lps elim large nP nIdx tty ctors4 recC rlvls k (Nat.succ j) with
+      | none => none
+      | some rest => some (rhs :: rest)
+
+/-- **F44 Gap 4:** Build the exact canonical native recursor `ConstantInfo.recInfo` for a
+1-inductive non-modeled family `(tKey, indLvls, nP, nIdx, ctorKeys)` using `IxCK`'s
+`classifyFixKindsFast`, `nativeCtors4FO`, `structRecTyRFast`, `structRecRhsRFast`,
+`allRecRulePlain`, and `sumRulesIdx` — bit-for-bit identical to `IxCK.checkNativeFast`. -/
+def buildAssumedNativeRecCi (trie : FinalTrie .anon)
+    (tKey rKey : Key .anon) (indLvls nP nIdx : Nat)
+    (ctorKeys : List (Key .anon)) (r : WRec) : Option (List (ConstantInfo .anon)) :=
+  match Nat.beq r.motives 1 && Nat.beq r.params nP && Nat.beq r.indices nIdx &&
+        Nat.beq r.rules.length ctorKeys.length &&
+        (Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) with
+  | false => none
+  | true =>
+    match indexedFind? trie 0 tKey with
+    | none => none
+    | some ciT =>
+      match ciT with
+      | .indInfo cvTa _ =>
+        match stripPisFO (Nat.add nP nIdx) cvTa.type with
+        | none => none
+        | some sp =>
+          match sp.2 with
+          | .sort resSort =>
+            match lookupAssumedCtorsA trie nP ctorKeys with
+            | none => none
+            | some ctorsA =>
+              let large := Nat.beq r.lvls (Nat.succ indLvls)
+              match large && !resSort.isNeverZero && Nat.ble 2 ctorsA.length with
+              | true => none
+              | false =>
+                match classifyFixKindsFast tKey cvTa.levelParams nP nIdx ctorsA with
+                | .error _ => none
+                | .ok kinds =>
+                  let ctors4 := nativeCtors4FO ctorsA kinds
+                  let elim : LevelParam := match large with | true => indLvls | false => 0
+                  let rlps := recLevelParams indLvls r.lvls
+                  match structRecTyRFast tKey cvTa.levelParams elim large nP nIdx cvTa.type ctors4 with
+                  | none => none
+                  | some recTy =>
+                    let rulePrefix := Nat.add (Nat.add nP 1) ctorsA.length
+                    let majorIdx := Nat.add rulePrefix nIdx
+                    match allRecRulePlain recTy majorIdx rulePrefix nP ctorsA with
+                    | false => none
+                    | true =>
+                      match buildNativeRecRhss tKey cvTa.levelParams elim large nP nIdx cvTa.type ctors4
+                              rKey (levelParamsToLevels rlps) ctors4.length 0 with
+                      | none => none
+                      | some rhss =>
+                        let cvRa : ConstantVal .anon := ⟨rKey, rlps, recTy⟩
+                        let rules := sumRulesIdx trie rKey nP majorIdx rulePrefix recTy ctorsA rhss
+                        some [.recInfo cvRa majorIdx rulePrefix rules]
+          | .bvar _ | .fvar .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit _ | .proj .. =>
+            none
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => none
+
 /-- Build `[.recInfo ...]` (or `[]` if already in `trie`) for an assumed standalone `.recr`. -/
 def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (recC : WConstant) (r : WRec)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let rKey := keyOfAddrWith rt st.modelKeys addr
+  match basisKindOfRoleKey? rKey with
+  | some bk =>
+    if verifyBasisStandaloneRecPin rt bk addr recC r && (indexedFind? trie 0 rKey).isSome then
+      some []
+    else none
+  | none =>
   match indexedFind? trie 0 rKey with
   | some _ => some []
   | none =>
@@ -5235,6 +5589,10 @@ def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     match majorIndInfoCircuit rt st recC r with
     | none => none
     | some mInfo =>
+      match mInfo.singleFormer with
+      | true =>
+        buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams mInfo.nIndices mInfo.ctorKeys r
+      | false =>
       let indLvls := mInfo.indLvls
       if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
       let large := Nat.beq r.lvls (Nat.succ indLvls)
@@ -5246,7 +5604,7 @@ def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           blobs := st.blobs }
       let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
       let rTyp := convertRootSlotCtx rctx 0 r.typ
-      match finalizeAssumedExpr trie rTyp with
+      match finalizeAssumedExpr trie rTyp natOps with
       | none => none
       | some kty =>
         let majorIdx := r.params + r.motives + r.minors + r.indices
@@ -5254,21 +5612,19 @@ def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
         let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
         let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
         match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
-                mInfo.singleFormer 1 mInfo.ctorKeys r.rules with
+                mInfo.singleFormer 1 mInfo.ctorKeys r.rules natOps with
         | none => none
         | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
 
-/-- Prepared header of one recursor inside an assumed `.muts [.recr, ...]` family. -/
-structure PreparedAssumedRec where
-  rKey : Key .anon
-  cvR : ConstantVal .anon
-  r : WRec
-  majorIdx : Nat
-  rulePrefix : Nat
-  large : Bool
-  rootOff : Nat
-  ctorKeys : List (Key .anon)
-  singleFormer : Bool
+/-- Prepared header of one recursor inside an assumed `.muts [.recr, ...]` family.
+1-inductive non-modeled recursors (`mInfo.singleFormer = true`) route directly through
+`buildAssumedNativeRecCi` (`F44` Gap 4) so `.muts [.recr r]` agrees bit-for-bit with
+`buildAssumedStandaloneRecCis*` and `IxCK.checkNativeFast`. -/
+inductive PreparedAssumedRec where
+  | native (ci : ConstantInfo .anon)
+  | modeled (rKey : Key .anon) (cvR : ConstantVal .anon) (r : WRec)
+      (majorIdx rulePrefix : Nat) (large : Bool) (rootOff : Nat)
+      (ctorKeys : List (Key .anon))
 
 def findFirstMutsRecInfoCircuit (rt : WRoleTable) (st : LoadedEnv) (recC : WConstant) :
     List WMutConst → Option MajorIndInfo
@@ -5282,7 +5638,7 @@ def findFirstMutsRecInfoCircuit (rt : WRoleTable) (st : LoadedEnv) (recC : WCons
 /-- Build `[.recInfo ...]` for all recursors of an assumed pure-recursor `.muts [.recr, ...]` block. -/
 def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (blockAddr : DigestWords) (recC : WConstant) (rms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   match findFirstMutsRecInfoCircuit rt st recC rms with
   | none => none
   | some firstInfo =>
@@ -5298,33 +5654,58 @@ def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
         let rKey := keyOfAddrWith rt st.modelKeys rAddr
         let nextOff := Nat.add rootOff (Nat.succ r.rules.length)
         match indexedFind? trie 0 rKey with
-        | some _ => prepAll (Nat.succ j) nextOff trieRule rest
+        | some _ =>
+          match basisKindOfRoleKey? rKey with
+          | some bk =>
+            match rms with
+            | [.recr _] =>
+              if verifyBasisRecPinCircuit rt bk blockAddr recC r then
+                prepAll (Nat.succ j) nextOff trieRule rest
+              else none
+            | _ => none
+          | none => prepAll (Nat.succ j) nextOff trieRule rest
         | none =>
           if keyListContainsFO reservedBasisNames rKey then none else
           match majorIndInfoCircuit rt st recC r with
           | none => none
           | some mInfo =>
-            if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
-            let large := Nat.beq r.lvls (Nat.succ indLvls)
-            let conv : ConvCtx :=
-              { refsTree, refKeysTree, recurKeysTree,
-                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs),
-                blobs := st.blobs }
-            let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
-            let rTyp := convertRootSlotCtx rctx rootOff r.typ
-            match finalizeAssumedExpr trie rTyp with
-            | none => none
-            | some kty =>
-              let majorIdx := r.params + r.motives + r.minors + r.indices
-              let rulePrefix := r.params + r.motives + r.minors
-              let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
-              let trieRule' := trieRule.overlay (.recInfo cvR majorIdx rulePrefix [])
-              let item : PreparedAssumedRec :=
-                { rKey, cvR, r, majorIdx, rulePrefix, large, rootOff,
-                  ctorKeys := mInfo.ctorKeys, singleFormer := false }
-              match prepAll (Nat.succ j) nextOff trieRule' rest with
-              | some (tFinal, items) => some (tFinal, item :: items)
+            match mInfo.singleFormer with
+            | true =>
+              match buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams
+                      mInfo.nIndices mInfo.ctorKeys r with
               | none => none
+              | some nativeCis =>
+                match nativeCis with
+                | [] => none
+                | ci :: more =>
+                  match more with
+                  | _ :: _ => none
+                  | [] =>
+                    let trieRule' := trieRule.overlay ci
+                    match prepAll (Nat.succ j) nextOff trieRule' rest with
+                    | some (tFinal, items) => some (tFinal, .native ci :: items)
+                    | none => none
+            | false =>
+              if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
+              let large := Nat.beq r.lvls (Nat.succ indLvls)
+              let conv : ConvCtx :=
+                { refsTree, refKeysTree, recurKeysTree,
+                  univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs),
+                  blobs := st.blobs }
+              let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
+              let rTyp := convertRootSlotCtx rctx rootOff r.typ
+              match finalizeAssumedExpr trie rTyp natOps with
+              | none => none
+              | some kty =>
+                let majorIdx := r.params + r.motives + r.minors + r.indices
+                let rulePrefix := r.params + r.motives + r.minors
+                let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
+                let trieRule' := trieRule.overlay (.recInfo cvR majorIdx rulePrefix [])
+                let item : PreparedAssumedRec :=
+                  .modeled rKey cvR r majorIdx rulePrefix large rootOff mInfo.ctorKeys
+                match prepAll (Nat.succ j) nextOff trieRule' rest with
+                | some (tFinal, items) => some (tFinal, item :: items)
+                | none => none
       | _ :: _ => none
     match prepAll 0 0 trie rms with
     | none => none
@@ -5333,17 +5714,21 @@ def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           List PreparedAssumedRec → Option (List (ConstantInfo .anon))
         | [] => some (listReverseConstInfo revAcc)
         | p :: rest =>
-          let conv : ConvCtx :=
-            { refsTree, refKeysTree, recurKeysTree,
-              univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs),
-              blobs := st.blobs }
-          let rctx := mkRootConvCtx conv [] p.large indLvls recC.sharing
-          match buildAssumedRecRules tCur trieRule rctx p.rKey p.cvR.type p.majorIdx p.rulePrefix
-                  p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
-          | none => none
-          | some kRules =>
-            let ci : ConstantInfo .anon := .recInfo p.cvR p.majorIdx p.rulePrefix kRules
+          match p with
+          | .native ci =>
             finishAll (tCur.overlay ci) (ci :: revAcc) rest
+          | .modeled rKey cvR r majorIdx rulePrefix large rootOff ctorKeys =>
+            let conv : ConvCtx :=
+              { refsTree, refKeysTree, recurKeysTree,
+                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs),
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
+            match buildAssumedRecRules tCur trieRule rctx rKey cvR.type majorIdx rulePrefix
+                    false (Nat.succ rootOff) ctorKeys r.rules natOps with
+            | none => none
+            | some kRules =>
+              let ci : ConstantInfo .anon := .recInfo cvR majorIdx rulePrefix kRules
+              finishAll (tCur.overlay ci) (ci :: revAcc) rest
       finishAll trie [] preps
 
 /-- Prepared inductive former inside an assumed `.muts` block. -/
@@ -5353,20 +5738,23 @@ structure PreparedAssumedInd where
   iKey : Key .anon
   cvT : ConstantVal .anon
   ctorsRootOff : Nat
+  resSort : Ix.Kernel.Level := .zero
 
 /-- Convert constructors of one assumed inductive former with exact `c.binders` root offsets. -/
 def convertAssumedCtorsCircuit (rt : WRoleTable) (blockAddr : DigestWords) (indIdx : Nat)
-    (trieTmp : FinalTrie .anon) (rctx : RootConvCtx) (rootOff : Nat) :
-    List WCtor → Option (List (ConstantVal .anon × Nat × Nat))
+    (trieTmp : FinalTrie .anon) (rctx : RootConvCtx) (rootOff : Nat)
+    (ctors : List WCtor) (natOps : Bool := true) :
+    Option (List (ConstantVal .anon × Nat × Nat)) :=
+  match ctors with
   | [] => some []
   | ct :: rest =>
     let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
     let cKey := keyOfAddr rt cAddr
     let rTy := convertRootSlotCtx rctx rootOff ct.typ
-    match finalizeAssumedExpr trieTmp rTy with
+    match finalizeAssumedExpr trieTmp rTy natOps with
     | none => none
     | some kty =>
-      match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest with
+      match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest natOps with
       | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
       | none => none
 
@@ -5395,7 +5783,8 @@ pinned basis blocks return `BasisKind.*.declsA` in O(1); general blocks return `
 ONLY `.indc`/`.ctor` sharing entries and deferring inline `.recr`s until `.rPrj` is referenced. -/
 def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
-    (trie : FinalTrie .anon) (cachedUsedShare : Option IdxBoolTree := none) :
+    (trie : FinalTrie .anon) (cachedUsedShare : Option IdxBoolTree := none)
+    (natOps : Bool := true) :
     Option (List (ConstantInfo .anon)) :=
   if !wMutConstsNoDefn ms then none else
   match findFirstIndc 0 ms with
@@ -5403,101 +5792,102 @@ def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
   | some (firstPos, firstInd) =>
     let firstKey := keyOfAddr rt (mutMemberProjAddrCircuit blockAddr firstPos (.indc firstInd))
     match basisKindOfKey? firstKey with
-    | some bKind => some bKind.declsA
+    | some bKind =>
+      match isCanonicalBasisMutsBlockCircuit rt bKind blockAddr c ms with
+      | true => some bKind.declsA
+      | false => none
     | none =>
       let nInds := mutsIndcCount ms
-      let conv : ConvCtx :=
-        { refsTree := buildIdxDigestTree c.refs
-          refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-          recurKeysTree := buildIndcRecurKeysTreeCircuit rt blockAddr 0 .empty ms
-          univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-          blobs := st.blobs }
-      let rctx : RootConvCtx := match c.sharing with
-        | [] => mkRootConvCtx conv [] false 0 []
-        | _ :: _ =>
-          match cachedUsedShare with
-          | some .empty => mkRootConvCtx conv [] false 0 []
-          | some usedS => mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
-          | none =>
-            let rawTree := buildRawWExprTree c.sharing
-            let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
-            mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
-      let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
-          List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
-        | [] => some (trieTmp, [])
-        | m :: rest =>
-          let nextOff := Nat.add rootOff (mutConstRootCount m)
-          match m with
-          | .indc ind =>
-            let iAddr := mutMemberProjAddrCircuit blockAddr idx (.indc ind)
-            let iKey := keyOfAddr rt iAddr
-            let rTy := convertRootSlotCtx rctx rootOff ind.typ
-            match finalizeAssumedExpr trie rTy with
-            | none => none
-            | some kty =>
-              let cvT : ConstantVal .anon := ⟨iKey, levelParamsRange ind.lvls, kty⟩
-              let trieTmp' := trieTmp.overlay (.indInfo cvT {})
-              let item : PreparedAssumedInd :=
-                { idx, ind, iKey, cvT, ctorsRootOff := Nat.succ rootOff }
-              match prepInds (Nat.succ idx) nextOff trieTmp' rest with
-              | some (tFinal, items) => some (tFinal, item :: items)
-              | none => none
-          | .defn _ | .recr _ => prepInds (Nat.succ idx) nextOff trieTmp rest
-      match prepInds 0 0 trie ms with
+      let isModeledOpt : Option Bool :=
+        match Nat.ble 2 nInds with
+        | true => some true
+        | false =>
+          match Nat.beq nInds 1 with
+          | false => some false
+          | true => blockIsModeledCircuit st blockAddr c ms
+      match isModeledOpt with
       | none => none
-      | some (trieTmp, indPreps) =>
-        let rec buildInds (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
-            List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
-          | [] => some (tCur, revAcc)
-          | p :: rest =>
-            match convertAssumedCtorsCircuit rt blockAddr p.idx trieTmp rctx p.ctorsRootOff p.ind.ctors with
-            | none => none
-            | some ctorList =>
-              let isModeledOpt : Option Bool :=
-                match ctorList with
-                | [] => some false
-                | _ :: moreCs =>
-                  match moreCs with
-                  | _ :: _ => some false
-                  | [] =>
-                    match Nat.ble 2 nInds with
-                    | true => some true
-                    | false =>
-                      match Nat.beq nInds 1 with
-                      | false => some false
-                      | true => blockIsModeledCircuit st blockAddr c ms
-              match isModeledOpt with
+      | some isModeledBlock =>
+        let isNativeSingle := Nat.beq nInds 1 && !isModeledBlock
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree c.refs
+            refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+            recurKeysTree := buildIndcRecurKeysTreeCircuit rt blockAddr 0 .empty ms
+            univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+            blobs := st.blobs }
+        let rctx : RootConvCtx := match c.sharing with
+          | [] => mkRootConvCtx conv [] false 0 []
+          | _ :: _ =>
+            match cachedUsedShare with
+            | some .empty => mkRootConvCtx conv [] false 0 []
+            | some usedS => mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
+            | none =>
+              let rawTree := buildRawWExprTree c.sharing
+              let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
+              mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
+        let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
+            List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
+          | [] => some (trieTmp, [])
+          | m :: rest =>
+            let nextOff := Nat.add rootOff (mutConstRootCount m)
+            match m with
+            | .indc ind =>
+              let iAddr := mutMemberProjAddrCircuit blockAddr idx (.indc ind)
+              let iKey := keyOfAddr rt iAddr
+              let rTy := convertRootSlotCtx rctx rootOff ind.typ
+              match finalizeAssumedExpr trie rTy natOps with
               | none => none
-              | some isModeledBlock =>
-                let resSortOpt : Option Ix.Kernel.Level := match ctorList with
-                  | [] => some .zero
-                  | _ :: moreCs =>
-                    match moreCs with
-                    | _ :: _ => some .zero
-                    | [] =>
-                      match isModeledBlock with
-                      | true => some .zero
-                      | false => piResultSortAssumed tCur p.cvT.type (Nat.add p.ind.params p.ind.indices)
-                match resSortOpt with
+              | some kty =>
+                let cvT0 : ConstantVal .anon := ⟨iKey, levelParamsRange ind.lvls, kty⟩
+                let normOpt : Option (ConstantVal .anon × Ix.Kernel.Level) :=
+                  match isNativeSingle with
+                  | false => some (cvT0, .zero)
+                  | true => normAssumedIndType trie cvT0 (Nat.add ind.params ind.indices) natOps
+                match normOpt with
                 | none => none
-                | some resSort =>
+                | some (cvTa, resSort) =>
+                  let trieTmp' := trieTmp.overlay (.indInfo cvTa {})
+                  let item : PreparedAssumedInd :=
+                    { idx, ind, iKey, cvT := cvTa, ctorsRootOff := Nat.succ rootOff, resSort }
+                  match prepInds (Nat.succ idx) nextOff trieTmp' rest with
+                  | some (tFinal, items) => some (tFinal, item :: items)
+                  | none => none
+            | .defn _ | .recr _ => prepInds (Nat.succ idx) nextOff trieTmp rest
+        match prepInds 0 0 trie ms with
+        | none => none
+        | some (trieTmp, indPreps) =>
+          let rec buildInds (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
+              List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
+            | [] => some (tCur, revAcc)
+            | p :: rest =>
+              match convertAssumedCtorsCircuit rt blockAddr p.idx trieTmp rctx p.ctorsRootOff p.ind.ctors natOps with
+              | none => none
+              | some rawCtorList =>
+                let ctorListOpt : Option (List (ConstantVal .anon × Nat × Nat)) :=
+                  match isNativeSingle with
+                  | false => some rawCtorList
+                  | true => normAssumedCtorList trieTmp p.iKey natOps rawCtorList
+                match ctorListOpt with
+                | none => none
+                | some ctorList =>
+                  let resSort := p.resSort
                   let isProp := levelIsZeroFO resSort
                   let caps : IndCaps .anon :=
                     match ctorList with
                     | [] => {}
-                    | (cvC, _, nF) :: moreCs =>
+                    | (cvCa, _, nF) :: moreCs =>
                       match moreCs with
                       | _ :: _ => {}
                       | [] =>
-                        match isModeledBlock with
-                        | true => {}
-                        | false =>
-                          let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvC.type
-                          { eta := Nat.beq nInds 1 && Nat.beq p.ind.indices 0 && !isProp && !isRec
-                            etaCtor := some cvC.name
+                        match isNativeSingle with
+                        | false => {}
+                        | true =>
+                          let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvCa.type
+                          { eta := Nat.beq p.ind.indices 0 && !isProp && !isRec
+                            etaCtor := some cvCa.name
                             etaParams := p.ind.params
                             etaFields := nF
-                            unitlike := Nat.beq nInds 1 && Nat.beq p.ind.indices 0 && Nat.beq nF 0
+                            unitlike := Nat.beq p.ind.indices 0 && Nat.beq nF 0
                             unitParams := p.ind.params
                             ruleK := Nat.beq nF 0 && isProp
                             sortZ := Level.zeronessOf resSort }
@@ -5508,47 +5898,48 @@ def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                   let nextOpt : Option (FinalTrie .anon × List (ConstantInfo .anon)) :=
                     match ctorList with
                     | [] => some (t2, r2)
-                    | (cvC, _, nF) :: moreCs =>
+                    | (cvCa, _, nF) :: moreCs =>
                       match moreCs with
                       | _ :: _ => some (t2, r2)
                       | [] =>
-                        match isModeledBlock with
-                        | true => some (t2, r2)
-                        | false =>
+                        match isNativeSingle with
+                        | false => some (t2, r2)
+                        | true =>
                           match Nat.beq p.ind.indices 0 with
                           | false => some (t2, r2)
                           | true =>
-                            match structProjBodiesFO p.iKey p.ind.params nF cvC.type with
+                            match structProjBodiesFO p.iKey p.ind.params nF cvCa.type with
                             | none => some (t2, r2)
                             | some bodies =>
                               let guardsOpt : Option (List Ix.Kernel.Level) :=
                                 match Nat.beq resSort.evalOne 0 with
                                 | false => some (listReplicateLevel nF .zero)
                                 | true =>
-                                  match inferStructFieldSortsAssumed t2 cvC.type p.ind.params nF with
-                                  | some sorts => some (structProjGuardsFO cvC.type p.ind.params nF sorts)
+                                  match inferStructFieldSortsAssumed t2 cvCa.type p.ind.params nF natOps with
+                                  | some sorts => some (structProjGuardsFO cvCa.type p.ind.params nF sorts)
                                   | none => none
                               match guardsOpt with
                               | none => none
                               | some guards =>
                                 let tbl : ProjTable .anon :=
-                                  ⟨p.iKey, p.cvT.levelParams, p.ind.params, cvC.name, nF,
+                                  ⟨p.iKey, p.cvT.levelParams, p.ind.params, cvCa.name, nF,
                                    resSort, bodies, guards, 1⟩
                                 let pCi : ConstantInfo .anon := .projInfo tbl
                                 some (t2.overlay pCi, pCi :: r2)
                   match nextOpt with
                   | none => none
                   | some (t3, r3) => buildInds t3 r3 rest
-        match buildInds trie [] indPreps with
-        | none => none
-        | some (_, rev1) => some (listReverseConstInfo rev1)
+          match buildInds trie [] indPreps with
+          | none => none
+          | some (_, rev1) => some (listReverseConstInfo rev1)
 
 /-- Build `[.recInfo ...]` (or `[]` if already in `trie` or if `blockAddr` is not an
 inductive `.muts` block) for one referenced assumed inline `.rPrj idx blockAddr`, converting
 ONLY `.share` entries reachable from that recursor. -/
 def buildAssumedInlineRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (idx : Nat) (blockAddr : DigestWords)
-    (trie : FinalTrie .anon) (cachedUsedShare : Option IdxBoolTree := none) :
+    (trie : FinalTrie .anon) (_cachedUsedShare : Option IdxBoolTree := none)
+    (_natOps : Bool := true) :
     Option (List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts blockAddr with
   | none => none
@@ -5573,63 +5964,16 @@ def buildAssumedInlineRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               | none => none
               | some (firstPos, firstInd) =>
                 let nInds := mutsIndcCount ms
-                let majorPair : Option (Nat × WInd) :=
-                  match Nat.beq nInds 1 with
-                  | true => some (firstPos, firstInd)
-                  | false =>
-                    match wRecMajorRecurIdx? blkLC.c r with
-                    | none => some (firstPos, firstInd)
-                    | some mPos =>
-                      match nthMutIndc? mPos ms with
-                      | some mInd => some (mPos, mInd)
-                      | none => none
-                match majorPair with
-                | none => none
-                | some (mPos, mInd) =>
-                  let indLvls := mInd.lvls
-                  if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
-                  let large := Nat.beq r.lvls (Nat.succ indLvls)
-                  let conv : ConvCtx :=
-                    { refsTree := buildIdxDigestTree blkLC.c.refs
-                      refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-                      recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
-                      univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
-                      blobs := st.blobs }
-                  let rctx : RootConvCtx := match blkLC.c.sharing with
-                    | [] => mkRootConvCtx conv [] large indLvls []
-                    | _ :: _ =>
-                      match cachedUsedShare with
-                      | some .empty => mkRootConvCtx conv [] large indLvls []
-                      | some usedS =>
-                        mkRootConvCtxFiltered usedS conv [] large indLvls blkLC.c.sharing
-                      | none =>
-                        let rawTree := buildRawWExprTree blkLC.c.sharing
-                        let usedS := collectWRecShareIdxs rawTree .empty r
-                        mkRootConvCtxFiltered usedS conv [] large indLvls blkLC.c.sharing
-                  let rootOff := mutMemberRootOff idx ms
-                  let rTyp := convertRootSlotCtx rctx rootOff r.typ
-                  match finalizeAssumedExpr trie rTyp with
+                match Nat.beq nInds 1 with
+                | false => none
+                | true =>
+                  match blockIsModeledCircuit st blockAddr blkLC.c ms with
                   | none => none
-                  | some kty =>
-                    let majorIdx := r.params + r.motives + r.minors + r.indices
-                    let rulePrefix := r.params + r.motives + r.minors
-                    let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
-                    let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
-                    let cKeys := wCtorKeysCircuit rt blockAddr mPos mInd.ctors
-                    let singleNativeOpt : Option Bool :=
-                      match Nat.beq nInds 1 with
-                      | false => some false
-                      | true =>
-                        match blockIsModeledCircuit st blockAddr blkLC.c ms with
-                        | none => none
-                        | some isMod => some (!isMod)
-                    match singleNativeOpt with
-                    | none => none
-                    | some singleNative =>
-                      match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
-                              singleNative (Nat.succ rootOff) cKeys r.rules with
-                      | none => none
-                      | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
+                  | some true => none
+                  | some false =>
+                    let tKey := keyOfAddr rt (mutMemberProjAddrCircuit blockAddr firstPos (.indc firstInd))
+                    let cKeys := wCtorKeysCircuit rt blockAddr firstPos firstInd.ctors
+                    buildAssumedNativeRecCi trie tKey rKey firstInd.lvls firstInd.params firstInd.indices cKeys r
             | some (.indc _) | some (.defn _) | none => none
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
         some []
@@ -5923,17 +6267,18 @@ def projRecValueFO (T : Key .anon) (lps : List LevelParam) (nP : Nat)
 /-- Fallback field-sort inference from `ty : ∀ p⃗ (self : T p⃗), R` when `T._model.proj_i.iota`
 is absent from `trie`. -/
 def inferFieldSortFromType (trie : FinalTrie .anon) (nP : Nat)
-    (ty : Ix.Kernel.Expr .anon) : Option Ix.Kernel.Level :=
-  match annotateFinal claimKernelFuel (mkFinalEnvAt0 trie) false 0 ty with
+    (ty : Ix.Kernel.Expr .anon) (natOps : Bool := true) : Option Ix.Kernel.Level :=
+  let ctx0 := mkFinalEnvAt0With natOps trie
+  match annotateFinal claimKernelFuel ctx0 false 0 ty with
   | .error _ => none
   | .ok tyA =>
     match openPisAtFvarsFO (Nat.succ nP) tyA 0 with
     | none => none
     | some pOpen =>
-      match inferFinal claimKernelFuel (mkFinalEnvAt0 trie) (Nat.succ nP) pOpen.2 with
+      match inferFinal claimKernelFuel ctx0 (Nat.succ nP) pOpen.2 with
       | .error _ => none
       | .ok rTy =>
-        match ensureSortFinal claimKernelFuel (mkFinalEnvAt0 trie) (Nat.succ nP) rTy with
+        match ensureSortFinal claimKernelFuel ctx0 (Nat.succ nP) rTy with
         | .error _ => none
         | .ok lv => some lv
 
@@ -6019,7 +6364,8 @@ def findRecForStruct (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
 into `fun p⃗ self => T.rec.{ℓ, us} p⃗ motives minors self` against `trie` (circuit version).
 Returns `none` immediately for all non-projection definitions or non-modeled structures. -/
 def tryProjRewriteDefnCircuit (rt : WRoleTable) (st : LoadedEnv) (trie : FinalTrie .anon)
-    (c : WConstant) (d : WDef) (cv : ConstantVal .anon) (valE : Ix.Kernel.Expr .anon) :
+    (c : WConstant) (d : WDef) (cv : ConstantVal .anon) (valE : Ix.Kernel.Expr .anon)
+    (natOps : Bool := true) :
     Option (Ix.Kernel.Expr .anon) :=
   match wProjDefnTarget? c d with
   | none => none
@@ -6066,16 +6412,16 @@ def tryProjRewriteDefnCircuit (rt : WRoleTable) (st : LoadedEnv) (trie : FinalTr
                           | some recInfo =>
                             let lvOpt : Option Ix.Kernel.Level :=
                               match indexedFind? trie 0 (auxKey (projModelName T fidx) .projIota) with
-                              | none => inferFieldSortFromType trie ind.params cv.type
+                              | none => inferFieldSortFromType trie ind.params cv.type natOps
                               | some ci =>
                                 match ci with
                                 | .thmInfo tcv _ =>
                                   match projIotaLevelFO tcv.type with
                                   | some lv => some lv
-                                  | none => inferFieldSortFromType trie ind.params cv.type
+                                  | none => inferFieldSortFromType trie ind.params cv.type natOps
                                 | .axiomInfo _ | .defnInfo .. | .indInfo .. | .ctorInfo ..
                                 | .recInfo .. | .projInfo _ =>
-                                  inferFieldSortFromType trie ind.params cv.type
+                                  inferFieldSortFromType trie ind.params cv.type natOps
                             match lvOpt with
                             | none => none
                             | some lv =>
@@ -6088,7 +6434,8 @@ def tryProjRewriteDefnCircuit (rt : WRoleTable) (st : LoadedEnv) (trie : FinalTr
 /-- Host-parameterized twin of `tryProjRewriteDefnCircuit`. -/
 def tryProjRewriteDefn (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (trie : FinalTrie .anon)
-    (c : WConstant) (d : WDef) (cv : ConstantVal .anon) (valE : Ix.Kernel.Expr .anon) :
+    (c : WConstant) (d : WDef) (cv : ConstantVal .anon) (valE : Ix.Kernel.Expr .anon)
+    (natOps : Bool := true) :
     Option (Ix.Kernel.Expr .anon) :=
   match wProjDefnTarget? c d with
   | none => none
@@ -6135,16 +6482,16 @@ def tryProjRewriteDefn (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords
                           | some recInfo =>
                             let lvOpt : Option Ix.Kernel.Level :=
                               match indexedFind? trie 0 (auxKey (projModelName T fidx) .projIota) with
-                              | none => inferFieldSortFromType trie ind.params cv.type
+                              | none => inferFieldSortFromType trie ind.params cv.type natOps
                               | some ci =>
                                 match ci with
                                 | .thmInfo tcv _ =>
                                   match projIotaLevelFO tcv.type with
                                   | some lv => some lv
-                                  | none => inferFieldSortFromType trie ind.params cv.type
+                                  | none => inferFieldSortFromType trie ind.params cv.type natOps
                                 | .axiomInfo _ | .defnInfo .. | .indInfo .. | .ctorInfo ..
                                 | .recInfo .. | .projInfo _ =>
-                                  inferFieldSortFromType trie ind.params cv.type
+                                  inferFieldSortFromType trie ind.params cv.type natOps
                             match lvOpt with
                             | none => none
                             | some lv =>
@@ -6161,19 +6508,21 @@ def overlayCisList (trie : FinalTrie .anon) : List (ConstantInfo .anon) → Fina
 /-- Rewrite any modeled-structure projection definitions inside a converted `.muts` definition
 block list (`ds` aligned with `.defn d` members of `ms`), returning `(ds', pre', needPUnit)`. -/
 def rewriteMutsDefnDeclsCircuit (rt : WRoleTable) (st : LoadedEnv) (trie : FinalTrie .anon)
-    (c : WConstant) : List WMutConst → List (Declaration .anon) → Bool → Bool →
-    List (Declaration .anon) × Bool × Bool
-  | [], ds, pre, needPU => (ds, pre, needPU)
-  | m :: msRest, ds, pre, needPU =>
+    (c : WConstant) (ms : List WMutConst) (ds : List (Declaration .anon)) (pre needPU : Bool)
+    (natOps : Bool := true) :
+    List (Declaration .anon) × Bool × Bool :=
+  match ms with
+  | [] => (ds, pre, needPU)
+  | m :: msRest =>
     match ds with
     | [] => ([], pre, needPU)
     | d :: dsRest =>
-      let res := rewriteMutsDefnDeclsCircuit rt st trie c msRest dsRest pre needPU
+      let res := rewriteMutsDefnDeclsCircuit rt st trie c msRest dsRest pre needPU natOps
       match m with
       | .defn wd =>
         match d with
         | .defnDecl cv valE hint =>
-          match tryProjRewriteDefnCircuit rt st trie c wd cv valE with
+          match tryProjRewriteDefnCircuit rt st trie c wd cv valE natOps with
           | some valR =>
             let pu := (indexedFind? trie 0 punitName).isNone
             (.defnDecl cv valR hint :: res.1, false, res.2.2 || pu)
@@ -6184,20 +6533,22 @@ def rewriteMutsDefnDeclsCircuit (rt : WRoleTable) (st : LoadedEnv) (trie : Final
 
 /-- Host-parameterized twin of `rewriteMutsDefnDeclsCircuit`. -/
 def rewriteMutsDefnDecls (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (trie : FinalTrie .anon) (c : WConstant) :
-    List WMutConst → List (Declaration .anon) → Bool → Bool →
-    List (Declaration .anon) × Bool × Bool
-  | [], ds, pre, needPU => (ds, pre, needPU)
-  | m :: msRest, ds, pre, needPU =>
+    (st : LoadedEnv) (trie : FinalTrie .anon) (c : WConstant)
+    (ms : List WMutConst) (ds : List (Declaration .anon)) (pre needPU : Bool)
+    (natOps : Bool := true) :
+    List (Declaration .anon) × Bool × Bool :=
+  match ms with
+  | [] => (ds, pre, needPU)
+  | m :: msRest =>
     match ds with
     | [] => ([], pre, needPU)
     | d :: dsRest =>
-      let res := rewriteMutsDefnDecls rt hashWordsFn st trie c msRest dsRest pre needPU
+      let res := rewriteMutsDefnDecls rt hashWordsFn st trie c msRest dsRest pre needPU natOps
       match m with
       | .defn wd =>
         match d with
         | .defnDecl cv valE hint =>
-          match tryProjRewriteDefn rt hashWordsFn st trie c wd cv valE with
+          match tryProjRewriteDefn rt hashWordsFn st trie c wd cv valE natOps with
           | some valR =>
             let pu := (indexedFind? trie 0 punitName).isNone
             (.defnDecl cv valR hint :: res.1, false, res.2.2 || pu)
@@ -6364,7 +6715,7 @@ def mutsHasModeledProjDefn (st : LoadedEnv) (c : WConstant) : List WMutConst →
 member of a `.muts` definition block (skipping all unreferenced siblings and `.thm`/`.opaq` values). -/
 def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (lc : LoadedConst) (idx : Nat) (blockAddr : DigestWords)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let selfKey := keyOfAddrWith rt st.modelKeys addr
   if (basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames selfKey then none else
   match indexedFind? trie 0 selfKey with
@@ -6400,7 +6751,7 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               let rctx := mkRootConvCtxFiltered sr.visitedShare conv blkLC.c.binders false 0 blkLC.c.sharing
               let rootOff := mutMemberRootOff idx ms
               let rTyp := convertRootSlotCtx rctx rootOff d.typ
-              match finalizeAssumedExpr trie rTyp with
+              match finalizeAssumedExpr trie rTyp natOps with
               | none => none
               | some tyA =>
                 let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
@@ -6411,7 +6762,7 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                   let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
                   let rwOpt : Option (Ix.Kernel.Expr .anon) :=
                     match rVal.toExpr? with
-                    | some rawVal => tryProjRewriteDefnCircuit rt st trie blkLC.c d cv rawVal
+                    | some rawVal => tryProjRewriteDefnCircuit rt st trie blkLC.c d cv rawVal natOps
                     | none => none
                   match rwOpt with
                   | some valR =>
@@ -6419,7 +6770,7 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                     let t1 := match needPU with
                       | true => overlayCisList trie BasisKind.punitK.declsA
                       | false => trie
-                    match finalizeAssumedExpr t1 (.okUnannot valR) with
+                    match finalizeAssumedExpr t1 (.okUnannot valR) natOps with
                     | none => none
                     | some valA =>
                       let ci : ConstantInfo .anon := .defnInfo cv valA (hintOfTag lc.hintTag)
@@ -6430,7 +6781,7 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                     let rValFinal := match (wProjDefnTarget? blkLC.c d).isSome with
                       | true => convertRootUnannotFallback conv blkLC.c.sharing d.value
                       | false => rVal
-                    match finalizeAssumedExpr trie rValFinal with
+                    match finalizeAssumedExpr trie rValFinal natOps with
                     | none => none
                     | some valA => some [.defnInfo cv valA (hintOfTag lc.hintTag)]
           | some (.indc _) | some (.recr _) | none => none
@@ -6440,7 +6791,8 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
 (skipping `.thm`/`.opaq` values completely). -/
 def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) (natAssumed : Bool := false) :
+    Option (List (ConstantInfo .anon)) :=
   let conv : ConvCtx :=
     { refsTree := buildIdxDigestTree c.refs
       refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
@@ -6448,7 +6800,8 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
   let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-  let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
+  let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (curNatOps : Bool)
+      (revAcc : List (ConstantInfo .anon)) :
       List WMutConst → Option (List (ConstantInfo .anon))
     | [] => some (listReverseConstInfo revAcc)
     | .defn d :: rest =>
@@ -6457,20 +6810,26 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
       let nextOff := Nat.add rootOff 2
       if keyListContainsFO reservedBasisNames mKey then none else
       match indexedFind? tCur 0 mKey with
-      | some _ => go (Nat.succ idx) nextOff tCur revAcc rest
+      | some _ => go (Nat.succ idx) nextOff tCur curNatOps revAcc rest
       | none =>
         let rTyp := convertRootSlotCtx rctx rootOff d.typ
-        match finalizeAssumedExpr tCur rTyp with
+        match finalizeAssumedExpr tCur rTyp curNatOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨mKey, levelParamsRange d.lvls, tyA⟩
           match d.kind with
           | .thm =>
             let ci : ConstantInfo .anon := .thmInfo cv (.sort .zero)
-            go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+            let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+              | true => false
+              | false => curNatOps
+            go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
           | .opaq =>
             let ci : ConstantInfo .anon := .axiomInfo cv
-            go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+            let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+              | true => false
+              | false => curNatOps
+            go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
           | .defn =>
             let hint := match constTrieLookup st.consts mAddr with
               | some lc => hintOfTag lc.hintTag
@@ -6478,7 +6837,7 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
             let rwOpt : Option (Ix.Kernel.Expr .anon) :=
               match rVal.toExpr? with
-              | some rawVal => tryProjRewriteDefnCircuit rt st tCur c d cv rawVal
+              | some rawVal => tryProjRewriteDefnCircuit rt st tCur c d cv rawVal curNatOps
               | none => none
             match rwOpt with
             | some valR =>
@@ -6489,22 +6848,28 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               let rev1 := match needPU with
                 | true => listReverseConstInfoAux BasisKind.punitK.declsA revAcc
                 | false => revAcc
-              match finalizeAssumedExpr t1 (.okUnannot valR) with
+              match finalizeAssumedExpr t1 (.okUnannot valR) curNatOps with
               | none => none
               | some valA =>
                 let ci : ConstantInfo .anon := .defnInfo cv valA hint
-                go (Nat.succ idx) nextOff (t1.overlay ci) (ci :: rev1) rest
+                let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+                  | true => false
+                  | false => curNatOps
+                go (Nat.succ idx) nextOff (t1.overlay ci) nextNatOps (ci :: rev1) rest
             | none =>
               let rValFinal := match (wProjDefnTarget? c d).isSome with
                 | true => convertRootUnannotFallback conv c.sharing d.value
                 | false => rVal
-              match finalizeAssumedExpr tCur rValFinal with
+              match finalizeAssumedExpr tCur rValFinal curNatOps with
               | none => none
               | some valA =>
                 let ci : ConstantInfo .anon := .defnInfo cv valA hint
-                go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+                let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+                  | true => false
+                  | false => curNatOps
+                go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
     | _ :: _ => none
-  go 0 0 trie [] ms
+  go 0 0 trie natOps [] ms
 
 /-- Direct O(1) check for `quotSoundName` (role 36) without `Key.beq` / `DecidableEq`. -/
 def isQuotSoundKey : Key .anon → Bool
@@ -6516,14 +6881,20 @@ for `.thm`/`.opaq`, converts ONLY `d.typ` using filtered `IdxShareSlotTree` (reu
 from collection) and skips `d.value`! -/
 def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (lc : LoadedConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let c := lc.c
   let selfKey := keyOfAddrWith rt st.modelKeys addr
   match c.info with
-  | .quot _ => some BasisKind.quotK.declsA
+  | .quot q =>
+    match verifyAssumedQuotPin rt addr c q && optIsEqAFO (indexedFind? trie 0 eqName) with
+    | true => some BasisKind.quotK.declsA
+    | false => none
   | .axio a =>
     match isQuotSoundKey selfKey with
-    | true => some BasisKind.quotK.declsA
+    | true =>
+      match verifyAssumedQuotSoundPin rt addr c a && optIsEqAFO (indexedFind? trie 0 eqName) with
+      | true => some BasisKind.quotK.declsA
+      | false => none
     | false =>
       if keyListContainsFO reservedBasisNames selfKey then none else
       match indexedFind? trie 0 selfKey with
@@ -6537,7 +6908,7 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             blobs := st.blobs }
         let rctx := mkRootConvCtx conv [] false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 a.typ
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA => some [.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]
   | .defn d =>
@@ -6564,7 +6935,7 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               let usedS := collectUsedShareIdxsFuel rawTree wExprDepthFuel .empty d.typ
               mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 d.typ
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
@@ -6576,13 +6947,13 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
         let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 d.typ
         let rVal := convertRootSlotCtx rctx 1 d.value
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
           let rwOpt : Option (Ix.Kernel.Expr .anon) :=
             match rVal.toExpr? with
-            | some rawVal => tryProjRewriteDefnCircuit rt st trie c d cv rawVal
+            | some rawVal => tryProjRewriteDefnCircuit rt st trie c d cv rawVal natOps
             | none => none
           match rwOpt with
           | some valR =>
@@ -6590,7 +6961,7 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             let t1 := match needPU with
               | true => overlayCisList trie BasisKind.punitK.declsA
               | false => trie
-            match finalizeAssumedExpr t1 (.okUnannot valR) with
+            match finalizeAssumedExpr t1 (.okUnannot valR) natOps with
             | none => none
             | some valA =>
               let ci : ConstantInfo .anon := .defnInfo cv valA (hintOfTag lc.hintTag)
@@ -6601,7 +6972,7 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             let rValFinal := match (wProjDefnTarget? c d).isSome with
               | true => convertRootUnannotFallback conv c.sharing d.value
               | false => rVal
-            match finalizeAssumedExpr trie rValFinal with
+            match finalizeAssumedExpr trie rValFinal natOps with
             | none => none
             | some valA =>
               some [.defnInfo cv valA (hintOfTag lc.hintTag)]
@@ -6704,7 +7075,7 @@ def isAssumedStepNodeCircuit (st : LoadedEnv) (addr : DigestWords) : Bool :=
 /-- Build `(emitted', cis)` for one assumed step at `addr` against current `trie`,
 enforcing `V5` (rejects inert/never-installed roles and unsafe/partial constants). -/
 def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTrie)
-    (addr : DigestWords) (trie : FinalTrie .anon) :
+    (addr : DigestWords) (trie : FinalTrie .anon) (natOps : Bool := true) (natAssumed : Bool := false) :
     Option (AddrNatTrie × List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts addr with
   | none => none
@@ -6715,19 +7086,19 @@ def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTr
       let res : Option (AddrNatTrie × List (ConstantInfo .anon)) :=
         match lc.c.info with
         | .defn _ | .axio _ | .quot _ =>
-          match buildAssumedSingletonCisCircuit rt st addr lc trie with
+          match buildAssumedSingletonCisCircuit rt st addr lc trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .recr r =>
-          match buildAssumedStandaloneRecCisCircuit rt st addr lc.c r trie with
+          match buildAssumedStandaloneRecCisCircuit rt st addr lc.c r trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .rPrj idx blockAddr =>
-          match buildAssumedInlineRecCisCircuit rt st addr idx blockAddr trie lc.usedShare with
+          match buildAssumedInlineRecCisCircuit rt st addr idx blockAddr trie lc.usedShare natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .dPrj idx blockAddr =>
-          match buildAssumedOneMutsDefnCisCircuit rt st addr lc idx blockAddr trie with
+          match buildAssumedOneMutsDefnCisCircuit rt st addr lc idx blockAddr trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .cPrj _ _ _ | .iPrj _ _ => some (emitted, [])
@@ -6738,17 +7109,17 @@ def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTr
             let emitted' := addrSetInsert emitted addr
             match mutsHasIndc ms with
             | true =>
-              match buildAssumedMutsIndCisCircuit rt st addr lc.c ms trie lc.usedShare with
+              match buildAssumedMutsIndCisCircuit rt st addr lc.c ms trie lc.usedShare natOps with
               | none => none
               | some cis => some (emitted', cis)
             | false =>
               match mutsAllRecr ms with
               | true =>
-                match buildAssumedMutsRecsCisCircuit rt st addr lc.c ms trie with
+                match buildAssumedMutsRecsCisCircuit rt st addr lc.c ms trie natOps with
                 | none => none
                 | some cis => some (emitted', cis)
               | false =>
-                match buildAssumedMutsDefnCisCircuit rt st addr lc.c ms trie with
+                match buildAssumedMutsDefnCisCircuit rt st addr lc.c ms trie natOps natAssumed with
                 | none => none
                 | some cis => some (emitted', cis)
       match res with
@@ -6829,42 +7200,23 @@ def allMutsRecsMajorNoAsm (rt : WRoleTable) (hashWordsFn : ByteList → DigestWo
         allMutsRecsMajorNoAsmAux rt hashWordsFn st recBlockAddr recC isOwner rest
   | _ :: _ => false
 
-/-- O(1) first-order tag for `BasisKind`. -/
-def basisKindTag : BasisKind → Nat
-  | .natK => 0
-  | .eqK => 1
-  | .punitK => 2
-  | .emptyK => 3
-  | .falseK => 4
-  | .quotK => 5
-
-def basisKindEq (a b : BasisKind) : Bool :=
-  Nat.beq (basisKindTag a) (basisKindTag b)
-
 /-- Verify that `blkC` (at `blockAddr`) is a valid homogeneous `.muts` owner block for
-basis package `bk`: either a homogeneous inductive `.muts` block whose first `.indc`
-belongs to `bk`, or (when `allowSingletonRec = true`) a singleton `[.recr r]` whose
-major inductive belongs to `bk`. -/
+basis package `bk`: either a canonical pinned inductive `.muts` block (`isCanonicalBasisMutsBlock*`)
+or (when `allowSingletonRec = true`) a canonical singleton `[.recr r]` (`verifyBasisRecPin*`). -/
 def basisBlockMatchesKindCircuit (rt : WRoleTable) (bk : BasisKind)
     (blockAddr : DigestWords) (blkC : WConstant) (allowSingletonRec : Bool) : Bool :=
   match blkC.info with
   | .muts ms =>
     if !wMutConstsNoDefn ms then false
     else if mutsHasIndc ms then
-      match findFirstIndc 0 ms with
-      | none => false
-      | some (firstPos, firstInd) =>
-        let firstKey := keyOfAddr rt (mutMemberProjAddrCircuit blockAddr firstPos (.indc firstInd))
-        match basisKindOfKey? firstKey with
-        | some bk' => basisKindEq bk bk'
-        | none => false
+      isCanonicalBasisMutsBlockCircuit rt bk blockAddr blkC ms
     else if allowSingletonRec then
       match ms with
       | [.recr r] =>
         match wRecMajorIndAddr? blkC r with
         | some indAddr =>
           match basisKindOfRoleAddr? rt indAddr with
-          | some bk' => basisKindEq bk bk'
+          | some bk' => basisKindEq bk bk' && verifyBasisRecPinCircuit rt bk blockAddr blkC r
           | none => false
         | none => false
       | _ => false
@@ -6877,20 +7229,14 @@ def basisBlockMatchesKind (rt : WRoleTable) (hashWordsFn : ByteList → DigestWo
   | .muts ms =>
     if !wMutConstsNoDefn ms then false
     else if mutsHasIndc ms then
-      match findFirstIndc 0 ms with
-      | none => false
-      | some (firstPos, firstInd) =>
-        let firstKey := keyOfAddr rt (mutMemberProjAddr hashWordsFn blockAddr firstPos (.indc firstInd))
-        match basisKindOfKey? firstKey with
-        | some bk' => basisKindEq bk bk'
-        | none => false
+      isCanonicalBasisMutsBlock rt hashWordsFn bk blockAddr blkC ms
     else if allowSingletonRec then
       match ms with
       | [.recr r] =>
         match wRecMajorIndAddr? blkC r with
         | some indAddr =>
           match basisKindOfRoleAddr? rt indAddr with
-          | some bk' => basisKindEq bk bk'
+          | some bk' => basisKindEq bk bk' && verifyBasisRecPin rt hashWordsFn bk blockAddr blkC r
           | none => false
         | none => false
       | _ => false
@@ -6903,7 +7249,7 @@ normalize `def`-hidden inductive telescopes via `checkSumTeleFast` (`whnfTelesco
 Rejects (`none`) owned standalone `.recr` and pure-recursor `.muts` blocks whose major inductive
 block lives in `st.assumedSet` (`D2′` orphan-recursor closure). -/
 def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTrie)
-    (addr : DigestWords) (planTrie : FinalTrie .anon) :
+    (addr : DigestWords) (planTrie : FinalTrie .anon) (natOps : Bool := true) :
     Option (AddrNatTrie × List (Declaration .anon) × Bool) :=
   match constTrieLookup st.consts addr with
   | none => none
@@ -6917,7 +7263,7 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
         let pre := res.2
         match d with
         | .defnDecl cv valE hint =>
-          match tryProjRewriteDefnCircuit rt st planTrie lc.c wd cv valE with
+          match tryProjRewriteDefnCircuit rt st planTrie lc.c wd cv valE natOps with
           | some valR =>
             match (indexedFind? planTrie 0 punitName).isNone with
             | true => some (emitted, [.basisDecl .punitK, .defnDecl cv valR hint], false)
@@ -6971,11 +7317,11 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
               | none => false
             match alreadyPUnit with
             | true =>
-              if isCanonicalPUnitMutsBlockCircuit rt st (some planTrie) addr lc.c ms then
+              if isCanonicalPUnitMutsBlockCircuit rt st (some planTrie) addr lc.c ms natOps then
                 some (emitted', [], true)
               else none
             | false =>
-              match convertMutsIndBlockCircuit rt st (some planTrie) addr lc.c ms with
+              match convertMutsIndBlockCircuit rt st (some planTrie) addr lc.c ms natOps with
               | some d => some (emitted', [d], false)
               | none => none
         | false =>
@@ -6987,7 +7333,7 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
           | false =>
             match convertMutsDefnBlockCircuit rt st addr lc.c ms with
             | some res =>
-              let rw := rewriteMutsDefnDeclsCircuit rt st planTrie lc.c ms res.1 res.2 false
+              let rw := rewriteMutsDefnDeclsCircuit rt st planTrie lc.c ms res.1 res.2 false natOps
               match rw.2.2 with
               | true => some (emitted', .basisDecl .punitK :: rw.1, rw.2.1)
               | false => some (emitted', rw.1, rw.2.1)
@@ -7014,20 +7360,22 @@ structure PlanAcc where
   trie : FinalTrie .anon
   env : Env .anon
   revPlanned : List (ConstantInfo .anon)
+  natOps : Bool := true
+  natAssumed : Bool := false
 
 /-- Predict the annotated expression that `checkDeclTrieFinal` will store in `FinalTrie`:
 - When `preAnnotated = true`: O(1) zero-allocation return `some e` if `!hasLetFO e`,
   otherwise syntactic `zetaElimAssumedFuel` (zero kernel calls).
-- When `preAnnotated = false`: calls `annotateFinal` against `mkFinalEnvAt0 planTrie`. -/
+- When `preAnnotated = false`: calls `annotateFinal` against `mkFinalEnvAt0With natOps planTrie`. -/
 def planAnnotExpr (planTrie : FinalTrie .anon) (preAnnotated : Bool)
-    (e : Ix.Kernel.Expr .anon) : Option (Ix.Kernel.Expr .anon) :=
+    (e : Ix.Kernel.Expr .anon) (natOps : Bool := true) : Option (Ix.Kernel.Expr .anon) :=
   match preAnnotated with
   | true =>
     match hasLetFO e with
     | false => some e
     | true => some (zetaElimAssumedFuel wExprDepthFuel e)
   | false =>
-    match annotateFinal claimKernelFuel (mkFinalEnvAt0 planTrie) false 0 e with
+    match annotateFinal claimKernelFuel (mkFinalEnvAt0With natOps planTrie) false 0 e with
     | .ok e' => some e'
     | .error _ => none
 
@@ -7039,7 +7387,8 @@ def planPushCisIdemp (acc : PlanAcc) : List (ConstantInfo .anon) → PlanAcc
     | some _ => planPushCisIdemp acc rest
     | none =>
       planPushCisIdemp
-        { trie := acc.trie.overlay ci
+        { acc with
+          trie := acc.trie.overlay ci
           env := ⟨ci :: acc.env.consts⟩
           revPlanned := ci :: acc.revPlanned } rest
 
@@ -7052,7 +7401,8 @@ def planPushCisStrict (acc : PlanAcc) : List (ConstantInfo .anon) → Option Pla
     | some _ => none
     | none =>
       planPushCisStrict
-        { trie := acc.trie.overlay ci
+        { acc with
+          trie := acc.trie.overlay ci
           env := ⟨ci :: acc.env.consts⟩
           revPlanned := ci :: acc.revPlanned } rest
 
@@ -7062,15 +7412,18 @@ on `acc.env` so Phase 2 hits the exact same `(env, p)` / `(env, block)` call via
 while keeping the entire shard on ONE immutable `FinalEnv`. -/
 def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .anon) :
     Option PlanAcc :=
+  match declAnchorOkFO d with
+  | false => none
+  | true =>
   match d with
   | .defnDecl cv value hint =>
     match keyIsCompilerTrustFO cv.name with
     | true => none
     | false =>
-      match planAnnotExpr acc.trie preAnnotated cv.type with
+      match planAnnotExpr acc.trie preAnnotated cv.type acc.natOps with
       | none => none
       | some type' =>
-        match planAnnotExpr acc.trie preAnnotated value with
+        match planAnnotExpr acc.trie preAnnotated value acc.natOps with
         | none => none
         | some jv =>
           planPushCisStrict acc [.defnInfo { cv with type := type' } jv hint]
@@ -7078,10 +7431,10 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
     match keyIsCompilerTrustFO cv.name with
     | true => none
     | false =>
-      match planAnnotExpr acc.trie preAnnotated cv.type with
+      match planAnnotExpr acc.trie preAnnotated cv.type acc.natOps with
       | none => none
       | some type' =>
-        match planAnnotExpr acc.trie preAnnotated value with
+        match planAnnotExpr acc.trie preAnnotated value acc.natOps with
         | none => none
         | some jv =>
           planPushCisStrict acc [.thmInfo { cv with type := type' } jv]
@@ -7092,7 +7445,7 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
       match keyIsCompilerTrustAxiomFO cv.name with
       | true => none
       | false =>
-        match planAnnotExpr acc.trie preAnnotated cv.type with
+        match planAnnotExpr acc.trie preAnnotated cv.type acc.natOps with
         | none => none
         | some type' =>
           planPushCisStrict acc [.axiomInfo { cv with type := type' }]
@@ -7106,7 +7459,7 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
         match keyIsCompilerTrustOpaqueFO cv.name with
         | true => none
         | false =>
-          match planAnnotExpr acc.trie preAnnotated cv.type with
+          match planAnnotExpr acc.trie preAnnotated cv.type acc.natOps with
           | none => none
           | some type' =>
             let cvA : ConstantVal .anon := { cv with type := type' }
@@ -7135,9 +7488,9 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
             match nativeParts?FO nP block with
             | some p =>
               match (indexedFind? acc.trie 0 (auxKey p.cvT.name .model)).isSome with
-              | true => checkModeledFO acc.env block
-              | false => checkNativeFast acc.env p
-            | none => checkModeledFO acc.env block
+              | true => checkModeledFO acc.env block acc.natOps
+              | false => checkNativeFast acc.env p acc.natOps
+            | none => checkModeledFO acc.env block acc.natOps
           match res with
           | .error _ => none
           | .ok env' =>
@@ -7170,6 +7523,259 @@ def planDeclsFinalFrom (preAnnotated : Bool) (trie₀ : FinalTrie .anon) (env₀
   match planDeclsFinalLoop preAnnotated { trie := trie₀, env := env₀, revPlanned := [] } ds with
   | none => none
   | some acc => some (listReverseConstInfo acc.revPlanned)
+
+/-- Syntactically eliminate `letE` if `hasLetFO e`, matching `finalizeAssumedExpr`'s `.okPre` path (`F42`). -/
+def zetaElimIfHasLet (e : Ix.Kernel.Expr .anon) : Ix.Kernel.Expr .anon :=
+  match hasLetFO e with
+  | false => e
+  | true => zetaElimAssumedFuel wExprDepthFuel e
+
+/-- Verify that a `.okPre` type slot matches the kernel-annotated type stored in `postTrie` (`F42`). -/
+def checkPreSlotType (postTrie : FinalTrie .anon) (selfKey : Key .anon) (rTyp : RootConvRes) : Bool :=
+  match rTyp with
+  | .okPre tyPre =>
+    match indexedFind? postTrie 0 selfKey with
+    | none => keyIsCompilerTrustFO selfKey || keyEqFO selfKey sorryAxName
+    | some ci => exprEqFO (constantInfoToConstantValFO ci).type (zetaElimIfHasLet tyPre)
+  | .okUnannot _ | .fail => true
+
+/-- Verify that a `.okPre` value slot matches the kernel-annotated value in `postTrie`,
+skipping only `.defn` values rewritten by `tryProjRewriteDefnCircuit` (`F42`). -/
+def checkPreSlotDefValCircuit (rt : WRoleTable) (st : LoadedEnv)
+    (preTrie postTrie : FinalTrie .anon) (natOps : Bool) (c : WConstant) (wd : WDef)
+    (selfKey : Key .anon) (rVal : RootConvRes) : Bool :=
+  match rVal with
+  | .okPre valPre =>
+    match indexedFind? postTrie 0 selfKey with
+    | none => keyIsCompilerTrustFO selfKey || keyEqFO selfKey sorryAxName
+    | some ci =>
+      match ci with
+      | .defnInfo cvA valA _ =>
+        match isModeledProjDefn st c wd with
+        | true =>
+          match tryProjRewriteDefnCircuit rt st preTrie c wd cvA valPre natOps with
+          | some _ => true
+          | none => exprEqFO valA (zetaElimIfHasLet valPre)
+        | false => exprEqFO valA (zetaElimIfHasLet valPre)
+      | .thmInfo _ valA => exprEqFO valA (zetaElimIfHasLet valPre)
+      | .axiomInfo _ => true
+      | .indInfo _ _ | .ctorInfo _ _ _ | .recInfo _ _ _ _ | .projInfo _ => false
+  | .okUnannot _ | .fail => true
+
+/-- Host-parameterized twin of `checkPreSlotDefValCircuit`. -/
+def checkPreSlotDefVal (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (preTrie postTrie : FinalTrie .anon) (natOps : Bool) (c : WConstant) (wd : WDef)
+    (selfKey : Key .anon) (rVal : RootConvRes) : Bool :=
+  match rVal with
+  | .okPre valPre =>
+    match indexedFind? postTrie 0 selfKey with
+    | none => keyIsCompilerTrustFO selfKey || keyEqFO selfKey sorryAxName
+    | some ci =>
+      match ci with
+      | .defnInfo cvA valA _ =>
+        match isModeledProjDefn st c wd with
+        | true =>
+          match tryProjRewriteDefn rt hashWordsFn st preTrie c wd cvA valPre natOps with
+          | some _ => true
+          | none => exprEqFO valA (zetaElimIfHasLet valPre)
+        | false => exprEqFO valA (zetaElimIfHasLet valPre)
+      | .thmInfo _ valA => exprEqFO valA (zetaElimIfHasLet valPre)
+      | .axiomInfo _ => true
+      | .indInfo _ _ | .ctorInfo _ _ _ | .recInfo _ _ _ _ | .projInfo _ => false
+  | .okUnannot _ | .fail => true
+
+def checkPreSlotsMutsDefnLoopCircuit (rt : WRoleTable) (st : LoadedEnv)
+    (preTrie postTrie : FinalTrie .anon) (natOps : Bool)
+    (blockAddr : DigestWords) (c : WConstant) (rctx : RootConvCtx)
+    (idx rootOff : Nat) : List WMutConst → Bool
+  | [] => true
+  | m :: rest =>
+    match m with
+    | .defn wd =>
+      let mAddr := mutMemberProjAddrCircuit blockAddr idx (.defn wd)
+      let mKey := keyOfAddrWith rt st.modelKeys mAddr
+      let rTyp := convertRootSlotCtx rctx rootOff wd.typ
+      let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) wd.value
+      match checkPreSlotType postTrie mKey rTyp &&
+            checkPreSlotDefValCircuit rt st preTrie postTrie natOps c wd mKey rVal with
+      | false => false
+      | true =>
+        checkPreSlotsMutsDefnLoopCircuit rt st preTrie postTrie natOps blockAddr c rctx
+          (Nat.succ idx) (Nat.add rootOff 2) rest
+    | .indc _ | .recr _ => false
+
+def checkPreSlotsMutsDefnLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (preTrie postTrie : FinalTrie .anon) (natOps : Bool)
+    (blockAddr : DigestWords) (c : WConstant) (rctx : RootConvCtx)
+    (idx rootOff : Nat) : List WMutConst → Bool
+  | [] => true
+  | m :: rest =>
+    match m with
+    | .defn wd =>
+      let mAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.defn wd)
+      let mKey := keyOfAddrWith rt st.modelKeys mAddr
+      let rTyp := convertRootSlotCtx rctx rootOff wd.typ
+      let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) wd.value
+      match checkPreSlotType postTrie mKey rTyp &&
+            checkPreSlotDefVal rt hashWordsFn st preTrie postTrie natOps c wd mKey rVal with
+      | false => false
+      | true =>
+        checkPreSlotsMutsDefnLoop rt hashWordsFn st preTrie postTrie natOps blockAddr c rctx
+          (Nat.succ idx) (Nat.add rootOff 2) rest
+    | .indc _ | .recr _ => false
+
+/-- **F42 cold guard (circuit):** when an owned constant at `addr` carries non-empty `c.binders`
+yet ends up checked with `preAnnotated = false`, verify that every `.okPre` slot's `PropWhen`
+tags match the kernel-annotated `ConstantInfo` installed in `postTrie` (`exprEqFO`). -/
+def checkOwnedPreSlotsAtCircuit (rt : WRoleTable) (st : LoadedEnv)
+    (preTrie postTrie : FinalTrie .anon) (natOps : Bool) (addr : DigestWords) : Bool :=
+  match constTrieLookup st.consts addr with
+  | none => true
+  | some lc =>
+    let c := lc.c
+    match c.binders with
+    | [] => true
+    | _ :: _ =>
+      match c.info with
+      | .defn wd =>
+        let (selfKey, remapLarge, indLvls) := match addrModelLookup st.modelKeys addr with
+          | some entry => (entry.key, entry.remapLarge, entry.indLvls)
+          | none => (keyOfAddr rt addr, false, 0)
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree c.refs
+            refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+            recurKeysTree := idxKeyInsert .empty 0 selfKey
+            univsTree := buildIdxLevelTree (match remapLarge with
+              | true => mapWUnivsLargeIxon indLvls c.univs
+              | false => mapWUnivs c.univs)
+            blobs := st.blobs }
+        let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
+        let rTyp := convertRootSlotCtx rctx 0 wd.typ
+        let rVal := convertRootSlotCtx rctx 1 wd.value
+        checkPreSlotType postTrie selfKey rTyp &&
+        checkPreSlotDefValCircuit rt st preTrie postTrie natOps c wd selfKey rVal
+      | .axio a =>
+        match a.isUnsafe with
+        | true => true
+        | false =>
+          let selfKey := keyOfAddrWith rt st.modelKeys addr
+          match isQuotSoundKey selfKey with
+          | true => true
+          | false =>
+            let conv : ConvCtx :=
+              { refsTree := buildIdxDigestTree c.refs
+                refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+                recurKeysTree := idxKeyInsert .empty 0 selfKey
+                univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+            checkPreSlotType postTrie selfKey (convertRootSlotCtx rctx 0 a.typ)
+      | .muts ms =>
+        match mutsHasIndc ms || mutsAllRecr ms with
+        | true => true
+        | false =>
+          let conv : ConvCtx :=
+            { refsTree := buildIdxDigestTree c.refs
+              refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+              recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt addr 0 ms)
+              univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+              blobs := st.blobs }
+          let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+          checkPreSlotsMutsDefnLoopCircuit rt st preTrie postTrie natOps addr c rctx 0 0 ms
+      | .quot _ | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => true
+
+/-- Host-parameterized twin of `checkOwnedPreSlotsAtCircuit`. -/
+def checkOwnedPreSlotsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (preTrie postTrie : FinalTrie .anon) (natOps : Bool) (addr : DigestWords) : Bool :=
+  match constTrieLookup st.consts addr with
+  | none => true
+  | some lc =>
+    let c := lc.c
+    match c.binders with
+    | [] => true
+    | _ :: _ =>
+      match c.info with
+      | .defn wd =>
+        let (selfKey, remapLarge, indLvls) := match addrModelLookup st.modelKeys addr with
+          | some entry => (entry.key, entry.remapLarge, entry.indLvls)
+          | none => (keyOfAddr rt addr, false, 0)
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree c.refs
+            refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+            recurKeysTree := idxKeyInsert .empty 0 selfKey
+            univsTree := buildIdxLevelTree (match remapLarge with
+              | true => mapWUnivsLargeIxon indLvls c.univs
+              | false => mapWUnivs c.univs)
+            blobs := st.blobs }
+        let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
+        let rTyp := convertRootSlotCtx rctx 0 wd.typ
+        let rVal := convertRootSlotCtx rctx 1 wd.value
+        checkPreSlotType postTrie selfKey rTyp &&
+        checkPreSlotDefVal rt hashWordsFn st preTrie postTrie natOps c wd selfKey rVal
+      | .axio a =>
+        match a.isUnsafe with
+        | true => true
+        | false =>
+          let selfKey := keyOfAddrWith rt st.modelKeys addr
+          match isQuotSoundKey selfKey with
+          | true => true
+          | false =>
+            let conv : ConvCtx :=
+              { refsTree := buildIdxDigestTree c.refs
+                refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+                recurKeysTree := idxKeyInsert .empty 0 selfKey
+                univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+            checkPreSlotType postTrie selfKey (convertRootSlotCtx rctx 0 a.typ)
+      | .muts ms =>
+        match mutsHasIndc ms || mutsAllRecr ms with
+        | true => true
+        | false =>
+          let conv : ConvCtx :=
+            { refsTree := buildIdxDigestTree c.refs
+              refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+              recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn addr 0 ms)
+              univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+              blobs := st.blobs }
+          let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+          checkPreSlotsMutsDefnLoop rt hashWordsFn st preTrie postTrie natOps addr c rctx 0 0 ms
+      | .quot _ | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => true
+
+def anyOwnedHasBinders (st : LoadedEnv) : List DigestWords → Bool
+  | [] => false
+  | addr :: rest =>
+    match addrSetContains st.assumedSet addr with
+    | true => anyOwnedHasBinders st rest
+    | false =>
+      match constTrieLookup st.consts addr with
+      | none => anyOwnedHasBinders st rest
+      | some lc =>
+        match lc.c.binders with
+        | [] => anyOwnedHasBinders st rest
+        | _ :: _ => true
+
+def verifyPreSlotsSelfContainedCircuit (rt : WRoleTable) (st : LoadedEnv)
+    (trie : FinalTrie .anon) : List DigestWords → Bool
+  | [] => true
+  | addr :: rest =>
+    match addrSetContains st.assumedSet addr with
+    | true => verifyPreSlotsSelfContainedCircuit rt st trie rest
+    | false =>
+      match checkOwnedPreSlotsAtCircuit rt st trie trie true addr with
+      | false => false
+      | true => verifyPreSlotsSelfContainedCircuit rt st trie rest
+
+def verifyPreSlotsSelfContained (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (trie : FinalTrie .anon) : List DigestWords → Bool
+  | [] => true
+  | addr :: rest =>
+    match addrSetContains st.assumedSet addr with
+    | true => verifyPreSlotsSelfContained rt hashWordsFn st trie rest
+    | false =>
+      match checkOwnedPreSlotsAt rt hashWordsFn st trie trie true addr with
+      | false => false
+      | true => verifyPreSlotsSelfContained rt hashWordsFn st trie rest
 
 /-- Concrete circuit `buildDeclsFromLoaded` calling `Wire.blake3HashWords` directly
 (`O(1)` `ConstTrie` & `AddrNatTrie` lookups, returning `(ds, ev, preAnnotated)`).
@@ -7291,7 +7897,17 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntriesCircuit rt st rt.evidence
-    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
+    let effPre := effPreForDecls preOk evRes.2 ds
+    match !effPre && anyOwnedHasBinders st st.order with
+    | false => some (ds, evRes.1, effPre)
+    | true =>
+      match planDeclsFinalLoop false
+              { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } ds with
+      | none => none
+      | some acc =>
+        match verifyPreSlotsSelfContainedCircuit rt st acc.trie st.order with
+        | true => some (ds, evRes.1, effPre)
+        | false => none
 
 /-- Host-parameterized `buildDeclsFromLoaded` (`PureStore` / `PureVerify` twin). -/
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -7409,7 +8025,17 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
-    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
+    let effPre := effPreForDecls preOk evRes.2 ds
+    match !effPre && anyOwnedHasBinders st st.order with
+    | false => some (ds, evRes.1, effPre)
+    | true =>
+      match planDeclsFinalLoop false
+              { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } ds with
+      | none => none
+      | some acc =>
+        match verifyPreSlotsSelfContained rt hashWordsFn st acc.trie st.order with
+        | true => some (ds, evRes.1, effPre)
+        | false => none
 
 /-- **Phase 1 of unified interleaved checking (circuit version)**:
 walks `addrs` in single topological post-order to collect both the exact chronological list of
@@ -7423,26 +8049,35 @@ def planInterleavedLoopCircuit (rt : WRoleTable) (st : LoadedEnv) (evPreOk : Boo
   | emitted, acc, revSteps, addr :: rest =>
     match isAssumedStepNodeCircuit st addr with
     | true =>
-      match stepAssumedAtCircuit rt st emitted addr acc.trie with
+      match stepAssumedAtCircuit rt st emitted addr acc.trie acc.natOps acc.natAssumed with
       | none => none
       | some (emitted', cis) =>
-        let acc' := planPushCisIdemp acc cis
+        let acc1 := planPushCisIdemp acc cis
+        let acc' := match !acc1.natAssumed && listHasNatOpRoleFO cis with
+          | true => { acc1 with natOps := false }
+          | false => acc1
         let revSteps' := match cis with
           | [] => revSteps
           | _ :: _ => .assumed cis :: revSteps
         planInterleavedLoopCircuit rt st evPreOk emitted' acc' revSteps' rest
     | false =>
-      match buildOwnedDeclsAtCircuit rt st emitted addr acc.trie with
+      match buildOwnedDeclsAtCircuit rt st emitted addr acc.trie acc.natOps with
       | none => none
       | some (emitted', ds, preOk) =>
         let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
-          let revSteps' := match ds with
-            | [] => revSteps
-            | _ :: _ => .owned ds effPre :: revSteps
-          planInterleavedLoopCircuit rt st evPreOk emitted' acc' revSteps' rest
+          let preSlotsOk := match effPre with
+            | true => true
+            | false => checkOwnedPreSlotsAtCircuit rt st acc.trie acc'.trie acc.natOps addr
+          match preSlotsOk with
+          | false => none
+          | true =>
+            let revSteps' := match ds with
+              | [] => revSteps
+              | _ :: _ => .owned ds effPre :: revSteps
+            planInterleavedLoopCircuit rt st evPreOk emitted' acc' revSteps' rest
 
 /-- **Phase 2 of unified interleaved checking (shard-immutable `FinalEnv` executor)**:
 executes pre-planned `.assumed` (`advanceAssumedListFinal`) and `.owned`
@@ -7546,6 +8181,7 @@ def primEnableForPlan (final : FinalTrie .anon) (steps : List InterleavedStep) :
       bitVec := finalHasBitVecPrimOps final
       str := finalHasStrPrimOps final
       strOfList := (final.find? stringOfListName).isSome
+      natOps := true
       natAssumed := true }
   if init.int || init.bitVec || init.str then primDisableBySteps init steps else init
 
@@ -7564,7 +8200,8 @@ def runInterleavedCircuitWith (allowNativePrims : Bool) (rt : WRoleTable) (st : 
     Option (FinalEnv .anon × Env .anon) :=
   let evRes := resolveEvEntriesCircuit rt st rt.evidence
   match planInterleavedLoopCircuit rt st evRes.2 .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := allowNativePrims } [] st.order with
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
@@ -7587,8 +8224,14 @@ def runInterleavedCircuit (rt : WRoleTable) (st : LoadedEnv) :
 /-- Host-parameterized twin of `buildAssumedStandaloneRecCisCircuit`. -/
 def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (addr : DigestWords) (recC : WConstant) (r : WRec)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let rKey := keyOfAddrWith rt st.modelKeys addr
+  match basisKindOfRoleKey? rKey with
+  | some bk =>
+    if verifyBasisStandaloneRecPin rt bk addr recC r && (indexedFind? trie 0 rKey).isSome then
+      some []
+    else none
+  | none =>
   match indexedFind? trie 0 rKey with
   | some _ => some []
   | none =>
@@ -7596,6 +8239,10 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
     match majorIndInfo rt hashWordsFn st recC r with
     | none => none
     | some mInfo =>
+      match mInfo.singleFormer with
+      | true =>
+        buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams mInfo.nIndices mInfo.ctorKeys r
+      | false =>
       let indLvls := mInfo.indLvls
       if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
       let large := Nat.beq r.lvls (Nat.succ indLvls)
@@ -7607,7 +8254,7 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
           blobs := st.blobs }
       let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
       let rTyp := convertRootSlotCtx rctx 0 r.typ
-      match finalizeAssumedExpr trie rTyp with
+      match finalizeAssumedExpr trie rTyp natOps with
       | none => none
       | some kty =>
         let majorIdx := r.params + r.motives + r.minors + r.indices
@@ -7615,7 +8262,7 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
         let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
         let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
         match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
-                mInfo.singleFormer 1 mInfo.ctorKeys r.rules with
+                mInfo.singleFormer 1 mInfo.ctorKeys r.rules natOps with
         | none => none
         | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
 
@@ -7630,7 +8277,7 @@ def findFirstMutsRecInfo (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
 
 def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (blockAddr : DigestWords) (recC : WConstant) (rms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   match findFirstMutsRecInfo rt hashWordsFn st recC rms with
   | none => none
   | some firstInfo =>
@@ -7646,33 +8293,58 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
         let rKey := keyOfAddrWith rt st.modelKeys rAddr
         let nextOff := Nat.add rootOff (Nat.succ r.rules.length)
         match indexedFind? trie 0 rKey with
-        | some _ => prepAll (Nat.succ j) nextOff trieRule rest
+        | some _ =>
+          match basisKindOfRoleKey? rKey with
+          | some bk =>
+            match rms with
+            | [.recr _] =>
+              if verifyBasisRecPin rt hashWordsFn bk blockAddr recC r then
+                prepAll (Nat.succ j) nextOff trieRule rest
+              else none
+            | _ => none
+          | none => prepAll (Nat.succ j) nextOff trieRule rest
         | none =>
           if keyListContainsFO reservedBasisNames rKey then none else
           match majorIndInfo rt hashWordsFn st recC r with
           | none => none
           | some mInfo =>
-            if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
-            let large := Nat.beq r.lvls (Nat.succ indLvls)
-            let conv : ConvCtx :=
-              { refsTree, refKeysTree, recurKeysTree
-                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
-                blobs := st.blobs }
-            let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
-            let rTyp := convertRootSlotCtx rctx rootOff r.typ
-            match finalizeAssumedExpr trie rTyp with
-            | none => none
-            | some kty =>
-              let majorIdx := r.params + r.motives + r.minors + r.indices
-              let rulePrefix := r.params + r.motives + r.minors
-              let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
-              let trieRule' := trieRule.overlay (.recInfo cvR majorIdx rulePrefix [])
-              let item : PreparedAssumedRec :=
-                { rKey, cvR, r, majorIdx, rulePrefix, large, rootOff,
-                  ctorKeys := mInfo.ctorKeys, singleFormer := false }
-              match prepAll (Nat.succ j) nextOff trieRule' rest with
-              | some (tFinal, items) => some (tFinal, item :: items)
+            match mInfo.singleFormer with
+            | true =>
+              match buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams
+                      mInfo.nIndices mInfo.ctorKeys r with
               | none => none
+              | some nativeCis =>
+                match nativeCis with
+                | [] => none
+                | ci :: more =>
+                  match more with
+                  | _ :: _ => none
+                  | [] =>
+                    let trieRule' := trieRule.overlay ci
+                    match prepAll (Nat.succ j) nextOff trieRule' rest with
+                    | some (tFinal, items) => some (tFinal, .native ci :: items)
+                    | none => none
+            | false =>
+              if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
+              let large := Nat.beq r.lvls (Nat.succ indLvls)
+              let conv : ConvCtx :=
+                { refsTree, refKeysTree, recurKeysTree
+                  univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
+                  blobs := st.blobs }
+              let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
+              let rTyp := convertRootSlotCtx rctx rootOff r.typ
+              match finalizeAssumedExpr trie rTyp natOps with
+              | none => none
+              | some kty =>
+                let majorIdx := r.params + r.motives + r.minors + r.indices
+                let rulePrefix := r.params + r.motives + r.minors
+                let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
+                let trieRule' := trieRule.overlay (.recInfo cvR majorIdx rulePrefix [])
+                let item : PreparedAssumedRec :=
+                  .modeled rKey cvR r majorIdx rulePrefix large rootOff mInfo.ctorKeys
+                match prepAll (Nat.succ j) nextOff trieRule' rest with
+                | some (tFinal, items) => some (tFinal, item :: items)
+                | none => none
       | _ :: _ => none
     match prepAll 0 0 trie rms with
     | none => none
@@ -7681,33 +8353,39 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           List PreparedAssumedRec → Option (List (ConstantInfo .anon))
         | [] => some (listReverseConstInfo revAcc)
         | p :: rest =>
-          let conv : ConvCtx :=
-            { refsTree, refKeysTree, recurKeysTree
-              univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs)
-              blobs := st.blobs }
-          let rctx := mkRootConvCtx conv [] p.large indLvls recC.sharing
-          match buildAssumedRecRules tCur trieRule rctx p.rKey p.cvR.type p.majorIdx p.rulePrefix
-                  p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
-          | none => none
-          | some kRules =>
-            let ci : ConstantInfo .anon := .recInfo p.cvR p.majorIdx p.rulePrefix kRules
+          match p with
+          | .native ci =>
             finishAll (tCur.overlay ci) (ci :: revAcc) rest
+          | .modeled rKey cvR r majorIdx rulePrefix large rootOff ctorKeys =>
+            let conv : ConvCtx :=
+              { refsTree, refKeysTree, recurKeysTree
+                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
+            match buildAssumedRecRules tCur trieRule rctx rKey cvR.type majorIdx rulePrefix
+                    false (Nat.succ rootOff) ctorKeys r.rules natOps with
+            | none => none
+            | some kRules =>
+              let ci : ConstantInfo .anon := .recInfo cvR majorIdx rulePrefix kRules
+              finishAll (tCur.overlay ci) (ci :: revAcc) rest
       finishAll trie [] preps
 
 def convertAssumedCtors (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (indIdx : Nat) (trieTmp : FinalTrie .anon)
-    (rctx : RootConvCtx) (rootOff : Nat) :
-    List WCtor → Option (List (ConstantVal .anon × Nat × Nat))
+    (rctx : RootConvCtx) (rootOff : Nat)
+    (ctors : List WCtor) (natOps : Bool := true) :
+    Option (List (ConstantVal .anon × Nat × Nat)) :=
+  match ctors with
   | [] => some []
   | ct :: rest =>
     let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
     let cKey := keyOfAddr rt cAddr
     let rTy := convertRootSlotCtx rctx rootOff ct.typ
-    match finalizeAssumedExpr trieTmp rTy with
+    match finalizeAssumedExpr trieTmp rTy natOps with
     | none => none
     | some kty =>
       match convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx
-              (Nat.succ rootOff) rest with
+              (Nat.succ rootOff) rest natOps with
       | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
       | none => none
 
@@ -7723,105 +8401,106 @@ def buildIndcRecurKeysTree (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
 
 def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   if !wMutConstsNoDefn ms then none else
   match findFirstIndc 0 ms with
   | none => none
   | some (firstPos, firstInd) =>
     let firstKey := keyOfAddr rt (mutMemberProjAddr hashWordsFn blockAddr firstPos (.indc firstInd))
     match basisKindOfKey? firstKey with
-    | some bKind => some bKind.declsA
+    | some bKind =>
+      match isCanonicalBasisMutsBlock rt hashWordsFn bKind blockAddr c ms with
+      | true => some bKind.declsA
+      | false => none
     | none =>
       let nInds := mutsIndcCount ms
-      let conv : ConvCtx :=
-        { refsTree := buildIdxDigestTree c.refs
-          refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-          recurKeysTree := buildIndcRecurKeysTree rt hashWordsFn blockAddr 0 .empty ms
-          univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-          blobs := st.blobs }
-      let rctx : RootConvCtx := match c.sharing with
-        | [] => mkRootConvCtx conv [] false 0 []
-        | _ :: _ =>
-          let rawTree := buildRawWExprTree c.sharing
-          let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
-          mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
-      let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
-          List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
-        | [] => some (trieTmp, [])
-        | m :: rest =>
-          let nextOff := Nat.add rootOff (mutConstRootCount m)
-          match m with
-          | .indc ind =>
-            let iAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.indc ind)
-            let iKey := keyOfAddr rt iAddr
-            let rTy := convertRootSlotCtx rctx rootOff ind.typ
-            match finalizeAssumedExpr trie rTy with
-            | none => none
-            | some kty =>
-              let cvT : ConstantVal .anon := ⟨iKey, levelParamsRange ind.lvls, kty⟩
-              let trieTmp' := trieTmp.overlay (.indInfo cvT {})
-              let item : PreparedAssumedInd :=
-                { idx, ind, iKey, cvT, ctorsRootOff := Nat.succ rootOff }
-              match prepInds (Nat.succ idx) nextOff trieTmp' rest with
-              | some (tFinal, items) => some (tFinal, item :: items)
-              | none => none
-          | .defn _ | .recr _ => prepInds (Nat.succ idx) nextOff trieTmp rest
-      match prepInds 0 0 trie ms with
+      let isModeledOpt : Option Bool :=
+        match Nat.ble 2 nInds with
+        | true => some true
+        | false =>
+          match Nat.beq nInds 1 with
+          | false => some false
+          | true => blockIsModeled hashWordsFn st blockAddr c ms
+      match isModeledOpt with
       | none => none
-      | some (trieTmp, indPreps) =>
-        let rec buildInds (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
-            List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
-          | [] => some (tCur, revAcc)
-          | p :: rest =>
-            match convertAssumedCtors rt hashWordsFn blockAddr p.idx trieTmp rctx
-                    p.ctorsRootOff p.ind.ctors with
-            | none => none
-            | some ctorList =>
-              let isModeledOpt : Option Bool :=
-                match ctorList with
-                | [] => some false
-                | _ :: moreCs =>
-                  match moreCs with
-                  | _ :: _ => some false
-                  | [] =>
-                    match Nat.ble 2 nInds with
-                    | true => some true
-                    | false =>
-                      match Nat.beq nInds 1 with
-                      | false => some false
-                      | true => blockIsModeled hashWordsFn st blockAddr c ms
-              match isModeledOpt with
+      | some isModeledBlock =>
+        let isNativeSingle := Nat.beq nInds 1 && !isModeledBlock
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree c.refs
+            refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+            recurKeysTree := buildIndcRecurKeysTree rt hashWordsFn blockAddr 0 .empty ms
+            univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+            blobs := st.blobs }
+        let rctx : RootConvCtx := match c.sharing with
+          | [] => mkRootConvCtx conv [] false 0 []
+          | _ :: _ =>
+            let rawTree := buildRawWExprTree c.sharing
+            let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
+            mkRootConvCtxFiltered usedS conv [] false 0 c.sharing
+        let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
+            List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
+          | [] => some (trieTmp, [])
+          | m :: rest =>
+            let nextOff := Nat.add rootOff (mutConstRootCount m)
+            match m with
+            | .indc ind =>
+              let iAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.indc ind)
+              let iKey := keyOfAddr rt iAddr
+              let rTy := convertRootSlotCtx rctx rootOff ind.typ
+              match finalizeAssumedExpr trie rTy natOps with
               | none => none
-              | some isModeledBlock =>
-                let resSortOpt : Option Ix.Kernel.Level := match ctorList with
-                  | [] => some .zero
-                  | _ :: moreCs =>
-                    match moreCs with
-                    | _ :: _ => some .zero
-                    | [] =>
-                      match isModeledBlock with
-                      | true => some .zero
-                      | false => piResultSortAssumed tCur p.cvT.type (Nat.add p.ind.params p.ind.indices)
-                match resSortOpt with
+              | some kty =>
+                let cvT0 : ConstantVal .anon := ⟨iKey, levelParamsRange ind.lvls, kty⟩
+                let normOpt : Option (ConstantVal .anon × Ix.Kernel.Level) :=
+                  match isNativeSingle with
+                  | false => some (cvT0, .zero)
+                  | true => normAssumedIndType trie cvT0 (Nat.add ind.params ind.indices) natOps
+                match normOpt with
                 | none => none
-                | some resSort =>
+                | some (cvTa, resSort) =>
+                  let trieTmp' := trieTmp.overlay (.indInfo cvTa {})
+                  let item : PreparedAssumedInd :=
+                    { idx, ind, iKey, cvT := cvTa, ctorsRootOff := Nat.succ rootOff, resSort }
+                  match prepInds (Nat.succ idx) nextOff trieTmp' rest with
+                  | some (tFinal, items) => some (tFinal, item :: items)
+                  | none => none
+            | .defn _ | .recr _ => prepInds (Nat.succ idx) nextOff trieTmp rest
+        match prepInds 0 0 trie ms with
+        | none => none
+        | some (trieTmp, indPreps) =>
+          let rec buildInds (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
+              List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
+            | [] => some (tCur, revAcc)
+            | p :: rest =>
+              match convertAssumedCtors rt hashWordsFn blockAddr p.idx trieTmp rctx
+                      p.ctorsRootOff p.ind.ctors natOps with
+              | none => none
+              | some rawCtorList =>
+                let ctorListOpt : Option (List (ConstantVal .anon × Nat × Nat)) :=
+                  match isNativeSingle with
+                  | false => some rawCtorList
+                  | true => normAssumedCtorList trieTmp p.iKey natOps rawCtorList
+                match ctorListOpt with
+                | none => none
+                | some ctorList =>
+                  let resSort := p.resSort
                   let isProp := levelIsZeroFO resSort
                   let caps : IndCaps .anon :=
                     match ctorList with
                     | [] => {}
-                    | (cvC, _, nF) :: moreCs =>
+                    | (cvCa, _, nF) :: moreCs =>
                       match moreCs with
                       | _ :: _ => {}
                       | [] =>
-                        match isModeledBlock with
-                        | true => {}
-                        | false =>
-                          let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvC.type
-                          { eta := Nat.beq nInds 1 && Nat.beq p.ind.indices 0 && !isProp && !isRec
-                            etaCtor := some cvC.name
+                        match isNativeSingle with
+                        | false => {}
+                        | true =>
+                          let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvCa.type
+                          { eta := Nat.beq p.ind.indices 0 && !isProp && !isRec
+                            etaCtor := some cvCa.name
                             etaParams := p.ind.params
                             etaFields := nF
-                            unitlike := Nat.beq nInds 1 && Nat.beq p.ind.indices 0 && Nat.beq nF 0
+                            unitlike := Nat.beq p.ind.indices 0 && Nat.beq nF 0
                             unitParams := p.ind.params
                             ruleK := Nat.beq nF 0 && isProp
                             sortZ := Level.zeronessOf resSort }
@@ -7832,44 +8511,44 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
                   let nextOpt : Option (FinalTrie .anon × List (ConstantInfo .anon)) :=
                     match ctorList with
                     | [] => some (t2, r2)
-                    | (cvC, _, nF) :: moreCs =>
+                    | (cvCa, _, nF) :: moreCs =>
                       match moreCs with
                       | _ :: _ => some (t2, r2)
                       | [] =>
-                        match isModeledBlock with
-                        | true => some (t2, r2)
-                        | false =>
+                        match isNativeSingle with
+                        | false => some (t2, r2)
+                        | true =>
                           match Nat.beq p.ind.indices 0 with
                           | false => some (t2, r2)
                           | true =>
-                            match structProjBodiesFO p.iKey p.ind.params nF cvC.type with
+                            match structProjBodiesFO p.iKey p.ind.params nF cvCa.type with
                             | none => some (t2, r2)
                             | some bodies =>
                               let guardsOpt : Option (List Ix.Kernel.Level) :=
                                 match Nat.beq resSort.evalOne 0 with
                                 | false => some (listReplicateLevel nF .zero)
                                 | true =>
-                                  match inferStructFieldSortsAssumed t2 cvC.type p.ind.params nF with
-                                  | some sorts => some (structProjGuardsFO cvC.type p.ind.params nF sorts)
+                                  match inferStructFieldSortsAssumed t2 cvCa.type p.ind.params nF natOps with
+                                  | some sorts => some (structProjGuardsFO cvCa.type p.ind.params nF sorts)
                                   | none => none
                               match guardsOpt with
                               | none => none
                               | some guards =>
                                 let tbl : ProjTable .anon :=
-                                  ⟨p.iKey, p.cvT.levelParams, p.ind.params, cvC.name, nF,
+                                  ⟨p.iKey, p.cvT.levelParams, p.ind.params, cvCa.name, nF,
                                    resSort, bodies, guards, 1⟩
                                 let pCi : ConstantInfo .anon := .projInfo tbl
                                 some (t2.overlay pCi, pCi :: r2)
                   match nextOpt with
                   | none => none
                   | some (t3, r3) => buildInds t3 r3 rest
-        match buildInds trie [] indPreps with
-        | none => none
-        | some (_, rev1) => some (listReverseConstInfo rev1)
+          match buildInds trie [] indPreps with
+          | none => none
+          | some (_, rev1) => some (listReverseConstInfo rev1)
 
 def buildAssumedInlineRecCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (addr : DigestWords) (idx : Nat) (blockAddr : DigestWords)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (_natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts blockAddr with
   | none => none
   | some blkLC =>
@@ -7893,58 +8572,16 @@ def buildAssumedInlineRecCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
               | none => none
               | some (firstPos, firstInd) =>
                 let nInds := mutsIndcCount ms
-                let majorPair : Option (Nat × WInd) :=
-                  match Nat.beq nInds 1 with
-                  | true => some (firstPos, firstInd)
-                  | false =>
-                    match wRecMajorRecurIdx? blkLC.c r with
-                    | none => some (firstPos, firstInd)
-                    | some mPos =>
-                      match nthMutIndc? mPos ms with
-                      | some mInd => some (mPos, mInd)
-                      | none => none
-                match majorPair with
-                | none => none
-                | some (mPos, mInd) =>
-                  let indLvls := mInd.lvls
-                  if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
-                  let large := Nat.beq r.lvls (Nat.succ indLvls)
-                  let conv : ConvCtx :=
-                    { refsTree := buildIdxDigestTree blkLC.c.refs
-                      refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-                      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
-                      univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
-                      blobs := st.blobs }
-                  let rctx : RootConvCtx := match blkLC.c.sharing with
-                    | [] => mkRootConvCtx conv [] large indLvls []
-                    | _ :: _ =>
-                      let rawTree := buildRawWExprTree blkLC.c.sharing
-                      let usedS := collectWRecShareIdxs rawTree .empty r
-                      mkRootConvCtxFiltered usedS conv [] large indLvls blkLC.c.sharing
-                  let rootOff := mutMemberRootOff idx ms
-                  let rTyp := convertRootSlotCtx rctx rootOff r.typ
-                  match finalizeAssumedExpr trie rTyp with
+                match Nat.beq nInds 1 with
+                | false => none
+                | true =>
+                  match blockIsModeled hashWordsFn st blockAddr blkLC.c ms with
                   | none => none
-                  | some kty =>
-                    let majorIdx := r.params + r.motives + r.minors + r.indices
-                    let rulePrefix := r.params + r.motives + r.minors
-                    let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
-                    let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
-                    let cKeys := wCtorKeys rt hashWordsFn blockAddr mPos mInd.ctors
-                    let singleNativeOpt : Option Bool :=
-                      match Nat.beq nInds 1 with
-                      | false => some false
-                      | true =>
-                        match blockIsModeled hashWordsFn st blockAddr blkLC.c ms with
-                        | none => none
-                        | some isMod => some (!isMod)
-                    match singleNativeOpt with
-                    | none => none
-                    | some singleNative =>
-                      match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
-                              singleNative (Nat.succ rootOff) cKeys r.rules with
-                      | none => none
-                      | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
+                  | some true => none
+                  | some false =>
+                    let tKey := keyOfAddr rt (mutMemberProjAddr hashWordsFn blockAddr firstPos (.indc firstInd))
+                    let cKeys := wCtorKeys rt hashWordsFn blockAddr firstPos firstInd.ctors
+                    buildAssumedNativeRecCi trie tKey rKey firstInd.lvls firstInd.params firstInd.indices cKeys r
             | some (.indc _) | some (.defn _) | none => none
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
         some []
@@ -7965,7 +8602,7 @@ def buildRecurKeysForIdxs (rt : WRoleTable) (hashWordsFn : ByteList → DigestWo
 
 def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (addr : DigestWords) (lc : LoadedConst) (idx : Nat) (blockAddr : DigestWords)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let selfKey := keyOfAddrWith rt st.modelKeys addr
   if (basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames selfKey then none else
   match indexedFind? trie 0 selfKey with
@@ -8001,7 +8638,7 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
               let rctx := mkRootConvCtxFiltered sr.visitedShare conv blkLC.c.binders false 0 blkLC.c.sharing
               let rootOff := mutMemberRootOff idx ms
               let rTyp := convertRootSlotCtx rctx rootOff d.typ
-              match finalizeAssumedExpr trie rTyp with
+              match finalizeAssumedExpr trie rTyp natOps with
               | none => none
               | some tyA =>
                 let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
@@ -8012,7 +8649,7 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
                   let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
                   let rwOpt : Option (Ix.Kernel.Expr .anon) :=
                     match rVal.toExpr? with
-                    | some rawVal => tryProjRewriteDefn rt hashWordsFn st trie blkLC.c d cv rawVal
+                    | some rawVal => tryProjRewriteDefn rt hashWordsFn st trie blkLC.c d cv rawVal natOps
                     | none => none
                   match rwOpt with
                   | some valR =>
@@ -8020,7 +8657,7 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
                     let t1 := match needPU with
                       | true => overlayCisList trie BasisKind.punitK.declsA
                       | false => trie
-                    match finalizeAssumedExpr t1 (.okUnannot valR) with
+                    match finalizeAssumedExpr t1 (.okUnannot valR) natOps with
                     | none => none
                     | some valA =>
                       let ci : ConstantInfo .anon := .defnInfo cv valA (hintOfTag lc.hintTag)
@@ -8031,7 +8668,7 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
                     let rValFinal := match (wProjDefnTarget? blkLC.c d).isSome with
                       | true => convertRootUnannotFallback conv blkLC.c.sharing d.value
                       | false => rVal
-                    match finalizeAssumedExpr trie rValFinal with
+                    match finalizeAssumedExpr trie rValFinal natOps with
                     | none => none
                     | some valA => some [.defnInfo cv valA (hintOfTag lc.hintTag)]
           | some (.indc _) | some (.recr _) | none => none
@@ -8039,7 +8676,8 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
 
 def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) (natAssumed : Bool := false) :
+    Option (List (ConstantInfo .anon)) :=
   let conv : ConvCtx :=
     { refsTree := buildIdxDigestTree c.refs
       refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
@@ -8047,7 +8685,8 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
   let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-  let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
+  let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (curNatOps : Bool)
+      (revAcc : List (ConstantInfo .anon)) :
       List WMutConst → Option (List (ConstantInfo .anon))
     | [] => some (listReverseConstInfo revAcc)
     | .defn d :: rest =>
@@ -8056,20 +8695,26 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
       let nextOff := Nat.add rootOff 2
       if keyListContainsFO reservedBasisNames mKey then none else
       match indexedFind? tCur 0 mKey with
-      | some _ => go (Nat.succ idx) nextOff tCur revAcc rest
+      | some _ => go (Nat.succ idx) nextOff tCur curNatOps revAcc rest
       | none =>
         let rTyp := convertRootSlotCtx rctx rootOff d.typ
-        match finalizeAssumedExpr tCur rTyp with
+        match finalizeAssumedExpr tCur rTyp curNatOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨mKey, levelParamsRange d.lvls, tyA⟩
           match d.kind with
           | .thm =>
             let ci : ConstantInfo .anon := .thmInfo cv (.sort .zero)
-            go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+            let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+              | true => false
+              | false => curNatOps
+            go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
           | .opaq =>
             let ci : ConstantInfo .anon := .axiomInfo cv
-            go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+            let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+              | true => false
+              | false => curNatOps
+            go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
           | .defn =>
             let hint := match constTrieLookup st.consts mAddr with
               | some lc => hintOfTag lc.hintTag
@@ -8077,7 +8722,7 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
             let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
             let rwOpt : Option (Ix.Kernel.Expr .anon) :=
               match rVal.toExpr? with
-              | some rawVal => tryProjRewriteDefn rt hashWordsFn st tCur c d cv rawVal
+              | some rawVal => tryProjRewriteDefn rt hashWordsFn st tCur c d cv rawVal curNatOps
               | none => none
             match rwOpt with
             | some valR =>
@@ -8088,33 +8733,45 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
               let rev1 := match needPU with
                 | true => listReverseConstInfoAux BasisKind.punitK.declsA revAcc
                 | false => revAcc
-              match finalizeAssumedExpr t1 (.okUnannot valR) with
+              match finalizeAssumedExpr t1 (.okUnannot valR) curNatOps with
               | none => none
               | some valA =>
                 let ci : ConstantInfo .anon := .defnInfo cv valA hint
-                go (Nat.succ idx) nextOff (t1.overlay ci) (ci :: rev1) rest
+                let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+                  | true => false
+                  | false => curNatOps
+                go (Nat.succ idx) nextOff (t1.overlay ci) nextNatOps (ci :: rev1) rest
             | none =>
               let rValFinal := match (wProjDefnTarget? c d).isSome with
                 | true => convertRootUnannotFallback conv c.sharing d.value
                 | false => rVal
-              match finalizeAssumedExpr tCur rValFinal with
+              match finalizeAssumedExpr tCur rValFinal curNatOps with
               | none => none
               | some valA =>
                 let ci : ConstantInfo .anon := .defnInfo cv valA hint
-                go (Nat.succ idx) nextOff (tCur.overlay ci) (ci :: revAcc) rest
+                let nextNatOps := match !natAssumed && listHasNatOpRoleFO [ci] with
+                  | true => false
+                  | false => curNatOps
+                go (Nat.succ idx) nextOff (tCur.overlay ci) nextNatOps (ci :: revAcc) rest
     | _ :: _ => none
-  go 0 0 trie [] ms
+  go 0 0 trie natOps [] ms
 
 def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (addr : DigestWords) (lc : LoadedConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (natOps : Bool := true) : Option (List (ConstantInfo .anon)) :=
   let c := lc.c
   let selfKey := keyOfAddrWith rt st.modelKeys addr
   match c.info with
-  | .quot _ => some BasisKind.quotK.declsA
+  | .quot q =>
+    match verifyAssumedQuotPin rt addr c q && optIsEqAFO (indexedFind? trie 0 eqName) with
+    | true => some BasisKind.quotK.declsA
+    | false => none
   | .axio a =>
     match isQuotSoundKey selfKey with
-    | true => some BasisKind.quotK.declsA
+    | true =>
+      match verifyAssumedQuotSoundPin rt addr c a && optIsEqAFO (indexedFind? trie 0 eqName) with
+      | true => some BasisKind.quotK.declsA
+      | false => none
     | false =>
       if keyListContainsFO reservedBasisNames selfKey then none else
       match indexedFind? trie 0 selfKey with
@@ -8128,7 +8785,7 @@ def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
             blobs := st.blobs }
         let rctx := mkRootConvCtx conv [] false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 a.typ
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA => some [.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]
   | .defn d =>
@@ -8155,7 +8812,7 @@ def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
               let usedS := collectUsedShareIdxsFuel rawTree wExprDepthFuel .empty d.typ
               mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 d.typ
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
@@ -8167,13 +8824,13 @@ def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
         let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
         let rTyp := convertRootSlotCtx rctx 0 d.typ
         let rVal := convertRootSlotCtx rctx 1 d.value
-        match finalizeAssumedExpr trie rTyp with
+        match finalizeAssumedExpr trie rTyp natOps with
         | none => none
         | some tyA =>
           let cv : ConstantVal .anon := ⟨selfKey, levelParamsRange d.lvls, tyA⟩
           let rwOpt : Option (Ix.Kernel.Expr .anon) :=
             match rVal.toExpr? with
-            | some rawVal => tryProjRewriteDefn rt hashWordsFn st trie c d cv rawVal
+            | some rawVal => tryProjRewriteDefn rt hashWordsFn st trie c d cv rawVal natOps
             | none => none
           match rwOpt with
           | some valR =>
@@ -8181,7 +8838,7 @@ def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
             let t1 := match needPU with
               | true => overlayCisList trie BasisKind.punitK.declsA
               | false => trie
-            match finalizeAssumedExpr t1 (.okUnannot valR) with
+            match finalizeAssumedExpr t1 (.okUnannot valR) natOps with
             | none => none
             | some valA =>
               let ci : ConstantInfo .anon := .defnInfo cv valA (hintOfTag lc.hintTag)
@@ -8192,7 +8849,7 @@ def buildAssumedSingletonCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
             let rValFinal := match (wProjDefnTarget? c d).isSome with
               | true => convertRootUnannotFallback conv c.sharing d.value
               | false => rVal
-            match finalizeAssumedExpr trie rValFinal with
+            match finalizeAssumedExpr trie rValFinal natOps with
             | none => none
             | some valA =>
               some [.defnInfo cv valA (hintOfTag lc.hintTag)]
@@ -8268,7 +8925,8 @@ def isAssumedStepNode (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) 
   | false => false
 
 def stepAssumedAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (emitted : AddrNatTrie) (addr : DigestWords) (trie : FinalTrie .anon) :
+    (st : LoadedEnv) (emitted : AddrNatTrie) (addr : DigestWords) (trie : FinalTrie .anon)
+    (natOps : Bool := true) (natAssumed : Bool := false) :
     Option (AddrNatTrie × List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts addr with
   | none => none
@@ -8279,19 +8937,19 @@ def stepAssumedAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
       let res : Option (AddrNatTrie × List (ConstantInfo .anon)) :=
         match lc.c.info with
         | .defn _ | .axio _ | .quot _ =>
-          match buildAssumedSingletonCis rt hashWordsFn st addr lc trie with
+          match buildAssumedSingletonCis rt hashWordsFn st addr lc trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .recr r =>
-          match buildAssumedStandaloneRecCis rt hashWordsFn st addr lc.c r trie with
+          match buildAssumedStandaloneRecCis rt hashWordsFn st addr lc.c r trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .rPrj idx blockAddr =>
-          match buildAssumedInlineRecCis rt hashWordsFn st addr idx blockAddr trie with
+          match buildAssumedInlineRecCis rt hashWordsFn st addr idx blockAddr trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .dPrj idx blockAddr =>
-          match buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blockAddr trie with
+          match buildAssumedOneMutsDefnCis rt hashWordsFn st addr lc idx blockAddr trie natOps with
           | none => none
           | some cis => some (emitted, cis)
         | .cPrj _ _ _ | .iPrj _ _ => some (emitted, [])
@@ -8302,17 +8960,17 @@ def stepAssumedAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
             let emitted' := addrSetInsert emitted addr
             match mutsHasIndc ms with
             | true =>
-              match buildAssumedMutsIndCis rt hashWordsFn st addr lc.c ms trie with
+              match buildAssumedMutsIndCis rt hashWordsFn st addr lc.c ms trie natOps with
               | none => none
               | some cis => some (emitted', cis)
             | false =>
               match mutsAllRecr ms with
               | true =>
-                match buildAssumedMutsRecsCis rt hashWordsFn st addr lc.c ms trie with
+                match buildAssumedMutsRecsCis rt hashWordsFn st addr lc.c ms trie natOps with
                 | none => none
                 | some cis => some (emitted', cis)
               | false =>
-                match buildAssumedMutsDefnCis rt hashWordsFn st addr lc.c ms trie with
+                match buildAssumedMutsDefnCis rt hashWordsFn st addr lc.c ms trie natOps natAssumed with
                 | none => none
                 | some cis => some (emitted', cis)
       match res with
@@ -8362,7 +9020,8 @@ def allMutsRecsMajorOk (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords
   | _ :: _ => false
 
 def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (emitted : AddrNatTrie) (addr : DigestWords) (planTrie : FinalTrie .anon) :
+    (st : LoadedEnv) (emitted : AddrNatTrie) (addr : DigestWords) (planTrie : FinalTrie .anon)
+    (natOps : Bool := true) :
     Option (AddrNatTrie × List (Declaration .anon) × Bool) :=
   match constTrieLookup st.consts addr with
   | none => none
@@ -8376,7 +9035,7 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
         let pre := res.2
         match d with
         | .defnDecl cv valE hint =>
-          match tryProjRewriteDefn rt hashWordsFn st planTrie lc.c wd cv valE with
+          match tryProjRewriteDefn rt hashWordsFn st planTrie lc.c wd cv valE natOps with
           | some valR =>
             match (indexedFind? planTrie 0 punitName).isNone with
             | true => some (emitted, [.basisDecl .punitK, .defnDecl cv valR hint], false)
@@ -8430,11 +9089,11 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
               | none => false
             match alreadyPUnit with
             | true =>
-              if isCanonicalPUnitMutsBlock rt hashWordsFn st (some planTrie) addr lc.c ms then
+              if isCanonicalPUnitMutsBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps then
                 some (emitted', [], true)
               else none
             | false =>
-              match convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms with
+              match convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
               | some d => some (emitted', [d], false)
               | none => none
         | false =>
@@ -8446,7 +9105,7 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
           | false =>
             match convertMutsDefnBlock rt hashWordsFn st addr lc.c ms with
             | some res =>
-              let rw := rewriteMutsDefnDecls rt hashWordsFn st planTrie lc.c ms res.1 res.2 false
+              let rw := rewriteMutsDefnDecls rt hashWordsFn st planTrie lc.c ms res.1 res.2 false natOps
               match rw.2.2 with
               | true => some (emitted', .basisDecl .punitK :: rw.1, rw.2.1)
               | false => some (emitted', rw.1, rw.2.1)
@@ -8461,26 +9120,35 @@ def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
   | emitted, acc, revSteps, addr :: rest =>
     match isAssumedStepNode hashWordsFn st addr with
     | true =>
-      match stepAssumedAt rt hashWordsFn st emitted addr acc.trie with
+      match stepAssumedAt rt hashWordsFn st emitted addr acc.trie acc.natOps acc.natAssumed with
       | none => none
       | some (emitted', cis) =>
-        let acc' := planPushCisIdemp acc cis
+        let acc1 := planPushCisIdemp acc cis
+        let acc' := match !acc1.natAssumed && listHasNatOpRoleFO cis with
+          | true => { acc1 with natOps := false }
+          | false => acc1
         let revSteps' := match cis with
           | [] => revSteps
           | _ :: _ => .assumed cis :: revSteps
         planInterleavedLoop rt hashWordsFn st evPreOk emitted' acc' revSteps' rest
     | false =>
-      match buildOwnedDeclsAt rt hashWordsFn st emitted addr acc.trie with
+      match buildOwnedDeclsAt rt hashWordsFn st emitted addr acc.trie acc.natOps with
       | none => none
       | some (emitted', ds, preOk) =>
         let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
-          let revSteps' := match ds with
-            | [] => revSteps
-            | _ :: _ => .owned ds effPre :: revSteps
-          planInterleavedLoop rt hashWordsFn st evPreOk emitted' acc' revSteps' rest
+          let preSlotsOk := match effPre with
+            | true => true
+            | false => checkOwnedPreSlotsAt rt hashWordsFn st acc.trie acc'.trie acc.natOps addr
+          match preSlotsOk with
+          | false => none
+          | true =>
+            let revSteps' := match ds with
+              | [] => revSteps
+              | _ :: _ => .owned ds effPre :: revSteps
+            planInterleavedLoop rt hashWordsFn st evPreOk emitted' acc' revSteps' rest
 
 /-- Host-parameterized twin of `runInterleavedCircuitWith` (for `PureVerify` / `Fixtures.lean`),
 gating native `Int`/`BitVec`/`String` ops on `allowNativePrims` (`V1`/`R2-1`). -/
@@ -8489,7 +9157,8 @@ def runInterleavedWith (allowNativePrims : Bool) (rt : WRoleTable)
     Option (FinalEnv .anon × Env .anon) :=
   let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
   match planInterleavedLoop rt hashWordsFn st evRes.2 .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := allowNativePrims } [] st.order with
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
@@ -8744,12 +9413,444 @@ def noRoleBoundInModelKeysCV (mk : AddrModelTrie) : List WRoleBinding → Bool
     | some _ => false
     | none => noRoleBoundInModelKeysCV mk rest
 
+/-- Load `blockAddr` from channel 2 into `st.consts` cache if not already present (zero
+duplicate IO when cached; does NOT push `blockAddr` to `st.order`). -/
+def loadBlockCachedCircuit (st : LoadedEnv) (blockAddr : DigestWords) :
+    Option (WConstant × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | some existing => some (existing.c, st)
+  | none =>
+    let blkBytes := ioReadAuthChannel 2 blockAddr
+    match parseWConstantWithRefs blkBytes with
+    | none => none
+    | some pc =>
+      some (pc.c,
+        recordLoadedConst
+          { addr := blockAddr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact } st)
+
+/-- Fail-closed preload of candidate nested-container refs into `st.consts` so 1-inductive
+nested checks see every `.iPrj` container target even under Channel-8 lazy skipping. -/
+def preloadBlockRefsCircuit (st : LoadedEnv) : List DigestWords → Option LoadedEnv
+  | [] => some st
+  | a :: rest =>
+    match constTrieLookup st.consts a with
+    | some _ => preloadBlockRefsCircuit st rest
+    | none =>
+      match loadBlockCachedCircuit st a with
+      | some p => preloadBlockRefsCircuit p.2 rest
+      | none => none
+
+/-- Fail-closed modeled check for `blockAddr` in `st.consts` (preloading candidate
+nested-container refs for 1-inductive blocks and failing closed if any container ref cannot be loaded). -/
+def blockIsModeledWithPreloadCircuit (st : LoadedEnv) (blockAddr : DigestWords) :
+    Option (Bool × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | none => none
+  | some lc =>
+    match lc.c.info with
+    | .muts ms =>
+      match mutsHasIndc ms with
+      | false => some (false, st)
+      | true =>
+        match Nat.ble 2 (mutsIndcCount ms) with
+        | true => some (true, st)
+        | false =>
+          match Nat.beq (mutsIndcCount ms) 1 with
+          | false => some (false, st)
+          | true =>
+            match collectNestedContainerRefsCircuit blockAddr lc.c ms with
+            | none => none
+            | some candRefs =>
+              match preloadBlockRefsCircuit st candRefs with
+              | none => none
+              | some st1 =>
+                match blockIsModeledCircuit st1 blockAddr lc.c ms with
+                | none => none
+                | some b => some (b, st1)
+    | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+      some (false, st)
+
+/-- Extract the last binder domain of a `.all`-telescope (unsharing `.share` via `sharing`). -/
+def wLastAllDomFuel (sharing : List WExpr) : Nat → WExpr → Option WExpr
+  | 0, _ => none
+  | fuel + 1, e =>
+    match e with
+    | .share i =>
+      match nthWExpr? sharing i with
+      | some se => wLastAllDomFuel sharing fuel se
+      | none => none
+    | .all dom body =>
+      match wUnshareFuel sharing (Nat.succ sharing.length) body with
+      | .all _ _ => wLastAllDomFuel sharing fuel body
+      | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
+      | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => some dom
+    | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
+    | .app .. | .lam .. | .letE .. | .letTail .. => none
+
+/-- Extract the inductive `.iPrj` address from a recursor's first motive carrier
+(mirrors `rec_family_block`, handling both primary and nested-auxiliary recursors). -/
+def wRecFirstMotiveIndAddr? (c : WConstant) (r : WRec) : Option DigestWords :=
+  let uf := Nat.succ c.sharing.length
+  match wStripAllFuel c.sharing uf r.params r.typ with
+  | none => none
+  | some stripped =>
+    match stripped with
+    | .all mdom _ =>
+      match wLastAllDomFuel c.sharing (Nat.add 64 uf) mdom with
+      | none => none
+      | some carrier =>
+        match wAppHeadFuel c.sharing (Nat.add 64 uf) carrier with
+        | .ref idx _ => nthDigestWords? c.refs idx
+        | .sort _ | .var _ | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
+        | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => none
+    | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
+    | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => none
+
+/-- Load an authenticated constant record for Channel-7 witness verification, ensuring `.thm`/`.opaq`
+records are never served with a skipped value from `parseWConstantAssumedWithRefs`. -/
+def loadConstForWitCircuit (consts : ConstTrie) (addr : DigestWords) :
+    Option (LoadedConst × ConstTrie) :=
+  match constTrieLookup consts addr with
+  | some lc =>
+    match wConstIsNonDefnDefn lc.c.info with
+    | false => some (lc, consts)
+    | true =>
+      let bs := ioReadAuthChannel 2 addr
+      match parseWConstantWithRefs bs with
+      | none => none
+      | some pc =>
+        let lcFull : LoadedConst :=
+          { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+        some (lcFull, constTrieInsert consts addr lcFull)
+  | none =>
+    let bs := ioReadAuthChannel 2 addr
+    match parseWConstantWithRefs bs with
+    | none => none
+    | some pc =>
+      let lc : LoadedConst :=
+        { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+      some (lc, constTrieInsert consts addr lc)
+
+/-- Fail-closed preload of candidate nested-container refs into `ConstTrie` for witness checking. -/
+def preloadConstsForWitCircuit (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match constTrieLookup consts a with
+    | some _ => preloadConstsForWitCircuit consts rest
+    | none =>
+      match loadConstForWitCircuit consts a with
+      | none => none
+      | some p => preloadConstsForWitCircuit p.2 rest
+
+/-- Walk a dependency path (`steps`) starting at `cur` through authenticated constant records
+(`step = 0` follows a projection's owner block; `step = j + 1` follows used constant ref `j`). -/
+def walkModelDepPathAuxCircuit (consts : ConstTrie) (cur : DigestWords) :
+    List Nat → Option (DigestWords × ConstTrie)
+  | [] => some (cur, consts)
+  | step :: rest =>
+    match loadConstForWitCircuit consts cur with
+    | none => none
+    | some pLC =>
+      let lc := pLC.1
+      let consts1 := pLC.2
+      match Nat.beq step 0 with
+      | true =>
+        match wConstOwnerBlock? lc.c.info with
+        | none => none
+        | some b => walkModelDepPathAuxCircuit consts1 b rest
+      | false =>
+        let refIdx := Nat.sub step 1
+        match natListContains refIdx (constUsedRefsOf lc) with
+        | false => none
+        | true =>
+          match nthDigestWords? lc.c.refs refIdx with
+          | none => none
+          | some next => walkModelDepPathAuxCircuit consts1 next rest
+
+def walkModelDepPathCircuit (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) :
+    Option (DigestWords × ConstTrie) :=
+  match steps with
+  | [] => none
+  | _ :: _ => walkModelDepPathAuxCircuit consts blk steps
+
+/-- Verify that recursor `r` in constant `rc` has family block `iblock` (checking first motive
+carrier, with major-premise fallback). -/
+def recMatchesBlockCircuit (consts : ConstTrie) (rc : WConstant) (r : WRec)
+    (iblock : DigestWords) : Option ConstTrie :=
+  let candOpt := match wRecFirstMotiveIndAddr? rc r with
+    | some a => some a
+    | none => wRecMajorIndAddr? rc r
+  match candOpt with
+  | none => none
+  | some iPrjAddr =>
+    match loadConstForWitCircuit consts iPrjAddr with
+    | none => none
+    | some pM =>
+      match pM.1.c.info with
+      | .iPrj _ mBlk =>
+        match digestWordsEq mBlk iblock with
+        | true => some pM.2
+        | false => none
+      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
+
+/-- Cryptographically verify one Channel-7 `W[nW]` witness for a modeled block `blk`.
+Enforces F51: `.containerRec` rejects any modeled or multi-inductive `iblock`.
+When `includeContainerRec = false` (promotion), standalone container recursors stay outside `asmAcc`
+so `D2'` kernel-checks them; when `includeContainerRec = true` (owned advice ref closure), verified
+`.containerRec` targets are recorded in `asmAcc` as allowed refs. -/
+def verifyOneModelWitnessCircuit (rt : WRoleTable) (blk : DigestWords)
+    (asmAcc : AddrNatTrie) (consts : ConstTrie) (w : ModelWitness)
+    (includeContainerRec : Bool := false) : Option (AddrNatTrie × ConstTrie) :=
+  match w with
+  | .basisRole x =>
+    match addrIsModelBasisRole rt x with
+    | false => none
+    | true =>
+      match loadConstForWitCircuit consts x with
+      | none => none
+      | some pX =>
+        let asm1 := addrSetInsert asmAcc x
+        match wConstOwnerBlock? pX.1.c.info with
+        | some b => some (addrSetInsert asm1 b, pX.2)
+        | none => some (asm1, pX.2)
+  | .depPath x steps =>
+    match walkModelDepPathCircuit consts blk steps with
+    | none => none
+    | some pWalk =>
+      match digestWordsEq pWalk.1 x with
+      | false => none
+      | true =>
+        match loadConstForWitCircuit pWalk.2 x with
+        | none => none
+        | some pX =>
+          let info := pX.1.c.info
+          match wConstInfoIsMuts info with
+          | true => none
+          | false =>
+            match wConstOwnerBlock? info with
+            | none => some (addrSetInsert asmAcc x, pX.2)
+            | some b =>
+              match loadConstForWitCircuit pX.2 b with
+              | none => none
+              | some pB =>
+                match wConstIsValidProjInBlock info pB.1.c with
+                | false => none
+                | true => some (addrSetInsert (addrSetInsert asmAcc x) b, pB.2)
+  | .containerRec x steps =>
+    match walkModelDepPathCircuit consts blk steps with
+    | none => none
+    | some pWalk =>
+      let iblock := pWalk.1
+      match loadConstForWitCircuit pWalk.2 iblock with
+      | none => none
+      | some pIB =>
+        let ibLC := pIB.1
+        match ibLC.c.info with
+        | .muts ms =>
+          match mutsHasIndc ms && wMutConstsNoDefn ms && Nat.beq (mutsIndcCount ms) 1 with
+          | false => none
+          | true =>
+            match collectNestedContainerRefsCircuit iblock ibLC.c ms with
+            | none => none
+            | some candRefs =>
+              match preloadConstsForWitCircuit pIB.2 candRefs with
+              | none => none
+              | some constsPre =>
+                match blockIsModeledCircuit { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+                | none => none
+                | some true => none
+                | some false =>
+                  match loadConstForWitCircuit constsPre x with
+                  | none => none
+                  | some pX =>
+                    let xLC := pX.1
+                    match wConstIsUnsafe xLC.c with
+                    | true => none
+                    | false =>
+                      let ibRefsTree := buildIdxDigestTree ibLC.c.refs
+                      match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
+                      | none => none
+                      | some ibDeps =>
+                        let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
+                        let asmWithProjs := insertBlockIndCtorProjsCircuit iblock 0 asmBase ms
+                        match xLC.c.info with
+                        | .rPrj idx rBlk =>
+                          match digestWordsEq rBlk iblock with
+                          | true =>
+                            match nthMutConst? idx ms with
+                            | some (.recr _) => some (addrSetInsert asmWithProjs x, pX.2)
+                            | some (.indc _) | some (.defn _) | none => none
+                          | false =>
+                            match loadConstForWitCircuit pX.2 rBlk with
+                            | none => none
+                            | some pRB =>
+                              match wConstIsUnsafe pRB.1.c with
+                              | true => none
+                              | false =>
+                                match pRB.1.c.info with
+                                | .muts rms =>
+                                  match nthMutConst? idx rms with
+                                  | some (.recr r) =>
+                                    match recMatchesBlockCircuit pRB.2 pRB.1.c r iblock with
+                                    | some consts' =>
+                                      let asmOut := match includeContainerRec with
+                                        | true => addrSetInsert (addrSetInsert asmWithProjs x) rBlk
+                                        | false => asmWithProjs
+                                      some (asmOut, consts')
+                                    | none => none
+                                  | some (.indc _) | some (.defn _) | none => none
+                                | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+                                  none
+                        | .recr r =>
+                          match recMatchesBlockCircuit pX.2 xLC.c r iblock with
+                          | some consts' =>
+                            let asmOut := match includeContainerRec with
+                              | true => addrSetInsert asmWithProjs x
+                              | false => asmWithProjs
+                            some (asmOut, consts')
+                          | none => none
+                        | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
+  | .memberProj x steps idx c1 =>
+    match walkModelDepPathCircuit consts blk steps with
+    | none => none
+    | some pWalk =>
+      let iblock := pWalk.1
+      match loadConstForWitCircuit pWalk.2 iblock with
+      | none => none
+      | some pIB =>
+        match pIB.1.c.info with
+        | .muts ms =>
+          match nthMutIndc? idx ms with
+          | none => none
+          | some ind =>
+            let expectedOpt : Option DigestWords :=
+              match Nat.beq c1 0 with
+              | true => some (mutMemberProjAddrCircuit iblock idx (.indc ind))
+              | false =>
+                let cidx := Nat.sub c1 1
+                match wCtorsHasCidx cidx ind.ctors with
+                | true => some (mutCtorProjAddrCircuit iblock idx cidx)
+                | false => none
+            match expectedOpt with
+            | none => none
+            | some expected =>
+              match digestWordsEq expected x with
+              | false => none
+              | true => some (addrSetInsert (addrSetInsert asmAcc x) iblock, pIB.2)
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
+
+def verifyModelWitnessesCircuit (rt : WRoleTable) (blk : DigestWords)
+    (asmAcc : AddrNatTrie) (consts : ConstTrie)
+    (ws : List ModelWitness) (includeContainerRec : Bool := false) :
+    Option (AddrNatTrie × ConstTrie) :=
+  match ws with
+  | [] => some (asmAcc, consts)
+  | w :: rest =>
+    match verifyOneModelWitnessCircuit rt blk asmAcc consts w includeContainerRec with
+    | none => none
+    | some p => verifyModelWitnessesCircuit rt blk p.1 p.2 rest includeContainerRec
+
+/-- Collect owner blocks of `.iPrj`/`.cPrj`/`.rPrj` records in `addrs` (`Model.lean` `brefBlocks`/`irefBlocks`). -/
+def collectProjOwnerBlocksCircuit (consts : ConstTrie) (acc : AddrNatTrie) :
+    List DigestWords → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | a :: rest =>
+    match loadConstForWitCircuit consts a with
+    | none => none
+    | some pLC =>
+      let acc' := match pLC.1.c.info with
+        | .iPrj _ pb => addrSetInsert acc pb
+        | .cPrj _ _ pb => addrSetInsert acc pb
+        | .rPrj _ pb => addrSetInsert acc pb
+        | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => acc
+      collectProjOwnerBlocksCircuit pLC.2 acc' rest
+
+def collectWitnessContainerRefBlocksCircuit (blk : DigestWords)
+    (consts : ConstTrie) (acc : AddrNatTrie) :
+    List ModelWitness → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | w :: rest =>
+    match w with
+    | .containerRec _ steps =>
+      match walkModelDepPathCircuit consts blk steps with
+      | none => none
+      | some pWalk =>
+        match loadConstForWitCircuit pWalk.2 pWalk.1 with
+        | none => none
+        | some pIB =>
+          let ibRefsTree := buildIdxDigestTree pIB.1.c.refs
+          match resolveRefAddrsTree ibRefsTree (constUsedRefsOf pIB.1) with
+          | none => none
+          | some ibDeps =>
+            match collectProjOwnerBlocksCircuit pIB.2 acc ibDeps with
+            | none => none
+            | some pRB => collectWitnessContainerRefBlocksCircuit blk pRB.2 pRB.1 rest
+    | .basisRole _ | .depPath _ _ | .memberProj .. =>
+      collectWitnessContainerRefBlocksCircuit blk consts acc rest
+
+/-- True iff no address in `addrs` appears in `s` (strict first-order F52-Ch7 disjointness guard). -/
+def addrListDisjointFrom (s : AddrNatTrie) : List DigestWords → Bool
+  | [] => true
+  | a :: rest =>
+    match addrSetContains s a with
+    | true => false
+    | false => addrListDisjointFrom s rest
+
+/-- Verify that every dependency `d` in `addrs` lies in `allowedRefs ∪ newAdvSet ∪ ownerInAdvice ∪ refBlocks`
+(closes the F52-Ch7 2-hop non-`asmSet` trampoline bypass in O(1) per dep). -/
+def checkAdviceRefListCircuit (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | d :: rest =>
+    match addrSetContains allowedRefs d || addrSetContains newAdvSet d with
+    | true => checkAdviceRefListCircuit allowedRefs refBlocks newAdvSet consts rest
+    | false =>
+      match loadConstForWitCircuit consts d with
+      | none => none
+      | some pD =>
+        match ownerInAdvice newAdvSet pD.1.c.info with
+        | true => checkAdviceRefListCircuit allowedRefs refBlocks newAdvSet pD.2 rest
+        | false =>
+          let inRefBlk : Bool := match pD.1.c.info with
+            | .iPrj _ pb => addrSetContains refBlocks pb
+            | .cPrj _ _ pb => addrSetContains refBlocks pb
+            | .rPrj _ _ | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => false
+          match inRefBlk with
+          | true => checkAdviceRefListCircuit allowedRefs refBlocks newAdvSet pD.2 rest
+          | false => none
+
+def checkAdviceAddrsClosureCircuit (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match loadConstForWitCircuit consts a with
+    | none => none
+    | some pA =>
+      let aLC := pA.1
+      match wConstIsUnsafe aLC.c with
+      | true => none
+      | false =>
+        let refsTree := buildIdxDigestTree aLC.c.refs
+        match resolveRefAddrsTree refsTree (constUsedRefsOf aLC) with
+        | none => none
+        | some cDeps =>
+          let allDeps := match wConstOwnerBlock? aLC.c.info with
+            | some ob => ob :: cDeps
+            | none => cDeps
+          match checkAdviceRefListCircuit allowedRefs refBlocks newAdvSet pA.2 allDeps with
+          | none => none
+          | some consts1 =>
+            checkAdviceAddrsClosureCircuit allowedRefs refBlocks newAdvSet consts1 rest
+
 /-- Check whether inductive `muts` block `blockAddr` takes the modeled route; if so,
-read untrusted channel-7 advice, authenticate its `recBlock`, install `auxKey ... .model`/`.iota`
-key overrides into `st.modelKeys`, record `blockAddr ↦ recBlock` in `st.modelRecBlocks`, and
-return worklist items to collect `recBlock`'s deps and all advice records before `.exit blockAddr`. -/
-def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv) :
-    ModelAdviceStep :=
+reject inline `.recr` (F51), read untrusted channel-7 advice, authenticate its `recBlock`,
+verify `W[nW]` witnesses and enforce owned advice `asmSet`-closure defense-in-depth (F52-Ch7),
+install `auxKey ... .model`/`.iota` key overrides into `st.modelKeys`, record
+`blockAddr ↦ recBlock` in `st.modelRecBlocks`, and return worklist items to collect
+`recBlock`'s deps and all advice records before `.exit blockAddr`. -/
+def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
+    (asmSet : AddrNatTrie := .empty) : ModelAdviceStep :=
   let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
   match constTrieLookup st.consts blockAddr with
   | none => fail
@@ -8760,92 +9861,132 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
       | none => fail
       | some false => { ok := true, st := st, nextWork := [] }
       | some true =>
-        let payloadBytes := ioReadChannelWords 7 blockAddr
-        match payloadBytes with
-        | .nil => fail
-        | .cons _ _ =>
-          let pHead := parseModelPayloadHead payloadBytes
-          match pHead.ok with
-          | false => fail
-          | true =>
-            let recBlock := pHead.recBlock
-            let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
-              match constTrieLookup st.consts recBlock with
-              | some existing =>
-                let rRefInfo := match existing.refsExact with
-                  | true => existing.usedRefs
-                  | false => usedRefIdxsOfWConst existing.c
-                let rRefsTree := buildIdxDigestTree existing.c.refs
-                match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                | none => none
-                | some rcDeps =>
-                  let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                  some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-              | none =>
-                let recBytes := ioReadAuthChannel 2 recBlock
-                match parseWConstantWithRefs recBytes with
-                | none => none
-                | some recPC =>
-                  let recC := recPC.c
-                  match wConstIsUnsafe recC with
-                  | true => none
-                  | false =>
-                    let rRefInfo := recPC.usedRefs
-                    let rRefsTree := buildIdxDigestTree recC.refs
-                    match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                    | none => none
-                    | some rcDeps =>
-                      match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+        match !wMutConstsNoDefn ms || mutsHasRecr ms with
+        | true => fail
+        | false =>
+          let payloadBytes := ioReadChannelWords 7 blockAddr
+          match payloadBytes with
+          | .nil => fail
+          | .cons _ _ =>
+            let pHead := parseModelPayloadHead payloadBytes
+            match pHead.ok with
+            | false => fail
+            | true =>
+              let recBlock := pHead.recBlock
+              let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
+                match constTrieLookup st.consts recBlock with
+                | some existing =>
+                  let rRefInfo := match existing.refsExact with
+                    | true => existing.usedRefs
+                    | false => usedRefIdxsOfWConst existing.c
+                  let rRefsTree := buildIdxDigestTree existing.c.refs
+                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+                  | none => none
+                  | some rcDeps =>
+                    let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                    some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+                | none =>
+                  let recBytes := ioReadAuthChannel 2 recBlock
+                  match parseWConstantWithRefs recBytes with
+                  | none => none
+                  | some recPC =>
+                    let recC := recPC.c
+                    match wConstIsUnsafe recC with
+                    | true => none
+                    | false =>
+                      let rRefInfo := recPC.usedRefs
+                      let rRefsTree := buildIdxDigestTree recC.refs
+                      match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
                       | none => none
-                      | some rbDeps =>
-                        match loadBlobsCircuit rbDeps st.blobs with
+                      | some rcDeps =>
+                        match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
                         | none => none
-                        | some blobs' =>
-                          let recLC : LoadedConst :=
-                            { addr := recBlock, c := recC, hintTag := 0,
-                              usedRefs := rRefInfo, refsExact := true }
-                          let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                          let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                          some (recC, st1, listAppendDigestWords rcDeps rImpl)
-            match recLoad with
-            | none => fail
-            | some (recC, st1, recDeps) =>
-              match findFirstIndc 0 ms with
+                        | some rbDeps =>
+                          match loadBlobsCircuit rbDeps st.blobs with
+                          | none => none
+                          | some blobs' =>
+                            let recLC : LoadedConst :=
+                              { addr := recBlock, c := recC, hintTag := 0,
+                                usedRefs := rRefInfo, refsExact := true }
+                            let st1 := recordLoadedConst recLC { st with blobs := blobs' }
+                            let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                            some (recC, st1, listAppendDigestWords rcDeps rImpl)
+              match recLoad with
               | none => fail
-              | some (_, firstInd) =>
-                let indLvls := firstInd.lvls
-                match collectRecBlockMetaCircuit rt recBlock indLvls recC with
+              | some (recC, st1, recDeps) =>
+                let blkRefsTree := buildIdxDigestTree lc.c.refs
+                match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
                 | none => fail
-                | some recMetas =>
-                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysCircuit rt blockAddr 0 ms
-                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                    recMetas.length (sumModelRecRules recMetas) pHead.tail
-                  match pTail.ok with
+                | some blkDeps =>
+                  let advDisjoint : Bool :=
+                    match addrNatTrieIsEmpty asmSet with
+                    | true => true
+                    | false => addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                  match advDisjoint with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
-                    | none => fail
-                    | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                  let allowed0 :=
+                    addrSetInsertList
+                      (addrSetInsert
+                        (insertBlockIndCtorProjsCircuit blockAddr 0
+                          (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
+                        recBlock)
+                      pHead.advice
+                  match verifyModelWitnessesCircuit rt blockAddr allowed0 st1.consts pHead.witnesses true with
+                  | none => fail
+                  | some pWit =>
+                    let closureOk : Bool :=
+                      match addrNatTrieIsEmpty asmSet with
+                      | true => true
+                      | false =>
+                        let newAdvSet := addrSetInsertList st1.adviceSet pHead.advice
+                        match collectProjOwnerBlocksCircuit pWit.2 .empty blkDeps with
+                        | none => false
+                        | some pRB0 =>
+                          match collectWitnessContainerRefBlocksCircuit blockAddr pRB0.2 pRB0.1 pHead.witnesses with
+                          | none => false
+                          | some pRB1 =>
+                            (checkAdviceAddrsClosureCircuit pWit.1 pRB1.1 newAdvSet pRB1.2
+                              (recBlock :: pHead.advice)).isSome
+                    match closureOk with
+                    | false => fail
+                    | true =>
+                      match findFirstIndc 0 ms with
                       | none => fail
-                      | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                      | some (_, firstInd) =>
+                        let indLvls := firstInd.lvls
+                        match collectRecBlockMetaCircuit rt recBlock indLvls recC with
                         | none => fail
-                        | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
-                          | none => fail
-                          | some mk4 =>
-                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
-                            let st2 : LoadedEnv :=
-                              { st1 with
-                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := match roleSafe with
-                                  | true => mk4
-                                  | false => st1.modelKeys
-                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                              (mkWorkItems false pHead.advice)
-                            { ok := roleSafe, st := st2, nextWork := nextW }
+                        | some recMetas =>
+                          let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysCircuit rt blockAddr 0 ms
+                          let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                            recMetas.length (sumModelRecRules recMetas) pHead.tail
+                          match pTail.ok with
+                          | false => fail
+                          | true =>
+                            match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                            | none => fail
+                            | some mk1 =>
+                              match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                              | none => fail
+                              | some mk2 =>
+                                match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                                | none => fail
+                                | some mk3 =>
+                                  match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                                  | none => fail
+                                  | some mk4 =>
+                                    let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
+                                    let st2 : LoadedEnv :=
+                                      { st1 with
+                                        adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                        modelKeys := match roleSafe with
+                                          | true => mk4
+                                          | false => st1.modelKeys
+                                        modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                                    let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                                      (mkWorkItems false pHead.advice)
+                                    { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 /-- Monomorphic result of loading/expanding one DFS node in `collectCircuitFuel`. -/
@@ -8917,7 +10058,7 @@ def collectOwnedSetEnvCircuitFuel (rt : WRoleTable) (strictOwned : Bool)
   | fuel + 1, item :: todo, ownedSet, st =>
     match item with
     | .checkModel addr =>
-      let mStep := loadModelAdviceCircuit rt addr st
+      let mStep := loadModelAdviceCircuit rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -9011,33 +10152,6 @@ def collectOwnedSetEnvCircuitFuel (rt : WRoleTable) (strictOwned : Bool)
                         collectOwnedSetEnvCircuitFuel rt strictOwned asmSet origOwnedSet fuel
                           nextTodo (addrSetInsert ownedSet addr) st2
 
-/-- Load `blockAddr` from channel 2 into `st.consts` cache if not already present (zero
-duplicate IO when cached; does NOT push `blockAddr` to `st.order`). -/
-def loadBlockCachedCircuit (st : LoadedEnv) (blockAddr : DigestWords) :
-    Option (WConstant × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | some existing => some (existing.c, st)
-  | none =>
-    let blkBytes := ioReadAuthChannel 2 blockAddr
-    match parseWConstantWithRefs blkBytes with
-    | none => none
-    | some pc =>
-      some (pc.c,
-        recordLoadedConst
-          { addr := blockAddr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact } st)
-
-/-- Fail-closed preload of candidate nested-container refs into `st.consts` so 1-inductive
-nested checks see every `.iPrj` container target even under Channel-8 lazy skipping. -/
-def preloadBlockRefsCircuit (st : LoadedEnv) : List DigestWords → Option LoadedEnv
-  | [] => some st
-  | a :: rest =>
-    match constTrieLookup st.consts a with
-    | some _ => preloadBlockRefsCircuit st rest
-    | none =>
-      match loadBlockCachedCircuit st a with
-      | some p => preloadBlockRefsCircuit p.2 rest
-      | none => none
-
 /-- Resolve `.recur j` (`j ≠ selfIdx`) indices inside a `.muts` block to sibling projection
 addresses (for lazy single-member assumed `.dPrj` collection). -/
 def resolveRecurSiblingAddrsCircuit (blockAddr : DigestWords) (selfIdx : Nat)
@@ -9110,16 +10224,22 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
   | true => fail
   | false =>
   match c.info with
-  | .quot _ =>
-    let eqDeps := lookupRoleListAddrs rt [.eq]
-    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
-      nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
-  | .axio _ =>
-    match isQuotSoundKey (keyOfAddr rt addr) with
+  | .quot q =>
+    match verifyAssumedQuotPin rt addr c q with
+    | false => fail
     | true =>
       let eqDeps := lookupRoleListAddrs rt [.eq]
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
         nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
+  | .axio a =>
+    match isQuotSoundKey (keyOfAddr rt addr) with
+    | true =>
+      match verifyAssumedQuotSoundPin rt addr c a with
+      | false => fail
+      | true =>
+        let eqDeps := lookupRoleListAddrs rt [.eq]
+        { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+          nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
     | false =>
       let refInfo := match pc.refsExact with
         | true => pc.usedRefs
@@ -9176,14 +10296,21 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
             { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
               nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
           | true =>
-            match nthMutConst? idx ms with
-            | some (.recr r) =>
-              let rawTree := buildRawWExprTree blkC.sharing
-              let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
-              let fs := collectWRecFollowShare rawTree fs0 r
-              finishAssumedRefsCircuit rt addr c alreadyCached fs.refs blkC.refs [blockAddr] st0 todo
-                (some fs.visitedShare)
-            | some (.indc _) | some (.defn _) | none => fail
+            match Nat.beq (mutsIndcCount ms) 1 with
+            | false => fail
+            | true =>
+              match blockIsModeledWithPreloadCircuit st0 blockAddr with
+              | none => fail
+              | some (true, _) => fail
+              | some (false, st1) =>
+                match nthMutConst? idx ms with
+                | some (.recr r) =>
+                  let rawTree := buildRawWExprTree blkC.sharing
+                  let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
+                  let fs := collectWRecFollowShare rawTree fs0 r
+                  finishAssumedRefsCircuit rt addr c alreadyCached fs.refs blkC.refs [blockAddr] st1 todo
+                    (some fs.visitedShare)
+                | some (.indc _) | some (.defn _) | none => fail
         | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
             nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
@@ -9262,8 +10389,11 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
       | some (firstPos, firstInd) =>
         let firstKey := keyOfAddr rt (mutMemberProjAddrCircuit addr firstPos (.indc firstInd))
         match basisKindOfKey? firstKey with
-        | some _ =>
-          { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
+        | some bk =>
+          match isCanonicalBasisMutsBlockCircuit rt bk addr c ms with
+          | false => fail
+          | true =>
+            { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
         | none =>
           let stPreOpt : Option LoadedEnv :=
             match Nat.beq (mutsIndcCount ms) 1 with
@@ -9295,11 +10425,17 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
         | true => pc.usedRefs
         | false => usedRefIdxsOfWConst c
       finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
-  | .recr _ =>
-    let refInfo := match pc.refsExact with
-      | true => pc.usedRefs
-      | false => usedRefIdxsOfWConst c
-    finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
+  | .recr r =>
+    let basisOk := match basisKindOfRoleAddr? rt addr with
+      | some bk => verifyBasisStandaloneRecPin rt bk addr c r
+      | none => true
+    match basisOk with
+    | false => fail
+    | true =>
+      let refInfo := match pc.refsExact with
+        | true => pc.usedRefs
+        | false => usedRefIdxsOfWConst c
+      finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
 
 /-- Expand one **owned** DFS node in the circuit:
 enforces `!wConstIsUnsafe`, reuses 1-pass `pc.usedRefs` (zero post-parse `collectWExprRefsFuel`),
@@ -9380,7 +10516,7 @@ def collectCircuitFuel (rt : WRoleTable) (useAssumed strictOwned useAsmSkipHint 
                     order := addr :: st.order,
                     assumedSet := assumed' }
     | .checkModel addr =>
-      let mStep := loadModelAdviceCircuit rt addr st
+      let mStep := loadModelAdviceCircuit rt addr st asmSet
       match mStep.ok with
       | false => none
       | true =>
@@ -9458,97 +10594,6 @@ def collectCircuitFuel (rt : WRoleTable) (useAssumed strictOwned useAsmSkipHint 
                 | true =>
                   collectCircuitFuel rt useAssumed strictOwned useAsmSkipHint asmSet ownedSet fuel
                     step.nextTodo visiting' step.st
-
-/-- Extract the last binder domain of a `.all`-telescope (unsharing `.share` via `sharing`). -/
-def wLastAllDomFuel (sharing : List WExpr) : Nat → WExpr → Option WExpr
-  | 0, _ => none
-  | fuel + 1, e =>
-    match e with
-    | .share i =>
-      match nthWExpr? sharing i with
-      | some se => wLastAllDomFuel sharing fuel se
-      | none => none
-    | .all dom body =>
-      match wUnshareFuel sharing (Nat.succ sharing.length) body with
-      | .all _ _ => wLastAllDomFuel sharing fuel body
-      | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
-      | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => some dom
-    | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
-    | .app .. | .lam .. | .letE .. | .letTail .. => none
-
-/-- Extract the inductive `.iPrj` address from a recursor's first motive carrier
-(mirrors `rec_family_block`, handling both primary and nested-auxiliary recursors). -/
-def wRecFirstMotiveIndAddr? (c : WConstant) (r : WRec) : Option DigestWords :=
-  let uf := Nat.succ c.sharing.length
-  match wStripAllFuel c.sharing uf r.params r.typ with
-  | none => none
-  | some stripped =>
-    match stripped with
-    | .all mdom _ =>
-      match wLastAllDomFuel c.sharing (Nat.add 64 uf) mdom with
-      | none => none
-      | some carrier =>
-        match wAppHeadFuel c.sharing (Nat.add 64 uf) carrier with
-        | .ref idx _ => nthDigestWords? c.refs idx
-        | .sort _ | .var _ | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
-        | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => none
-    | .sort _ | .var _ | .ref .. | .recur .. | .prj .. | .prjTail .. | .str _ | .nat _
-    | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => none
-
-/-- Load an authenticated constant record for Channel-7 witness verification, ensuring `.thm`/`.opaq`
-records are never served with a skipped value from `parseWConstantAssumedWithRefs`. -/
-def loadConstForWitCircuit (consts : ConstTrie) (addr : DigestWords) :
-    Option (LoadedConst × ConstTrie) :=
-  match constTrieLookup consts addr with
-  | some lc =>
-    match wConstIsNonDefnDefn lc.c.info with
-    | false => some (lc, consts)
-    | true =>
-      let bs := ioReadAuthChannel 2 addr
-      match parseWConstantWithRefs bs with
-      | none => none
-      | some pc =>
-        let lcFull : LoadedConst :=
-          { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-        some (lcFull, constTrieInsert consts addr lcFull)
-  | none =>
-    let bs := ioReadAuthChannel 2 addr
-    match parseWConstantWithRefs bs with
-    | none => none
-    | some pc =>
-      let lc : LoadedConst :=
-        { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-      some (lc, constTrieInsert consts addr lc)
-
-/-- Fail-closed modeled check for `blockAddr` in `st.consts` (preloading candidate
-nested-container refs for 1-inductive blocks and failing closed if any container ref cannot be loaded). -/
-def blockIsModeledWithPreloadCircuit (st : LoadedEnv) (blockAddr : DigestWords) :
-    Option (Bool × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | none => none
-  | some lc =>
-    match lc.c.info with
-    | .muts ms =>
-      match mutsHasIndc ms with
-      | false => some (false, st)
-      | true =>
-        match Nat.ble 2 (mutsIndcCount ms) with
-        | true => some (true, st)
-        | false =>
-          match Nat.beq (mutsIndcCount ms) 1 with
-          | false => some (false, st)
-          | true =>
-            match collectNestedContainerRefsCircuit blockAddr lc.c ms with
-            | none => none
-            | some candRefs =>
-              match preloadBlockRefsCircuit st candRefs with
-              | none => none
-              | some st1 =>
-                match blockIsModeledCircuit st1 blockAddr lc.c ms with
-                | none => none
-                | some b => some (b, st1)
-    | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-      some (false, st)
 
 /-- Check whether projection target `(tAddr, fidx, dLvls)` points to a modeled, eligible, assumed
 1-ctor structure block not yet in `acc`. Fails closed (`none`) if candidate container preload fails. -/
@@ -9670,193 +10715,6 @@ def findAssumedModeledMajorsCircuit (_rt : WRoleTable) :
                 findAssumedModeledMajorsCircuit _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
         | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
           findAssumedModeledMajorsCircuit _rt st rest acc accList found
-
-/-- Walk a dependency path (`steps`) starting at `cur` through authenticated constant records
-(`step = 0` follows a projection's owner block; `step = j + 1` follows used constant ref `j`). -/
-def walkModelDepPathAuxCircuit (consts : ConstTrie) (cur : DigestWords) :
-    List Nat → Option (DigestWords × ConstTrie)
-  | [] => some (cur, consts)
-  | step :: rest =>
-    match loadConstForWitCircuit consts cur with
-    | none => none
-    | some pLC =>
-      let lc := pLC.1
-      let consts1 := pLC.2
-      match Nat.beq step 0 with
-      | true =>
-        match wConstOwnerBlock? lc.c.info with
-        | none => none
-        | some b => walkModelDepPathAuxCircuit consts1 b rest
-      | false =>
-        let refIdx := Nat.sub step 1
-        match natListContains refIdx (constUsedRefsOf lc) with
-        | false => none
-        | true =>
-          match nthDigestWords? lc.c.refs refIdx with
-          | none => none
-          | some next => walkModelDepPathAuxCircuit consts1 next rest
-
-def walkModelDepPathCircuit (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) :
-    Option (DigestWords × ConstTrie) :=
-  match steps with
-  | [] => none
-  | _ :: _ => walkModelDepPathAuxCircuit consts blk steps
-
-/-- Verify that recursor `r` in constant `rc` has family block `iblock` (checking first motive
-carrier, with major-premise fallback). -/
-def recMatchesBlockCircuit (consts : ConstTrie) (rc : WConstant) (r : WRec)
-    (iblock : DigestWords) : Option ConstTrie :=
-  let candOpt := match wRecFirstMotiveIndAddr? rc r with
-    | some a => some a
-    | none => wRecMajorIndAddr? rc r
-  match candOpt with
-  | none => none
-  | some iPrjAddr =>
-    match loadConstForWitCircuit consts iPrjAddr with
-    | none => none
-    | some pM =>
-      match pM.1.c.info with
-      | .iPrj _ mBlk =>
-        match digestWordsEq mBlk iblock with
-        | true => some pM.2
-        | false => none
-      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
-
-/-- Cryptographically verify one Channel-7 `W[nW]` witness for a promoted assumed modeled block `blk`,
-extending `asmAcc` strictly with authenticated basis roles or records proven reachable in `blk`'s
-authenticated dependency closure (standalone container recursors stay outside `asmAcc` so `D2′`
-or a subsequent promotion round kernel-checks them via unmodified `IxCK`). -/
-def verifyOneModelWitnessCircuit (rt : WRoleTable) (blk : DigestWords)
-    (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | .basisRole x =>
-    match addrIsModelBasisRole rt x with
-    | false => none
-    | true =>
-      match loadConstForWitCircuit consts x with
-      | none => none
-      | some pX =>
-        let asm1 := addrSetInsert asmAcc x
-        match wConstOwnerBlock? pX.1.c.info with
-        | some b => some (addrSetInsert asm1 b, pX.2)
-        | none => some (asm1, pX.2)
-  | .depPath x steps =>
-    match walkModelDepPathCircuit consts blk steps with
-    | none => none
-    | some pWalk =>
-      match digestWordsEq pWalk.1 x with
-      | false => none
-      | true =>
-        match loadConstForWitCircuit pWalk.2 x with
-        | none => none
-        | some pX =>
-          let info := pX.1.c.info
-          match wConstInfoIsMuts info with
-          | true => none
-          | false =>
-            match wConstOwnerBlock? info with
-            | none => some (addrSetInsert asmAcc x, pX.2)
-            | some b =>
-              match loadConstForWitCircuit pX.2 b with
-              | none => none
-              | some pB =>
-                match wConstIsValidProjInBlock info pB.1.c with
-                | false => none
-                | true => some (addrSetInsert (addrSetInsert asmAcc x) b, pB.2)
-  | .containerRec x steps =>
-    match walkModelDepPathCircuit consts blk steps with
-    | none => none
-    | some pWalk =>
-      let iblock := pWalk.1
-      match loadConstForWitCircuit pWalk.2 iblock with
-      | none => none
-      | some pIB =>
-        let ibLC := pIB.1
-        match ibLC.c.info with
-        | .muts ms =>
-          match mutsHasIndc ms with
-          | false => none
-          | true =>
-            match loadConstForWitCircuit pIB.2 x with
-            | none => none
-            | some pX =>
-              let xLC := pX.1
-              match wConstIsUnsafe xLC.c with
-              | true => none
-              | false =>
-                let ibRefsTree := buildIdxDigestTree ibLC.c.refs
-                match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
-                | none => none
-                | some ibDeps =>
-                  let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
-                  let asmWithProjs := insertBlockIndCtorProjsCircuit iblock 0 asmBase ms
-                  match xLC.c.info with
-                  | .rPrj idx rBlk =>
-                    match digestWordsEq rBlk iblock with
-                    | true =>
-                      match nthMutConst? idx ms with
-                      | some (.recr _) => some (addrSetInsert asmWithProjs x, pX.2)
-                      | some (.indc _) | some (.defn _) | none => none
-                    | false =>
-                      match loadConstForWitCircuit pX.2 rBlk with
-                      | none => none
-                      | some pRB =>
-                        match wConstIsUnsafe pRB.1.c with
-                        | true => none
-                        | false =>
-                          match pRB.1.c.info with
-                          | .muts rms =>
-                            match nthMutConst? idx rms with
-                            | some (.recr r) =>
-                              match recMatchesBlockCircuit pRB.2 pRB.1.c r iblock with
-                              | some consts' => some (asmWithProjs, consts')
-                              | none => none
-                            | some (.indc _) | some (.defn _) | none => none
-                          | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-                            none
-                  | .recr r =>
-                    match recMatchesBlockCircuit pX.2 xLC.c r iblock with
-                    | some consts' => some (asmWithProjs, consts')
-                    | none => none
-                  | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
-        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
-  | .memberProj x steps idx c1 =>
-    match walkModelDepPathCircuit consts blk steps with
-    | none => none
-    | some pWalk =>
-      let iblock := pWalk.1
-      match loadConstForWitCircuit pWalk.2 iblock with
-      | none => none
-      | some pIB =>
-        match pIB.1.c.info with
-        | .muts ms =>
-          match nthMutIndc? idx ms with
-          | none => none
-          | some ind =>
-            let expectedOpt : Option DigestWords :=
-              match Nat.beq c1 0 with
-              | true => some (mutMemberProjAddrCircuit iblock idx (.indc ind))
-              | false =>
-                let cidx := Nat.sub c1 1
-                match wCtorsHasCidx cidx ind.ctors with
-                | true => some (mutCtorProjAddrCircuit iblock idx cidx)
-                | false => none
-            match expectedOpt with
-            | none => none
-            | some expected =>
-              match digestWordsEq expected x with
-              | false => none
-              | true => some (addrSetInsert (addrSetInsert asmAcc x) iblock, pIB.2)
-        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
-
-def verifyModelWitnessesCircuit (rt : WRoleTable) (blk : DigestWords)
-    (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    List ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | [] => some (asmAcc, consts)
-  | w :: rest =>
-    match verifyOneModelWitnessCircuit rt blk asmAcc consts w with
-    | none => none
-    | some p => verifyModelWitnessesCircuit rt blk p.1 p.2 rest
 
 /-- Verify one promoted assumed modeled block `blk`: add its authenticated `cDeps` and all
 cryptographically verified Channel-7 `W[nW]` witnesses to `asmAcc`. -/
@@ -10664,16 +11522,75 @@ def checkBindingRoleExactTysLoopFO (ctx : FinalEnv .anon) : Nat → Nat → Bool
     | false => false
     | true => checkBindingRoleExactTysLoopFO ctx (Nat.succ idx) n
 
-/-- Strictly first-order twin of `PrimEqnsBridge.checkBindingRoleShapesMinFinal` (`B2-6` / `#2920`):
-validates `eqReflName`, all 15 `Nat` ops, `Bool` ctor types, `Iff`/`Nonempty` pins, and
-`RoleExactTy` across all 44 equation/anchor roles (`59..102`). -/
+/-- **F43 (7th conjunct of `checkBindingRoleShapesFO`):** validate standard axioms (`56, 57`),
+absence of inert roles (`58, 103..107`), and exact shapes/anchor pins of `True` (`18`),
+`True.intro` (`19`), `And` (`20`), `And.intro` (`21`), `And.rec` (`22`), `Bool.rec` (`7`). -/
+def checkBindingAnchorsFinalFO (ctx : FinalEnv .anon) : Bool :=
+  let okPropext := match finalFind? ctx.trie propextName with
+    | some ci =>
+      match ci with
+      | .axiomInfo cv => stdAxiomOkIdx ctx.trie 0 cv && (anchorMismatch?FO cv).isNone
+      | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okChoice := match finalFind? ctx.trie choiceName with
+    | some ci =>
+      match ci with
+      | .axiomInfo cv => stdAxiomOkIdx ctx.trie 0 cv && (anchorMismatch?FO cv).isNone
+      | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okInert :=
+    (finalFind? ctx.trie sorryAxName).isNone &&
+    (finalFind? ctx.trie (roleKey .trustCompiler)).isNone &&
+    (finalFind? ctx.trie (roleKey .reduceBool)).isNone &&
+    (finalFind? ctx.trie (roleKey .reduceNat)).isNone &&
+    (finalFind? ctx.trie (roleKey .ofReduceBool)).isNone &&
+    (finalFind? ctx.trie (roleKey .ofReduceNat)).isNone
+  let okTrue := match finalFind? ctx.trie trueName with
+    | some ci =>
+      match ci with
+      | .indInfo cv _ => constantValMatchesPinFO cv trueCvA
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okTrueIntro := match finalFind? ctx.trie trueIntroName with
+    | some ci =>
+      match ci with
+      | .ctorInfo cv nP nF => Nat.beq nP 0 && Nat.beq nF 0 && constantValMatchesPinFO cv trueIntroCvA
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okAnd := match finalFind? ctx.trie (roleKey .and) with
+    | some ci =>
+      match ci with
+      | .indInfo cv _ => (anchorMismatch?FO cv).isNone
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okAndIntro := match finalFind? ctx.trie (roleKey .andIntro) with
+    | some ci =>
+      match ci with
+      | .ctorInfo cv nP nF => Nat.beq nP 2 && Nat.beq nF 2 && (anchorMismatch?FO cv).isNone
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .recInfo .. | .projInfo _ => false
+    | none => false
+  let okAndRec := match finalFind? ctx.trie (roleKey .andRec) with
+    | some ci =>
+      match ci with
+      | .recInfo cv mI rP _ => Nat.beq mI 4 && Nat.beq rP 4 && (anchorMismatch?FO cv).isNone
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .projInfo _ => false
+    | none => false
+  let okBoolRec := match finalFind? ctx.trie (roleKey .boolRec) with
+    | some ci =>
+      match ci with
+      | .recInfo cv mI rP _ => Nat.beq mI 3 && Nat.beq rP 3 && (anchorMismatch?FO cv).isNone
+      | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .projInfo _ => false
+    | none => false
+  okPropext && okChoice && okInert && okTrue && okTrueIntro && okAnd && okAndIntro && okAndRec && okBoolRec
+
 def checkBindingRoleShapesFO (ctx : FinalEnv .anon) : Bool :=
   (finalFind? ctx.trie eqReflName).isSome &&
   checkAllNatOpsStoredOkFO ctx &&
   checkBoolCtorsTypedFinalFO ctx &&
   checkIffPinnedFinalFO ctx &&
   checkNonemptyPinnedFinalFO ctx &&
-  checkBindingRoleExactTysLoopFO ctx 59 44
+  checkBindingRoleExactTysLoopFO ctx 59 44 &&
+  checkBindingAnchorsFinalFO ctx
 
 /-! ## Section 6: Circuit Verifiers for `Check`, `CheckEnv`, `Eval`, `Binding` & Unified `verifyClaimCircuit` -/
 
@@ -10723,8 +11640,24 @@ def checkTrailingEvalRootCircuit (validator : Nat) (rest : ByteList) : Bool :=
     | .nil => true
     | .cons _ _ => false
 
-/-- Check that a bound role `b` has the canonical Ixon constant kind (and matching basis owner
-block for all 19 `reservedBasisNames` roles plus non-basis recursor roles `7, 22, 25, 28`). -/
+/-- Verify `anchorMismatch?FO == none` directly on an Ixon constant's raw `(lvls, typ)` (`F43`). -/
+def verifyAnchorPinOnConst (rt : WRoleTable) (addr : DigestWords) (c : WConstant)
+    (lvls : Nat) (typ : WExpr) : Bool :=
+  let selfKey := keyOfAddr rt addr
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTreeWith rt .empty c.refs
+      recurKeysTree := idxKeyInsert .empty 0 selfKey
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs := .empty }
+  let rctx := mkRootConvCtx conv [] false 0 c.sharing
+  match (convertRootSlotCtx rctx 0 typ).toExpr? with
+  | none => false
+  | some tyE => (anchorMismatch?FO ⟨selfKey, levelParamsRange lvls, tyE⟩).isNone
+
+/-- Check that a bound role `b` has the canonical Ixon constant kind and pin across all
+19 `reservedBasisNames` roles, non-basis recursors (`7, 22, 25, 28`), anchor inductives/ctors
+(`18, 19, 20, 21`), standard axioms (`56, 57`), and inert roles (`58, 103..107`) (`F43` + `F57`). -/
 def roleBindingKindOkCircuit (rt : WRoleTable) (st : LoadedEnv) (b : WRoleBinding) : Bool :=
   let idx := b.roleIdx
   let isBasisInd := Nat.beq idx 0 || Nat.beq idx 8 || Nat.beq idx 11 || Nat.beq idx 14 || Nat.beq idx 16
@@ -10733,51 +11666,93 @@ def roleBindingKindOkCircuit (rt : WRoleTable) (st : LoadedEnv) (b : WRoleBindin
   let isOtherRec := Nat.beq idx 7 || Nat.beq idx 22 || Nat.beq idx 25 || Nat.beq idx 28
   let isBasisQuot := Nat.beq idx 32 || Nat.beq idx 33 || Nat.beq idx 34 || Nat.beq idx 35
   let isQuotSound := Nat.beq idx 36
-  if !(isBasisInd || isBasisCtor || isBasisRec || isOtherRec || isBasisQuot || isQuotSound) then true
+  let isAnchorInd := Nat.beq idx 18 || Nat.beq idx 20
+  let isAnchorCtor := Nat.beq idx 19 || Nat.beq idx 21
+  let isStdAxiom := Nat.beq idx 56 || Nat.beq idx 57
+  let isInertAxiom := Nat.beq idx 58 || Nat.beq idx 103 || Nat.beq idx 106 || Nat.beq idx 107
+  let isInertOpaque := Nat.beq idx 104 || Nat.beq idx 105
+  if !(isBasisInd || isBasisCtor || isBasisRec || isOtherRec || isBasisQuot || isQuotSound ||
+       isAnchorInd || isAnchorCtor || isStdAxiom || isInertAxiom || isInertOpaque) then true
   else
     match constTrieLookup st.consts b.addr with
     | none => false
     | some lc =>
       if isBasisInd then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .iPrj _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c false
-          | none => false
-        | _, _ => false
-      else if isBasisCtor then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .cPrj _ _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c false
-          | none => false
-        | _, _ => false
-      else if isBasisRec then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .rPrj _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c true
-          | none => false
-        | some bk, .recr r =>
-          match wRecMajorIndAddr? lc.c r with
-          | some indAddr =>
-            match basisKindOfRoleAddr? rt indAddr with
-            | some bk' => basisKindEq bk bk'
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .iPrj _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c false
             | none => false
-          | none => false
-        | _, _ => false
+          | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isBasisCtor then
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .cPrj _ _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c false
+            | none => false
+          | .defn _ | .recr _ | .axio _ | .quot _ | .iPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isBasisRec then
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .rPrj _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKindCircuit rt bk blk blkLC.c true
+            | none => false
+          | .recr r =>
+            match wRecMajorIndAddr? lc.c r with
+            | some indAddr =>
+              match basisKindOfRoleAddr? rt indAddr with
+              | some bk' => basisKindEq bk bk' && verifyBasisStandaloneRecPin rt bk b.addr lc.c r
+              | none => false
+            | none => false
+          | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else if isOtherRec then
         match lc.c.info with
         | .rPrj _ _ | .recr _ => true
-        | _ => false
+        | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else if isBasisQuot then
         match lc.c.info with
-        | .quot _ => true
-        | _ => false
+        | .quot q => verifyAssumedQuotPin rt b.addr lc.c q
+        | .defn _ | .recr _ | .axio _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isQuotSound then
+        match lc.c.info with
+        | .axio a => verifyAssumedQuotSoundPin rt b.addr lc.c a
+        | .quot q => verifyAssumedQuotPin rt b.addr lc.c q
+        | .defn _ | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isAnchorInd then
+        match lc.c.info with
+        | .iPrj _ _ => true
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isAnchorCtor then
+        match lc.c.info with
+        | .cPrj _ _ _ => true
+        | .defn _ | .recr _ | .axio _ | .quot _ | .iPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isStdAxiom then
+        match lc.c.info with
+        | .axio a => !a.isUnsafe
+        | .defn _ | .recr _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isInertAxiom then
+        match lc.c.info with
+        | .axio a => !a.isUnsafe && verifyAnchorPinOnConst rt b.addr lc.c a.lvls a.typ
+        | .defn _ | .recr _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else
         match lc.c.info with
-        | .axio _ | .quot _ => true
-        | _ => false
+        | .defn d =>
+          match d.kind with
+          | .opaq =>
+            match d.safety with
+            | .unsaf => false
+            | .safe | .part => verifyAnchorPinOnConst rt b.addr lc.c d.lvls d.typ
+          | .defn | .thm => false
+        | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
 
 def checkRoleBindingKindsCircuit (rt : WRoleTable) (st : LoadedEnv) : List WRoleBinding → Bool
   | [] => true
@@ -10795,51 +11770,93 @@ def roleBindingKindOk (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
   let isOtherRec := Nat.beq idx 7 || Nat.beq idx 22 || Nat.beq idx 25 || Nat.beq idx 28
   let isBasisQuot := Nat.beq idx 32 || Nat.beq idx 33 || Nat.beq idx 34 || Nat.beq idx 35
   let isQuotSound := Nat.beq idx 36
-  if !(isBasisInd || isBasisCtor || isBasisRec || isOtherRec || isBasisQuot || isQuotSound) then true
+  let isAnchorInd := Nat.beq idx 18 || Nat.beq idx 20
+  let isAnchorCtor := Nat.beq idx 19 || Nat.beq idx 21
+  let isStdAxiom := Nat.beq idx 56 || Nat.beq idx 57
+  let isInertAxiom := Nat.beq idx 58 || Nat.beq idx 103 || Nat.beq idx 106 || Nat.beq idx 107
+  let isInertOpaque := Nat.beq idx 104 || Nat.beq idx 105
+  if !(isBasisInd || isBasisCtor || isBasisRec || isOtherRec || isBasisQuot || isQuotSound ||
+       isAnchorInd || isAnchorCtor || isStdAxiom || isInertAxiom || isInertOpaque) then true
   else
     match constTrieLookup st.consts b.addr with
     | none => false
     | some lc =>
       if isBasisInd then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .iPrj _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c false
-          | none => false
-        | _, _ => false
-      else if isBasisCtor then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .cPrj _ _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c false
-          | none => false
-        | _, _ => false
-      else if isBasisRec then
-        match basisKindOfRoleIdx? idx, lc.c.info with
-        | some bk, .rPrj _ blk =>
-          match constTrieLookup st.consts blk with
-          | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c true
-          | none => false
-        | some bk, .recr r =>
-          match wRecMajorIndAddr? lc.c r with
-          | some indAddr =>
-            match basisKindOfRoleAddr? rt indAddr with
-            | some bk' => basisKindEq bk bk'
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .iPrj _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c false
             | none => false
-          | none => false
-        | _, _ => false
+          | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isBasisCtor then
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .cPrj _ _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c false
+            | none => false
+          | .defn _ | .recr _ | .axio _ | .quot _ | .iPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isBasisRec then
+        match basisKindOfRoleIdx? idx with
+        | none => false
+        | some bk =>
+          match lc.c.info with
+          | .rPrj _ blk =>
+            match constTrieLookup st.consts blk with
+            | some blkLC => basisBlockMatchesKind rt hashWordsFn bk blk blkLC.c true
+            | none => false
+          | .recr r =>
+            match wRecMajorIndAddr? lc.c r with
+            | some indAddr =>
+              match basisKindOfRoleAddr? rt indAddr with
+              | some bk' => basisKindEq bk bk' && verifyBasisStandaloneRecPin rt bk b.addr lc.c r
+              | none => false
+            | none => false
+          | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else if isOtherRec then
         match lc.c.info with
         | .rPrj _ _ | .recr _ => true
-        | _ => false
+        | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else if isBasisQuot then
         match lc.c.info with
-        | .quot _ => true
-        | _ => false
+        | .quot q => verifyAssumedQuotPin rt b.addr lc.c q
+        | .defn _ | .recr _ | .axio _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isQuotSound then
+        match lc.c.info with
+        | .axio a => verifyAssumedQuotSoundPin rt b.addr lc.c a
+        | .quot q => verifyAssumedQuotPin rt b.addr lc.c q
+        | .defn _ | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isAnchorInd then
+        match lc.c.info with
+        | .iPrj _ _ => true
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isAnchorCtor then
+        match lc.c.info with
+        | .cPrj _ _ _ => true
+        | .defn _ | .recr _ | .axio _ | .quot _ | .iPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      else if isStdAxiom then
+        match lc.c.info with
+        | .axio a => !a.isUnsafe
+        | .defn _ | .recr _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
+      else if isInertAxiom then
+        match lc.c.info with
+        | .axio a => !a.isUnsafe && verifyAnchorPinOnConst rt b.addr lc.c a.lvls a.typ
+        | .defn _ | .recr _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
       else
         match lc.c.info with
-        | .axio _ | .quot _ => true
-        | _ => false
+        | .defn d =>
+          match d.kind with
+          | .opaq =>
+            match d.safety with
+            | .unsaf => false
+            | .safe | .part => verifyAnchorPinOnConst rt b.addr lc.c d.lvls d.typ
+          | .defn | .thm => false
+        | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
 
 def checkRoleBindingKinds (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) : List WRoleBinding → Bool
@@ -11610,8 +12627,348 @@ def addrSetOfDigestList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
   | [] => acc
   | d :: rest => addrSetOfDigestList (addrSetInsert acc d) rest
 
+def loadBlockCachedPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (blockAddr : DigestWords) : Option (WConstant × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | some existing => some (existing.c, st)
+  | none =>
+    match storeLookupBytesWords blockAddr store.consts with
+    | none => none
+    | some blkBytes =>
+      if !digestWordsEq (hashWordsFn blkBytes) blockAddr then none
+      else match parseWConstantExact blkBytes with
+      | none => none
+      | some blkC =>
+        some (blkC, recordLoadedConst { addr := blockAddr, c := blkC, hintTag := 0 } st)
+
+def preloadBlockRefsPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) : List DigestWords → Option LoadedEnv
+  | [] => some st
+  | a :: rest =>
+    match constTrieLookup st.consts a with
+    | some _ => preloadBlockRefsPure store hashWordsFn st rest
+    | none =>
+      match loadBlockCachedPure store hashWordsFn st a with
+      | some p => preloadBlockRefsPure store hashWordsFn p.2 rest
+      | none => none
+
+/-- Host-store twin of `loadConstForWitCircuit`. -/
+def loadConstForWitPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (addr : DigestWords) : Option (LoadedConst × ConstTrie) :=
+  match constTrieLookup consts addr with
+  | some lc =>
+    match wConstIsNonDefnDefn lc.c.info with
+    | false => some (lc, consts)
+    | true =>
+      match storeLookupBytesWords addr store.consts with
+      | none => none
+      | some bs =>
+        if !digestWordsEq (hashWordsFn bs) addr then none
+        else match parseWConstantWithRefs bs with
+        | none => none
+        | some pc =>
+          let lcFull : LoadedConst :=
+            { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+          some (lcFull, constTrieInsert consts addr lcFull)
+  | none =>
+    match storeLookupBytesWords addr store.consts with
+    | none => none
+    | some bs =>
+      if !digestWordsEq (hashWordsFn bs) addr then none
+      else match parseWConstantWithRefs bs with
+      | none => none
+      | some pc =>
+        let lc : LoadedConst :=
+          { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+        some (lc, constTrieInsert consts addr lc)
+
+def preloadConstsForWitPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match constTrieLookup consts a with
+    | some _ => preloadConstsForWitPure store hashWordsFn consts rest
+    | none =>
+      match loadConstForWitPure store hashWordsFn consts a with
+      | none => none
+      | some p => preloadConstsForWitPure store hashWordsFn p.2 rest
+
+def blockIsModeledWithPreloadPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (blockAddr : DigestWords) : Option (Bool × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | none => none
+  | some lc =>
+    match lc.c.info with
+    | .muts ms =>
+      if !mutsHasIndc ms then some (false, st)
+      else if Nat.ble 2 (mutsIndcCount ms) then some (true, st)
+      else if !Nat.beq (mutsIndcCount ms) 1 then some (false, st)
+      else
+        match collectNestedContainerRefs hashWordsFn blockAddr lc.c ms with
+        | none => none
+        | some candRefs =>
+          match preloadBlockRefsPure store hashWordsFn st candRefs with
+          | none => none
+          | some st1 =>
+            match blockIsModeled hashWordsFn st1 blockAddr lc.c ms with
+            | none => none
+            | some b => some (b, st1)
+    | _ => some (false, st)
+
+def walkModelDepPathAuxPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (cur : DigestWords) : List Nat → Option (DigestWords × ConstTrie)
+  | [] => some (cur, consts)
+  | step :: rest =>
+    match loadConstForWitPure store hashWordsFn consts cur with
+    | none => none
+    | some (lc, consts1) =>
+      if Nat.beq step 0 then
+        match wConstOwnerBlock? lc.c.info with
+        | none => none
+        | some b => walkModelDepPathAuxPure store hashWordsFn consts1 b rest
+      else
+        let refIdx := Nat.sub step 1
+        if !natListContains refIdx (constUsedRefsOf lc) then none
+        else match nthDigestWords? lc.c.refs refIdx with
+        | none => none
+        | some next => walkModelDepPathAuxPure store hashWordsFn consts1 next rest
+
+def walkModelDepPathPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) : Option (DigestWords × ConstTrie) :=
+  match steps with
+  | [] => none
+  | _ :: _ => walkModelDepPathAuxPure store hashWordsFn consts blk steps
+
+def recMatchesBlockPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (rc : WConstant) (r : WRec) (iblock : DigestWords) : Option ConstTrie :=
+  let candOpt := match wRecFirstMotiveIndAddr? rc r with
+    | some a => some a
+    | none => wRecMajorIndAddr? rc r
+  match candOpt with
+  | none => none
+  | some iPrjAddr =>
+    match loadConstForWitPure store hashWordsFn consts iPrjAddr with
+    | none => none
+    | some (mLC, consts1) =>
+      match mLC.c.info with
+      | .iPrj _ mBlk => if digestWordsEq mBlk iblock then some consts1 else none
+      | _ => none
+
+def verifyOneModelWitnessPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (rt : WRoleTable) (blk : DigestWords) (asmAcc : AddrNatTrie) (consts : ConstTrie)
+    (w : ModelWitness) (includeContainerRec : Bool := false) : Option (AddrNatTrie × ConstTrie) :=
+  match w with
+  | .basisRole x =>
+    if !addrIsModelBasisRole rt x then none
+    else match loadConstForWitPure store hashWordsFn consts x with
+    | none => none
+    | some (xLC, consts1) =>
+      let asm1 := addrSetInsert asmAcc x
+      match wConstOwnerBlock? xLC.c.info with
+      | some b => some (addrSetInsert asm1 b, consts1)
+      | none => some (asm1, consts1)
+  | .depPath x steps =>
+    match walkModelDepPathPure store hashWordsFn consts blk steps with
+    | none => none
+    | some (stop, consts1) =>
+      if !digestWordsEq stop x then none
+      else match loadConstForWitPure store hashWordsFn consts1 x with
+      | none => none
+      | some (xLC, consts2) =>
+        let info := xLC.c.info
+        match wConstInfoIsMuts info with
+        | true => none
+        | false =>
+          match wConstOwnerBlock? info with
+          | none => some (addrSetInsert asmAcc x, consts2)
+          | some b =>
+            match loadConstForWitPure store hashWordsFn consts2 b with
+            | none => none
+            | some (bLC, consts3) =>
+              if !wConstIsValidProjInBlock info bLC.c then none
+              else some (addrSetInsert (addrSetInsert asmAcc x) b, consts3)
+  | .containerRec x steps =>
+    match walkModelDepPathPure store hashWordsFn consts blk steps with
+    | none => none
+    | some (iblock, consts1) =>
+      match loadConstForWitPure store hashWordsFn consts1 iblock with
+      | none => none
+      | some (ibLC, consts2) =>
+        match ibLC.c.info with
+        | .muts ms =>
+          if !(mutsHasIndc ms && wMutConstsNoDefn ms && Nat.beq (mutsIndcCount ms) 1) then none
+          else match collectNestedContainerRefs hashWordsFn iblock ibLC.c ms with
+          | none => none
+          | some candRefs =>
+            match preloadConstsForWitPure store hashWordsFn consts2 candRefs with
+            | none => none
+            | some constsPre =>
+              match blockIsModeled hashWordsFn { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+              | none => none
+              | some true => none
+              | some false =>
+                match loadConstForWitPure store hashWordsFn constsPre x with
+                | none => none
+                | some (xLC, consts3) =>
+                  if wConstIsUnsafe xLC.c then none
+                  else
+                    let ibRefsTree := buildIdxDigestTree ibLC.c.refs
+                    match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
+                    | none => none
+                    | some ibDeps =>
+                      let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
+                      let asmWithProjs := insertBlockIndCtorProjs hashWordsFn iblock 0 asmBase ms
+                      match xLC.c.info with
+                      | .rPrj idx rBlk =>
+                        if digestWordsEq rBlk iblock then
+                          match nthMutConst? idx ms with
+                          | some (.recr _) => some (addrSetInsert asmWithProjs x, consts3)
+                          | _ => none
+                        else match loadConstForWitPure store hashWordsFn consts3 rBlk with
+                        | none => none
+                        | some (rbLC, consts4) =>
+                          if wConstIsUnsafe rbLC.c then none
+                          else match rbLC.c.info with
+                          | .muts rms =>
+                            match nthMutConst? idx rms with
+                            | some (.recr r) =>
+                              match recMatchesBlockPure store hashWordsFn consts4 rbLC.c r iblock with
+                              | some consts' =>
+                                let asmOut := if includeContainerRec then
+                                  addrSetInsert (addrSetInsert asmWithProjs x) rBlk else asmWithProjs
+                                some (asmOut, consts')
+                              | none => none
+                            | _ => none
+                          | _ => none
+                      | .recr r =>
+                        match recMatchesBlockPure store hashWordsFn consts3 xLC.c r iblock with
+                        | some consts' =>
+                          let asmOut := if includeContainerRec then addrSetInsert asmWithProjs x else asmWithProjs
+                          some (asmOut, consts')
+                        | none => none
+                      | _ => none
+        | _ => none
+  | .memberProj x steps idx c1 =>
+    match walkModelDepPathPure store hashWordsFn consts blk steps with
+    | none => none
+    | some (iblock, consts1) =>
+      match loadConstForWitPure store hashWordsFn consts1 iblock with
+      | none => none
+      | some (ibLC, consts2) =>
+        match ibLC.c.info with
+        | .muts ms =>
+          match nthMutIndc? idx ms with
+          | none => none
+          | some ind =>
+            let expectedOpt : Option DigestWords :=
+              if Nat.beq c1 0 then some (mutMemberProjAddr hashWordsFn iblock idx (.indc ind))
+              else
+                let cidx := Nat.sub c1 1
+                if wCtorsHasCidx cidx ind.ctors then some (mutCtorProjAddr hashWordsFn iblock idx cidx)
+                else none
+            match expectedOpt with
+            | none => none
+            | some expected =>
+              if digestWordsEq expected x then some (addrSetInsert (addrSetInsert asmAcc x) iblock, consts2)
+              else none
+        | _ => none
+
+def verifyModelWitnessesPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (rt : WRoleTable) (blk : DigestWords) (asmAcc : AddrNatTrie) (consts : ConstTrie)
+    (ws : List ModelWitness) (includeContainerRec : Bool := false) :
+    Option (AddrNatTrie × ConstTrie) :=
+  match ws with
+  | [] => some (asmAcc, consts)
+  | w :: rest =>
+    match verifyOneModelWitnessPure store hashWordsFn rt blk asmAcc consts w includeContainerRec with
+    | none => none
+    | some p => verifyModelWitnessesPure store hashWordsFn rt blk p.1 p.2 rest includeContainerRec
+
+def collectProjOwnerBlocksPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (acc : AddrNatTrie) : List DigestWords → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | a :: rest =>
+    match loadConstForWitPure store hashWordsFn consts a with
+    | none => none
+    | some pLC =>
+      let acc' := match pLC.1.c.info with
+        | .iPrj _ pb => addrSetInsert acc pb
+        | .cPrj _ _ pb => addrSetInsert acc pb
+        | .rPrj _ pb => addrSetInsert acc pb
+        | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => acc
+      collectProjOwnerBlocksPure store hashWordsFn pLC.2 acc' rest
+
+def collectWitnessContainerRefBlocksPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (blk : DigestWords) (consts : ConstTrie) (acc : AddrNatTrie) :
+    List ModelWitness → Option (AddrNatTrie × ConstTrie)
+  | [] => some (acc, consts)
+  | w :: rest =>
+    match w with
+    | .containerRec _ steps =>
+      match walkModelDepPathPure store hashWordsFn consts blk steps with
+      | none => none
+      | some pWalk =>
+        match loadConstForWitPure store hashWordsFn pWalk.2 pWalk.1 with
+        | none => none
+        | some pIB =>
+          let ibRefsTree := buildIdxDigestTree pIB.1.c.refs
+          match resolveRefAddrsTree ibRefsTree (constUsedRefsOf pIB.1) with
+          | none => none
+          | some ibDeps =>
+            match collectProjOwnerBlocksPure store hashWordsFn pIB.2 acc ibDeps with
+            | none => none
+            | some pRB => collectWitnessContainerRefBlocksPure store hashWordsFn blk pRB.2 pRB.1 rest
+    | .basisRole _ | .depPath _ _ | .memberProj .. =>
+      collectWitnessContainerRefBlocksPure store hashWordsFn blk consts acc rest
+
+def checkAdviceRefListPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | d :: rest =>
+    if addrSetContains allowedRefs d || addrSetContains newAdvSet d then
+      checkAdviceRefListPure store hashWordsFn allowedRefs refBlocks newAdvSet consts rest
+    else
+      match loadConstForWitPure store hashWordsFn consts d with
+      | none => none
+      | some pD =>
+        if ownerInAdvice newAdvSet pD.1.c.info then
+          checkAdviceRefListPure store hashWordsFn allowedRefs refBlocks newAdvSet pD.2 rest
+        else
+          let inRefBlk : Bool := match pD.1.c.info with
+            | .iPrj _ pb => addrSetContains refBlocks pb
+            | .cPrj _ _ pb => addrSetContains refBlocks pb
+            | .rPrj _ _ | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => false
+          if inRefBlk then
+            checkAdviceRefListPure store hashWordsFn allowedRefs refBlocks newAdvSet pD.2 rest
+          else none
+
+def checkAdviceAddrsClosurePure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
+    (allowedRefs refBlocks newAdvSet : AddrNatTrie)
+    (consts : ConstTrie) : List DigestWords → Option ConstTrie
+  | [] => some consts
+  | a :: rest =>
+    match loadConstForWitPure store hashWordsFn consts a with
+    | none => none
+    | some pA =>
+      let aLC := pA.1
+      if wConstIsUnsafe aLC.c then none
+      else
+        let refsTree := buildIdxDigestTree aLC.c.refs
+        match resolveRefAddrsTree refsTree (constUsedRefsOf aLC) with
+        | none => none
+        | some cDeps =>
+          let allDeps := match wConstOwnerBlock? aLC.c.info with
+            | some ob => ob :: cDeps
+            | none => cDeps
+          match checkAdviceRefListPure store hashWordsFn allowedRefs refBlocks newAdvSet pA.2 allDeps with
+          | none => none
+          | some consts1 =>
+            checkAdviceAddrsClosurePure store hashWordsFn allowedRefs refBlocks newAdvSet consts1 rest
+
 def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv) : ModelAdviceStep :=
+    (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
+    (asmSet : AddrNatTrie := .empty) : ModelAdviceStep :=
   let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
   match constTrieLookup st.consts blockAddr with
   | none => fail
@@ -11622,6 +12979,8 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
       | none => fail
       | some false => { ok := true, st := st, nextWork := [] }
       | some true =>
+        if !wMutConstsNoDefn ms || mutsHasRecr ms then fail
+        else
         match storeLookupBytesWords blockAddr store.models with
         | none => fail
         | some .nil => fail
@@ -11667,68 +13026,76 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
             match recLoad with
             | none => fail
             | some (recC, st1, recDeps) =>
-              match findFirstIndc 0 ms with
+              let blkRefsTree := buildIdxDigestTree lc.c.refs
+              match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
               | none => fail
-              | some (_, firstInd) =>
-                let indLvls := firstInd.lvls
-                match collectRecBlockMeta rt hashWordsFn recBlock indLvls recC with
+              | some blkDeps =>
+                let advDisjoint : Bool :=
+                  if addrNatTrieIsEmpty asmSet then true
+                  else addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                if !advDisjoint then fail
+                else
+                let allowed0 :=
+                  addrSetInsertList
+                    (addrSetInsert
+                      (insertBlockIndCtorProjs hashWordsFn blockAddr 0
+                        (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
+                      recBlock)
+                    pHead.advice
+                match verifyModelWitnessesPure store hashWordsFn rt blockAddr allowed0 st1.consts pHead.witnesses true with
                 | none => fail
-                | some recMetas =>
-                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt hashWordsFn blockAddr 0 ms
-                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                    recMetas.length (sumModelRecRules recMetas) pHead.tail
-                  match pTail.ok with
-                  | false => fail
-                  | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                | some pWit =>
+                  let closureOk : Bool :=
+                    if addrNatTrieIsEmpty asmSet then true
+                    else
+                      let newAdvSet := addrSetInsertList st1.adviceSet pHead.advice
+                      match collectProjOwnerBlocksPure store hashWordsFn pWit.2 .empty blkDeps with
+                      | none => false
+                      | some pRB0 =>
+                        match collectWitnessContainerRefBlocksPure store hashWordsFn blockAddr pRB0.2 pRB0.1 pHead.witnesses with
+                        | none => false
+                        | some pRB1 =>
+                          (checkAdviceAddrsClosurePure store hashWordsFn pWit.1 pRB1.1 newAdvSet pRB1.2
+                            (recBlock :: pHead.advice)).isSome
+                  if !closureOk then fail
+                  else
+                  match findFirstIndc 0 ms with
+                  | none => fail
+                  | some (_, firstInd) =>
+                    let indLvls := firstInd.lvls
+                    match collectRecBlockMeta rt hashWordsFn recBlock indLvls recC with
                     | none => fail
-                    | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
-                      | none => fail
-                      | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                    | some recMetas =>
+                      let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt hashWordsFn blockAddr 0 ms
+                      let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                        recMetas.length (sumModelRecRules recMetas) pHead.tail
+                      match pTail.ok with
+                      | false => fail
+                      | true =>
+                        match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
                         | none => fail
-                        | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                        | some mk1 =>
+                          match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
                           | none => fail
-                          | some mk4 =>
-                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
-                            let st2 : LoadedEnv :=
-                              { st1 with
-                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := match roleSafe with
-                                  | true => mk4
-                                  | false => st1.modelKeys
-                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                              (mkWorkItems false pHead.advice)
-                            { ok := roleSafe, st := st2, nextWork := nextW }
+                          | some mk2 =>
+                            match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                            | none => fail
+                            | some mk3 =>
+                              match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                              | none => fail
+                              | some mk4 =>
+                                let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
+                                let st2 : LoadedEnv :=
+                                  { st1 with
+                                    adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                    modelKeys := match roleSafe with
+                                      | true => mk4
+                                      | false => st1.modelKeys
+                                    modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                                let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                                  (mkWorkItems false pHead.advice)
+                                { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
-
-def loadBlockCachedPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (blockAddr : DigestWords) : Option (WConstant × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | some existing => some (existing.c, st)
-  | none =>
-    match storeLookupBytesWords blockAddr store.consts with
-    | none => none
-    | some blkBytes =>
-      if !digestWordsEq (hashWordsFn blkBytes) blockAddr then none
-      else match parseWConstantExact blkBytes with
-      | none => none
-      | some blkC =>
-        some (blkC, recordLoadedConst { addr := blockAddr, c := blkC, hintTag := 0 } st)
-
-def preloadBlockRefsPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) : List DigestWords → Option LoadedEnv
-  | [] => some st
-  | a :: rest =>
-    match constTrieLookup st.consts a with
-    | some _ => preloadBlockRefsPure store hashWordsFn st rest
-    | none =>
-      match loadBlockCachedPure store hashWordsFn st a with
-      | some p => preloadBlockRefsPure store hashWordsFn p.2 rest
-      | none => none
 
 def resolveRecurSiblingAddrs (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (selfIdx : Nat) (ms : List WMutConst) :
@@ -11779,15 +13146,19 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
   if addrIsInertRole rt addr || wConstIsUnsafe c then fail
   else
   match c.info with
-  | .quot _ =>
-    let eqDeps := lookupRoleListAddrs rt [.eq]
-    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
-      nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
-  | .axio _ =>
-    if isQuotSoundKey (keyOfAddr rt addr) then
+  | .quot q =>
+    if !verifyAssumedQuotPin rt addr c q then fail
+    else
       let eqDeps := lookupRoleListAddrs rt [.eq]
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
         nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
+  | .axio a =>
+    if isQuotSoundKey (keyOfAddr rt addr) then
+      if !verifyAssumedQuotSoundPin rt addr c a then fail
+      else
+        let eqDeps := lookupRoleListAddrs rt [.eq]
+        { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+          nextTodo := listAppendWorkItem (mkAssumedWorkItems eqDeps) (.exit addr true :: todo) }
     else
       finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
   | .iPrj _ blockAddr =>
@@ -11838,12 +13209,17 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
           else if !mutsHasIndc ms then
             { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
               nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
-          else match nthMutConst? idx ms with
-          | some (.recr r) =>
-            let rawTree := buildRawWExprTree blkC.sharing
-            let refInfo := (collectWRecFollowShare rawTree { refs := emptyRefs, visitedShare := .empty } r).refs
-            finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached refInfo blkC.refs [blockAddr] st0 todo
-          | _ => fail
+          else if !Nat.beq (mutsIndcCount ms) 1 then fail
+          else match blockIsModeledWithPreloadPure store hashWordsFn st0 blockAddr with
+          | none => fail
+          | some (true, _) => fail
+          | some (false, st1) =>
+            match nthMutConst? idx ms with
+            | some (.recr r) =>
+              let rawTree := buildRawWExprTree blkC.sharing
+              let refInfo := (collectWRecFollowShare rawTree { refs := emptyRefs, visitedShare := .empty } r).refs
+              finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached refInfo blkC.refs [blockAddr] st1 todo
+            | _ => fail
         | _ =>
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
             nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
@@ -11908,8 +13284,9 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
     | some (firstPos, firstInd) =>
       let firstKey := keyOfAddr rt (mutMemberProjAddr hashWordsFn addr firstPos (.indc firstInd))
       match basisKindOfKey? firstKey with
-      | some _ =>
-        { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
+      | some bk =>
+        if !isCanonicalBasisMutsBlock rt hashWordsFn bk addr c ms then fail
+        else { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
       | none =>
         let stPreOpt : Option LoadedEnv :=
           if !Nat.beq (mutsIndcCount ms) 1 then some st
@@ -11923,8 +13300,14 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
           let rawTree := buildRawWExprTree c.sharing
           let refInfo := (collectWIndMutsOnlyRefs rawTree { refs := emptyRefs, visitedShare := .empty } ms).refs
           finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached refInfo c.refs [] stPre todo
-  | .defn _ | .recr _ =>
+  | .defn _ =>
     finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
+  | .recr r =>
+    let basisOk := match basisKindOfRoleAddr? rt addr with
+      | some bk => verifyBasisStandaloneRecPin rt bk addr c r
+      | none => true
+    if !basisOk then fail
+    else finishAssumedRefsPure store hashWordsFn rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
 
 def collectPureFuel (store : PureStore) (hashWordsFn : ByteList → DigestWords)
     (rt : WRoleTable) (useAssumed strictOwned : Bool) (asmSet ownedSet : AddrNatTrie) :
@@ -11943,7 +13326,7 @@ def collectPureFuel (store : PureStore) (hashWordsFn : ByteList → DigestWords)
                     order := addr :: st.order,
                     assumedSet := assumed' }
     | .checkModel addr =>
-      let mStep := loadModelAdvicePure store hashWordsFn rt addr st
+      let mStep := loadModelAdvicePure store hashWordsFn rt addr st asmSet
       if !mStep.ok then none
       else
         collectPureFuel store hashWordsFn rt useAssumed strictOwned asmSet ownedSet fuel
@@ -12127,7 +13510,7 @@ def collectOwnedSetEnvPureFuel (store : PureStore) (hashWordsFn : ByteList → D
   | fuel + 1, item :: todo, ownedSet, st =>
     match item with
     | .checkModel addr =>
-      let mStep := loadModelAdvicePure store hashWordsFn rt addr st
+      let mStep := loadModelAdvicePure store hashWordsFn rt addr st asmSet
       if !mStep.ok then none
       else
         let nextTodo := listAppendOwnedSetItem
@@ -12201,58 +13584,6 @@ def collectOwnedSetEnvPureFuel (store : PureStore) (hashWordsFn : ByteList → D
                     collectOwnedSetEnvPureFuel store hashWordsFn rt strictOwned asmSet origOwnedSet fuel
                       nextTodo (addrSetInsert ownedSet addr) st2
             | _, _ => none
-
-/-- Host-store twin of `loadConstForWitCircuit`. -/
-def loadConstForWitPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (consts : ConstTrie) (addr : DigestWords) : Option (LoadedConst × ConstTrie) :=
-  match constTrieLookup consts addr with
-  | some lc =>
-    match wConstIsNonDefnDefn lc.c.info with
-    | false => some (lc, consts)
-    | true =>
-      match storeLookupBytesWords addr store.consts with
-      | none => none
-      | some bs =>
-        if !digestWordsEq (hashWordsFn bs) addr then none
-        else match parseWConstantWithRefs bs with
-        | none => none
-        | some pc =>
-          let lcFull : LoadedConst :=
-            { addr, c := pc.c, hintTag := lc.hintTag, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-          some (lcFull, constTrieInsert consts addr lcFull)
-  | none =>
-    match storeLookupBytesWords addr store.consts with
-    | none => none
-    | some bs =>
-      if !digestWordsEq (hashWordsFn bs) addr then none
-      else match parseWConstantWithRefs bs with
-      | none => none
-      | some pc =>
-        let lc : LoadedConst :=
-          { addr, c := pc.c, hintTag := 0, usedRefs := pc.usedRefs, refsExact := pc.refsExact }
-        some (lc, constTrieInsert consts addr lc)
-
-def blockIsModeledWithPreloadPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (blockAddr : DigestWords) : Option (Bool × LoadedEnv) :=
-  match constTrieLookup st.consts blockAddr with
-  | none => none
-  | some lc =>
-    match lc.c.info with
-    | .muts ms =>
-      if !mutsHasIndc ms then some (false, st)
-      else if Nat.ble 2 (mutsIndcCount ms) then some (true, st)
-      else if !Nat.beq (mutsIndcCount ms) 1 then some (false, st)
-      else
-        match collectNestedContainerRefs hashWordsFn blockAddr lc.c ms with
-        | none => none
-        | some candRefs =>
-          match preloadBlockRefsPure store hashWordsFn st candRefs with
-          | none => none
-          | some st1 =>
-            match blockIsModeled hashWordsFn st1 blockAddr lc.c ms with
-            | none => none
-            | some b => some (b, st1)
-    | _ => some (false, st)
 
 def checkProjTargetAssumedModeledPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (tAddr : DigestWords) (fidx dLvls : Nat)
@@ -12355,157 +13686,6 @@ def findAssumedModeledMajorsPure (store : PureStore) (hashWordsFn : ByteList →
           | some sr =>
             findAssumedModeledMajorsPure store hashWordsFn _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
       | _ => findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
-
-def walkModelDepPathAuxPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (consts : ConstTrie) (cur : DigestWords) : List Nat → Option (DigestWords × ConstTrie)
-  | [] => some (cur, consts)
-  | step :: rest =>
-    match loadConstForWitPure store hashWordsFn consts cur with
-    | none => none
-    | some (lc, consts1) =>
-      if Nat.beq step 0 then
-        match wConstOwnerBlock? lc.c.info with
-        | none => none
-        | some b => walkModelDepPathAuxPure store hashWordsFn consts1 b rest
-      else
-        let refIdx := Nat.sub step 1
-        if !natListContains refIdx (constUsedRefsOf lc) then none
-        else match nthDigestWords? lc.c.refs refIdx with
-        | none => none
-        | some next => walkModelDepPathAuxPure store hashWordsFn consts1 next rest
-
-def walkModelDepPathPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (consts : ConstTrie) (blk : DigestWords) (steps : List Nat) : Option (DigestWords × ConstTrie) :=
-  match steps with
-  | [] => none
-  | _ :: _ => walkModelDepPathAuxPure store hashWordsFn consts blk steps
-
-def recMatchesBlockPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (consts : ConstTrie) (rc : WConstant) (r : WRec) (iblock : DigestWords) : Option ConstTrie :=
-  let candOpt := match wRecFirstMotiveIndAddr? rc r with
-    | some a => some a
-    | none => wRecMajorIndAddr? rc r
-  match candOpt with
-  | none => none
-  | some iPrjAddr =>
-    match loadConstForWitPure store hashWordsFn consts iPrjAddr with
-    | none => none
-    | some (mLC, consts1) =>
-      match mLC.c.info with
-      | .iPrj _ mBlk => if digestWordsEq mBlk iblock then some consts1 else none
-      | _ => none
-
-def verifyOneModelWitnessPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (rt : WRoleTable) (blk : DigestWords) (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | .basisRole x =>
-    if !addrIsModelBasisRole rt x then none
-    else match loadConstForWitPure store hashWordsFn consts x with
-    | none => none
-    | some (xLC, consts1) =>
-      let asm1 := addrSetInsert asmAcc x
-      match wConstOwnerBlock? xLC.c.info with
-      | some b => some (addrSetInsert asm1 b, consts1)
-      | none => some (asm1, consts1)
-  | .depPath x steps =>
-    match walkModelDepPathPure store hashWordsFn consts blk steps with
-    | none => none
-    | some (stop, consts1) =>
-      if !digestWordsEq stop x then none
-      else match loadConstForWitPure store hashWordsFn consts1 x with
-      | none => none
-      | some (xLC, consts2) =>
-        let info := xLC.c.info
-        match wConstInfoIsMuts info with
-        | true => none
-        | false =>
-          match wConstOwnerBlock? info with
-          | none => some (addrSetInsert asmAcc x, consts2)
-          | some b =>
-            match loadConstForWitPure store hashWordsFn consts2 b with
-            | none => none
-            | some (bLC, consts3) =>
-              if !wConstIsValidProjInBlock info bLC.c then none
-              else some (addrSetInsert (addrSetInsert asmAcc x) b, consts3)
-  | .containerRec x steps =>
-    match walkModelDepPathPure store hashWordsFn consts blk steps with
-    | none => none
-    | some (iblock, consts1) =>
-      match loadConstForWitPure store hashWordsFn consts1 iblock with
-      | none => none
-      | some (ibLC, consts2) =>
-        match ibLC.c.info with
-        | .muts ms =>
-          if !mutsHasIndc ms then none
-          else match loadConstForWitPure store hashWordsFn consts2 x with
-          | none => none
-          | some (xLC, consts3) =>
-            if wConstIsUnsafe xLC.c then none
-            else
-              let ibRefsTree := buildIdxDigestTree ibLC.c.refs
-              match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
-              | none => none
-              | some ibDeps =>
-                let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
-                let asmWithProjs := insertBlockIndCtorProjs hashWordsFn iblock 0 asmBase ms
-                match xLC.c.info with
-                | .rPrj idx rBlk =>
-                  if digestWordsEq rBlk iblock then
-                    match nthMutConst? idx ms with
-                    | some (.recr _) => some (addrSetInsert asmWithProjs x, consts3)
-                    | _ => none
-                  else match loadConstForWitPure store hashWordsFn consts3 rBlk with
-                  | none => none
-                  | some (rbLC, consts4) =>
-                    if wConstIsUnsafe rbLC.c then none
-                    else match rbLC.c.info with
-                    | .muts rms =>
-                      match nthMutConst? idx rms with
-                      | some (.recr r) =>
-                        match recMatchesBlockPure store hashWordsFn consts4 rbLC.c r iblock with
-                        | some consts' => some (asmWithProjs, consts')
-                        | none => none
-                      | _ => none
-                    | _ => none
-                | .recr r =>
-                  match recMatchesBlockPure store hashWordsFn consts3 xLC.c r iblock with
-                  | some consts' => some (asmWithProjs, consts')
-                  | none => none
-                | _ => none
-        | _ => none
-  | .memberProj x steps idx c1 =>
-    match walkModelDepPathPure store hashWordsFn consts blk steps with
-    | none => none
-    | some (iblock, consts1) =>
-      match loadConstForWitPure store hashWordsFn consts1 iblock with
-      | none => none
-      | some (ibLC, consts2) =>
-        match ibLC.c.info with
-        | .muts ms =>
-          match nthMutIndc? idx ms with
-          | none => none
-          | some ind =>
-            let expectedOpt : Option DigestWords :=
-              if Nat.beq c1 0 then some (mutMemberProjAddr hashWordsFn iblock idx (.indc ind))
-              else
-                let cidx := Nat.sub c1 1
-                if wCtorsHasCidx cidx ind.ctors then some (mutCtorProjAddr hashWordsFn iblock idx cidx)
-                else none
-            match expectedOpt with
-            | none => none
-            | some expected =>
-              if digestWordsEq expected x then some (addrSetInsert (addrSetInsert asmAcc x) iblock, consts2)
-              else none
-        | _ => none
-
-def verifyModelWitnessesPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
-    (rt : WRoleTable) (blk : DigestWords) (asmAcc : AddrNatTrie) (consts : ConstTrie) :
-    List ModelWitness → Option (AddrNatTrie × ConstTrie)
-  | [] => some (asmAcc, consts)
-  | w :: rest =>
-    match verifyOneModelWitnessPure store hashWordsFn rt blk asmAcc consts w with
-    | none => none
-    | some p => verifyModelWitnessesPure store hashWordsFn rt blk p.1 p.2 rest
 
 def verifyPromotedBlockPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
     (rt : WRoleTable) (blk : DigestWords) (asmAcc : AddrNatTrie) (consts : ConstTrie) :

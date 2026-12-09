@@ -184,7 +184,9 @@ def semanticSuite : IO UInt32 := do
     tunedFriParameters.cacheFriBytes != recursionDefaults.cacheFriBytes &&
       tunedCommitmentParameters.cacheFriBytes == recursionDefaults.cacheFriBytes
 
-  -- Two conditional statements whose assumptions cross the subject boundary.
+  -- Two conditional statements exercising unidirectional DAG-ordered discharge (F52):
+  -- `right`'s assumption `a ∈ left.subjects` discharges, while `left`'s assumptions `c, d`
+  -- NEVER discharge against `right.subjects` (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`).
   let a := Address.blake3 "aggr-semantics-a".toUTF8
   let b := Address.blake3 "aggr-semantics-b".toUTF8
   let c := Address.blake3 "aggr-semantics-c".toUTF8
@@ -201,13 +203,14 @@ def semanticSuite : IO UInt32 := do
   }
   let flatOutput := left.join right
   let structuralOutput := left.joinStructural right
+  let expectedRemaining := (canonicalTree #[c, d]).leaves
   let flatHostCorrect :=
     flatOutput.subjects.leaves == (canonicalTree #[a, b, c]).leaves &&
-      flatOutput.assumptions.map (·.leaves) == some #[d]
+      flatOutput.assumptions.map (·.leaves) == some expectedRemaining
   let structuralHostCorrect :=
     structuralOutput.subjects.root ==
       Ix.Merkle.nodeHash left.subjects.root right.subjects.root &&
-      structuralOutput.assumptions.map (·.leaves) == some #[d]
+      structuralOutput.assumptions.map (·.leaves) == some expectedRemaining
   let selfAssumingClaim : Ix.Claim :=
     .checkEnv envCtx (canonicalTree #[a]).root (some (canonicalTree #[a]).root)
   let selfAssumingTrees : Std.HashMap Address Ix.AssumptionTree :=
@@ -412,8 +415,9 @@ def semanticSuite : IO UInt32 := do
     | _, _ => false
 
   let (auditEnv, auditOwned, auditShared) := sharedClosureIxonEnv
+  -- DAG order (F52): `auditShared` (left, closed) discharges `auditOwned`'s assumption (right).
   let auditManifest := Ix.Shard.parseIxesManifest
-    (minimalIxesFor #[auditOwned, #[auditShared]]
+    (minimalIxesFor #[#[auditShared], auditOwned]
       (#[1, 1, 0] ++ u32le4 0 ++ #[0] ++ u32le4 1))
   let auditStatement := auditManifest.bind fun view =>
     Aggr.Reference.expectedFromManifest auditEnv view 0
@@ -542,7 +546,8 @@ def semanticSuite : IO UInt32 := do
   let dlLinkedBytes := Ix.DynamicLink.serLinkedClaim dlLinkedClaim
   let dlLinkedBytesWithEvals := Ix.DynamicLink.serLinkedClaim dlLinkedClaimWithEvals
   let dlEvalBytes := Ix.DynamicLink.serEvalAssumedClaim dlEvalClaim
-  -- Mode 3a transitions 10->12, 11->13, 12->12, 13->13 and can NEVER emit validator 3 or 4.
+  -- Mode 3a transitions 10->12, 11->13, 12->12, 13->13 and Mode 2 transitions 10/16->16/14,
+  -- 11/17->17/15 are strictly segregated (F46) and can NEVER emit validator 3 or 4.
   let mode3aCannotEmitValidator3Or4 : Bool :=
     let modes : Array (Aggr.ValidatorMode Address) := #[
       .evalAssumed envCtx.binding,
@@ -550,19 +555,29 @@ def semanticSuite : IO UInt32 := do
       .linked envCtx.binding,
       .bindingLinked envCtx.binding
     ]
+    let mode2PartialModes : Array (Aggr.ValidatorMode Address) := #[
+      .evalMode2Partial envCtx.binding,
+      .bindingEvalMode2Partial envCtx.binding
+    ]
+    let dlMode2PartialBytes := Ix.DynamicLink.serEvalMode2PartialClaim dlEvalClaim
     modes.all (fun m =>
       match m.toLinkedMode with
       | some outM =>
         outM.isLinked && outM.validatorCode != 3 && outM.validatorCode != 4 &&
           (outM.validatorCode == 12 || outM.validatorCode == 13) &&
-          outM.dischargeAllEvals.isNone
+          outM.dischargeAllEvals.isNone && outM.toMode2Partial.isNone
       | none => false) &&
+    mode2PartialModes.all (fun m =>
+      m.toLinkedMode.isNone && m.toMode2Partial == some m &&
+      (match m.dischargeAllEvals with | some d => d.validatorCode == 14 || d.validatorCode == 15 | none => false)) &&
     dlLinkedClaim.validator == 12 &&
     (Ix.DynamicLink.deLinkedClaim dlLinkedBytes).toOption == some dlLinkedClaim &&
     (Ix.DynamicLink.deLinkedClaim dlLinkedBytesWithEvals).toOption == some dlLinkedClaimWithEvals &&
+    (Ix.DynamicLink.deEvalMode2PartialClaim dlMode2PartialBytes).toOption == some dlEvalClaim &&
     (Ix.Claim.de dlLinkedBytes).isOk == false &&
     (Ix.Claim.de dlLinkedBytesWithEvals).isOk == false &&
-    (Ix.Claim.de dlEvalBytes).isOk == false
+    (Ix.Claim.de dlEvalBytes).isOk == false &&
+    (Ix.Claim.de dlMode2PartialBytes).isOk == false
   let defaultPolicy : Ix.Cli.ClaimPolicy.Policy := {}
   let defaultPolicyRefusesLinked : Bool :=
     match Ix.Cli.ClaimPolicy.refusalLinkedClaim defaultPolicy dlLinkedClaim (some #[dlEntry]) with

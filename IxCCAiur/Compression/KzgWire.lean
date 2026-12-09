@@ -2691,9 +2691,114 @@ def circuitListLen : CircuitList → Nat
   | .cons _ t => circuitListLen t + 1
 termination_by structural cs => cs
 
-/-- Parse one distinct packed circuit (with exact metadata checks) and prepend `copies` copies
+def plainPrefixLenNodes (ns : NodeList) (idx : Nat) : Nat :=
+  match ns with
+  | .nil => idx
+  | .cons (.var 2 _ _) _ => idx
+  | .cons (.pub _) _ => idx
+  | .cons _ rest => plainPrefixLenNodes rest (idx + 1)
+
+def lookupPrefixLenNodes (ns : NodeList) (idx : Nat) : Nat :=
+  match ns with
+  | .nil => idx
+  | .cons (.var 2 _ _) _ => idx
+  | .cons (.pub _) _ => idx
+  | .cons .first _ => idx
+  | .cons .last _ => idx
+  | .cons .transition _ => idx
+  | .cons _ rest => lookupPrefixLenNodes rest (idx + 1)
+
+private def fListAt (xs : FList) (idx : Nat) : Nat :=
+  match xs with
+  | .nil => 0
+  | .cons x rest =>
+    match idx with
+    | 0 => x
+    | k + 1 => fListAt rest k
+
+private def fListGetRevDag (xs : FList) (n idx : Nat) : Nat :=
+  fListAt xs (n - 1 - idx)
+
+def buildNodeDegs (ns : NodeList) (acc : FList) (idx : Nat) : FList × Bool :=
+  match ns with
+  | .nil => (acc, true)
+  | .cons nd rest =>
+    let d := match nd with
+      | .const _ | .pub _ | .transition => 0
+      | .var _ _ _ | .first | .last => 1
+      | .add a b | .sub a b => max (fListGetRevDag acc idx a) (fListGetRevDag acc idx b)
+      | .mul a b => fListGetRevDag acc idx a + fListGetRevDag acc idx b
+      | .neg a => fListGetRevDag acc idx a
+    if d ≥ 4294967296 then (acc, false)
+    else buildNodeDegs rest (.cons d acc) (idx + 1)
+
+def buildNodeTdegs (ns : NodeList) (acc : FList) (idx : Nat) : FList × Bool :=
+  match ns with
+  | .nil => (acc, true)
+  | .cons nd rest =>
+    let d := match nd with
+      | .transition => 1
+      | .add a b | .sub a b => max (fListGetRevDag acc idx a) (fListGetRevDag acc idx b)
+      | .mul a b => fListGetRevDag acc idx a + fListGetRevDag acc idx b
+      | .neg a => fListGetRevDag acc idx a
+      | _ => 0
+    if d ≥ 4294967296 then (acc, false)
+    else buildNodeTdegs rest (.cons d acc) (idx + 1)
+
+def checkRootsDag (roots degs tdegs : FList) (nc cap acc : Nat) : Nat × Bool :=
+  match roots with
+  | .nil => (acc, true)
+  | .cons r rest =>
+    if fListGetRevDag tdegs nc r < cap then
+      checkRootsDag rest degs tdegs nc cap (max acc (fListGetRevDag degs nc r))
+    else (0, false)
+
+private def argsMaxDegWire (args degs : FList) (nc acc : Nat) : Nat :=
+  match args with
+  | .nil => acc
+  | .cons a rest => argsMaxDegWire rest degs nc (max acc (fListGetRevDag degs nc a))
+
+private def lkpGroupP1Wire (lks : LookupList) (degs : FList) (nc sum : Nat) :
+    Nat → LookupList × FList × Nat × Bool
+  | 0 => (lks, .nil, sum, true)
+  | rem + 1 =>
+    match lks with
+    | .nil => (.nil, .nil, sum, true)
+    | .cons lk rest =>
+      let mdL := argsMaxDegWire lk.args degs nc 0
+      let s1 := sum + mdL
+      if s1 ≥ 4294967296 then (.nil, .nil, 0, false)
+      else
+        let (after, mds, total, ok) := lkpGroupP1Wire rest degs nc s1 rem
+        (after, .cons mdL mds, total, ok)
+
+private def lkpGroupP2Wire (lks : LookupList) (mds degs : FList) (nc total best : Nat) : Nat × Bool :=
+  match mds, lks with
+  | .nil, _ => (best, true)
+  | .cons mdL mrest, .cons lk lrest =>
+    let term := fListGetRevDag degs nc lk.multiplicity + (total - mdL)
+    if term ≥ 4294967296 then (0, false)
+    else lkpGroupP2Wire lrest mrest degs nc total (max best term)
+  | _, _ => (0, false)
+
+def deriveLookupDegWire (lks : LookupList) (k : Nat) (degs : FList) (nc best : Nat) :
+    Nat → Nat × Bool
+  | 0 => (best, true)
+  | fuel + 1 =>
+    match lks with
+    | .nil => (best, true)
+    | .cons _ _ =>
+      let (after, mds, total, ok1) := lkpGroupP1Wire lks degs nc 0 k
+      if !ok1 || total + 1 ≥ 4294967296 then (0, false)
+      else
+        let b1 := max best (total + 1)
+        let (b2, ok2) := lkpGroupP2Wire lks mds degs nc total b1
+        if !ok2 then (0, false)
+        else deriveLookupDegWire after k degs nc b2 fuel
+
+/-- Parse one distinct packed circuit (with full F33 DAG admission checks) and prepend `copies` copies
 (`KzgPackedDeserialize::circuits`). -/
-def readPackedCircuits (c : CurveParams) (bs : ByteList) (budget : Nat) : Nat → ParseCircuitList
+def readPackedCircuits (c : CurveParams) (bs : ByteList) (budget maxLog : Nat) : Nat → ParseCircuitList
   | 0 => { ok := 1, circuits := .nil, rest := bs }
   | n + 1 =>
     let cp := readU32 bs
@@ -2712,30 +2817,37 @@ def readPackedCircuits (c : CurveParams) (bs : ByteList) (budget : Nat) : Nat �
         { m0 := r0.val, m1 := r1.val, m2 := r2.val, m3 := r3.val
           m4 := r4.val, m5 := r5.val, m6 := r6.val, m7 := r7.val }
       let fixedZeroOk := (sh.m2 == 0) == (sh.m3 == 0)
-      let fixedHeightOk := sh.m2 == 0 || isSupportedPower sh.m2 1 c.maxLog == 1
-      if 0 < sh.m6 && sh.m6 < 9 && sh.m1 < budget + 2 &&
+      let fixedHeightOk := sh.m2 == 0 || isSupportedPower sh.m2 1 maxLog == 1
+      if 0 < sh.m4 && 0 < sh.m6 && sh.m6 < 9 && sh.m1 < budget + 2 &&
           sh.m7 == quotientDegreeFuel sh.m1 1 32 && fixedZeroOk && fixedHeightOk then
         let nc := readU32 r7.rest
         if nc.ok == 1 then
           let ns := readNodes c nc.rest 0 sh nc.val
           if ns.ok == 1 then
+            let plainLen := plainPrefixLenNodes ns.nodes 0
+            let lkpLen := lookupPrefixLenNodes ns.nodes 0
             let rc := readU32 ns.rest
             if rc.ok == 1 then
-              let rts := readIds rc.rest nc.val rc.val
+              let rts := readIds rc.rest plainLen rc.val
               if rts.ok == 1 then
                 let lc := readU32 rts.rest
                 if lc.ok == 1 then
-                  let lks := readLookups lc.rest nc.val lc.val
+                  let lks := readLookups lc.rest lkpLen lc.val
                   if lks.ok == 1 then
                     let grps0 := groupCount lc.val sh.m6
                     let grps := if grps0 == 0 then 1 else grps0
-                    if sh.m5 == grps && sh.m0 == rc.val + grps then
+                    let (degs, okD) := buildNodeDegs ns.nodes .nil 0
+                    let (tdegs, okT) := buildNodeTdegs ns.nodes .nil 0
+                    let (userMd, okR) := checkRootsDag rts.vals degs tdegs nc.val (sh.m7 + 1) 0
+                    let (lkpMd, okL) := deriveLookupDegWire lks.lookups sh.m6 degs nc.val 1 lc.val
+                    if sh.m5 == grps && sh.m0 == rc.val + grps &&
+                        okD && okT && okR && okL && sh.m1 == max userMd lkpMd then
                       let circ : Circuit :=
-                        { shape := sh, nodes := ns.nodes, roots := rts.vals, lookups := lks.lookups
-                          mainNext := ns.mainNext, fixedNext := ns.fixedNext }
-                      let tl := readPackedCircuits c lks.rest budget n
-                      if tl.ok == 1 then
-                        { ok := 1, circuits := copiesOfCircuit circ tl.circuits cp.val, rest := tl.rest }
+                        { shape := sh, nodes := ns.nodes, roots := rts.vals
+                          lookups := lks.lookups, mainNext := ns.mainNext, fixedNext := ns.fixedNext }
+                      let tail := readPackedCircuits c lks.rest budget maxLog n
+                      if tail.ok == 1 then
+                        { ok := 1, circuits := copiesOfCircuit circ tail.circuits cp.val, rest := tail.rest }
                       else { ok := 0, circuits := .nil, rest := .nil }
                     else { ok := 0, circuits := .nil, rest := .nil }
                   else { ok := 0, circuits := .nil, rest := .nil }
@@ -2746,7 +2858,6 @@ def readPackedCircuits (c : CurveParams) (bs : ByteList) (budget : Nat) : Nat �
         else { ok := 0, circuits := .nil, rest := .nil }
       else { ok := 0, circuits := .nil, rest := .nil }
     else { ok := 0, circuits := .nil, rest := .nil }
-termination_by structural n => n
 
 /-- Parse the fixed section at the end of `IXAUSK02` (`KzgPackedDeserialize::fixed`)
 with strict trailing-byte rejection. -/
@@ -3084,7 +3195,7 @@ def readPackedKey (c : CurveParams) (bs : ByteList) : ParseKey :=
       let anc := readBytes gen.rest c.anchorByteLen
       let cnt := readU32 anc.rest
       if gen.ok == 1 && gen.point.isInf == 0 && anc.ok == 1 && cnt.ok == 1 && cnt.val != 0 then
-        let cs := readPackedCircuits c cnt.rest bg.val cnt.val
+        let cs := readPackedCircuits c cnt.rest bg.val ml.val cnt.val
         if cs.ok == 1 then
           let fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
           if fx.ok == 1 && seedBindsPackedKey c sd.bytes cs.circuits fx.fixed == 1 then
@@ -3553,7 +3664,7 @@ private def blsTorsionPt : G1Point :=
   let c := bn254CurveParams
   let anchors := natToLeBytes 128 7
   let mkCirc (constVal prepH : Nat) : Circuit :=
-    { shape := { m0 := 2, m1 := 2, m2 := prepH, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+    { shape := { m0 := 2, m1 := 1, m2 := prepH, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
       nodes := .cons (.var 1 0 0) (.cons (.const constVal) (.cons (.sub 0 1) .nil))
       roots := .cons 2 .nil
       lookups := .nil
@@ -3564,6 +3675,15 @@ private def blsTorsionPt : G1Point :=
   let cs1 := CircuitList.cons (mkCirc 42 2) .nil
   let csMut := CircuitList.cons (mkCirc 43 2) .nil
   let csBadH := CircuitList.cons (mkCirc 42 3) .nil
+  let csBadM1 := CircuitList.cons { mkCirc 42 2 with shape := { (mkCirc 42 2).shape with m1 := 2 } } .nil
+  let csBadMw := CircuitList.cons
+    { shape := { m0 := 2, m1 := 1, m2 := 2, m3 := 1, m4 := 0, m5 := 1, m6 := 1, m7 := 1 }
+      nodes := .cons (.const 0) .nil, roots := .cons 0 .nil, lookups := .nil, mainNext := 0, fixedNext := 0 } .nil
+  let csBadTrans := CircuitList.cons
+    { shape := { m0 := 2, m1 := 2, m2 := 2, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+      -- IsTransition^2 * Var^2 has d = 2 (m7 = 1, cap = 2) but tdeg = 2 >= cap!
+      nodes := .cons (.var 1 0 0) (.cons .transition (.cons (.mul 0 0) (.cons (.mul 1 1) (.cons (.mul 2 3) .nil))))
+      roots := .cons 4 .nil, lookups := .nil, mainNext := 0, fixedNext := 0 } .nil
   let boundSeed := bindPackedSeed c (.cons 1 .nil) cs1 fx1
   let goodKey : PackedKey :=
     { seed := boundSeed, maxLog := 2, budget := 2, generator := bnG, anchors, circuits := cs1, fixed := fx1 }
@@ -3572,12 +3692,21 @@ private def blsTorsionPt : G1Point :=
   let mutFixedKey : PackedKey := { goodKey with fixed := fx2 }
   let badHeightKey : PackedKey :=
     { goodKey with seed := bindPackedSeed c (.cons 1 .nil) csBadH fx1, circuits := csBadH }
+  let badM1Key : PackedKey :=
+    { goodKey with seed := bindPackedSeed c (.cons 1 .nil) csBadM1 fx1, circuits := csBadM1 }
+  let badMwKey : PackedKey :=
+    { goodKey with seed := bindPackedSeed c (.cons 1 .nil) csBadMw fx1, circuits := csBadMw }
+  let badTransKey : PackedKey :=
+    { goodKey with seed := bindPackedSeed c (.cons 1 .nil) csBadTrans fx1, circuits := csBadTrans }
   let infGenKey : PackedKey := { goodKey with generator := g1Inf }
   (readPackedKey c (encodePackedKey c goodKey)).ok == 1 &&
     (readPackedKey c (encodePackedKey c unboundKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c mutConstKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c mutFixedKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c badHeightKey)).ok == 0 &&
+    (readPackedKey c (encodePackedKey c badM1Key)).ok == 0 &&
+    (readPackedKey c (encodePackedKey c badMwKey)).ok == 0 &&
+    (readPackedKey c (encodePackedKey c badTransKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c infGenKey)).ok == 0
 
 -- 12. BLS12-381 192-byte-anchor `IXAUSK02` acceptance + 128-byte cross-curve rejection
@@ -3586,7 +3715,7 @@ private def blsTorsionPt : G1Point :=
   let anchors192 := natToLeBytes 192 7
   let anchors128 := natToLeBytes 128 7
   let mkCirc (constVal prepH : Nat) : Circuit :=
-    { shape := { m0 := 2, m1 := 2, m2 := prepH, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+    { shape := { m0 := 2, m1 := 1, m2 := prepH, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
       nodes := .cons (.var 1 0 0) (.cons (.const constVal) (.cons (.sub 0 1) .nil))
       roots := .cons 2 .nil
       lookups := .nil

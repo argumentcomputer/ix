@@ -1995,7 +1995,13 @@ mod tests {
           activation: 5,
           inputs: vec![0],
           output: vec![Polynomial::Var(0)],
-          constraints: vec![],
+          constraints: vec![Polynomial::Mul(Box::new([
+            Polynomial::Var(5),
+            Polynomial::Sub(Box::new([
+              Polynomial::Var(5),
+              Polynomial::Const(1),
+            ])),
+          ]))],
           sends: (0..4)
             .map(|i| Send {
               channel: "worker".into(),

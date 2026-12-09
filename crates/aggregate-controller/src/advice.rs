@@ -138,7 +138,20 @@ pub fn structural_path_advice(
     let owner = owner_by_address.get(&candidate).ok_or_else(|| {
       format!("aggregate assumption {} has no owning shard", candidate.hex())
     })?;
-    let path = output.subjects.merkle_proof(&candidate, *owner);
+    let in_left_asm = left
+      .assumptions
+      .as_ref()
+      .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+    let in_right_asm = right
+      .assumptions
+      .as_ref()
+      .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+    let path =
+      if !in_left_asm && in_right_asm && left.subjects.shards.contains(*owner) {
+        output.subjects.merkle_proof(&candidate, *owner)
+      } else {
+        None
+      };
     paths.push((candidate, path_payload(path.as_ref())?));
   }
   Ok(paths)

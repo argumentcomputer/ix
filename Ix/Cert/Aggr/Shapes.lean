@@ -149,11 +149,11 @@ theorem aggregateSource_bridge_cert_exact_arms :
   decide
 
 /-- Kernel-checked pin: `Aggregation::aggr_parse_eval_assumed` admits only validators
-`[10, 11, 12, 13]` (never validators `3`, `4`, or `5`). -/
+`[10, 11, 12, 13, 16, 17]` (never validators `3`, `4`, `5`, `14`, or `15`). -/
 theorem aggregateSource_eval_assumed_exact_arms :
     (match findModuleFunction? MultiStark.aggregateSource "Aggregation" "aggr_parse_eval_assumed" with
      | some fdecl => exprMatchLitArms fdecl.body
-     | none => []) = [10, 11, 12, 13] := by
+     | none => []) = [10, 11, 12, 13, 16, 17] := by
   decide
 
 /-- Kernel-checked pin: dead `Aggregation::aggr_parse_eval` is absent from `MultiStark.aggregateSource`. -/
@@ -183,7 +183,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "f04a13a897e0de72095ba6112a8bcf7fbd812e9c1045aac7d62e10ee78389267"
+  "60568425e2b2aefea0ccd85251e538d0e6beda4e760b07f3450e95f489cbf9db"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
@@ -209,8 +209,11 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
      "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
+     "StarkVerifier::assert_no_forbidden_memseg",
      "StarkVerifier::assert_unsegmented_rom_shards_ok",
-     "StarkVerifier::ext_is_zero"] 12 &&
+     "StarkVerifier::ext_is_zero"] 13 &&
+  fnHasCallsAndAsserts prog "Aggregation" "aggr_cross_binding"
+    ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
     ["UInt32::less_than_fields"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
@@ -221,16 +224,16 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_eval_discharge_out"
-    ["Fields::is_zero"] 4 &&
+    ["Fields::is_zero"] 5 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_discharge_eval"
     ["aggr_parse_eval_assumed", "aggr_parse_eval_discharge_out", "aggr_extract_removed_leaf",
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
-     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18 &&
+     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 20 &&
   !hasModuleFunction prog "Aggregation" "aggr_parse_eval" &&
-  fnHasCallsAndAsserts prog "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 7 &&
-  fnHasCallsAndAsserts prog "SystemDeserialize" "read_system" ["assert_circuits_qd_ok"] 7 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 9 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 29
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 8 &&
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_system" ["assert_circuits_qd_ok", "assert_pinning_budget"] 8 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 10 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 32
 
 /-- Kernel-checked AST pin of the deployed `MultiStark.aggregateSource`. -/
 theorem aggregateSource_ast_pinned :
@@ -284,6 +287,7 @@ theorem aggregateProgram_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
   rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
@@ -299,8 +303,12 @@ theorem aggregateProgram_ast_pinned :
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
      "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
+     "StarkVerifier::assert_no_forbidden_memseg",
      "StarkVerifier::assert_unsegmented_rom_shards_ok",
-     "StarkVerifier::ext_is_zero"] 12
+     "StarkVerifier::ext_is_zero"] 13
+  have h3cb := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "Aggregation" "aggr_cross_binding"
+    ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7
   have h4 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_assert_security_envelope" ["UInt32::less_than_fields"] 11
   have h5 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
@@ -313,26 +321,26 @@ theorem aggregateProgram_ast_pinned :
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3
   have h8 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "Aggregation" "aggr_parse_eval_discharge_out" ["Fields::is_zero"] 4
+    "Aggregation" "aggr_parse_eval_discharge_out" ["Fields::is_zero"] 5
   have h9 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_discharge_eval"
     ["aggr_parse_eval_assumed", "aggr_parse_eval_discharge_out", "aggr_extract_removed_leaf",
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
-     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18
+     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 20
   have h10 := hasModuleFunction_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_parse_eval"
   have h10a := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 7
+    "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 8
   have h10b := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "SystemDeserialize" "read_system" ["assert_circuits_qd_ok"] 7
+    "SystemDeserialize" "read_system" ["assert_circuits_qd_ok", "assert_pinning_budget"] 8
   have h11 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 9
+    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 10
   have h12 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 29
-  unfold fnHasCallsAndAsserts at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10a h10b h11 h12
+    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 32
+  unfold fnHasCallsAndAsserts at h1 h2 h3 h3cb h4 h5 h6 h7 h8 h9 h10a h10b h11 h12
   unfold hasModuleFunction at h10
   unfold Modules.Program.toField
-  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h10a, h10b, h11, h12]
+  rw [h1, h2, h3, h3cb, h4, h5, h6, h7, h8, h9, h10, h10a, h10b, h11, h12]
   exact hsrc
 
 /-! ## 2. Concrete Goldilocks-Extension Range Telescoping (Shapes `10–12`) -/
@@ -541,8 +549,8 @@ theorem tree_rom_error_merge (M₁ M₂ : Nat) (ε : ℝ) :
 the 19 shapes of `MultiStark::ix_aggr` together with `VerifiedChildProof` child verifications;
 mechanical extraction of an `AcceptedAggrTree` from `prepared.ObsFn ixAggrEntry` is tracked
 separately. Within this stage-isolated model:
-- Mode 2 (`dischargeEvalStep`, `dischargeEvalAll`, `dischargeEvalLinkedFinal`) discharges an
-  `EvalAssumption` leaf via a kernel `@Eq` `Claim.check`, transitioning `10 → 14` / `11 → 15`
+- Mode 2 (`dischargeEvalStep`, `dischargeEvalAll`) discharges an
+  `EvalAssumption` leaf via a kernel `@Eq` `Claim.check`, transitioning `10`/`16 → 14` / `11`/`17 → 15`
   ONLY when `EvalA = ∅` AND `Linked = ∅`.
 - Mode 3a (`dischargeEvalViaDynamicLink`) discharges an `EvalAssumption` leaf via a Shape 17
   `DynamicLinkStatement` ONLY by recording its `LinkedCircuitEntry` in `LinkedAfter` under
@@ -646,20 +654,21 @@ inductive AcceptedAggrTree
       AcceptedAggrTree sem batchClaim (.checkEnv (.assumedBinding b) S A Ax (fun _ => False) (fun _ => False)) →
       AcceptedAggrTree sem batchClaim (.bindingStmt b) →
       AcceptedAggrTree sem batchClaim (.checkEnv (.validated b) S A Ax (fun _ => False) (fun _ => False))
-  /-- Shape `15` (`aggr_cross_binding`): cross-binding structural join under 13-role class `k`
-  (`validator ∈ {3, 5} → 5`) + `A7` axiom merge. -/
+  /-- Shape `15` (`aggr_cross_binding`, F55/F57): cross-binding join under 13-role class `k`
+  (`validator ∈ {3, 5} → 5`) requiring CLOSED typing assumptions (`fun _ => False`) on left, right,
+  and output (`Sout = SL ∪ SR`), plus `A7` axiom merge. -/
   | crossBinding {modeL modeR : ValidatorMode Address} {k : Address}
-      {SL AL AxL SR AR AxR Sout Aout AxOut} :
+      {SL AxL SR AxR Sout AxOut} :
       VerifiedChildProof → VerifiedChildProof →
-      AcceptedAggrTree sem batchClaim (.checkEnv modeL SL AL AxL (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTree sem batchClaim (.checkEnv modeR SR AR AxR (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTree sem batchClaim (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTree sem batchClaim (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
       modeL.isBindingDischarged = true →
       modeR.isBindingDischarged = true →
       (modeL = .literalClass k ∨ sem.LiteralClassOf modeL.bindingOf k) →
       (modeR = .literalClass k ∨ sem.LiteralClassOf modeR.bindingOf k) →
-      StructuralJoinRel SL AL SR AR Sout Aout →
+      (∀ x, Sout x ↔ SL x ∨ SR x) →
       AxiomMergeRel AxL AxR AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout Aout AxOut (fun _ => False) (fun _ => False))
+      AcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout (fun _ => False) AxOut (fun _ => False) (fun _ => False))
   /-- Shape `16` (`aggr_catalog_join`): catalog union of unconditional, unlinked `CheckEnv`/`Catalog` children. -/
   | catalogJoin {membersL membersR membersOut : (Address × (Address → Prop) × (Address → Prop)) → Prop}
       {stmtL stmtR : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry} :
@@ -690,19 +699,21 @@ inductive AcceptedAggrTree
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
       sem.DynamicLinkValid stmt →
       AcceptedAggrTree sem batchClaim (.dynamicLinkStmt stmt)
-  /-- Shape `18` Mode 2 partial step (`aggr_discharge_eval`): discharges one `EvalAssumption` leaf
-  `e₀` via an `@Eq` `Claim.check`, preserving `mode ∈ {10, 11, 12, 13}` and `Linked`, with `A7` merge. -/
-  | dischargeEvalStep {mode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter Linked e₀} :
+  /-- Shape `18` Mode 2 partial step (`aggr_discharge_eval`, F46 Option A): discharges one
+  `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` on an unlinked claim (`10`/`11`/`16`/`17`),
+  ALWAYS transitioning to Mode 2 partial validator `16`/`17` (`toMode2Partial`) with `Linked = ∅`
+  and `A7` axiom merge. Strictly forbids linked inputs (`12`/`13`) and forbids subsequent Mode 3a! -/
+  | dischargeEvalStep {mode outMode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter e₀} :
       VerifiedChildProof → VerifiedChildProof →
-      mode.canDischargeEval = true →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
+      mode.toMode2Partial = some outMode →
+      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
       AcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       EvalRemoveRel EvalBefore EvalAfter e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut EvalAfter Linked)
+      AcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut EvalAfter (fun _ => False))
   /-- Shape `18` Mode 2 final unlinked step (`aggr_discharge_eval`): discharges the final
   `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` when `Linked = ∅`, transitioning
-  validator `10 → 14` or `11 → 15` with `EvalA = ∅`, `Linked = ∅`, and `A7` axiom merge. -/
+  validator `10`/`16 → 14` or `11`/`17 → 15` with `EvalA = ∅`, `Linked = ∅`, and `A7` axiom merge. -/
   | dischargeEvalAll {mode outMode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore e₀} :
       VerifiedChildProof → VerifiedChildProof →
       mode.dischargeAllEvals = some outMode →
@@ -711,17 +722,6 @@ inductive AcceptedAggrTree
       EvalRemoveRel EvalBefore (fun _ => False) e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
       AcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut (fun _ => False) (fun _ => False))
-  /-- Shape `18` Mode 2 final linked step (`aggr_discharge_eval`): discharges the final
-  `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` on an already-linked claim (`12`/`13`),
-  staying in linked mode `12`/`13` with `Linked` preserved (NEVER `3`/`4`). -/
-  | dischargeEvalLinkedFinal {mode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore Linked e₀} :
-      VerifiedChildProof → VerifiedChildProof →
-      mode.isLinked = true →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
-      AcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
-      EvalRemoveRel EvalBefore (fun _ => False) e₀ →
-      AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut (fun _ => False) Linked)
   /-- Shape `18` Mode 3a (`aggr_discharge_eval`, tag `232`): discharges `e₀` via a Shape `17`
   `DynamicLinkStatement`, ALWAYS transitioning to linked mode (`10 → 12`, `11 → 13`, `12 → 12`,
   `13 → 13`) and recording `entry : LinkedCircuitEntry` into `LinkedAfter` via `LinkedMergeRel`. -/
@@ -761,7 +761,6 @@ def AcceptedAggrTree.childProofs
       | none => [extP]
   | .dischargeEvalStep vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
   | .dischargeEvalAll vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
-  | .dischargeEvalLinkedFinal vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
   | .dischargeEvalViaDynamicLink vpC vpDL _ tC tDL _ _ _ => vpC :: vpDL :: tC.childProofs ++ tDL.childProofs
 
 /-- Count of Shape 18 Mode 3a (`DynamicLinkStatement`) external-circuit discharge steps
@@ -787,7 +786,6 @@ def AcceptedAggrTree.dynamicLinkDischarges
   | .dynamicLink _ _ _ _ _ _ _ _ => 0
   | .dischargeEvalStep _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
   | .dischargeEvalAll _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
-  | .dischargeEvalLinkedFinal _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
   | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ =>
       1 + tC.dynamicLinkDischarges + tDL.dynamicLinkDischarges
 
@@ -842,13 +840,12 @@ private theorem acceptedAggrTree_stmtIsUnlinked_zero
       · rw [hEq]; exact isLinked_false_of_isBindingDischarged hDis
       · rw [hEq]; trivial)]
   | dynamicLink _ _ _ _ _ _ _ _ => rfl
-  | dischargeEvalStep _ _ _ _ _ _ _ ihC ihD =>
-    simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hunl, ihD trivial]
+  | dischargeEvalStep _ _ hStep _ _ _ _ ihC ihD =>
+    have hUnl := (validatorMode_toMode2Partial_props hStep).1
+    simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
   | dischargeEvalAll _ _ hTrans _ _ _ _ ihC ihD =>
     have hUnl := (validatorMode_dischargeAllEvals_unlinked hTrans).1
     simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
-  | dischargeEvalLinkedFinal _ _ hLnk _ _ _ _ _ _ =>
-    simp [stmtIsUnlinked, hLnk] at hunl
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ _ _ _ _ _ =>
     have hLnk := (validatorMode_toLinkedMode_props hToLnk).1
     simp [stmtIsUnlinked, hLnk] at hunl
@@ -931,8 +928,6 @@ theorem acceptedAggrTree_refines_derivation19
   | dynamicLink _ _ _ _ _ _ _ hDL => exact .dynamicLink hDL
   | dischargeEvalStep _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
   | dischargeEvalAll _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
-  | dischargeEvalLinkedFinal _ _ hLnk _ _ hR hA ihC ihD =>
-      exact .dischargeEvalLinkedFinal hLnk ihC ihD hR hA
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
       exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
 

@@ -17,8 +17,9 @@
 //!   `inlined_fn_count`/`max_expand_depth`/`bind_slope`/`bind_slack` fields,
 //! - `vectorized == false` and `vectorized_count == 0` (both mandatory),
 //! - no uncertified structured-entry or fragment markers
-//!   (`params_stream_entry`, `recursive_entry`, `bignat_proof_fragment`,
-//!   `aggregation_*`),
+//!   (`recursive_entry`, `bignat_proof_fragment`, `aggregation_*`; Stage A
+//!   `params_stream_entry` is admitted only when paired with `byte_list_elim`
+//!   and `inline_fuse`),
 //! - recognized IxVM entrypoint (`IxVM::verify_claim`, or `Prog::verify_claim`
 //!   only under [`PinPolicy::AllowUncertified`]) taking 8 field inputs and
 //!   returning unit,
@@ -61,6 +62,53 @@ pub const CONST_FOLD_FUEL_SLACK: u128 = 1024;
 /// Minimum `u32_d` specialization depth required when `--inline-fuse` is
 /// enabled, matching `InlineFuseDriverBridge.u32SpecDepth = 16`.
 pub const U32_SPEC_DEPTH: u64 = 16;
+
+/// Canonical count of audited certified bindings pinned in
+/// `tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47).
+pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 31;
+
+/// Fallback canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`
+/// (Wave 18 Finding 47).
+pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
+  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8";
+
+/// Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
+/// (Wave 18 Finding 47).
+pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
+  "6a21ed45da1812209f81549f3b4e37d6a107535245093bed170c70517fd07761";
+
+/// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
+/// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.
+pub const EMBEDDED_IXVM_C_PIN_JSON: &str =
+  include_str!("../../../tools/ixvm-c.pin.json");
+
+fn embedded_pin_digest_field(key: &str, fallback: &str) -> Digest {
+  serde_json::from_str::<serde_json::Value>(EMBEDDED_IXVM_C_PIN_JSON)
+    .ok()
+    .and_then(|v| v.get(key)?.as_str().map(str::to_owned))
+    .and_then(|hex| Digest::from_hex(&hex).ok())
+    .unwrap_or_else(|| {
+      Digest::from_hex(fallback)
+        .expect("canonical fallback digest is valid 64-hex")
+    })
+}
+
+/// Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived
+/// from [`EMBEDDED_IXVM_C_PIN_JSON`] with fallback to
+/// [`CANONICAL_IXVM_ROOT_ADDRESS`].
+pub fn canonical_ixvm_root_address() -> Digest {
+  embedded_pin_digest_field("root_address", CANONICAL_IXVM_ROOT_ADDRESS)
+}
+
+/// Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived
+/// from [`EMBEDDED_IXVM_C_PIN_JSON`] with fallback to
+/// [`CANONICAL_IXVM_ALLOWLIST_BLAKE3`].
+pub fn canonical_ixvm_allowlist_blake3() -> Digest {
+  embedded_pin_digest_field(
+    "certified_bindings_allowlist_blake3",
+    CANONICAL_IXVM_ALLOWLIST_BLAKE3,
+  )
+}
 
 /// Overflow-safe `S8-04` grouped call-depth ceiling check (`natLimit = 2^56`),
 /// matching `CertifiedBuild.checkGroupedCallDepthCap`:
@@ -220,6 +268,12 @@ pub struct PinReport {
   pub vk_blake3: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub entry_index: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub root_address: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub certified_bindings_allowlist_count: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub certified_bindings_allowlist_blake3: Option<String>,
   pub certified_build: Option<bool>,
   pub certified_artifact: Option<bool>,
   pub params_entry: Option<bool>,
@@ -464,6 +518,11 @@ pub fn check_pin_bytes_with_policy(
   let program_pin = pinned("program_blake3")?;
   let vk_pin = opt_digest_field(&pin, pin_label, "vk_blake3")?;
   let entry_index = opt_u64_field(&pin, pin_label, "entry_index")?;
+  let root_address = opt_digest_field(&pin, pin_label, "root_address")?;
+  let certified_bindings_allowlist_count =
+    opt_u64_field(&pin, pin_label, "certified_bindings_allowlist_count")?;
+  let certified_bindings_allowlist_blake3 =
+    opt_digest_field(&pin, pin_label, "certified_bindings_allowlist_blake3")?;
   let certified_build = opt_bool_field(&pin, pin_label, "certified_build")?;
   let certified_artifact =
     opt_bool_field(&pin, pin_label, "certified_artifact")?;
@@ -678,6 +737,32 @@ pub fn check_pin_bytes_with_policy(
          rom_depth={rd}, u32_d={ud}",
       ));
     }
+    let expected_root = canonical_ixvm_root_address();
+    match root_address {
+      Some(addr) if addr == expected_root => {},
+      Some(addr) => mismatches.push(format!(
+        "root_address: expected canonical IxVM verify root {expected_root}, pin {addr}"
+      )),
+      None => mismatches.push(format!(
+        "root_address: missing required canonical IxVM verify root {expected_root}"
+      )),
+    }
+    match certified_bindings_allowlist_count {
+      Some(CANONICAL_IXVM_ALLOWLIST_COUNT) => {},
+      other => mismatches.push(format!(
+        "certified_bindings_allowlist_count: expected {CANONICAL_IXVM_ALLOWLIST_COUNT}, pin {other:?}"
+      )),
+    }
+    let expected_allowlist = canonical_ixvm_allowlist_blake3();
+    match certified_bindings_allowlist_blake3 {
+      Some(al_digest) if al_digest == expected_allowlist => {},
+      Some(al_digest) => mismatches.push(format!(
+        "certified_bindings_allowlist_blake3: expected canonical allowlist digest {expected_allowlist}, pin {al_digest}"
+      )),
+      None => mismatches.push(format!(
+        "certified_bindings_allowlist_blake3: missing required canonical allowlist digest {expected_allowlist}"
+      )),
+    }
     if vectorized != Some(false) {
       mismatches
         .push(format!("vectorized: expected false, pin {vectorized:?}"));
@@ -783,6 +868,10 @@ pub fn check_pin_bytes_with_policy(
     program_blake3: program_pin.to_string(),
     vk_blake3: vk_pin.map(|d| d.to_string()),
     entry_index,
+    root_address: root_address.map(|d| d.to_string()),
+    certified_bindings_allowlist_count,
+    certified_bindings_allowlist_blake3: certified_bindings_allowlist_blake3
+      .map(|d| d.to_string()),
     certified_build,
     certified_artifact,
     params_entry,
@@ -797,122 +886,14 @@ pub fn check_pin_bytes_with_policy(
   })
 }
 
-#[cfg(feature = "stark")]
-const STARK_CALL_CHANNEL: u64 = 1;
-#[cfg(feature = "stark")]
-const STARK_ROM_CHANNEL: u64 = 2;
-
-#[cfg(feature = "stark")]
-fn circuit_rom_width(
-  circuit: &multi_stark::system::Circuit<multi_stark::types::Val>,
-) -> Option<u64> {
-  if let Some(w) = aiur::trace::stark::batch::circuit_memseg_width(circuit) {
-    return Some(w);
-  }
-  use multi_stark::{
-    graph::Node,
-    p3_field::{PrimeCharacteristicRing, PrimeField64},
-    types::Val,
-  };
-  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
-    return None;
-  }
-  let mut rom_width: Option<u64> = None;
-  for lookup in &circuit.graph.lookups {
-    let Some(Node::Neg(_)) =
-      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
-    else {
-      return None;
-    };
-    if lookup.args.len() < 3 {
-      return None;
-    }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
-      return None;
-    };
-    if *c != Val::from_u64(STARK_ROM_CHANNEL) {
-      return None;
-    }
-    let w_val = width.as_canonical_u64();
-    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
-      != Some(lookup.args.len())
-    {
-      return None;
-    }
-    match rom_width {
-      None => rom_width = Some(w_val),
-      Some(prev) if prev != w_val => return None,
-      Some(_) => {},
-    }
-  }
-  rom_width
-}
-
 /// Logical entry weight per row of `circuit` for `MAX_BATCH_ROWS` (`2^39`)
-/// accounting, matching `crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`:
-/// - `1` for preprocessed fixed-table circuits;
-/// - `K = rom_lanes(w)` for `C6`-vectorized `<ROM:w>` circuits (both segmented
-///   `MEMSEG = 16` and unsegmented `ROM = 2` where `main_width == 1 + K * (w + 2)`);
-/// - `max(call_pulls, 1)` for non-preprocessed, non-ROM function circuits.
+/// accounting, delegated directly to the single-source admission spec
+/// `aiur::trace::stark::batch::circuit_row_weight` (Wave 18 F40/F59-V4).
 #[cfg(feature = "stark")]
 pub fn circuit_row_weight(
   circuit: &multi_stark::system::Circuit<multi_stark::types::Val>,
 ) -> u64 {
-  if circuit.preprocessed_height != 0 {
-    return 1;
-  }
-  if let Some(w) = circuit_rom_width(circuit) {
-    let Ok(w_usize) = usize::try_from(w) else {
-      return 1;
-    };
-    let k = aiur::trace::stark::rom_lanes(w_usize);
-    let expected_lookups =
-      if aiur::trace::stark::batch::circuit_memseg_width(circuit).is_some() {
-        k + 2
-      } else {
-        k
-      };
-    return if k > 1
-      && circuit.graph.lookups.len() == expected_lookups
-      && w_usize
-        .checked_add(2)
-        .and_then(|s| s.checked_mul(k))
-        .and_then(|n| n.checked_add(1))
-        == Some(circuit.main_width)
-    {
-      k as u64
-    } else {
-      1
-    };
-  }
-  use multi_stark::{
-    expr::{RowOffset, Source as Column},
-    graph::Node,
-    p3_field::PrimeCharacteristicRing,
-    types::Val,
-  };
-  let call_pulls = circuit
-    .graph
-    .lookups
-    .iter()
-    .filter(|lookup| {
-      matches!(
-        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
-        Some(Node::Neg(inner))
-          if matches!(
-            circuit.graph.nodes.get(inner.0 as usize),
-            Some(Node::Var(col))
-              if col.source == Column::Main && col.offset == RowOffset::Current
-          )
-      ) && matches!(
-        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
-        Some(Node::Const(tag)) if *tag == Val::from_u64(STARK_CALL_CHANNEL)
-      )
-    })
-    .count();
-  (call_pulls as u64).max(1)
+  aiur::trace::stark::batch::circuit_row_weight(circuit)
 }
 
 /// Precompute [`circuit_row_weight`] for every circuit in `circuits`.
@@ -977,14 +958,13 @@ pub fn batch_proof_trace_rows_weighted(
 }
 
 /// Sum `C6`-weighted logical trace rows across every shard header of `proof`
-/// against `vk`.
+/// against `vk`, reusing `vk.admission().row_weights`.
 #[cfg(feature = "stark")]
 pub fn batch_proof_trace_rows(
   vk: &aiur::trace::stark::VerifyingKey,
   proof: &aiur::trace::stark::BatchProof,
 ) -> Result<u128, String> {
-  let weights = circuit_row_weights(&vk.system().circuits);
-  batch_proof_trace_rows_weighted(&weights, proof)
+  batch_proof_trace_rows_weighted(&vk.admission().row_weights, proof)
 }
 
 /// Enforce `row_cap` (defaulting to [`GOLDILOCKS_MAX_ROW_CAP`] = `2^39` when
@@ -1011,15 +991,15 @@ pub fn check_proof_row_cap_weighted(
 }
 
 /// Enforce `row_cap` (defaulting to [`GOLDILOCKS_MAX_ROW_CAP`] = `2^39` when
-/// `None`) against `vk`-weighted logical trace rows of `proof`.
+/// `None`) against `vk`-weighted logical trace rows of `proof`, reusing
+/// `vk.admission().row_weights`.
 #[cfg(feature = "stark")]
 pub fn check_proof_row_cap(
   vk: &aiur::trace::stark::VerifyingKey,
   proof: &aiur::trace::stark::BatchProof,
   row_cap: Option<u64>,
 ) -> Result<u128, String> {
-  let weights = circuit_row_weights(&vk.system().circuits);
-  check_proof_row_cap_weighted(&weights, proof, row_cap)
+  check_proof_row_cap_weighted(&vk.admission().row_weights, proof, row_cap)
 }
 
 #[cfg(test)]
@@ -1154,6 +1134,9 @@ mod tests {
       "ptr_slack": 0u64,
       "rom_depth": 0u64,
       "u32_d": 0u64,
+      "root_address": canonical_ixvm_root_address().to_string(),
+      "certified_bindings_allowlist_count": CANONICAL_IXVM_ALLOWLIST_COUNT,
+      "certified_bindings_allowlist_blake3": canonical_ixvm_allowlist_blake3().to_string(),
       "vectorized": false,
       "vectorized_count": 0,
     })
@@ -1182,6 +1165,18 @@ mod tests {
     assert_eq!(report.inline_fuse, Some(false));
     assert_eq!(report.fuel_erase_min, Some(MIN_FUEL_ERASE_55));
     assert_eq!(report.entry.as_deref(), Some("IxVM::verify_claim"));
+    assert_eq!(
+      report.root_address.as_deref(),
+      Some(canonical_ixvm_root_address().to_string().as_str())
+    );
+    assert_eq!(
+      report.certified_bindings_allowlist_count,
+      Some(CANONICAL_IXVM_ALLOWLIST_COUNT)
+    );
+    assert_eq!(
+      report.certified_bindings_allowlist_blake3.as_deref(),
+      Some(canonical_ixvm_allowlist_blake3().to_string().as_str())
+    );
 
     let exec_bytes = ExecutionPackage {
       package: Package { program: prog.clone(), trace: None },
@@ -1784,7 +1779,10 @@ mod tests {
         activation: 2,
         inputs: vec![0],
         output: vec![Polynomial::Var(0)],
-        constraints: vec![],
+        constraints: vec![Polynomial::Mul(Box::new([
+          Polynomial::Var(2),
+          Polynomial::Sub(Box::new([Polynomial::Var(2), Polynomial::Const(1)])),
+        ]))],
         sends: vec![],
         memory: vec![MemoryLookup {
           r#type: tup3.clone(),
@@ -2276,5 +2274,351 @@ mod tests {
       0,
       true
     ));
+  }
+
+  #[test]
+  fn refuses_missing_null_tampered_and_malformed_f47_identity_fields() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let digest = Digest::of(&pkg_bytes);
+    let base = make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    let tampered = "ee".repeat(32);
+
+    // Omitted, null, and tampered values fail closed under CertifiedIxvm
+    // and are allowed only under explicit AllowUncertified opt-in.
+    let policy_cases: Vec<(&str, serde_json::Value, &str)> = vec![
+      (
+        "omitted root_address",
+        {
+          let mut v = base.clone();
+          v.as_object_mut().unwrap().remove("root_address");
+          v
+        },
+        "root_address",
+      ),
+      (
+        "null root_address",
+        {
+          let mut v = base.clone();
+          v["root_address"] = json!(null);
+          v
+        },
+        "root_address",
+      ),
+      (
+        "tampered root_address",
+        {
+          let mut v = base.clone();
+          v["root_address"] = json!(tampered);
+          v
+        },
+        "root_address",
+      ),
+      (
+        "omitted certified_bindings_allowlist_count",
+        {
+          let mut v = base.clone();
+          v.as_object_mut()
+            .unwrap()
+            .remove("certified_bindings_allowlist_count");
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "null certified_bindings_allowlist_count",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(null);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=22",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(22u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=30",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(30u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=32",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(32u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "omitted certified_bindings_allowlist_blake3",
+        {
+          let mut v = base.clone();
+          v.as_object_mut()
+            .unwrap()
+            .remove("certified_bindings_allowlist_blake3");
+          v
+        },
+        "certified_bindings_allowlist_blake3",
+      ),
+      (
+        "null certified_bindings_allowlist_blake3",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_blake3"] = json!(null);
+          v
+        },
+        "certified_bindings_allowlist_blake3",
+      ),
+      (
+        "tampered certified_bindings_allowlist_blake3",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_blake3"] = json!(tampered);
+          v
+        },
+        "certified_bindings_allowlist_blake3",
+      ),
+    ];
+
+    for (label, pin_val, needle) in policy_cases {
+      let bytes = serde_json::to_vec(&pin_val).unwrap();
+      let err = check_pin_bytes_with_policy(
+        label,
+        &bytes,
+        &pkg_bytes,
+        digest,
+        Some("IxVM::verify_claim"),
+        PinPolicy::CertifiedIxvm,
+      )
+      .unwrap_err();
+      assert!(
+        err.contains(needle),
+        "{label}: expected error containing {needle:?}, got {err:?}"
+      );
+      let uncert = check_pin_bytes_with_policy(
+        label,
+        &bytes,
+        &pkg_bytes,
+        digest,
+        Some("IxVM::verify_claim"),
+        PinPolicy::AllowUncertified,
+      )
+      .unwrap_or_else(|e| {
+        panic!("{label}: AllowUncertified unexpectedly rejected: {e}")
+      });
+      assert!(!uncert.certified_policy_enforced);
+    }
+
+    // Malformed types / non-64-hex digests MUST fail unconditionally under
+    // BOTH PinPolicy::CertifiedIxvm AND PinPolicy::AllowUncertified.
+    let malformed_cases: Vec<(&str, serde_json::Value, &str)> = vec![
+      (
+        "malformed root_address short hex",
+        {
+          let mut v = base.clone();
+          v["root_address"] = json!("deadbeef");
+          v
+        },
+        "root_address",
+      ),
+      (
+        "malformed root_address wrong type",
+        {
+          let mut v = base.clone();
+          v["root_address"] = json!(42u64);
+          v
+        },
+        "root_address",
+      ),
+      (
+        "malformed allowlist_count string",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!("31");
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "malformed allowlist_count bool",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(true);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "malformed allowlist_blake3 short hex",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_blake3"] = json!("not-64-hex");
+          v
+        },
+        "certified_bindings_allowlist_blake3",
+      ),
+      (
+        "malformed allowlist_blake3 wrong type",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_blake3"] = json!(7u64);
+          v
+        },
+        "certified_bindings_allowlist_blake3",
+      ),
+    ];
+
+    for (label, pin_val, needle) in malformed_cases {
+      let bytes = serde_json::to_vec(&pin_val).unwrap();
+      for policy in [PinPolicy::CertifiedIxvm, PinPolicy::AllowUncertified] {
+        let err = check_pin_bytes_with_policy(
+          label,
+          &bytes,
+          &pkg_bytes,
+          digest,
+          Some("IxVM::verify_claim"),
+          policy,
+        )
+        .unwrap_err();
+        assert!(
+          err.contains(needle),
+          "{label} ({policy:?}): expected {needle:?}, got {err:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn committed_ixvm_c_allowlist_and_pin_match_canonical_f47_constants() {
+    let allowlist_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../tools/ixvm-c.certified-bindings.json");
+    let allowlist_bytes = std::fs::read(&allowlist_path).unwrap_or_else(|e| {
+      panic!("failed to read {}: {e}", allowlist_path.display())
+    });
+    let actual_digest = Digest::of(&allowlist_bytes);
+    assert_eq!(
+      actual_digest.to_string(),
+      CANONICAL_IXVM_ALLOWLIST_BLAKE3,
+      "tools/ixvm-c.certified-bindings.json BLAKE3 diverged from CANONICAL_IXVM_ALLOWLIST_BLAKE3"
+    );
+    assert_eq!(
+      actual_digest,
+      canonical_ixvm_allowlist_blake3(),
+      "tools/ixvm-c.certified-bindings.json BLAKE3 diverged from canonical_ixvm_allowlist_blake3()"
+    );
+    let allowlist_json: serde_json::Value =
+      serde_json::from_slice(&allowlist_bytes).unwrap();
+    let bindings = allowlist_json["bindings"].as_array().unwrap();
+    assert_eq!(
+      bindings.len() as u64,
+      CANONICAL_IXVM_ALLOWLIST_COUNT,
+      "tools/ixvm-c.certified-bindings.json entry count diverged from CANONICAL_IXVM_ALLOWLIST_COUNT"
+    );
+
+    let embedded_pin: serde_json::Value =
+      serde_json::from_str(EMBEDDED_IXVM_C_PIN_JSON).unwrap();
+    assert_eq!(
+      embedded_pin["root_address"].as_str(),
+      Some(canonical_ixvm_root_address().to_string().as_str())
+    );
+    assert_eq!(
+      embedded_pin["certified_bindings_allowlist_count"].as_u64(),
+      Some(CANONICAL_IXVM_ALLOWLIST_COUNT)
+    );
+    assert_eq!(
+      embedded_pin["certified_bindings_allowlist_blake3"].as_str(),
+      Some(actual_digest.to_string().as_str())
+    );
+  }
+
+  #[cfg(feature = "stark")]
+  #[test]
+  fn circuit_row_weight_delegates_f40_f59_v4_preprocessed_sub_calls() {
+    use multi_stark::{
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System},
+      types::{
+        CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val,
+      },
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(cp, fp, FriBatching::Tensor, None)
+          .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+
+    // F40 + F59 Vector 4: circuit with non-zero preprocessed_height = 256 and
+    // 4 CALL = 1 pulls whose multiplicity is Sub(Const 0, Main) MUST return
+    // weight 4 (NOT 1!).
+    let prep_sub_calls = build_one(CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 256], 1)),
+      constraints: vec![],
+      lookups: (0..4)
+        .map(|_| {
+          Lookup::push(
+            Expr::constant(Val::ZERO) - Expr::main(0),
+            vec![Expr::constant(Val::from_u64(1)), Expr::preprocessed(0)],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert_eq!(prep_sub_calls.preprocessed_height, 256);
+    assert_eq!(circuit_row_weight(&prep_sub_calls), 4);
+    assert_eq!(
+      circuit_row_weight(&prep_sub_calls),
+      aiur::trace::stark::batch::circuit_row_weight(&prep_sub_calls)
+    );
+
+    // Also verify Neg(Main) 4-CALL pulls on preprocessed_height = 256 -> weight 4.
+    let prep_neg_calls = build_one(CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 256], 1)),
+      constraints: vec![],
+      lookups: (0..4)
+        .map(|_| {
+          Lookup::pull(
+            Expr::main(0),
+            vec![Expr::constant(Val::from_u64(1)), Expr::preprocessed(0)],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert_eq!(prep_neg_calls.preprocessed_height, 256);
+    assert_eq!(circuit_row_weight(&prep_neg_calls), 4);
+    assert_eq!(
+      circuit_row_weight(&prep_neg_calls),
+      aiur::trace::stark::batch::circuit_row_weight(&prep_neg_calls)
+    );
   }
 }

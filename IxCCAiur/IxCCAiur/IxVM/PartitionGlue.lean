@@ -1977,9 +1977,9 @@ private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : Di
       | true => exact ⟨hP2, ho2.trans ho1, hos2.trans hos1, ha2.trans ha1⟩
 
 private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk : DigestWords}
-    {st : LoadedEnv} {P : DigestWords → Prop}
+    {st : LoadedEnv} {asmSet : AddrNatTrie} {P : DigestWords → Prop}
     (hP : ConstTrieAuthPred s P st.consts) :
-    let r := loadModelAdviceStore s rt blk st
+    let r := loadModelAdviceStore s rt blk st asmSet
     ConstTrieAuthPred s P r.st.consts ∧
     r.st.order = st.order ∧ r.st.orderSet = st.orderSet ∧ r.st.assumedSet = st.assumedSet ∧
     (∀ a b, WorkItem.exit a b ∉ r.nextWork) := by
@@ -1996,6 +1996,10 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
       · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
       · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
       · dsimp only
+        cases wMutConstsNoDefn ms && !mutsHasRecr ms with
+        | false => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+        | true =>
+        dsimp only
         cases s.readAdvice blk with
         | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
         | some payloadBytes =>
@@ -2052,7 +2056,19 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
                                 exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨recBytes, recPC, hrcR, rfl, Or.inl hpR⟩,
                                   hord.1, hord.2.1, hord.2.2⟩
                 obtain ⟨hP1, ho1, hos1, ha1⟩ := hRec
-                cases findFirstIndc 0 ms with
+                cases resolveRefAddrsTree (buildIdxDigestTree lc.c.refs) (constUsedRefsOf lc) with
+                | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+                | some _ =>
+                  dsimp only
+                  split
+                  · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+                  · cases verifyModelWitnessesStore s rt blk _ st1.consts _ true with
+                  | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+                  | some _ =>
+                    dsimp only
+                    split
+                    · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+                    · cases findFirstIndc 0 ms with
                 | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                 | some _ =>
                   dsimp only
@@ -2242,10 +2258,10 @@ private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
       | true => exact ⟨fun hd => h2.1 (h1.1 hd), fun a ha => h2.2 a (h1.2 a ha)⟩
 
 private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : DigestWords)
-    (st : LoadedEnv) :
-    (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadModelAdviceStore s rt blk st).st.consts) ∧
+    (st : LoadedEnv) (asmSet : AddrNatTrie) :
+    (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadModelAdviceStore s rt blk st asmSet).st.consts) ∧
     (∀ a, (constTrieLookup st.consts a).isSome = true →
-      (constTrieLookup (loadModelAdviceStore s rt blk st).st.consts a).isSome = true) := by
+      (constTrieLookup (loadModelAdviceStore s rt blk st asmSet).st.consts a).isSome = true) := by
   unfold loadModelAdviceStore; dsimp only
   cases constTrieLookup st.consts blk with
   | none => exact ⟨id, fun _ => id⟩
@@ -2258,6 +2274,10 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
       · exact ⟨id, fun _ => id⟩
       · exact ⟨id, fun _ => id⟩
       · dsimp only
+        cases wMutConstsNoDefn ms && !mutsHasRecr ms with
+        | false => exact ⟨id, fun _ => id⟩
+        | true =>
+        dsimp only
         cases s.readAdvice blk with
         | none => exact ⟨id, fun _ => id⟩
         | some payloadBytes =>
@@ -2310,7 +2330,19 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
                                 rw [h3] at hrl; cases hrl
                                 exact ⟨fun hd => recordLoadedConst_depthLe _ hd,
                                   fun a ha => recordLoadedConst_lookup_mono _ ha⟩
-                cases findFirstIndc 0 ms with
+                cases resolveRefAddrsTree (buildIdxDigestTree lc.c.refs) (constUsedRefsOf lc) with
+                | none => exact ⟨id, fun _ => id⟩
+                | some _ =>
+                  dsimp only
+                  split
+                  · exact ⟨id, fun _ => id⟩
+                  · cases verifyModelWitnessesStore s rt blk _ st1.consts _ true with
+                  | none => exact ⟨id, fun _ => id⟩
+                  | some _ =>
+                    dsimp only
+                    split
+                    · exact ⟨id, fun _ => id⟩
+                    · cases findFirstIndc 0 ms with
                 | none => exact ⟨id, fun _ => id⟩
                 | some _ =>
                   dsimp only
@@ -2432,13 +2464,13 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
     cases item with
     | checkModel addr =>
       dsimp only at h
-      have hmA := loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) hP
-      have hmM := loadModelAdviceStore_mono s rt addr st
-      cases hok : (loadModelAdviceStore s rt addr st).ok with
+      have hmA := loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) (asmSet := asmSet) hP
+      have hmM := loadModelAdviceStore_mono s rt addr st asmSet
+      cases hok : (loadModelAdviceStore s rt addr st asmSet).ok with
       | false => rw [hok] at h; exact nomatch h
       | true =>
         rw [hok] at h; dsimp only at h
-        let r := loadModelAdviceStore s rt addr st
+        let r := loadModelAdviceStore s rt addr st asmSet
         have hCan' : addrSetContains asmSet target = false ∨ (constTrieLookup r.st.consts target).isSome = true :=
           hCan.imp_right (hmM.2 target)
         have hTrack' : (constTrieLookup r.st.consts target).isSome = true ∨
@@ -2715,6 +2747,48 @@ private theorem finishAssumedRefsStore_invs {s : Store} {rt : WRoleTable} {P : D
                 · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
                 · exact Or.inr hTodo
 
+private theorem blockIsModeledWithPreloadStore_authPred {s : Store} {st st' : LoadedEnv}
+    {blk : DigestWords} {b : Bool} {P : DigestWords → Prop}
+    (hP : ConstTrieAuthPred s P st.consts)
+    (h : blockIsModeledWithPreloadStore s st blk = some (b, st')) :
+    ConstTrieAuthPred s P st'.consts ∧
+    st'.order = st.order ∧ st'.orderSet = st.orderSet ∧ st'.assumedSet = st.assumedSet := by
+  unfold blockIsModeledWithPreloadStore at h
+  cases hlk : constTrieLookup st.consts blk with
+  | none => rw [hlk] at h; exact nomatch h
+  | some lc =>
+    rw [hlk] at h; dsimp only at h
+    cases hinfo : lc.c.info with
+    | muts ms =>
+      rw [hinfo] at h; dsimp only at h
+      cases hi : mutsHasIndc ms with
+      | false => rw [hi] at h; cases h; exact ⟨hP, rfl, rfl, rfl⟩
+      | true =>
+        rw [hi] at h; dsimp only at h
+        cases h2 : Nat.ble 2 (mutsIndcCount ms) with
+        | true => rw [h2] at h; cases h; exact ⟨hP, rfl, rfl, rfl⟩
+        | false =>
+          rw [h2] at h; dsimp only at h
+          cases h1 : Nat.beq (mutsIndcCount ms) 1 with
+          | false => rw [h1] at h; cases h; exact ⟨hP, rfl, rfl, rfl⟩
+          | true =>
+            rw [h1] at h; dsimp only at h
+            cases hcr : collectNestedContainerRefs blake3PureWords blk lc.c ms with
+            | none => rw [hcr] at h; exact nomatch h
+            | some candRefs =>
+              rw [hcr] at h; dsimp only at h
+              cases hpre : preloadBlockRefsStore s st candRefs with
+              | none => rw [hpre] at h; exact nomatch h
+              | some st1 =>
+                rw [hpre] at h; dsimp only at h
+                cases hbm : blockIsModeled blake3PureWords st1 blk lc.c ms with
+                | none => rw [hbm] at h; exact nomatch h
+                | some b0 =>
+                  rw [hbm] at h; cases h
+                  exact preloadBlockRefsStore_authPred candRefs hP hpre
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+      rw [hinfo] at h; cases h; exact ⟨hP, rfl, rfl, rfl⟩
+
 private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {ownedSet : AddrNatTrie}
     {P : DigestWords → Prop} {addr : DigestWords} {pc : ParsedWConst} {ac : Bool}
     {st : LoadedEnv} {todo : List WorkItem}
@@ -2762,15 +2836,23 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
            · injection h2 with ha hb; exact Or.inl ⟨ha, hb⟩
            · exact Or.inr h3⟩
     cases hinfo : pc.c.info with
-    | quot _ =>
+    | quot q =>
       rw [hinfo] at hok; dsimp only at hok ⊢
-      exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
-    | axio _ =>
+      cases hqp : verifyAssumedQuotPin rt addr pc.c q with
+      | false => rw [hqp] at hok; exact nomatch hok
+      | true =>
+        rw [hqp] at hok; dsimp only at hok ⊢
+        exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
+    | axio a =>
       rw [hinfo] at hok; dsimp only at hok ⊢
       cases hq : isQuotSoundKey (keyOfAddr rt addr) with
       | true =>
         rw [hq] at hok; dsimp only at hok ⊢
-        exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
+        cases hqp : verifyAssumedQuotSoundPin rt addr pc.c a with
+        | false => rw [hqp] at hok; exact nomatch hok
+        | true =>
+          rw [hqp] at hok; dsimp only at hok ⊢
+          exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
       | false =>
         rw [hq] at hok; dsimp only at hok ⊢
         have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
@@ -2860,21 +2942,36 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                   exact ⟨hCache0.1, hCache0.2.1.trans ho0, hCache0.2.2.1.trans hos0, hCache0.2.2.2.trans ha0, hEnterExit blk⟩
                 | true =>
                   rw [hi] at hok; dsimp only at hok ⊢
-                  cases hn : nthMutConst? idx ms with
-                  | none => rw [hn] at hok; exact nomatch hok
-                  | some mc =>
-                    rw [hn] at hok
-                    cases mc with
-                    | recr r =>
-                      dsimp only at hok ⊢
-                      have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
-                        (ac := ac) (refInfo := (collectWRecFollowShare (buildRawWExprTree blkC.sharing)
-                          { refs := emptyWConstRefs, visitedShare := .empty } r).refs)
-                        (refs := blkC.refs) (ownerDeps := [blk]) (st := st0) (todo := todo)
-                        (usedShare := some (collectWRecFollowShare (buildRawWExprTree blkC.sharing)
-                          { refs := emptyWConstRefs, visitedShare := .empty } r).visitedShare) hP0 hSelf
-                      exact ⟨hf.1, hf.2.1.trans ho0, hf.2.2.1.trans hos0, hf.2.2.2.1.trans ha0, hf.2.2.2.2 hok⟩
-                    | indc _ | defn _ => exact nomatch hok
+                  cases h1 : (!Nat.beq (mutsIndcCount ms) 1) with
+                  | true => rw [h1] at hok; exact nomatch hok
+                  | false =>
+                    rw [h1] at hok; simp only [Bool.false_eq_true, ite_false] at hok ⊢
+                    cases hbm : blockIsModeledWithPreloadStore s st0 blk with
+                    | none => rw [hbm] at hok; exact nomatch hok
+                    | some p1 =>
+                      obtain ⟨isM, st1⟩ := p1
+                      rw [hbm] at hok
+                      cases isM with
+                      | true => exact nomatch hok
+                      | false =>
+                        dsimp only at hok ⊢
+                        obtain ⟨hP1, ho1, hos1, ha1⟩ := blockIsModeledWithPreloadStore_authPred hP0 hbm
+                        cases hn : nthMutConst? idx ms with
+                        | none => rw [hn] at hok; exact nomatch hok
+                        | some mc =>
+                          rw [hn] at hok
+                          cases mc with
+                          | recr r =>
+                            dsimp only at hok ⊢
+                            have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
+                              (ac := ac) (refInfo := (collectWRecFollowShare (buildRawWExprTree blkC.sharing)
+                                { refs := emptyWConstRefs, visitedShare := .empty } r).refs)
+                              (refs := blkC.refs) (ownerDeps := [blk]) (st := st1) (todo := todo)
+                              (usedShare := some (collectWRecFollowShare (buildRawWExprTree blkC.sharing)
+                                { refs := emptyWConstRefs, visitedShare := .empty } r).visitedShare) hP1 hSelf
+                            exact ⟨hf.1, (hf.2.1.trans ho1).trans ho0, (hf.2.2.1.trans hos1).trans hos0,
+                              (hf.2.2.2.1.trans ha1).trans ha0, hf.2.2.2.2 hok⟩
+                          | indc _ | defn _ => exact nomatch hok
             | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
               rw [hbi] at hok; dsimp only at hok ⊢
               exact ⟨hCache0.1, hCache0.2.1.trans ho0, hCache0.2.2.1.trans hos0, hCache0.2.2.2.trans ha0, hEnterExit blk⟩
@@ -2993,13 +3090,17 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
           obtain ⟨firstPos, firstInd⟩ := pF
           rw [hfi] at hok; dsimp only at hok ⊢
           cases hbk : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr firstPos (.indc firstInd))) with
-          | some _ =>
+          | some bk =>
             rw [hbk] at hok; dsimp only at hok ⊢
-            refine ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2,
-              List.mem_cons_self, fun w hw => List.mem_cons_of_mem _ hw, fun a b hm => ?_⟩
-            rcases List.mem_cons.mp hm with hEq | hT
-            · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
-            · exact Or.inr hT
+            cases hcb : isCanonicalBasisMutsBlock rt blake3PureWords bk addr pc.c ms with
+            | false => rw [hcb] at hok; exact nomatch hok
+            | true =>
+              rw [hcb] at hok; dsimp only at hok ⊢
+              refine ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2,
+                List.mem_cons_self, fun w hw => List.mem_cons_of_mem _ hw, fun a b hm => ?_⟩
+              rcases List.mem_cons.mp hm with hEq | hT
+              · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
+              · exact Or.inr hT
           | none =>
             rw [hbk] at hok; dsimp only at hok ⊢
             cases h1 : Nat.beq (mutsIndcCount ms) 1 with
@@ -3057,12 +3158,47 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
           (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
           (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
         exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
-    | recr _ =>
+    | recr r =>
       rw [hinfo] at hok; dsimp only at hok ⊢
-      have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
-        (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
-        (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
-      exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
+      have hfin : (finishAssumedRefsStore s rt addr pc.c ac
+          (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+          pc.c.refs [] st todo).ok = true →
+          ConstTrieAuthPred s P (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).st.consts ∧
+          (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).st.order = st.order ∧
+          (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).st.orderSet = st.orderSet ∧
+          (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).st.assumedSet = st.assumedSet ∧
+          WorkItem.exit addr true ∈ (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).nextTodo ∧
+          (∀ w ∈ todo, w ∈ (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).nextTodo) ∧
+          (∀ a b, WorkItem.exit a b ∈ (finishAssumedRefsStore s rt addr pc.c ac
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+            pc.c.refs [] st todo).nextTodo → (a = addr ∧ b = true) ∨ WorkItem.exit a b ∈ todo) := fun hfOk => by
+        have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
+          (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
+          (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
+        exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hfOk⟩
+      cases hbk : basisKindOfRoleAddr? rt addr with
+      | none =>
+        rw [hbk] at hok; dsimp only at hok ⊢
+        exact hfin hok
+      | some bk =>
+        rw [hbk] at hok; dsimp only at hok ⊢
+        cases hpin : verifyBasisStandaloneRecPin rt bk addr pc.c r with
+        | false => rw [hpin] at hok; exact nomatch hok
+        | true =>
+          rw [hpin] at hok; dsimp only at hok ⊢
+          exact hfin hok
 
 private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAssumed : Bool}
     {asmSet ownedSet : AddrNatTrie} {P : DigestWords → Prop} {addr : DigestWords}
@@ -3370,12 +3506,12 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
           st' hB hdV (addrSetInsert_depthLe hdO addr) hdA' hExInv' hFA' hOrd' h
     | checkModel addr =>
       dsimp only at h
-      have hm := loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) hB
-      cases hok : (loadModelAdviceStore s rt addr st).ok with
+      have hm := loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) (asmSet := asmSet) hB
+      cases hok : (loadModelAdviceStore s rt addr st asmSet).ok with
       | false => rw [hok] at h; exact nomatch h
       | true =>
         rw [hok] at h; dsimp only at h
-        let r := loadModelAdviceStore s rt addr st
+        let r := loadModelAdviceStore s rt addr st asmSet
         have hExInv' : TargetExitInv target (listAppendWorkItem r.nextWork todo) visiting :=
           ⟨fun b hm' => by
             rcases (listAppendWorkItem_mem _ _ _).mp hm' with hN | hT
@@ -3389,7 +3525,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
               · exact hExInv.2 ⟨List.mem_cons_of_mem _ h1', List.mem_cons_of_mem _ h2'⟩⟩
         have hFA' : TargetFullOrAssumed s target (listAppendWorkItem r.nextWork todo) r.st := by
           rcases hFA with h1 | h2 | ⟨hEx, hNotOs⟩
-          · exact Or.inl (loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) h1).1
+          · exact Or.inl (loadModelAdviceStore_authPred (s := s) (rt := rt) (blk := addr) (asmSet := asmSet) h1).1
           · exact Or.inr (Or.inl (hm.2.2.2.1.symm ▸ h2))
           · rcases List.mem_cons.mp hEx with hEq | hRest
             · exact nomatch hEq
@@ -3856,7 +3992,7 @@ private theorem promoteAssumedModeledLoopStore_invs {s : Store} {rt : WRoleTable
                     cases it with
                     | checkModel _ =>
                       dsimp only at hc
-                      cases hok : (loadModelAdviceStore _ _ _ _).ok with
+                      cases hok : (loadModelAdviceStore _ _ _ _ _).ok with
                       | false => rw [hok] at hc; exact nomatch hc
                       | true => rw [hok] at hc; dsimp only at hc; exact ih _ os _ hdo hc
                     | enter addr _ =>
@@ -4168,7 +4304,16 @@ theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
   | none => rw [hbl] at hbuild; exact nomatch hbuild
   | some p =>
     obtain ⟨ds0, pre0⟩ := p
-    rw [hbl] at hbuild; cases hbuild
+    rw [hbl] at hbuild; dsimp only at hbuild
+    have hdsEq : ds = ds0 := by
+      split at hbuild
+      · cases hbuild; rfl
+      · split at hbuild
+        · exact nomatch hbuild
+        · split at hbuild
+          · cases hbuild; rfl
+          · exact nomatch hbuild
+    subst hdsEq
     exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlk hSing
       st.order .empty [] true false hOrd hbl
 
@@ -4186,7 +4331,7 @@ private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteLi
     cases his : isAssumedStepNode hashWordsFn st addr with
     | true =>
       rw [his] at h; dsimp only at h
-      cases hst : stepAssumedAt rt hashWordsFn st em addr acc.trie with
+      cases hst : stepAssumedAt rt hashWordsFn st em addr acc.trie acc.natOps acc.natAssumed with
       | none => rw [hst] at h; exact nomatch h
       | some p =>
         obtain ⟨em', cis⟩ := p
@@ -4196,7 +4341,7 @@ private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteLi
         | cons c cs => exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' _ _ h s (List.mem_cons_of_mem _ hs)
     | false =>
       rw [his] at h; dsimp only at h
-      cases hbo : buildOwnedDeclsAt rt hashWordsFn st em addr acc.trie with
+      cases hbo : buildOwnedDeclsAt rt hashWordsFn st em addr acc.trie acc.natOps with
       | none => rw [hbo] at h; exact nomatch h
       | some p =>
         obtain ⟨em', ds, preOk⟩ := p
@@ -4205,10 +4350,12 @@ private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteLi
         | none => rw [hpl] at h; exact nomatch h
         | some acc' =>
           rw [hpl] at h; dsimp only at h
-          cases ds with
-          | nil => exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc' revSteps h s hs
-          | cons d0 ds0 =>
-            exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc' _ h s (List.mem_cons_of_mem _ hs)
+          split at h
+          · exact nomatch h
+          · cases ds with
+            | nil => exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc' revSteps h s hs
+            | cons d0 ds0 =>
+              exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc' _ h s (List.mem_cons_of_mem _ hs)
 
 private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
     (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) (evPreOk : Bool)
@@ -4225,13 +4372,13 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
         InterleavedStep.owned dsA effPre ∈ steps ∧
         SingletonDeclHeaderMatch d0 d ∧ d ∈ dsA
   | [], _, _, _, _, _, hm, _ => nomatch hm
-  | addr :: rest, em, acc, revSteps, _, _, hm, h => by
+  | addr :: rest, em, acc, revSteps, planned, steps, hm, h => by
     rcases List.mem_cons.mp hm with rfl | hRest
     · unfold planInterleavedLoop at h
       have hIsNotAsm : isAssumedStepNode hashWordsFn st a = false := by
         unfold isAssumedStepNode; rw [hNotAsm]
       rw [hIsNotAsm] at h; dsimp only at h
-      cases hbo : buildOwnedDeclsAt rt hashWordsFn st em a acc.trie with
+      cases hbo : buildOwnedDeclsAt rt hashWordsFn st em a acc.trie acc.natOps with
       | none => rw [hbo] at h; exact nomatch h
       | some p =>
         obtain ⟨em', dsA, preOk⟩ := p
@@ -4257,7 +4404,7 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
                 cases hd0 : d0 with
                 | defnDecl cv valE hint =>
                   rw [hd0] at hbo; dsimp only at hbo
-                  cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
+                  cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE acc.natOps with
                   | none =>
                     rw [hrw] at hbo; dsimp only at hbo
                     have hdsEq : dsA = [.defnDecl cv valE hint] :=
@@ -4306,15 +4453,21 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
           | nil => exact absurd hds hNe
           | cons dH dT =>
             rw [hds] at h hInDs
+            have hStepNext : planInterleavedLoop rt hashWordsFn st evPreOk em' acc'
+                (.owned (dH :: dT) (effPreForDecls preOk evPreOk (dH :: dT)) :: revSteps) rest =
+                some (planned, steps) := by
+              split at h
+              · exact nomatch h
+              · exact h
             have hStepMem := planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc'
               (.owned (dH :: dT) (effPreForDecls preOk evPreOk (dH :: dT)) :: revSteps)
-              h _ List.mem_cons_self
+              hStepNext _ List.mem_cons_self
             exact ⟨d0, p1, dH :: dT, effPreForDecls preOk evPreOk (dH :: dT), d, hw, hStepMem, hMatch, hInDs⟩
     · unfold planInterleavedLoop at h
       cases his : isAssumedStepNode hashWordsFn st addr with
       | true =>
         rw [his] at h; dsimp only at h
-        cases hst : stepAssumedAt rt hashWordsFn st em addr acc.trie with
+        cases hst : stepAssumedAt rt hashWordsFn st em addr acc.trie acc.natOps acc.natAssumed with
         | none => rw [hst] at h; exact nomatch h
         | some p =>
           rw [hst] at h; dsimp only at h
@@ -4322,7 +4475,7 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
             hNotAsm hlkA hSing rest _ _ _ hRest h
       | false =>
         rw [his] at h; dsimp only at h
-        cases hbo : buildOwnedDeclsAt rt hashWordsFn st em addr acc.trie with
+        cases hbo : buildOwnedDeclsAt rt hashWordsFn st em addr acc.trie acc.natOps with
         | none => rw [hbo] at h; exact nomatch h
         | some p =>
           rw [hbo] at h; dsimp only at h
@@ -4330,18 +4483,21 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
           | none => rw [hpl] at h; exact nomatch h
           | some acc' =>
             rw [hpl] at h; dsimp only at h
-            exact planInterleavedLoop_emits_owned_singleton_aux rt hashWordsFn st evPreOk
-              hNotAsm hlkA hSing rest _ acc' _ hRest h
+            split at h
+            · exact nomatch h
+            · exact planInterleavedLoop_emits_owned_singleton_aux rt hashWordsFn st evPreOk
+                hNotAsm hlkA hSing rest _ acc' _ hRest h
 
 /-- Any owned singleton seed (`a ∈ st.order`, `addrSetContains st.assumedSet a = false`,
 `lc.c.info` is `.defn` or `.axio`) is emitted into an `.owned dsA effPre ∈ steps` step by
 `planInterleavedLoop` with its exact `ConstantVal` header matching `wSingletonToDeclPreWith`! -/
 theorem planInterleavedLoop_emits_owned_singleton {rt : WRoleTable}
-    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {evPreOk : Bool}
+    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {evPreOk natAssumed : Bool}
     {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep}
     {a : DigestWords} {lc : LoadedConst}
     (hplan : planInterleavedLoop rt hashWordsFn st evPreOk .empty
-      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+        natOps := true, natAssumed := natAssumed } [] st.order =
       some (planned, steps))
     (hOrd : a ∈ st.order)
     (hNotAsm : addrSetContains st.assumedSet a = false)
@@ -4352,7 +4508,9 @@ theorem planInterleavedLoop_emits_owned_singleton {rt : WRoleTable}
       InterleavedStep.owned dsA effPre ∈ steps ∧
       SingletonDeclHeaderMatch d0 d ∧ d ∈ dsA :=
   planInterleavedLoop_emits_owned_singleton_aux rt hashWordsFn st evPreOk hNotAsm hlk hSing
-    st.order .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] hOrd hplan
+    st.order .empty
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+        natOps := true, natAssumed := natAssumed } [] hOrd hplan
 
 /-! ### 2.4 Unpacking `IxCCAiur.IxVM.verify = 1` for `Binding`, `Check`, and `CheckEnv` -/
 
@@ -4862,7 +5020,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                                   cases it with
                                   | checkModel _ =>
                                     dsimp only at hc
-                                    cases hok : (loadModelAdviceStore _ _ _ _).ok with
+                                    cases hok : (loadModelAdviceStore _ _ _ _ _).ok with
                                     | false => rw [hok] at hc; exact nomatch hc
                                     | true => rw [hok] at hc; dsimp only at hc; exact ih _ os _ hdo hc
                                   | enter addr _ =>
@@ -5063,7 +5221,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                                       cases it with
                                       | checkModel _ =>
                                         dsimp only at hc
-                                        cases hok : (loadModelAdviceStore _ _ _ _).ok with
+                                        cases hok : (loadModelAdviceStore _ _ _ _ _).ok with
                                         | false => rw [hok] at hc; exact nomatch hc
                                         | true => rw [hok] at hc; dsimp only at hc; exact ih _ os _ hdo hc
                                       | enter addr _ =>
@@ -5377,10 +5535,11 @@ inductive ShardDeclKeptIn (rt : WRoleTable) (st : LoadedEnv) (X : Env .anon) : P
       (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
       (hkept : ∀ d ∈ ds, DeclKeptIn X d) :
       ShardDeclKeptIn rt st X
-  | compositional (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
+  | compositional (natAssumed : Bool) (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
       (hplan : planInterleavedLoop rt blake3PureWords st
         (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := natAssumed } [] st.order =
         some (planned, steps))
       (hkept : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
         ∀ d ∈ ds, DeclKeptIn X d) :
@@ -5392,8 +5551,8 @@ theorem ShardDeclKeptIn.weaken {rt : WRoleTable} {st : LoadedEnv} {X X' : Env .a
   cases h with
   | selfContained ds ev preOk hbuild hkept =>
     exact .selfContained ds ev preOk hbuild (fun d hd => (hkept d hd).weaken hExt)
-  | compositional planned steps hplan hkept =>
-    exact .compositional planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).weaken hExt)
+  | compositional natAssumed planned steps hplan hkept =>
+    exact .compositional natAssumed planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).weaken hExt)
 
 /-- **Universe-free, execution-coupled single-shard gluing witness (`A1`)**:
 couples a concrete accepted `ShardExec rt st seeds res` directly to an actual `DeclsGlueFrom`
@@ -5415,7 +5574,8 @@ inductive ShardGluesFrom (rt : WRoleTable) (st : LoadedEnv) (seeds : List Digest
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
       (hplan : planInterleavedLoop rt blake3PureWords st
         (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps))
       (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
       (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
@@ -5484,7 +5644,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
               (PrimEnableValidND.empty PrimEnable.none) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hl
           have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
             rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-          exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
+          exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
             .selfContained ds ev preOk hbuild (fun d hd => (hkept d hd).2)⟩
         · simp only [hlim] at hchk; exact nomatch hchk
   | compositional allowNativePrims planned steps hplan hrun hseeds hglue =>
@@ -5535,8 +5695,8 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
             (PrimEnableValidND.empty p) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hexec
         have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
           rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-        exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
-          .compositional planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).2)⟩
+        exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
+          .compositional allowNativePrims planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).2)⟩
 
 /-- **Universe-free, execution-coupled partition gluing chain (`ShardExecChain`, `A1`)**:
 inductively threads concrete `ShardGluesFrom` derivations across the ACTUAL accumulated
@@ -5746,7 +5906,7 @@ theorem seedSingletonByteTied_of_prepared {rtB : WRoleTable} {b : Address} {s : 
     obtain ⟨d0, p1, d, hw, hm, hdIn⟩ :=
       buildDeclsFromLoaded_emits_owned_singleton hbuild hInOrd hNotAsm hlk hSing
     exact ⟨d0, p1, d, hw, hm, hkd d hdIn⟩
-  | compositional planned steps hplan hkd =>
+  | compositional _ planned steps hplan hkd =>
     obtain ⟨d0, p1, dsA, effPre, d, hw, hStepIn, hm, hdIn⟩ :=
       planInterleavedLoop_emits_owned_singleton hplan hInOrd hNotAsm hlk hSing
     exact ⟨d0, p1, d, hw, hm, hkd dsA effPre hStepIn d hdIn⟩
@@ -6022,7 +6182,7 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       obtain ⟨hPeB, hPrimX⟩ := bindingLeafWitness_primEqnEnv V hBindW
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
           SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
-        seedsStored_to_glued hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
+        seedsStored_to_glued_coherent hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
         have hMBW : EnvModelT W .verified resB.2 :=
@@ -6771,11 +6931,11 @@ is already present in `trie` (emitting `[]`), or `stepAssumedAt` emits the singl
 `[.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]`. -/
 theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
-    {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
+    {trie : FinalTrie .anon} {natOps : Bool} {cis : List (ConstantInfo .anon)}
     {lc : LoadedConst} {a : WAxiom}
     (hlk : constTrieLookup st.consts addr = some lc)
     (hinfo : lc.c.info = .axio a)
-    (hstep : stepAssumedAt rt hashWordsFn st emitted addr trie = some (emitted', cis)) :
+    (hstep : stepAssumedAt rt hashWordsFn st emitted addr trie natOps = some (emitted', cis)) :
     emitted' = emitted ∧
     addrIsInertRole rt addr = false ∧
     wConstIsUnsafe lc.c = false ∧
@@ -6806,6 +6966,10 @@ theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → D
     cases hqs : isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) with
     | true =>
       rw [hqs] at hstep; dsimp only at hstep
+      cases hpin : (verifyAssumedQuotSoundPin rt addr lc.c a && optIsEqAFO (indexedFind? trie 0 eqName)) with
+      | false => rw [hpin] at hstep; exact nomatch hstep
+      | true =>
+      rw [hpin] at hstep; dsimp only at hstep
       cases hni : anyCiNeverInstalled BasisKind.quotK.declsA with
       | true => rw [hni] at hstep; exact nomatch hstep
       | false =>
@@ -6835,7 +6999,7 @@ theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → D
             exact ⟨rfl, hInert, hUnsafe, hni, Or.inr (Or.inl ⟨hqs, by rw [hf]; rfl, rfl⟩)⟩
         | none =>
           rw [hf] at hstep; dsimp only at hstep
-          cases hfin : finalizeAssumedExpr trie _ with
+          cases hfin : finalizeAssumedExpr trie _ natOps with
           | none => rw [hfin] at hstep; exact nomatch hstep
           | some tyA =>
             rw [hfin] at hstep; dsimp only at hstep
@@ -7826,7 +7990,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     rcases List.mem_cons.mp hd' with rfl | hmem
     · have hkEnd : DeclKeptIn envLeaf' d' :=
         hkept1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
-      exact ⟨hkEnd, hkEnd.to_glued hx2⟩
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
     · exact hkeptRest d' hmem
   | @consIdemp ctx ctx1 limit limit1 envLeaf env1 X X2 d rest added hchk hadded hcoh hrest ih =>
     simp only [checkDeclsTrieFinalLoop, hchk] at h
@@ -7866,7 +8030,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory V
     rcases List.mem_cons.mp hd' with rfl | hmem
     · have hkEnd : DeclKeptIn envLeaf' d' :=
         hkept1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
-      exact ⟨hkEnd, hkEnd.to_glued hx2⟩
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
     · exact hkeptRest d' hmem
 
 /-! ### 7.2 `primValid`-Free `InterleavedStepsGlueCompositional` & Per-Leaf Soundness -/
@@ -7916,7 +8080,9 @@ def InterleavedLeafCoherentCompositional (rt : WRoleTable) (hashWordsFn : ByteLi
     (st : LoadedEnv) (X₀ : Env .anon) (prim : PrimEnable) : Prop :=
   ∀ planned steps,
     planInterleavedLoop rt hashWordsFn st (resolveEvEntries rt hashWordsFn st rt.evidence).2
-      .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+      .empty
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := prim.natAssumed } [] st.order =
       some (planned, steps) →
     ∃ X',
       InterleavedStepsGlueCompositional (resolveEvEntries rt hashWordsFn st rt.evidence).1
@@ -8020,7 +8186,7 @@ theorem execInterleavedFinalLoop_leafSchedule_gluedPrim {V : Type w} [SetTheory 
       intro d hd
       have hkEnd : DeclKeptIn envLeaf' d :=
         (hkept1 d hd).1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
-      exact ⟨hkEnd, hkEnd.to_glued hx2⟩
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
     · exact hkeptRest ds0 eff0 hmem
 
 /-! ### 7.3 `PartitionScheduleFromGluedPrim`, `ShardExecChainCompositional`, & Compositional Coherence Predicate -/
@@ -8137,7 +8303,8 @@ inductive ShardGluesFromCompositional (rt : WRoleTable) (st : LoadedEnv) (seeds 
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
       (hplan : planInterleavedLoop rt blake3PureWords st
         (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps))
       (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
       (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
@@ -8218,7 +8385,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
               (hPrimX PrimEnable.none) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hl
           have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
             rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-          exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
+          exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
             .selfContained ds ev preOk hbuild (fun d hd => (hkept d hd).2)⟩
         · simp only [hlim] at hchk; exact nomatch hchk
   | compositional allowNativePrims planned steps hplan hrun hseeds hglue =>
@@ -8269,8 +8436,8 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
             (hPrimX p) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hexec
         have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
           rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-        exact ⟨hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched,
-          .compositional planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).2)⟩
+        exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
+          .compositional allowNativePrims planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).2)⟩
 
 /-- **`primValid`-free multi-shard execution-coupled chain (`ShardExecChainCompositional`)**:
 inductively threads `ShardGluesFromCompositional` across `X₀ → X₁ → ... → X_fin` with ZERO
@@ -8534,7 +8701,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
       obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
           SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
-        seedsStored_to_glued hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
+        seedsStored_to_glued_coherent hFindB (EnvExtCoherent.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
         have hMBW : EnvModelT W .verified resB.2 :=
@@ -9517,5 +9684,7557 @@ end CompositionalGluedPrim
 
 /-- info: 'IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherentCompositional.toExplicit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms PartitionOrderedCoherentCompositional.toExplicit
+
+
+/-! ## Section 8: Wave 18 Move 1 — `VerifiedPartition → Glued Soundness & Coherent Partition Discharge`
+
+Eliminates ALL FOUR remaining external/legacy bottlenecks of pre-Wave-18 sharded gluing:
+1. **`AssumedBatchCoherent.primValid` eliminated:** native primitive validity is checked ONLY on
+   the enclosing glued environment `X` (discharged automatically from `BindingLeafWitness`).
+2. **`NoLateModel` eliminated for all `IxCCAiur.IxVM` declarations (`NonTwinDecl`):** every
+   `.indDecl block nP` emitted by `convertMutsIndBlock` / `buildOwnedDeclsAt` / `buildDeclsFromLoaded`
+   / `planInterleavedLoop` carries an `.indInfo` member (`NonTwinDecl`), ruling out the standalone
+   twin-recursor route `DeclRecTwinRunJ` and weakening across `EnvExtCoherent` with ZERO `NoLateModel`!
+3. **Validator `3`/`10` assumed-`Nat`-op `NatOpGuardInv` eliminated (`*_natOpt`):** using Stage 1
+   `IxCK`'s `advanceAssumedListFinal_disables_natOps` and `checkDeclTrieFinal_step_rulesJNDIn_natOpt`,
+   `ctx.natOps = true → NatOpGuardInv envLeaf` is preserved across every step with ZERO `natOpGuard`
+   obligation whenever `ctx.prim.natAssumed = false` (validators `3`/`10`).
+4. **Non-`Prop` structure `ProjTable.guards` coherence (F44 Gap 1):** `EnvExtCoherent` +
+   `ConstCoherent` + `k2c_projInfo_nonProp_guards_coherent` allow assumed non-`Prop` structures
+   (such as `Prod`) carrying dummy `[.zero, ...]` guards to cohere cleanly with owned `ProjTable`s.
+
+Provides:
+- `LeafStepMove1` / `LeafScheduleMove1` / `PartitionStepMove1` / `PartitionScheduleFromMove1`
+  (strictly generalizing `LeafStepGluedPrim` / `PartitionScheduleFromGluedPrim`);
+- `addedSlice`, `AssumedBatchCoherentMove1`, `OwnedDeclFreshMove1`, `DeclsMove1Covered`,
+  `StepsMove1Covered`, `ShardMove1Step`, `PartitionMove1DAG`, and `PartitionMove1Closed`;
+- Headline Move 1 theorems (`gluePartition_move1_sound`, `gluePartition_move1_no_assumed_only_const_in_glued`,
+  `compiledPartitionCoherence_move1_of_partitionGlue`, `compiledPartitionCoherence_move1_VSet`,
+  `gluePartition_move1_VSet_no_False`) directly discharging `CompiledPartitionCoherence` and `VSet.{u}`
+  `no-False` from `VerifiedPartition` + `PartitionMove1Closed` (eliminating `PartitionOrderedCoherent`
+  as an external assumption!);
+- Constructive positive controls (`move1_prod_nonProp_coherence_witness`,
+  `move1_validator3_assumed_natAdd_no_natOpGuard`, `partitionMove1_two_shard_VSet_witness`);
+- Strict `#guard_msgs in #print axioms` fences `⊆ [propext, Classical.choice, Quot.sound]`. -/
+
+section Move1PartitionDischarge
+
+universe v
+
+/-! ### 8.1 `NonTwinDecl`, `natOps` Preservation, & `NoLateModel`-Free / `NatOpt` Glued Steps -/
+
+/-- A declaration is non-twin iff any non-basis `.indDecl block nP` contains at least one
+`.indInfo` member (ruling out `DeclRecTwinRunJ`, where every member of `block` is a `.recInfo`).
+Every declaration emitted by `IxCCAiur.IxVM` satisfies `NonTwinDecl` unconditionally. -/
+def NonTwinDecl : Declaration .anon → Prop
+  | .indDecl block _ => basisPinHit block ≠ none ∨ ∃ cv caps, ConstantInfo.indInfo cv caps ∈ block
+  | _ => True
+
+private theorem listAppendConstInfo_eq_append :
+    ∀ (a b : List (ConstantInfo .anon)), listAppendConstInfo a b = a ++ b
+  | [], _ => rfl
+  | x :: xs, b => by
+    unfold listAppendConstInfo
+    rw [listAppendConstInfo_eq_append xs b, List.cons_append]
+
+private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrModelTrie}
+    {addr : DigestWords} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
+    {d : Declaration .anon} {p : Bool}
+    (h : wSingletonToDeclPreWith rt mk addr c hint blobs = some (d, p)) :
+    NonTwinDecl d := by
+  unfold wSingletonToDeclPreWith at h
+  dsimp only at h
+  cases hinfo : c.info with
+  | defn wd =>
+    rw [hinfo] at h; dsimp only at h
+    cases hk : wd.kind with
+    | defn =>
+      rw [hk] at h; dsimp only at h
+      cases hs : wd.safety with
+      | safe =>
+        rw [hs] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h; trivial
+      | unsaf | part => rw [hs] at h; exact nomatch h
+    | thm =>
+      rw [hk] at h; dsimp only at h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      cases h; trivial
+    | opaq =>
+      rw [hk] at h; dsimp only at h
+      cases hs : wd.safety with
+      | unsaf => rw [hs] at h; exact nomatch h
+      | safe | part =>
+        rw [hs] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h; trivial
+  | axio wa =>
+    rw [hinfo] at h; dsimp only at h
+    cases hu : wa.isUnsafe with
+    | true => rw [hu] at h; exact nomatch h
+    | false =>
+      rw [hu] at h; dsimp only at h
+      split at h
+      · exact nomatch h
+      · cases h; trivial
+      · cases h; trivial
+  | quot _ =>
+    rw [hinfo] at h; dsimp only at h
+    split at h
+    · exact nomatch h
+    · cases h; trivial
+    · cases h; trivial
+  | recr _ | muts _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+    rw [hinfo] at h; exact nomatch h
+
+private theorem convertMutsIndBlock_collectInds_nonEmpty
+    (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (blockAddr : DigestWords)
+    (ctx : ConvCtx) (shareTree : IdxExprTree) :
+    ∀ (idx0 : Nat) (ms' : List WMutConst)
+      (indInfos ctorInfos : List (ConstantInfo .anon)) (ctorKeys : List (Key .anon))
+      (numParams indIndices indLvls : Nat) (firstIndAddr : DigestWords),
+      mutsHasIndc ms' = true →
+      convertMutsIndBlock.collectInds rt hashWordsFn blockAddr ctx shareTree idx0 ms' =
+        some (indInfos, ctorInfos, ctorKeys, numParams, indIndices, indLvls, firstIndAddr) →
+      ∃ cv caps restInds, indInfos = ConstantInfo.indInfo cv caps :: restInds
+  | _, [], _, _, _, _, _, _, _, hm, _ => nomatch hm
+  | idx0, .indc ind :: rest, indInfos, ctorInfos, ctorKeys, numParams, indIndices, indLvls, firstIndAddr, _, hci => by
+    unfold convertMutsIndBlock.collectInds at hci; dsimp only at hci
+    split at hci; · exact nomatch hci
+    split at hci; · exact nomatch hci
+    split at hci; · exact nomatch hci
+    cases hci; exact ⟨_, _, _, rfl⟩
+  | idx0, .recr _ :: rest, indInfos, ctorInfos, ctorKeys, numParams, indIndices, indLvls, firstIndAddr, hm, hci => by
+    unfold convertMutsIndBlock.collectInds at hci
+    unfold mutsHasIndc at hm
+    exact convertMutsIndBlock_collectInds_nonEmpty rt hashWordsFn blockAddr ctx shareTree
+      (Nat.succ idx0) rest indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr hm hci
+  | _, .defn _ :: _, _, _, _, _, _, _, _, _, hci => by
+    unfold convertMutsIndBlock.collectInds at hci; exact nomatch hci
+
+theorem convertMutsIndBlock_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {trieOpt : Option (FinalTrie .anon)} {blockAddr : DigestWords}
+    {c : WConstant} {ms : List WMutConst} {natOps : Bool} {d : Declaration .anon}
+    (hm : mutsHasIndc ms = true)
+    (h : convertMutsIndBlock rt hashWordsFn st trieOpt blockAddr c ms natOps = some d) :
+    NonTwinDecl d := by
+  unfold convertMutsIndBlock at h
+  cases hnd : wMutConstsNoDefn ms with
+  | false => rw [hnd] at h; exact nomatch h
+  | true =>
+    rw [hnd] at h; dsimp only at h
+    split at h; · exact nomatch h
+    rename_i indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr hci
+    have hIndNonEmpty := convertMutsIndBlock_collectInds_nonEmpty rt hashWordsFn blockAddr _ _
+      0 ms indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr hm hci
+    obtain ⟨cv, caps, restInds, hIndEq⟩ := hIndNonEmpty
+    have hMemInd : ∀ tail : List (ConstantInfo .anon),
+        ConstantInfo.indInfo cv caps ∈ listAppendConstInfo indInfos tail := fun tail => by
+      rw [listAppendConstInfo_eq_append, hIndEq]
+      exact List.mem_cons_self
+    cases hmr : addrDigestLookup st.modelRecBlocks blockAddr with
+    | some recBlock =>
+      rw [hmr] at h; dsimp only at h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      cases h
+      exact Or.inr ⟨cv, caps, hMemInd _⟩
+    | none =>
+      rw [hmr] at h; dsimp only at h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h
+      · split at h
+        · cases h; exact Or.inr ⟨cv, caps, hMemInd _⟩
+        · exact nomatch h
+      · cases h; exact Or.inr ⟨cv, caps, hMemInd _⟩
+
+private theorem convertMutsDefnBlock_go_nonTwin
+    (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) (rctx : RootConvCtx) :
+    ∀ (idx0 ro0 : Nat) (ms' : List WMutConst) (ds : List (Declaration .anon)) (p : Bool),
+      convertMutsDefnBlock.go rt hashWordsFn st blockAddr rctx idx0 ro0 ms' = some (ds, p) →
+      ∀ d ∈ ds, NonTwinDecl d
+  | _, _, [], _, _, h => by
+    unfold convertMutsDefnBlock.go at h; cases h; intro _ hm; exact nomatch hm
+  | idx0, ro0, .defn wd :: rest, ds, p, h => by
+    unfold convertMutsDefnBlock.go at h; dsimp only at h
+    split at h; · exact nomatch h
+    rename_i decl p1 hdOpt
+    split at h; · exact nomatch h
+    rename_i restDs pRest hrest
+    cases h
+    have hdNT : NonTwinDecl decl := by
+      split at hdOpt; · exact nomatch hdOpt
+      split at hdOpt; · exact nomatch hdOpt
+      cases hdk : wd.kind with
+      | defn =>
+        rw [hdk] at hdOpt; dsimp only at hdOpt
+        cases hds : wd.safety with
+        | safe =>
+          rw [hds] at hdOpt; dsimp only at hdOpt
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj hdOpt.symm); trivial
+        | unsaf | part => rw [hds] at hdOpt; exact nomatch hdOpt
+      | thm =>
+        rw [hdk] at hdOpt; dsimp only at hdOpt
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj hdOpt.symm); trivial
+      | opaq =>
+        rw [hdk] at hdOpt; dsimp only at hdOpt
+        cases hds : wd.safety with
+        | unsaf => rw [hds] at hdOpt; exact nomatch hdOpt
+        | safe | part =>
+          rw [hds] at hdOpt; dsimp only at hdOpt
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj hdOpt.symm); trivial
+    intro d hm
+    rcases List.mem_cons.mp hm with rfl | hmem
+    · exact hdNT
+    · exact convertMutsDefnBlock_go_nonTwin rt hashWordsFn st blockAddr rctx
+        (Nat.succ idx0) (Nat.add ro0 2) rest restDs pRest hrest d hmem
+  | _, _, .indc _ :: _, _, _, h => by unfold convertMutsDefnBlock.go at h; exact nomatch h
+  | _, _, .recr _ :: _, _, _, h => by unfold convertMutsDefnBlock.go at h; exact nomatch h
+
+private theorem convertMutsDefnBlock_nonTwin {rt : WRoleTable}
+    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {blockAddr : DigestWords}
+    {c : WConstant} {ms : List WMutConst} {ds : List (Declaration .anon)} {p : Bool}
+    (h : convertMutsDefnBlock rt hashWordsFn st blockAddr c ms = some (ds, p)) :
+    ∀ d ∈ ds, NonTwinDecl d := by
+  unfold convertMutsDefnBlock at h; dsimp only at h
+  exact convertMutsDefnBlock_go_nonTwin rt hashWordsFn st blockAddr _ 0 0 ms ds p h
+
+private theorem rewriteMutsDefnDecls_nonTwin {rt : WRoleTable}
+    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {trie : FinalTrie .anon}
+    {c : WConstant} {natOps : Bool} :
+    ∀ (ms : List WMutConst) (ds : List (Declaration .anon)) (pre needPU : Bool),
+      (∀ d ∈ ds, NonTwinDecl d) →
+      ∀ d ∈ (rewriteMutsDefnDecls rt hashWordsFn st trie c ms ds pre needPU natOps).1,
+        NonTwinDecl d
+  | [], ds, _, _, hnt => hnt
+  | _ :: _, [], _, _, _ => fun _ hm => nomatch hm
+  | m :: msRest, d0 :: dsRest, pre, needPU, hnt => by
+    have h0 : NonTwinDecl d0 := hnt d0 List.mem_cons_self
+    have hRest := rewriteMutsDefnDecls_nonTwin (rt := rt) (hashWordsFn := hashWordsFn)
+      (st := st) (trie := trie) (c := c) (natOps := natOps) msRest dsRest pre needPU
+      (fun d hd => hnt d (List.mem_cons_of_mem _ hd))
+    unfold rewriteMutsDefnDecls
+    cases m with
+    | defn wd =>
+      cases d0 with
+      | defnDecl cv valE hint =>
+        dsimp only
+        cases tryProjRewriteDefn rt hashWordsFn st trie c wd cv valE natOps with
+        | some valR =>
+          intro d hm
+          rcases List.mem_cons.mp hm with rfl | hmem
+          · trivial
+          · exact hRest d hmem
+        | none =>
+          intro d hm
+          rcases List.mem_cons.mp hm with rfl | hmem
+          · trivial
+          · exact hRest d hmem
+      | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
+        intro d hm
+        rcases List.mem_cons.mp hm with rfl | hmem
+        · exact h0
+        · exact hRest d hmem
+    | indc _ | recr _ =>
+      intro d hm
+      rcases List.mem_cons.mp hm with rfl | hmem
+      · exact h0
+      · exact hRest d hmem
+
+theorem buildOwnedDeclsAt_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {planTrie : FinalTrie .anon} {natOps : Bool}
+    {ds : List (Declaration .anon)} {preOk : Bool}
+    (h : buildOwnedDeclsAt rt hashWordsFn st emitted addr planTrie natOps = some (emitted', ds, preOk)) :
+    ∀ d ∈ ds, NonTwinDecl d := by
+  unfold buildOwnedDeclsAt at h
+  cases hlk : constTrieLookup st.consts addr with
+  | none => rw [hlk] at h; exact nomatch h
+  | some lc =>
+    rw [hlk] at h; dsimp only at h
+    cases hinfo : lc.c.info with
+    | defn wd =>
+      rw [hinfo] at h; dsimp only at h
+      cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
+      | none => rw [hw] at h; exact nomatch h
+      | some res =>
+        obtain ⟨d0, p0⟩ := res
+        rw [hw] at h; dsimp only at h
+        have hd0 := wSingletonToDeclPreWith_nonTwin hw
+        cases d0 with
+        | defnDecl cv valE hint =>
+          dsimp only at h
+          cases hrw : tryProjRewriteDefn rt hashWordsFn st planTrie lc.c wd cv valE natOps with
+          | some valR =>
+            rw [hrw] at h; dsimp only at h
+            cases hpu : (indexedFind? planTrie 0 punitName).isNone with
+            | true =>
+              rw [hpu] at h; dsimp only at h
+              have hds : ds = [.basisDecl .punitK, .defnDecl cv valR hint] :=
+                (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+              rw [hds]; intro d hm
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+              rcases hm with rfl | rfl <;> trivial
+            | false =>
+              rw [hpu] at h; dsimp only at h
+              have hds : ds = [.defnDecl cv valR hint] :=
+                (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+              rw [hds]; intro d hm
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+              subst hm; trivial
+          | none =>
+            rw [hrw] at h; dsimp only at h
+            have hds : ds = [.defnDecl cv valE hint] :=
+              (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+            rw [hds]; intro d hm
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+            subst hm; trivial
+        | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
+          have hds : ds = [_] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+          rw [hds]; intro d hm
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+          subst hm; exact hd0
+    | axio _ | quot _ =>
+      rw [hinfo] at h; dsimp only at h
+      cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
+      | none => rw [hw] at h; exact nomatch h
+      | some res =>
+        rw [hw] at h
+        have hds : ds = [res.1] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+        rw [hds]; intro d hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+        subst hm; exact wSingletonToDeclPreWith_nonTwin hw
+    | recr r =>
+      rw [hinfo] at h; dsimp only at h
+      cases hmi : majorIndInfo rt hashWordsFn st lc.c r with
+      | none => rw [hmi] at h; exact nomatch h
+      | some mInfo =>
+        rw [hmi] at h; dsimp only at h
+        cases hasm : addrSetContains st.assumedSet mInfo.blockAddr with
+        | false =>
+          rw [hasm] at h; dsimp only at h
+          have hds : ds = [] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+          rw [hds]; intro _ hm; exact nomatch hm
+        | true =>
+          rw [hasm] at h; dsimp only at h
+          cases hpr : blockPromotedToOwned hashWordsFn st mInfo.blockAddr with
+          | true =>
+            rw [hpr] at h; dsimp only at h
+            have hds : ds = [] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+            rw [hds]; intro _ hm; exact nomatch hm
+          | false => rw [hpr] at h; exact nomatch h
+    | cPrj _ _ b | rPrj _ b | iPrj _ b | dPrj _ b =>
+      rw [hinfo] at h; dsimp only at h
+      cases hbl : constTrieLookup st.consts b with
+      | none => rw [hbl] at h; exact nomatch h
+      | some blkLC =>
+        rw [hbl] at h; dsimp only at h
+        cases hu : wConstIsUnsafe blkLC.c with
+        | true => rw [hu] at h; exact nomatch h
+        | false =>
+          rw [hu] at h; dsimp only at h
+          cases hasm : addrSetContains st.assumedSet b with
+          | false =>
+            rw [hasm] at h; dsimp only at h
+            have hds : ds = [] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+            rw [hds]; intro _ hm; exact nomatch hm
+          | true =>
+            rw [hasm] at h; dsimp only at h
+            cases hpr : blockPromotedToOwned hashWordsFn st b with
+            | true =>
+              rw [hpr] at h; dsimp only at h
+              have hds : ds = [] := (congrArg (fun x => x.2.1) (Option.some.inj h)).symm
+              rw [hds]; intro _ hm; exact nomatch hm
+            | false => rw [hpr] at h; exact nomatch h
+    | muts ms =>
+      rw [hinfo] at h; dsimp only at h
+      cases haem : addrSetContains emitted addr with
+      | true => rw [haem] at h; cases h; intro _ hm; exact nomatch hm
+      | false =>
+        rw [haem] at h; dsimp only at h
+        cases hi : mutsHasIndc ms with
+        | true =>
+          rw [hi] at h; dsimp only at h
+          cases hu : wConstIsUnsafe lc.c with
+          | true => rw [hu] at h; exact nomatch h
+          | false =>
+            rw [hu] at h; dsimp only at h
+            cases hnd : (!wMutConstsNoDefn ms) with
+            | true => rw [hnd] at h; exact nomatch h
+            | false =>
+              rw [hnd] at h; simp only [Bool.false_eq_true, ite_false] at h
+              split at h
+              · split at h
+                · cases h; intro _ hm; exact nomatch hm
+                · exact nomatch h
+              · cases hcm : convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
+                | none => rw [hcm] at h; exact nomatch h
+                | some dInd =>
+                  rw [hcm] at h; cases h
+                  intro d hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+                  subst hm; exact convertMutsIndBlock_nonTwin hi hcm
+        | false =>
+          rw [hi] at h; dsimp only at h
+          cases har : mutsAllRecr ms with
+          | true =>
+            rw [har] at h; dsimp only at h
+            split at h
+            · cases h; intro _ hm; exact nomatch hm
+            · exact nomatch h
+          | false =>
+            rw [har] at h; dsimp only at h
+            cases hcd : convertMutsDefnBlock rt hashWordsFn st addr lc.c ms with
+            | none => rw [hcd] at h; exact nomatch h
+            | some res =>
+              rw [hcd] at h; dsimp only at h
+              have hrw := rewriteMutsDefnDecls_nonTwin (rt := rt) (hashWordsFn := hashWordsFn)
+                (st := st) (trie := planTrie) (c := lc.c) (natOps := natOps)
+                ms res.1 res.2 false (convertMutsDefnBlock_nonTwin hcd)
+              split at h
+              · cases h; intro d hm
+                rcases List.mem_cons.mp hm with rfl | hmem
+                · trivial
+                · exact hrw d hmem
+              · cases h; exact hrw
+
+private theorem listRevPrependDecl_mem_iff (xs acc : List (Declaration .anon)) (d : Declaration .anon) :
+    d ∈ listRevPrependDecl xs acc ↔ d ∈ xs ∨ d ∈ acc := by
+  induction xs generalizing acc with
+  | nil => simp [listRevPrependDecl]
+  | cons x rest ih =>
+    unfold listRevPrependDecl
+    rw [ih (x :: acc)]
+    simp only [List.mem_cons]
+    tauto
+
+private theorem listReverseDecl_mem_iff (xs : List (Declaration .anon)) (d : Declaration .anon) :
+    d ∈ listReverseDecl xs ↔ d ∈ xs := by
+  unfold listReverseDecl
+  rw [listRevPrependDecl_mem_iff]
+  simp
+
+private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
+    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
+    ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
+      (pre0 pu0 : Bool) {ds : List (Declaration .anon)} {preOut : Bool},
+      (∀ d ∈ revDs, NonTwinDecl d) →
+      buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs pre0 pu0 xs = some (ds, preOut) →
+      ∀ d ∈ ds, NonTwinDecl d
+  | [], _, revDs, _, _, _, _, hrev, h => by
+    unfold buildDeclsFromLoaded.buildList at h; cases h
+    intro d hd; exact hrev d ((listReverseDecl_mem_iff revDs d).mp hd)
+  | addr :: rest, em, revDs, pre0, pu0, _, _, hrev, h => by
+    unfold buildDeclsFromLoaded.buildList at h
+    cases hasm : addrSetContains st.assumedSet addr with
+    | true => rw [hasm] at h; exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+    | false =>
+      rw [hasm] at h; dsimp only at h
+      cases hlk : constTrieLookup st.consts addr with
+      | none => rw [hlk] at h; exact nomatch h
+      | some lc =>
+        rw [hlk] at h; dsimp only at h
+        cases hinfo : lc.c.info with
+        | defn wd =>
+          rw [hinfo] at h; dsimp only at h
+          cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
+          | none => rw [hw] at h; exact nomatch h
+          | some res =>
+            obtain ⟨d0, p0⟩ := res
+            rw [hw] at h; dsimp only at h
+            have hd0 := wSingletonToDeclPreWith_nonTwin hw
+            have hcons : ∀ d ∈ d0 :: revDs, NonTwinDecl d := fun d hm =>
+              (List.mem_cons.mp hm).elim (fun he => he ▸ hd0) (hrev d)
+            cases hmp : isModeledProjDefn st lc.c wd with
+            | false =>
+              rw [hmp] at h; dsimp only at h
+              exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+            | true =>
+              rw [hmp] at h; dsimp only at h
+              cases d0 with
+              | defnDecl cv valE hint =>
+                dsimp only at h
+                cases hpl : planDeclsFinalLoop false
+                    { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } (listReverseDecl revDs) with
+                | none => rw [hpl] at h; exact nomatch h
+                | some acc =>
+                  rw [hpl] at h; dsimp only at h
+                  cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
+                  | none =>
+                    rw [hrw] at h; dsimp only at h
+                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+                  | some valR =>
+                    rw [hrw] at h; dsimp only at h
+                    cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
+                    | false =>
+                      rw [hpu] at h; dsimp only at h
+                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+                        (fun d hm => by
+                          rcases List.mem_cons.mp hm with rfl | hm'
+                          · trivial
+                          · exact hrev d hm') h
+                    | true =>
+                      rw [hpu] at h; dsimp only at h
+                      exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+                        (fun d hm => by
+                          rcases List.mem_cons.mp hm with rfl | hm'
+                          · trivial
+                          · rcases List.mem_cons.mp hm' with rfl | hm''
+                            · trivial
+                            · exact hrev d hm'') h
+              | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
+                exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _ hcons h
+        | axio _ | quot _ =>
+          rw [hinfo] at h; dsimp only at h
+          cases hw : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
+          | none => rw [hw] at h; exact nomatch h
+          | some res =>
+            rw [hw] at h; dsimp only at h
+            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em _ _ _
+              (fun d hm => (List.mem_cons.mp hm).elim (fun he => he ▸ wSingletonToDeclPreWith_nonTwin hw) (hrev d)) h
+        | recr _ =>
+          rw [hinfo] at h; dsimp only at h
+          split at h
+          · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+          · exact nomatch h
+        | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+          rw [hinfo] at h; dsimp only at h
+          exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+        | muts ms =>
+          rw [hinfo] at h; dsimp only at h
+          cases haem : addrSetContains em addr with
+          | true =>
+            rw [haem] at h
+            exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest em revDs pre0 pu0 hrev h
+          | false =>
+            rw [haem] at h; dsimp only at h
+            cases hi : mutsHasIndc ms with
+            | true =>
+              rw [hi] at h; dsimp only at h
+              cases hnd : (!wMutConstsNoDefn ms) with
+              | true => rw [hnd] at h; exact nomatch h
+              | false =>
+                rw [hnd] at h; simp only [Bool.false_eq_true, ite_false] at h
+                split at h
+                · split at h
+                  · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 hrev h
+                  · exact nomatch h
+                · split at h
+                  · exact nomatch h
+                  · rename_i dInd hdOpt
+                    have hdNT : NonTwinDecl dInd := by
+                      cases hcm1 : convertMutsIndBlock rt hashWordsFn st none addr lc.c ms with
+                      | some d1 =>
+                        rw [hcm1] at hdOpt; obtain rfl := Option.some.inj hdOpt
+                        exact convertMutsIndBlock_nonTwin hi hcm1
+                      | none =>
+                        rw [hcm1] at hdOpt; dsimp only at hdOpt
+                        cases hpl : planDeclsFinalLoop false
+                            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
+                            (listReverseDecl revDs) with
+                        | none => rw [hpl] at hdOpt; exact nomatch hdOpt
+                        | some acc =>
+                          rw [hpl] at hdOpt; dsimp only at hdOpt
+                          exact convertMutsIndBlock_nonTwin hi hdOpt
+                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ (dInd :: revDs) pre0 pu0
+                      (fun d hm => (List.mem_cons.mp hm).elim (fun he => he ▸ hdNT) (hrev d)) h
+            | false =>
+              rw [hi] at h; dsimp only at h
+              cases har : mutsAllRecr ms with
+              | true =>
+                rw [har] at h; dsimp only at h
+                split at h
+                · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ revDs pre0 pu0 hrev h
+                · exact nomatch h
+              | false =>
+                rw [har] at h; dsimp only at h
+                cases hcd : convertMutsDefnBlock rt hashWordsFn st addr lc.c ms with
+                | none => rw [hcd] at h; exact nomatch h
+                | some res =>
+                  rw [hcd] at h; dsimp only at h
+                  have hcdNT := convertMutsDefnBlock_nonTwin hcd
+                  cases hmp : mutsHasModeledProjDefn st lc.c ms with
+                  | false =>
+                    rw [hmp] at h; dsimp only at h
+                    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                      (fun d hm => ((listRevPrependDecl_mem_iff _ _ d).mp hm).elim (hcdNT d) (hrev d)) h
+                  | true =>
+                    rw [hmp] at h; dsimp only at h
+                    cases hpl : planDeclsFinalLoop false
+                        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
+                        (listReverseDecl revDs) with
+                    | none => rw [hpl] at h; exact nomatch h
+                    | some acc =>
+                      rw [hpl] at h; dsimp only at h
+                      have hrwNT := rewriteMutsDefnDecls_nonTwin (rt := rt) (hashWordsFn := hashWordsFn)
+                        (st := st) (trie := acc.trie) (c := lc.c) (natOps := true)
+                        ms res.1 res.2 false hcdNT
+                      split at h
+                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                          (fun d hm => by
+                            rcases (listRevPrependDecl_mem_iff _ _ d).mp hm with h1 | h2
+                            · exact hrwNT d h1
+                            · rcases List.mem_cons.mp h2 with rfl | h3
+                              · trivial
+                              · exact hrev d h3) h
+                      · exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _ _
+                          (fun d hm => ((listRevPrependDecl_mem_iff _ _ d).mp hm).elim (hrwNT d) (hrev d)) h
+
+theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    (h : buildDeclsFromLoaded rt hashWordsFn st = some (ds, ev, preOk)) :
+    ∀ d ∈ ds, NonTwinDecl d := by
+  unfold buildDeclsFromLoaded at h
+  cases hbl : buildDeclsFromLoaded.buildList rt hashWordsFn st .empty [] true false st.order with
+  | none => rw [hbl] at h; exact nomatch h
+  | some p =>
+    obtain ⟨ds0, pre0⟩ := p
+    rw [hbl] at h; dsimp only at h
+    have hdsEq : ds = ds0 := by
+      split at h
+      · cases h; rfl
+      · split at h
+        · exact nomatch h
+        · split at h
+          · cases h; rfl
+          · exact nomatch h
+    subst hdsEq
+    exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st st.order .empty [] true false
+      (fun _ hm => nomatch hm) hbl
+
+private theorem planInterleavedLoop_nonTwin_aux (rt : WRoleTable)
+    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) (evPreOk : Bool) :
+    ∀ (xs : List DigestWords) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
+      {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep},
+      (∀ ds effPre, InterleavedStep.owned ds effPre ∈ revSteps → ∀ d ∈ ds, NonTwinDecl d) →
+      planInterleavedLoop rt hashWordsFn st evPreOk em acc revSteps xs = some (planned, steps) →
+      ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps → ∀ d ∈ ds, NonTwinDecl d
+  | [], _, _, revSteps, _, _, hrev, h => by
+    unfold planInterleavedLoop at h; cases h
+    intro ds effPre hm
+    exact hrev ds effPre ((listReverseInterleavedStep_mem revSteps _).mp hm)
+  | addr :: rest, em, acc, revSteps, _, _, hrev, h => by
+    unfold planInterleavedLoop at h
+    cases his : isAssumedStepNode hashWordsFn st addr with
+    | true =>
+      rw [his] at h; dsimp only at h
+      cases hst : stepAssumedAt rt hashWordsFn st em addr acc.trie acc.natOps acc.natAssumed with
+      | none => rw [hst] at h; exact nomatch h
+      | some p =>
+        obtain ⟨em', cis⟩ := p
+        rw [hst] at h; dsimp only at h
+        cases cis with
+        | nil => exact planInterleavedLoop_nonTwin_aux rt hashWordsFn st evPreOk rest em' _ revSteps hrev h
+        | cons c cs =>
+          exact planInterleavedLoop_nonTwin_aux rt hashWordsFn st evPreOk rest em' _ _
+            (fun ds effPre hm => by
+              rcases List.mem_cons.mp hm with hEq | hMem
+              · exact nomatch hEq
+              · exact hrev ds effPre hMem) h
+    | false =>
+      rw [his] at h; dsimp only at h
+      cases hbo : buildOwnedDeclsAt rt hashWordsFn st em addr acc.trie acc.natOps with
+      | none => rw [hbo] at h; exact nomatch h
+      | some p =>
+        obtain ⟨em', dsA, preOk⟩ := p
+        rw [hbo] at h; dsimp only at h
+        cases hpl : planDeclsFinalLoop (effPreForDecls preOk evPreOk dsA) acc dsA with
+        | none => rw [hpl] at h; exact nomatch h
+        | some acc' =>
+          rw [hpl] at h; dsimp only at h
+          split at h
+          · exact nomatch h
+          · have hntA := buildOwnedDeclsAt_nonTwin hbo
+            cases dsA with
+            | nil =>
+              exact planInterleavedLoop_nonTwin_aux rt hashWordsFn st evPreOk rest em' acc' revSteps hrev h
+            | cons dH dT =>
+              exact planInterleavedLoop_nonTwin_aux rt hashWordsFn st evPreOk rest em' acc' _
+                (fun ds effPre hm => by
+                  rcases List.mem_cons.mp hm with hEq | hMem
+                  · cases hEq; exact hntA
+                  · exact hrev ds effPre hMem) h
+
+theorem planInterleavedLoop_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {evPreOk : Bool} {acc0 : PlanAcc}
+    {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep}
+    (h : planInterleavedLoop rt hashWordsFn st evPreOk .empty acc0 [] st.order = some (planned, steps)) :
+    ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps → ∀ d ∈ ds, NonTwinDecl d :=
+  planInterleavedLoop_nonTwin_aux rt hashWordsFn st evPreOk st.order .empty acc0 []
+    (fun _ _ hm => nomatch hm) h
+
+private theorem checkBasisDeclFinal_natOps {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+    {env env' : Env .anon} {kind : BasisKind}
+    (h : checkBasisDeclFinal (ctx, limit, env) kind = .ok (ctx', limit', env')) :
+    ctx'.natOps = ctx.natOps := by
+  unfold checkBasisDeclFinal at h; dsimp only at h
+  split at h
+  · exact nomatch h
+  · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h)
+    exact refreshFinalEnvCaps_natOps ctx _
+
+private theorem checkDefnValFinal_natOps {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon}
+    {cv : ConstantVal .anon} {val jv : Expr .anon} {hint : ReducibilityHint}
+    (h : checkDefnValFinal fuel pre ctx limit env cv val hint = .ok (ctx', limit', env', jv)) :
+    ctx'.natOps = ctx.natOps := by
+  unfold checkDefnValFinal at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases ha : annotateFinal fuel ctx pre 0 val with
+  | error _ => rw [ha] at h; exact nomatch h
+  | ok jv0 =>
+    rw [ha] at h; dsimp only at h
+    split at h; · exact nomatch h
+    cases hi : inferFinal fuel ctx 0 jv0 with
+    | error _ => rw [hi] at h; exact nomatch h
+    | ok vty =>
+      rw [hi] at h; dsimp only at h
+      cases hd : isDefEqFinal fuel ctx 0 vty cv.type with
+      | error _ => rw [hd] at h; exact nomatch h
+      | ok ok =>
+        rw [hd] at h; cases ok with
+        | false => exact nomatch h
+        | true =>
+          dsimp only at h
+          cases hsl : slotAdvance? ctx.trie limit (.defnInfo cv jv0 hint) with
+          | none => rw [hsl] at h; exact nomatch h
+          | some lim' =>
+            rw [hsl] at h
+            have hcEq := congrArg Prod.fst (SilentM.ok.inj h)
+            dsimp only at hcEq; rw [← hcEq]
+            exact refreshFinalEnvCaps_natOps ctx lim'
+
+private theorem checkThmValFinal_natOps {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon}
+    {cv : ConstantVal .anon} {val : Expr .anon}
+    (h : checkThmValFinal fuel pre ctx limit env cv val = .ok (ctx', limit', env')) :
+    ctx'.natOps = ctx.natOps := by
+  unfold checkThmValFinal at h
+  cases hi1 : inferFinal fuel ctx 0 cv.type with
+  | error _ => rw [hi1] at h; exact nomatch h
+  | ok stype =>
+    rw [hi1] at h; dsimp only at h
+    cases hs : ensureSortFinal fuel ctx 0 stype with
+    | error _ => rw [hs] at h; exact nomatch h
+    | ok u =>
+      rw [hs] at h; dsimp only at h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      cases ha : annotateFinal fuel ctx pre 0 val with
+      | error _ => rw [ha] at h; exact nomatch h
+      | ok jv0 =>
+        rw [ha] at h; dsimp only at h
+        split at h; · exact nomatch h
+        cases hi2 : inferFinal fuel ctx 0 jv0 with
+        | error _ => rw [hi2] at h; exact nomatch h
+        | ok vty =>
+          rw [hi2] at h; dsimp only at h
+          cases hd : isDefEqFinal fuel ctx 0 vty cv.type with
+          | error _ => rw [hd] at h; exact nomatch h
+          | ok ok =>
+            rw [hd] at h; cases ok with
+            | false => exact nomatch h
+            | true =>
+              dsimp only at h
+              cases hsl : slotAdvance? ctx.trie limit (.thmInfo cv jv0) with
+              | none => rw [hsl] at h; exact nomatch h
+              | some lim' =>
+                rw [hsl] at h
+                have hcEq := congrArg Prod.fst (SilentM.ok.inj h)
+                dsimp only at hcEq; rw [← hcEq]
+                exact refreshFinalEnvCaps_natOps ctx lim'
+
+private theorem checkOpaqueValFinal_natOps {fuel : Nat} {pre : Bool}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon}
+    {cv : ConstantVal .anon} {val : Expr .anon}
+    (h : checkOpaqueValFinal fuel pre ctx limit env cv val = .ok (ctx', limit', env')) :
+    ctx'.natOps = ctx.natOps := by
+  unfold checkOpaqueValFinal at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  cases ha : annotateFinal fuel ctx pre 0 val with
+  | error _ => rw [ha] at h; exact nomatch h
+  | ok jv0 =>
+    rw [ha] at h; dsimp only at h
+    split at h; · exact nomatch h
+    cases hi : inferFinal fuel ctx 0 jv0 with
+    | error _ => rw [hi] at h; exact nomatch h
+    | ok vty =>
+      rw [hi] at h; dsimp only at h
+      cases hd : isDefEqFinal fuel ctx 0 vty cv.type with
+      | error _ => rw [hd] at h; exact nomatch h
+      | ok ok =>
+        rw [hd] at h; cases ok with
+        | false => exact nomatch h
+        | true =>
+          dsimp only at h
+          cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cv) with
+          | none => rw [hsl] at h; exact nomatch h
+          | some lim' =>
+            rw [hsl] at h
+            have hcEq := congrArg Prod.fst (SilentM.ok.inj h)
+            dsimp only at hcEq; rw [← hcEq]
+            exact refreshFinalEnvCaps_natOps ctx lim'
+
+theorem checkDeclTrieFinal_natOps {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon}
+    {d : Declaration .anon}
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    ctx'.natOps = ctx.natOps := by
+  unfold checkDeclTrieFinal at h; dsimp only at h
+  split at h; · exact nomatch h
+  cases d with
+  | defnDecl cv value hint =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => rw [hcv] at h; exact nomatch h
+    | ok cv' =>
+      rw [hcv] at h; dsimp only at h
+      cases hdv : checkDefnValFinal fuel pre ctx limit env cv' value hint with
+      | error _ => rw [hdv] at h; exact nomatch h
+      | ok res2 =>
+        obtain ⟨ctx2, limit2, env2, val2⟩ := res2
+        rw [hdv] at h; dsimp only at h
+        have h2 := checkDefnValFinal_natOps hdv
+        have hcEq : ctx' = ctx2 := by
+          split at h; · exact nomatch h
+          split at h
+          · split at h
+            · exact (congrArg Prod.fst (SilentM.ok.inj h)).symm
+            · exact nomatch h
+          · exact (congrArg Prod.fst (SilentM.ok.inj h)).symm
+        rw [hcEq, h2]
+  | thmDecl cv value =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+    | error _ => rw [hcv] at h; exact nomatch h
+    | ok cv' => rw [hcv] at h; exact checkThmValFinal_natOps h
+  | opaqueDecl cv value =>
+    dsimp only at h
+    split at h
+    · split at h
+      · split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at h; exact nomatch h
+        | ok _ => rw [hcv] at h; obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+      · exact nomatch h
+    · split at h; · exact nomatch h
+      cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+      | error _ => rw [hcv] at h; exact nomatch h
+      | ok cv' => rw [hcv] at h; exact checkOpaqueValFinal_natOps h
+  | axiomDecl cv =>
+    dsimp only at h
+    split at h
+    · split at h
+      · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+      · exact nomatch h
+    · split at h
+      · split at h
+        · split at h; · exact nomatch h
+          split at h
+          · cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+            | error _ => rw [hcv] at h; exact nomatch h
+            | ok _ => rw [hcv] at h; obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+          · split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+        · exact nomatch h
+      · split at h; · exact nomatch h
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at h; exact nomatch h
+        | ok cvA =>
+          rw [hcv] at h; dsimp only at h
+          split at h
+          · split at h
+            · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h)
+              exact refreshFinalEnvCaps_natOps ctx _
+            · exact nomatch h
+          · split at h; · exact nomatch h
+            split at h
+            · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+            · exact nomatch h
+  | basisDecl kind => exact checkBasisDeclFinal_natOps h
+  | indDecl block nP =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    cases hbp : basisPinHitFO block with
+    | some kind => rw [hbp] at h; dsimp only at h; exact checkBasisDeclFinal_natOps h
+    | none =>
+      rw [hbp] at h; dsimp only at h
+      split at h
+      · split at h; · exact nomatch h
+        split at h
+        · split at h; · exact nomatch h
+          split at h
+          · split at h
+            · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h)
+              exact refreshFinalEnvCaps_natOps ctx _
+            · exact nomatch h
+          · exact nomatch h
+        · exact nomatch h
+      · exact nomatch h
+  | quotDecl k cv =>
+    dsimp only at h
+    split at h
+    · cases k with
+      | type => exact checkBasisDeclFinal_natOps h
+      | ctor | lift | ind | sound =>
+        obtain ⟨rfl, _, _⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+    · exact nomatch h
+
+theorem advanceAssumedListFinal_natOps_of_true {ctx ctx' : FinalEnv .anon}
+    {limit limit' : Nat} {env env' : Env .anon} {cis : List (ConstantInfo .anon)}
+    (hadv : advanceAssumedListFinal (ctx, limit, env) cis = some (ctx', limit', env'))
+    (htrue : ctx'.natOps = true) :
+    ctx.natOps = true ∧ (ctx.prim.natAssumed = false → listHasNatOpRoleFO cis = false) := by
+  unfold advanceAssumedListFinal at hadv; dsimp only at hadv
+  cases hl : advanceAssumedIdempLoop ctx.trie limit limit env cis with
+  | none => rw [hl] at hadv; exact nomatch hadv
+  | some res =>
+    obtain ⟨lim1, env1⟩ := res
+    rw [hl] at hadv; dsimp only at hadv
+    split at hadv
+    · have hcEq := congrArg Prod.fst (Option.some.inj hadv)
+      dsimp only at hcEq
+      by_cases hdis : (!ctx.prim.natAssumed && listHasNatOpRoleFO cis) = true
+      · rw [ite_eq_left hdis] at hcEq
+        rw [← hcEq, disableNatOpsFinalEnv_natOps] at htrue
+        exact nomatch htrue
+      · rw [ite_eq_right hdis] at hcEq
+        rw [← hcEq, refreshFinalEnvCaps_natOps] at htrue
+        refine ⟨htrue, fun hno => ?_⟩
+        cases hhas : listHasNatOpRoleFO cis with
+        | false => rfl
+        | true =>
+          have : (!ctx.prim.natAssumed && listHasNatOpRoleFO cis) = true := by
+            rw [hno, hhas]; rfl
+          exact absurd this hdis
+    · exact nomatch hadv
+
+private theorem isNatOpRoleKeyFO_of_mem_natOpOrDivMod {k : Key .anon}
+    (h : k ∈ natOpNames ∨ k ∈ natDivModNames) :
+    isNatOpRoleKeyFO k = true := by
+  rcases h with h1 | h2
+  · simp only [natOpNames, List.mem_cons, List.not_mem_nil, or_false] at h1
+    rcases h1 with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  · simp only [natDivModNames, List.mem_cons, List.not_mem_nil, or_false] at h2
+    rcases h2 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+private theorem listHasNatOpRoleFO_false_mem {cis : List (ConstantInfo .anon)}
+    (hf : listHasNatOpRoleFO cis = false) {c : ConstantInfo .anon} (hc : c ∈ cis) :
+    isNatOpRoleKeyFO c.name = false := by
+  induction cis with
+  | nil => exact nomatch hc
+  | cons x xs ih =>
+    unfold listHasNatOpRoleFO at hf
+    have hboth := Bool.or_eq_false_iff.mp hf
+    rcases List.mem_cons.mp hc with rfl | hxs
+    · exact hboth.1
+    · exact ih hboth.2 hxs
+
+theorem natOpGuardInv_installIdempSpec_of_noNatOpRole {env : Env .anon}
+    {cis : List (ConstantInfo .anon)}
+    (hf : listHasNatOpRoleFO cis = false)
+    (hnop : NatOpGuardInv env) :
+    NatOpGuardInv (installIdempSpec env cis) :=
+  natOpGuardInv_installIdempSpec hnop fun c hc hnat _ => by
+    have h1 := isNatOpRoleKeyFO_of_mem_natOpOrDivMod hnat
+    have h2 := listHasNatOpRoleFO_false_mem hf hc
+    rw [h2] at h1; exact nomatch h1
+
+/-- **`NoLateModel`-free inductive weakening for non-twin blocks (`indRoutesJ_weaken_coherent_nonTwin`)**:
+every inductive block carrying an `.indInfo` member cannot take the standalone twin-recursor route
+`DeclRecTwinRunJ`, so `IndRoutesJ rulesJND` weakens along `EnvExtCoherent` using ONLY `EnvWF env`
+(giving `CtorTypesResolve env`) and `IndBlockFresh X block nP` — ZERO `NoLateModel`! -/
+private theorem sumSplit_mem_ctor_m1 :
+    ∀ {rest : List (ConstantInfo .anon)} {cs : List (ConstantVal .anon × Nat × Nat)}
+      {cvR : ConstantVal .anon} {mI rP : Nat} {rules : List (RecRule .anon)},
+      Ix.Kernel.sumSplit rest = some (cs, cvR, mI, rP, rules) →
+      ∀ c ∈ cs, ConstantInfo.ctorInfo c.1 c.2.1 c.2.2 ∈ rest := by
+  intro rest
+  induction rest with
+  | nil => intro _ _ _ _ _ h; exact nomatch h
+  | cons ci tail ih =>
+    intro cs cvR mI rP rules h c hc
+    cases ci with
+    | recInfo _ _ _ _ =>
+      cases tail with
+      | nil =>
+        simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, -⟩ := h
+        exact nomatch hc
+      | cons _ _ => exact nomatch h
+    | ctorInfo _ _ _ =>
+      simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
+      obtain ⟨⟨cs', q⟩, hq, heq⟩ := h
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      rcases List.mem_cons.mp hc with rfl | hc'
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ih hq c hc')
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | projInfo _ => exact nomatch h
+
+private theorem sumSplit_mem_rec_m1 :
+    ∀ {rest : List (ConstantInfo .anon)} {cs : List (ConstantVal .anon × Nat × Nat)}
+      {cvR : ConstantVal .anon} {mI rP : Nat} {rules : List (RecRule .anon)},
+      Ix.Kernel.sumSplit rest = some (cs, cvR, mI, rP, rules) →
+      ConstantInfo.recInfo cvR mI rP rules ∈ rest := by
+  intro rest
+  induction rest with
+  | nil => intro _ _ _ _ _ h; exact nomatch h
+  | cons ci tail ih =>
+    intro cs cvR mI rP rules h
+    cases ci with
+    | recInfo _ _ _ _ =>
+      cases tail with
+      | nil =>
+        simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
+        exact List.mem_cons_self
+      | cons _ _ => exact nomatch h
+    | ctorInfo _ _ _ =>
+      simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
+      obtain ⟨⟨_, q⟩, hq, heq⟩ := h
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨-, rfl⟩ := heq
+      exact List.mem_cons_of_mem _ (ih hq)
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | projInfo _ => exact nomatch h
+
+private theorem nativeParts?_members_m1 {nPd : Nat} {block : List (ConstantInfo .anon)}
+    {p₀ : NativeParts .anon} (h : Ix.Kernel.nativeParts? nPd block = some p₀) :
+    (∃ caps, ConstantInfo.indInfo p₀.cvT caps ∈ block) ∧
+    (∀ c ∈ p₀.ctors, ∃ nPc, ConstantInfo.ctorInfo c.1 nPc c.2 ∈ block) ∧
+    (∃ mI rP rules, ConstantInfo.recInfo p₀.cvR mI rP rules ∈ block) := by
+  simp only [Ix.Kernel.nativeParts?, Option.map_eq_some_iff] at h
+  obtain ⟨s, hs, rfl⟩ := h
+  unfold Ix.Kernel.nativeShape? at hs
+  split at hs
+  · rename_i cvT caps rest
+    split at hs
+    · rename_i cs cvR mI rP rules hsplit
+      have key : s.cvT = cvT ∧ s.cvR = cvR ∧ s.ctors = cs.map fun c => (c.1, c.2.2) := by
+        cases hnc : Ix.Kernel.nativeCounts? nPd cvT cs mI rP with
+        | none => rw [hnc] at hs; exact nomatch hs
+        | some np =>
+          rw [hnc] at hs; dsimp only at hs
+          cases hcond : (reservedBasisNames.contains cvT.name == false &&
+              reservedBasisNames.contains cvR.name == false &&
+              cs.all (fun c => c.2.1 == np.1 && c.1.levelParams == cvT.levelParams &&
+                reservedBasisNames.contains c.1.name == false)) with
+          | false => rw [hcond] at hs; exact nomatch hs
+          | true =>
+            rw [hcond] at hs; simp only [↓reduceIte] at hs
+            cases hrlp : cvR.levelParams with
+            | nil =>
+              rw [hrlp] at hs; cases hs; exact ⟨rfl, rfl, rfl⟩
+            | cons elim relps =>
+              rw [hrlp] at hs; dsimp only at hs
+              cases hcond2 : (relps == cvT.levelParams && !cvT.levelParams.contains elim) <;>
+                (rw [hcond2] at hs; cases hs; exact ⟨rfl, rfl, rfl⟩)
+      refine ⟨⟨caps, by show ConstantInfo.indInfo s.cvT caps ∈ _; rw [key.1]; exact List.mem_cons_self⟩,
+        fun c hc => ?_,
+        ⟨mI, rP, rules, ?_⟩⟩
+      · have hc' : c ∈ cs.map fun c => (c.1, c.2.2) := by rw [← key.2.2]; exact hc
+        obtain ⟨⟨cvC, nPc, nFc⟩, hmem, rfl⟩ := List.mem_map.mp hc'
+        exact ⟨nPc, List.mem_cons_of_mem _ (sumSplit_mem_ctor_m1 hsplit _ hmem)⟩
+      · show ConstantInfo.recInfo s.cvR mI rP rules ∈ _
+        rw [key.2.1]
+        exact List.mem_cons_of_mem _ (sumSplit_mem_rec_m1 hsplit)
+    · exact nomatch hs
+  · exact nomatch hs
+
+private theorem nativePartsNoRec?_members_m1 {nPd : Nat} {block : List (ConstantInfo .anon)}
+    {p₀ : NativeParts .anon} (h : nativePartsNoRec? nPd block = some p₀) :
+    (∃ caps, ConstantInfo.indInfo p₀.cvT caps ∈ block) ∧
+    (∀ c ∈ p₀.ctors, ∃ nPc, ConstantInfo.ctorInfo c.1 nPc c.2 ∈ block) := by
+  unfold nativePartsNoRec? at h
+  cases block with
+  | nil => exact nomatch h
+  | cons ci rest =>
+    cases ci with
+    | indInfo cvT caps =>
+      dsimp only at h
+      split at h
+      · next hall =>
+        obtain ⟨⟨_, hT⟩, hC, -⟩ := nativeParts?_members_m1 h
+        refine ⟨⟨caps, ?_⟩, fun c hc => ?_⟩
+        · rcases List.mem_cons.mp hT with heq | hmem
+          · have hcvT : p₀.cvT = cvT := (ConstantInfo.indInfo.inj heq).1
+            rw [hcvT]; exact List.mem_cons_self
+          · exfalso
+            rcases List.mem_append.mp hmem with hrest | hstub
+            · have := List.all_eq_true.mp hall _ hrest
+              exact nomatch this
+            · rw [List.mem_singleton] at hstub
+              unfold nativeRecStub at hstub; exact nomatch hstub
+        · obtain ⟨nPc, hmem⟩ := hC c hc
+          rcases List.mem_cons.mp hmem with heq | hmem'
+          · exact nomatch heq
+          · rcases List.mem_append.mp hmem' with hrest | hstub
+            · exact ⟨nPc, List.mem_cons_of_mem _ hrest⟩
+            · rw [List.mem_singleton] at hstub
+              unfold nativeRecStub at hstub; exact nomatch hstub
+      · exact nomatch h
+    | _ => exact nomatch h
+
+/-- **`twinModels`-free inductive-block freshness (`IndBlockFreshNonTwin`)**:
+drops the unused `twinModels` field of `IndBlockFresh` for all non-twin inductive blocks
+(i.e. every inductive declaration emitted by `IxCCAiur.IxVM`). -/
+structure IndBlockFreshNonTwin (X : Env .anon) (block : List (ConstantInfo .anon)) (nP : Nat) : Prop where
+  members : ∀ ci ∈ block, X.find? ci.name = none
+  projTables : ∀ ci ∈ block, (∃ cv caps, ci = .indInfo cv caps) →
+    X.find? (projTableName ci.name) = none
+  projFns : ∀ p₀, (Ix.Kernel.nativeParts? nP block = some p₀ ∨
+      nativePartsNoRec? nP block = some p₀) →
+    p₀.nIdx = 0 → ∀ c, p₀.ctors = [c] → ∀ j < c.2,
+    X.find? (projFnName p₀.cvT.name j) = none
+
+theorem IndBlockFresh.toNonTwin {X : Env .anon} {block : List (ConstantInfo .anon)} {nP : Nat}
+    (h : IndBlockFresh X block nP) : IndBlockFreshNonTwin X block nP :=
+  ⟨h.members, h.projTables, h.projFns⟩
+
+theorem IndBlockFreshNonTwin.canonCoherent {X : Env .anon} {block : List (ConstantInfo .anon)} {nP : Nat}
+    (h : IndBlockFreshNonTwin X block nP) : IndBlockFreshNonTwin X.canonCoherent block nP where
+  members := fun ci hci => (Env.find?_canonCoherent_eq_none_iff X ci.name).mpr (h.members ci hci)
+  projTables := fun ci hci hind =>
+    (Env.find?_canonCoherent_eq_none_iff X (projTableName ci.name)).mpr (h.projTables ci hci hind)
+  projFns := fun p₀ hp h0 c hc j hj =>
+    (Env.find?_canonCoherent_eq_none_iff X (projFnName p₀.cvT.name j)).mpr (h.projFns p₀ hp h0 c hc j hj)
+
+theorem indRoutesJ_weaken_coherent_nonTwin {env env₂ X : Env .anon}
+    {block : List (ConstantInfo .anon)} {nP : Nat}
+    (hwf : EnvWF env)
+    (hx : EnvExtCoherent env X)
+    (hfresh : IndBlockFreshNonTwin X block nP)
+    (hHasInd : ∃ cv caps, ConstantInfo.indInfo cv caps ∈ block)
+    (h : IndRoutesJ Semantics.rulesJND env block nP env₂) :
+    ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
+      IndRoutesJ Semantics.rulesJND X block nP ⟨added ++ X.consts⟩ := by
+  have heqL := EnvCohEquiv.of_canonCoherent_right env
+  have heqR := EnvCohEquiv.of_canonCoherent_left X
+  obtain ⟨added, rfl, hE⟩ := IndRoutesJ.congr_cohEquiv_rulesJND heqL h
+  have hExtC : EnvExt env.canonCoherent X.canonCoherent := hx.toEnvExt_canonCoherent
+  have hFreshC : IndBlockFreshNonTwin X.canonCoherent block nP := hfresh.canonCoherent
+  have hCtorResC : CtorTypesResolve env.canonCoherent := fun {k} {cv} {cnP} {cnF} hf => by
+    rw [Expr.constsResolve_canonCoherent]
+    exact ctorTypesResolve_of_envWF hwf (Env.find?_canonCoherent_nonThmProj_mp hf rfl)
+  have hWeakC : ∃ added', (⟨added ++ env.canonCoherent.consts⟩ : Env .anon) =
+      ⟨added' ++ env.canonCoherent.consts⟩ ∧
+      IndRoutesJ Semantics.rulesJND X.canonCoherent block nP ⟨added' ++ X.canonCoherent.consts⟩ := by
+    rcases hE with ⟨p₀, hp₀, hnat⟩ | hmod | ⟨p₀, hp₀, hnr⟩ | htwin
+    · obtain ⟨⟨caps, hTmem⟩, hCmem, ⟨_, _, _, hRmem⟩⟩ := nativeParts?_members_m1 hp₀
+      obtain ⟨added', henv₂, hnatX⟩ := hnat.weaken judgementsWeaken_rulesJND hExtC
+        (hFreshC.members _ hTmem)
+        (fun c hc => by obtain ⟨_, hmem⟩ := hCmem c hc; exact hFreshC.members _ hmem)
+        (hFreshC.members _ hRmem)
+        (hFreshC.projTables _ hTmem ⟨p₀.cvT, caps, rfl⟩)
+        (hFreshC.projFns p₀ (Or.inl hp₀))
+      exact ⟨added', henv₂, Or.inl ⟨p₀, hp₀, hnatX⟩⟩
+    · obtain ⟨added', henv₂, hmodX⟩ := hmod.weaken judgementsWeaken_rulesJND hExtC hCtorResC
+        hFreshC.members hFreshC.projTables
+      exact ⟨added', henv₂, Or.inr (Or.inl hmodX)⟩
+    · obtain ⟨⟨caps, hTmem⟩, hCmem⟩ := nativePartsNoRec?_members_m1 hp₀
+      obtain ⟨added', henv₂, hnrX⟩ := hnr.weaken judgementsWeaken_rulesJND hExtC
+        (hFreshC.members _ hTmem)
+        (fun c hc => by obtain ⟨_, hmem⟩ := hCmem c hc; exact hFreshC.members _ hmem)
+        (hFreshC.projTables _ hTmem ⟨p₀.cvT, caps, rfl⟩)
+        (hFreshC.projFns p₀ (Or.inr hp₀))
+      exact ⟨added', henv₂, Or.inr (Or.inr (Or.inl ⟨p₀, hp₀, hnrX⟩))⟩
+    · obtain ⟨ws, -, -, hblk, -⟩ := htwin
+      obtain ⟨cv, caps, hmem⟩ := hHasInd
+      rw [hblk] at hmem
+      obtain ⟨w, _, hwEq⟩ := List.mem_map.mp hmem
+      exact nomatch hwEq
+  obtain ⟨added', hlen, hXE⟩ := hWeakC
+  have hsame : added' = added :=
+    (list_append_cancel_right_pg (congrArg Env.consts hlen)).symm
+  rw [hsame] at hXE
+  obtain ⟨added'', hEq', hX⟩ := IndRoutesJ.congr_cohEquiv_rulesJND heqR hXE
+  have hsame' : added'' = added :=
+    (list_append_cancel_right_pg (congrArg Env.consts hEq')).symm
+  rw [hsame'] at hX
+  exact ⟨added, rfl, hX⟩
+
+/-- **`NoLateModel`-free declaration weakening (`declRunJ_rulesJNDIn_weaken_nonTwin`)**:
+weakens any `NonTwinDecl d` along `EnvExtCoherent env X` using ONLY `EnvWF env`, `DeclFresh X d`,
+and `IndBlockFresh X block nP` — ZERO `NoLateModel`! -/
+theorem declRunJ_rulesJNDIn_weaken_nonTwin {env env' X : Env .anon} {d : Declaration .anon}
+    (hwf : EnvWF env) (hx : EnvExtCoherent env X)
+    (hnt : NonTwinDecl d)
+    (hfresh : DeclFresh X d)
+    (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      IndBlockFreshNonTwin X block nP)
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env') :
+    env' = env ∨
+    ∃ added, env' = ⟨added ++ env.consts⟩ ∧
+      DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND X) X d ⟨added ++ X.consts⟩ := by
+  cases d with
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind =>
+      exact declRunJ_rulesJNDIn_weaken_nonInd (EnvExtAssumed.of_envExtCoherent hx) hfresh
+        (fun b _ heq => by cases heq; rw [hpin]; exact nofun) hrun
+    | none =>
+      have hHasInd : ∃ cv caps, ConstantInfo.indInfo cv caps ∈ block := by
+        rcases hnt with hne | hEx
+        · exact absurd hpin hne
+        · exact hEx
+      have hrun' : IndRoutesJ Semantics.rulesJND env block nP env' := by
+        simp only [DeclRunJ, hpin] at hrun; exact hrun
+      obtain ⟨added, henv', hX⟩ :=
+        indRoutesJ_weaken_coherent_nonTwin hwf hx (hfreshInd block nP rfl hpin) hHasInd hrun'
+      exact Or.inr ⟨added, henv', by simp only [DeclRunJ, hpin]; exact hX⟩
+  | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
+    exact declRunJ_rulesJNDIn_weaken_nonInd (EnvExtAssumed.of_envExtCoherent hx) hfresh
+      (fun _ _ h0 => nomatch h0) hrun
+
+/-- **Move 1 single-declaration owned step gluing (`partition_owned_step_envModelT_move1`)**:
+combines ALL Move 1 weakenings simultaneously:
+- `EnvExtCoherent envLeaf X` (F44 Gap 1 — non-`Prop` `ProjTable.guards` canonized);
+- `ctx.natOps = true → NatOpGuardInv envLeaf` (F55/F60 — vacuous when `ctx.natOps = false`);
+- `PrimEnableValidND ctx.prim X` (glued-`X` only, ZERO leaf `primValid`);
+- `NonTwinDecl d ∨ NoLateModel envLeaf X` (ZERO `NoLateModel` for every `IxCCAiur.IxVM` declaration!). -/
+theorem partition_owned_step_envModelT_move1 {V : Type w} [SetTheory V]
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {envLeaf envLeaf' X : Env .anon} {d : Declaration .anon}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit envLeaf) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
+    (hrc : RecCtorsResolved envLeaf) (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
+    (hprimX : PrimEnableValidND ctx.prim X)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+    (hx : EnvExtCoherent envLeaf X)
+    (hntOrNlm : (NonTwinDecl d ∧
+        (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFreshNonTwin X block nP)) ∨
+      (NoLateModel envLeaf X ∧
+        (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFresh X block nP)))
+    (hfresh : DeclFresh X d)
+    (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
+      ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
+    (hM : EnvModelT V .verified X) :
+    ∃ X',
+      EnvExt X X' ∧
+      EnvExtCoherent envLeaf' X' ∧
+      EnvModelT V .verified X' ∧
+      PrimEnableValidND ctx.prim X' ∧
+      (envLeaf' = envLeaf ∧ X' = X ∨
+        ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) := by
+  rcases hntOrNlm with ⟨hnt, hfreshInd⟩ | ⟨hnlm, hfreshInd⟩
+  · have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+    obtain ⟨_, _, _, _, _, _, _, hpresAll, hstep⟩ :=
+      checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hcheck
+    rcases hstep with rfl | hrun
+    · exact ⟨X, EnvExt.refl X, hx, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
+    · rcases declRunJ_rulesJNDIn_weaken_nonTwin hwf hx hnt hfresh hfreshInd hrun with
+        rfl | ⟨added, rfl, hXrun⟩
+      · exact ⟨X, EnvExt.refl X, hx, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
+      · have hExtX : EnvExt X ⟨added ++ X.consts⟩ := declRunJ_envExt_routes hXrun
+        refine ⟨⟨added ++ X.consts⟩, hExtX,
+          hx.append_same (hfreshPt added rfl),
+          declStep_preservesT_rulesJND hXrun hM,
+          hprimX.weaken_of_preserved hExtX (hpresAll X added rfl),
+          Or.inr ⟨added, rfl, rfl⟩⟩
+  · exact partition_owned_step_envModelT_gluedPrim_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop
+      hprimX hcheck hx (twinEnvCompat_of_leaf_invariants hwf hrc hnlm) hfresh hfreshInd hfreshPt hM
+
+/-- Move 1 atomic single-leaf step: strictly generalizes `Ix.Kernel.LeafStepGluedPrim` with
+weakened `ctx.natOps = true → NatOpGuardInv envLeaf` AND `NonTwinDecl d ∨ NoLateModel envLeaf X`. -/
+inductive LeafStepMove1 : Env .anon → Env .anon → Env .anon → Env .anon → Prop where
+  | assumed {envLeaf envLeaf' X : Env .anon}
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+      {cis : List (ConstantInfo .anon)}
+      (hinv : FinalTrieInv ctx.trie)
+      (hag : EnvAgree ctx.trie limit envLeaf)
+      (hcaps : FinalCapsMatch ctx envLeaf)
+      (hrc : RecCtorsResolved envLeaf)
+      (hadv : advanceAssumedListFinal (ctx, limit, envLeaf) cis = some (ctx', limit', envLeaf'))
+      (hcoh : CoherentAssumed envLeaf X cis) :
+      LeafStepMove1 envLeaf X envLeaf' X
+  | owned {envLeaf envLeaf' X X' : Env .anon}
+      {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+      {d : Declaration .anon}
+      (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+      (hag : EnvAgree ctx.trie limit envLeaf)
+      (hnla : NoLateAux ctx.trie limit)
+      (hcaps : FinalCapsMatch ctx envLeaf)
+      (hwf : EnvWF envLeaf)
+      (hrc : RecCtorsResolved envLeaf)
+      (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
+      (hprimX : PrimEnableValidND ctx.prim X)
+      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+      (hntOrNlm : (NonTwinDecl d ∧
+          (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFreshNonTwin X block nP)) ∨
+        (NoLateModel envLeaf X ∧
+          (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFresh X block nP)))
+      (hfresh : DeclFresh X d)
+      (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
+        ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
+      (hXeq : (envLeaf' = envLeaf ∧ X' = X) ∨
+        ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) :
+      LeafStepMove1 envLeaf X envLeaf' X'
+  | ownedIdemp {envLeaf envLeaf' X : Env .anon}
+      {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+      {d : Declaration .anon} {added : List (ConstantInfo .anon)}
+      (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+      (hag : EnvAgree ctx.trie limit envLeaf)
+      (hnla : NoLateAux ctx.trie limit)
+      (hcaps : FinalCapsMatch ctx envLeaf)
+      (hwf : EnvWF envLeaf)
+      (hrc : RecCtorsResolved envLeaf)
+      (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
+      (hprimX : PrimEnableValidND ctx.prim X)
+      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+      (hadded : envLeaf' = ⟨added ++ envLeaf.consts⟩)
+      (hcoh : CoherentAdded envLeaf X added) :
+      LeafStepMove1 envLeaf X envLeaf' X
+
+/-- Every `LeafStepGluedPrim` embeds into `LeafStepMove1`. -/
+theorem LeafStepGluedPrim.toMove1 {envLeaf envLeaf' X X' : Env .anon}
+    (h : LeafStepGluedPrim envLeaf X envLeaf' X') :
+    LeafStepMove1 envLeaf X envLeaf' X' := by
+  cases h with
+  | assumed hinv hag hcaps hrc hadv hcoh => exact .assumed hinv hag hcaps hrc hadv hcoh
+  | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck hnlm hfresh hfreshInd hfreshPt hXeq =>
+    exact .owned hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop) hprimX hcheck (Or.inr ⟨hnlm, hfreshInd⟩)
+      hfresh hfreshPt hXeq
+  | ownedIdemp hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck hadded hcoh =>
+    exact .ownedIdemp hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop) hprimX hcheck hadded hcoh
+
+inductive LeafScheduleMove1 (envLeaf₀ X₀ : Env .anon) : Env .anon → Env .anon → Prop where
+  | refl : LeafScheduleMove1 envLeaf₀ X₀ envLeaf₀ X₀
+  | step {env₁ X₁ env₂ X₂ : Env .anon} :
+      LeafScheduleMove1 envLeaf₀ X₀ env₁ X₁ →
+      LeafStepMove1 env₁ X₁ env₂ X₂ →
+      LeafScheduleMove1 envLeaf₀ X₀ env₂ X₂
+
+theorem LeafScheduleMove1.trans {e0 X0 e1 X1 e2 X2 : Env .anon}
+    (h1 : LeafScheduleMove1 e0 X0 e1 X1) (h2 : LeafScheduleMove1 e1 X1 e2 X2) :
+    LeafScheduleMove1 e0 X0 e2 X2 := by
+  induction h2 with
+  | refl => exact h1
+  | step _ hs ih => exact .step ih hs
+
+theorem leafStepMove1_envModelT {V : Type w} [SetTheory V]
+    {envLeaf envLeaf' X X' : Env .anon}
+    (hstep : LeafStepMove1 envLeaf X envLeaf' X')
+    (hM : EnvModelT V .verified X)
+    (hx : EnvExtCoherent envLeaf X) :
+    EnvExt X X' ∧ EnvModelT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
+  cases hstep with
+  | assumed hinv hag hcaps hrc hadv hcoh =>
+    obtain ⟨_, _, _, _, _, hx'⟩ :=
+      advanceAssumed_preserves_envExtCoherent hinv hag hcaps hrc hadv hx hcoh
+    exact ⟨EnvExt.refl X, hM, hx'⟩
+  | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck hntOrNlm hfresh hfreshPt hXeq =>
+    obtain ⟨X₁, hXX₁, hx₁, hM₁, _, hrel₁⟩ :=
+      partition_owned_step_envModelT_move1 hinv hwfT hag hnla hcaps hwf hrc hnop hprimX
+        hcheck hx hntOrNlm hfresh hfreshPt hM
+    have hEqX : X' = X₁ := by
+      rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
+      · rcases hrel₁ with ⟨_, rfl⟩ | ⟨a2, h2, rfl⟩
+        · rfl
+        · have hl := congrArg (fun e : Env .anon => e.consts.length) (heL.symm.trans h2)
+          simp only [List.length_append] at hl
+          have hnil : a2 = [] := List.eq_nil_of_length_eq_zero (by omega)
+          subst hnil; rfl
+      · rcases hrel₁ with ⟨heL, rfl⟩ | ⟨a2, h2, rfl⟩
+        · have hl := congrArg (fun e : Env .anon => e.consts.length) (heL.symm.trans h1)
+          simp only [List.length_append] at hl
+          have hnil : a1 = [] := List.eq_nil_of_length_eq_zero (by omega)
+          subst hnil; rfl
+        · have ha : a1 = a2 := list_append_cancel_right_pg (congrArg Env.consts (h1.symm.trans h2))
+          subst ha; rfl
+    subst hEqX
+    exact ⟨hXX₁, hM₁, hx₁⟩
+  | ownedIdemp hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck hadded hcoh =>
+    obtain ⟨_, _, _, _, _, _, _, hx', hM'⟩ :=
+      partition_owned_idemp_step_envModelT_gluedPrim_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop
+        hprimX hcheck hx hadded hcoh hM
+    exact ⟨EnvExt.refl X, hM', hx'⟩
+
+inductive PartitionStepMove1 (n : Nat) :
+    (Fin n → Env .anon) → Env .anon → (Fin n → Env .anon) → Env .anon → Prop where
+  | ofLeaf (k : Fin n) {leafEnvs : Fin n → Env .anon} {X envLeaf' X' : Env .anon}
+      (hstep : LeafStepMove1 (leafEnvs k) X envLeaf' X') :
+      PartitionStepMove1 n leafEnvs X
+        (fun j => if j = k then envLeaf' else leafEnvs j) X'
+
+inductive PartitionScheduleFromMove1 (n : Nat) (X₀ : Env .anon) :
+    (Fin n → Env .anon) → Env .anon → Prop where
+  | empty : PartitionScheduleFromMove1 n X₀ (fun _ => Env.empty) X₀
+  | step {leafEnvs leafEnvs' : Fin n → Env .anon} {X X' : Env .anon} :
+      PartitionScheduleFromMove1 n X₀ leafEnvs X →
+      PartitionStepMove1 n leafEnvs X leafEnvs' X' →
+      PartitionScheduleFromMove1 n X₀ leafEnvs' X'
+
+theorem LeafScheduleMove1.liftToPartitionFrom {n : Nat} {X₀ : Env .anon} (k : Fin n)
+    {leafEnvs : Fin n → Env .anon} {X envLeaf' X' : Env .anon}
+    (hpart : PartitionScheduleFromMove1 n X₀ leafEnvs X)
+    (hleaf : LeafScheduleMove1 (leafEnvs k) X envLeaf' X') :
+    PartitionScheduleFromMove1 n X₀ (fun j => if j = k then envLeaf' else leafEnvs j) X' := by
+  induction hleaf with
+  | refl =>
+    have hfun : (fun j => if j = k then leafEnvs k else leafEnvs j) = leafEnvs := by
+      funext j; by_cases hjk : j = k <;> simp [hjk]
+    rw [hfun]; exact hpart
+  | @step e1 X1 e2 X2 _ hstep ih =>
+    have hstepAt : LeafStepMove1 ((fun j => if j = k then e1 else leafEnvs j) k) X1 e2 X2 := by
+      simpa only [↓reduceIte] using hstep
+    have hnext := PartitionScheduleFromMove1.step ih (PartitionStepMove1.ofLeaf k hstepAt)
+    have hfun : (fun j => if j = k then e2 else if j = k then e1 else leafEnvs j) =
+        (fun j => if j = k then e2 else leafEnvs j) := by
+      funext j; by_cases hjk : j = k <;> simp [hjk]
+    rw [hfun] at hnext; exact hnext
+
+theorem partitionScheduleFromMove1_envModelT (W : Type u) [SetTheory W] {n : Nat}
+    {X₀ : Env .anon} {leafEnvs : Fin n → Env .anon} {X : Env .anon}
+    (hM0 : EnvModelT W .verified X₀)
+    (hsched : PartitionScheduleFromMove1 n X₀ leafEnvs X) :
+    EnvModelT W .verified X ∧
+    (∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) ∧
+    Nonempty (Ix.Kernel.Model W X) ∧
+    Ix.Kernel.Consistent X ∧
+    (∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False) := by
+  have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
+    induction hsched with
+    | empty => exact ⟨hM0, fun _ => EnvExtCoherent.of_envExt (envExt_empty X₀)⟩
+    | step _ hstep ih =>
+      cases hstep with
+      | ofLeaf k hleaf =>
+        obtain ⟨hXX', hM', hx'⟩ := leafStepMove1_envModelT hleaf ih.1 (ih.2 k)
+        refine ⟨hM', fun j => ?_⟩
+        dsimp only
+        by_cases hjk : j = k
+        · rw [ite_eq_left hjk]; exact hx'
+        · rw [ite_eq_right hjk]; exact (ih.2 j).trans (EnvExtCoherent.of_envExt hXX')
+  obtain ⟨hM, hExt⟩ := hcore
+  have hM' := hM
+  obtain ⟨⟨mp, _⟩, _⟩ := hM'
+  refine ⟨hM, hExt, ⟨Ix.Kernel.Model.Model.ofEnvModelM mp⟩,
+    fun c hc hty => no_constant_of_False mp c hc hty,
+    fun c hc hty => no_constant_of_Empty mp c hc hty⟩
+
+theorem partitionScheduleFromMove1_const_origin {n : Nat} {X₀ X_final : Env .anon}
+    {leafEnvs : Fin n → Env .anon}
+    (hSched : PartitionScheduleFromMove1 n X₀ leafEnvs X_final) :
+    ∀ c ∈ X_final.consts,
+      c ∈ X₀.consts ∨
+      ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
+        (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
+        (envLeaf envLeaf' : Env .anon) (d : Declaration .anon)
+        (added : List (ConstantInfo .anon)),
+        checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf') ∧
+        envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
+        c ∈ added := by
+  induction hSched with
+  | empty => intro c hc; exact Or.inl hc
+  | @step _ _ _ _ _ hst ih =>
+    intro c hc
+    cases hst with
+    | ofLeaf _ hleaf =>
+      cases hleaf with
+      | assumed _ _ _ _ _ _ => exact ih c hc
+      | ownedIdemp _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
+      | owned _ _ _ _ _ _ _ _ _ hcheck _ _ _ hXeq =>
+        rcases hXeq with ⟨_, rfl⟩ | ⟨added, hEnvEq, hX'Eq⟩
+        · exact ih c hc
+        · rw [hX'Eq] at hc
+          rcases List.mem_append.mp hc with hInAdd | hInPrev
+          · exact Or.inr ⟨_, _, _, _, _, _, _, _, _, _, added, hcheck, hEnvEq, hInAdd⟩
+          · exact ih c hInPrev
+
+/-! ### 8.2 Constructive `addedSlice`, `AssumedBatchCoherentMove1`, & Step-Level Gluing Builders -/
+
+/-- Exact slice of constants prepended when advancing a leaf environment from `envLeaf` to `env1`. -/
+def addedSlice (envLeaf env1 : Env .anon) : List (ConstantInfo .anon) :=
+  env1.consts.take (env1.consts.length - envLeaf.consts.length)
+
+theorem addedSlice_append (envLeaf : Env .anon) (added : List (ConstantInfo .anon)) :
+    addedSlice envLeaf ⟨added ++ envLeaf.consts⟩ = added := by
+  unfold addedSlice
+  simp only [List.length_append, Nat.add_sub_cancel]
+  exact List.take_left
+
+theorem addedSlice_self (envLeaf : Env .anon) : addedSlice envLeaf envLeaf = [] := by
+  unfold addedSlice; simp only [Nat.sub_self, List.take_zero]
+
+private theorem basisInstallRun_append :
+    ∀ {env env₂ : Env .anon} {cis : List (ConstantInfo .anon)},
+      BasisInstallRun env cis env₂ → env₂ = ⟨cis.reverse ++ env.consts⟩
+  | _, _, [], h => by
+    unfold BasisInstallRun at h; rw [h]; rfl
+  | env, env₂, ci :: rest, h => by
+    unfold BasisInstallRun at h
+    have hr := basisInstallRun_append h.2
+    rw [hr, List.reverse_cons, List.append_assoc, List.singleton_append]
+
+private theorem addedSlice_cons (envLeaf : Env .anon) (ci : ConstantInfo .anon) :
+    addedSlice envLeaf ⟨ci :: envLeaf.consts⟩ = [ci] :=
+  addedSlice_append envLeaf [ci]
+
+private theorem declRunJ_rulesJNDIn_addedSlice {env env1 X : Env .anon} {d : Declaration .anon}
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env1) :
+    env1 = ⟨addedSlice env env1 ++ env.consts⟩ := by
+  cases d with
+  | defnDecl _ _ _ =>
+    obtain ⟨_, _, _, _, henv', _, _⟩ := hrun
+    rw [henv', addedSlice_cons]; rfl
+  | thmDecl _ _ =>
+    obtain ⟨_, _, _, _, _, henv'⟩ := hrun
+    rw [henv', addedSlice_cons]; rfl
+  | opaqueDecl _ _ =>
+    obtain ⟨_, _, _, _, henv'⟩ := hrun
+    rw [henv', addedSlice_cons]; rfl
+  | axiomDecl _ =>
+    rcases hrun with ⟨_, henv'⟩ | ⟨_, _, hbr⟩
+    · rw [henv', addedSlice_self]; rfl
+    · rcases hbr with ⟨_, henv'⟩ | ⟨_, _, _, _, henv'⟩
+      · rw [henv', addedSlice_cons]; rfl
+      · rw [henv', addedSlice_self]; rfl
+  | basisDecl kind =>
+    have hEq := basisInstallRun_append hrun.2
+    rw [hEq, addedSlice_append]
+  | quotDecl k _ =>
+    cases k with
+    | type =>
+      have hEq := basisInstallRun_append hrun.2
+      rw [hEq, addedSlice_append]
+    | ctor | lift | ind | sound =>
+      rw [hrun, addedSlice_self]; rfl
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind =>
+      simp only [DeclRunJ, hpin] at hrun
+      have hEq := basisInstallRun_append hrun.2
+      rw [hEq, addedSlice_append]
+    | none =>
+      simp only [DeclRunJ, hpin] at hrun
+      obtain ⟨added, hEq, _⟩ := IndRoutesJ.congr_cohEquiv_rulesJND (EnvCohEquiv.refl env) hrun
+      rw [hEq, addedSlice_append]
+
+theorem checkDeclTrieFinal_keptIn_natOpt
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env env' X : Env .anon} {d : Declaration .anon}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (hext : EnvExtAssumed env X) (hSCX : StoreClosed X)
+    (hprimX : PrimEnableValidND ctx.prim X)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    DeclKeptIn env' d := by
+  obtain ⟨_, _, _, _, _, _, _, _, hstep⟩ :=
+    checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop hext hSCX hprimX hcheck
+  cases d with
+  | defnDecl cv value hint =>
+    rcases hstep with heq | hrun
+    · exact absurd heq (checkDeclTrieFinal_ne_env_of_defn_cp hcheck)
+    · obtain ⟨type', value', hcv, _, henv', _, _⟩ := hrun
+      refine ⟨type', value', hcv.2.2.2.2.2.2.1, ?_⟩
+      rw [henv', Env.find?_cons]
+      simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+  | thmDecl cv value =>
+    rcases hstep with heq | hrun
+    · exact absurd heq (checkDeclTrieFinal_ne_env_of_thm_cp hcheck)
+    · obtain ⟨type', value', hcv, _, _, henv'⟩ := hrun
+      refine ⟨type', (Semantics.rulesJNDIn X).thmValue value value', hcv.2.2.2.2.2.2.1, ?_⟩
+      rw [henv', Env.find?_cons]
+      simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+  | opaqueDecl cv value =>
+    intro hnt
+    rcases hstep with heq | hrun
+    · exact absurd heq (checkDeclTrieFinal_ne_env_of_opaque_cp hnt hcheck)
+    · obtain ⟨type', _, hcv, _, henv'⟩ := hrun
+      refine ⟨type', hcv.2.2.2.2.2.2.1, ?_⟩
+      rw [henv', Env.find?_cons]
+      simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+  | axiomDecl cv =>
+    intro hnt hnq hns
+    rcases hstep with heq | hrun
+    · exact absurd heq (checkDeclTrieFinal_ne_env_of_axiom_cp hnt hnq hns hcheck)
+    · rcases hrun with ⟨hq, _⟩ | ⟨type', hcv, hbr⟩
+      · exact absurd hq hnq
+      · rcases hbr with ⟨_, henv'⟩ | ⟨_, _, _, hsor, _⟩
+        · refine ⟨type', hcv.2.2.2.2.2.2.1, ?_⟩
+          rw [henv', Env.find?_cons]
+          simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
+        · exact absurd hsor hns
+  | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
+
+/-- **Move 1 assumed-batch coherence (`AssumedBatchCoherentMove1`)**:
+requires ZERO `primValid` (native prims are verified on the glued `X`), allows non-`Prop`
+`ProjTable.guards` differences via `CoherentAssumed` (`ConstCoherent`), and makes `natOpGuard`
+**COMPLETELY VACUOUS on validators `3`/`10`** (`prim.natAssumed = false`) because
+`advanceAssumedListFinal` automatically disables `ctx.natOps` on any assumed `Nat` op role! -/
+structure AssumedBatchCoherentMove1 (envLeaf X : Env .anon) (prim : PrimEnable)
+    (cis : List (ConstantInfo .anon)) : Prop where
+  coh : CoherentAssumed envLeaf X cis
+  resolves : ∀ c ∈ cis, ConstResolvesIn (installIdempSpec envLeaf cis) c
+  projHeads : ∀ c ∈ cis, ∀ tbl, c = .projInfo tbl →
+    ((installIdempSpec envLeaf cis).find? tbl.structName).isSome = true ∧
+    ((installIdempSpec envLeaf cis).find? tbl.ctor).isSome = true ∧
+    (tbl.off ≤ 1 ∨ ∀ i, i < tbl.numFields →
+      ((installIdempSpec envLeaf cis).find? (projChainKey tbl.structName i)).isSome = true)
+  natOpsWhenAssumed : prim.natAssumed = true →
+    ∀ c ∈ cis, (c.name ∈ natOpNames ∨ c.name ∈ natDivModNames) →
+      natOpStored (installIdempSpec envLeaf cis) c.name = true →
+      natOpGuard (installIdempSpec envLeaf cis) c.name = true
+
+theorem AssumedBatchCoherentGlued.toMove1 {envLeaf X : Env .anon} {prim : PrimEnable}
+    {cis : List (ConstantInfo .anon)} (h : AssumedBatchCoherentGlued envLeaf X cis) :
+    AssumedBatchCoherentMove1 envLeaf X prim cis where
+  coh := h.coh
+  resolves := h.resolves
+  projHeads := h.projHeads
+  natOpsWhenAssumed := fun _ => h.natOps
+
+/-- **`NoLateModel`-free freshness predicate for a Move 1 owned declaration step.** -/
+def OwnedDeclFreshMove1 (X : Env .anon) (d : Declaration .anon)
+    (added : List (ConstantInfo .anon)) : Prop :=
+  DeclFresh X d ∧
+  (∀ block nP, d = .indDecl block nP → basisPinHit block = none → IndBlockFreshNonTwin X block nP) ∧
+  (∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
+
+/-- Constructive Move 1 declaration-list gluing: at each owned declaration `d`, requires ONLY
+that `d` is EITHER fresh in `X` (`OwnedDeclFreshMove1` — ZERO `NoLateModel`!) OR already
+coherently present in `X` (`CoherentAdded` — allowing non-`Prop` `ProjTable.guards` differences!),
+recovering `addedSlice envLeaf env1` automatically. -/
+inductive DeclsMove1Covered (fuel : Nat) (pre : Bool) (ev : Evidences .anon) :
+    FinalEnv .anon → Nat → Env .anon → Env .anon → List (Declaration .anon) → Env .anon → Prop where
+  | nil (ctx : FinalEnv .anon) (limit : Nat) (envLeaf X : Env .anon) :
+      DeclsMove1Covered fuel pre ev ctx limit envLeaf X [] X
+  | consFresh {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat}
+      {envLeaf env1 X X2 : Env .anon} {d : Declaration .anon} {rest : List (Declaration .anon)}
+      (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx1, limit1, env1))
+      (hfresh : OwnedDeclFreshMove1 X d (addedSlice envLeaf env1))
+      (hrest : DeclsMove1Covered fuel pre ev ctx1 limit1 env1
+        ⟨addedSlice envLeaf env1 ++ X.consts⟩ rest X2) :
+      DeclsMove1Covered fuel pre ev ctx limit envLeaf X (d :: rest) X2
+  | consIdemp {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat}
+      {envLeaf env1 X X2 : Env .anon} {d : Declaration .anon} {rest : List (Declaration .anon)}
+      (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx1, limit1, env1))
+      (hcoh : CoherentAdded envLeaf X (addedSlice envLeaf env1))
+      (hrest : DeclsMove1Covered fuel pre ev ctx1 limit1 env1 X rest X2) :
+      DeclsMove1Covered fuel pre ev ctx limit envLeaf X (d :: rest) X2
+
+/-- Constructive Move 1 interleaved-step gluing: combines `AssumedBatchCoherentMove1`
+(ZERO `primValid`, ZERO validator-3/10 `natOps`) with `DeclsMove1Covered` (ZERO `NoLateModel`). -/
+inductive StepsMove1Covered (ev : Evidences .anon) :
+    FinalEnv .anon → Nat → Env .anon → Env .anon → List InterleavedStep → Env .anon → Prop where
+  | nil (ctx : FinalEnv .anon) (limit : Nat) (envLeaf X : Env .anon) :
+      StepsMove1Covered ev ctx limit envLeaf X [] X
+  | assumed {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat}
+      {envLeaf env1 X X2 : Env .anon}
+      {cis : List (ConstantInfo .anon)} {rest : List InterleavedStep}
+      (hadv : advanceAssumedListFinal (ctx, limit, envLeaf) cis = some (ctx1, limit1, env1))
+      (hbatch : AssumedBatchCoherentMove1 envLeaf X ctx.prim cis)
+      (hrest : StepsMove1Covered ev ctx1 limit1 env1 X rest X2) :
+      StepsMove1Covered ev ctx limit envLeaf X (.assumed cis :: rest) X2
+  | owned {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat}
+      {envLeaf env1 X X1 X2 : Env .anon}
+      {ds : List (Declaration .anon)} {effPre : Bool} {rest : List InterleavedStep}
+      (hchk : checkDeclsTrieFinalLoop claimKernelFuel effPre ev (ctx, limit, envLeaf) ds =
+        .ok (ctx1, limit1, env1))
+      (hcov : DeclsMove1Covered claimKernelFuel effPre ev ctx limit envLeaf X ds X1)
+      (hrest : StepsMove1Covered ev ctx1 limit1 env1 X1 rest X2) :
+      StepsMove1Covered ev ctx limit envLeaf X (.owned ds effPre :: rest) X2
+
+/-- Soundness of `DeclsMove1Covered` under `NonTwinDecl` (ZERO `NoLateModel`, ZERO leaf
+`PrimEnableValidND`, weakened `ctx.natOps = true → NatOpGuardInv envLeaf`). -/
+theorem checkDeclsTrieFinalLoop_move1_sound {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {ds : List (Declaration .anon)}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {envLeaf envLeaf' X X' : Env .anon}
+    (hcov : DeclsMove1Covered fuel pre ev ctx limit envLeaf X ds X')
+    (hntAll : ∀ d ∈ ds, NonTwinDecl d)
+    (hinv : FinalTrieInv ctx.trie)
+    (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit envLeaf)
+    (hnlaEnd : NoLateAux ctx.trie limit')
+    (hcaps : FinalCapsMatch ctx envLeaf)
+    (hS : StoreInv envLeaf)
+    (hrc : RecCtorsResolved envLeaf)
+    (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
+    (hprimX : PrimEnableValidND ctx.prim X)
+    (hM : EnvModelT V .verified X)
+    (hx : EnvExtCoherent envLeaf X)
+    (h : checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, envLeaf) ds = .ok (ctx', limit', envLeaf')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    ctx'.natOps = ctx.natOps ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' envLeaf' ∧
+    FinalCapsMatch ctx' envLeaf' ∧
+    StoreInv envLeaf' ∧
+    RecCtorsResolved envLeaf' ∧
+    (ctx'.natOps = true → NatOpGuardInv envLeaf') ∧
+    PrimEnableValidND ctx'.prim X' ∧
+    EnvExt X X' ∧
+    EnvModelT V .verified X' ∧
+    EnvExtCoherent envLeaf' X' ∧
+    LeafScheduleMove1 envLeaf X envLeaf' X' ∧
+    (∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
+  induction hcov generalizing ctx' limit' envLeaf' with
+  | nil ctx limit envLeaf X =>
+    have ht := SilentM.ok.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : envLeaf = envLeaf' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨rfl, rfl, rfl, Nat.le_refl _, hag, hcaps, hS, hrc, hnop, hprimX,
+      EnvExt.refl X, hM, hx, .refl, fun _ hm => nomatch hm⟩
+  | @consFresh ctx ctx1 limit limit1 envLeaf env1 X X2 d rest hchk hfresh hrest ih =>
+    simp only [checkDeclsTrieFinalLoop, hchk] at h
+    have hntD : NonTwinDecl d := hntAll d List.mem_cons_self
+    have hntRest : ∀ d' ∈ rest, NonTwinDecl d' := fun d' hd' => hntAll d' (List.mem_cons_of_mem _ hd')
+    obtain ⟨ht1, _, hnla1⟩ := checkDeclTrieFinal_noLateAux hinv hchk
+    have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+    have hwfT1 : ctx1.trie.WF := ht1 ▸ hwfT
+    obtain ⟨_, _, hnlaRest⟩ := checkDeclsTrieFinalLoop_noLateAux hinv1 h
+    have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+    have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
+    have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
+    have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+    have hnat1 : ctx1.natOps = ctx.natOps := checkDeclTrieFinal_natOps hchk
+    obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, _, _, hstep1⟩ :=
+      checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
+    have hSlice : env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
+      rcases hstep1 with rfl | hrun
+      · rw [addedSlice_self]; rfl
+      · exact declRunJ_rulesJNDIn_addedSlice hrun
+    have hS1 : StoreInv env1 := by
+      rcases hstep1 with rfl | hrun
+      · exact hS
+      · exact declRunJ_rulesJNDIn_preserves_storeInv hS hrun
+    have hnop1 : ctx1.natOps = true → NatOpGuardInv env1 := fun h1 => by
+      have h0 : NatOpGuardInv envLeaf := hnop (hnat1 ▸ h1)
+      rcases hstep1 with rfl | hrun
+      · exact h0
+      · exact declRunJ_rulesJNDIn_preserves_natOpGuardInv h0 hrun
+    have hfreshPt : ∀ added, env1 = ⟨added ++ envLeaf.consts⟩ →
+        ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none := by
+      intro added hEq
+      have haEq : added = addedSlice envLeaf env1 := by
+        rw [hEq, addedSlice_append]
+      rw [haEq]
+      exact hfresh.2.2
+    obtain ⟨X₁, hXX₁, hx₁, hM₁, hprimX₁, hrel₁⟩ :=
+      partition_owned_step_envModelT_move1 hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprimX
+        hchk hx (Or.inl ⟨hntD, hfresh.2.1⟩) hfresh.1 hfreshPt hM
+    let X1 : Env .anon := ⟨addedSlice envLeaf env1 ++ X.consts⟩
+    have hEqX : X1 = X₁ := by
+      rcases hrel₁ with ⟨heL, rfl⟩ | ⟨a2, h2, rfl⟩
+      · subst heL; simp only [X1, addedSlice_self, List.nil_append]
+      · have haEq : addedSlice envLeaf env1 = a2 := by rw [h2, addedSlice_append]
+        simp only [X1, haEq]
+    have hXX1 : EnvExt X X1 := hEqX.symm ▸ hXX₁
+    have hM1 : EnvModelT V .verified X1 := hEqX.symm ▸ hM₁
+    have hx1 : EnvExtCoherent env1 X1 := hEqX.symm ▸ hx₁
+    have hprimX1 : PrimEnableValidND ctx1.prim X1 := hp1.symm ▸ hEqX.symm ▸ hprimX₁
+    have hlstep1 : LeafStepMove1 envLeaf X env1 X1 :=
+      .owned hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprimX hchk
+        (Or.inl ⟨hntD, hfresh.2.1⟩) hfresh.1 hfreshPt (Or.inr ⟨addedSlice envLeaf env1, hSlice, rfl⟩)
+    have hkept1 : DeclKeptIn env1 d :=
+      checkDeclTrieFinal_keptIn_natOpt hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
+    have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+    obtain ⟨ht2, hp2, hnat2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
+      ih hntRest hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM1 hx1 h
+    refine ⟨ht2.trans ht1, hp2.trans hp1, hnat2.trans hnat1, Nat.le_trans hle1 hle2,
+      ht1 ▸ hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hXX1.trans hX12, hM2, hx2,
+      LeafScheduleMove1.trans (.step .refl hlstep1) hsched2, ?_⟩
+    intro d' hd'
+    rcases List.mem_cons.mp hd' with rfl | hmem
+    · have hkEnd : DeclKeptIn envLeaf' d' :=
+        hkept1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
+    · exact hkeptRest d' hmem
+  | @consIdemp ctx ctx1 limit limit1 envLeaf env1 X X2 d rest hchk hcoh hrest ih =>
+    simp only [checkDeclsTrieFinalLoop, hchk] at h
+    have hntRest : ∀ d' ∈ rest, NonTwinDecl d' := fun d' hd' => hntAll d' (List.mem_cons_of_mem _ hd')
+    obtain ⟨ht1, _, hnla1⟩ := checkDeclTrieFinal_noLateAux hinv hchk
+    have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+    have hwfT1 : ctx1.trie.WF := ht1 ▸ hwfT
+    obtain ⟨_, _, hnlaRest⟩ := checkDeclsTrieFinalLoop_noLateAux hinv1 h
+    have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+    have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
+    have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
+    have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+    have hnat1 : ctx1.natOps = ctx.natOps := checkDeclTrieFinal_natOps hchk
+    obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, _, _, hstep1⟩ :=
+      checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
+    have hSlice : env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
+      rcases hstep1 with rfl | hrun
+      · rw [addedSlice_self]; rfl
+      · exact declRunJ_rulesJNDIn_addedSlice hrun
+    have hS1 : StoreInv env1 := by
+      rcases hstep1 with rfl | hrun
+      · exact hS
+      · exact declRunJ_rulesJNDIn_preserves_storeInv hS hrun
+    have hnop1 : ctx1.natOps = true → NatOpGuardInv env1 := fun h1 => by
+      have h0 : NatOpGuardInv envLeaf := hnop (hnat1 ▸ h1)
+      rcases hstep1 with rfl | hrun
+      · exact h0
+      · exact declRunJ_rulesJNDIn_preserves_natOpGuardInv h0 hrun
+    have hlstep1 : LeafStepMove1 envLeaf X env1 X :=
+      .ownedIdemp hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hprimX hchk hSlice hcoh
+    obtain ⟨hXX1, hM1, hx1⟩ := leafStepMove1_envModelT hlstep1 hM hx
+    have hprimX1 : PrimEnableValidND ctx1.prim X := hp1.symm ▸ hprimX
+    have hkept1 : DeclKeptIn env1 d :=
+      checkDeclTrieFinal_keptIn_natOpt hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop
+        (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hchk
+    have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+    obtain ⟨ht2, hp2, hnat2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
+      ih hntRest hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM1 hx1 h
+    refine ⟨ht2.trans ht1, hp2.trans hp1, hnat2.trans hnat1, Nat.le_trans hle1 hle2,
+      ht1 ▸ hag2, hcaps2, hS2, hrc2, hnop2, hprimX2, hXX1.trans hX12, hM2, hx2,
+      LeafScheduleMove1.trans (.step .refl hlstep1) hsched2, ?_⟩
+    intro d' hd'
+    rcases List.mem_cons.mp hd' with rfl | hmem
+    · have hkEnd : DeclKeptIn envLeaf' d' :=
+        hkept1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
+    · exact hkeptRest d' hmem
+
+/-- Soundness of `StepsMove1Covered` for compositional shards:
+- ZERO `AssumedBatchCoherent.primValid` (native prims checked on glued `X`);
+- ZERO `NoLateModel` (discharged via `hntAll` from `planInterleavedLoop_nonTwin`);
+- ZERO `natOpGuard` on validator `3`/`10` (`ctx.prim.natAssumed = false`, discharged via
+  `advanceAssumedListFinal_natOps_of_true` + `natOpGuardInv_installIdempSpec_of_noNatOpRole`)! -/
+theorem execInterleavedFinalLoop_move1_sound {V : Type w} [SetTheory V]
+    {ev : Evidences .anon} {steps : List InterleavedStep}
+    {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {envLeaf envLeaf' X X' : Env .anon}
+    (hcov : StepsMove1Covered ev ctx limit envLeaf X steps X')
+    (hntAll : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps → ∀ d ∈ ds, NonTwinDecl d)
+    (hinv : FinalTrieInv ctx.trie)
+    (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit envLeaf)
+    (hnlaEnd : NoLateAux ctx.trie limit')
+    (hcaps : FinalCapsMatch ctx envLeaf)
+    (hS : StoreInv envLeaf)
+    (hrc : RecCtorsResolved envLeaf)
+    (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
+    (hprimX : PrimEnableValidND ctx.prim X)
+    (hM : EnvModelT V .verified X)
+    (hx : EnvExtCoherent envLeaf X)
+    (h : execInterleavedFinalLoop ev (ctx, limit, envLeaf) steps = some (ctx', limit', envLeaf')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' envLeaf' ∧
+    FinalCapsMatch ctx' envLeaf' ∧
+    RecCtorsResolved envLeaf' ∧
+    FinalEnvAgree envLeaf' ctx' ∧
+    PrimEnableValidND ctx'.prim X' ∧
+    EnvExt X X' ∧
+    EnvModelT V .verified X' ∧
+    EnvExtCoherent envLeaf' X' ∧
+    LeafScheduleMove1 envLeaf X envLeaf' X' ∧
+    (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
+      ∀ d ∈ ds, DeclKeptIn envLeaf' d ∧ DeclKeptIn X' d) := by
+  induction hcov generalizing ctx' limit' envLeaf' with
+  | nil ctx limit envLeaf X =>
+    have ht := Option.some.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : envLeaf = envLeaf' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hprimX, EnvExt.refl X, hM, hx, .refl,
+      fun _ _ hm => nomatch hm⟩
+  | @assumed ctx ctx1 limit limit1 envLeaf env1 X X2 cis rest hadv hbatch hrest ih =>
+    unfold execInterleavedFinalLoop at h; dsimp only at h
+    rw [hadv] at h
+    have hntRest : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ rest → ∀ d ∈ ds, NonTwinDecl d :=
+      fun ds effPre hm => hntAll ds effPre (List.mem_cons_of_mem _ hm)
+    obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
+      advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
+    have hp1 : ctx1.prim = ctx.prim := advanceAssumedListFinal_prim hadv
+    have hx1 : EnvExtCoherent env1 X :=
+      henv1 ▸ installIdempSpec_preserves_envExtCoherent hx hbatch.coh
+    have hS1 : StoreInv env1 :=
+      henv1 ▸ storeInv_installIdempSpec_of_coherent hS (EnvModelT.storeInv hM) hx hbatch.coh
+        (henv1 ▸ hrc1) hbatch.resolves hbatch.projHeads
+    have hnop1 : ctx1.natOps = true → NatOpGuardInv env1 := fun h1 => by
+      obtain ⟨h0, hnoNat⟩ := advanceAssumedListFinal_natOps_of_true hadv h1
+      cases hna : ctx.prim.natAssumed with
+      | false =>
+        exact henv1 ▸ natOpGuardInv_installIdempSpec_of_noNatOpRole (hnoNat hna) (hnop h0)
+      | true =>
+        exact henv1 ▸ natOpGuardInv_installIdempSpec (hnop h0) (hbatch.natOpsWhenAssumed hna)
+    have hprimX1 : PrimEnableValidND ctx1.prim X := hp1.symm ▸ hprimX
+    have hlstep1 : LeafStepMove1 envLeaf X env1 X :=
+      .assumed hinv hag hcaps hrc hadv hbatch.coh
+    have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+    have hwfT1 : ctx1.trie.WF := ht1 ▸ hwfT
+    have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+    have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+    obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
+      ih hntRest hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM hx1 h
+    refine ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
+      hcaps2, hrc2, hfa2, hprimX2, hX12, hM2, hx2,
+      LeafScheduleMove1.trans (.step .refl hlstep1) hsched2, ?_⟩
+    intro ds0 eff0 hm
+    rcases List.mem_cons.mp hm with hEq | hmem
+    · cases hEq
+    · exact hkeptRest ds0 eff0 hmem
+  | @owned ctx ctx1 limit limit1 envLeaf env1 X X1 X2 ds effPre rest hchk hdsCov hrest ih =>
+    unfold execInterleavedFinalLoop at h; dsimp only at h
+    rw [hchk] at h
+    have hntHead : ∀ d ∈ ds, NonTwinDecl d := hntAll ds effPre List.mem_cons_self
+    have hntRest : ∀ ds' eff', InterleavedStep.owned ds' eff' ∈ rest → ∀ d ∈ ds', NonTwinDecl d :=
+      fun ds' eff' hm => hntAll ds' eff' (List.mem_cons_of_mem _ hm)
+    obtain ⟨ht1, _, _⟩ := checkDeclsTrieFinalLoop_noLateAux hinv hchk
+    have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+    have hwfT1 : ctx1.trie.WF := ht1 ▸ hwfT
+    obtain ⟨_, _, hnlaRest⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
+    have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+    have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
+    obtain ⟨_, hp1, _, hle1, hag1, hcaps1, hS1, hrc1, hnop1, hprimX1, hXX1, hM1, hx1, hsched1, hkept1⟩ :=
+      checkDeclsTrieFinalLoop_move1_sound hdsCov hntHead hinv hwfT hag hnlaLim1 hcaps
+        hS hrc hnop hprimX hM hx hchk
+    have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+    obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprimX2, hX12, hM2, hx2, hsched2, hkeptRest⟩ :=
+      ih hntRest hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprimX1 hM1 hx1 h
+    refine ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
+      hcaps2, hrc2, hfa2, hprimX2, hXX1.trans hX12, hM2, hx2, hsched1.trans hsched2, ?_⟩
+    intro ds0 eff0 hm
+    rcases List.mem_cons.mp hm with hEq | hmem
+    · cases hEq
+      intro d hd
+      have hkEnd : DeclKeptIn envLeaf' d :=
+        (hkept1 d hd).1.mono_find (fun hf => envAgree_mono_find hag1 (ht1 ▸ hag2) hle2 hf)
+      exact ⟨hkEnd, hkEnd.to_glued_coherent hx2⟩
+    · exact hkeptRest ds0 eff0 hmem
+
+/-- Single-shard Move 1 gluing witness (`ShardMove1Step`): couples an accepted `ShardExec` to
+`DeclsMove1Covered` or `StepsMove1Covered` with ZERO `NoLateModel`, ZERO `primValid`, and ZERO
+validator-3/10 `natOpGuard`. -/
+inductive ShardMove1Step (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+    (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
+  | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
+      (planned : List (ConstantInfo .anon))
+      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hplan : planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds = some planned)
+      (hrun : runCertifiedKernelTrie preOk ev ds = some res)
+      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hcov : DeclsMove1Covered claimKernelFuel preOk ev (mkFinalEnv (mkFinalTrie planned) 0)
+        0 Env.empty X ds X') :
+      ShardMove1Step rt st seeds res X X'
+  | compositional (allowNativePrims : Bool)
+      (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
+      (hplan : planInterleavedLoop rt blake3PureWords st
+        (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := allowNativePrims } [] st.order =
+        some (planned, steps))
+      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
+      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hcov : StepsMove1Covered
+        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (mkFinalEnvWithPrim
+          (match allowNativePrims with
+           | true => primEnableForPlan (mkFinalTrie planned) steps
+           | false => PrimEnable.none)
+          (mkFinalTrie planned) 0)
+        0 Env.empty X steps X') :
+      ShardMove1Step rt st seeds res X X'
+
+theorem shardMove1Step_advance (V : Type w) [SetTheory V]
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
+    (hM : EnvModelT V .verified X)
+    (hPrimX : ∀ p : PrimEnable, PrimEnableValidND p X)
+    (hStep : ShardMove1Step rt st seeds res X X') :
+    EnvExt X X' ∧
+    EnvModelT V .verified X' ∧
+    EnvExtCoherent res.2 X' ∧
+    (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
+    LeafScheduleMove1 Env.empty X res.2 X' ∧
+    ShardDeclKeptIn rt st X' := by
+  cases hStep with
+  | selfContained ds ev preOk planned hbuild hplan hrun hseeds hcov =>
+    have hntAll := buildDeclsFromLoaded_nonTwin hbuild
+    unfold runCertifiedKernelTrie at hrun
+    rw [hplan] at hrun; dsimp only at hrun
+    cases hchk : checkDeclsTrieFinalWithFinal claimKernelFuel preOk ev planned ds with
+    | error _ => rw [hchk] at hrun; exact nomatch hrun
+    | ok res0 =>
+      rw [hchk] at hrun
+      obtain rfl := Option.some.inj hrun
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+      dsimp only at hchk
+      rw [addedRecCtorsOkIdx_empty_false_pg] at hchk
+      simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+      have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
+      have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
+      have hnat0 : (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) = true := rfl
+      have hctx0 : mkFinalEnvWith true (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hchk
+      cases hl : checkDeclsTrieFinalLoop claimKernelFuel preOk ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+      | error _ => simp only [hl] at hchk; exact nomatch hchk
+      | ok st1 =>
+        obtain ⟨ctx', limit', env'⟩ := st1
+        simp only [hl] at hchk
+        by_cases hlim : Nat.beq limit' planned.length = true
+        · simp only [hlim, ↓reduceIte] at hchk
+          obtain rfl := SilentM.ok.inj hchk
+          have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+          have hinv := mkFinalTrie_inv planned
+          have hwfT := mkFinalTrie_wf planned
+          have hag0 := mkFinalTrie_agree planned
+          have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+          have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+            NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+          obtain ⟨ht', _, _, _, hag', _, _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
+            checkDeclsTrieFinalLoop_move1_sound hcov hntAll hinv hwfT hag0 hnlaEnd hcaps0
+              StoreInv.empty RecCtorsResolved.empty (fun _ => NatOpGuardInv.empty)
+              (hPrimX PrimEnable.none) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hl
+          have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
+            rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+          exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
+            .selfContained ds ev preOk hbuild (fun d hd => (hkept d hd).2)⟩
+        · simp only [hlim] at hchk; exact nomatch hchk
+  | compositional allowNativePrims planned steps hplan hrun hseeds hcov =>
+    have hntAll := planInterleavedLoop_nonTwin hplan
+    unfold runInterleavedWith at hrun; dsimp only at hrun
+    rw [hplan] at hrun; dsimp only at hrun
+    let p : PrimEnable := match allowNativePrims with
+      | true => primEnableForPlan (mkFinalTrie planned) steps
+      | false => PrimEnable.none
+    have hcov' : StepsMove1Covered
+        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (mkFinalEnvWithPrim p (mkFinalTrie planned) 0)
+        0 Env.empty X steps X' := by
+      cases allowNativePrims <;> exact hcov
+    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+          (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
+        | none => none
+        | some (ctx', limit', env') =>
+          match Nat.beq limit' planned.length with
+          | true => some (ctx', env')
+          | false => none) = some res := by
+      cases allowNativePrims <;> exact hrun
+    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
+    | none => rw [hexec] at hrun'; exact nomatch hrun'
+    | some st1 =>
+      obtain ⟨ctx', limit', env'⟩ := st1
+      rw [hexec] at hrun'; dsimp only at hrun'
+      cases hlim : Nat.beq limit' planned.length with
+      | false => rw [hlim] at hrun'; exact nomatch hrun'
+      | true =>
+        rw [hlim] at hrun'
+        obtain rfl := Option.some.inj hrun'
+        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+        have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
+          mkFinalTrie_inv planned
+        have hwfT : (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie.WF :=
+          mkFinalTrie_wf planned
+        have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
+          mkFinalTrie_agree planned
+        have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
+          FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
+        have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
+          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+        obtain ⟨ht', _, _, hag', _, _, _, _, hXX', hM', hx', hsched, hkept⟩ :=
+          execInterleavedFinalLoop_move1_sound hcov' hntAll hinv hwfT hag0 hnlaEnd hcaps0
+            StoreInv.empty RecCtorsResolved.empty (fun _ => NatOpGuardInv.empty)
+            (hPrimX p) hM (EnvExtCoherent.of_envExt (envExt_empty X)) hexec
+        have hFindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := fun k => by
+          rw [ht']; exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+        exact ⟨hXX', hM', hx', seedsStored_to_glued_coherent hFindEq hx' hseeds, hsched,
+          .compositional allowNativePrims planned steps hplan (fun ds effPre hs d hd => (hkept ds effPre hs d hd).2)⟩
+
+/-- Multi-shard Move 1 topological DAG chain (`PartitionMove1DAG`), completely universe-free! -/
+inductive PartitionMove1DAG (rtB : WRoleTable) :
+    Env .anon → List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) →
+    Env .anon → Prop where
+  | nil (X : Env .anon) : PartitionMove1DAG rtB X [] X
+  | cons {X X1 Xfin : Env .anon}
+      {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
+      {rest : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+      (hstep : ShardMove1Step rtB st seeds res X X1)
+      (hrest : PartitionMove1DAG rtB X1 rest Xfin) :
+      PartitionMove1DAG rtB X ((st, seeds, res) :: rest) Xfin
+
+theorem PartitionMove1DAG.of_indexed {rtB : WRoleTable} {X₀ : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (accEnv : Fin (execs.length + 1) → Env .anon)
+    (h0 : accEnv ⟨0, Nat.zero_lt_succ _⟩ = X₀)
+    (hstep : ∀ i : Fin execs.length,
+      ShardMove1Step rtB (execs[i.1]'i.2).1 (execs[i.1]'i.2).2.1 (execs[i.1]'i.2).2.2
+        (accEnv ⟨i.1, Nat.lt_succ_of_lt i.2⟩) (accEnv ⟨i.1 + 1, Nat.succ_lt_succ i.2⟩)) :
+    PartitionMove1DAG rtB X₀ execs (accEnv ⟨execs.length, Nat.lt_succ_self _⟩) := by
+  induction execs generalizing X₀ with
+  | nil =>
+    simp only [List.length_nil]
+    rw [h0]; exact .nil X₀
+  | cons ex rest ih =>
+    rcases ex with ⟨st, seeds, res⟩
+    have hHead : ShardMove1Step rtB st seeds res X₀ (accEnv ⟨1, Nat.succ_lt_succ (Nat.zero_lt_succ _)⟩) := by
+      have h := hstep ⟨0, Nat.zero_lt_succ _⟩
+      dsimp only [List.getElem_cons_zero] at h
+      rwa [h0] at h
+    let accTail : Fin (rest.length + 1) → Env .anon :=
+      fun j => accEnv ⟨j.1 + 1, Nat.succ_lt_succ j.2⟩
+    have hTail := ih accTail rfl (fun i => by
+      have h := hstep ⟨i.1 + 1, Nat.succ_lt_succ i.2⟩
+      exact h)
+    exact .cons hHead hTail
+
+theorem partitionMove1DAG_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
+    {X₀ Xfin : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (hM0 : EnvModelT V .verified X₀)
+    (hPrimExt : ∀ X, EnvExt X₀ X → ∀ p : PrimEnable, PrimEnableValidND p X)
+    (hDAG : PartitionMove1DAG rtB X₀ execs Xfin) :
+    EnvExt X₀ Xfin ∧
+    EnvModelT V .verified Xfin ∧
+    PartitionScheduleFromMove1 execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
+    (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
+      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+    (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
+  let consEnv : ∀ {n : Nat}, Env .anon → (Fin n → Env .anon) → Fin (n + 1) → Env .anon :=
+    fun e0 f j => match j with
+      | ⟨0, _⟩ => e0
+      | ⟨k + 1, hk⟩ => f ⟨k, Nat.lt_of_succ_lt_succ hk⟩
+  have hLiftHead : ∀ {n : Nat} {X₀' X₁' X₂' : Env .anon} {e0 : Env .anon}
+      {tailEnvs : Fin n → Env .anon},
+      PartitionScheduleFromMove1 (n + 1) X₀' (consEnv e0 (fun _ => Env.empty)) X₁' →
+      PartitionScheduleFromMove1 n X₁' tailEnvs X₂' →
+      PartitionScheduleFromMove1 (n + 1) X₀' (consEnv e0 tailEnvs) X₂' := by
+    intro n X₀' X₁' X₂' e0 tailEnvs hHead hTail
+    have hFun : ∀ (l1 : Fin n → Env .anon) (k : Fin n) (e' : Env .anon),
+        (fun j : Fin (n + 1) =>
+          if j = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ then e' else consEnv e0 l1 j) =
+        consEnv e0 (fun m => if m = k then e' else l1 m) := by
+      intro l1 k e'
+      funext j
+      cases j with
+      | mk val hv =>
+        cases val with
+        | zero =>
+          dsimp only [consEnv]
+          rw [ite_eq_right (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
+        | succ m =>
+          dsimp only [consEnv]
+          by_cases hmk : m = k.1
+          · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
+              Fin.ext (congrArg Nat.succ hmk)
+            have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) = k := Fin.ext hmk
+            rw [ite_eq_left h1, ite_eq_left h2]
+          · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) ≠ ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
+              fun heq => hmk (Nat.succ.inj (congrArg Fin.val heq))
+            have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) ≠ k :=
+              fun heq => hmk (congrArg Fin.val heq)
+            rw [ite_eq_right h1, ite_eq_right h2]
+    induction hTail with
+    | empty => exact hHead
+    | @step l1 l2 Xa Xb _ hst ih =>
+      cases hst with
+      | @ofLeaf k _ _ envLeaf' _ hleaf =>
+        have hleaf' : LeafStepMove1 (consEnv e0 l1 ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩) Xa envLeaf' Xb :=
+          hleaf
+        have hst' := PartitionStepMove1.ofLeaf (n := n + 1) ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩
+          (leafEnvs := consEnv e0 l1) hleaf'
+        rw [hFun l1 k envLeaf'] at hst'
+        exact PartitionScheduleFromMove1.step ih hst'
+  induction hDAG with
+  | nil X =>
+    have hFun : (fun j : Fin ([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))).length =>
+        (([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
+        (fun _ => Env.empty) := by
+      funext j; exact Fin.elim0 j
+    rw [hFun]
+    exact ⟨EnvExt.refl X, hM0, .empty, fun j => Fin.elim0 j, fun j => Fin.elim0 j, fun j => Fin.elim0 j⟩
+  | @cons X X1 Xfin st seeds res rest hstep hrest ih =>
+    obtain ⟨hXX1, hM1, hx1, hSeeds1, hLeaf1, hKept1⟩ :=
+      shardMove1Step_advance V hM0 (hPrimExt X (EnvExt.refl X)) hstep
+    obtain ⟨hX1Fin, hMFin, hTailSched, hTailExt, hTailSeeds, hTailKept⟩ :=
+      ih hM1 (fun Y hExt1 => hPrimExt Y (hXX1.trans hExt1))
+    have hHead0 : PartitionScheduleFromMove1 (rest.length + 1) X
+        (fun j : Fin (rest.length + 1) =>
+          if j = ⟨0, Nat.zero_lt_succ _⟩ then res.2 else Env.empty) X1 :=
+      LeafScheduleMove1.liftToPartitionFrom ⟨0, Nat.zero_lt_succ _⟩
+        PartitionScheduleFromMove1.empty hLeaf1
+    have hHeadEq : (fun j : Fin (rest.length + 1) =>
+          if j = ⟨0, Nat.zero_lt_succ _⟩ then res.2 else Env.empty) =
+        consEnv res.2 (fun _ => Env.empty) := by
+      funext j
+      cases j with
+      | mk val hv =>
+        cases val with
+        | zero => dsimp only [consEnv]; rw [ite_eq_left rfl]
+        | succ _ => dsimp only [consEnv]; rw [ite_eq_right (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
+    rw [hHeadEq] at hHead0
+    have hAllSched := hLiftHead hHead0 hTailSched
+    have hFinalEq : consEnv res.2 (fun k : Fin rest.length => (rest[k.1]'k.2).2.2.2) =
+        (fun j : Fin ((st, seeds, res) :: rest).length => (((st, seeds, res) :: rest)[j.1]'j.2).2.2.2) := by
+      funext j; cases j with | mk val hv => cases val <;> rfl
+    rw [hFinalEq] at hAllSched
+    refine ⟨hXX1.trans hX1Fin, hMFin, hAllSched, ?_, ?_, ?_⟩
+    · intro j
+      cases j with
+      | mk val hv =>
+        cases val with
+        | zero => exact hx1.trans (EnvExtCoherent.of_envExt hX1Fin)
+        | succ k => exact hTailExt ⟨k, Nat.lt_of_succ_lt_succ hv⟩
+    · intro j a ha
+      cases j with
+      | mk val hv =>
+        cases val with
+        | zero => exact (hSeeds1 a ha).weaken hX1Fin
+        | succ k => exact hTailSeeds ⟨k, Nat.lt_of_succ_lt_succ hv⟩ a ha
+    · intro j
+      cases j with
+      | mk val hv =>
+        cases val with
+        | zero => exact hKept1.weaken hX1Fin
+        | succ k => exact hTailKept ⟨k, Nat.lt_of_succ_lt_succ hv⟩
+
+/-! ### 8.3 Move 1 Headline Closure Predicate & `VerifiedPartition` Soundness / Coherence Dischargers -/
+
+/-- **Move 1 topological DAG closure predicate (`PartitionMove1Closed`)**:
+universe-free structural closure over the collector-pinned `(rtB, resB, execs)` unpacked from
+`VerifiedPartition`:
+- ZERO `AssumedBatchCoherent.primValid` (glued-`X` prims discharged from `BindingLeafWitness`);
+- ZERO `NoLateModel` (eliminated via `NonTwinDecl` for all `IxCCAiur.IxVM` declarations);
+- ZERO `natOpGuard` on validator `3`/`10` assumed `Nat` ops (`advanceAssumedListFinal_disables_natOps`);
+- Full F44 Gap 1 support (`EnvExtCoherent` / `k2c_projInfo_nonProp_guards_coherent` on non-`Prop`
+  structures like `Prod`). -/
+def PartitionMove1Closed (pBind : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
+  ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
+    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
+    ∃ X_fin, PartitionMove1DAG rtB resB.2 execs X_fin
+
+private theorem forall₂_shardPreparedAt_unique_m1 {rtB : WRoleTable} {b : Address}
+    {shards : List ShardLeafInput}
+    {execs1 execs2 : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (h1 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs1)
+    (h2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs2) :
+    execs1 = execs2 := by
+  induction h1 generalizing execs2 with
+  | nil => cases h2; rfl
+  | @cons s ex1 ss es1 hHead _ ih =>
+    cases h2 with
+    | cons hHead2 hTail2 =>
+      rcases ex1 with ⟨st1, sd1, r1⟩
+      rename_i ex2 es2
+      rcases ex2 with ⟨st2, sd2, r2⟩
+      obtain ⟨_, hst, hsd, hr⟩ := shardPreparedAt_unique hHead hHead2
+      rw [Prod.ext hst (Prod.ext hsd hr), ih hTail2]
+
+/-- 0-shard `PartitionMove1Closed` holds unconditionally over ANY binding leaf `(pBind, b)`. -/
+theorem partitionMove1Closed_nil (pBind : VerifyParams) (b : Address) :
+    PartitionMove1Closed pBind b [] := by
+  intro _ _ _ _ _ resB execs _ hF2
+  cases hF2
+  exact ⟨resB.2, .nil resB.2⟩
+
+/-- Singleton-witness constructor for `PartitionMove1Closed` (using collector determinism). -/
+theorem partitionMove1Closed_of_witness {pBind : VerifyParams} {b : Address}
+    {shards : List ShardLeafInput}
+    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
+    {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {X_fin : Env .anon}
+    (hBindW : BindingLeafWitness pBind b rtB stB dsB evB preB resB)
+    (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
+    (hDAG : PartitionMove1DAG rtB resB.2 execs X_fin) :
+    PartitionMove1Closed pBind b shards := by
+  intro rtB' stB' dsB' evB' preB' resB' execs' hBindW' hF2'
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := bindingLeafWitness_unique hBindW hBindW'
+  have hExEq := forall₂_shardPreparedAt_unique_m1 hF2 hF2'
+  subst hExEq
+  exact ⟨X_fin, hDAG⟩
+
+/-- Indexed `Fin n` constructor for `PartitionMove1Closed`. -/
+theorem partitionMove1Closed_of_indexed {pBind : VerifyParams} {b : Address}
+    {shards : List ShardLeafInput}
+    {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
+    {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (hBindW : BindingLeafWitness pBind b rtB stB dsB evB preB resB)
+    (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
+    (accEnv : Fin (execs.length + 1) → Env .anon)
+    (h0 : accEnv ⟨0, Nat.zero_lt_succ _⟩ = resB.2)
+    (hstep : ∀ i : Fin execs.length,
+      ShardMove1Step rtB (execs[i.1]'i.2).1 (execs[i.1]'i.2).2.1 (execs[i.1]'i.2).2.2
+        (accEnv ⟨i.1, Nat.lt_succ_of_lt i.2⟩) (accEnv ⟨i.1 + 1, Nat.succ_lt_succ i.2⟩)) :
+    PartitionMove1Closed pBind b shards :=
+  partitionMove1Closed_of_witness hBindW hF2 (PartitionMove1DAG.of_indexed accEnv h0 hstep)
+
+/-- **Wave 18 Move 1 Headline Sharded Gluing Theorem (`gluePartition_move1_sound`)**:
+discharges unified glued soundness directly from `VerifiedPartition` + `PartitionMove1Closed` —
+completely eliminating `PartitionOrderedCoherent`, `CompositionalCompiledPartitionCoherence`,
+`AssumedBatchCoherent.primValid`, `NoLateModel`, and validator-3/10 `NatOpGuardInv`! -/
+theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hClosed : PartitionMove1Closed pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
+      (∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final) ∧
+      EnvExt resB.2 X_final ∧
+      EnvModelT V .verified X_final ∧
+      (∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ j : Fin shards.length,
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
+  have hMapFst : (shards.map fun s => (s.params, s.claimBytes)).map Prod.fst = shards.map (·.params) := by
+    rw [List.map_map]; rfl
+  have hMapSnd : (shards.map fun s => (s.params, s.claimBytes)).map Prod.snd = shards.map (·.claimBytes) := by
+    rw [List.map_map]; rfl
+  have hColCast : Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision
+      (partitionRunHashedBytes pBind b (shards.map (·.params)))
+      (bindRef :: shards.map (·.claimBytes)) →
+      ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) := by
+    intro hc; unfold ActuallyHashedCollision; rw [hMapFst, hMapSnd]; exact hc
+  rcases verifyBinding_unpack_runHashed hPart.bindOk
+      (mem_partitionRunHashedBytes_bind (mem_leafClaimRoleHashedBytes_claim pBind b))
+      List.mem_cons_self hPart.bindDe hPart.bindVer with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, hBindW⟩
+  · exact Or.inl (hColCast hCol)
+  · rcases unpackAllShards_runHashed (bindRef := bindRef) hPart.bindOk hBindW.1 hPart.shardsValid
+        shards (fun _ h => h) with hCol | ⟨execs, hF2⟩
+    · exact Or.inl (hColCast hCol)
+    · obtain ⟨hPeB, _⟩ := bindingLeafWitness_primEqnEnv V hBindW
+      have hPrimExt : ∀ X : Env .anon, EnvExt resB.2 X → ∀ p : PrimEnable, PrimEnableValidND p X :=
+        fun X hExt p =>
+          (primEnableValidND_of_bindingPrimEqnEnv hPeB (EnvExtThmBlind.of_envExt hExt) p).1
+      obtain ⟨X_final, hDAG⟩ := hClosed rtB stB dsB evB preB resB execs hBindW hF2
+      obtain ⟨hLen, hGet⟩ := forall₂_getElem hF2
+      obtain ⟨hMBV, _, _, hFindB⟩ := runCertifiedKernelTrie_envModelT_facts V hBindW.2.2.2.2.1
+      obtain ⟨hExtB, hMFin, hSchedEx, hExtEx, hSeedsEx, hKeptEx⟩ :=
+        partitionMove1DAG_sound V hMBV hPrimExt hDAG
+      obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
+      have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
+          SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
+        seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
+      have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
+        intro W _
+        have hMBW : EnvModelT W .verified resB.2 :=
+          (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.2.1).1
+        exact (partitionScheduleFromMove1_envModelT W hMBW hSchedEx).2.2.1
+      obtain ⟨_, _, _, hCons, hNoEmpty⟩ := partitionScheduleFromMove1_envModelT V hMBV hSchedEx
+      have hReidx : ∀ {n m : Nat} (h : n = m) {f : Fin m → Env .anon},
+          PartitionScheduleFromMove1 m resB.2 f X_final →
+          PartitionScheduleFromMove1 n resB.2 (fun j : Fin n => f ⟨j.1, h ▸ j.2⟩) X_final := by
+        intro n m h f hs; cases h; exact hs
+      have hSchedSh : PartitionScheduleFromMove1 shards.length resB.2
+          (fun j : Fin shards.length => (execs[j.1]'(hLen ▸ j.2)).2.2.2) X_final :=
+        hReidx hLen hSchedEx
+      have hNonEmptyFinal : shards ≠ [] → X_final.consts ≠ [] := by
+        intro hne hempty
+        have hpos : 0 < shards.length := by
+          cases shards with
+          | nil => exact absurd rfl hne
+          | cons _ _ => exact Nat.zero_lt_succ _
+        have hPrep0 := hGet 0 hpos (hLen ▸ hpos)
+        have hSm0 := hPrep0.2.2.2.1
+        have hNonEmptySeeds : (execs[0]'(hLen ▸ hpos)).2.1 ≠ [] := by
+          cases hcl : (shards[0]'hpos).claim with
+          | check _ _ _ =>
+            rw [hcl] at hSm0; unfold shardSeedsOf at hSm0
+            rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
+          | checkEnv _ root _ =>
+            rw [hcl] at hSm0; unfold shardSeedsOf at hSm0; dsimp only at hSm0
+            cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).ok with
+            | false => rw [hok] at hSm0; exact nomatch hSm0
+            | true =>
+              rw [hok] at hSm0; dsimp only at hSm0
+              cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).leaves with
+              | nil => rw [hlv] at hSm0; exact nomatch hSm0
+              | cons _ _ =>
+                rw [hlv] at hSm0; dsimp only at hSm0
+                rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+            rw [hcl] at hSm0; exact nomatch hSm0
+        cases hls : (execs[0]'(hLen ▸ hpos)).2.1 with
+        | nil => exact hNonEmptySeeds hls
+        | cons a0 _ =>
+          have hst0 := hSeedsEx ⟨0, hLen ▸ hpos⟩ a0 (by rw [hls]; exact List.mem_cons_self)
+          have hXempty : X_final = Env.empty := by
+            cases X_final with
+            | mk cs => simp only at hempty; subst hempty; rfl
+          rw [hXempty] at hst0
+          exact SeedStoredInEnv.not_empty rtB blake3PureWords (execs[0]'(hLen ▸ hpos)).1 a0 hst0
+      refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final,
+        fun j => (execs[j.1]'(hLen ▸ j.2)).1,
+        fun j => (execs[j.1]'(hLen ▸ j.2)).2.1,
+        fun j => (execs[j.1]'(hLen ▸ j.2)).2.2,
+        hBindW, ⟨bsB, hrBsB, hhBsB, hpBsB, hcBsB⟩, hPeB,
+        fun p => primEnableValidND_of_bindingPrimEqnEnv hPeB (EnvExtThmBlind.of_envExt hExtB) p,
+        hExtB, hMFin, hUniv, hCons, hNoEmpty, hNonEmptyFinal, hSchedSh,
+        fun j => hExtEx ⟨j.1, hLen ▸ j.2⟩,
+        fun s hs => (hBindSeeds0 s hs).weaken hExtB,
+        fun j => ?_⟩
+      have hPrepJ := hGet j.1 j.2 (hLen ▸ j.2)
+      refine ⟨hPrepJ, fun a ha => ?_⟩
+      have hSeedA := hSeedsEx ⟨j.1, hLen ▸ j.2⟩ a ha
+      exact ⟨hSeedA, seedSingletonByteTied_of_prepared hPrepJ hSeedA (hKeptEx ⟨j.1, hLen ▸ j.2⟩) ha⟩
+
+/-- **Move 1 assumed-`.axio` non-smuggling corollary (`gluePartition_move1_no_assumed_only_const_in_glued`)**. -/
+theorem gluePartition_move1_no_assumed_only_const_in_glued (V : Type w) [SetTheory V]
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hClosed : PartitionMove1Closed pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      Ix.Kernel.Consistent X_final ∧
+      ∀ c ∈ X_final.consts,
+        c ∈ resB.2.consts ∨
+        ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
+          (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
+          (envLeaf envLeaf' : Env .anon) (d : Declaration .anon)
+          (added : List (ConstantInfo .anon)),
+          checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf') ∧
+          envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
+          c ∈ added := by
+  rcases gluePartition_move1_sound.{w, w} V hPart hClosed with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, X_final, _, _, _,
+      hBindW, _, _, _, _, _, _, hCons, _, _, hSched, _, _, _⟩
+  · exact Or.inl hCol
+  · exact Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final, hBindW, hCons,
+      partitionScheduleFromMove1_const_origin hSched⟩
+
+/-- **Wave 18 Move 1 Constructive `CompiledPartitionCoherence` Discharger
+(`compiledPartitionCoherence_move1_of_partitionGlue`)**:
+directly discharges `Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u}` from
+`VerifiedPartition → PartitionMove1Closed` — eliminating `PartitionOrderedCoherent` and
+`CompositionalCompiledPartitionCoherence` completely! -/
+theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheory V0]
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    (hbSize : b.hash.size = 32)
+    (hToParams : LeafVerdictToVerifyParams Verdict b)
+    (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      Address.blake3Pure tblBytes = b →
+      parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB →
+      checkWRoleTable rtB = true →
+      allRolesBoundB rtB = true →
+      ∃ t, RoleTableRefinesSpec tblBytes rtB t)
+    (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
+      shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+    (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+      e ∈ entries →
+      ParamsByteListOk p →
+      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      p.index.readConst (digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
+    (hClosed : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      PartitionMove1Closed pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries := by
+  refine ⟨fun bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV hEntries _ => ?_⟩
+  let hashed := bindBlobs ++ entryBlobs.flatten
+  let refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries
+  obtain ⟨pB, hokB, hVerB, hClaimInB, hRoleInB, _, hSpecEq, _, _⟩ :=
+    hToParams (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) bindBlobs rfl hBindV
+  have hSpecB := hSpecEq bindingSpec rfl
+  subst hSpecB
+  rcases verifyBinding_unpack_runHashed (hashed := hashed) (refs := refs)
+      hokB (List.mem_append_left _ hClaimInB) List.mem_cons_self hBindDe hVerB with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, hBindW⟩
+  · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
+  · obtain ⟨bsB, hrBsB, hokBsB, hHashBsB, hParseBsB, hChkBsB⟩ :=
+      loadRoleTableStore_bytes hokB hBindW.1
+    let tblBytes := byteArrayOfByteList bsB
+    have hTblHash : Address.blake3Pure tblBytes = b :=
+      addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsB
+    have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
+      rw [byteListOfByteArray_ofByteList hokBsB]; exact hParseBsB
+    obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBsB hBindW.2.1
+    have hExtract :
+        ∀ {subE : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+          {subB : List (List ByteArray)},
+          List.Forall₂
+            (fun e blobs =>
+              Ix.Claim.de e.claimBytes = .ok e.claim ∧
+              Ix.Cert.Aggr.InScopeConditionalTyping assumed e.claim ∧
+              (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+              Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds ∧
+              Ix.Cert.Aggr.ShardClaimAssumptions e.claim V e.asms ∧
+              Verdict e.claimDigest e.claimBytes e.claim blobs)
+            subE subB →
+          (∀ e ∈ subE, e ∈ entries) →
+          (∀ bs ∈ subB, ∀ x ∈ bs, x ∈ hashed) →
+          Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
+            ∃ (shards : List ShardLeafInput)
+              (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+              shards.map (fun s => (s.claimBytes, s.claim)) =
+                subE.map (fun e => (e.claimBytes, e.claim)) ∧
+              (∀ s ∈ shards,
+                ParamsByteListOk s.params ∧
+                Ix.Claim.de s.claimBytes = .ok s.claim ∧
+                ShardClaimInScope b s.claim ∧
+                let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
+                IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+              List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs ∧
+              List.Forall₂ (fun _ s =>
+                ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
+                subE shards ∧
+              List.Forall₂ (fun e ex =>
+                ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ ex.2.1)
+                subE execs := by
+      intro subE subB hF
+      induction hF with
+      | nil =>
+        intro _ _
+        exact Or.inr ⟨[], [], rfl, (fun _ hm => nomatch hm),
+          List.Forall₂.nil, List.Forall₂.nil, List.Forall₂.nil⟩
+      | @cons e blobs es bss hHead _ ih =>
+        intro hSubE hSubB
+        obtain ⟨hDeK, hInScK, ⟨ctxK, hCtxK, hBindK⟩, hSeedsK, _, hVerdictK⟩ := hHead
+        have hBlobsSub : ∀ x ∈ blobs, x ∈ hashed := hSubB blobs List.mem_cons_self
+        have hEMem : e ∈ entries := hSubE e List.mem_cons_self
+        have hRefKMem : e.claimBytes ∈ refs :=
+          List.mem_cons_of_mem _ (List.mem_map.mpr ⟨e, hEMem, rfl⟩)
+        obtain ⟨pK, hokK, hVerK, hClaimInK, hRoleInK, hConstInK, _, hChkSpec, hChkEnvSpec⟩ :=
+          hToParams e.claimDigest e.claimBytes e.claim blobs rfl hVerdictK
+        have hScopeK : ShardClaimInScope b e.claim := by
+          cases hcl : e.claim with
+          | check ctx tgt asm =>
+            rw [hcl] at hCtxK
+            simp only [Ix.Claim.context?, Option.some.injEq] at hCtxK
+            subst hCtxK
+            exact ⟨hChkSpec ctx tgt asm hcl, hBindK⟩
+          | checkEnv ctx root asm =>
+            rw [hcl] at hCtxK
+            simp only [Ix.Claim.context?, Option.some.injEq] at hCtxK
+            subst hCtxK
+            obtain ⟨hs, hlc⟩ := hChkEnvSpec ctx root asm hcl
+            exact ⟨hs, hlc, hBindK⟩
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+            rw [hcl] at hInScK
+            exact False.elim hInScK
+        let sLeafK : ShardLeafInput := ⟨pK, e.claimBytes, e.claim⟩
+        rcases verifyShard_unpack_runHashed (hashed := hashed) (refs := refs) (s := sLeafK)
+            hokK (hBlobsSub _ hClaimInK) hRefKMem hDeK hScopeK hVerK with
+          hCol | ⟨rtK, stK, seedsK, resK, hPrepK⟩
+        · exact Or.inl hCol
+        · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, _⟩ :=
+            loadRoleTableStore_bytes hokK hPrepK.1
+          have hAddrK : Address.blake3Pure (byteArrayOfByteList bsK) = b :=
+            addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsK
+          by_cases hEqTbl : byteArrayOfByteList bsK = tblBytes
+          · have hbsEq : bsK = bsB := by
+              rw [← byteListOfByteArray_ofByteList hokBsK, hEqTbl,
+                byteListOfByteArray_ofByteList hokBsB]
+            have hrtEq : rtK = rtB := by
+              rw [hbsEq] at hParseBsK
+              exact Option.some.inj (hParseBsK.symm.trans hParseBsB)
+            subst hrtEq
+            rcases ih (fun x hx => hSubE x (List.mem_cons_of_mem _ hx))
+                (fun bs hbs => hSubB bs (List.mem_cons_of_mem _ hbs)) with
+              hCol | ⟨shRest, exRest, hMapR, hValR, hPrepR, hConstR, hSeedsR⟩
+            · exact Or.inl hCol
+            · refine Or.inr ⟨sLeafK :: shRest, (stK, seedsK, resK) :: exRest, ?_, ?_,
+                .cons hPrepK hPrepR,
+                .cons (fun a raw hrc => hBlobsSub _ (hConstInK a raw hrc)) hConstR,
+                .cons (hSeedsAlign e pK seedsK hEMem hSeedsK hPrepK.2.2.2.1) hSeedsR⟩
+              · rw [List.map_cons, List.map_cons, hMapR]
+              · intro s hs
+                rcases List.mem_cons.mp hs with rfl | hmem
+                · exact ⟨hokK, hDeK, hScopeK, hVerK⟩
+                · exact hValR s hmem
+          · exact Or.inl
+              ⟨byteArrayOfByteList bsK, hBlobsSub _ (hRoleInK bsK hrBsK),
+               tblBytes, List.mem_append_left refs (List.mem_append_left _ (hRoleInB bsB hrBsB)),
+               hEqTbl, by rw [hAddrK, hTblHash]⟩
+    rcases hExtract hEntries (fun _ h => h)
+        (fun bs hbs x hx => List.mem_append_right bindBlobs (List.mem_flatten.mpr ⟨bs, hbs, hx⟩)) with
+      hCol | ⟨shards, execs, hMapEq, hShardsValid, hF2Prep, hF2Const, hF2Seeds⟩
+    · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
+    · have hVP : VerifiedPartition pB bindingBytes b shards :=
+        ⟨hokB, hBindDe, hVerB, hShardsValid⟩
+      obtain ⟨hPeB, _⟩ := bindingLeafWitness_primEqnEnv V0 hBindW
+      have hPrimExt : ∀ X : Env .anon, EnvExt resB.2 X → ∀ p : PrimEnable, PrimEnableValidND p X :=
+        fun X hExt p =>
+          (primEnableValidND_of_bindingPrimEqnEnv hPeB (EnvExtThmBlind.of_envExt hExt) p).1
+      obtain ⟨X_final, hDAG⟩ :=
+        hClosed pB bindingBytes shards hMapEq hVP rtB stB dsB evB preB resB execs hBindW hF2Prep
+      have hMBV0 : EnvModelT V0 .verified resB.2 :=
+        (runCertifiedKernelTrie_envModelT_facts V0 hBindW.2.2.2.2.1).1
+      obtain ⟨_, _, hSchedEx, _, hSeedsEx, _⟩ :=
+        partitionMove1DAG_sound V0 hMBV0 hPrimExt hDAG
+      obtain ⟨_, hGetPrep⟩ := forall₂_getElem hF2Prep
+      obtain ⟨hLenEC, hGetConst⟩ := forall₂_getElem hF2Const
+      obtain ⟨hLenES, hGetSeeds⟩ := forall₂_getElem hF2Seeds
+      refine Or.inr ⟨tblBytes, t, X_final,
+        List.mem_append_left _ (hRoleInB bsB hrBsB), hTblHash,
+        hSpec.ofBytes, hSpec.checked, hSpec.allBound, ?_, ?_⟩
+      · intro s hs
+        dsimp only [Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds] at hs
+        obtain ⟨e, he, hse⟩ := List.mem_flatMap.mp hs
+        obtain ⟨k, hkE, rfl⟩ := List.mem_iff_getElem.mp he
+        have hkSh : k < shards.length := hLenEC ▸ hkE
+        have hkEx : k < execs.length := hLenES ▸ hkE
+        have hPrepK := hGetPrep k hkSh hkEx
+        have hConstK := hGetConst k hkE hkSh
+        have hAlignK := hGetSeeds k hkE hkEx s hse
+        obtain ⟨hokK, _, _, hVerK⟩ := hShardsValid (shards[k]'hkSh) (List.getElem_mem hkSh)
+        have hClaimBytesEq : (shards[k]'hkSh).claimBytes = (entries[k]'hkE).claimBytes := by
+          have hGetMap := congrArg (fun l => l[k]?) hMapEq
+          simp only [List.getElem?_map, List.getElem?_eq_getElem hkSh,
+            List.getElem?_eq_getElem hkE, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hGetMap
+          exact hGetMap.1
+        rw [hClaimBytesEq] at hVerK
+        exact seedStoredAt_of_seedStoredInEnv hAlignK.1 hSpec hokK hPrepK.2.1
+          (fun raw hrc => hConstK (digestWordsOfAddress s) raw hrc)
+          (fun raw c ms hrc hde hc =>
+            hCidx (entries[k]'hkE) (shards[k]'hkSh).params s raw c ms
+              (List.getElem_mem hkE) hokK hVerK hrc hde hc)
+          (hSeedsEx ⟨k, hkEx⟩ (digestWordsOfAddress s) hAlignK.2)
+      · intro W _
+        exact (partitionScheduleFromMove1_envModelT W
+          (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.2.1).1 hSchedEx).2.2.1
+
+/-- **Concrete `VSet.{u}` Move 1 `CompiledPartitionCoherence` Discharger (`compiledPartitionCoherence_move1_VSet`)**. -/
+theorem compiledPartitionCoherence_move1_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{v})
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    (hbSize : b.hash.size = 32)
+    (hToParams : LeafVerdictToVerifyParams Verdict b)
+    (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      Address.blake3Pure tblBytes = b →
+      parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB →
+      checkWRoleTable rtB = true →
+      allRolesBoundB rtB = true →
+      ∃ t, RoleTableRefinesSpec tblBytes rtB t)
+    (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
+      shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+    (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+      e ∈ entries →
+      ParamsByteListOk p →
+      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      p.index.readConst (digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
+    (hClosed : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      PartitionMove1Closed pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{v} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  exact compiledPartitionCoherence_move1_of_partitionGlue.{v + 1, u} Ix.Kernel.VSet.{v}
+    hbSize hToParams hRoleSpecBind hSeedsAlign hCidx hClosed
+
+/-- **Wave 18 Move 1 `VSet.{u}` `no-False` Headline Corollary (`gluePartition_move1_VSet_no_False`)**:
+eliminates `PartitionOrderedCoherent`, `CompositionalCompiledPartitionCoherence`, `SetTheory`,
+`AssumedBatchCoherent.primValid`, `NoLateModel`, and validator-3/10 `NatOpGuardInv`! -/
+theorem gluePartition_move1_VSet_no_False
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hClosed : PartitionMove1Closed pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
+        (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) X_final) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      ∀ (j : Fin shards.length),
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          ∃ lc raw pc,
+            constTrieLookup (leafSts j).consts a = some lc ∧
+            (shards[j.1]'j.2).params.index.readConst a = some raw ∧
+            lc.c = pc.c ∧
+            parseWConstantWithRefs raw = some pc ∧
+            (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
+              ∀ d0 p1,
+                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                  (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
+                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .opaqueDecl cv val → keyIsCompilerTrustOpaqueFO cv.name = false →
+                  cv.type ≠ .const falseName []) ∧
+                (∀ cv, d0 = .axiomDecl cv →
+                  keyIsCompilerTrustAxiomFO cv.name = false →
+                  cv.name ≠ quotSoundName →
+                  cv.name ≠ sorryAxName →
+                  cv.type ≠ .const falseName [])) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  rcases gluePartition_move1_sound.{u + 1, u + 1} Ix.Kernel.VSet.{u} hPart hClosed with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, X_final, leafSts, leafSeeds, leafRess,
+      hBindW, hRoleBytes, _, _, _, _, hUniv, hCons, hNoEmpty, hNe, _, _, _, hJ⟩
+  · exact Or.inl hCol
+  · refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final, leafSts, leafSeeds, leafRess,
+      hBindW, hRoleBytes, hUniv Ix.Kernel.VSet.{u}, hCons, hNoEmpty, hNe, fun j => ?_⟩
+    obtain ⟨hPrepJ, hCov⟩ := hJ j
+    refine ⟨hPrepJ, fun a ha => ?_⟩
+    have hTied := (hCov a ha).2
+    obtain ⟨lc, raw, pc, hlk, hrc, hc, hparse, _⟩ := (hCov a ha).2
+    exact ⟨lc, raw, pc, hlk, hrc, hc, hparse, fun hSing d0 p1 hw =>
+      seedSingletonByteTied_no_False hCons hTied hlk hSing hw⟩
+
+/-! ### 8.4 Move 1 Positive Non-Vacuity & Strict-Generalization Controls -/
+
+private def move1ProdKey : Key .anon := witnessKey1
+private def move1ProdMkKey : Key .anon := witnessKey2
+private def move1ProdOwnedTbl : ProjTable .anon :=
+  { structName := move1ProdKey, levelParams := [0, 1], numParams := 2,
+    ctor := move1ProdMkKey, numFields := 2, structSort := .max (.succ (.param 0)) (.succ (.param 1)),
+    bodies := #[.bvar 2, .bvar 1], off := 1, guards := [.succ (.param 0), .succ (.param 1)] }
+private def move1ProdAssumedTbl : ProjTable .anon :=
+  { move1ProdOwnedTbl with guards := [.zero, .zero] }
+
+/-- **Move 1 F44 Gap 1 Positive Control (`move1_prod_nonProp_coherence_witness`)**:
+proves constructively that an assumed non-`Prop` `Prod` projection table carrying dummy
+`guards = [.zero, .zero]` satisfies `CoherentAssumed` and `EnvExtCoherent` against an owned
+`Prod` projection table carrying real `[.succ (.param 0), .succ (.param 1)]` guards, while
+failing strict `EnvExtThmBlind`! -/
+theorem move1_prod_nonProp_coherence_witness :
+    let ciAssumed : ConstantInfo .anon := .projInfo move1ProdAssumedTbl
+    let ciOwned : ConstantInfo .anon := .projInfo move1ProdOwnedTbl
+    CoherentAssumed Env.empty ⟨[ciOwned]⟩ [ciAssumed] ∧
+    EnvExtCoherent ⟨[ciAssumed]⟩ ⟨[ciOwned]⟩ ∧
+    ¬ EnvExtThmBlind ⟨[ciAssumed]⟩ ⟨[ciOwned]⟩ := by
+  intro ciAssumed ciOwned
+  have hCoh1 : ConstCoherent ciAssumed ciOwned :=
+    k2c_projInfo_nonProp_guards_coherent move1ProdOwnedTbl [.zero, .zero]
+      [.succ (.param 0), .succ (.param 1)] (by decide)
+  have hFindOwned : (⟨[ciOwned]⟩ : Env .anon).find? ciAssumed.name = some ciOwned := by
+    have hName : ciOwned.name = ciAssumed.name := rfl
+    unfold Env.find?
+    simp only [List.find?_cons, hName, beq_self_eq_true]
+  have hCoh : CoherentAssumed Env.empty ⟨[ciOwned]⟩ [ciAssumed] :=
+    { coherent := fun ci hci => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+        subst hci
+        exact ⟨ciOwned, hFindOwned, hCoh1⟩
+      tablesMatch := fun ci hci _ _ hEq => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+        subst hci; exact nomatch hEq
+      noBackTable := fun _ _ _ _ _ hf => nomatch hf }
+  have hExtCoh : EnvExtCoherent ⟨[ciAssumed]⟩ ⟨[ciOwned]⟩ := by
+    have hInst : installIdempSpec Env.empty [ciAssumed] = ⟨[ciAssumed]⟩ := rfl
+    rw [← hInst]
+    exact installIdempSpec_preserves_envExtCoherent (EnvExtCoherent.of_envExt (envExt_empty _)) hCoh
+  refine ⟨hCoh, hExtCoh, fun hTB => ?_⟩
+  have hFindA : (⟨[ciAssumed]⟩ : Env .anon).eraseThmVals.find? (projTableName move1ProdKey) =
+      some ciAssumed.eraseThmVal := by
+    show (if (projTableName move1ProdKey == projTableName move1ProdKey) = true then
+      some ciAssumed.eraseThmVal else none) = some ciAssumed.eraseThmVal
+    rw [beq_self_eq_true]; rfl
+  have hF := hTB.toEnvExt_eraseThmVals.find hFindA
+  have hFindO : (⟨[ciOwned]⟩ : Env .anon).eraseThmVals.find? (projTableName move1ProdKey) =
+      some ciOwned.eraseThmVal := by
+    show (if (projTableName move1ProdKey == projTableName move1ProdKey) = true then
+      some ciOwned.eraseThmVal else none) = some ciOwned.eraseThmVal
+    rw [beq_self_eq_true]; rfl
+  rw [hFindO] at hF
+  have hEq : ciAssumed.eraseThmVal = ciOwned.eraseThmVal := (Option.some.inj hF).symm
+  have hNe : ciAssumed.eraseThmVal ≠ ciOwned.eraseThmVal := by
+    intro h0
+    have hG := congrArg (fun ci => match ci with | .projInfo t => t.guards | _ => []) h0
+    simp only [ciAssumed, ciOwned, ConstantInfo.eraseThmVal, move1ProdAssumedTbl, move1ProdOwnedTbl] at hG
+    exact nomatch hG
+  exact hNe hEq
+
+private def move1BogusNatAddCi : ConstantInfo .anon :=
+  .defnInfo ⟨natAddName, [], .sort .zero⟩ (.sort .zero) .opaque
+
+/-- **Move 1 F55/F60 Strict Separation Control (`move1_validator3_assumed_natAdd_no_natOpGuard`)**:
+proves constructively that under `PrimEnable.none` (validators `3`/`10`, `natAssumed = false`),
+an assumed `Nat.add` batch WITHOUT `Nat` prerequisites satisfies `AssumedBatchCoherentMove1`
+(while `advanceAssumedListFinal` clears `ctx'.natOps = false`), whereas legacy
+`AssumedBatchCoherentGlued` FAILS (`¬ AssumedBatchCoherentGlued`)! -/
+theorem move1_validator3_assumed_natAdd_no_natOpGuard :
+    AssumedBatchCoherentMove1 Env.empty ⟨[move1BogusNatAddCi]⟩ PrimEnable.none [move1BogusNatAddCi] ∧
+    ¬ AssumedBatchCoherentGlued Env.empty ⟨[move1BogusNatAddCi]⟩ [move1BogusNatAddCi] := by
+  refine ⟨?_, ?_⟩
+  · exact
+      { coh :=
+          { coherent := fun ci hci => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+              subst hci
+              exact ⟨move1BogusNatAddCi, by decide, ConstCoherent.refl _⟩
+            tablesMatch := fun ci hci _ _ hEq => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+              subst hci; exact nomatch hEq
+            noBackTable := fun _ _ _ _ _ hf => nomatch hf }
+        resolves := fun ci hci => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+          subst hci
+          exact ⟨rfl, fun _ _ _ h => (by cases h; rfl), fun _ _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+        projHeads := fun ci hci _ hEq => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+          subst hci; exact nomatch hEq
+        natOpsWhenAssumed := fun h => nomatch h }
+  · intro hGlued
+    have hGuard := hGlued.natOps move1BogusNatAddCi List.mem_cons_self
+      (Or.inl (by simp [move1BogusNatAddCi, ConstantInfo.name, ConstantInfo.toConstantVal, natOpNames]))
+      (by decide)
+    exact absurd hGuard (by decide)
+
+/-- **Move 1 2-Shard Constructive Positive Control (`partitionMove1_two_shard_VSet_witness`)**:
+builds an explicit 2-shard `PartitionMove1DAG` (ZERO `NoLateModel`, ZERO `primValid`, ZERO manual
+`added` or `hX1`!) and runs `partitionMove1DAG_sound` directly into `VSet.{u}` via `OmegaUniverses.{u}`! -/
+theorem partitionMove1_two_shard_VSet_witness
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    ∃ (res1 res2 : FinalEnv .anon × Env .anon),
+      PartitionMove1DAG default Env.empty
+        [(witnessStDefn, [witnessAddr1], res1),
+         (witnessStAssumedAndOwned, [witnessAddr4], res2)]
+        ⟨[witnessCi4, witnessCi1]⟩ ∧
+      EnvModelT Ix.Kernel.VSet.{u} .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
+      Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
+      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
+  let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
+  let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0_1 1, ⟨[witnessCi1]⟩)
+  let ctx0_2 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
+  let ctx1_2 := refreshFinalEnvCaps ctx0_2 1
+  let res2 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx1_2 2, ⟨[witnessCi4, witnessCi1]⟩)
+  have hchk1 : checkDeclTrieFinal claimKernelFuel true [] (ctx0_1, 0, Env.empty) witnessDecl1 =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness1 fk
+  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk1]
+  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
+    rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
+    rw [hloop1]; rfl
+  have hadv1 : advanceAssumedListFinal (ctx0_2, 0, Env.empty) [witnessCi1] =
+      some (ctx1_2, 1, ⟨[witnessCi1]⟩) := rfl
+  have hchk4 : checkDeclTrieFinal claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness4 fk
+  have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk4]
+  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
+    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
+    rw [plan_witnessAssumedAndOwned]
+    unfold execInterleavedFinalLoop; dsimp only
+    rw [hadv1]
+    unfold execInterleavedFinalLoop; dsimp only
+    rw [hloop4]; rfl
+  have hFresh1 : OwnedDeclFreshMove1 Env.empty witnessDecl1 (addedSlice Env.empty ⟨[witnessCi1]⟩) := by
+    refine ⟨(by unfold DeclFresh; rfl), fun _ _ h _ => (by cases h), fun c hc _ _ hInd => ?_⟩
+    have hSl : addedSlice Env.empty ⟨[witnessCi1]⟩ = [witnessCi1] := rfl
+    rw [hSl] at hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc; cases hInd
+  have hCov1 : StepsMove1Covered [] ctx0_1 0 Env.empty Env.empty
+      [.owned [witnessDecl1] true] ⟨[witnessCi1]⟩ :=
+    .owned hloop1 (.consFresh hchk1 hFresh1 (.nil _ _ _ _)) (.nil _ _ _ _)
+  have hBatch1 : AssumedBatchCoherentMove1 Env.empty ⟨[witnessCi1]⟩ PrimEnable.none [witnessCi1] :=
+    { coh :=
+        { coherent := fun ci hci => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+            subst hci; exact ⟨witnessCi1, by decide, ConstCoherent.refl _⟩
+          tablesMatch := fun ci hci _ _ hEq => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+            subst hci; exact nomatch hEq
+          noBackTable := fun _ _ _ _ _ hf => nomatch hf }
+      resolves := fun ci hci => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+        subst hci
+        exact ⟨rfl, fun _ _ _ h => (by cases h; rfl), fun _ _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+      projHeads := fun ci hci _ hEq => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+        subst hci; exact nomatch hEq
+      natOpsWhenAssumed := fun h => nomatch h }
+  have hFresh4 : OwnedDeclFreshMove1 ⟨[witnessCi1]⟩ witnessDecl4
+      (addedSlice ⟨[witnessCi1]⟩ ⟨[witnessCi4, witnessCi1]⟩) := by
+    refine ⟨(by unfold DeclFresh; rfl), fun _ _ h _ => (by cases h), fun c hc _ _ hInd => ?_⟩
+    have hSl : addedSlice ⟨[witnessCi1]⟩ ⟨[witnessCi4, witnessCi1]⟩ = [witnessCi4] := rfl
+    rw [hSl] at hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc; cases hInd
+  have hCov2 : StepsMove1Covered [] ctx0_2 0 Env.empty ⟨[witnessCi1]⟩
+      [.assumed [witnessCi1], .owned [witnessDecl4] true] ⟨[witnessCi4, witnessCi1]⟩ :=
+    .assumed hadv1 hBatch1 (.owned hloop4 (.consFresh hchk4 hFresh4 (.nil _ _ _ _)) (.nil _ _ _ _))
+  have hStep1 : ShardMove1Step default witnessStDefn [witnessAddr1] res1 Env.empty ⟨[witnessCi1]⟩ :=
+    .compositional false [witnessCi1] [.owned [witnessDecl1] true] plan_witnessDefn hrun1 rfl hCov1
+  have hStep2 : ShardMove1Step default witnessStAssumedAndOwned [witnessAddr4] res2
+      ⟨[witnessCi1]⟩ ⟨[witnessCi4, witnessCi1]⟩ :=
+    .compositional false [witnessCi1, witnessCi4] [.assumed [witnessCi1], .owned [witnessDecl4] true]
+      plan_witnessAssumedAndOwned hrun2 rfl hCov2
+  have hDAG : PartitionMove1DAG default Env.empty
+      [(witnessStDefn, [witnessAddr1], res1),
+       (witnessStAssumedAndOwned, [witnessAddr4], res2)]
+      ⟨[witnessCi4, witnessCi1]⟩ :=
+    .cons hStep1 (.cons hStep2 (.nil _))
+  -- Trivial `PrimEnableValidND` on `{Env.empty, [witnessCi1]}` (no roles!)
+  have hPrimX : ∀ X : Env .anon, EnvExt Env.empty X → ∀ p : PrimEnable,
+      (X = Env.empty ∨ X = ⟨[witnessCi1]⟩) → PrimEnableValidND p X := by
+    intro X _ p hOr
+    have hNoRole : ∀ r : Role, (X.eraseThmVals.find? (.role r)).isSome = false := by
+      rcases hOr with rfl | rfl <;> (intro r; rfl)
+    refine ⟨fun _ =>
+      { intNeg := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intNatAbs := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intAdd := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intSub := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intMul := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intEdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intEmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intPow := fun _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intBmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intBdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf },
+      fun _ =>
+      { bitVecToNat := fun _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        bitVecUlt := fun _ _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf },
+      fun _ =>
+      { charUtf8Size := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        strUtf8ByteSize := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        strBack := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        strToByteArrayEmpty := fun _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        strDecEqRefl := fun _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        strAppend := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf }⟩
+  obtain ⟨_, hM1, _, hS1, hL1, _⟩ :=
+    shardMove1Step_advance Ix.Kernel.VSet.{u} (EnvModelT.empty (V := Ix.Kernel.VSet.{u}))
+      (fun p => hPrimX Env.empty (EnvExt.refl _) p (Or.inl rfl)) hStep1
+  obtain ⟨hX12, hM2, _, hS2, _, _⟩ :=
+    shardMove1Step_advance Ix.Kernel.VSet.{u} hM1
+      (fun p => hPrimX ⟨[witnessCi1]⟩ (envExt_empty _) p (Or.inr rfl)) hStep2
+  have hCons2 : Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ := by
+    obtain ⟨⟨mp, _⟩, _⟩ := hM2
+    exact fun c hc hty => no_constant_of_False mp c hc hty
+  exact ⟨res1, res2, hDAG, hM2, hCons2,
+    (hS1 witnessAddr1 List.mem_cons_self).weaken hX12,
+    hS2 witnessAddr4 List.mem_cons_self⟩
+
+end Move1PartitionDischarge
+
+/-! ### 8.5 Axiom Hygiene Fences for Section 8 (`#guard_msgs in #print axioms`) -/
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.convertMutsIndBlock_nonTwin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms convertMutsIndBlock_nonTwin
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.buildOwnedDeclsAt_nonTwin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms buildOwnedDeclsAt_nonTwin
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.buildDeclsFromLoaded_nonTwin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms buildDeclsFromLoaded_nonTwin
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.planInterleavedLoop_nonTwin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms planInterleavedLoop_nonTwin
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partition_owned_step_envModelT_move1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms partition_owned_step_envModelT_move1
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionScheduleFromMove1_envModelT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms partitionScheduleFromMove1_envModelT
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.checkDeclsTrieFinalLoop_move1_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms checkDeclsTrieFinalLoop_move1_sound
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.execInterleavedFinalLoop_move1_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms execInterleavedFinalLoop_move1_sound
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1DAG_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms partitionMove1DAG_sound
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_sound
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_no_assumed_only_const_in_glued' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_no_assumed_only_const_in_glued
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_move1_of_partitionGlue' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms compiledPartitionCoherence_move1_of_partitionGlue
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_move1_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms compiledPartitionCoherence_move1_VSet
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_no_False' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_VSet_no_False
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_prod_nonProp_coherence_witness' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms move1_prod_nonProp_coherence_witness
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.move1_validator3_assumed_natAdd_no_natOpGuard' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms move1_validator3_assumed_natAdd_no_natOpGuard
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1_two_shard_VSet_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms partitionMove1_two_shard_VSet_witness
+
+
+/-! ## Section 8.6: Constructive Discharge of `PartitionMove1Closed` (`P0-2`)
+
+Derives `PartitionMove1Closed pBind b shards` (and hence `gluePartition_move1_sound`,
+`compiledPartitionCoherence_move1_VSet`, and `gluePartition_move1_VSet_no_False`) **constructively**
+directly from `VerifiedPartition` plus concrete, non-circular cross-shard predicates:
+- `PartitionLoadedCollision` (verifier-authenticated BLAKE3 collision disjunct);
+- `AuxOwnedByInd` & `BasisClosed` (pure kernel glued-env structural invariants, proved for `resB.2`
+  and preserved across every accepted `checkDeclTrieFinal` step);
+- `PartitionChannelConsistent` (Channel 3 `hintTag` + Channel 7 `modelKeys`/`majorIndInfo` agreement);
+- `PartitionDagClosed` (unidirectional DAG ownership closure + non-basis owned-key disjointness +
+  intra-shard assumed dependency completeness);
+- `CrossEnvKernelEvalAgree` (strictly isolated to non-canonical evaluation fallbacks — ZERO
+  assumption for canonical pre-annotated `.okPre` singletons via F42, ALL 6 basis families,
+  ALL non-`Prop` 1-ctor structure `ProjTable.guards` via `k2c_projInfo_nonProp_guards_coherent`,
+  or ALL native single-former recursors via `buildAssumedNativeRecCi_coherent_of_nativeOwner`!). -/
+
+section Move1ConstructiveDischarge
+
+open Ix.Kernel.Cached
+
+/-! ### 8.6.1 Verifier-Authenticated Loaded-Store Collision Pool (`PartitionLoadedCollision`) -/
+
+/-- **Strictly verifier-authenticated loaded-store BLAKE3 collision (`PartitionLoadedCollision`)**:
+either an `ActuallyHashedCollision` on claims/role-tables, OR two leaves in `pBind :: shards`
+loaded distinct `ByteList`s via authenticated `readConst` / `readBlob` at the same `DigestWords`
+address (hence colliding under `Address.blake3Pure`). Every colliding byte array is strictly inside
+`partitionHashedBytes` and was directly authenticated by `Store.readAuth`. -/
+def PartitionLoadedCollision (pBind : VerifyParams) (bindRef : ByteArray) (b : Address)
+    (shards : List ShardLeafInput) : Prop :=
+  ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+  ∃ (p₁ p₂ : VerifyParams) (bs₁ bs₂ : ByteList),
+    p₁ ∈ pBind :: shards.map (·.params) ∧
+    p₂ ∈ pBind :: shards.map (·.params) ∧
+    ((∃ addr, p₁.index.readConst addr = some bs₁ ∧ p₂.index.readConst addr = some bs₂) ∨
+     (∃ addr, p₁.index.readBlob addr = some bs₁ ∧ p₂.index.readBlob addr = some bs₂)) ∧
+    byteArrayOfByteList bs₁ ≠ byteArrayOfByteList bs₂ ∧
+    Address.blake3Pure (byteArrayOfByteList bs₁) = Address.blake3Pure (byteArrayOfByteList bs₂)
+
+theorem actuallyHashedCollision_imp_partitionLoadedCollision
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (h : ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes))) :
+    PartitionLoadedCollision pBind bindRef b shards :=
+  Or.inl h
+
+theorem partitionLoadedCollision_imp_hashedCollision
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (h : PartitionLoadedCollision pBind bindRef b shards) :
+    HashedCollision (partitionHashedBytes pBind bindRef (shards.map fun s => (s.params, s.claimBytes))) := by
+  have hSubParam : ∀ p ∈ pBind :: shards.map (·.params),
+      ∀ ba ∈ paramsHashedBytes p,
+        ba ∈ partitionHashedBytes pBind bindRef (shards.map fun s => (s.params, s.claimBytes)) := by
+    intro p hp ba hba
+    rcases List.mem_cons.mp hp with rfl | hs
+    · exact mem_partitionHashedBytes_bindParam hba
+    · obtain ⟨s, hsMem, rfl⟩ := List.mem_map.mp hs
+      exact mem_partitionHashedBytes_shardParam
+        (List.mem_map.mpr ⟨s, hsMem, rfl⟩) hba
+  rcases h with hAct | ⟨p₁, p₂, bs₁, bs₂, hp₁, hp₂, hRd, hne, hEq⟩
+  · exact actuallyHashedCollision_imp_hashedCollision hAct
+  · rcases hRd with ⟨addr, hr1, hr2⟩ | ⟨addr, hr1, hr2⟩
+    · exact ⟨byteArrayOfByteList bs₁,
+        hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr1).1)),
+        byteArrayOfByteList bs₂,
+        hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr2).1)),
+        hne, hEq⟩
+    · exact ⟨byteArrayOfByteList bs₁,
+        hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr1).1)),
+        byteArrayOfByteList bs₂,
+        hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr2).1)),
+        hne, hEq⟩
+
+theorem no_partitionLoadedCollision_readConst_eq
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
+    (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
+    (h1 : p₁.index.readConst addr = some bs₁) (h2 : p₂.index.readConst addr = some bs₂) :
+    bs₁ = bs₂ := by
+  obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
+  obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.1 (addr, bs₁) (index_consts_mem hlk1)
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.1 (addr, bs₂) (index_consts_mem hlk2)
+  by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
+  · rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
+  · exact absurd (Or.inr ⟨p₁, p₂, bs₁, bs₂, hp₁, hp₂, Or.inl ⟨addr, h1, h2⟩, hbaEq,
+      addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩) hNoCol
+
+theorem no_partitionLoadedCollision_readBlob_eq
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
+    (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
+    (h1 : p₁.index.readBlob addr = some bs₁) (h2 : p₂.index.readBlob addr = some bs₂) :
+    bs₁ = bs₂ := by
+  obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
+  obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.2.1 (addr, bs₁) (index_blobs_mem hlk1)
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.2.1 (addr, bs₂) (index_blobs_mem hlk2)
+  by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
+  · rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
+  · exact absurd (Or.inr ⟨p₁, p₂, bs₁, bs₂, hp₁, hp₂, Or.inr ⟨addr, h1, h2⟩, hbaEq,
+      addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩) hNoCol
+
+/-! ### 8.6.2 Pure Kernel Glued-Env Invariants (`AuxOwnedByInd`, `BasisClosed`) & `checkDeclTrieFinal` Added-Slice Characterization -/
+
+/-- **Auxiliary-key ownership invariant (`AuxOwnedByInd`)**:
+every `projTableName T` stored in `X` has its owning inductive `T` already stored in `X`,
+and no `projFnName T j` is ever stored in `X` (`checkConstantValFinal` / `checkConstantValFast`
+rejects both `projTableName` and `projFnName`, and `checkStructProjTableFast` only emits
+`.projInfo` alongside its inductive `T`). -/
+structure AuxOwnedByInd (X : Env .anon) : Prop where
+  projTable : ∀ T, X.find? T = none → X.find? (projTableName T) = none
+  noProjFn : ∀ T j, X.find? (projFnName T j) = none
+  onlyProj : ∀ T c, X.find? (projTableName T) = some c → ∃ tbl, c = .projInfo tbl
+
+/-- **Atomic basis-family invariant (`BasisClosed`)**:
+every pinned `BasisKind` (`Nat`, `Eq`, `PUnit`, `Empty`, `False`, `Quot`) is either wholly installed
+verbatim in `X` or wholly absent from `X`, and never carries a `projTableName` entry in `X`. -/
+structure BasisClosed (X : Env .anon) : Prop where
+  allOrNone : ∀ bk : BasisKind,
+    (∀ c ∈ (bk.declsA (md := .anon)), X.find? c.name = some c) ∨
+    (∀ c ∈ (bk.declsA (md := .anon)), X.find? c.name = none)
+  noProjTable : ∀ bk : BasisKind, ∀ c ∈ (bk.declsA (md := .anon)),
+    X.find? (projTableName c.name) = none
+
+theorem auxOwnedByInd_empty : AuxOwnedByInd (Env.empty (md := .anon)) :=
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ h => nomatch h⟩
+
+theorem basisClosed_empty : BasisClosed (Env.empty (md := .anon)) :=
+  ⟨fun _ => Or.inr (fun _ _ => rfl), fun _ _ _ => rfl⟩
+
+theorem keyIsProjFnShapeFO_projTableName (T : Key .anon) :
+    keyIsProjFnShapeFO (projTableName T) = true := rfl
+
+theorem keyIsProjFnShapeFO_projFnName (T : Key .anon) (j : Nat) :
+    keyIsProjFnShapeFO (projFnName T j) = true := rfl
+
+theorem ne_projTableName_of_keyIsProjFnShapeFO_false {k : Key .anon}
+    (h : keyIsProjFnShapeFO k = false) (T : Key .anon) : k ≠ projTableName T := by
+  intro hEq; rw [hEq, keyIsProjFnShapeFO_projTableName] at h; exact nomatch h
+
+theorem ne_projFnName_of_keyIsProjFnShapeFO_false {k : Key .anon}
+    (h : keyIsProjFnShapeFO k = false) (T : Key .anon) (j : Nat) : k ≠ projFnName T j := by
+  intro hEq; rw [hEq, keyIsProjFnShapeFO_projFnName] at h; exact nomatch h
+
+theorem projTableName_ne_projFnName (T₁ T₂ : Key .anon) (j : Nat) :
+    projTableName T₁ ≠ projFnName T₂ j := by
+  intro hEq; cases hEq
+
+theorem basisKind_declsA_disjoint {bk₁ bk₂ : BasisKind} (hne : bk₁ ≠ bk₂) :
+    ∀ c₁ ∈ (bk₁.declsA (md := .anon)), ∀ c₂ ∈ (bk₂.declsA (md := .anon)), c₁.name ≠ c₂.name := by
+  cases bk₁ <;> cases bk₂
+  all_goals first
+    | exact absurd rfl hne
+    | (intro c₁ h1 c₂ h2
+       simp only [BasisKind.declsA, List.mem_cons, List.not_mem_nil, or_false] at h1 h2
+       rcases h1 with rfl | rfl | rfl | rfl | rfl <;>
+         rcases h2 with rfl | rfl | rfl | rfl | rfl <;> decide)
+
+theorem basisKind_declsA_nodup (bk : BasisKind) :
+    ((bk.declsA (md := .anon)).map ConstantInfo.name).Nodup := by
+  cases bk <;> decide
+
+theorem basisKind_declsA_keyIsProjFnShapeFO_false (bk : BasisKind) :
+    ∀ c ∈ (bk.declsA (md := .anon)), keyIsProjFnShapeFO c.name = false := by
+  cases bk <;> intro c hc <;>
+    simp only [BasisKind.declsA, List.mem_cons, List.not_mem_nil, or_false] at hc <;>
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem ne_basis_of_not_reserved {k : Key .anon}
+    (h : keyListContainsFO reservedBasisNames k = false) (bk : BasisKind) :
+    ∀ b ∈ (bk.declsA (md := .anon)), k ≠ b.name := by
+  intro b hb hEq
+  rw [hEq] at h
+  have hRes := basisKind_declsA_all_reserved bk b hb
+  rw [hRes] at h; exact nomatch h
+
+private theorem env_find?_append_of_mem_left_nodup {xs : List (ConstantInfo .anon)} {X : Env .anon}
+    (hnodup : (xs.map ConstantInfo.name).Nodup) {c : ConstantInfo .anon} (hc : c ∈ xs) :
+    (⟨xs ++ X.consts⟩ : Env .anon).find? c.name = some c := by
+  induction xs with
+  | nil => exact nomatch hc
+  | cons a rest ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    rcases List.mem_cons.mp hc with rfl | hrest
+    · rw [List.cons_append, Env.find?_cons]; simp only [↓reduceIte]
+    · rw [List.cons_append, Env.find?_cons]
+      have hne : a.name ≠ c.name := fun hEq =>
+        hnodup.1 (hEq ▸ List.mem_map.mpr ⟨c, hrest, rfl⟩)
+      simp only [hne, ↓reduceIte]
+      exact ih hnodup.2 hrest
+
+private theorem env_find?_append_eq_right {xs : List (ConstantInfo .anon)} {X : Env .anon}
+    {k : Key .anon} (hnone : ∀ c ∈ xs, c.name ≠ k) :
+    (⟨xs ++ X.consts⟩ : Env .anon).find? k = X.find? k := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih =>
+    rw [List.cons_append, Env.find?_cons]
+    have hne : a.name ≠ k := hnone a List.mem_cons_self
+    simp only [hne, ↓reduceIte]
+    exact ih (fun c hc => hnone c (List.mem_cons_of_mem _ hc))
+
+private theorem env_find?_append_isSome_of_mem {xs : List (ConstantInfo .anon)} {X : Env .anon}
+    {c : ConstantInfo .anon} (hc : c ∈ xs) :
+    ((⟨xs ++ X.consts⟩ : Env .anon).find? c.name).isSome = true := by
+  induction xs with
+  | nil => exact nomatch hc
+  | cons a rest ih =>
+    rw [List.cons_append, Env.find?_cons]
+    by_cases hEq : a.name = c.name
+    · simp only [hEq, ↓reduceIte]; rfl
+    · simp only [hEq, ↓reduceIte]
+      rcases List.mem_cons.mp hc with rfl | hrest
+      · exact absurd rfl hEq
+      · exact ih hrest
+
+private theorem envExt_append_of_fresh_noBackTable {xs : List (ConstantInfo .anon)} {X : Env .anon}
+    (hfresh : ∀ c ∈ xs, X.find? c.name = none)
+    (hnoBack : ∀ c ∈ xs, ∀ T cv caps, X.find? T = some (.indInfo cv caps) → c.name ≠ projTableName T) :
+    EnvExt X ⟨xs ++ X.consts⟩ where
+  find := fun {k} {c} hf => by
+    rw [env_find?_append_eq_right]
+    · exact hf
+    · intro a ha hEq
+      have hn := hfresh a ha
+      rw [hEq, hf] at hn; exact nomatch hn
+  tables := fun {T} {cv} {caps} hf =>
+    env_find?_append_eq_right (fun c hc => hnoBack c hc T cv caps hf)
+
+/-- Facts extracted directly from `checkConstantValFinal` (purely syntactic, zero `SetTheory`). -/
+private theorem checkConstantValFinal_props {fuel : Nat} {pre : Bool} {ctx : FinalEnv .anon}
+    {limit : Nat} {cv cvA : ConstantVal .anon}
+    (h : checkConstantValFinal fuel pre ctx limit cv = .ok cvA) :
+    cvA.name = cv.name ∧
+    (indexedFind? ctx.trie limit cv.name).isSome = false ∧
+    keyListContainsFO reservedBasisNames cv.name = false ∧
+    keyIsProjFnShapeFO cv.name = false := by
+  unfold checkConstantValFinal at h
+  cases h1 : (indexedFind? ctx.trie limit cv.name).isSome with
+  | true => simp only [h1, ↓reduceIte] at h; exact nomatch h
+  | false =>
+    simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+    cases h2 : keyListContainsFO reservedBasisNames cv.name with
+    | true => simp only [h2, ↓reduceIte] at h; exact nomatch h
+    | false =>
+      simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+      cases h3 : keyIsProjFnShapeFO cv.name with
+      | true => simp only [h3, ↓reduceIte] at h; exact nomatch h
+      | false =>
+        simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
+        have hname : cvA.name = cv.name := by
+          split at h; · exact nomatch h
+          split at h; · exact nomatch h
+          split at h; · exact nomatch h
+          split at h; · exact nomatch h
+          cases han : annotateFinal fuel ctx pre 0 cv.type with
+          | error _ => rw [han] at h; exact nomatch h
+          | ok ty' =>
+            rw [han] at h; dsimp only at h
+            split at h; · exact nomatch h
+            cases hinf : inferFinal fuel ctx 0 ty' with
+            | error _ => rw [hinf] at h; exact nomatch h
+            | ok st =>
+              rw [hinf] at h; dsimp only at h
+              cases hens : ensureSortFinal fuel ctx 0 st with
+              | error _ => rw [hens] at h; exact nomatch h
+              | ok _ =>
+                rw [hens] at h
+                obtain rfl := SilentM.ok.inj h
+                rfl
+        exact ⟨hname, rfl, rfl, rfl⟩
+
+/-- Facts extracted directly from `checkConstantValFast` (purely syntactic, zero `SetTheory`). -/
+private theorem checkConstantValFast_props {trie : FinalTrie .anon} {cv cvA : ConstantVal .anon}
+    {natOps : Bool} (h : checkConstantValFast trie cv natOps = .ok cvA) :
+    cvA.name = cv.name ∧
+    (indexedFind? trie 0 cv.name).isSome = false ∧
+    keyListContainsFO reservedBasisNames cv.name = false ∧
+    keyIsProjFnShapeFO cv.name = false := by
+  unfold checkConstantValFast at h
+  cases h1 : (indexedFind? trie 0 cv.name).isSome with
+  | true => simp only [h1, ↓reduceIte] at h; exact nomatch h
+  | false =>
+    simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+    cases h2 : keyListContainsFO reservedBasisNames cv.name with
+    | true => simp only [h2, ↓reduceIte] at h; exact nomatch h
+    | false =>
+      simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+      cases h3 : keyIsProjFnShapeFO cv.name with
+      | true => simp only [h3, ↓reduceIte] at h; exact nomatch h
+      | false =>
+        simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
+        have hname : cvA.name = cv.name := by
+          split at h; · exact nomatch h
+          split at h; · exact nomatch h
+          split at h; · exact nomatch h
+          cases han : annotateFinal 1099511627776 (mkFinalEnvAt0With natOps trie) false 0 cv.type with
+          | error _ => rw [han] at h; exact nomatch h
+          | ok ty' =>
+            rw [han] at h; dsimp only at h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            cases hinf : inferFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 ty' with
+            | error _ => rw [hinf] at h; exact nomatch h
+            | ok st =>
+              rw [hinf] at h; dsimp only at h
+              cases hens : ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps trie) 0 st with
+              | error _ => rw [hens] at h; exact nomatch h
+              | ok _ =>
+                rw [hens] at h
+                obtain rfl := SilentM.ok.inj h
+                rfl
+        exact ⟨hname, rfl, rfl, rfl⟩
+
+private theorem checkSumTeleFallbackFast_props {trie : FinalTrie .anon}
+    {cv cvTa0 cvTa : ConstantVal .anon} {nA : Nat} {s : Ix.Kernel.Level} {natOps : Bool}
+    (h : checkSumTeleFallbackFast trie cv nA cvTa0 natOps = .ok (cvTa, s)) :
+    cvTa.name = cv.name ∧
+    keyListContainsFO reservedBasisNames cv.name = false ∧
+    keyIsProjFnShapeFO cv.name = false := by
+  unfold checkSumTeleFallbackFast at h
+  cases hwt : whnfTelescopeFast trie natOps 0 nA cvTa0.type with
+  | error _ => rw [hwt] at h; exact nomatch h
+  | ok r =>
+    rw [hwt] at h; dsimp only at h
+    cases hcv : checkConstantValFast trie { cv with type := closeTelescope r.1 0 (.sort r.2) } natOps with
+    | error _ => rw [hcv] at h; exact nomatch h
+    | ok cvA =>
+      rw [hcv] at h
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (SilentM.ok.inj h)
+      have ⟨hn, _, hr, hp⟩ := checkConstantValFast_props hcv
+      exact ⟨hn, hr, hp⟩
+
+private theorem checkSumTeleFast_props {trie : FinalTrie .anon}
+    {cv cvTa0 cvTa : ConstantVal .anon} {nA : Nat} {s : Ix.Kernel.Level} {natOps : Bool}
+    (h0 : cvTa0.name = cv.name ∧ keyListContainsFO reservedBasisNames cv.name = false ∧
+      keyIsProjFnShapeFO cv.name = false)
+    (h : checkSumTeleFast trie cv nA cvTa0 natOps = .ok (cvTa, s)) :
+    cvTa.name = cv.name ∧
+    keyListContainsFO reservedBasisNames cv.name = false ∧
+    keyIsProjFnShapeFO cv.name = false := by
+  unfold checkSumTeleFast at h
+  cases hsp : stripPisFO nA cvTa0.type with
+  | none => rw [hsp] at h; exact checkSumTeleFallbackFast_props h
+  | some p =>
+    obtain ⟨bs, e⟩ := p
+    rw [hsp] at h; dsimp only at h
+    cases e with
+    | sort s' =>
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (SilentM.ok.inj h)
+      exact h0
+    | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      exact checkSumTeleFallbackFast_props h
+
+private theorem checkSumIndFast_props {env env₁ : Env .anon} {p p' : InductiveShape .anon}
+    {isRec natOps : Bool} {cvTa : ConstantVal .anon}
+    (h : checkSumIndFast env p isRec natOps = .ok (env₁, cvTa, p')) :
+    env₁ = ⟨.indInfo cvTa (nativeCapsAtFO p' isRec) :: env.consts⟩ ∧
+    cvTa.name = p.cvT.name ∧
+    p'.cvT = p.cvT ∧
+    p'.ctors = p.ctors ∧
+    p'.cvR = p.cvR ∧
+    p'.nP = p.nP ∧
+    keyListContainsFO reservedBasisNames p.cvT.name = false ∧
+    keyIsProjFnShapeFO p.cvT.name = false ∧
+    env.find? p.cvT.name = none := by
+  unfold checkSumIndFast at h; dsimp only at h
+  cases hcv : checkConstantValFast (mkTrieOfEnv env) p.cvT natOps with
+  | error _ => rw [hcv] at h; exact nomatch h
+  | ok cvTa0 =>
+    rw [hcv] at h; dsimp only at h
+    obtain ⟨hn0, hfr0, hr0, hp0⟩ := checkConstantValFast_props hcv
+    cases hst : checkSumTeleFast (mkTrieOfEnv env) p.cvT (p.nP + p.nIdx) cvTa0 natOps with
+    | error _ => rw [hst] at h; exact nomatch h
+    | ok pr =>
+      obtain ⟨cvTa', s⟩ := pr
+      rw [hst] at h; dsimp only at h
+      obtain ⟨hn', hr', hp'⟩ := checkSumTeleFast_props ⟨hn0, hr0, hp0⟩ hst
+      cases hsp : stripPisFO (p.nP + p.nIdx) cvTa'.type with
+      | none => rw [hsp] at h; exact nomatch h
+      | some sp =>
+        rw [hsp] at h; dsimp only at h
+        cases heq : exprEqFO sp.2 (.sort s) with
+        | false => simp only [heq, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+        | true =>
+          simp only [heq, ↓reduceIte] at h
+          have hinj := SilentM.ok.inj h
+          have he1 : env₁ = ⟨.indInfo cvTa' (nativeCapsAtFO (inductiveShapeWithSortFO p s) isRec) :: env.consts⟩ :=
+            (congrArg Prod.fst hinj).symm
+          have hcvEq : cvTa = cvTa' := (congrArg (fun x => x.2.1) hinj).symm
+          have hpEq : p' = inductiveShapeWithSortFO p s := (congrArg (fun x => x.2.2) hinj).symm
+          subst hcvEq; subst hpEq
+          have hEnvNone : env.find? p.cvT.name = none := by
+            rw [mkTrieOfEnv_agree env p.cvT.name] at hfr0
+            cases hf : env.find? p.cvT.name with
+            | none => rfl
+            | some _ => rw [hf] at hfr0; exact nomatch hfr0
+          exact ⟨he1, hn', rfl, rfl, rfl, rfl, hr', hp', hEnvNone⟩
+
+private theorem normCtorValFast_name {trie : FinalTrie .anon} {T : Key .anon} {nP nF : Nat}
+    {cvC cvCa cvOut : ConstantVal .anon} {natOps : Bool}
+    (h0 : cvCa.name = cvC.name)
+    (h : normCtorValFast trie T nP nF cvC cvCa natOps = .ok cvOut) :
+    cvOut.name = cvC.name := by
+  unfold normCtorValFast at h
+  cases h1 : stripPisFO nP cvCa.type with
+  | none => rw [h1] at h; exact nomatch h
+  | some p =>
+    rw [h1] at h; dsimp only at h
+    cases h2 : openPisAtFvarsFO nP cvCa.type 0 with
+    | none => rw [h2] at h; exact nomatch h
+    | some q =>
+      rw [h2] at h; dsimp only at h
+      cases h3 : normFieldDomsFast trie T natOps nP nF q.2 with
+      | error _ => rw [h3] at h; exact nomatch h
+      | ok r =>
+        rw [h3] at h; dsimp only at h
+        split at h
+        · obtain rfl := SilentM.ok.inj h; exact h0
+        · exact (checkConstantValFast_props h).1
+
+private theorem checkSumCtorFast_props {trie₀ trie : FinalTrie .anon}
+    {T : Key .anon} {lps : List LevelParam} {nP nIdx : Nat} {resSort : Ix.Kernel.Level}
+    {isProp large natOps : Bool} {cvC cvTa cvCa : ConstantVal .anon} {nF : Nat}
+    {sorts : List Ix.Kernel.Level}
+    (h : checkSumCtorFast trie₀ trie T lps nP nIdx resSort isProp large cvC nF cvTa natOps =
+      .ok (cvCa, sorts)) :
+    cvCa.name = cvC.name ∧
+    (indexedFind? trie 0 cvC.name).isSome = false ∧
+    keyListContainsFO reservedBasisNames cvC.name = false ∧
+    keyIsProjFnShapeFO cvC.name = false := by
+  unfold checkSumCtorFast at h
+  cases hcv : checkConstantValFast trie cvC natOps with
+  | error _ => rw [hcv] at h; exact nomatch h
+  | ok cvCa0 =>
+    rw [hcv] at h; dsimp only at h
+    obtain ⟨hn0, hfr0, hr0, hp0⟩ := checkConstantValFast_props hcv
+    cases hnm : normCtorValFast trie T nP nF cvC cvCa0 natOps with
+    | error _ => rw [hnm] at h; exact nomatch h
+    | ok cvCa' =>
+      rw [hnm] at h; dsimp only at h
+      have hName := normCtorValFast_name hn0 hnm
+      have hEq : cvCa = cvCa' := by
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        exact (congrArg Prod.fst (SilentM.ok.inj h)).symm
+      subst hEq
+      exact ⟨hName, hfr0, hr0, hp0⟩
+
+private theorem checkSumCtorsFast_props {trie₀ trie₁ : FinalTrie .anon}
+    {T : Key .anon} {lps : List LevelParam} {nP nIdx : Nat} {resSort : Ix.Kernel.Level}
+    {isProp large natOps : Bool} {cvTa : ConstantVal .anon} :
+    ∀ (ctors : List (ConstantVal .anon × Nat)) {ctorsA : List (ConstantVal .anon × Nat)}
+      {sortss : List (List Ix.Kernel.Level)},
+      checkSumCtorsFast trie₀ trie₁ T lps nP nIdx resSort isProp large cvTa natOps ctors =
+        .ok (ctorsA, sortss) →
+      (∀ c ∈ ctorsA,
+        c.1.name ∈ ctors.map (fun p => p.1.name) ∧
+        keyListContainsFO reservedBasisNames c.1.name = false ∧
+        keyIsProjFnShapeFO c.1.name = false) ∧
+      (∀ c ∈ ctors, (indexedFind? trie₁ 0 c.1.name).isSome = false)
+  | [], ctorsA, sortss, h => by
+    unfold checkSumCtorsFast at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+    exact ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  | (cvC, nF) :: rest, ctorsA, sortss, h => by
+    unfold checkSumCtorsFast at h
+    cases hc1 : checkSumCtorFast trie₀ trie₁ T lps nP nIdx resSort isProp large cvC nF cvTa natOps with
+    | error _ => rw [hc1] at h; exact nomatch h
+    | ok pr1 =>
+      obtain ⟨cvCa, sorts⟩ := pr1
+      rw [hc1] at h; dsimp only at h
+      obtain ⟨hn, hfr0, hr0, hp0⟩ := checkSumCtorFast_props hc1
+      cases hrest : checkSumCtorsFast trie₀ trie₁ T lps nP nIdx resSort isProp large cvTa natOps rest with
+      | error _ => rw [hrest] at h; exact nomatch h
+      | ok pr2 =>
+        obtain ⟨ctorsRest, sortssRest⟩ := pr2
+        rw [hrest] at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+        obtain ⟨hMemR, hFrR⟩ := checkSumCtorsFast_props rest hrest
+        refine ⟨?_, ?_⟩
+        · intro c hc
+          rcases List.mem_cons.mp hc with rfl | hInR
+          · exact ⟨by rw [hn]; exact List.mem_cons_self,
+              by rw [hn]; exact hr0, by rw [hn]; exact hp0⟩
+          · obtain ⟨hm, hr, hp⟩ := hMemR c hInR
+            exact ⟨List.mem_cons_of_mem _ hm, hr, hp⟩
+        · intro c hc
+          rcases List.mem_cons.mp hc with rfl | hInR
+          · exact hfr0
+          · exact hFrR c hInR
+
+private theorem consSumCtors_append (nP : Nat) :
+    ∀ (ctorsA : List (ConstantVal .anon × Nat)) (env : Env .anon),
+      ∃ xs, consSumCtors nP ctorsA env = ⟨xs ++ env.consts⟩ ∧
+        ∀ c ∈ xs, ∃ p ∈ ctorsA, c = .ctorInfo p.1 nP p.2
+  | [], env => ⟨[], rfl, fun _ hm => nomatch hm⟩
+  | p :: rest, env => by
+    obtain ⟨xs, hEq, hMem⟩ := consSumCtors_append nP rest ⟨.ctorInfo p.1 nP p.2 :: env.consts⟩
+    refine ⟨xs ++ [.ctorInfo p.1 nP p.2], ?_, ?_⟩
+    · simp only [consSumCtors, hEq, List.append_assoc, List.singleton_append]
+    · intro c hc
+      rcases List.mem_append.mp hc with h1 | h2
+      · obtain ⟨q, hq, rfl⟩ := hMem c h1
+        exact ⟨q, List.mem_cons_of_mem _ hq, rfl⟩
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at h2
+        exact ⟨p, List.mem_cons_self, h2⟩
+
+private theorem checkNativeRecFast_props {env₂ : Env .anon} {p : NativeParts .anon}
+    {cvTa : ConstantVal .anon} {ctorsA : List (ConstantVal .anon × Nat)} {natOps : Bool}
+    {cvRa : ConstantVal .anon} {rhss : List (Expr .anon)}
+    (h : checkNativeRecFast env₂ p cvTa ctorsA natOps = .ok (cvRa, rhss)) :
+    cvRa.name = p.cvR.name ∧
+    keyListContainsFO reservedBasisNames p.cvR.name = false ∧
+    keyIsProjFnShapeFO p.cvR.name = false ∧
+    env₂.find? p.cvR.name = none := by
+  unfold checkNativeRecFast at h
+  split at h; swap; · exact nomatch h
+  split at h; swap; · exact nomatch h
+  dsimp only at h
+  cases hcv : checkConstantValFast (mkTrieOfEnv env₂) p.cvR natOps with
+  | error _ => rw [hcv] at h; exact nomatch h
+  | ok cvRa0 =>
+    rw [hcv] at h; dsimp only at h
+    obtain ⟨_, hfr0, hr0, hp0⟩ := checkConstantValFast_props hcv
+    have hEnvNone : env₂.find? p.cvR.name = none := by
+      rw [mkTrieOfEnv_agree env₂ p.cvR.name] at hfr0
+      cases hf : env₂.find? p.cvR.name with
+      | none => rfl
+      | some _ => rw [hf] at hfr0; exact nomatch hfr0
+    cases hst : structRecTyRFast p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx cvTa.type
+        (nativeCtors4FO ctorsA p.kinds) with
+    | none => rw [hst] at h; exact nomatch h
+    | some recTy =>
+      rw [hst] at h; dsimp only at h
+      split at h; swap; · exact nomatch h
+      cases hinf : inferFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 recTy with
+      | error _ => rw [hinf] at h; exact nomatch h
+      | ok sty =>
+        rw [hinf] at h; dsimp only at h
+        cases hens : ensureSortFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 sty with
+        | error _ => rw [hens] at h; exact nomatch h
+        | ok _ =>
+          rw [hens] at h; dsimp only at h
+          cases hdeq : isDefEqFinal 1099511627776 (mkFinalEnvAt0With natOps (mkTrieOfEnv env₂)) 0 cvRa0.type recTy with
+          | error _ => rw [hdeq] at h; exact nomatch h
+          | ok b =>
+            rw [hdeq] at h; dsimp only at h
+            cases b with
+            | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+            | true =>
+              simp only [↓reduceIte] at h
+              cases hrl : checkNativeRulesFast _ p.cvR.levelParams p.cvT.name p.cvT.levelParams p.elim p.large p.nP p.nIdx
+                  cvTa.type (nativeCtors4FO ctorsA p.kinds) p.cvR.name (levelParamsToLevels p.cvR.levelParams) (nativeCtors4FO ctorsA p.kinds).length 0 with
+              | error _ => rw [hrl] at h; exact nomatch h
+              | ok rhss' =>
+                rw [hrl] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+                exact ⟨rfl, hr0, hp0, hEnvNone⟩
+
+private theorem checkNativeTableFast_props {p : NativeParts .anon}
+    {ctorsA : List (ConstantVal .anon × Nat)} {sortss : List (List Ix.Kernel.Level)} {env env' : Env .anon}
+    (h : checkNativeTableFast p ctorsA sortss env = .ok env') :
+    env' = env ∨
+    ∃ tbl : ProjTable .anon, tbl.structName = p.cvT.name ∧ env' = ⟨.projInfo tbl :: env.consts⟩ := by
+  unfold checkNativeTableFast at h
+  cases ctorsA with
+  | nil => obtain rfl := SilentM.ok.inj h; exact Or.inl rfl
+  | cons cA restC =>
+    cases restC with
+    | cons _ _ => obtain rfl := SilentM.ok.inj h; exact Or.inl rfl
+    | nil =>
+      cases sortss with
+      | nil => obtain rfl := SilentM.ok.inj h; exact Or.inl rfl
+      | cons sorts restS =>
+        cases restS with
+        | cons _ _ => obtain rfl := SilentM.ok.inj h; exact Or.inl rfl
+        | nil =>
+          dsimp only at h
+          cases h0 : Nat.beq p.nIdx 0 with
+          | false => simp only [h0, Bool.false_eq_true, ↓reduceIte] at h; obtain rfl := SilentM.ok.inj h; exact Or.inl rfl
+          | true =>
+            simp only [h0, ↓reduceIte] at h
+            unfold checkStructProjTableFast at h
+            cases hbod : structProjBodiesFO p.cvT.name p.nP cA.2 cA.1.type with
+            | none => rw [hbod] at h; exact nomatch h
+            | some bodies =>
+              rw [hbod] at h; dsimp only at h
+              cases h1 : (!(Nat.beq bodies.size cA.2 && allProjBodyOkIdx p.cvT.levelParams (mkTrieOfEnv env) p.nP bodies.toList)) with
+              | true => simp only [h1, ↓reduceIte] at h; exact nomatch h
+              | false =>
+                simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+                cases h2 : (!allProjFnFreeIdx (mkTrieOfEnv env) p.cvT.name cA.2) with
+                | true => simp only [h2, ↓reduceIte] at h; exact nomatch h
+                | false =>
+                  simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+                  cases h3 : (indexedFind? (mkTrieOfEnv env) 0 (projTableName p.cvT.name)).isSome with
+                  | true => simp only [h3, ↓reduceIte] at h; exact nomatch h
+                  | false =>
+                    simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
+                    obtain rfl := SilentM.ok.inj h
+                    exact Or.inr ⟨⟨p.cvT.name, p.cvT.levelParams, p.nP, cA.1.name, cA.2, p.resSort,
+                      bodies, structProjGuardsFO cA.1.type p.nP cA.2 sorts, 1⟩, rfl, rfl⟩
+
+/-- Native inductive checker added-slice characterization (zero `SetTheory`). -/
+private theorem checkNativeFast_added_props {env env' : Env .anon}
+    {block : List (ConstantInfo .anon)} {nP : Nat} {p₀ : NativeParts .anon} {natOps : Bool}
+    (hp₀ : nativeParts?FO nP block = some p₀)
+    (h : checkNativeFast env p₀ natOps = .ok env') :
+    ∃ added, env' = ⟨added ++ env.consts⟩ ∧
+      (∀ ci ∈ block, env.find? ci.name = none) ∧
+      (∀ c ∈ added,
+        (c.name ∈ block.map ConstantInfo.name ∧
+          keyListContainsFO reservedBasisNames c.name = false ∧
+          keyIsProjFnShapeFO c.name = false) ∨
+        (∃ T ∈ block.map ConstantInfo.name,
+          keyListContainsFO reservedBasisNames T = false ∧
+          c.name = projTableName T ∧
+          (∃ tbl, c = .projInfo tbl) ∧
+          ∃ cT ∈ added, cT.name = T)) ∧
+      (∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → cv.name ∈ block.map ConstantInfo.name) := by
+  have hp₀' : Ix.Kernel.nativeParts? nP block = some p₀ := by
+    rwa [← nativeParts?FO_eq]
+  obtain ⟨⟨caps0, hTmem⟩, hCmem, ⟨mI0, rP0, rls0, hRmem⟩⟩ := nativeParts?_members_m1 hp₀'
+  have hTIn : p₀.cvT.name ∈ block.map ConstantInfo.name :=
+    List.mem_map.mpr ⟨.indInfo p₀.cvT caps0, hTmem, rfl⟩
+  have hRIn : p₀.cvR.name ∈ block.map ConstantInfo.name :=
+    List.mem_map.mpr ⟨.recInfo p₀.cvR mI0 rP0 rls0, hRmem, rfl⟩
+  have hSumSplitMem : ∀ (xs : List (ConstantInfo .anon))
+      {cs : List (ConstantVal .anon × Nat × Nat)} {cvR : ConstantVal .anon}
+      {mI rP : Nat} {rules : List (RecRule .anon)},
+      sumSplit xs = some (cs, cvR, mI, rP, rules) →
+      ∀ x ∈ xs, x.name ∈ cs.map (fun q => q.1.name) ∨ x.name = cvR.name := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ _ _ _ h; exact nomatch h
+    | cons y ys ih =>
+      intro cs cvR mI rP rules h x hx
+      cases y with
+      | recInfo cvY mIY rPY rlsY =>
+        cases ys with
+        | nil =>
+          unfold sumSplit at h
+          have hEq := Option.some.inj h
+          have hR : cvR = cvY := (congrArg (fun q => q.2.1) hEq).symm
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+          subst hx; exact Or.inr (congrArg Ix.Kernel.ConstantVal.name hR.symm)
+        | cons _ _ => unfold sumSplit at h; exact nomatch h
+      | ctorInfo cvC nPC nFC =>
+        unfold sumSplit at h
+        cases hsub : sumSplit ys with
+        | none => rw [hsub] at h; exact nomatch h
+        | some q =>
+          rw [hsub] at h; dsimp only [Option.map] at h
+          have hEq := Option.some.inj h
+          have hCs : cs = (cvC, nPC, nFC) :: q.1 := (congrArg Prod.fst hEq).symm
+          have hR : cvR = q.2.1 := (congrArg (fun z => z.2.1) hEq).symm
+          rcases List.mem_cons.mp hx with rfl | hys
+          · rw [hCs]; exact Or.inl List.mem_cons_self
+          · rcases ih hsub x hys with h1 | h2
+            · rw [hCs]; exact Or.inl (List.mem_cons_of_mem _ h1)
+            · rw [hR]; exact Or.inr h2
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | projInfo _ =>
+        unfold sumSplit at h; exact nomatch h
+  have hBlockMem : ∀ ci ∈ block,
+      ci.name = p₀.cvT.name ∨ ci.name ∈ p₀.ctors.map (fun q => q.1.name) ∨ ci.name = p₀.cvR.name := by
+    intro ci hci
+    unfold Ix.Kernel.nativeParts? at hp₀'
+    cases hsh : nativeShape? nP block with
+    | none => rw [hsh] at hp₀'; exact nomatch hp₀'
+    | some sh =>
+      rw [hsh] at hp₀'; dsimp only [Option.map] at hp₀'
+      obtain rfl := Option.some.inj hp₀'
+      unfold nativeShape? at hsh
+      cases block with
+      | nil => exact nomatch hsh
+      | cons first rest =>
+        cases first with
+        | indInfo cvT _ =>
+          dsimp only at hsh
+          cases hsp : sumSplit rest with
+          | none => rw [hsp] at hsh; exact nomatch hsh
+          | some q =>
+            obtain ⟨cs, cvR, mI, rP, rules⟩ := q
+            rw [hsp] at hsh; dsimp only at hsh
+            cases hcnt : nativeCounts? nP cvT cs mI rP with
+            | none => rw [hcnt] at hsh; exact nomatch hsh
+            | some pr =>
+              rw [hcnt] at hsh; dsimp only at hsh
+              split at hsh
+              · split at hsh <;> (
+                  obtain rfl := Option.some.inj hsh
+                  rcases List.mem_cons.mp hci with rfl | hrest
+                  · exact Or.inl rfl
+                  · rcases hSumSplitMem rest hsp ci hrest with h1 | h2
+                    · right; left
+                      obtain ⟨c, hc, hcn⟩ := List.mem_map.mp h1
+                      exact List.mem_map.mpr ⟨(c.1, c.2.2), List.mem_map.mpr ⟨c, hc, rfl⟩, hcn⟩
+                    · exact Or.inr (Or.inr h2))
+              · exact nomatch hsh
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+          exact nomatch hsh
+  have hPassTail : ∀ (q : NativePass .anon (Env .anon)) (isRec : Bool),
+      checkNativePassFast env p₀ isRec natOps = .ok (q, true) →
+      checkNativeTailFast env q natOps = .ok env' →
+      ∃ added, env' = ⟨added ++ env.consts⟩ ∧
+        (∀ ci ∈ block, env.find? ci.name = none) ∧
+        (∀ c ∈ added,
+          (c.name ∈ block.map ConstantInfo.name ∧
+            keyListContainsFO reservedBasisNames c.name = false ∧
+            keyIsProjFnShapeFO c.name = false) ∨
+          (∃ T ∈ block.map ConstantInfo.name,
+            keyListContainsFO reservedBasisNames T = false ∧
+            c.name = projTableName T ∧
+            (∃ tbl, c = .projInfo tbl) ∧
+            ∃ cT ∈ added, cT.name = T)) ∧
+        (∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → cv.name ∈ block.map ConstantInfo.name) := by
+    intro q isRec hpass htail
+    unfold checkNativePassFast at hpass
+    cases hind : checkSumIndFast env p₀.toInductiveShape isRec natOps with
+    | error _ => rw [hind] at hpass; exact nomatch hpass
+    | ok pr1 =>
+      obtain ⟨env₁, cvTa, p₁⟩ := pr1
+      rw [hind] at hpass; dsimp only at hpass
+      obtain ⟨he1, hnT, hpcvT, hpctors, hpcvR, hpnP, hrT, hpT, hFrT⟩ := checkSumIndFast_props hind
+      cases hct : checkSumCtorsFast (mkTrieOfEnv env₁) (mkTrieOfEnv env₁) _ _ _ _ _ _ _ cvTa natOps _ with
+      | error _ => rw [hct] at hpass; exact nomatch hpass
+      | ok pr2 =>
+        obtain ⟨ctorsA, sortss⟩ := pr2
+        rw [hct] at hpass; dsimp only at hpass
+        obtain ⟨hCtMem, hCtFr⟩ := checkSumCtorsFast_props _ hct
+        cases hcl : classifyFixKindsFast _ _ _ _ ctorsA with
+        | error _ => rw [hcl] at hpass; exact nomatch hpass
+        | ok kinds =>
+          rw [hcl] at hpass
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (SilentM.ok.inj hpass)
+          unfold checkNativeTailFast at htail; dsimp only at htail
+          split at htail; · exact nomatch htail
+          split at htail; · exact nomatch htail
+          split at htail; · exact nomatch htail
+          split at htail; · exact nomatch htail
+          split at htail; · exact nomatch htail
+          cases hrec : checkNativeRecFast (consSumCtors _ ctorsA env₁) _ cvTa ctorsA natOps with
+          | error _ => rw [hrec] at htail; exact nomatch htail
+          | ok pr3 =>
+            obtain ⟨cvRa, rhss⟩ := pr3
+            rw [hrec] at htail; dsimp only at htail
+            obtain ⟨hnR, hrR, hpR, hFrR2⟩ := checkNativeRecFast_props hrec
+            split at htail; · exact nomatch htail
+            obtain ⟨cxs, hcxsEq, hcxsMem⟩ := consSumCtors_append (p₀.complete p₁ |>.withKinds kinds).nP ctorsA env₁
+            have hCtInBlock : ∀ k ∈ p₀.ctors.map (fun q => q.1.name), k ∈ block.map ConstantInfo.name := by
+              intro k hk
+              obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hk
+              obtain ⟨_, hmem⟩ := hCmem c hc
+              exact List.mem_map.mpr ⟨_, hmem, rfl⟩
+            have hFrBlock : ∀ ci ∈ block, env.find? ci.name = none := by
+              intro ci hci
+              rcases hBlockMem ci hci with h1 | h2 | h3
+              · rw [h1]; exact hFrT
+              · obtain ⟨c, hc, hce⟩ := List.mem_map.mp h2
+                have hfr1 := hCtFr c (by simp only [NativeParts.complete, hpctors]; exact hc)
+                rw [mkTrieOfEnv_agree env₁ c.1.name, he1, Env.find?_cons] at hfr1
+                by_cases hEq : cvTa.name = c.1.name
+                · rw [hce.symm, ← hEq, hnT]; exact hFrT
+                · simp only [ConstantInfo.name, ConstantInfo.toConstantVal, hEq, ↓reduceIte] at hfr1
+                  rw [← hce]
+                  cases hf : env.find? c.1.name with
+                  | none => rfl
+                  | some _ => rw [hf] at hfr1; exact nomatch hfr1
+              · rw [h3]
+                have hR2 : (consSumCtors (p₀.complete p₁ |>.withKinds kinds).nP ctorsA env₁).find? p₀.cvR.name = none := by
+                  simpa [NativeParts.complete, NativeParts.withKinds, hpcvR, hpnP] using hFrR2
+                rw [hcxsEq] at hR2
+                cases hf : env.find? p₀.cvR.name with
+                | none => rfl
+                | some x =>
+                  have hSub : ∀ ys : List (ConstantInfo .anon),
+                      (⟨ys ++ env₁.consts⟩ : Env .anon).find? p₀.cvR.name = none →
+                      env₁.find? p₀.cvR.name = none := by
+                    intro ys hy
+                    induction ys with
+                    | nil => exact hy
+                    | cons y yr ih =>
+                      rw [List.cons_append, Env.find?_cons] at hy
+                      by_cases hyE : y.name = p₀.cvR.name
+                      · simp only [hyE, ↓reduceIte] at hy; exact nomatch hy
+                      · simp only [hyE, ↓reduceIte] at hy; exact ih hy
+                  have h1 := hSub cxs hR2
+                  rw [he1, Env.find?_cons] at h1
+                  by_cases hTR : cvTa.name = p₀.cvR.name
+                  · simp only [ConstantInfo.name, ConstantInfo.toConstantVal, hTR, ↓reduceIte] at h1
+                    exact nomatch h1
+                  · simp only [ConstantInfo.name, ConstantInfo.toConstantVal, hTR, ↓reduceIte] at h1
+                    rw [hf] at h1; exact nomatch h1
+            let p2 := (p₀.complete p₁).withKinds kinds
+            let indCi : ConstantInfo .anon := .indInfo cvTa (nativeCapsAtFO p₁ isRec)
+            let recCi : ConstantInfo .anon := .recInfo cvRa p2.majorIdx p2.rulePrefix
+              (sumRulesIdx (mkTrieOfEnv (consSumCtors p2.nP ctorsA env₁)) cvRa.name p2.nP p2.majorIdx p2.rulePrefix cvRa.type ctorsA rhss)
+            let baseAdded : List (ConstantInfo .anon) := recCi :: (cxs ++ [indCi])
+            have hBaseEq : (⟨recCi :: (consSumCtors p2.nP ctorsA env₁).consts⟩ : Env .anon) =
+                ⟨baseAdded ++ env.consts⟩ := by
+              rw [hcxsEq, he1]; simp only [baseAdded, indCi, recCi, List.cons_append, List.append_assoc, List.nil_append]
+            have hBaseMem : ∀ c ∈ baseAdded,
+                c.name ∈ block.map ConstantInfo.name ∧
+                keyListContainsFO reservedBasisNames c.name = false ∧
+                keyIsProjFnShapeFO c.name = false := by
+              intro c hc
+              rcases List.mem_cons.mp hc with rfl | hc1
+              · refine ⟨by dsimp [recCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnR]; simpa [NativeParts.complete, NativeParts.withKinds, hpcvR] using hRIn,
+                  by dsimp [recCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnR]; exact hrR,
+                  by dsimp [recCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnR]; exact hpR⟩
+              · rcases List.mem_append.mp hc1 with hc2 | hc3
+                · obtain ⟨q, hq, rfl⟩ := hcxsMem c hc2
+                  obtain ⟨hm, hr, hp⟩ := hCtMem q hq
+                  have hm' : q.1.name ∈ p₀.ctors.map (fun x => x.1.name) := by
+                    simpa [NativeParts.complete, hpctors] using hm
+                  exact ⟨hCtInBlock q.1.name hm', hr, hp⟩
+                · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc3
+                  subst hc3
+                  refine ⟨by dsimp [indCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnT]; exact hTIn,
+                    by dsimp [indCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnT]; exact hrT,
+                    by dsimp [indCi, ConstantInfo.name, ConstantInfo.toConstantVal]; rw [hnT]; exact hpT⟩
+            have hBaseInd : ∀ c ∈ baseAdded, ∀ cv caps, c = .indInfo cv caps → cv.name ∈ block.map ConstantInfo.name := by
+              intro c hc cv caps hEq
+              have ⟨hm, _, _⟩ := hBaseMem c hc
+              rw [hEq] at hm; exact hm
+            rcases checkNativeTableFast_props htail with rfl | ⟨tbl, hTblName, rfl⟩
+            · exact ⟨baseAdded, hBaseEq, hFrBlock, fun c hc => Or.inl (hBaseMem c hc), hBaseInd⟩
+            · refine ⟨.projInfo tbl :: baseAdded, ?_, hFrBlock, ?_, ?_⟩
+              · rw [hBaseEq]; rfl
+              · intro c hc
+                rcases List.mem_cons.mp hc with rfl | hInB
+                · right
+                  refine ⟨p₀.cvT.name, hTIn, hrT, ?_, ⟨tbl, rfl⟩, indCi, ?_, ?_⟩
+                  · change projTableName tbl.structName = projTableName p₀.cvT.name
+                    have hT2 : tbl.structName = p₀.cvT.name := by simpa [NativeParts.complete, NativeParts.withKinds, hpcvT] using hTblName
+                    rw [hT2]
+                  · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self))
+                  · dsimp only [indCi, ConstantInfo.name, ConstantInfo.toConstantVal]; exact hnT
+                · exact Or.inl (hBaseMem c hInB)
+              · intro c hc cv caps hEq
+                rcases List.mem_cons.mp hc with rfl | hInB
+                · exact nomatch hEq
+                · exact hBaseInd c hInB cv caps hEq
+  unfold checkNativeFast at h
+  split at h; · exact nomatch h
+  cases hp1 : checkNativePassFast env p₀ (nativeRawRecFO p₀) natOps with
+  | error _ => rw [hp1] at h; exact nomatch h
+  | ok r1 =>
+    obtain ⟨q1, s1⟩ := r1
+    rw [hp1] at h; dsimp only at h
+    cases s1 with
+    | true => simp only [↓reduceIte] at h; exact hPassTail q1 _ hp1 h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases hp2 : checkNativePassFast env p₀ (nativeIsRecFO q1.p.kinds) natOps with
+      | error _ => rw [hp2] at h; exact nomatch h
+      | ok r2 =>
+        obtain ⟨q2, s2⟩ := r2
+        rw [hp2] at h; dsimp only at h
+        cases s2 with
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+        | true => simp only [↓reduceIte] at h; exact hPassTail q2 _ hp2 h
+
+private theorem checkIndMembersFast_added_props {blockNames : List (Key .anon)}
+    {caps : IndCaps .anon} {natOps : Bool} :
+    ∀ (xs : List (ConstantInfo .anon)) (env env' : Env .anon),
+      checkIndMembersFast blockNames caps natOps env xs = .ok env' →
+      ∃ added, env' = ⟨added ++ env.consts⟩ ∧
+        (∀ x ∈ xs, env.find? x.name = none) ∧
+        (∀ c ∈ added,
+          c.name ∈ xs.map ConstantInfo.name ∧
+          keyListContainsFO reservedBasisNames c.name = false ∧
+          keyIsProjFnShapeFO c.name = false)
+  | [], env, env', h => by
+    unfold checkIndMembersFast at h
+    obtain rfl := SilentM.ok.inj h
+    exact ⟨[], rfl, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  | ci :: rest, env, env', h => by
+    unfold checkIndMembersFast at h
+    cases h1 : checkIndMemberFast blockNames caps env ci natOps with
+    | error _ => rw [h1] at h; exact nomatch h
+    | ok env1 =>
+      rw [h1] at h
+      obtain ⟨adR, hEqR, hFrR, hMemR⟩ := checkIndMembersFast_added_props rest env1 env' h
+      unfold checkIndMemberFast at h1
+      cases hmv : checkMemberValFast blockNames (mkTrieOfEnv env) ci.toConstantVal natOps with
+      | error _ => rw [hmv] at h1; exact nomatch h1
+      | ok cvA =>
+        rw [hmv] at h1; dsimp only at h1
+        have hCvProps : cvA.name = ci.name ∧ env.find? ci.name = none ∧
+            keyListContainsFO reservedBasisNames ci.name = false ∧
+            keyIsProjFnShapeFO ci.name = false := by
+          unfold checkMemberValFast at hmv
+          cases hcv : checkConstantValFast (mkTrieOfEnv env) ci.toConstantVal natOps with
+          | error _ => rw [hcv] at hmv; exact nomatch hmv
+          | ok cvA0 =>
+            rw [hcv] at hmv; dsimp only at hmv
+            obtain ⟨hn, hfr, hr, hp⟩ := checkConstantValFast_props hcv
+            have hEqA : cvA = cvA0 := by
+              split at hmv; · exact nomatch hmv
+              split at hmv; · exact nomatch hmv
+              split at hmv
+              · split at hmv
+                · exact (SilentM.ok.inj hmv).symm
+                · exact nomatch hmv
+              all_goals exact nomatch hmv
+            subst hEqA
+            have hEnvNone : env.find? ci.name = none := by
+              change (indexedFind? (mkTrieOfEnv env) 0 ci.name).isSome = false at hfr
+              rw [mkTrieOfEnv_agree env ci.name] at hfr
+              cases hf : env.find? ci.name with
+              | none => rfl
+              | some _ => rw [hf] at hfr; exact nomatch hfr
+            exact ⟨hn, hEnvNone, hr, hp⟩
+        obtain ⟨hnA, hFr0, hr0, hp0⟩ := hCvProps
+        have hStep1 : ∃ ci1, env1 = ⟨ci1 :: env.consts⟩ ∧ ci1.name = ci.name := by
+          cases ci with
+          | indInfo _ _ => obtain rfl := SilentM.ok.inj h1; exact ⟨_, rfl, hnA⟩
+          | ctorInfo _ _ _ => obtain rfl := SilentM.ok.inj h1; exact ⟨_, rfl, hnA⟩
+          | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | recInfo _ _ _ _ | projInfo _ => exact nomatch h1
+        obtain ⟨ci1, rfl, hci1Name⟩ := hStep1
+        refine ⟨adR ++ [ci1], ?_, ?_, ?_⟩
+        · rw [hEqR, List.append_assoc, List.singleton_append]
+        · intro x hx
+          rcases List.mem_cons.mp hx with rfl | hInR
+          · exact hFr0
+          · have h1' := hFrR x hInR
+            rw [Env.find?_cons] at h1'
+            by_cases hEq : ci1.name = x.name
+            · simp only [hEq, ↓reduceIte] at h1'; exact nomatch h1'
+            · simp only [hEq, ↓reduceIte] at h1'; exact h1'
+        · intro c hc
+          rcases List.mem_append.mp hc with hL | hR
+          · obtain ⟨hm, hr, hp⟩ := hMemR c hL
+            exact ⟨List.mem_cons_of_mem _ hm, hr, hp⟩
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hR
+            subst hR
+            exact ⟨by rw [hci1Name]; exact List.mem_cons_self, by rw [hci1Name]; exact hr0, by rw [hci1Name]; exact hp0⟩
+
+private theorem provisionRecsFast_props {blockNames : List (Key .anon)} {natOps : Bool} :
+    ∀ (recs : List (ConstantInfo .anon)) (env envSelf : Env .anon)
+      (checked : List (ConstantVal .anon × Nat × Nat × List (RecRule .anon))),
+      provisionRecsFast blockNames natOps env recs = .ok (envSelf, checked) →
+      (∀ r ∈ recs, env.find? r.name = none) ∧
+      (∀ item ∈ checked,
+        item.1.name ∈ recs.map ConstantInfo.name ∧
+        keyListContainsFO reservedBasisNames item.1.name = false ∧
+        keyIsProjFnShapeFO item.1.name = false)
+  | [], env, envSelf, checked, h => by
+    unfold provisionRecsFast at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+    exact ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  | ci :: rest, env, envSelf, checked, h => by
+    unfold provisionRecsFast at h
+    cases ci with
+    | recInfo cvR mI rP rules =>
+      dsimp only [ConstantInfo.toConstantVal] at h
+      cases hmv : checkMemberValFast blockNames (mkTrieOfEnv env) cvR natOps with
+      | error _ => rw [hmv] at h; exact nomatch h
+      | ok cvA =>
+        rw [hmv] at h; dsimp only at h
+        have hCvProps : cvA.name = cvR.name ∧ env.find? cvR.name = none ∧
+            keyListContainsFO reservedBasisNames cvR.name = false ∧
+            keyIsProjFnShapeFO cvR.name = false := by
+          unfold checkMemberValFast at hmv
+          cases hcv : checkConstantValFast (mkTrieOfEnv env) cvR natOps with
+          | error _ => rw [hcv] at hmv; exact nomatch hmv
+          | ok cvA0 =>
+            rw [hcv] at hmv; dsimp only at hmv
+            obtain ⟨hn, hfr, hr, hp⟩ := checkConstantValFast_props hcv
+            have hEqA : cvA = cvA0 := by
+              split at hmv; · exact nomatch hmv
+              split at hmv; · exact nomatch hmv
+              split at hmv
+              · split at hmv
+                · exact (SilentM.ok.inj hmv).symm
+                · exact nomatch hmv
+              all_goals exact nomatch hmv
+            subst hEqA
+            have hEnvNone : env.find? cvR.name = none := by
+              rw [mkTrieOfEnv_agree env cvR.name] at hfr
+              cases hf : env.find? cvR.name with
+              | none => rfl
+              | some _ => rw [hf] at hfr; exact nomatch hfr
+            exact ⟨hn, hEnvNone, hr, hp⟩
+        obtain ⟨hnA, hFr0, hr0, hp0⟩ := hCvProps
+        cases hrest : provisionRecsFast blockNames natOps ⟨.recInfo cvA mI rP [] :: env.consts⟩ rest with
+        | error _ => rw [hrest] at h; exact nomatch h
+        | ok pr =>
+          obtain ⟨envS, others⟩ := pr
+          rw [hrest] at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+          obtain ⟨hFrR, hMemR⟩ := provisionRecsFast_props rest _ envS others hrest
+          refine ⟨?_, ?_⟩
+          · intro r hr
+            rcases List.mem_cons.mp hr with rfl | hInR
+            · exact hFr0
+            · have h1 := hFrR r hInR
+              rw [Env.find?_cons] at h1
+              split at h1
+              · exact nomatch h1
+              · exact h1
+          · intro item hitem
+            rcases List.mem_cons.mp hitem with rfl | hInR
+            · exact ⟨by rw [hnA]; exact List.mem_cons_self, by rw [hnA]; exact hr0, by rw [hnA]; exact hp0⟩
+            · obtain ⟨hm, hr, hp⟩ := hMemR item hInR
+              exact ⟨List.mem_cons_of_mem _ hm, hr, hp⟩
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+      exact nomatch h
+
+private theorem installModeledRecsFast_added_props {trie₂ trieSelf : FinalTrie .anon}
+    {blockNames : List (Key .anon)} {natOps : Bool} :
+    ∀ (checked : List (ConstantVal .anon × Nat × Nat × List (RecRule .anon))) (acc env' : Env .anon),
+      installModeledRecsFast trie₂ trieSelf blockNames natOps acc checked = .ok env' →
+      ∃ added, env' = ⟨added ++ acc.consts⟩ ∧
+        ∀ c ∈ added, ∃ item ∈ checked, c.name = item.1.name
+  | [], acc, env', h => by
+    unfold installModeledRecsFast at h
+    obtain rfl := SilentM.ok.inj h
+    exact ⟨[], rfl, fun _ hm => nomatch hm⟩
+  | item :: rest, acc, env', h => by
+    unfold installModeledRecsFast at h
+    cases hio : checkIotaRulesFast trie₂ trieSelf blockNames item.1.name item.1.levelParams
+        item.1.type item.2.1 item.2.2.1 natOps 0 item.2.2.2 with
+    | error _ => rw [hio] at h; exact nomatch h
+    | ok rules' =>
+      rw [hio] at h
+      obtain ⟨adR, hEqR, hMemR⟩ := installModeledRecsFast_added_props rest _ env' h
+      refine ⟨adR ++ [.recInfo item.1 item.2.1 item.2.2.1 rules'], ?_, ?_⟩
+      · rw [hEqR, List.append_assoc, List.singleton_append]
+      · intro c hc
+        rcases List.mem_append.mp hc with hL | hR
+        · obtain ⟨it, hit, hEq⟩ := hMemR c hL
+          exact ⟨it, List.mem_cons_of_mem _ hit, hEq⟩
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hR
+          subst hR; exact ⟨item, List.mem_cons_self, rfl⟩
+
+/-- Modeled inductive checker added-slice characterization (zero `SetTheory`). -/
+private theorem checkModeledFO_added_props {env env' : Env .anon}
+    {block : List (ConstantInfo .anon)} {natOps : Bool}
+    (h : checkModeledFO env block natOps = .ok env') :
+    ∃ added, env' = ⟨added ++ env.consts⟩ ∧
+      (∀ ci ∈ block, env.find? ci.name = none) ∧
+      (∀ c ∈ added,
+        c.name ∈ block.map ConstantInfo.name ∧
+        keyListContainsFO reservedBasisNames c.name = false ∧
+        keyIsProjFnShapeFO c.name = false) := by
+  unfold checkModeledFO at h; dsimp only at h
+  split at h; · exact nomatch h
+  cases hm : checkIndMembersFast (mapConstNames block) {} natOps env (filterNonRecs block) with
+  | error _ => rw [hm] at h; exact nomatch h
+  | ok env₂ =>
+    rw [hm] at h
+    obtain ⟨ad1, hEq1, hFr1, hMem1⟩ := checkIndMembersFast_added_props (filterNonRecs block) env env₂ hm
+    have hSubNonRec : ∀ (blk : List (ConstantInfo .anon)) (x : ConstantInfo .anon),
+        x ∈ filterNonRecs blk → x ∈ blk := by
+      intro blk
+      induction blk with
+      | nil => intro x hx; exact nomatch hx
+      | cons y ys ih =>
+        intro x hx
+        cases y with
+        | recInfo _ _ _ _ => exact List.mem_cons_of_mem _ (ih x hx)
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+          rcases List.mem_cons.mp hx with rfl | h'
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (ih x h')
+    have hSubRec : ∀ (blk : List (ConstantInfo .anon)) (x : ConstantInfo .anon),
+        x ∈ filterRecs blk → x ∈ blk := by
+      intro blk
+      induction blk with
+      | nil => intro x hx; exact nomatch hx
+      | cons y ys ih =>
+        intro x hx
+        cases y with
+        | recInfo _ _ _ _ =>
+          rcases List.mem_cons.mp hx with rfl | h'
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (ih x h')
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+          exact List.mem_cons_of_mem _ (ih x hx)
+    have hPart : ∀ (blk : List (ConstantInfo .anon)) (x : ConstantInfo .anon),
+        x ∈ blk → x ∈ filterNonRecs blk ∨ x ∈ filterRecs blk := by
+      intro blk
+      induction blk with
+      | nil => intro x hx; exact nomatch hx
+      | cons y ys ih =>
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | htl
+        · cases x with
+          | recInfo _ _ _ _ => exact Or.inr List.mem_cons_self
+          | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+            exact Or.inl List.mem_cons_self
+        · rcases ih x htl with h1 | h2
+          · cases y with
+            | recInfo _ _ _ _ => exact Or.inl h1
+            | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+              exact Or.inl (List.mem_cons_of_mem _ h1)
+          · cases y with
+            | recInfo _ _ _ _ => exact Or.inr (List.mem_cons_of_mem _ h2)
+            | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+              exact Or.inr h2
+    have hEnvNoneOfAppend : ∀ (ys : List (ConstantInfo .anon)) (k : Key .anon),
+        (⟨ys ++ env.consts⟩ : Env .anon).find? k = none → env.find? k = none := by
+      intro ys
+      induction ys with
+      | nil => intro _ hk; exact hk
+      | cons a ar ih =>
+        intro k hk
+        rw [List.cons_append, Env.find?_cons] at hk
+        by_cases ha : a.name = k
+        · simp only [ha, ↓reduceIte] at hk; exact nomatch hk
+        · simp only [ha, ↓reduceIte] at hk; exact ih k hk
+    have hEnvNoneOfEnv2 : ∀ k, env₂.find? k = none → env.find? k = none := fun k hk =>
+      hEnvNoneOfAppend ad1 k (hEq1 ▸ hk)
+    unfold checkIndRecsFast at h
+    cases hrecList : filterRecs block with
+    | nil =>
+      rw [hrecList] at h
+      obtain rfl := SilentM.ok.inj h
+      refine ⟨ad1, hEq1, fun ci hci => ?_, fun c hc => ?_⟩
+      · rcases hPart block ci hci with h1 | h2
+        · exact hFr1 ci h1
+        · rw [hrecList] at h2; exact nomatch h2
+      · obtain ⟨hm1, hr1, hp1⟩ := hMem1 c hc
+        obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm1
+        exact ⟨List.mem_map.mpr ⟨x, hSubNonRec block x hx, hxn⟩, hr1, hp1⟩
+    | cons r0 rs =>
+      rw [hrecList] at h; dsimp only at h
+      split at h; · exact nomatch h
+      cases hpr : provisionRecsFast (mapConstNames block) natOps env₂ (r0 :: rs) with
+      | error _ => rw [hpr] at h; exact nomatch h
+      | ok pr =>
+        obtain ⟨envSelf, checked⟩ := pr
+        rw [hpr] at h
+        obtain ⟨hFr2, hChProps⟩ := provisionRecsFast_props (r0 :: rs) env₂ envSelf checked hpr
+        obtain ⟨ad2, hEq2, hMem2⟩ := installModeledRecsFast_added_props checked env₂ env' h
+        refine ⟨ad2 ++ ad1, ?_, fun ci hci => ?_, fun c hc => ?_⟩
+        · rw [hEq2, hEq1, List.append_assoc]
+        · rcases hPart block ci hci with h1 | h2
+          · exact hFr1 ci h1
+          · rw [hrecList] at h2
+            exact hEnvNoneOfEnv2 ci.name (hFr2 ci h2)
+        · rcases List.mem_append.mp hc with hL | hR
+          · obtain ⟨item, hitem, hcn⟩ := hMem2 c hL
+            obtain ⟨hm, hr, hp⟩ := hChProps item hitem
+            obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
+            have hxB : x ∈ block := hSubRec block x (hrecList ▸ hx)
+            exact ⟨by rw [hcn]; exact List.mem_map.mpr ⟨x, hxB, hxn⟩,
+              by rw [hcn]; exact hr, by rw [hcn]; exact hp⟩
+          · obtain ⟨hm1, hr1, hp1⟩ := hMem1 c hR
+            obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm1
+            exact ⟨List.mem_map.mpr ⟨x, hSubNonRec block x hx, hxn⟩, hr1, hp1⟩
+
+/-- Helper: `installBasisListFinal` prepends `xs.reverse` onto `env.consts`. -/
+private theorem installBasisListFinal_env_eq {trie : FinalTrie .anon} :
+    ∀ (xs : List (ConstantInfo .anon)) {limit limit1 : Nat} {env env1 : Env .anon},
+      installBasisListFinal trie (limit, env) xs = .ok (limit1, env1) →
+      env1 = ⟨xs.reverse ++ env.consts⟩
+  | [], _, _, _, _, h => by
+    unfold installBasisListFinal at h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h); rfl
+  | ci :: rest, limit, limit1, env, env1, h => by
+    unfold installBasisListFinal installBasisDeclFinal at h; dsimp only at h
+    cases hfr : (indexedFind? trie limit ci.name).isNone with
+    | false => simp only [hfr, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+    | true =>
+      simp only [hfr, ↓reduceIte] at h
+      cases hs : slotAdvance? trie limit ci with
+      | none => rw [hs] at h; exact nomatch h
+      | some l1 =>
+        rw [hs] at h; dsimp only at h
+        have hR := installBasisListFinal_env_eq rest h
+        rw [hR, List.reverse_cons, List.append_assoc, List.singleton_append]
+
+private theorem checkBasisDeclFinal_env_eq {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat}
+    {env env1 : Env .anon} {bk : BasisKind}
+    (h : checkBasisDeclFinal (ctx, limit, env) bk = .ok (ctx1, limit1, env1)) :
+    env1 = ⟨(bk.declsA (md := .anon)).reverse ++ env.consts⟩ := by
+  unfold checkBasisDeclFinal at h; dsimp only at h
+  cases hq : basisKindIsQuotFO bk with
+  | false =>
+    simp only [hq, Bool.false_eq_true, ↓reduceIte] at h
+    cases hi : installBasisListFinal ctx.trie (limit, env) bk.declsA with
+    | error _ => rw [hi] at h; exact nomatch h
+    | ok pr =>
+      obtain ⟨l1, e1⟩ := pr
+      rw [hi] at h
+      simp only [SilentM.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, _, rfl⟩ := h
+      exact installBasisListFinal_env_eq bk.declsA hi
+  | true =>
+    simp only [hq, ↓reduceIte] at h
+    cases heq : optIsEqAFO (indexedFind? ctx.trie limit eqName) with
+    | false => simp only [heq, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+    | true =>
+      simp only [heq, ↓reduceIte] at h
+      cases hi : installBasisListFinal ctx.trie (limit, env) bk.declsA with
+      | error _ => rw [hi] at h; exact nomatch h
+      | ok pr =>
+        obtain ⟨l1, e1⟩ := pr
+        rw [hi] at h
+        simp only [SilentM.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, _, rfl⟩ := h
+        exact installBasisListFinal_env_eq bk.declsA hi
+
+/-- **Exhaustive 4-way pure-kernel characterization of `addedSlice envLeaf env1` for EVERY
+accepted `checkDeclTrieFinal` step (zero `SetTheory`, universe-free).** -/
+inductive CheckDeclAddedCase (envLeaf env1 : Env .anon) (d : Declaration .anon) : Prop where
+  | noop (hEq : env1 = envLeaf)
+  | basis (bk : BasisKind)
+      (hEnv : env1 = ⟨(bk.declsA (md := .anon)).reverse ++ envLeaf.consts⟩)
+      (hDecl : d = .basisDecl bk ∨ (bk = .quotK ∧ ∃ cv, d = .quotDecl .type cv) ∨
+        ∃ block nP, d = .indDecl block nP ∧ basisPinHit block = some bk)
+  | singleton (cv : ConstantVal .anon) (ci : ConstantInfo .anon)
+      (hEnv : env1 = ⟨ci :: envLeaf.consts⟩)
+      (hName : ci.name = cv.name)
+      (hNotRes : keyListContainsFO reservedBasisNames cv.name = false)
+      (hNotAux : keyIsProjFnShapeFO cv.name = false)
+      (hFreshLeaf : envLeaf.find? cv.name = none)
+      (hNoInd : ∀ cv' caps, ci ≠ .indInfo cv' caps)
+      (hNoProj : ∀ tbl, ci ≠ .projInfo tbl)
+      (hDecl : (∃ val hint, d = .defnDecl cv val hint) ∨ (∃ val, d = .thmDecl cv val) ∨
+        (∃ val, d = .opaqueDecl cv val) ∨ d = .axiomDecl cv)
+  | nonBasisInd (block : List (ConstantInfo .anon)) (nP : Nat)
+      (hDecl : d = .indDecl block nP)
+      (hNoPin : basisPinHit block = none)
+      (hEnv : env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩)
+      (hFreshLeaf : ∀ ci ∈ block, envLeaf.find? ci.name = none)
+      (hAdded : ∀ c ∈ addedSlice envLeaf env1,
+        (c.name ∈ block.map ConstantInfo.name ∧
+          keyListContainsFO reservedBasisNames c.name = false ∧
+          keyIsProjFnShapeFO c.name = false) ∨
+        (∃ T ∈ block.map ConstantInfo.name,
+          keyListContainsFO reservedBasisNames T = false ∧
+          c.name = projTableName T ∧
+          (∃ tbl, c = .projInfo tbl) ∧
+          ∃ cT ∈ addedSlice envLeaf env1, cT.name = T))
+      (hIndMem : ∀ c ∈ addedSlice envLeaf env1, ∀ cv caps, c = .indInfo cv caps →
+        cv.name ∈ block.map ConstantInfo.name)
+
+theorem checkDeclTrieFinal_added_characterization
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {envLeaf env1 : Env .anon}
+    {d : Declaration .anon}
+    (hag : EnvAgree ctx.trie limit envLeaf)
+    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx1, limit1, env1)) :
+    CheckDeclAddedCase envLeaf env1 d := by
+  unfold checkDeclTrieFinal at hchk
+  cases hanc : declAnchorOkFO d with
+  | false => simp only [hanc, Bool.not_false, ↓reduceIte] at hchk; exact nomatch hchk
+  | true =>
+    simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hchk
+    have hLeafNone : ∀ k, (indexedFind? ctx.trie limit k).isSome = false → envLeaf.find? k = none := by
+      intro k hk
+      rw [hag k] at hk
+      cases hf : envLeaf.find? k with
+      | none => rfl
+      | some _ => rw [hf] at hk; exact nomatch hk
+    cases d with
+    | defnDecl cv value hint =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+      | error _ => rw [hcv] at hchk; exact nomatch hchk
+      | ok cvA =>
+        rw [hcv] at hchk; dsimp only at hchk
+        obtain ⟨hnA, hfrA, hrA, hpA⟩ := checkConstantValFinal_props hcv
+        cases hdv : checkDefnValFinal fuel pre ctx limit envLeaf cvA value hint with
+        | error _ => rw [hdv] at hchk; exact nomatch hchk
+        | ok res =>
+          obtain ⟨c0, l0, e0, v0⟩ := res
+          rw [hdv] at hchk; dsimp only at hchk
+          have he0 : e0 = ⟨.defnInfo cvA v0 hint :: envLeaf.consts⟩ := by
+            unfold checkDefnValFinal at hdv
+            split at hdv; · exact nomatch hdv
+            split at hdv; · exact nomatch hdv
+            split at hdv; · exact nomatch hdv
+            cases han : annotateFinal fuel ctx pre 0 value with
+            | error _ => rw [han] at hdv; exact nomatch hdv
+            | ok val' =>
+              rw [han] at hdv; dsimp only at hdv
+              split at hdv; · exact nomatch hdv
+              cases hinf : inferFinal fuel ctx 0 val' with
+              | error _ => rw [hinf] at hdv; exact nomatch hdv
+              | ok vty =>
+                rw [hinf] at hdv; dsimp only at hdv
+                cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+                | error _ => rw [hdeq] at hdv; exact nomatch hdv
+                | ok okB =>
+                  rw [hdeq] at hdv; dsimp only at hdv
+                  cases okB with
+                  | false => exact nomatch hdv
+                  | true =>
+                    dsimp only at hdv
+                    cases hsl : slotAdvance? ctx.trie limit (.defnInfo cvA val' hint) with
+                    | none => rw [hsl] at hdv; exact nomatch hdv
+                    | some l' =>
+                      rw [hsl] at hdv
+                      have hinj := SilentM.ok.inj hdv
+                      have hvEq : v0 = val' := (congrArg (fun x => x.2.2.2) hinj).symm
+                      have heEq : e0 = ⟨.defnInfo cvA val' hint :: envLeaf.consts⟩ :=
+                        (congrArg (fun x => x.2.2.1) hinj).symm
+                      rw [hvEq]; exact heEq
+          have hEnv1 : env1 = e0 := by
+            split at hchk; · exact nomatch hchk
+            split at hchk
+            · cases hce : checkDivModEvidenceFinal fuel pre ev ctx limit l0 cvA.name v0 with
+              | error _ => rw [hce] at hchk; exact nomatch hchk
+              | ok _ =>
+                rw [hce] at hchk
+                exact (congrArg (fun x => x.2.2) (SilentM.ok.inj hchk)).symm
+            · exact (congrArg (fun x => x.2.2) (SilentM.ok.inj hchk)).symm
+          exact .singleton cv (.defnInfo cvA v0 hint) (hEnv1.trans he0) hnA hrA hpA
+            (hLeafNone cv.name hfrA) (fun _ _ h0 => nomatch h0) (fun _ h0 => nomatch h0)
+            (Or.inl ⟨value, hint, rfl⟩)
+    | thmDecl cv value =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+      | error _ => rw [hcv] at hchk; exact nomatch hchk
+      | ok cvA =>
+        rw [hcv] at hchk; dsimp only at hchk
+        obtain ⟨hnA, hfrA, hrA, hpA⟩ := checkConstantValFinal_props hcv
+        unfold checkThmValFinal at hchk
+        cases hinfT : inferFinal fuel ctx 0 cvA.type with
+        | error _ => rw [hinfT] at hchk; exact nomatch hchk
+        | ok sty =>
+          rw [hinfT] at hchk; dsimp only at hchk
+          cases hens : ensureSortFinal fuel ctx 0 sty with
+          | error _ => rw [hens] at hchk; exact nomatch hchk
+          | ok u =>
+            rw [hens] at hchk; dsimp only at hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            cases han : annotateFinal fuel ctx pre 0 value with
+            | error _ => rw [han] at hchk; exact nomatch hchk
+            | ok val' =>
+              rw [han] at hchk; dsimp only at hchk
+              split at hchk; · exact nomatch hchk
+              cases hinfV : inferFinal fuel ctx 0 val' with
+              | error _ => rw [hinfV] at hchk; exact nomatch hchk
+              | ok vty =>
+                rw [hinfV] at hchk; dsimp only at hchk
+                cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+                | error _ => rw [hdeq] at hchk; exact nomatch hchk
+                | ok okB =>
+                  rw [hdeq] at hchk; dsimp only at hchk
+                  cases okB with
+                  | false => exact nomatch hchk
+                  | true =>
+                    dsimp only at hchk
+                    cases hsl : slotAdvance? ctx.trie limit (.thmInfo cvA val') with
+                    | none => rw [hsl] at hchk; exact nomatch hchk
+                    | some l' =>
+                      rw [hsl] at hchk
+                      obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+                      exact .singleton cv (.thmInfo cvA val') rfl hnA hrA hpA
+                        (hLeafNone cv.name hfrA) (fun _ _ h0 => nomatch h0) (fun _ h0 => nomatch h0)
+                        (Or.inr (Or.inl ⟨value, rfl⟩))
+    | opaqueDecl cv value =>
+      dsimp only at hchk
+      split at hchk
+      · split at hchk; swap; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at hchk; exact nomatch hchk
+        | ok _ =>
+          rw [hcv] at hchk
+          obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+          exact .noop rfl
+      · split at hchk; · exact nomatch hchk
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at hchk; exact nomatch hchk
+        | ok cvA =>
+          rw [hcv] at hchk; dsimp only at hchk
+          obtain ⟨hnA, hfrA, hrA, hpA⟩ := checkConstantValFinal_props hcv
+          unfold checkOpaqueValFinal at hchk
+          split at hchk; · exact nomatch hchk
+          split at hchk; · exact nomatch hchk
+          split at hchk; · exact nomatch hchk
+          cases han : annotateFinal fuel ctx pre 0 value with
+          | error _ => rw [han] at hchk; exact nomatch hchk
+          | ok val' =>
+            rw [han] at hchk; dsimp only at hchk
+            split at hchk; · exact nomatch hchk
+            cases hinfV : inferFinal fuel ctx 0 val' with
+            | error _ => rw [hinfV] at hchk; exact nomatch hchk
+            | ok vty =>
+              rw [hinfV] at hchk; dsimp only at hchk
+              cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+              | error _ => rw [hdeq] at hchk; exact nomatch hchk
+              | ok okB =>
+                rw [hdeq] at hchk; dsimp only at hchk
+                cases okB with
+                | false => exact nomatch hchk
+                | true =>
+                  dsimp only at hchk
+                  cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cvA) with
+                  | none => rw [hsl] at hchk; exact nomatch hchk
+                  | some l' =>
+                    rw [hsl] at hchk
+                    obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+                    exact .singleton cv (.axiomInfo cvA) rfl hnA hrA hpA
+                      (hLeafNone cv.name hfrA) (fun _ _ h0 => nomatch h0) (fun _ h0 => nomatch h0)
+                      (Or.inr (Or.inr (Or.inl ⟨value, rfl⟩)))
+    | axiomDecl cv =>
+      dsimp only at hchk
+      split at hchk
+      · split at hchk
+        · obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk); exact .noop rfl
+        · exact nomatch hchk
+      · split at hchk
+        · split at hchk
+          · split at hchk; · exact nomatch hchk
+            split at hchk
+            · cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+              | error _ => rw [hcv] at hchk; exact nomatch hchk
+              | ok _ => rw [hcv] at hchk; obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk); exact .noop rfl
+            · split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk); exact .noop rfl
+          · exact nomatch hchk
+        · split at hchk; · exact nomatch hchk
+          cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+          | error _ => rw [hcv] at hchk; exact nomatch hchk
+          | ok cvA =>
+            rw [hcv] at hchk; dsimp only at hchk
+            obtain ⟨hnA, hfrA, hrA, hpA⟩ := checkConstantValFinal_props hcv
+            split at hchk
+            · cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cvA) with
+              | none => rw [hsl] at hchk; exact nomatch hchk
+              | some l' =>
+                rw [hsl] at hchk
+                obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+                exact .singleton cv (.axiomInfo cvA) rfl hnA hrA hpA
+                  (hLeafNone cv.name hfrA) (fun _ _ h0 => nomatch h0) (fun _ h0 => nomatch h0)
+                  (Or.inr (Or.inr (Or.inr rfl)))
+            · split at hchk; · exact nomatch hchk
+              split at hchk
+              · obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk); exact .noop rfl
+              · exact nomatch hchk
+    | basisDecl bk =>
+      exact .basis bk (checkBasisDeclFinal_env_eq hchk) (Or.inl rfl)
+    | quotDecl k cv =>
+      dsimp only at hchk
+      split at hchk
+      · cases k with
+        | type =>
+          exact .basis .quotK (checkBasisDeclFinal_env_eq hchk) (Or.inr (Or.inl ⟨rfl, cv, rfl⟩))
+        | ctor | lift | ind | sound =>
+          obtain ⟨_, _, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+          exact .noop rfl
+      · exact nomatch hchk
+    | indDecl block nP =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hpin : basisPinHitFO block with
+      | some bk =>
+        rw [hpin] at hchk
+        have hpin' : basisPinHit block = some bk := by rwa [← basisPinHitFO_eq]
+        exact .basis bk (checkBasisDeclFinal_env_eq hchk) (Or.inr (Or.inr ⟨block, nP, rfl, hpin'⟩))
+      | none =>
+        rw [hpin] at hchk; dsimp only at hchk
+        have hpin' : basisPinHit block = none := by rwa [← basisPinHitFO_eq]
+        split at hchk
+        · have hFinish : ∀ (envP : Env .anon),
+              (if constantInfoListEqFO (envP.consts.drop (envP.consts.length - envLeaf.consts.length)) envLeaf.consts then
+                 if !addedNoBackAuxIdx ctx.trie limit (envP.consts.take (envP.consts.length - envLeaf.consts.length)) ||
+                     (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (envP.consts.take (envP.consts.length - envLeaf.consts.length))) then
+                   SilentM.error ()
+                 else
+                   match slotAdvanceRev? ctx.trie limit (envP.consts.take (envP.consts.length - envLeaf.consts.length)) with
+                   | some l1 =>
+                     if addedRecCtorsOkIdx ctx.trie l1 (envP.consts.take (envP.consts.length - envLeaf.consts.length)) then
+                       SilentM.ok (refreshFinalEnvCaps ctx l1, l1, envP)
+                     else SilentM.error ()
+                   | none => SilentM.error ()
+               else SilentM.error ()) = (SilentM.ok (ctx1, limit1, env1) : SilentM .anon _) →
+              env1 = envP := by
+            intro envP hc
+            split at hc; swap; · exact nomatch hc
+            split at hc; · exact nomatch hc
+            cases hs : slotAdvanceRev? ctx.trie limit (envP.consts.take (envP.consts.length - envLeaf.consts.length)) with
+            | none => rw [hs] at hc; exact nomatch hc
+            | some l1 =>
+              rw [hs] at hc
+              cases hrc : addedRecCtorsOkIdx ctx.trie l1 (envP.consts.take (envP.consts.length - envLeaf.consts.length)) with
+              | false => simp only [hrc, Bool.false_eq_true, ↓reduceIte] at hc; exact nomatch hc
+              | true =>
+                simp only [hrc, ↓reduceIte] at hc
+                exact (congrArg (fun x => x.2.2) (SilentM.ok.inj hc)).symm
+          cases hnp : nativeParts?FO nP block with
+          | none =>
+            rw [hnp] at hchk; dsimp only at hchk
+            cases hres : checkModeledFO envLeaf block ctx.natOps with
+            | error _ => rw [hres] at hchk; exact nomatch hchk
+            | ok envP =>
+              rw [hres] at hchk
+              have hEq1 := hFinish envP hchk; subst hEq1
+              obtain ⟨ad, hadEq, hFr, hMem⟩ := checkModeledFO_added_props hres
+              have hSl : addedSlice envLeaf env1 = ad := by rw [hadEq, addedSlice_append]
+              rw [← hSl] at hadEq hMem
+              exact .nonBasisInd block nP rfl hpin' hadEq hFr
+                (fun c hc => Or.inl (hMem c hc))
+                (fun c hc cv caps hEq => by have h1 := (hMem c hc).1; rw [hEq] at h1; exact h1)
+          | some p₀ =>
+            rw [hnp] at hchk; dsimp only at hchk
+            cases hm : (indexedFind? ctx.trie limit (auxKey p₀.cvT.name .model)).isSome with
+            | true =>
+              simp only [hm, ↓reduceIte] at hchk
+              cases hres : checkModeledFO envLeaf block ctx.natOps with
+              | error _ => rw [hres] at hchk; exact nomatch hchk
+              | ok envP =>
+                rw [hres] at hchk
+                have hEq1 := hFinish envP hchk; subst hEq1
+                obtain ⟨ad, hadEq, hFr, hMem⟩ := checkModeledFO_added_props hres
+                have hSl : addedSlice envLeaf env1 = ad := by rw [hadEq, addedSlice_append]
+                rw [← hSl] at hadEq hMem
+                exact .nonBasisInd block nP rfl hpin' hadEq hFr
+                  (fun c hc => Or.inl (hMem c hc))
+                  (fun c hc cv caps hEq => by have h1 := (hMem c hc).1; rw [hEq] at h1; exact h1)
+            | false =>
+              simp only [hm, Bool.false_eq_true, ↓reduceIte] at hchk
+              cases hres : checkNativeFast envLeaf p₀ ctx.natOps with
+              | error _ => rw [hres] at hchk; exact nomatch hchk
+              | ok envP =>
+                rw [hres] at hchk
+                have hEq1 := hFinish envP hchk; subst hEq1
+                obtain ⟨ad, hadEq, hFr, hMem, hIndM⟩ := checkNativeFast_added_props hnp hres
+                have hSl : addedSlice envLeaf env1 = ad := by rw [hadEq, addedSlice_append]
+                rw [← hSl] at hadEq hMem hIndM
+                exact .nonBasisInd block nP rfl hpin' hadEq hFr hMem hIndM
+        · exact nomatch hchk
+
+/-- **Basis-family fresh step preserves `AuxOwnedByInd`, `BasisClosed`, `EnvExt`, and `EnvExtCoherent`.** -/
+theorem basis_fresh_preserves_invariants {envLeaf X : Env .anon} {bk : BasisKind}
+    (hx : EnvExtCoherent envLeaf X)
+    (hAux : AuxOwnedByInd X) (hBas : BasisClosed X)
+    (hAbsent : ∀ c ∈ (bk.declsA (md := .anon)), X.find? c.name = none) :
+    let added := (bk.declsA (md := .anon)).reverse
+    let X' : Env .anon := ⟨added ++ X.consts⟩
+    EnvExt X X' ∧
+    EnvExtCoherent ⟨added ++ envLeaf.consts⟩ X' ∧
+    AuxOwnedByInd X' ∧
+    BasisClosed X' := by
+  intro added X'
+  have hAddedMem : ∀ c ∈ added, c ∈ (bk.declsA (md := .anon)) := fun c hc => List.mem_reverse.mp hc
+  have hExt : EnvExt X X' :=
+    envExt_append_of_fresh_noBackTable
+      (fun c hc => hAbsent c (hAddedMem c hc))
+      (fun c hc T _ _ _ => basisKind_declsA_no_projTableName bk c (hAddedMem c hc) T)
+  have hCoh : EnvExtCoherent ⟨added ++ envLeaf.consts⟩ X' :=
+    hx.append_same (fun c hc cv caps hEq => by
+      have hNone := hBas.noProjTable bk c (hAddedMem c hc)
+      rw [hEq] at hNone; exact hNone)
+  have hAux' : AuxOwnedByInd X' := by
+    refine ⟨fun T hNone => ?_, fun T j => ?_, fun T c hc => ?_⟩
+    · have hXT : X.find? T = none := by
+        cases hf : X.find? T with
+        | none => rfl
+        | some c => rw [hExt.find hf] at hNone; exact nomatch hNone
+      rw [env_find?_append_eq_right (fun c hc => basisKind_declsA_no_projTableName bk c (hAddedMem c hc) T)]
+      exact hAux.projTable T hXT
+    · rw [env_find?_append_eq_right (fun c hc =>
+        ne_projFnName_of_keyIsProjFnShapeFO_false (basisKind_declsA_keyIsProjFnShapeFO_false bk c (hAddedMem c hc)) T j)]
+      exact hAux.noProjFn T j
+    · rw [env_find?_append_eq_right (fun a ha => basisKind_declsA_no_projTableName bk a (hAddedMem a ha) T)] at hc
+      exact hAux.onlyProj T c hc
+  have hBas' : BasisClosed X' := by
+    refine ⟨fun bk2 => ?_, fun bk2 c hc => ?_⟩
+    · by_cases hEq : bk2 = bk
+      · subst hEq; left
+        intro c hc
+        have hnd : (added.map ConstantInfo.name).Nodup := by
+          simp only [added, List.map_reverse, List.nodup_reverse]
+          exact basisKind_declsA_nodup bk2
+        exact env_find?_append_of_mem_left_nodup hnd (List.mem_reverse.mpr hc)
+      · rcases hBas.allOrNone bk2 with hIn | hOut
+        · left; intro c hc; exact hExt.find (hIn c hc)
+        · right; intro c hc
+          rw [env_find?_append_eq_right (fun a ha =>
+            basisKind_declsA_disjoint (Ne.symm hEq) a (hAddedMem a ha) c hc)]
+          exact hOut c hc
+    · rw [env_find?_append_eq_right (fun a ha =>
+        basisKind_declsA_no_projTableName bk a (hAddedMem a ha) c.name)]
+      exact hBas.noProjTable bk2 c hc
+  exact ⟨hExt, hCoh, hAux', hBas'⟩
+
+/-- **Automatic `OwnedDeclFreshMove1` + invariant preservation for EVERY fresh non-basis declaration**:
+under `AuxOwnedByInd X` and `BasisClosed X`, pure member-key freshness (`X.find? k = none`)
+AUTOMATICALLY discharges `OwnedDeclFreshMove1` (including `IndBlockFreshNonTwin` AND `hfreshPt`!)
+and preserves `EnvExt`, `EnvExtCoherent`, `AuxOwnedByInd`, and `BasisClosed`! -/
+theorem nonBasis_fresh_preserves_invariants
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {envLeaf env1 X : Env .anon}
+    {d : Declaration .anon}
+    (hag : EnvAgree ctx.trie limit envLeaf)
+    (hx : EnvExtCoherent envLeaf X)
+    (hAux : AuxOwnedByInd X) (hBas : BasisClosed X)
+    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx1, limit1, env1))
+    (hFreshNonBasis :
+      env1 ≠ envLeaf →
+      (∀ cv val hint, d = .defnDecl cv val hint → X.find? cv.name = none) ∧
+      (∀ cv val, d = .thmDecl cv val → X.find? cv.name = none) ∧
+      (∀ cv val, d = .opaqueDecl cv val → X.find? cv.name = none) ∧
+      (∀ cv, d = .axiomDecl cv → X.find? cv.name = none) ∧
+      (∀ block nP, d = .indDecl block nP → basisPinHit block = none → ∀ ci ∈ block, X.find? ci.name = none)) :
+    (env1 = envLeaf ∧ CoherentAdded envLeaf X (addedSlice envLeaf env1)) ∨
+    (∃ bk : BasisKind, addedSlice envLeaf env1 = (bk.declsA (md := .anon)).reverse ∧
+      CoherentAdded envLeaf X (addedSlice envLeaf env1)) ∨
+    (OwnedDeclFreshMove1 X d (addedSlice envLeaf env1) ∧
+     EnvExt X ⟨addedSlice envLeaf env1 ++ X.consts⟩ ∧
+     EnvExtCoherent env1 ⟨addedSlice envLeaf env1 ++ X.consts⟩ ∧
+     AuxOwnedByInd ⟨addedSlice envLeaf env1 ++ X.consts⟩ ∧
+     BasisClosed ⟨addedSlice envLeaf env1 ++ X.consts⟩) := by
+  rcases checkDeclTrieFinal_added_characterization hag hchk with
+    ⟨rfl⟩
+    | ⟨bk, hEnv, hDecl⟩
+    | ⟨cv, ci, hEnv, hName, hNotRes, hNotAux, _, hNoInd, hNoProj, hDecl⟩
+    | ⟨block, nP, hDecl, hNoPin, hEnv, _, hAdded, hIndMem⟩
+  · left
+    refine ⟨rfl, ?_⟩
+    rw [addedSlice_self]
+    exact ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  · have hSl : addedSlice envLeaf env1 = (bk.declsA (md := .anon)).reverse := by
+      rw [hEnv, addedSlice_append]
+    rcases hBas.allOrNone bk with hIn | hOut
+    · right; left
+      refine ⟨bk, hSl, ?_⟩
+      rw [hSl]
+      exact basisKind_declsA_coherentAdded bk hx hIn (hBas.noProjTable bk)
+    · right; right
+      obtain ⟨hExt, hCoh, hAux', hBas'⟩ := basis_fresh_preserves_invariants hx hAux hBas hOut
+      rw [← hEnv] at hCoh
+      rw [← hSl] at hExt hCoh hAux' hBas'
+      refine ⟨?_, hExt, hCoh, hAux', hBas'⟩
+      refine ⟨?_, ?_, ?_⟩
+      · rcases hDecl with rfl | ⟨rfl, cv, rfl⟩ | ⟨block, nP, rfl, hpin⟩
+        · exact hOut
+        · exact hOut
+        · unfold DeclFresh; dsimp only; rw [hpin]; exact hOut
+      · intro block nP hEq hNoPin
+        rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨b', n', rfl, hpin⟩
+        · exact nomatch hEq
+        · exact nomatch hEq
+        · cases hEq; rw [hpin] at hNoPin; exact nomatch hNoPin
+      · intro c hc cv' caps' hEq
+        rw [hSl] at hc
+        have hNone := hBas.noProjTable bk c (List.mem_reverse.mp hc)
+        rw [hEq] at hNone; exact hNone
+  · right; right
+    have hNe : env1 ≠ envLeaf := by
+      intro hEq
+      have hLen := congrArg (fun e : Env .anon => e.consts.length) (hEq.symm.trans hEnv)
+      simp only [List.length_cons] at hLen; omega
+    obtain ⟨hFD, hFT, hFO, hFA, _⟩ := hFreshNonBasis hNe
+    have hSl : addedSlice envLeaf env1 = [ci] := by
+      rw [hEnv]; exact addedSlice_append envLeaf [ci]
+    have hXNone : X.find? cv.name = none := by
+      rcases hDecl with ⟨val, hint, rfl⟩ | ⟨val, rfl⟩ | ⟨val, rfl⟩ | rfl
+      · exact hFD cv val hint rfl
+      · exact hFT cv val rfl
+      · exact hFO cv val rfl
+      · exact hFA cv rfl
+    have hFresh : OwnedDeclFreshMove1 X d [ci] := by
+      refine ⟨?_, ?_, ?_⟩
+      · rcases hDecl with ⟨val, hint, rfl⟩ | ⟨val, rfl⟩ | ⟨val, rfl⟩ | rfl
+        · exact hXNone
+        · exact hXNone
+        · exact hXNone
+        · intro _; exact hXNone
+      · intro block nP hEq _
+        rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> exact nomatch hEq
+      · intro c hc cv' caps' hEq
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc; exact absurd hEq (hNoInd cv' caps')
+    have hExt : EnvExt X ⟨[ci] ++ X.consts⟩ :=
+      envExt_append_of_fresh_noBackTable
+        (fun c hc => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc; rw [hName]; exact hXNone)
+        (fun c hc T _ _ _ => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
+          rw [hName]; exact ne_projTableName_of_keyIsProjFnShapeFO_false hNotAux T)
+    have hCoh : EnvExtCoherent env1 ⟨[ci] ++ X.consts⟩ := by
+      rw [hEnv]
+      exact hx.append_same (added := [ci]) (fun c hc cv' caps' hEq => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc; exact absurd hEq (hNoInd cv' caps'))
+    have hAux' : AuxOwnedByInd ⟨[ci] ++ X.consts⟩ := by
+      refine ⟨fun T hNone => ?_, fun T j => ?_, fun T c hc => ?_⟩
+      · have hXT : X.find? T = none := by
+          cases hf : X.find? T with
+          | none => rfl
+          | some c => rw [hExt.find hf] at hNone; exact nomatch hNone
+        rw [env_find?_append_eq_right (fun c hc => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
+          rw [hName]; exact ne_projTableName_of_keyIsProjFnShapeFO_false hNotAux T)]
+        exact hAux.projTable T hXT
+      · rw [env_find?_append_eq_right (fun c hc => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
+          rw [hName]; exact ne_projFnName_of_keyIsProjFnShapeFO_false hNotAux T j)]
+        exact hAux.noProjFn T j
+      · rw [env_find?_append_eq_right (fun a ha => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+          rw [hName]; exact ne_projTableName_of_keyIsProjFnShapeFO_false hNotAux T)] at hc
+        exact hAux.onlyProj T c hc
+    have hBas' : BasisClosed ⟨[ci] ++ X.consts⟩ := by
+      refine ⟨fun bk => ?_, fun bk b hb => ?_⟩
+      · rcases hBas.allOrNone bk with hIn | hOut
+        · left; intro b hb; exact hExt.find (hIn b hb)
+        · right; intro b hb
+          rw [env_find?_append_eq_right (fun c hc => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
+            rw [hName]; exact ne_basis_of_not_reserved hNotRes bk b hb)]
+          exact hOut b hb
+      · rw [env_find?_append_eq_right (fun c hc => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
+          rw [hName]; exact ne_projTableName_of_keyIsProjFnShapeFO_false hNotAux b.name)]
+        exact hBas.noProjTable bk b hb
+    rw [hSl]; exact ⟨hFresh, hExt, hCoh, hAux', hBas'⟩
+  · by_cases hEq : env1 = envLeaf
+    · left
+      refine ⟨hEq, ?_⟩
+      rw [hEq, addedSlice_self]
+      exact ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+    · right; right
+      obtain ⟨_, _, _, _, hFI⟩ := hFreshNonBasis hEq
+      subst hDecl
+      have hBlkNone : ∀ ci ∈ block, X.find? ci.name = none := hFI block nP rfl hNoPin
+      have hNameNone : ∀ k ∈ block.map ConstantInfo.name, X.find? k = none := by
+        intro k hk
+        obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hk
+        exact hBlkNone ci hci
+      have hFresh : OwnedDeclFreshMove1 X (.indDecl block nP) (addedSlice envLeaf env1) := by
+        refine ⟨by unfold DeclFresh; dsimp only; rw [hNoPin]; trivial, ?_, ?_⟩
+        · intro b' n' hEq0 _
+          cases hEq0
+          refine ⟨hBlkNone, fun ci hci _ => hAux.projTable ci.name (hBlkNone ci hci),
+            fun p₀ _ _ _ _ j _ => hAux.noProjFn p₀.cvT.name j⟩
+        · intro c hc cv caps hEq0
+          exact hAux.projTable cv.name (hNameNone cv.name (hIndMem c hc cv caps hEq0))
+      have hExt : EnvExt X ⟨addedSlice envLeaf env1 ++ X.consts⟩ :=
+        envExt_append_of_fresh_noBackTable
+          (fun c hc => by
+            rcases hAdded c hc with ⟨hm, _, _⟩ | ⟨T, hT, _, hPt, _⟩
+            · exact hNameNone c.name hm
+            · rw [hPt]; exact hAux.projTable T (hNameNone T hT))
+          (fun c hc T cv caps hT => by
+            rcases hAdded c hc with ⟨_, _, hna⟩ | ⟨T', hT', _, hPt, _⟩
+            · exact ne_projTableName_of_keyIsProjFnShapeFO_false hna T
+            · rw [hPt]
+              intro hEq0
+              have hEqT : T' = T := projTableName_inj hEq0
+              subst hEqT
+              have hn := hNameNone T' hT'
+              rw [hT] at hn; exact nomatch hn)
+      have hCoh : EnvExtCoherent env1 ⟨addedSlice envLeaf env1 ++ X.consts⟩ := by
+        have h1 := hx.append_same hFresh.2.2
+        rwa [← hEnv] at h1
+      have hAux' : AuxOwnedByInd ⟨addedSlice envLeaf env1 ++ X.consts⟩ := by
+        refine ⟨fun T hNone => ?_, fun T j => ?_, fun T c hc => ?_⟩
+        · have hXT : X.find? T = none := by
+            cases hf : X.find? T with
+            | none => rfl
+            | some c => rw [hExt.find hf] at hNone; exact nomatch hNone
+          rw [env_find?_append_eq_right]
+          · exact hAux.projTable T hXT
+          · intro c hc hEq0
+            rcases hAdded c hc with ⟨_, _, hna⟩ | ⟨T', _, _, hPt, _, cT, hcT, hcTn⟩
+            · exact ne_projTableName_of_keyIsProjFnShapeFO_false hna T hEq0
+            · have hEqT : T' = T := projTableName_inj (hPt.symm.trans hEq0)
+              subst hEqT
+              have hSome := env_find?_append_isSome_of_mem (X := X) hcT
+              rw [hcTn, hNone] at hSome; exact nomatch hSome
+        · rw [env_find?_append_eq_right]
+          · exact hAux.noProjFn T j
+          · intro c hc
+            rcases hAdded c hc with ⟨_, _, hna⟩ | ⟨T', _, _, hPt, _⟩
+            · exact ne_projFnName_of_keyIsProjFnShapeFO_false hna T j
+            · rw [hPt]; exact projTableName_ne_projFnName T' T j
+        · have hFindMem : ∀ (ys : List (ConstantInfo .anon)),
+              (⟨ys ++ X.consts⟩ : Env .anon).find? (projTableName T) = some c →
+              (c ∈ ys ∧ c.name = projTableName T) ∨ X.find? (projTableName T) = some c := by
+            intro ys hy
+            induction ys with
+            | nil => exact Or.inr hy
+            | cons y yr ihy =>
+              rw [List.cons_append, Env.find?_cons] at hy
+              split at hy
+              · rename_i hye
+                obtain rfl := Option.some.inj hy
+                exact Or.inl ⟨List.mem_cons_self, hye⟩
+              · rcases ihy hy with ⟨hm, hn⟩ | hR
+                · exact Or.inl ⟨List.mem_cons_of_mem _ hm, hn⟩
+                · exact Or.inr hR
+          rcases hFindMem (addedSlice envLeaf env1) hc with ⟨hcIn, hcN⟩ | hcOld
+          · rcases hAdded c hcIn with ⟨_, _, hna⟩ | ⟨_, _, _, _, hProj, _⟩
+            · exact absurd hcN (ne_projTableName_of_keyIsProjFnShapeFO_false hna T)
+            · exact hProj
+          · exact hAux.onlyProj T c hcOld
+      have hBas' : BasisClosed ⟨addedSlice envLeaf env1 ++ X.consts⟩ := by
+        refine ⟨fun bk => ?_, fun bk b hb => ?_⟩
+        · rcases hBas.allOrNone bk with hIn | hOut
+          · left; intro b hb; exact hExt.find (hIn b hb)
+          · right; intro b hb
+            rw [env_find?_append_eq_right]
+            · exact hOut b hb
+            · intro c hc
+              rcases hAdded c hc with ⟨_, hnr, _⟩ | ⟨T', _, _, hPt, _⟩
+              · exact ne_basis_of_not_reserved hnr bk b hb
+              · rw [hPt]; exact (basisKind_declsA_no_projTableName bk b hb T').symm
+        · rw [env_find?_append_eq_right]
+          · exact hBas.noProjTable bk b hb
+          · intro c hc
+            rcases hAdded c hc with ⟨_, _, hna⟩ | ⟨T', _, hnr, hPt, _⟩
+            · exact ne_projTableName_of_keyIsProjFnShapeFO_false hna b.name
+            · rw [hPt]
+              intro hEq0
+              have hEqT : T' = b.name := projTableName_inj hEq0
+              exact ne_basis_of_not_reserved hnr bk b hb hEqT
+      exact ⟨hFresh, hExt, hCoh, hAux', hBas'⟩
+
+/-- Every `checkDeclTrieFinal` step preserves `AuxOwnedByInd` and `BasisClosed`
+on the leaf environment itself (purely syntactic, zero `SetTheory`). -/
+private theorem checkDeclTrieFinal_self_auxOwned_basisClosed {fuel : Nat} {pre : Bool}
+    {ev : Evidences .anon}
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {env env1 : Env .anon} {d : Declaration .anon}
+    (hag : EnvAgree ctx.trie limit env)
+    (hAux : AuxOwnedByInd env) (hBas : BasisClosed env)
+    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx1, limit1, env1)) :
+    AuxOwnedByInd env1 ∧ BasisClosed env1 := by
+  have hFreshSelf :
+      env1 ≠ env →
+      (∀ cv val hint, d = .defnDecl cv val hint → env.find? cv.name = none) ∧
+      (∀ cv val, d = .thmDecl cv val → env.find? cv.name = none) ∧
+      (∀ cv val, d = .opaqueDecl cv val → env.find? cv.name = none) ∧
+      (∀ cv, d = .axiomDecl cv → env.find? cv.name = none) ∧
+      (∀ block nP, d = .indDecl block nP → basisPinHit block = none → ∀ ci ∈ block, env.find? ci.name = none) := by
+    intro hNe
+    rcases checkDeclTrieFinal_added_characterization hag hchk with
+      ⟨rfl⟩
+      | ⟨bk, _, hDecl⟩
+      | ⟨cv, _, _, _, _, _, hFrL, _, _, hDecl⟩
+      | ⟨block, nP, rfl, hNoPin, _, hFrL, _, _⟩
+    · exact absurd rfl hNe
+    · refine ⟨(fun _ _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+              (fun _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+              (fun _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+              (fun _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+              (fun b n h hnp => by
+                rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨b', n', rfl, hpin⟩
+                · exact nomatch h
+                · exact nomatch h
+                · cases h; rw [hpin] at hnp; exact nomatch hnp)⟩
+    · refine ⟨(fun cv' _ _ h => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h; exact hFrL),
+              (fun cv' _ h => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h; exact hFrL),
+              (fun cv' _ h => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h; exact hFrL),
+              (fun cv' h => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h; exact hFrL),
+              (fun _ _ h _ => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> exact nomatch h)⟩
+    · refine ⟨(fun _ _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ h => nomatch h),
+              (fun b n h _ => by cases h; exact hFrL)⟩
+  rcases nonBasis_fresh_preserves_invariants hag (EnvExtCoherent.refl env) hAux hBas hchk hFreshSelf with
+    ⟨rfl, _⟩ | ⟨bk, hSl, _⟩ | ⟨_, _, _, hAux', hBas'⟩
+  · exact ⟨hAux, hBas⟩
+  · -- Basis decl prepends `bk.declsA.reverse`: even if `bk` was already present, both invariants hold!
+    have hEnv1 : env1 = ⟨(bk.declsA (md := .anon)).reverse ++ env.consts⟩ := by
+      rcases checkDeclTrieFinal_added_characterization hag hchk with
+        ⟨rfl⟩ | ⟨bk', hEnv, _⟩ | ⟨_, ci, hEnv, _, _, _, _, _, _, _⟩ | ⟨_, _, _, _, hEnv, _, _, _⟩
+      · rw [addedSlice_self] at hSl
+        cases bk <;> simp [BasisKind.declsA] at hSl
+      · rw [hEnv, addedSlice_append] at hSl
+        rw [hEnv, hSl]
+      · have hSl1 : addedSlice env env1 = [ci] := by rw [hEnv]; exact addedSlice_append env [ci]
+        rw [hSl1] at hSl
+        cases bk <;> simp [BasisKind.declsA] at hSl
+      · rw [hEnv, hSl]
+    rw [hEnv1]
+    have hAddedMem : ∀ c ∈ (bk.declsA (md := .anon)).reverse, c ∈ (bk.declsA (md := .anon)) :=
+      fun c hc => List.mem_reverse.mp hc
+    refine ⟨⟨fun T hNone => ?_, fun T j => ?_, fun T c hc => ?_⟩, ⟨fun bk2 => ?_, fun bk2 c hc => ?_⟩⟩
+    · have hEnvT : env.find? T = none := by
+        cases hf : env.find? T with
+        | none => rfl
+        | some c =>
+          by_cases hIn : ∃ b ∈ (bk.declsA (md := .anon)).reverse, b.name = T
+          · obtain ⟨b, hb, rfl⟩ := hIn
+            have hS := env_find?_append_isSome_of_mem (X := env) hb
+            rw [hNone] at hS; exact nomatch hS
+          · rw [env_find?_append_eq_right (fun a ha hEq => hIn ⟨a, ha, hEq⟩), hf] at hNone
+            exact nomatch hNone
+      rw [env_find?_append_eq_right (fun c hc => basisKind_declsA_no_projTableName bk c (hAddedMem c hc) T)]
+      exact hAux.projTable T hEnvT
+    · rw [env_find?_append_eq_right (fun c hc =>
+        ne_projFnName_of_keyIsProjFnShapeFO_false (basisKind_declsA_keyIsProjFnShapeFO_false bk c (hAddedMem c hc)) T j)]
+      exact hAux.noProjFn T j
+    · rw [env_find?_append_eq_right (fun a ha => basisKind_declsA_no_projTableName bk a (hAddedMem a ha) T)] at hc
+      exact hAux.onlyProj T c hc
+    · by_cases hEq : bk2 = bk
+      · subst hEq; left
+        intro c hc
+        have hnd : (((bk2.declsA (md := .anon)).reverse).map ConstantInfo.name).Nodup := by
+          simp only [List.map_reverse, List.nodup_reverse]; exact basisKind_declsA_nodup bk2
+        exact env_find?_append_of_mem_left_nodup hnd (List.mem_reverse.mpr hc)
+      · rcases hBas.allOrNone bk2 with hIn | hOut
+        · left; intro c hc
+          rw [env_find?_append_eq_right (fun a ha => basisKind_declsA_disjoint (Ne.symm hEq) a (hAddedMem a ha) c hc)]
+          exact hIn c hc
+        · right; intro c hc
+          rw [env_find?_append_eq_right (fun a ha => basisKind_declsA_disjoint (Ne.symm hEq) a (hAddedMem a ha) c hc)]
+          exact hOut c hc
+    · rw [env_find?_append_eq_right (fun a ha => basisKind_declsA_no_projTableName bk a (hAddedMem a ha) c.name)]
+      exact hBas.noProjTable bk2 c hc
+  · have hEnv1 : env1 = ⟨addedSlice env env1 ++ env.consts⟩ := by
+      rcases checkDeclTrieFinal_added_characterization hag hchk with
+        ⟨rfl⟩ | ⟨bk, hEnv, _⟩ | ⟨_, ci, hEnv, _, _, _, _, _, _, _⟩ | ⟨_, _, _, _, hEnv, _, _, _⟩
+      · rw [addedSlice_self]; rfl
+      · rw [hEnv, addedSlice_append]
+      · have hSl1 : addedSlice env env1 = [ci] := by rw [hEnv]; exact addedSlice_append env [ci]
+        rw [hSl1]; exact hEnv
+      · exact hEnv
+    rw [← hEnv1] at hAux' hBas'
+    exact ⟨hAux', hBas'⟩
+
+/-- Every `checkDeclsTrieFinalLoop` run preserves `EnvAgree`, `StoreInv`, `RecCtorsResolved`,
+`NatOpGuardInv`, `AuxOwnedByInd`, and `BasisClosed` (100% universe-free, zero `SetTheory`!). -/
+private theorem checkDeclsTrieFinalLoop_universeFree_invariants {fuel : Nat} {pre : Bool}
+    {ev : Evidences .anon} :
+    ∀ (ds : List (Declaration .anon)) {ctx ctx' : FinalEnv .anon} {limit limit' : Nat}
+      {env env' : Env .anon},
+      FinalTrieInv ctx.trie →
+      ctx.trie.WF →
+      EnvAgree ctx.trie limit env →
+      NoLateAux ctx.trie limit' →
+      FinalCapsMatch ctx env →
+      StoreInv env →
+      RecCtorsResolved env →
+      NatOpGuardInv env →
+      ctx.prim = PrimEnable.none →
+      AuxOwnedByInd env →
+      BasisClosed env →
+      checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
+      ctx'.trie = ctx.trie ∧
+      ctx'.prim = PrimEnable.none ∧
+      EnvAgree ctx'.trie limit' env' ∧
+      StoreInv env' ∧
+      NatOpGuardInv env' ∧
+      AuxOwnedByInd env' ∧
+      BasisClosed env'
+  | [], ctx, ctx', limit, limit', env, env', _, _, hag, _, _, hS, _, hnop, hprim, hAux, hBas, h => by
+    unfold checkDeclsTrieFinalLoop at h
+    have ht := SilentM.ok.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : env = env' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨rfl, hprim, hag, hS, hnop, hAux, hBas⟩
+  | d :: rest, ctx, ctx', limit, limit', env, env', hinv, hwfT, hag, hnlaEnd, hcaps, hS, hrc,
+      hnop, hprim, hAux, hBas, h => by
+    unfold checkDeclsTrieFinalLoop at h
+    cases h1 : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
+    | error _ => rw [h1] at h; exact nomatch h
+    | ok st1 =>
+      obtain ⟨ctx1, limit1, env1⟩ := st1
+      rw [h1] at h
+      obtain ⟨ht1, _, hnla1⟩ := checkDeclTrieFinal_noLateAux hinv h1
+      have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+      have hwfT1 : ctx1.trie.WF := ht1 ▸ hwfT
+      obtain ⟨_, _, hnlaRest⟩ := checkDeclsTrieFinalLoop_noLateAux hinv1 h
+      have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 (ht1 ▸ hnlaRest (ht1.symm ▸ hnlaEnd))
+      have hPrimND : PrimEnableValidND ctx.prim env := by rw [hprim]; exact PrimEnableValidND.none env
+      obtain ⟨_, hp1, _, hag1, hcaps1, hrc1, _, hstep1⟩ :=
+        checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnlaLim0 hcaps hS.wf hrc hnop hPrimND h1
+      have hS1 : StoreInv env1 := by
+        rcases hstep1 with rfl | hrun
+        · exact hS
+        · exact declRunJ_preserves_storeInv_rulesJND hS hrun
+      have hnop1 : NatOpGuardInv env1 := by
+        rcases hstep1 with rfl | hrun
+        · exact hnop
+        · exact declRunJ_preserves_natOpGuardInv hnop hrun
+      obtain ⟨hAux1, hBas1⟩ := checkDeclTrieFinal_self_auxOwned_basisClosed hag hAux hBas h1
+      obtain ⟨htR, hpR, hagR, hSR, hnopR, hAuxR, hBasR⟩ :=
+        checkDeclsTrieFinalLoop_universeFree_invariants rest hinv1 hwfT1 (ht1.symm ▸ hag1)
+          (ht1.symm ▸ hnlaEnd) hcaps1 hS1 hrc1 hnop1 (hp1.trans hprim) hAux1 hBas1 h
+      exact ⟨htR.trans ht1, hpR, hagR, hSR, hnopR, hAuxR, hBasR⟩
+
+/-- **Universe-free `BindingLeafWitness` structural invariants (`bindingLeaf_universeFree_invariants`)**:
+extracts `AuxOwnedByInd resB.2`, `BasisClosed resB.2`, `NatOpGuardInv resB.2`, `StoreInv resB.2`,
+and `∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard resB.2 k = true` directly from
+`BindingLeafWitness` with ZERO `[SetTheory V]`! -/
+theorem bindingLeaf_universeFree_invariants
+    {pB : VerifyParams} {b : Address} {rtB : WRoleTable} {stB : LoadedEnv}
+    {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
+    {resB : FinalEnv .anon × Env .anon}
+    (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB) :
+    AuxOwnedByInd resB.2 ∧
+    BasisClosed resB.2 ∧
+    StoreInv resB.2 ∧
+    NatOpGuardInv resB.2 ∧
+    (∀ k, finalFind? resB.1.trie k = resB.2.find? k) ∧
+    (∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard resB.2 k = true) := by
+  rcases resB with ⟨ctxB, envB⟩
+  obtain ⟨_, _, _, _, hrun, ⟨_, _, hshFO⟩, _⟩ := hBindW
+  unfold runCertifiedKernelTrie at hrun
+  cases hp : planDeclsFinalFrom preB KeyTrie.empty Env.empty dsB with
+  | none => rw [hp] at hrun; exact nomatch hrun
+  | some planned =>
+    rw [hp] at hrun; dsimp only at hrun
+    cases hchk : checkDeclsTrieFinalWithFinal claimKernelFuel preB evB planned dsB with
+    | error _ => rw [hchk] at hrun; exact nomatch hrun
+    | ok res0 =>
+      rw [hchk] at hrun
+      obtain rfl := Option.some.inj hrun
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+      dsimp only at hchk
+      rw [addedRecCtorsOkIdx_empty_false_pg] at hchk
+      simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+      have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
+      have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
+      have hnat0 : (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) = true := rfl
+      have hctx0 : mkFinalEnvWith true (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hchk
+      cases hloop : checkDeclsTrieFinalLoop claimKernelFuel preB evB
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) dsB with
+      | error _ => simp only [hloop] at hchk; exact nomatch hchk
+      | ok stEnd =>
+        obtain ⟨ctxEnd, limitEnd, envEnd⟩ := stEnd
+        simp only [hloop] at hchk
+        by_cases hlen : Nat.beq limitEnd planned.length = true
+        · simp only [hlen, ↓reduceIte] at hchk
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+          have hLimEq : limitEnd = planned.length := (natBeq_eq_true limitEnd planned.length).mp hlen
+          have hinv0 : FinalTrieInv (mkFinalTrie planned) := mkFinalTrie_inv planned
+          have hwfT0 : (mkFinalTrie planned).WF := mkFinalTrie_wf planned
+          have hag0 : EnvAgree (mkFinalTrie planned) 0 Env.empty := mkFinalTrie_agree planned
+          have hnlaEnd : NoLateAux (mkFinalTrie planned) limitEnd :=
+            NoLateAux.of_bound (fun _ _ _ hf => hLimEq ▸ mkFinalTrie_bound planned hf)
+          have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
+            FinalCapsMatch.mkFinalEnv hag0
+          obtain ⟨htEq, _, hagEnd, hSEnd, hnopEnd, hAuxEnd, hBasEnd⟩ :=
+            checkDeclsTrieFinalLoop_universeFree_invariants dsB hinv0 hwfT0 hag0 hnlaEnd hcaps0
+              StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty rfl
+              auxOwnedByInd_empty basisClosed_empty hloop
+          have hFindEq : ∀ k, finalFind? ctxEnd.trie k = envEnd.find? k := fun k => by
+            rw [htEq] at hagEnd; rw [htEq]; exact finalFind?_eq_env_find?_of_bound hagEnd hLimEq k
+          have hNatAll : ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envEnd k = true := by
+            intro k hk
+            apply hnopEnd k hk
+            unfold checkBindingRoleShapesFO at hshFO
+            simp only [Bool.and_eq_true] at hshFO
+            have hAllOps := hshFO.1.1.1.1.1.2
+            unfold checkAllNatOpsStoredOkFO at hAllOps
+            simp only [Bool.and_eq_true] at hAllOps
+            have hStored : ∀ n, checkNatOpStoredOkFinalFO ctxEnd n = true → natOpStored envEnd n = true := by
+              intro n hn
+              unfold checkNatOpStoredOkFinalFO at hn
+              rw [hFindEq n] at hn
+              unfold natOpStored
+              cases hf : envEnd.find? n with
+              | none => rw [hf] at hn; exact nomatch hn
+              | some ci =>
+                rw [hf] at hn
+                cases ci with
+                | defnInfo _ _ _ => rfl
+                | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+                  exact nomatch hn
+            rcases hk with hOp | hDm
+            · simp only [natOpNames, List.mem_cons, List.not_mem_nil, or_false] at hOp
+              rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.1.1.1.1.1
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.1.2
+            · simp only [natDivModNames, List.mem_cons, List.not_mem_nil, or_false] at hDm
+              rcases hDm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+              · exact hStored _ hAllOps.1.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.1.2
+              · exact hStored _ hAllOps.1.1.1.2
+              · exact hStored _ hAllOps.1.1.2
+              · exact hStored _ hAllOps.1.2
+              · exact hStored _ hAllOps.2
+          exact ⟨hAuxEnd, hBasEnd, hSEnd, hnopEnd, hFindEq, hNatAll⟩
+        · simp only [hlen] at hchk; exact nomatch hchk
+
+end Move1ConstructiveDischarge
+
+
+/-! ### 8.6.3 Concrete Non-Circular Cross-Shard Predicates & Canonical F42 Pre-Annotation Discharge -/
+
+private theorem listAppendWorkItem_mkWorkItems (b : Bool) :
+    ∀ (xs ys : List DigestWords),
+      listAppendWorkItem (mkWorkItems b xs) (mkWorkItems b ys) = mkWorkItems b (xs ++ ys)
+  | [], _ => rfl
+  | _ :: xs, ys => congrArg (List.cons _) (listAppendWorkItem_mkWorkItems b xs ys)
+
+/-- Every `BindingLeafWitness` authenticates every loaded constant in `stB.consts` against
+`pB.index` (`ConstTrieAuthBoth pB.index stB.consts`). -/
+theorem bindingLeafWitness_constTrieAuthBoth
+    {pB : VerifyParams} {b : Address} {rtB : WRoleTable} {stB : LoadedEnv}
+    {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
+    {resB : FinalEnv .anon × Env .anon}
+    (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB) :
+    ConstTrieAuthBoth pB.index stB.consts := by
+  have hAllB := hBindW.2.1
+  have hCol := hBindW.2.2.1
+  rw [listAppendWorkItem_mkWorkItems] at hCol
+  have hNe : bindingAddrs rtB.bound ++ collectEvProofAddrs rtB.evidence ≠ [] := by
+    cases hb : rtB.bound with
+    | nil =>
+      unfold allRolesBoundB at hAllB
+      rw [hb] at hAllB
+      exact nomatch hAllB
+    | cons b0 bs =>
+      unfold bindingAddrs
+      exact List.cons_ne_nil _ _
+  exact (collectStoreFuel_from_empty_selfContained hNe hCol).1
+
+/-- Earlier owner `(stOwn, envOwn)` strictly preceding shard index `i` in the partition
+topological order: either the binding leaf `(stB, envB)` or an earlier shard `j < i`. -/
+def OwnerLeafBefore (stB : LoadedEnv) (envB : Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (i : Nat) (stOwn : LoadedEnv) (envOwn : Env .anon) : Prop :=
+  (stOwn = stB ∧ envOwn = envB) ∨
+  ∃ (j : Nat) (hj : j < execs.length), j < i ∧
+    stOwn = (execs[j]'hj).1 ∧ envOwn = (execs[j]'hj).2.2.2
+
+/-- Non-basis member-key disjointness of an owned declaration `d` against an owner env `env`.
+Basis declarations (`Nat`/`Eq`/`PUnit`/`Empty`/`False`/`Quot`) are unconditionally allowed
+(idempotent sharing is handled automatically via `BasisClosed`). -/
+def DeclNonBasisFreshIn (env : Env .anon) : Declaration .anon → Prop
+  | .defnDecl cv _ _ => env.find? cv.name = none
+  | .thmDecl cv _ => env.find? cv.name = none
+  | .opaqueDecl cv _ => env.find? cv.name = none
+  | .axiomDecl cv => env.find? cv.name = none
+  | .indDecl block _ => basisPinHit block = none → ∀ ci ∈ block, env.find? ci.name = none
+  | .basisDecl _ | .quotDecl _ _ => True
+
+/-- Non-hashed channel consistency (Channel 3 `hintTag` + Channel 7 `addrModelLookup`) on
+every wire address loaded by both `st₁` and `st₂`. -/
+def LoadedChannelsAgree (st₁ st₂ : LoadedEnv) : Prop :=
+  (∀ addr lc₁ lc₂,
+    constTrieLookup st₁.consts addr = some lc₁ →
+    constTrieLookup st₂.consts addr = some lc₂ →
+    lc₁.hintTag = lc₂.hintTag) ∧
+  (∀ addr,
+    (constTrieLookup st₁.consts addr).isSome = true →
+    (constTrieLookup st₂.consts addr).isSome = true →
+    addrModelLookup st₁.modelKeys addr = addrModelLookup st₂.modelKeys addr)
+
+/-- Partition-wide Channel-3 (`hintTag`) and Channel-7 (`modelKeys`) consistency on shared
+wire addresses (Channels 0/1/2/4/6 are content-addressed and unified by `¬ PartitionLoadedCollision`). -/
+def PartitionChannelConsistent (pBind : VerifyParams) (b : Address)
+    (shards : List ShardLeafInput) : Prop :=
+  ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+    (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
+    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
+    (∀ ex ∈ execs, LoadedChannelsAgree stB ex.1) ∧
+    (∀ ex₁ ∈ execs, ∀ ex₂ ∈ execs, LoadedChannelsAgree ex₁.1 ex₂.1)
+
+/-- Concrete, non-circular topological DAG closure at shard index `i` over `(stB, envB, execs)`
+(ZERO mention of any glued environment `X`, `CoherentAssumed`, `CoherentAdded`, `DeclsMove1Covered`,
+`StepsMove1Covered`, `ShardMove1Step`, `PartitionMove1DAG`, `AssumedBatchCoherentMove1`, or
+`OwnedDeclFreshMove1`):
+- Either shard `i` is `selfContained` (`buildDeclsFromLoaded` + `runCertifiedKernelTrie` +
+  `seedsStored`) and every non-basis owned declaration has member keys absent from `envB` and
+  from every earlier shard `j < i`;
+- Or shard `i` is `compositional` (`planInterleavedLoop` + `runInterleavedWith` + `seedsStored`),
+  every non-basis owned declaration has member keys absent from `OwnerLeafBefore`, and every
+  assumed step `StepPlanRecord.assumed` emitting `cis` from `(addr, acc)` satisfies:
+  1. leaf-local syntactic resolution (`ConstResolvesIn (installIdempSpec acc.env cis) c`);
+  2. leaf-local first-arrival structure table discipline (`c = .projInfo tbl → acc.env.find? tbl.structName = none`);
+  3. pure key-level DAG provenance (`∃ stOwn envOwn, OwnerLeafBefore ... ∧ (envOwn.find? c.name).isSome = true`);
+  4. pure key-level structure projection-table sync (ZERO `ProjTable.guards` equality!);
+  5. validator-5/11 `Nat` op dependency presence (100% VACUOUS on validators `3`/`10` where `allowNativePrims = false`). -/
+def ShardDagClosedAt (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (i : Fin execs.length) : Prop :=
+  let st := (execs[i.1]'i.2).1
+  let seeds := (execs[i.1]'i.2).2.1
+  let res := (execs[i.1]'i.2).2.2
+  (∃ ds ev preOk,
+    buildDeclsFromLoaded rtB blake3PureWords st = some (ds, ev, preOk) ∧
+    runCertifiedKernelTrie preOk ev ds = some res ∧
+    seedsStored rtB blake3PureWords st res.1.trie seeds = true ∧
+    ∀ d ∈ ds, ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
+      DeclNonBasisFreshIn envOwn d) ∨
+  (∃ allowNativePrims planned steps,
+    planInterleavedLoop rtB blake3PureWords st
+      (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+        natOps := true, natAssumed := allowNativePrims } [] st.order =
+      some (planned, steps) ∧
+    runInterleavedWith allowNativePrims rtB blake3PureWords st = some res ∧
+    seedsStored rtB blake3PureWords st res.1.trie seeds = true ∧
+    (allowNativePrims = true →
+      ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envB k = true) ∧
+    (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
+      ∀ d ∈ ds, ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
+        DeclNonBasisFreshIn envOwn d) ∧
+    (∀ acc0 acc1 cis,
+      StepPlanRecord rtB blake3PureWords st (.assumed cis) acc0 acc1 →
+      (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
+      (∀ c ∈ cis, ∀ tbl, c = .projInfo tbl → acc0.env.find? tbl.structName = none) ∧
+      (∀ c ∈ cis, ∃ stOwn envOwn,
+        OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+        (envOwn.find? c.name).isSome = true) ∧
+      (∀ c ∈ cis, ∀ cv caps, c = .indInfo cv caps →
+        ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
+          (envOwn.find? (projTableName cv.name)).isSome = true →
+          ((installIdempSpec acc0.env cis).find? (projTableName cv.name)).isSome = true) ∧
+      (acc0.natAssumed = true →
+        ∀ c ∈ cis, (c.name ∈ natOpNames ∨ c.name ∈ natDivModNames) →
+          natOpStored (installIdempSpec acc0.env cis) c.name = true →
+          let e1 := installIdempSpec acc0.env cis
+          (e1.find? natName).isSome = true ∧
+          (e1.find? natZeroName).isSome = true ∧
+          (e1.find? natSuccName).isSome = true ∧
+          (∀ n ∈ natOpDeps c.name, (e1.find? n).isSome = true) ∧
+          ((c.name = natBeqName ∨ c.name = natBleName ∨ c.name ∈ natDivModNames) →
+            (e1.find? boolTrueName).isSome = true ∧ (e1.find? boolFalseName).isSome = true))))
+
+/-- Unpacked DAG closure across all shards `i : Fin execs.length`. -/
+def ExecDagClosed (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))) : Prop :=
+  ∀ i : Fin execs.length, ShardDagClosedAt rtB stB envB execs i
+
+/-- Partition-wide topological DAG closure predicate (`PartitionDagClosed`), completely
+universe-free and non-circular. -/
+def PartitionDagClosed (pBind : VerifyParams) (b : Address)
+    (shards : List ShardLeafInput) : Prop :=
+  ∀ rtB stB dsB evB preB resB execs,
+    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
+    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
+    ExecDagClosed rtB stB resB.2 execs
+
+/-- Isolated cross-environment kernel evaluation agreement for non-basis assumed constants
+(`CrossEnvKernelEvalAgreeExec`):
+- ZERO obligation on empty assumed steps or basis packages (`Nat`/`Eq`/`PUnit`/`Empty`/`False`/`Quot`,
+  including `PUnit` prepended onto modeled-proj `.defn`s — all discharged automatically via `BasisClosed`);
+- ZERO obligation on `ProjTable.guards` of non-`Prop` structures (`ConstCoherent` ignores `guards`
+  when `resSort.evalOne ≠ 0 ∧ off = 1`);
+- ZERO obligation on theorem proof values (`ConstCoherent` erases `.thmInfo` proof values);
+- ZERO mention of any glued environment `X` or `CoherentAssumed`. -/
+def CrossEnvKernelEvalAgreeExec (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
+    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))) : Prop :=
+  ∀ (i : Fin execs.length) (allowNativePrims : Bool)
+    (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep),
+    let st := (execs[i.1]'i.2).1
+    planInterleavedLoop rtB blake3PureWords st
+      (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+        natOps := true, natAssumed := allowNativePrims } [] st.order =
+      some (planned, steps) →
+    ∀ acc0 acc1 cis,
+      StepPlanRecord rtB blake3PureWords st (.assumed cis) acc0 acc1 →
+      (∀ bk : BasisKind, cis ≠ bk.declsA) →
+      ∀ ci ∈ cis,
+        (∃ bk : BasisKind, ci ∈ (bk.declsA (md := .anon))) ∨
+        ∃ stOwn envOwn cOwn,
+          OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+          envOwn.find? ci.name = some cOwn ∧
+          ConstCoherent ci cOwn
+
+/-- Partition-wide isolated cross-environment evaluation agreement (`CrossEnvKernelEvalAgree`). -/
+def CrossEnvKernelEvalAgree (pBind : VerifyParams) (b : Address)
+    (shards : List ShardLeafInput) : Prop :=
+  ∀ rtB stB dsB evB preB resB execs,
+    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
+    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
+    CrossEnvKernelEvalAgreeExec rtB stB resB.2 execs
+
+/-! #### Constructive F42 (`checkOwnedPreSlotsAt`) + `pre=true` Canonical Pre-Annotation Discharge -/
+
+theorem checkPreSlotType_eq_of_true {postTrie : FinalTrie .anon} {selfKey : Key .anon}
+    {tyPre : Ix.Kernel.Expr .anon} {ci : ConstantInfo .anon}
+    (hChk : checkPreSlotType postTrie selfKey (.okPre tyPre) = true)
+    (hFind : indexedFind? postTrie 0 selfKey = some ci) :
+    (constantInfoToConstantValFO ci).type = zetaElimIfHasLet tyPre := by
+  unfold checkPreSlotType at hChk
+  rw [hFind] at hChk
+  exact beq_iff_eq.mp (by simpa only [exprEqFO_eq] using hChk)
+
+theorem checkPreSlotDefVal_eq_of_true {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {preTrie postTrie : FinalTrie .anon} {natOps : Bool}
+    {c : WConstant} {wd : WDef} {selfKey : Key .anon}
+    {valPre : Ix.Kernel.Expr .anon} {cvA : ConstantVal .anon} {valA : Ix.Kernel.Expr .anon}
+    {hint : ReducibilityHint}
+    (hChk : checkPreSlotDefVal rt hashWordsFn st preTrie postTrie natOps c wd selfKey (.okPre valPre) = true)
+    (hFind : indexedFind? postTrie 0 selfKey = some (.defnInfo cvA valA hint))
+    (hNotMod : isModeledProjDefn st c wd = false) :
+    valA = zetaElimIfHasLet valPre := by
+  unfold checkPreSlotDefVal at hChk
+  rw [hFind] at hChk; dsimp only at hChk
+  rw [hNotMod] at hChk
+  exact beq_iff_eq.mp (by simpa only [exprEqFO_eq] using hChk)
+
+theorem buildRefKeysTreeWith_eq_of_modelKeys_eq (rt : WRoleTable) (mk₁ mk₂ : AddrModelTrie)
+    (refs : List DigestWords)
+    (hEq : ∀ r ∈ refs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) :
+    buildRefKeysTreeWith rt mk₁ refs = buildRefKeysTreeWith rt mk₂ refs := by
+  have hEmpty : ∀ (rs : List DigestWords) (i : Nat) (acc : IdxKeyTree),
+      buildRefKeysTreeAux rt i acc rs = buildRefKeysTreeWithAux rt .empty i acc rs := by
+    intro rs
+    induction rs with
+    | nil => intro _ _; rfl
+    | cons r rest ih =>
+      intro i acc
+      unfold buildRefKeysTreeAux buildRefKeysTreeWithAux keyOfAddrWith
+      dsimp only [addrModelLookup]
+      exact ih (Nat.succ i) _
+  have hUnfold : ∀ (mk : AddrModelTrie),
+      buildRefKeysTreeWith rt mk refs = buildRefKeysTreeWithAux rt mk 0 .empty refs := by
+    intro mk
+    cases mk with
+    | empty => exact hEmpty refs 0 .empty
+    | leaf _ _ | branch _ _ _ | bucket _ => rfl
+  have hAux : ∀ (rs : List DigestWords) (i : Nat) (acc : IdxKeyTree),
+      (∀ r ∈ rs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) →
+      buildRefKeysTreeWithAux rt mk₁ i acc rs = buildRefKeysTreeWithAux rt mk₂ i acc rs := by
+    intro rs
+    induction rs with
+    | nil => intro _ _ _; rfl
+    | cons r rest ih =>
+      intro i acc hR
+      unfold buildRefKeysTreeWithAux
+      have hrEq : keyOfAddrWith rt mk₁ r = keyOfAddrWith rt mk₂ r := by
+        unfold keyOfAddrWith; rw [hR r List.mem_cons_self]
+      rw [hrEq]
+      exact ih (Nat.succ i) _ (fun x hx => hR x (List.mem_cons_of_mem _ hx))
+  rw [hUnfold mk₁, hUnfold mk₂]
+  exact hAux refs 0 .empty hEq
+
+/-- Under `¬ PartitionLoadedCollision`, any `.axio` or `d.kind = .defn` constant loaded in two
+authenticated stores of the partition has identical `WConstant` payload (`lc₁.c = lc₂.c`). -/
+theorem constTrieLookup_c_eq_of_noCollision
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    {p₁ p₂ : VerifyParams} {st₁ st₂ : LoadedEnv} {addr : DigestWords} {lc₁ lc₂ : LoadedConst}
+    (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
+    (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
+    (hAuth₁ : ConstTrieAuthBoth p₁.index st₁.consts) (hAuth₂ : ConstTrieAuthBoth p₂.index st₂.consts)
+    (hlk₁ : constTrieLookup st₁.consts addr = some lc₁)
+    (hlk₂ : constTrieLookup st₂.consts addr = some lc₂)
+    (hNotTO₁ : ∀ d, lc₁.c.info = .defn d → d.kind = .defn)
+    (hNotTO₂ : ∀ d, lc₂.c.info = .defn d → d.kind = .defn) :
+    lc₁.c = lc₂.c := by
+  obtain ⟨raw₁, pc₁, hr₁, hc₁, hp1⟩ := hAuth₁ addr lc₁ hlk₁
+  obtain ⟨raw₂, pc₂, hr₂, hc₂, hp2⟩ := hAuth₂ addr lc₂ hlk₂
+  have hRawEq : raw₁ = raw₂ :=
+    no_partitionLoadedCollision_readConst_eq hNoCol hp₁ hp₂ hok₁ hok₂ hr₁ hr₂
+  subst hRawEq
+  have hFull₁ : parseWConstantWithRefs raw₁ = some pc₁ := by
+    rcases hp1 with h | ⟨_, h⟩
+    · exact h
+    · exact parseWConstantAssumedWithRefs_of_not_thmOpaq h (fun d hd => hNotTO₁ d (by rw [hc₁]; exact hd))
+  have hFull₂ : parseWConstantWithRefs raw₁ = some pc₂ := by
+    rcases hp2 with h | ⟨_, h⟩
+    · exact h
+    · exact parseWConstantAssumedWithRefs_of_not_thmOpaq h (fun d hd => hNotTO₂ d (by rw [hc₂]; exact hd))
+  have hpcEq : pc₁ = pc₂ := Option.some.inj (hFull₁.symm.trans hFull₂)
+  rw [hc₁, hc₂, hpcEq]
+
+/-- Direct F42 extraction for a canonical pre-annotated `.defn` (`d.kind = .defn`,
+`wProjDefnTarget? = none`, `c.binders ≠ []`, non-modeled `addrModelLookup = none`):
+`checkOwnedPreSlotsAt = true` pins BOTH `cvA.type` and `valA` to `zetaElimIfHasLet` of the
+converted `.okPre` wire slots! -/
+theorem checkOwnedPreSlotsAt_defn_eq
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
+    {preTrie postTrie : FinalTrie .anon} {natOps : Bool} {addr : DigestWords}
+    {lc : LoadedConst} {wd : WDef} {tyPre valPre : Ix.Kernel.Expr .anon}
+    {cvA : ConstantVal .anon} {valA : Ix.Kernel.Expr .anon} {hint : ReducibilityHint}
+    (hChk : checkOwnedPreSlotsAt rt hashWordsFn st preTrie postTrie natOps addr = true)
+    (hlk : constTrieLookup st.consts addr = some lc)
+    (hBind : lc.c.binders ≠ [])
+    (hInfo : lc.c.info = .defn wd)
+    (hNoMod : addrModelLookup st.modelKeys addr = none)
+    (hNoProj : wProjDefnTarget? lc.c wd = none)
+    (hFind : indexedFind? postTrie 0 (keyOfAddr rt addr) = some (.defnInfo cvA valA hint))
+    (hTyp :
+      let selfKey := keyOfAddr rt addr
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree lc.c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys lc.c.refs
+          recurKeysTree := idxKeyInsert .empty 0 selfKey
+          univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+          blobs := st.blobs }
+      let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+      convertRootSlotCtx rctx 0 wd.typ = .okPre tyPre)
+    (hVal :
+      let selfKey := keyOfAddr rt addr
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree lc.c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys lc.c.refs
+          recurKeysTree := idxKeyInsert .empty 0 selfKey
+          univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+          blobs := st.blobs }
+      let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+      convertRootSlotCtx rctx 1 wd.value = .okPre valPre) :
+    cvA.type = zetaElimIfHasLet tyPre ∧ valA = zetaElimIfHasLet valPre := by
+  unfold checkOwnedPreSlotsAt at hChk
+  rw [hlk] at hChk; dsimp only at hChk
+  cases hb : lc.c.binders with
+  | nil => exact absurd hb hBind
+  | cons b0 bs =>
+    rw [hb] at hChk hTyp hVal; dsimp only at hChk hTyp hVal
+    rw [hInfo] at hChk; dsimp only at hChk
+    rw [hNoMod] at hChk; dsimp only at hChk
+    rw [hTyp, hVal, Bool.and_eq_true] at hChk
+    have hNotModProj : isModeledProjDefn st lc.c wd = false := by
+      unfold isModeledProjDefn; rw [hNoProj]
+    exact ⟨checkPreSlotType_eq_of_true hChk.1 hFind,
+           checkPreSlotDefVal_eq_of_true hChk.2 hFind hNotModProj⟩
+
+/-- Direct F42 extraction for a canonical pre-annotated `.axio` (`a.isUnsafe = false`,
+`isQuotSoundKey = false`, `c.binders ≠ []`). -/
+theorem checkOwnedPreSlotsAt_axio_eq
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
+    {preTrie postTrie : FinalTrie .anon} {natOps : Bool} {addr : DigestWords}
+    {lc : LoadedConst} {wa : WAxiom} {tyPre : Ix.Kernel.Expr .anon}
+    {cvA : ConstantVal .anon}
+    (hChk : checkOwnedPreSlotsAt rt hashWordsFn st preTrie postTrie natOps addr = true)
+    (hlk : constTrieLookup st.consts addr = some lc)
+    (hBind : lc.c.binders ≠ [])
+    (hInfo : lc.c.info = .axio wa)
+    (hSafe : wa.isUnsafe = false)
+    (hNoQS : isQuotSoundKey (keyOfAddrWith rt st.modelKeys addr) = false)
+    (hFind : indexedFind? postTrie 0 (keyOfAddrWith rt st.modelKeys addr) = some (.axiomInfo cvA))
+    (hTyp :
+      let selfKey := keyOfAddrWith rt st.modelKeys addr
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree lc.c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys lc.c.refs
+          recurKeysTree := idxKeyInsert .empty 0 selfKey
+          univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+          blobs := st.blobs }
+      let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+      convertRootSlotCtx rctx 0 wa.typ = .okPre tyPre) :
+    cvA.type = zetaElimIfHasLet tyPre := by
+  unfold checkOwnedPreSlotsAt at hChk
+  rw [hlk] at hChk; dsimp only at hChk
+  cases hb : lc.c.binders with
+  | nil => exact absurd hb hBind
+  | cons b0 bs =>
+    rw [hb] at hChk hTyp; dsimp only at hChk hTyp
+    rw [hInfo] at hChk; dsimp only at hChk
+    rw [hSafe] at hChk; dsimp only at hChk
+    rw [hNoQS] at hChk; dsimp only at hChk
+    rw [hTyp] at hChk
+    exact checkPreSlotType_eq_of_true hChk hFind
+
+/-- Canonical pre-annotated partition discipline (`PartitionCanonicalPreAnnot`):
+every non-basis assumed step `(addr, acc, cis)` in a compositional shard is either a basis package
+(handled unconditionally by `BasisClosed`) or a pre-annotated non-modeled `.defn` (`d.kind = .defn`,
+`wProjDefnTarget? = none`, `addrModelLookup = none`) whose earlier owner `(stOwn, envOwn)` in
+`OwnerLeafBefore` loaded `addr` (with consistent ref/blob environment) and verified it via F42
+`checkOwnedPreSlotsAt` (when `c.binders ≠ []`) or `preAnnotated = true` with `hasLetFO = false`.
+Under `VerifiedPartition` + `¬ PartitionLoadedCollision` + `PartitionChannelConsistent`, this
+constructively DISCHARGES `CrossEnvKernelEvalAgree` in full! -/
+def PartitionCanonicalPreAnnot (pBind : VerifyParams) (b : Address)
+    (shards : List ShardLeafInput) : Prop :=
+  ∀ rtB stB dsB evB preB resB execs,
+    BindingLeafWitness pBind b rtB stB dsB evB preB resB →
+    List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
+    ∀ (i : Fin execs.length) (allowNativePrims : Bool)
+      (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep),
+      let st := (execs[i.1]'i.2).1
+      planInterleavedLoop rtB blake3PureWords st
+        (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+        { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+          natOps := true, natAssumed := allowNativePrims } [] st.order =
+        some (planned, steps) →
+      ∀ addr emitted emitted' (acc0 : PlanAcc) cis,
+        addr ∈ st.order →
+        isAssumedStepNode blake3PureWords st addr = true →
+        stepAssumedAt rtB blake3PureWords st emitted addr acc0.trie acc0.natOps acc0.natAssumed =
+          some (emitted', cis) →
+        cis ≠ [] →
+        (∀ bk : BasisKind, cis ≠ bk.declsA) →
+        ∃ lc wd stOwn envOwn lcOwn tyPre valPre,
+          constTrieLookup st.consts addr = some lc ∧
+          lc.c.info = .defn wd ∧
+          wd.kind = .defn ∧
+          wProjDefnTarget? lc.c wd = none ∧
+          addrModelLookup st.modelKeys addr = none ∧
+          OwnerLeafBefore stB resB.2 execs i.1 stOwn envOwn ∧
+          constTrieLookup stOwn.consts addr = some lcOwn ∧
+          (∀ d', lcOwn.c.info = .defn d' → d'.kind = .defn) ∧
+          (∀ r ∈ lc.c.refs, (constTrieLookup st.consts r).isSome = true ∧
+                            (constTrieLookup stOwn.consts r).isSome = true) ∧
+          stOwn.blobs = st.blobs ∧
+          (let selfKey := keyOfAddr rtB addr
+           let conv : ConvCtx :=
+             { refsTree := buildIdxDigestTree lc.c.refs
+               refKeysTree := buildRefKeysTreeWith rtB st.modelKeys lc.c.refs
+               recurKeysTree := idxKeyInsert .empty 0 selfKey
+               univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+               blobs := st.blobs }
+           let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+           convertRootSlotCtx rctx 0 wd.typ = .okPre tyPre ∧
+           convertRootSlotCtx rctx 1 wd.value = .okPre valPre) ∧
+          ((∃ preTrie postTrie natOps cvOwn valOwn,
+              lc.c.binders ≠ [] ∧
+              checkOwnedPreSlotsAt rtB blake3PureWords stOwn preTrie postTrie natOps addr = true ∧
+              indexedFind? postTrie 0 (keyOfAddr rtB addr) =
+                some (.defnInfo cvOwn valOwn (hintOfTag lcOwn.hintTag)) ∧
+              envOwn.find? (keyOfAddr rtB addr) =
+                some (.defnInfo cvOwn valOwn (hintOfTag lcOwn.hintTag)) ∧
+              cvOwn.name = keyOfAddr rtB addr ∧
+              cvOwn.levelParams = levelParamsRange wd.lvls) ∨
+           (hasLetFO tyPre = false ∧ hasLetFO valPre = false ∧
+              envOwn.find? (keyOfAddr rtB addr) =
+                some (.defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, tyPre⟩
+                  valPre (hintOfTag lcOwn.hintTag))))
+
+/-- **Constructive F42 + BLAKE3 + Channel-Consistency Discharge of `CrossEnvKernelEvalAgree`**:
+on any canonical pre-annotated partition with no loaded BLAKE3 collision and consistent Channels 3/7,
+`CrossEnvKernelEvalAgree` is PROVED constructively (ZERO evaluation oracle)! -/
+theorem crossEnvKernelEvalAgree_of_canonical
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    CrossEnvKernelEvalAgree pBind b shards := by
+  intro rtB stB dsB evB preB resB execs hBindW hF2
+  obtain ⟨hChanB, hChanS⟩ := hChan rtB stB dsB evB preB resB execs hBindW hF2
+  obtain ⟨hLen, hGet⟩ := forall₂_getElem hF2
+  have hAuthB : ConstTrieAuthBoth pBind.index stB.consts := bindingLeafWitness_constTrieAuthBoth hBindW
+  dsimp only [CrossEnvKernelEvalAgreeExec]
+  intro i allowNativePrims planned steps hplan acc0 acc1 cis hrec hNoBasis ci hci
+  cases hrec with
+  | @assumed addr emitted emitted' _ _ _ hmem his hstep hacc' =>
+    have hCisNe : cis ≠ [] := by intro h; rw [h] at hci; exact nomatch hci
+    obtain ⟨lc, wd, stOwn, envOwn, lcOwn, tyPre, valPre,
+      hlk, hInfo, hKind, hNoProj, hNoMod, hOwnBef, hlkOwn, hNotTOOwn, hRefsBoth, hBlobsEq,
+      ⟨hTyp, hVal⟩, hF42OrPre⟩ :=
+      hCanon rtB stB dsB evB preB resB execs hBindW hF2 i allowNativePrims planned steps hplan
+        addr emitted emitted' acc0 cis hmem his hstep hCisNe hNoBasis
+    have hiS : i.1 < shards.length := hLen.symm ▸ i.2
+    have hPrepI := hGet i.1 hiS i.2
+    have hSiMem : shards[i.1]'hiS ∈ shards := List.getElem_mem hiS
+    have hPiMem : (shards[i.1]'hiS).params ∈ pBind :: shards.map (·.params) :=
+      List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hSiMem, rfl⟩)
+    have hOkI : ParamsByteListOk (shards[i.1]'hiS).params :=
+      (hPart.shardsValid _ hSiMem).1
+    have hOwnAuthAndChan :
+        (∃ pOwn, pOwn ∈ pBind :: shards.map (·.params) ∧ ParamsByteListOk pOwn ∧
+          ConstTrieAuthBoth pOwn.index stOwn.consts) ∧
+        LoadedChannelsAgree stOwn (execs[i.1]'i.2).1 := by
+      rcases hOwnBef with ⟨rfl, rfl⟩ | ⟨j, hj, _, rfl, rfl⟩
+      · exact ⟨⟨pBind, List.mem_cons_self, hPart.bindOk, hAuthB⟩,
+               hChanB _ (List.getElem_mem i.2)⟩
+      · have hjS : j < shards.length := hLen.symm ▸ hj
+        have hPrepJ := hGet j hjS hj
+        have hSjMem : shards[j]'hjS ∈ shards := List.getElem_mem hjS
+        exact ⟨⟨(shards[j]'hjS).params,
+                List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hSjMem, rfl⟩),
+                (hPart.shardsValid _ hSjMem).1,
+                hPrepJ.2.1⟩,
+               hChanS _ (List.getElem_mem hj) _ (List.getElem_mem i.2)⟩
+    obtain ⟨⟨pOwn, hpOwnMem, hOkOwn, hAuthOwn⟩, hChOwnI⟩ := hOwnAuthAndChan
+    have hCEq : lc.c = lcOwn.c :=
+      constTrieLookup_c_eq_of_noCollision hNoCol hPiMem hpOwnMem hOkI hOkOwn
+        hPrepI.2.1 hAuthOwn hlk hlkOwn
+        (fun d hd => by rw [hInfo] at hd; cases hd; exact hKind) hNotTOOwn
+    have hHintEq : lcOwn.hintTag = lc.hintTag := hChOwnI.1 addr lcOwn lc hlkOwn hlk
+    have hModAddrEq : addrModelLookup stOwn.modelKeys addr = addrModelLookup (execs[i.1]'i.2).1.modelKeys addr :=
+      hChOwnI.2 addr (by rw [hlkOwn]; rfl) (by rw [hlk]; rfl)
+    have hNoModOwn : addrModelLookup stOwn.modelKeys addr = none := hModAddrEq.trans hNoMod
+    have hRefKeysEq :
+        buildRefKeysTreeWith rtB stOwn.modelKeys lc.c.refs =
+        buildRefKeysTreeWith rtB (execs[i.1]'i.2).1.modelKeys lc.c.refs :=
+      buildRefKeysTreeWith_eq_of_modelKeys_eq rtB stOwn.modelKeys (execs[i.1]'i.2).1.modelKeys lc.c.refs
+        (fun r hr => hChOwnI.2 r (hRefsBoth r hr).2 (hRefsBoth r hr).1)
+    have hCisEq : cis =
+        [.defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, zetaElimIfHasLet tyPre⟩
+          (zetaElimIfHasLet valPre) (hintOfTag lc.hintTag)] := by
+      unfold stepAssumedAt at hstep
+      rw [hlk] at hstep; dsimp only at hstep
+      cases hbad : (addrIsInertRole rtB addr || wConstIsUnsafe lc.c) with
+      | true => rw [hbad] at hstep; exact nomatch hstep
+      | false =>
+        rw [hbad] at hstep; dsimp only at hstep
+        rw [hInfo] at hstep; dsimp only at hstep
+        cases hb : buildAssumedSingletonCis rtB blake3PureWords (execs[i.1]'i.2).1 addr lc acc0.trie acc0.natOps with
+        | none => rw [hb] at hstep; exact nomatch hstep
+        | some cis0 =>
+          rw [hb] at hstep; dsimp only at hstep
+          cases hni : anyCiNeverInstalled cis0 with
+          | true => rw [hni] at hstep; exact nomatch hstep
+          | false =>
+            rw [hni] at hstep
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hstep)
+            unfold buildAssumedSingletonCis at hb; dsimp only at hb
+            have hKey : keyOfAddrWith rtB (execs[i.1]'i.2).1.modelKeys addr = keyOfAddr rtB addr := by
+              unfold keyOfAddrWith; rw [hNoMod]
+            rw [hKey, hInfo] at hb; dsimp only at hb
+            cases hres : keyListContainsFO reservedBasisNames (keyOfAddr rtB addr) with
+            | true => simp only [hres, ↓reduceIte] at hb; exact nomatch hb
+            | false =>
+              simp only [hres, Bool.false_eq_true, ↓reduceIte] at hb
+              cases hidx : indexedFind? acc0.trie 0 (keyOfAddr rtB addr) with
+              | some _ =>
+                rw [hidx] at hb; obtain rfl := Option.some.inj hb; exact absurd rfl hCisNe
+              | none =>
+                rw [hidx] at hb; dsimp only at hb
+                rw [hKind] at hb; dsimp only at hb
+                rw [hTyp, hVal] at hb
+                have hFinT : finalizeAssumedExpr acc0.trie (.okPre tyPre) acc0.natOps =
+                    some (zetaElimIfHasLet tyPre) := by
+                  unfold finalizeAssumedExpr zetaElimIfHasLet; dsimp only; cases hasLetFO tyPre <;> rfl
+                have hFinV : finalizeAssumedExpr acc0.trie (.okPre valPre) acc0.natOps =
+                    some (zetaElimIfHasLet valPre) := by
+                  unfold finalizeAssumedExpr zetaElimIfHasLet; dsimp only; cases hasLetFO valPre <;> rfl
+                have hTry : tryProjRewriteDefn rtB blake3PureWords (execs[i.1]'i.2).1 acc0.trie lc.c wd
+                    ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, zetaElimIfHasLet tyPre⟩ valPre acc0.natOps = none := by
+                  unfold tryProjRewriteDefn; rw [hNoProj]
+                rw [hFinT] at hb; dsimp only [RootConvRes.toExpr?] at hb
+                rw [hTry] at hb
+                rw [hNoProj] at hb; dsimp only [Option.isSome] at hb
+                rw [hFinV] at hb
+                exact (Option.some.inj hb).symm
+    rw [hCisEq] at hci
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+    subst hci
+    right
+    rcases hF42OrPre with ⟨preTrie, postTrie, natOpsOwn, cvOwn, valOwn, hBindNe, hF42, hPostFind, hEnvFind, hCvN, hCvL⟩ | ⟨hNoLetT, hNoLetV, hEnvFind⟩
+    · have hTypOwn :
+          let selfKey := keyOfAddr rtB addr
+          let conv : ConvCtx :=
+            { refsTree := buildIdxDigestTree lcOwn.c.refs
+              refKeysTree := buildRefKeysTreeWith rtB stOwn.modelKeys lcOwn.c.refs
+              recurKeysTree := idxKeyInsert .empty 0 selfKey
+              univsTree := buildIdxLevelTree (mapWUnivs lcOwn.c.univs)
+              blobs := stOwn.blobs }
+          let rctx := mkRootConvCtx conv lcOwn.c.binders false 0 lcOwn.c.sharing
+          convertRootSlotCtx rctx 0 wd.typ = .okPre tyPre := by
+        dsimp only
+        rw [← hCEq, hRefKeysEq, hBlobsEq]
+        exact hTyp
+      have hValOwn :
+          let selfKey := keyOfAddr rtB addr
+          let conv : ConvCtx :=
+            { refsTree := buildIdxDigestTree lcOwn.c.refs
+              refKeysTree := buildRefKeysTreeWith rtB stOwn.modelKeys lcOwn.c.refs
+              recurKeysTree := idxKeyInsert .empty 0 selfKey
+              univsTree := buildIdxLevelTree (mapWUnivs lcOwn.c.univs)
+              blobs := stOwn.blobs }
+          let rctx := mkRootConvCtx conv lcOwn.c.binders false 0 lcOwn.c.sharing
+          convertRootSlotCtx rctx 1 wd.value = .okPre valPre := by
+        dsimp only
+        rw [← hCEq, hRefKeysEq, hBlobsEq]
+        exact hVal
+      obtain ⟨hTyEq, hValEq⟩ := checkOwnedPreSlotsAt_defn_eq hF42 hlkOwn
+        (by rw [← hCEq]; exact hBindNe) (by rw [← hCEq]; exact hInfo) hNoModOwn
+        (by rw [← hCEq]; exact hNoProj) hPostFind hTypOwn hValOwn
+      refine ⟨stOwn, envOwn, .defnInfo cvOwn valOwn (hintOfTag lcOwn.hintTag), hOwnBef, hEnvFind, ?_⟩
+      have hCvEq : cvOwn = ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, zetaElimIfHasLet tyPre⟩ := by
+        cases cvOwn with
+        | mk nm lp ty =>
+          simp only at hCvN hCvL hTyEq
+          rw [hCvN, hCvL, hTyEq]
+      rw [hCvEq, hValEq, hHintEq]
+      exact ConstCoherent.refl _
+    · have hZT : zetaElimIfHasLet tyPre = tyPre := by unfold zetaElimIfHasLet; rw [hNoLetT]
+      have hZV : zetaElimIfHasLet valPre = valPre := by unfold zetaElimIfHasLet; rw [hNoLetV]
+      refine ⟨stOwn, envOwn,
+        .defnInfo ⟨keyOfAddr rtB addr, levelParamsRange wd.lvls, tyPre⟩ valPre (hintOfTag lcOwn.hintTag),
+        hOwnBef, hEnvFind, ?_⟩
+      rw [hZT, hZV, hHintEq]
+      exact ConstCoherent.refl _
+
+/-! ### 8.6.4 Inductive Constructive Discharge of `PartitionMove1DAG` & `PartitionMove1Closed` -/
+
+/-- Purely syntactic `EnvAgree` preservation for `installBasisListFinal`. -/
+private theorem installBasisListFinal_envAgree {trie : FinalTrie .anon} (hinv : FinalTrieInv trie) :
+    ∀ (xs : List (ConstantInfo .anon)) {limit limit1 : Nat} {env env1 : Env .anon},
+      EnvAgree trie limit env →
+      installBasisListFinal trie (limit, env) xs = .ok (limit1, env1) →
+      limit ≤ limit1 ∧ EnvAgree trie limit1 env1
+  | [], _, _, _, _, hag, h => by
+    unfold installBasisListFinal at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+    exact ⟨Nat.le_refl _, hag⟩
+  | ci :: rest, limit, limit1, env, env1, hag, h => by
+    unfold installBasisListFinal installBasisDeclFinal at h; dsimp only at h
+    cases hfr : (indexedFind? trie limit ci.name).isNone with
+    | false => simp only [hfr, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+    | true =>
+      simp only [hfr, ↓reduceIte] at h
+      cases hs : slotAdvance? trie limit ci with
+      | none => rw [hs] at h; exact nomatch h
+      | some l1 =>
+        rw [hs] at h; dsimp only at h
+        obtain ⟨hl1, hag1⟩ := hag.step_slot hinv hs
+        obtain ⟨hl2, hag2⟩ := installBasisListFinal_envAgree hinv rest hag1 h
+        exact ⟨Nat.le_trans (by omega) hl2, hag2⟩
+
+/-- Purely syntactic `trie` + `prim` + `EnvAgree` preservation for `checkDeclTrieFinal`
+(zero `FinalCapsMatch`, zero `RecCtorsResolved`, zero `PrimEnableValidND`, zero `SetTheory`!). -/
+private theorem checkBasisDeclFinal_trie_prim_agree {ctx ctx1 : FinalEnv .anon}
+    {limit limit1 : Nat} {env env1 : Env .anon} {bk : BasisKind}
+    (hinv : FinalTrieInv ctx.trie) (hag : EnvAgree ctx.trie limit env)
+    (h : checkBasisDeclFinal (ctx, limit, env) bk = .ok (ctx1, limit1, env1)) :
+    ctx1.trie = ctx.trie ∧ ctx1.prim = ctx.prim ∧ limit ≤ limit1 ∧ EnvAgree ctx.trie limit1 env1 := by
+  unfold checkBasisDeclFinal at h; dsimp only at h
+  cases hq : basisKindIsQuotFO bk with
+  | false =>
+    simp only [hq, Bool.false_eq_true, ↓reduceIte] at h
+    cases hi : installBasisListFinal ctx.trie (limit, env) bk.declsA with
+    | error _ => rw [hi] at h; exact nomatch h
+    | ok pr =>
+      obtain ⟨l1, e1⟩ := pr
+      rw [hi] at h
+      have hinj := SilentM.ok.inj h
+      have hc1 : refreshFinalEnvCaps ctx l1 = ctx1 := congrArg Prod.fst hinj
+      have hl1 : l1 = limit1 := congrArg (fun p => p.2.1) hinj
+      have he1 : e1 = env1 := congrArg (fun p => p.2.2) hinj
+      subst hc1; subst hl1; subst he1
+      obtain ⟨hle1, hag1⟩ := installBasisListFinal_envAgree hinv bk.declsA hag hi
+      exact ⟨refreshFinalEnvCaps_trie ctx l1, refreshFinalEnvCaps_prim ctx l1, hle1, hag1⟩
+  | true =>
+    simp only [hq, ↓reduceIte] at h
+    cases heq : optIsEqAFO (indexedFind? ctx.trie limit eqName) with
+    | false => simp only [heq, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
+    | true =>
+      simp only [heq, ↓reduceIte] at h
+      cases hi : installBasisListFinal ctx.trie (limit, env) bk.declsA with
+      | error _ => rw [hi] at h; exact nomatch h
+      | ok pr =>
+        obtain ⟨l1, e1⟩ := pr
+        rw [hi] at h
+        have hinj := SilentM.ok.inj h
+        have hc1 : refreshFinalEnvCaps ctx l1 = ctx1 := congrArg Prod.fst hinj
+        have hl1 : l1 = limit1 := congrArg (fun p => p.2.1) hinj
+        have he1 : e1 = env1 := congrArg (fun p => p.2.2) hinj
+        subst hc1; subst hl1; subst he1
+        obtain ⟨hle1, hag1⟩ := installBasisListFinal_envAgree hinv bk.declsA hag hi
+        exact ⟨refreshFinalEnvCaps_trie ctx l1, refreshFinalEnvCaps_prim ctx l1, hle1, hag1⟩
+
+/-- Purely syntactic `trie` + `prim` + `EnvAgree` preservation for `checkDeclTrieFinal`
+(zero `FinalCapsMatch`, zero `RecCtorsResolved`, zero `PrimEnableValidND`, zero `SetTheory`!). -/
+private theorem checkDeclTrieFinal_trie_prim_agree {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {env env1 : Env .anon} {d : Declaration .anon}
+    (hinv : FinalTrieInv ctx.trie)
+    (hag : EnvAgree ctx.trie limit env)
+    (hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx1, limit1, env1)) :
+    ctx1.trie = ctx.trie ∧ ctx1.prim = ctx.prim ∧ limit ≤ limit1 ∧ EnvAgree ctx.trie limit1 env1 := by
+  unfold checkDeclTrieFinal at hchk
+  cases hanc : declAnchorOkFO d with
+  | false => simp only [hanc, Bool.not_false, ↓reduceIte] at hchk; exact nomatch hchk
+  | true =>
+    simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hchk
+    cases d with
+    | defnDecl cv value hint =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+      | error _ => rw [hcv] at hchk; exact nomatch hchk
+      | ok cvA =>
+        rw [hcv] at hchk; dsimp only at hchk
+        cases hdv : checkDefnValFinal fuel pre ctx limit env cvA value hint with
+        | error _ => rw [hdv] at hchk; exact nomatch hchk
+        | ok res =>
+          obtain ⟨c0, l0, e0, v0⟩ := res
+          rw [hdv] at hchk; dsimp only at hchk
+          have hOutEq : (c0, l0, e0) = (ctx1, limit1, env1) := by
+            split at hchk; · exact nomatch hchk
+            split at hchk
+            · cases hce : checkDivModEvidenceFinal fuel pre ev ctx limit l0 cvA.name v0 with
+              | error _ => rw [hce] at hchk; exact nomatch hchk
+              | ok _ => rw [hce] at hchk; exact SilentM.ok.inj hchk
+            · exact SilentM.ok.inj hchk
+          have hcE : c0 = ctx1 := congrArg Prod.fst hOutEq
+          have hlE : l0 = limit1 := congrArg (fun p => p.2.1) hOutEq
+          have heE : e0 = env1 := congrArg (fun p => p.2.2) hOutEq
+          subst hcE; subst hlE; subst heE
+          unfold checkDefnValFinal at hdv
+          split at hdv; · exact nomatch hdv
+          split at hdv; · exact nomatch hdv
+          split at hdv; · exact nomatch hdv
+          cases han : annotateFinal fuel ctx pre 0 value with
+          | error _ => rw [han] at hdv; exact nomatch hdv
+          | ok val' =>
+            rw [han] at hdv; dsimp only at hdv
+            split at hdv; · exact nomatch hdv
+            cases hinf : inferFinal fuel ctx 0 val' with
+            | error _ => rw [hinf] at hdv; exact nomatch hdv
+            | ok vty =>
+              rw [hinf] at hdv; dsimp only at hdv
+              cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+              | error _ => rw [hdeq] at hdv; exact nomatch hdv
+              | ok okB =>
+                rw [hdeq] at hdv; dsimp only at hdv
+                cases okB with
+                | false => exact nomatch hdv
+                | true =>
+                  dsimp only at hdv
+                  cases hsl : slotAdvance? ctx.trie limit (.defnInfo cvA val' hint) with
+                  | none => rw [hsl] at hdv; exact nomatch hdv
+                  | some l' =>
+                    rw [hsl] at hdv
+                    have hinj := SilentM.ok.inj hdv
+                    have hc1 : refreshFinalEnvCaps ctx l' = c0 := congrArg Prod.fst hinj
+                    have hl1 : l' = l0 := congrArg (fun p => p.2.1) hinj
+                    have he1 : (⟨.defnInfo cvA val' hint :: env.consts⟩ : Env .anon) = e0 :=
+                      congrArg (fun p => p.2.2.1) hinj
+                    subst hc1; subst hl1; subst he1
+                    obtain ⟨hlEq, hag1⟩ := hag.step_slot hinv hsl
+                    exact ⟨refreshFinalEnvCaps_trie ctx l', refreshFinalEnvCaps_prim ctx l', by omega, hag1⟩
+    | thmDecl cv value =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+      | error _ => rw [hcv] at hchk; exact nomatch hchk
+      | ok cvA =>
+        rw [hcv] at hchk; dsimp only at hchk
+        unfold checkThmValFinal at hchk
+        cases hinfT : inferFinal fuel ctx 0 cvA.type with
+        | error _ => rw [hinfT] at hchk; exact nomatch hchk
+        | ok sty =>
+          rw [hinfT] at hchk; dsimp only at hchk
+          cases hens : ensureSortFinal fuel ctx 0 sty with
+          | error _ => rw [hens] at hchk; exact nomatch hchk
+          | ok u =>
+            rw [hens] at hchk; dsimp only at hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            split at hchk; · exact nomatch hchk
+            cases han : annotateFinal fuel ctx pre 0 value with
+            | error _ => rw [han] at hchk; exact nomatch hchk
+            | ok val' =>
+              rw [han] at hchk; dsimp only at hchk
+              split at hchk; · exact nomatch hchk
+              cases hinfV : inferFinal fuel ctx 0 val' with
+              | error _ => rw [hinfV] at hchk; exact nomatch hchk
+              | ok vty =>
+                rw [hinfV] at hchk; dsimp only at hchk
+                cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+                | error _ => rw [hdeq] at hchk; exact nomatch hchk
+                | ok okB =>
+                  rw [hdeq] at hchk; dsimp only at hchk
+                  cases okB with
+                  | false => exact nomatch hchk
+                  | true =>
+                    dsimp only at hchk
+                    cases hsl : slotAdvance? ctx.trie limit (.thmInfo cvA val') with
+                    | none => rw [hsl] at hchk; exact nomatch hchk
+                    | some l' =>
+                      rw [hsl] at hchk
+                      have hinj := SilentM.ok.inj hchk
+                      have hc1 : refreshFinalEnvCaps ctx l' = ctx1 := congrArg Prod.fst hinj
+                      have hl1 : l' = limit1 := congrArg (fun p => p.2.1) hinj
+                      have he1 : (⟨.thmInfo cvA val' :: env.consts⟩ : Env .anon) = env1 :=
+                        congrArg (fun p => p.2.2) hinj
+                      subst hc1; subst hl1; subst he1
+                      obtain ⟨hlEq, hag1⟩ := hag.step_slot hinv hsl
+                      exact ⟨refreshFinalEnvCaps_trie ctx l', refreshFinalEnvCaps_prim ctx l', by omega, hag1⟩
+    | opaqueDecl cv value =>
+      dsimp only at hchk
+      split at hchk
+      · split at hchk; swap; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        split at hchk; · exact nomatch hchk
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at hchk; exact nomatch hchk
+        | ok _ =>
+          rw [hcv] at hchk
+          have hinj := SilentM.ok.inj hchk
+          have hc1 : ctx = ctx1 := congrArg Prod.fst hinj
+          have hl1 : limit = limit1 := congrArg (fun p => p.2.1) hinj
+          have he1 : env = env1 := congrArg (fun p => p.2.2) hinj
+          subst hc1; subst hl1; subst he1
+          exact ⟨rfl, rfl, Nat.le_refl _, hag⟩
+      · split at hchk; · exact nomatch hchk
+        cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+        | error _ => rw [hcv] at hchk; exact nomatch hchk
+        | ok cvA =>
+          rw [hcv] at hchk; dsimp only at hchk
+          unfold checkOpaqueValFinal at hchk
+          split at hchk; · exact nomatch hchk
+          split at hchk; · exact nomatch hchk
+          split at hchk; · exact nomatch hchk
+          cases han : annotateFinal fuel ctx pre 0 value with
+          | error _ => rw [han] at hchk; exact nomatch hchk
+          | ok val' =>
+            rw [han] at hchk; dsimp only at hchk
+            split at hchk; · exact nomatch hchk
+            cases hinfV : inferFinal fuel ctx 0 val' with
+            | error _ => rw [hinfV] at hchk; exact nomatch hchk
+            | ok vty =>
+              rw [hinfV] at hchk; dsimp only at hchk
+              cases hdeq : isDefEqFinal fuel ctx 0 vty cvA.type with
+              | error _ => rw [hdeq] at hchk; exact nomatch hchk
+              | ok okB =>
+                rw [hdeq] at hchk; dsimp only at hchk
+                cases okB with
+                | false => exact nomatch hchk
+                | true =>
+                  dsimp only at hchk
+                  cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cvA) with
+                  | none => rw [hsl] at hchk; exact nomatch hchk
+                  | some l' =>
+                    rw [hsl] at hchk
+                    have hinj := SilentM.ok.inj hchk
+                    have hc1 : refreshFinalEnvCaps ctx l' = ctx1 := congrArg Prod.fst hinj
+                    have hl1 : l' = limit1 := congrArg (fun p => p.2.1) hinj
+                    have he1 : (⟨.axiomInfo cvA :: env.consts⟩ : Env .anon) = env1 :=
+                      congrArg (fun p => p.2.2) hinj
+                    subst hc1; subst hl1; subst he1
+                    obtain ⟨hlEq, hag1⟩ := hag.step_slot hinv hsl
+                    exact ⟨refreshFinalEnvCaps_trie ctx l', refreshFinalEnvCaps_prim ctx l', by omega, hag1⟩
+    | axiomDecl cv =>
+      dsimp only at hchk
+      have hSame : SilentM.ok (ctx, limit, env) = (SilentM.ok (ctx1, limit1, env1) : SilentM .anon _) →
+          ctx1.trie = ctx.trie ∧ ctx1.prim = ctx.prim ∧ limit ≤ limit1 ∧ EnvAgree ctx.trie limit1 env1 := by
+        intro hEq
+        have hinj := SilentM.ok.inj hEq
+        have hc1 : ctx = ctx1 := congrArg Prod.fst hinj
+        have hl1 : limit = limit1 := congrArg (fun p => p.2.1) hinj
+        have he1 : env = env1 := congrArg (fun p => p.2.2) hinj
+        subst hc1; subst hl1; subst he1
+        exact ⟨rfl, rfl, Nat.le_refl _, hag⟩
+      split at hchk
+      · split at hchk
+        · exact hSame hchk
+        · exact nomatch hchk
+      · split at hchk
+        · split at hchk
+          · split at hchk; · exact nomatch hchk
+            split at hchk
+            · cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+              | error _ => rw [hcv] at hchk; exact nomatch hchk
+              | ok _ => rw [hcv] at hchk; exact hSame hchk
+            · split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              split at hchk; · exact nomatch hchk
+              exact hSame hchk
+          · exact nomatch hchk
+        · split at hchk; · exact nomatch hchk
+          cases hcv : checkConstantValFinal fuel pre ctx limit cv with
+          | error _ => rw [hcv] at hchk; exact nomatch hchk
+          | ok cvA =>
+            rw [hcv] at hchk; dsimp only at hchk
+            split at hchk
+            · cases hsl : slotAdvance? ctx.trie limit (.axiomInfo cvA) with
+              | none => rw [hsl] at hchk; exact nomatch hchk
+              | some l' =>
+                rw [hsl] at hchk
+                have hinj := SilentM.ok.inj hchk
+                have hc1 : refreshFinalEnvCaps ctx l' = ctx1 := congrArg Prod.fst hinj
+                have hl1 : l' = limit1 := congrArg (fun p => p.2.1) hinj
+                have he1 : (⟨.axiomInfo cvA :: env.consts⟩ : Env .anon) = env1 :=
+                  congrArg (fun p => p.2.2) hinj
+                subst hc1; subst hl1; subst he1
+                obtain ⟨hlEq, hag1⟩ := hag.step_slot hinv hsl
+                exact ⟨refreshFinalEnvCaps_trie ctx l', refreshFinalEnvCaps_prim ctx l', by omega, hag1⟩
+            · split at hchk; · exact nomatch hchk
+              split at hchk
+              · exact hSame hchk
+              · exact nomatch hchk
+    | basisDecl bk =>
+      exact checkBasisDeclFinal_trie_prim_agree hinv hag hchk
+    | quotDecl k cv =>
+      dsimp only at hchk
+      split at hchk
+      · cases k with
+        | type =>
+          exact checkBasisDeclFinal_trie_prim_agree hinv hag hchk
+        | ctor | lift | ind | sound =>
+          have hinj := SilentM.ok.inj hchk
+          have hc1 : ctx = ctx1 := congrArg Prod.fst hinj
+          have hl1 : limit = limit1 := congrArg (fun p => p.2.1) hinj
+          have he1 : env = env1 := congrArg (fun p => p.2.2) hinj
+          subst hc1; subst hl1; subst he1
+          exact ⟨rfl, rfl, Nat.le_refl _, hag⟩
+      · exact nomatch hchk
+    | indDecl block nP =>
+      dsimp only at hchk
+      split at hchk; · exact nomatch hchk
+      cases hpin : basisPinHitFO block with
+      | some bk =>
+        rw [hpin] at hchk
+        exact checkBasisDeclFinal_trie_prim_agree hinv hag hchk
+      | none =>
+        rw [hpin] at hchk; dsimp only at hchk
+        split at hchk
+        · have hFinish : ∀ (envP : Env .anon),
+              (∃ ad, envP = ⟨ad ++ env.consts⟩) →
+              (if constantInfoListEqFO (envP.consts.drop (envP.consts.length - env.consts.length)) env.consts then
+                 if !addedNoBackAuxIdx ctx.trie limit (envP.consts.take (envP.consts.length - env.consts.length)) ||
+                     (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (envP.consts.take (envP.consts.length - env.consts.length))) then
+                   SilentM.error ()
+                 else
+                   match slotAdvanceRev? ctx.trie limit (envP.consts.take (envP.consts.length - env.consts.length)) with
+                   | some l1 =>
+                     if addedRecCtorsOkIdx ctx.trie l1 (envP.consts.take (envP.consts.length - env.consts.length)) then
+                       SilentM.ok (refreshFinalEnvCaps ctx l1, l1, envP)
+                     else SilentM.error ()
+                   | none => SilentM.error ()
+               else SilentM.error ()) = (SilentM.ok (ctx1, limit1, env1) : SilentM .anon _) →
+              ctx1.trie = ctx.trie ∧ ctx1.prim = ctx.prim ∧ limit ≤ limit1 ∧ EnvAgree ctx.trie limit1 env1 := by
+            intro envP ⟨ad, hEqP⟩ hc
+            split at hc; swap; · exact nomatch hc
+            split at hc; · exact nomatch hc
+            cases hs : slotAdvanceRev? ctx.trie limit (envP.consts.take (envP.consts.length - env.consts.length)) with
+            | none => rw [hs] at hc; exact nomatch hc
+            | some l1 =>
+              rw [hs] at hc
+              cases hrc : addedRecCtorsOkIdx ctx.trie l1 (envP.consts.take (envP.consts.length - env.consts.length)) with
+              | false => simp only [hrc, Bool.false_eq_true, ↓reduceIte] at hc; exact nomatch hc
+              | true =>
+                simp only [hrc, ↓reduceIte] at hc
+                have hinj := SilentM.ok.inj hc
+                have hc1 : refreshFinalEnvCaps ctx l1 = ctx1 := congrArg Prod.fst hinj
+                have hl1 : l1 = limit1 := congrArg (fun p => p.2.1) hinj
+                have he1 : envP = env1 := congrArg (fun p => p.2.2) hinj
+                subst hc1; subst hl1; subst he1
+                have hTakeEq : envP.consts.take (envP.consts.length - env.consts.length) = ad := by
+                  rw [hEqP]; exact addedSlice_append env ad
+                rw [hTakeEq] at hs
+                have hag1 : EnvAgree ctx.trie l1 envP := by
+                  have hA := hag.step_slots_rev hinv hs
+                  rwa [← hEqP] at hA
+                exact ⟨refreshFinalEnvCaps_trie ctx l1, refreshFinalEnvCaps_prim ctx l1,
+                  slotAdvanceList?_le hs, hag1⟩
+          cases hnp : nativeParts?FO nP block with
+          | none =>
+            rw [hnp] at hchk; dsimp only at hchk
+            cases hres : checkModeledFO env block ctx.natOps with
+            | error _ => rw [hres] at hchk; exact nomatch hchk
+            | ok envP =>
+              rw [hres] at hchk
+              obtain ⟨ad, hadEq, _, _⟩ := checkModeledFO_added_props hres
+              exact hFinish envP ⟨ad, hadEq⟩ hchk
+          | some p₀ =>
+            rw [hnp] at hchk; dsimp only at hchk
+            cases hm : (indexedFind? ctx.trie limit (auxKey p₀.cvT.name .model)).isSome with
+            | true =>
+              simp only [hm, ↓reduceIte] at hchk
+              cases hres : checkModeledFO env block ctx.natOps with
+              | error _ => rw [hres] at hchk; exact nomatch hchk
+              | ok envP =>
+                rw [hres] at hchk
+                obtain ⟨ad, hadEq, _, _⟩ := checkModeledFO_added_props hres
+                exact hFinish envP ⟨ad, hadEq⟩ hchk
+            | false =>
+              simp only [hm, Bool.false_eq_true, ↓reduceIte] at hchk
+              cases hres : checkNativeFast env p₀ ctx.natOps with
+              | error _ => rw [hres] at hchk; exact nomatch hchk
+              | ok envP =>
+                rw [hres] at hchk
+                obtain ⟨ad, hadEq, _, _, _⟩ := checkNativeFast_added_props hnp hres
+                exact hFinish envP ⟨ad, hadEq⟩ hchk
+        · exact nomatch hchk
+
+/-- Purely syntactic `trie` + `prim` + `EnvAgree` + `installIdempSpec` preservation for
+`advanceAssumedListFinal` (zero `FinalCapsMatch`, zero `RecCtorsResolved`). -/
+private theorem advanceAssumedListFinal_trie_prim_agree
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {env env1 : Env .anon}
+    {cis : List (ConstantInfo .anon)}
+    (hinv : FinalTrieInv ctx.trie)
+    (hag : EnvAgree ctx.trie limit env)
+    (hadv : advanceAssumedListFinal (ctx, limit, env) cis = some (ctx1, limit1, env1)) :
+    ctx1.trie = ctx.trie ∧ ctx1.prim = ctx.prim ∧ limit ≤ limit1 ∧
+    EnvAgree ctx.trie limit1 env1 ∧ env1 = installIdempSpec env cis := by
+  have hLoop : ∀ (xs : List (ConstantInfo .anon)) {l0 l l' : Nat} {e e' : Env .anon},
+      EnvAgree ctx.trie l e →
+      advanceAssumedIdempLoop ctx.trie l0 l e xs = some (l', e') →
+      l ≤ l' ∧ EnvAgree ctx.trie l' e' ∧ e' = installIdempSpec e xs := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro l0 l l' e e' hag0 hl
+      unfold advanceAssumedIdempLoop at hl
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hl)
+      exact ⟨Nat.le_refl _, hag0, rfl⟩
+    | cons ci rest ih =>
+      intro l0 l l' e e' hag0 hl
+      unfold advanceAssumedIdempLoop at hl
+      unfold installIdempSpec
+      cases hf : indexedFind? ctx.trie l ci.name with
+      | some c =>
+        rw [hf] at hl; dsimp only at hl
+        have heFind : e.find? ci.name = some c := (hag0 ci.name).symm.trans hf
+        rw [heFind]
+        exact ih hag0 hl
+      | none =>
+        rw [hf] at hl; dsimp only at hl
+        have heFind : e.find? ci.name = none := (hag0 ci.name).symm.trans hf
+        rw [heFind]
+        split at hl; swap; · exact nomatch hl
+        cases hs : slotAdvance? ctx.trie l ci with
+        | none => rw [hs] at hl; exact nomatch hl
+        | some l1 =>
+          rw [hs] at hl; dsimp only at hl
+          obtain ⟨hl1, hag1⟩ := hag0.step_slot hinv hs
+          obtain ⟨hle2, hag2, heq2⟩ := ih hag1 hl
+          exact ⟨Nat.le_trans (by omega) hle2, hag2, heq2⟩
+  have hPrim := advanceAssumedListFinal_prim hadv
+  unfold advanceAssumedListFinal at hadv; dsimp only at hadv
+  cases hl : advanceAssumedIdempLoop ctx.trie limit limit env cis with
+  | none => rw [hl] at hadv; exact nomatch hadv
+  | some pr =>
+    obtain ⟨l1, e1⟩ := pr
+    rw [hl] at hadv; dsimp only at hadv
+    split at hadv; swap; · exact nomatch hadv
+    have hinj := Option.some.inj hadv
+    have hlE : l1 = limit1 := congrArg (fun p => p.2.1) hinj
+    have heE : e1 = env1 := congrArg (fun p => p.2.2) hinj
+    have hcE : (let ctx1' := refreshFinalEnvCaps ctx l1
+        if !ctx.prim.natAssumed && listHasNatOpRoleFO cis then disableNatOpsFinalEnv ctx1' else ctx1') = ctx1 :=
+      congrArg Prod.fst hinj
+    subst hlE; subst heE
+    obtain ⟨hle1, hag1, heq1⟩ := hLoop cis hag hl
+    have ht1 : ctx1.trie = ctx.trie := by
+      rw [← hcE]
+      have hRt : (refreshFinalEnvCaps ctx l1).trie = ctx.trie := refreshFinalEnvCaps_trie ctx l1
+      have hDis : ∀ c : FinalEnv .anon, (disableNatOpsFinalEnv c).trie = c.trie := fun c => by
+        unfold disableNatOpsFinalEnv
+        cases c.caps with
+        | basic _ _ b => cases b <;> rfl
+        | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+      split
+      · dsimp only; rw [hDis]; exact hRt
+      · exact hRt
+    exact ⟨ht1, hPrim, hle1, hag1, heq1⟩
+
+/-- Intra-shard key origin invariant: every key present in the current glued environment `X_cur`
+came either from the pre-shard glued environment `X_start` or from the shard's leaf env `envLeaf`. -/
+private def IntraShardOrigin (X_start envLeaf X_cur : Env .anon) : Prop :=
+  ∀ k, (X_cur.find? k).isSome = true →
+    (X_start.find? k).isSome = true ∨ (envLeaf.find? k).isSome = true
+
+private theorem intraShardOrigin_init (X_start : Env .anon) :
+    IntraShardOrigin X_start Env.empty X_start :=
+  fun _ h => Or.inl h
+
+private theorem intraShardOrigin_mono_leaf {X_start envLeaf env1 X_cur : Env .anon}
+    (hOrig : IntraShardOrigin X_start envLeaf X_cur)
+    (hLeaf : ∀ k, (envLeaf.find? k).isSome = true → (env1.find? k).isSome = true) :
+    IntraShardOrigin X_start env1 X_cur := fun k hk => by
+  rcases hOrig k hk with h0 | hL
+  · exact Or.inl h0
+  · exact Or.inr (hLeaf k hL)
+
+private theorem intraShardOrigin_append {X_start envLeaf X_cur : Env .anon}
+    {added : List (ConstantInfo .anon)}
+    (hOrig : IntraShardOrigin X_start envLeaf X_cur) :
+    IntraShardOrigin X_start ⟨added ++ envLeaf.consts⟩ ⟨added ++ X_cur.consts⟩ := by
+  intro k hk
+  have hSplit : ∀ (ys : List (ConstantInfo .anon)) (e : Env .anon),
+      ((⟨ys ++ e.consts⟩ : Env .anon).find? k).isSome = true →
+      (∃ c ∈ ys, c.name = k) ∨ (e.find? k).isSome = true := by
+    intro ys e hy
+    induction ys with
+    | nil => exact Or.inr hy
+    | cons y yr ihy =>
+      rw [List.cons_append, Env.find?_cons] at hy
+      split at hy
+      · rename_i hEq; exact Or.inl ⟨y, List.mem_cons_self, hEq⟩
+      · rcases ihy hy with ⟨c, hc, hcn⟩ | hR
+        · exact Or.inl ⟨c, List.mem_cons_of_mem _ hc, hcn⟩
+        · exact Or.inr hR
+  rcases hSplit added X_cur hk with ⟨c, hc, hcn⟩ | hOld
+  · right
+    have hS := env_find?_append_isSome_of_mem (X := envLeaf) hc
+    rwa [hcn] at hS
+  · rcases hOrig k hOld with h0 | hL
+    · exact Or.inl h0
+    · right
+      by_cases hIn : ∃ c ∈ added, c.name = k
+      · obtain ⟨c, hc, hcn⟩ := hIn
+        have hS := env_find?_append_isSome_of_mem (X := envLeaf) hc
+        rwa [hcn] at hS
+      · rw [env_find?_append_eq_right (fun c hc hEq => hIn ⟨c, hc, hEq⟩)]
+        exact hL
+
+private theorem installIdempSpec_find?_mem_or_old :
+    ∀ (env : Env .anon) (cis : List (ConstantInfo .anon)) {k : Key .anon} {c : ConstantInfo .anon},
+      (installIdempSpec env cis).find? k = some c →
+      env.find? k = some c ∨ (c ∈ cis ∧ c.name = k)
+  | _, [], _, _, h => Or.inl h
+  | env, ci :: rest, k, c, h => by
+    unfold installIdempSpec at h
+    cases hf : env.find? ci.name with
+    | some _ =>
+      rw [hf] at h; dsimp only at h
+      rcases installIdempSpec_find?_mem_or_old env rest h with h0 | ⟨hm, hn⟩
+      · exact Or.inl h0
+      · exact Or.inr ⟨List.mem_cons_of_mem _ hm, hn⟩
+    | none =>
+      rw [hf] at h; dsimp only at h
+      rcases installIdempSpec_find?_mem_or_old ⟨ci :: env.consts⟩ rest h with h1 | ⟨hm, hn⟩
+      · rw [Env.find?_cons] at h1
+        split at h1
+        · rename_i hEq
+          obtain rfl := Option.some.inj h1
+          exact Or.inr ⟨List.mem_cons_self, hEq⟩
+        · exact Or.inl h1
+      · exact Or.inr ⟨List.mem_cons_of_mem _ hm, hn⟩
+
+private theorem constCoherent_projInfo_of_right {c : ConstantInfo .anon} {tbl : ProjTable .anon}
+    (h : ConstCoherent c (.projInfo tbl)) :
+    ∃ tbl', c = .projInfo tbl' ∧ tbl'.structName = tbl.structName := by
+  unfold ConstCoherent ConstantInfo.canonCoherent at h
+  cases c with
+  | projInfo tbl' =>
+    dsimp only at h
+    have hInj := ConstantInfo.projInfo.inj h
+    have hEq : tbl'.structName = tbl.structName := by
+      have hs := congrArg ProjTable.structName hInj
+      unfold ProjTable.canonNonPropGuards at hs
+      split at hs <;> split at hs <;> exact hs
+    exact ⟨tbl', rfl, hEq⟩
+  | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+    exact nomatch h
+
+/-- Constructive discharge of `AssumedBatchCoherentMove1` at one synchronized assumed step
+(`ExecStepSync.assumed`), wiring:
+- `basisKind_declsA_coherentAssumed` + `BasisClosed` for all basis families,
+- `CrossEnvKernelEvalAgreeExec` + `OwnerLeafBefore` + `ConstCoherent.trans` for non-basis constants,
+- automatic `tablesMatch` via `IntraShardOrigin` + `ShardDagClosedAt`,
+- automatic `noBackTable` via `AuxOwnedByInd.onlyProj`,
+- `stepAssumedAt_projHeads` unconditionally for `projHeads`,
+- `natOpGuard_ext` + `natOpGuard_of_envExtCoherent_deps` unconditionally for `natOpsWhenAssumed`! -/
+private theorem assumedBatchCoherentMove1_of_step
+    {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {i : Fin execs.length} {ev : Evidences .anon} {X_start X : Env .anon}
+    {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {envLeaf env1 : Env .anon}
+    {acc0 acc1 : PlanAcc} {cis : List (ConstantInfo .anon)}
+    (hOwnCoh : ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn → EnvExtCoherent envOwn X)
+    (hStartOrig : ∀ k, (X_start.find? k).isSome = true →
+      ∃ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧ (envOwn.find? k).isSome = true)
+    (hIntra : IntraShardOrigin X_start envLeaf X)
+    (hExtB : EnvExt envB X)
+    (hAux : AuxOwnedByInd X)
+    (hBas : BasisClosed X)
+    (hx : EnvExtCoherent envLeaf X)
+    (hNatB : ctx.prim.natAssumed = true →
+      ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envB k = true)
+    (hSync : ExecStepSync rtB blake3PureWords (execs[i.1]'i.2).1 ev (.assumed cis)
+      (ctx, limit, envLeaf) (ctx1, limit1, env1) acc0 acc1)
+    (hDagStep :
+      (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
+      (∀ c ∈ cis, ∀ tbl, c = .projInfo tbl → acc0.env.find? tbl.structName = none) ∧
+      (∀ c ∈ cis, ∃ stOwn envOwn,
+        OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+        (envOwn.find? c.name).isSome = true) ∧
+      (∀ c ∈ cis, ∀ cv caps, c = .indInfo cv caps →
+        ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
+          (envOwn.find? (projTableName cv.name)).isSome = true →
+          ((installIdempSpec acc0.env cis).find? (projTableName cv.name)).isSome = true) ∧
+      (acc0.natAssumed = true →
+        ∀ c ∈ cis, (c.name ∈ natOpNames ∨ c.name ∈ natDivModNames) →
+          natOpStored (installIdempSpec acc0.env cis) c.name = true →
+          let e1 := installIdempSpec acc0.env cis
+          (e1.find? natName).isSome = true ∧
+          (e1.find? natZeroName).isSome = true ∧
+          (e1.find? natSuccName).isSome = true ∧
+          (∀ n ∈ natOpDeps c.name, (e1.find? n).isSome = true) ∧
+          ((c.name = natBeqName ∨ c.name = natBleName ∨ c.name ∈ natDivModNames) →
+            (e1.find? boolTrueName).isSome = true ∧ (e1.find? boolFalseName).isSome = true)))
+    (hAgreeStep :
+      (∀ bk : BasisKind, cis ≠ bk.declsA) →
+      ∀ ci ∈ cis,
+        (∃ bk : BasisKind, ci ∈ (bk.declsA (md := .anon))) ∨
+        ∃ stOwn envOwn cOwn,
+          OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+          envOwn.find? ci.name = some cOwn ∧
+          ConstCoherent ci cOwn) :
+    AssumedBatchCoherentMove1 envLeaf X ctx.prim cis := by
+  cases hSync with
+  | @assumed _ _ _ _ _ _ _ _ _ hrec hadv hinv hEnvEq hNatEq hNatAsm =>
+    subst hEnvEq
+    obtain ⟨hRes, hNoBackProj, hProv, hPtSync, hNatDeps⟩ := hDagStep
+    have hProjH : ∀ c ∈ cis, ∀ tbl, c = .projInfo tbl →
+        ((installIdempSpec acc0.env cis).find? tbl.structName).isSome = true ∧
+        ((installIdempSpec acc0.env cis).find? tbl.ctor).isSome = true ∧
+        (tbl.off ≤ 1 ∨ ∀ j, j < tbl.numFields →
+          ((installIdempSpec acc0.env cis).find? (projChainKey tbl.structName j)).isSome = true) := by
+      cases hrec with
+      | assumed _ _ hstep _ => exact stepAssumedAt_projHeads acc0.env hstep
+    have hOwnerInX : ∀ c ∈ cis, (X.find? c.name).isSome = true := by
+      intro c hc
+      obtain ⟨stOwn, envOwn, hBef, hSome⟩ := hProv c hc
+      cases hf : envOwn.find? c.name with
+      | none => rw [hf] at hSome; exact nomatch hSome
+      | some cOwn =>
+        obtain ⟨cX, hcX, _⟩ := (hOwnCoh stOwn envOwn hBef).find hf
+        rw [hcX]; rfl
+    have hBasisInX : ∀ (bk : BasisKind) (c0 : ConstantInfo .anon),
+        c0 ∈ (bk.declsA (md := .anon)) → (X.find? c0.name).isSome = true →
+        ∀ c ∈ (bk.declsA (md := .anon)), X.find? c.name = some c := by
+      intro bk c0 hc0 hSome
+      rcases hBas.allOrNone bk with hIn | hOut
+      · exact hIn
+      · rw [hOut c0 hc0] at hSome; exact nomatch hSome
+    have hCoh : CoherentAssumed acc0.env X cis := by
+      by_cases hIsBas : ∃ bk : BasisKind, cis = bk.declsA
+      · obtain ⟨bk, rfl⟩ := hIsBas
+        have hNonEmpty : ∃ c0, c0 ∈ (bk.declsA (md := .anon)) := by
+          cases bk <;> exact ⟨_, List.mem_cons_self⟩
+        obtain ⟨c0, hc0⟩ := hNonEmpty
+        exact basisKind_declsA_coherentAssumed bk hx (hBasisInX bk c0 hc0 (hOwnerInX c0 hc0))
+          (hBas.noProjTable bk)
+      · have hNotBas : ∀ bk : BasisKind, cis ≠ bk.declsA := fun bk hEq => hIsBas ⟨bk, hEq⟩
+        have hCoherent : ∀ ci ∈ cis, ∃ cX, X.find? ci.name = some cX ∧ ConstCoherent ci cX := by
+          intro ci hci
+          rcases hAgreeStep hNotBas ci hci with ⟨bk, hbkMem⟩ | ⟨stOwn, envOwn, cOwn, hBef, hfOwn, hCohOwn⟩
+          · exact ⟨ci, hBasisInX bk ci hbkMem (hOwnerInX ci hci) ci hbkMem, ConstCoherent.refl ci⟩
+          · obtain ⟨cX, hcX, hCohX⟩ := (hOwnCoh stOwn envOwn hBef).find hfOwn
+            exact ⟨cX, hcX, hCohOwn.trans hCohX⟩
+        refine ⟨hCoherent, ?_, ?_⟩
+        · intro ci hci cv caps hEq
+          subst hEq
+          cases hXpt : X.find? (projTableName cv.name) with
+          | none =>
+            have hLeafNone : acc0.env.find? (projTableName cv.name) = none :=
+              hx.find?_eq_none_of hXpt
+            have hInstNone : (installIdempSpec acc0.env cis).find? (projTableName cv.name) = none := by
+              rw [installIdempSpec_find_eq_of_not_added]
+              · exact hLeafNone
+              · intro c hc hcn
+                have hSX := hOwnerInX c hc
+                rw [hcn, hXpt] at hSX; exact nomatch hSX
+            rw [hInstNone]
+          | some cX =>
+            cases hLpt : acc0.env.find? (projTableName cv.name) with
+            | some c0 =>
+              have hInstSome : (installIdempSpec acc0.env cis).find? (projTableName cv.name) = some c0 :=
+                installIdempSpec_find_mono acc0.env cis hLpt
+              rw [hInstSome]
+              obtain ⟨cX', hcX', hCoh0⟩ := hx.find hLpt
+              rw [hXpt] at hcX'; obtain rfl := Option.some.inj hcX'
+              exact congrArg some hCoh0
+            | none =>
+              have hStartSome : (X_start.find? (projTableName cv.name)).isSome = true := by
+                rcases hIntra (projTableName cv.name) (by rw [hXpt]; rfl) with h0 | hL
+                · exact h0
+                · rw [hLpt] at hL; exact nomatch hL
+              obtain ⟨stOwn, envOwn, hBef, hOwnPt⟩ := hStartOrig (projTableName cv.name) hStartSome
+              have hInstSome := hPtSync (.indInfo cv caps) hci cv caps rfl stOwn envOwn hBef hOwnPt
+              cases hIf : (installIdempSpec acc0.env cis).find? (projTableName cv.name) with
+              | none => rw [hIf] at hInstSome; exact nomatch hInstSome
+              | some cA =>
+                rcases installIdempSpec_find?_mem_or_old acc0.env cis hIf with hOld | ⟨hcAMem, hcAName⟩
+                · rw [hLpt] at hOld; exact nomatch hOld
+                · obtain ⟨cX', hcX', hCohA⟩ := hCoherent cA hcAMem
+                  rw [hcAName, hXpt] at hcX'; obtain rfl := Option.some.inj hcX'
+                  exact congrArg some hCohA
+        · intro ci hci T cv caps hLeafT hciName
+          obtain ⟨cX, hcX, hCohCi⟩ := hCoherent ci hci
+          rw [hciName] at hcX
+          obtain ⟨tblX, rfl⟩ := hAux.onlyProj T cX hcX
+          obtain ⟨tbl, rfl, _⟩ := constCoherent_projInfo_of_right hCohCi
+          have hNone := hNoBackProj (.projInfo tbl) hci tbl rfl
+          have hTEq : tbl.structName = T := projTableName_inj hciName
+          rw [hTEq, hLeafT] at hNone
+          exact nomatch hNone
+    refine ⟨hCoh, hRes, hProjH, ?_⟩
+    intro hPrimNat c hc hName hStored
+    have hAccNat : acc0.natAssumed = true := hNatAsm.symm.trans hPrimNat
+    obtain ⟨hNat, hZ, hS, hDeps, hBool⟩ := hNatDeps hAccNat c hc hName hStored
+    have hGuardX : natOpGuard X c.name = true :=
+      natOpGuard_ext hExtB (hNatB hPrimNat c.name hName)
+    have hExt1 : EnvExtCoherent (installIdempSpec acc0.env cis) X :=
+      installIdempSpec_preserves_envExtCoherent hx hCoh
+    exact natOpGuard_of_envExtCoherent_deps hExt1 hGuardX ⟨hNat, hZ, hS⟩ hDeps hBool
+
+private theorem declNonBasisFreshIn_iff (X_start : Env .anon) (d : Declaration .anon) :
+    ((∀ cv val hint, d = .defnDecl cv val hint → X_start.find? cv.name = none) ∧
+     (∀ cv val, d = .thmDecl cv val → X_start.find? cv.name = none) ∧
+     (∀ cv val, d = .opaqueDecl cv val → X_start.find? cv.name = none) ∧
+     (∀ cv, d = .axiomDecl cv → X_start.find? cv.name = none) ∧
+     (∀ block nP, d = .indDecl block nP → basisPinHit block = none → ∀ ci ∈ block, X_start.find? ci.name = none)) ↔
+    DeclNonBasisFreshIn X_start d := by
+  cases d <;> simp [DeclNonBasisFreshIn]
+
+/-- Constructive discharge of `DeclsMove1Covered` for an owned declaration loop, maintaining
+`trie`, `prim`, `EnvAgree`, `EnvExt`, `EnvExtCoherent`, `IntraShardOrigin`, `AuxOwnedByInd`,
+and `BasisClosed` via `nonBasis_fresh_preserves_invariants`. -/
+private theorem declsMove1Covered_of_loop
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {X_start : Env .anon} :
+    ∀ (ds : List (Declaration .anon))
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {envLeaf envLeaf' X : Env .anon},
+      FinalTrieInv ctx.trie →
+      EnvAgree ctx.trie limit envLeaf →
+      EnvExt X_start X →
+      EnvExtCoherent envLeaf X →
+      IntraShardOrigin X_start envLeaf X →
+      AuxOwnedByInd X →
+      BasisClosed X →
+      (∀ d ∈ ds, DeclNonBasisFreshIn X_start d) →
+      checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, envLeaf) ds = .ok (ctx', limit', envLeaf') →
+      ∃ X',
+        DeclsMove1Covered fuel pre ev ctx limit envLeaf X ds X' ∧
+        ctx'.trie = ctx.trie ∧
+        ctx'.prim = ctx.prim ∧
+        limit ≤ limit' ∧
+        EnvAgree ctx.trie limit' envLeaf' ∧
+        EnvExt X X' ∧
+        EnvExtCoherent envLeaf' X' ∧
+        IntraShardOrigin X_start envLeaf' X' ∧
+        AuxOwnedByInd X' ∧
+        BasisClosed X'
+  | [], ctx, ctx', limit, limit', envLeaf, envLeaf', X,
+      _, hag, _, hx, hIntra, hAux, hBas, _, hloop => by
+    unfold checkDeclsTrieFinalLoop at hloop
+    have ht := SilentM.ok.inj hloop
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : envLeaf = envLeaf' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨X, .nil ctx limit envLeaf X, rfl, rfl, Nat.le_refl _, hag, EnvExt.refl X, hx, hIntra, hAux, hBas⟩
+  | d :: rest, ctx, ctx', limit, limit', envLeaf, envLeaf', X,
+      hinv, hag, hExtS, hx, hIntra, hAux, hBas, hFreshAll, hloop => by
+    unfold checkDeclsTrieFinalLoop at hloop
+    cases hchk : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d with
+    | error _ => rw [hchk] at hloop; exact nomatch hloop
+    | ok st1 =>
+      obtain ⟨ctx1, limit1, env1⟩ := st1
+      rw [hchk] at hloop
+      obtain ⟨ht1, hp1, hle1, hag1⟩ := checkDeclTrieFinal_trie_prim_agree hinv hag hchk
+      have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+      have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+      have hLeafMono : ∀ k, (envLeaf.find? k).isSome = true → (env1.find? k).isSome = true := by
+        intro k hk
+        cases hf : envLeaf.find? k with
+        | none => rw [hf] at hk; exact nomatch hk
+        | some c =>
+          rw [envAgree_mono_find hag hag1 hle1 hf]; rfl
+      have hFreshX :
+          env1 ≠ envLeaf →
+          (∀ cv val hint, d = .defnDecl cv val hint → X.find? cv.name = none) ∧
+          (∀ cv val, d = .thmDecl cv val → X.find? cv.name = none) ∧
+          (∀ cv val, d = .opaqueDecl cv val → X.find? cv.name = none) ∧
+          (∀ cv, d = .axiomDecl cv → X.find? cv.name = none) ∧
+          (∀ block nP, d = .indDecl block nP → basisPinHit block = none → ∀ ci ∈ block, X.find? ci.name = none) := by
+        intro hNe
+        have hKeyNone : ∀ k, X_start.find? k = none → envLeaf.find? k = none → X.find? k = none := by
+          intro k h0 hL
+          cases hf : X.find? k with
+          | none => rfl
+          | some _ =>
+            rcases hIntra k (by rw [hf]; rfl) with hS | hLe
+            · rw [h0] at hS; exact nomatch hS
+            · rw [hL] at hLe; exact nomatch hLe
+        have hStartD := (declNonBasisFreshIn_iff X_start d).mpr (hFreshAll d List.mem_cons_self)
+        rcases checkDeclTrieFinal_added_characterization hag hchk with
+          ⟨rfl⟩
+          | ⟨bk, _, hDecl⟩
+          | ⟨cv, _, _, _, _, _, hFrL, _, _, hDecl⟩
+          | ⟨block, nP, rfl, hNoPin, _, hFrL, _, _⟩
+        · exact absurd rfl hNe
+        · refine ⟨(fun _ _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+                  (fun _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+                  (fun _ _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+                  (fun _ h => by rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ <;> exact nomatch h),
+                  (fun b n h hnp => by
+                    rcases hDecl with rfl | ⟨_, _, rfl⟩ | ⟨b', n', rfl, hpin⟩
+                    · exact nomatch h
+                    · exact nomatch h
+                    · cases h; rw [hpin] at hnp; exact nomatch hnp)⟩
+        · refine ⟨(fun cv' val hint h => by
+                    rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h
+                    exact hKeyNone cv.name (hStartD.1 cv val hint rfl) hFrL),
+                  (fun cv' val h => by
+                    rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h
+                    exact hKeyNone cv.name (hStartD.2.1 cv val rfl) hFrL),
+                  (fun cv' val h => by
+                    rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h
+                    exact hKeyNone cv.name (hStartD.2.2.1 cv val rfl) hFrL),
+                  (fun cv' h => by
+                    rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> cases h
+                    exact hKeyNone cv.name (hStartD.2.2.2.1 cv rfl) hFrL),
+                  (fun _ _ h _ => by rcases hDecl with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> exact nomatch h)⟩
+        · refine ⟨(fun _ _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ h => nomatch h),
+                  (fun b n h _ ci hci => by
+                    cases h; exact hKeyNone ci.name (hStartD.2.2.2.2 block nP rfl hNoPin ci hci) (hFrL ci hci))⟩
+      have hRestFresh : ∀ d' ∈ rest, DeclNonBasisFreshIn X_start d' :=
+        fun d' hd' => hFreshAll d' (List.mem_cons_of_mem _ hd')
+      have hEnv1Slice : env1 = ⟨addedSlice envLeaf env1 ++ envLeaf.consts⟩ := by
+        rcases checkDeclTrieFinal_added_characterization hag hchk with
+          ⟨rfl⟩ | ⟨bk', hEnv, _⟩ | ⟨_, ci, hEnv, _, _, _, _, _, _, _⟩ | ⟨_, _, _, _, hEnv, _, _, _⟩
+        · rw [addedSlice_self]; rfl
+        · rw [hEnv, addedSlice_append]
+        · rw [hEnv]; rw [show addedSlice envLeaf ⟨ci :: envLeaf.consts⟩ = [ci] from addedSlice_append envLeaf [ci]]; rfl
+        · exact hEnv
+      rcases nonBasis_fresh_preserves_invariants hag hx hAux hBas hchk hFreshX with
+        ⟨hEq1, hCoh1⟩ | ⟨bk, _, hCoh1⟩ | ⟨hFr1, hExt1, hCoh1, hAux1, hBas1⟩
+      · have hx1 : EnvExtCoherent env1 X := hEq1 ▸ hx
+        have hIntra1 : IntraShardOrigin X_start env1 X := intraShardOrigin_mono_leaf hIntra hLeafMono
+        obtain ⟨X2, hCovR, htR, hpR, hleR, hagR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩ :=
+          declsMove1Covered_of_loop rest hinv1 hag1' hExtS hx1 hIntra1 hAux hBas hRestFresh hloop
+        exact ⟨X2, .consIdemp hchk hCoh1 hCovR, htR.trans ht1, hpR.trans hp1,
+          Nat.le_trans hle1 hleR, ht1 ▸ hagR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩
+      · have hx1 : EnvExtCoherent env1 X := hEnv1Slice ▸ hx.append_coherent hCoh1
+        have hIntra1 : IntraShardOrigin X_start env1 X := intraShardOrigin_mono_leaf hIntra hLeafMono
+        obtain ⟨X2, hCovR, htR, hpR, hleR, hagR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩ :=
+          declsMove1Covered_of_loop rest hinv1 hag1' hExtS hx1 hIntra1 hAux hBas hRestFresh hloop
+        exact ⟨X2, .consIdemp hchk hCoh1 hCovR, htR.trans ht1, hpR.trans hp1,
+          Nat.le_trans hle1 hleR, ht1 ▸ hagR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩
+      · have hIntra1 : IntraShardOrigin X_start env1 ⟨addedSlice envLeaf env1 ++ X.consts⟩ := by
+          have h0 := intraShardOrigin_append (added := addedSlice envLeaf env1) hIntra
+          rwa [← hEnv1Slice] at h0
+        obtain ⟨X2, hCovR, htR, hpR, hleR, hagR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩ :=
+          declsMove1Covered_of_loop rest hinv1 hag1' (hExtS.trans hExt1) hCoh1 hIntra1 hAux1 hBas1 hRestFresh hloop
+        exact ⟨X2, .consFresh hchk hFr1 hCovR, htR.trans ht1, hpR.trans hp1,
+          Nat.le_trans hle1 hleR, ht1 ▸ hagR, hExt1.trans hExtR, hxR, hIntraR, hAuxR, hBasR⟩
+
+/-- Constructive discharge of `StepsMove1Covered` across a synchronized `ExecPlanSync` chain. -/
+private theorem stepsMove1Covered_of_sync
+    {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {i : Fin execs.length} {ev : Evidences .anon} {stepsAll : List InterleavedStep}
+    {X_start : Env .anon}
+    (hOwnCoh0 : ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn → EnvExtCoherent envOwn X_start)
+    (hStartOrig : ∀ k, (X_start.find? k).isSome = true →
+      ∃ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧ (envOwn.find? k).isSome = true)
+    (hExtB0 : EnvExt envB X_start)
+    (hOwnedFresh : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ stepsAll → ∀ d ∈ ds, DeclNonBasisFreshIn X_start d)
+    (hDagStep : ∀ acc0 acc1 cis,
+      StepPlanRecord rtB blake3PureWords (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
+      (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
+      (∀ c ∈ cis, ∀ tbl, c = .projInfo tbl → acc0.env.find? tbl.structName = none) ∧
+      (∀ c ∈ cis, ∃ stOwn envOwn,
+        OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+        (envOwn.find? c.name).isSome = true) ∧
+      (∀ c ∈ cis, ∀ cv caps, c = .indInfo cv caps →
+        ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
+          (envOwn.find? (projTableName cv.name)).isSome = true →
+          ((installIdempSpec acc0.env cis).find? (projTableName cv.name)).isSome = true) ∧
+      (acc0.natAssumed = true →
+        ∀ c ∈ cis, (c.name ∈ natOpNames ∨ c.name ∈ natDivModNames) →
+          natOpStored (installIdempSpec acc0.env cis) c.name = true →
+          let e1 := installIdempSpec acc0.env cis
+          (e1.find? natName).isSome = true ∧
+          (e1.find? natZeroName).isSome = true ∧
+          (e1.find? natSuccName).isSome = true ∧
+          (∀ n ∈ natOpDeps c.name, (e1.find? n).isSome = true) ∧
+          ((c.name = natBeqName ∨ c.name = natBleName ∨ c.name ∈ natDivModNames) →
+            (e1.find? boolTrueName).isSome = true ∧ (e1.find? boolFalseName).isSome = true)))
+    (hAgreeStep : ∀ acc0 acc1 cis,
+      StepPlanRecord rtB blake3PureWords (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
+      (∀ bk : BasisKind, cis ≠ bk.declsA) →
+      ∀ ci ∈ cis,
+        (∃ bk : BasisKind, ci ∈ (bk.declsA (md := .anon))) ∨
+        ∃ stOwn envOwn cOwn,
+          OwnerLeafBefore stB envB execs i.1 stOwn envOwn ∧
+          envOwn.find? ci.name = some cOwn ∧
+          ConstCoherent ci cOwn) :
+    ∀ {steps : List InterleavedStep}
+      {s0 sEnd : FinalEnv .anon × Nat × Env .anon} {acc0 accEnd : PlanAcc} {X : Env .anon},
+      (∀ stp ∈ steps, stp ∈ stepsAll) →
+      FinalTrieInv s0.1.trie →
+      EnvAgree s0.1.trie s0.2.1 s0.2.2 →
+      (s0.1.prim.natAssumed = true →
+        ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envB k = true) →
+      EnvExt X_start X →
+      EnvExtCoherent s0.2.2 X →
+      IntraShardOrigin X_start s0.2.2 X →
+      AuxOwnedByInd X →
+      BasisClosed X →
+      ExecPlanSync rtB blake3PureWords (execs[i.1]'i.2).1 ev steps s0 sEnd acc0 accEnd →
+      ∃ X',
+        StepsMove1Covered ev s0.1 s0.2.1 s0.2.2 X steps X' ∧
+        EnvExt X X' ∧
+        EnvExtCoherent sEnd.2.2 X' ∧
+        IntraShardOrigin X_start sEnd.2.2 X' ∧
+        AuxOwnedByInd X' ∧
+        BasisClosed X' := by
+  intro steps s0 sEnd acc0 accEnd X hSub hinv hag hNatB hExtS hx hIntra hAux hBas hSync
+  induction hSync generalizing X with
+  | nil s acc =>
+    exact ⟨X, .nil s.1 s.2.1 s.2.2 X, EnvExt.refl X, hx, hIntra, hAux, hBas⟩
+  | @cons step rest s0 s1 s2 acc0 acc1 acc2 hHead hTail ih =>
+    rcases s0 with ⟨ctx, limit, envLeaf⟩
+    rcases s1 with ⟨ctx1, limit1, env1⟩
+    have hSubTail : ∀ stp ∈ rest, stp ∈ stepsAll := fun stp h => hSub stp (List.mem_cons_of_mem _ h)
+    cases hHead with
+    | @assumed _ _ _ _ _ _ _ _ cis hrec hadv haccInv hEnvEq hNatEq hNatAsm =>
+      have hOwnCohX : ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn → EnvExtCoherent envOwn X :=
+        fun stOwn envOwn hBef => (hOwnCoh0 stOwn envOwn hBef).trans (EnvExtCoherent.of_envExt hExtS)
+      have hBatch : AssumedBatchCoherentMove1 envLeaf X ctx.prim cis :=
+        assumedBatchCoherentMove1_of_step (ev := ev) hOwnCohX hStartOrig hIntra (hExtB0.trans hExtS) hAux hBas hx
+          hNatB (.assumed hrec hadv haccInv hEnvEq hNatEq hNatAsm)
+          (hDagStep acc0 acc1 cis hrec) (hAgreeStep acc0 acc1 cis hrec)
+      obtain ⟨ht1, hp1, hle1, hag1, henv1⟩ :=
+        advanceAssumedListFinal_trie_prim_agree hinv hag hadv
+      have hx1 : EnvExtCoherent env1 X :=
+        henv1 ▸ installIdempSpec_preserves_envExtCoherent hx hBatch.coh
+      have hIntra1 : IntraShardOrigin X_start env1 X :=
+        intraShardOrigin_mono_leaf hIntra (fun k hk => by
+          cases hf : envLeaf.find? k with
+          | none => rw [hf] at hk; exact nomatch hk
+          | some c => rw [envAgree_mono_find hag hag1 hle1 hf]; rfl)
+      obtain ⟨X2, hCovR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩ :=
+        ih hSubTail (ht1 ▸ hinv) (ht1.symm ▸ hag1) (fun hT => hNatB (hp1 ▸ hT)) hExtS hx1 hIntra1 hAux hBas
+      exact ⟨X2, .assumed hadv hBatch hCovR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩
+    | @owned _ _ _ _ _ _ _ _ ds effPre hrec hchk _ _ _ _ _ =>
+      have hOwnDs : ∀ d ∈ ds, DeclNonBasisFreshIn X_start d :=
+        hOwnedFresh ds effPre (hSub (.owned ds effPre) List.mem_cons_self)
+      obtain ⟨X1, hDsCov, ht1, hp1, _, hag1, hExt1, hx1, hIntra1, hAux1, hBas1⟩ :=
+        declsMove1Covered_of_loop ds hinv hag hExtS hx hIntra hAux hBas hOwnDs hchk
+      obtain ⟨X2, hCovR, hExtR, hxR, hIntraR, hAuxR, hBasR⟩ :=
+        ih hSubTail (ht1 ▸ hinv) (ht1.symm ▸ hag1) (fun hT => hNatB (hp1 ▸ hT))
+          (hExtS.trans hExt1) hx1 hIntra1 hAux1 hBas1
+      exact ⟨X2, .owned hchk hDsCov hCovR, hExt1.trans hExtR, hxR, hIntraR, hAuxR, hBasR⟩
+
+/-- Inductive DAG gluing state maintained across prefixes of `execs` (100% universe-free!). -/
+private structure GluedDagInv (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
+    (prefixExecs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (X : Env .anon) : Prop where
+  dag : PartitionMove1DAG rtB envB prefixExecs X
+  ext0 : EnvExt envB X
+  prevCoh : ∀ ex ∈ prefixExecs, EnvExtCoherent ex.2.2.2 X
+  origin : ∀ k, (X.find? k).isSome = true →
+    (envB.find? k).isSome = true ∨ ∃ ex ∈ prefixExecs, (ex.2.2.2.find? k).isSome = true
+  auxOwned : AuxOwnedByInd X
+  basisClosed : BasisClosed X
+
+private theorem partitionMove1DAG_append {rtB : WRoleTable} {X₀ X₁ X₂ : Env .anon}
+    {xs ys : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (h1 : PartitionMove1DAG rtB X₀ xs X₁) (h2 : PartitionMove1DAG rtB X₁ ys X₂) :
+    PartitionMove1DAG rtB X₀ (xs ++ ys) X₂ := by
+  induction h1 with
+  | nil _ => exact h2
+  | cons hs _ ih => exact .cons hs (ih h2)
+
+/-- Core universe-free constructive DAG discharge returning both `PartitionMove1DAG` and the
+exact key-origin characterization of `X_fin` (`origin`). -/
+private theorem partitionMove1DAG_of_dagClosed_with_origin
+    {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (hAux0 : AuxOwnedByInd envB)
+    (hBas0 : BasisClosed envB)
+    (hDag : ExecDagClosed rtB stB envB execs)
+    (hAgree : CrossEnvKernelEvalAgreeExec rtB stB envB execs) :
+    ∃ X_fin,
+      PartitionMove1DAG rtB envB execs X_fin ∧
+      (∀ k, (X_fin.find? k).isSome = true →
+        (envB.find? k).isSome = true ∨ ∃ ex ∈ execs, (ex.2.2.2.find? k).isSome = true) := by
+  have hPrefix : ∀ (n : Nat), n ≤ execs.length →
+      ∃ X, GluedDagInv rtB stB envB (execs.take n) X := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      refine ⟨envB, .nil envB, EnvExt.refl envB, (fun _ hm => nomatch hm),
+        fun _ h => Or.inl h, hAux0, hBas0⟩
+    | succ k ih =>
+      intro hle
+      have hkLt : k < execs.length := Nat.lt_of_succ_le hle
+      obtain ⟨X, hInv⟩ := ih (Nat.le_of_lt hkLt)
+      let ex := execs[k]'hkLt
+      have hTakeSucc : execs.take (k + 1) = execs.take k ++ [ex] := by
+        rw [List.take_add_one, List.getElem?_eq_getElem hkLt]; simp [ex]
+      have hOwnCoh : ∀ stOwn envOwn, OwnerLeafBefore stB envB execs k stOwn envOwn → EnvExtCoherent envOwn X := by
+        intro stOwn envOwn hBef
+        rcases hBef with ⟨rfl, rfl⟩ | ⟨j, hj, hjk, rfl, rfl⟩
+        · exact EnvExtCoherent.of_envExt hInv.ext0
+        · have hjMem : execs[j]'hj ∈ execs.take k := by
+            have hGetTake : (execs.take k)[j]'(by rw [List.length_take]; exact Nat.lt_min.mpr ⟨hjk, hj⟩) = execs[j]'hj :=
+              List.getElem_take
+            rw [← hGetTake]
+            exact List.getElem_mem _
+          exact hInv.prevCoh _ hjMem
+      have hStartOrig : ∀ key, (X.find? key).isSome = true →
+          ∃ stOwn envOwn, OwnerLeafBefore stB envB execs k stOwn envOwn ∧ (envOwn.find? key).isSome = true := by
+        intro key hSome
+        rcases hInv.origin key hSome with hB | ⟨exPrev, hPrevMem, hPrevSome⟩
+        · exact ⟨stB, envB, Or.inl ⟨rfl, rfl⟩, hB⟩
+        · obtain ⟨j, hjTake, hjEq⟩ := List.mem_iff_getElem.mp hPrevMem
+          have hjk : j < k := by rw [List.length_take] at hjTake; exact (Nat.lt_min.mp hjTake).1
+          have hjLen : j < execs.length := by rw [List.length_take] at hjTake; exact (Nat.lt_min.mp hjTake).2
+          have hEqEx : execs[j]'hjLen = exPrev := by
+            rw [← hjEq]; exact (List.getElem_take (xs := execs) (i := j) (j := k) (h := hjTake)).symm
+          exact ⟨exPrev.1, exPrev.2.2.2,
+            Or.inr ⟨j, hjLen, hjk, congrArg Prod.fst hEqEx.symm, congrArg (fun p => p.2.2.2) hEqEx.symm⟩,
+            hPrevSome⟩
+      have hXFreshOfOwner : ∀ d,
+          (∀ stOwn envOwn, OwnerLeafBefore stB envB execs k stOwn envOwn → DeclNonBasisFreshIn envOwn d) →
+          DeclNonBasisFreshIn X d := by
+        intro d hAll
+        have hKeyNone : ∀ key,
+            (∀ stOwn envOwn, OwnerLeafBefore stB envB execs k stOwn envOwn → envOwn.find? key = none) →
+            X.find? key = none := by
+          intro key hNoneAll
+          cases hf : X.find? key with
+          | none => rfl
+          | some _ =>
+            obtain ⟨stOwn, envOwn, hBef, hS⟩ := hStartOrig key (by rw [hf]; rfl)
+            rw [hNoneAll stOwn envOwn hBef] at hS; exact nomatch hS
+        cases d with
+        | defnDecl cv val hint => exact hKeyNone cv.name (fun s e h => hAll s e h)
+        | thmDecl cv val => exact hKeyNone cv.name (fun s e h => hAll s e h)
+        | opaqueDecl cv val => exact hKeyNone cv.name (fun s e h => hAll s e h)
+        | axiomDecl cv => exact hKeyNone cv.name (fun s e h => hAll s e h)
+        | indDecl block nP =>
+          intro hNoPin ci hci
+          exact hKeyNone ci.name (fun s e h => hAll s e h hNoPin ci hci)
+        | basisDecl _ | quotDecl _ _ => trivial
+      have hStepEx : ∃ X1,
+          ShardMove1Step rtB ex.1 ex.2.1 ex.2.2 X X1 ∧
+          EnvExt X X1 ∧
+          EnvExtCoherent ex.2.2.2 X1 ∧
+          IntraShardOrigin X ex.2.2.2 X1 ∧
+          AuxOwnedByInd X1 ∧
+          BasisClosed X1 := by
+        rcases hDag ⟨k, hkLt⟩ with
+          ⟨ds, ev, preOk, hbuild, hrun, hseeds, hOwnDisj⟩ |
+          ⟨allowNativePrims, planned, steps, hplan, hrun, hseeds, hNatOk, hOwnDisj, hAsmDag⟩
+        · have hrun0 := hrun
+          unfold runCertifiedKernelTrie at hrun0
+          cases hplan : planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds with
+          | none => rw [hplan] at hrun0; exact nomatch hrun0
+          | some planned =>
+            rw [hplan] at hrun0; dsimp only at hrun0
+            cases hchk : checkDeclsTrieFinalWithFinal claimKernelFuel preOk ev planned ds with
+            | error _ => rw [hchk] at hrun0; exact nomatch hrun0
+            | ok res0 =>
+              rw [hchk] at hrun0
+              have hResEq : res0 = ex.2.2 := Option.some.inj hrun0
+              unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+              dsimp only at hchk
+              rw [addedRecCtorsOkIdx_empty_false_pg] at hchk
+              simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+              have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
+              have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
+              have hnat0 : (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) = true := rfl
+              have hctx0 : mkFinalEnvWith true (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+              rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hchk
+              cases hloop : checkDeclsTrieFinalLoop claimKernelFuel preOk ev
+                  (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+              | error _ => simp only [hloop] at hchk; exact nomatch hchk
+              | ok stEnd =>
+                obtain ⟨ctx', limit', env'⟩ := stEnd
+                simp only [hloop] at hchk
+                by_cases hlim : Nat.beq limit' planned.length = true
+                · simp only [hlim, ↓reduceIte] at hchk
+                  have hPairEq : (ctx', env') = ex.2.2 := (SilentM.ok.inj hchk).trans hResEq
+                  have hEnvEq : env' = ex.2.2.2 := congrArg Prod.snd hPairEq
+                  have hDsFresh : ∀ d ∈ ds, DeclNonBasisFreshIn X d := fun d hd =>
+                    hXFreshOfOwner d (hOwnDisj d hd)
+                  obtain ⟨X1, hCov, _, _, _, _, hExt1, hx1, hIntra1, hAux1, hBas1⟩ :=
+                    declsMove1Covered_of_loop ds
+                      (mkFinalTrie_inv planned) (mkFinalTrie_agree planned)
+                      (EnvExt.refl X) (EnvExtCoherent.of_envExt (envExt_empty X))
+                      (intraShardOrigin_init X) hInv.auxOwned hInv.basisClosed hDsFresh hloop
+                  exact ⟨X1, .selfContained ds ev preOk planned hbuild hplan hrun hseeds hCov,
+                    hExt1, hEnvEq ▸ hx1, hEnvEq ▸ hIntra1, hAux1, hBas1⟩
+                · simp only [hlim] at hchk; exact nomatch hchk
+        · cases allowNativePrims with
+          | false =>
+            have hrun0 := hrun
+            unfold runInterleavedWith at hrun0; dsimp only at hrun0
+            rw [hplan] at hrun0; dsimp only at hrun0
+            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB blake3PureWords ex.1 rtB.evidence).1
+                (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie planned) 0, 0, Env.empty) steps with
+            | none => rw [hexec] at hrun0; exact nomatch hrun0
+            | some stEnd =>
+              obtain ⟨ctx', limit', env'⟩ := stEnd
+              rw [hexec] at hrun0; dsimp only at hrun0
+              cases hlim : Nat.beq limit' planned.length with
+              | false => rw [hlim] at hrun0; exact nomatch hrun0
+              | true =>
+                rw [hlim] at hrun0
+                have hPairEq : (ctx', env') = ex.2.2 := Option.some.inj hrun0
+                have hEnvEq : env' = ex.2.2.2 := congrArg Prod.snd hPairEq
+                obtain ⟨accFin, _, hSync⟩ := execInterleavedFinalLoop_planChain_sync hplan hexec
+                have hOwnedFresh : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
+                    ∀ d ∈ ds, DeclNonBasisFreshIn X d := fun ds effPre hMem d hd =>
+                  hXFreshOfOwner d (hOwnDisj ds effPre hMem d hd)
+                obtain ⟨X1, hCov, hExt1, hx1, hIntra1, hAux1, hBas1⟩ :=
+                  stepsMove1Covered_of_sync (i := ⟨k, hkLt⟩)
+                    hOwnCoh hStartOrig hInv.ext0 hOwnedFresh hAsmDag
+                    (hAgree ⟨k, hkLt⟩ false planned steps hplan)
+                    (fun _ hm => hm)
+                    (mkFinalTrie_inv planned) (mkFinalTrie_agree planned)
+                    (fun hT => by unfold mkFinalEnvWithPrim FinalEnv.prim at hT; exact nomatch hT)
+                    (EnvExt.refl X) (EnvExtCoherent.of_envExt (envExt_empty X))
+                    (intraShardOrigin_init X) hInv.auxOwned hInv.basisClosed hSync
+                exact ⟨X1, .compositional false planned steps hplan hrun hseeds hCov,
+                  hExt1, hEnvEq ▸ hx1, hEnvEq ▸ hIntra1, hAux1, hBas1⟩
+          | true =>
+            have hrun0 := hrun
+            unfold runInterleavedWith at hrun0; dsimp only at hrun0
+            rw [hplan] at hrun0; dsimp only at hrun0
+            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB blake3PureWords ex.1 rtB.evidence).1
+                (mkFinalEnvWithPrim (primEnableForPlan (mkFinalTrie planned) steps) (mkFinalTrie planned) 0, 0, Env.empty) steps with
+            | none => rw [hexec] at hrun0; exact nomatch hrun0
+            | some stEnd =>
+              obtain ⟨ctx', limit', env'⟩ := stEnd
+              rw [hexec] at hrun0; dsimp only at hrun0
+              cases hlim : Nat.beq limit' planned.length with
+              | false => rw [hlim] at hrun0; exact nomatch hrun0
+              | true =>
+                rw [hlim] at hrun0
+                have hPairEq : (ctx', env') = ex.2.2 := Option.some.inj hrun0
+                have hEnvEq : env' = ex.2.2.2 := congrArg Prod.snd hPairEq
+                obtain ⟨accFin, _, hSync⟩ := execInterleavedFinalLoop_planChain_sync hplan hexec
+                have hOwnedFresh : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
+                    ∀ d ∈ ds, DeclNonBasisFreshIn X d := fun ds effPre hMem d hd =>
+                  hXFreshOfOwner d (hOwnDisj ds effPre hMem d hd)
+                obtain ⟨X1, hCov, hExt1, hx1, hIntra1, hAux1, hBas1⟩ :=
+                  stepsMove1Covered_of_sync (i := ⟨k, hkLt⟩)
+                    hOwnCoh hStartOrig hInv.ext0 hOwnedFresh hAsmDag
+                    (hAgree ⟨k, hkLt⟩ true planned steps hplan)
+                    (fun _ hm => hm)
+                    (mkFinalTrie_inv planned) (mkFinalTrie_agree planned)
+                    (fun _ => hNatOk rfl) (EnvExt.refl X) (EnvExtCoherent.of_envExt (envExt_empty X))
+                    (intraShardOrigin_init X) hInv.auxOwned hInv.basisClosed hSync
+                exact ⟨X1, .compositional true planned steps hplan hrun hseeds hCov,
+                  hExt1, hEnvEq ▸ hx1, hEnvEq ▸ hIntra1, hAux1, hBas1⟩
+      obtain ⟨X1, hStep1, hXX1, hxEx1, hIntra1, hAux1, hBas1⟩ := hStepEx
+      refine ⟨X1, ?_⟩
+      rw [hTakeSucc]
+      refine ⟨partitionMove1DAG_append hInv.dag (.cons hStep1 (.nil X1)),
+              hInv.ext0.trans hXX1, ?_, ?_, hAux1, hBas1⟩
+      · intro ex' hex'
+        rcases List.mem_append.mp hex' with hOld | hNew
+        · exact (hInv.prevCoh ex' hOld).trans (EnvExtCoherent.of_envExt hXX1)
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hNew
+          subst hNew; exact hxEx1
+      · intro key hkSome
+        rcases hIntra1 key hkSome with hOldX | hNewEx
+        · rcases hInv.origin key hOldX with hB | ⟨exPrev, hPrevMem, hPrevSome⟩
+          · exact Or.inl hB
+          · exact Or.inr ⟨exPrev, List.mem_append_left _ hPrevMem, hPrevSome⟩
+        · exact Or.inr ⟨ex, List.mem_append_right _ List.mem_cons_self, hNewEx⟩
+  have hFinal := hPrefix execs.length (Nat.le_refl _)
+  rw [List.take_length] at hFinal
+  obtain ⟨X_fin, hInvFin⟩ := hFinal
+  exact ⟨X_fin, hInvFin.dag, hInvFin.origin⟩
+
+/-- **Core Universe-Free Constructive DAG Discharge (`partitionMove1DAG_of_dagClosed`)**:
+constructively builds `∃ X_fin, PartitionMove1DAG rtB envB execs X_fin` directly from:
+- `AuxOwnedByInd envB` and `BasisClosed envB`,
+- concrete non-circular `ExecDagClosed`, and
+- isolated `CrossEnvKernelEvalAgreeExec`.
+ZERO `[SetTheory V]`, ZERO `PartitionMove1Closed`, ZERO `PartitionOrderedCoherent`! -/
+theorem partitionMove1DAG_of_dagClosed
+    {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
+    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    (hAux0 : AuxOwnedByInd envB)
+    (hBas0 : BasisClosed envB)
+    (hDag : ExecDagClosed rtB stB envB execs)
+    (hAgree : CrossEnvKernelEvalAgreeExec rtB stB envB execs) :
+    ∃ X_fin, PartitionMove1DAG rtB envB execs X_fin :=
+  let ⟨X_fin, hDAG, _⟩ := partitionMove1DAG_of_dagClosed_with_origin hAux0 hBas0 hDag hAgree
+  ⟨X_fin, hDAG⟩
+
+/-- **Move 1 Constructive Discharge of `PartitionMove1Closed` (`partitionMove1Closed_of_verifiedPartition`)**:
+DERIVES `PartitionMove1Closed pBind b shards` directly from concrete non-circular
+`PartitionDagClosed` + isolated `CrossEnvKernelEvalAgree` (ZERO external `PartitionMove1Closed`,
+ZERO `PartitionOrderedCoherent`, ZERO `[SetTheory V]`)! -/
+theorem partitionMove1Closed_of_verifiedPartition
+    {pBind : VerifyParams} {b : Address} {shards : List ShardLeafInput}
+    (hDag : PartitionDagClosed pBind b shards)
+    (hAgree : CrossEnvKernelEvalAgree pBind b shards) :
+    PartitionMove1Closed pBind b shards := by
+  intro rtB stB dsB evB preB resB execs hBindW hF2
+  obtain ⟨hAux0, hBas0, _, _, _, _⟩ := bindingLeaf_universeFree_invariants hBindW
+  exact partitionMove1DAG_of_dagClosed hAux0 hBas0
+    (hDag rtB stB dsB evB preB resB execs hBindW hF2)
+    (hAgree rtB stB dsB evB preB resB execs hBindW hF2)
+
+/-- **Zero-`CrossEnvKernelEvalAgree` Canonical Pre-Annotated Discharge of `PartitionMove1Closed`
+(`partitionMove1Closed_of_verifiedPartition_canonical`)**:
+DERIVES `PartitionMove1Closed pBind b shards` directly from `VerifiedPartition` +
+`¬ PartitionLoadedCollision` + `PartitionChannelConsistent` + `PartitionDagClosed` +
+`PartitionCanonicalPreAnnot`, discharging `CrossEnvKernelEvalAgree` constructively via F42! -/
+theorem partitionMove1Closed_of_verifiedPartition_canonical
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    PartitionMove1Closed pBind b shards :=
+  partitionMove1Closed_of_verifiedPartition hDag
+    (crossEnvKernelEvalAgree_of_canonical hPart hNoCol hChan hCanon)
+
+/-! ### 8.6.5 Discharged Move 1 Headline Theorems (ZERO `PartitionMove1Closed` / `PartitionOrderedCoherent`!) -/
+
+/-- **Discharged Move 1 Sharded Gluing Theorem (`gluePartition_move1_of_verifiedPartition`)**:
+takes ZERO `PartitionMove1Closed` and ZERO `PartitionOrderedCoherent` hypotheses — derives the
+full glued `EnvModelT V .verified X_final`, `Consistent X_final`, `PrimEnableValidND`, and per-seed
+provenance directly from `VerifiedPartition` + `PartitionDagClosed` + `CrossEnvKernelEvalAgree`! -/
+theorem gluePartition_move1_of_verifiedPartition (V : Type w) [SetTheory V]
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hAgree : CrossEnvKernelEvalAgree pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
+      (∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final) ∧
+      EnvExt resB.2 X_final ∧
+      EnvModelT V .verified X_final ∧
+      (∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ j : Fin shards.length,
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) :=
+  gluePartition_move1_sound V hPart (partitionMove1Closed_of_verifiedPartition hDag hAgree)
+
+/-- **Discharged Move 1 `CompiledPartitionCoherence` (`compiledPartitionCoherence_move1_of_verifiedPartition`)**:
+takes ZERO `PartitionMove1Closed` / `PartitionOrderedCoherent`! -/
+theorem compiledPartitionCoherence_move1_of_verifiedPartition (V0 : Type w) [SetTheory V0]
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    (hbSize : b.hash.size = 32)
+    (hToParams : LeafVerdictToVerifyParams Verdict b)
+    (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      Address.blake3Pure tblBytes = b →
+      parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB →
+      checkWRoleTable rtB = true →
+      allRolesBoundB rtB = true →
+      ∃ t, RoleTableRefinesSpec tblBytes rtB t)
+    (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
+      shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+    (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+      e ∈ entries →
+      ParamsByteListOk p →
+      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      p.index.readConst (digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
+    (hDag : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      PartitionDagClosed pB b shards)
+    (hAgree : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      CrossEnvKernelEvalAgree pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries :=
+  compiledPartitionCoherence_move1_of_partitionGlue V0 hbSize hToParams hRoleSpecBind hSeedsAlign hCidx
+    (fun pB bindingBytes shards hMap hPart =>
+      partitionMove1Closed_of_verifiedPartition (hDag pB bindingBytes shards hMap hPart)
+        (hAgree pB bindingBytes shards hMap hPart))
+
+/-- **Discharged `VSet.{u}` Move 1 `CompiledPartitionCoherence` (`compiledPartitionCoherence_move1_VSet_of_verifiedPartition`)**. -/
+theorem compiledPartitionCoherence_move1_VSet_of_verifiedPartition
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{w})
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    (hbSize : b.hash.size = 32)
+    (hToParams : LeafVerdictToVerifyParams Verdict b)
+    (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      Address.blake3Pure tblBytes = b →
+      parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB →
+      checkWRoleTable rtB = true →
+      allRolesBoundB rtB = true →
+      ∃ t, RoleTableRefinesSpec tblBytes rtB t)
+    (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
+      shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+    (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+      e ∈ entries →
+      ParamsByteListOk p →
+      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      p.index.readConst (digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
+    (hDag : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      PartitionDagClosed pB b shards)
+    (hAgree : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      CrossEnvKernelEvalAgree pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{w} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  exact compiledPartitionCoherence_move1_of_verifiedPartition.{w + 1, u} Ix.Kernel.VSet.{w}
+    hbSize hToParams hRoleSpecBind hSeedsAlign hCidx hDag hAgree
+
+/-- **Discharged `VSet.{u}` `no-False` Headline Theorem (`gluePartition_move1_VSet_of_verifiedPartition`)**:
+ZERO `PartitionMove1Closed`, ZERO `PartitionOrderedCoherent`, ZERO `[SetTheory V]`! -/
+theorem gluePartition_move1_VSet_of_verifiedPartition
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hAgree : CrossEnvKernelEvalAgree pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
+        (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) X_final) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      ∀ (j : Fin shards.length),
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          ∃ lc raw pc,
+            constTrieLookup (leafSts j).consts a = some lc ∧
+            (shards[j.1]'j.2).params.index.readConst a = some raw ∧
+            lc.c = pc.c ∧
+            parseWConstantWithRefs raw = some pc ∧
+            (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
+              ∀ d0 p1,
+                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                  (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
+                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .opaqueDecl cv val → keyIsCompilerTrustOpaqueFO cv.name = false →
+                  cv.type ≠ .const falseName []) ∧
+                (∀ cv, d0 = .axiomDecl cv →
+                  keyIsCompilerTrustAxiomFO cv.name = false →
+                  cv.name ≠ quotSoundName →
+                  cv.name ≠ sorryAxName →
+                  cv.type ≠ .const falseName [])) :=
+  gluePartition_move1_VSet_no_False hΩ hPart (partitionMove1Closed_of_verifiedPartition hDag hAgree)
+
+/-- **Canonical Pre-Annotated `VSet.{u}` `no-False` Headline Theorem (`gluePartition_move1_VSet_canonical`)**:
+ZERO `PartitionMove1Closed`, ZERO `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`,
+and ZERO `[SetTheory V]`! Discharges the entire Move 1 gluing theorem from `VerifiedPartition` +
+`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot` (with explicit
+`PartitionLoadedCollision` disjunct)! -/
+theorem gluePartition_move1_VSet_canonical
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    PartitionLoadedCollision pBind bindRef b shards ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
+        (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) X_final) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      ∀ (j : Fin shards.length),
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          ∃ lc raw pc,
+            constTrieLookup (leafSts j).consts a = some lc ∧
+            (shards[j.1]'j.2).params.index.readConst a = some raw ∧
+            lc.c = pc.c ∧
+            parseWConstantWithRefs raw = some pc ∧
+            (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
+              ∀ d0 p1,
+                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                  (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
+                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .opaqueDecl cv val → keyIsCompilerTrustOpaqueFO cv.name = false →
+                  cv.type ≠ .const falseName []) ∧
+                (∀ cv, d0 = .axiomDecl cv →
+                  keyIsCompilerTrustAxiomFO cv.name = false →
+                  cv.name ≠ quotSoundName →
+                  cv.name ≠ sorryAxName →
+                  cv.type ≠ .const falseName [])) := by
+  by_cases hCol : PartitionLoadedCollision pBind bindRef b shards
+  · exact Or.inl hCol
+  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hChan hDag hCanon
+    rcases gluePartition_move1_VSet_no_False hΩ hPart hClosed with hActCol | hRest
+    · exact Or.inl (actuallyHashedCollision_imp_partitionLoadedCollision hActCol)
+    · exact Or.inr hRest
+
+/-! ### 8.6.6 Positive Non-Vacuity Control (2-Shard Constructive Discharge) & Axiom Fences -/
+
+/-- **Positive Non-Vacuity Control for Constructive Move 1 Discharge
+(`partitionMove1DAG_of_dagClosed_two_shard_witness`)**:
+proves that the concrete 2-shard compositional partition `(witnessStDefn, witnessStAssumedAndOwned)`
+satisfies the concrete non-circular `ExecDagClosed` and `CrossEnvKernelEvalAgreeExec` predicates
+and AUTOMATICALLY produces `PartitionMove1DAG` + `EnvModelT VSet.{u} .verified` + `Consistent`
+via `partitionMove1DAG_of_dagClosed_with_origin` — WITHOUT hand-constructing ANY
+`AssumedBatchCoherentMove1`, `OwnedDeclFreshMove1`, `DeclsMove1Covered`, `StepsMove1Covered`,
+or `ShardMove1Step`! -/
+theorem partitionMove1DAG_of_dagClosed_two_shard_witness
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    ∃ (res1 res2 : FinalEnv .anon × Env .anon) (X_fin : Env .anon),
+      PartitionMove1DAG default Env.empty
+        [(witnessStDefn, [witnessAddr1], res1),
+         (witnessStAssumedAndOwned, [witnessAddr4], res2)]
+        X_fin ∧
+      EnvModelT Ix.Kernel.VSet.{u} .verified X_fin ∧
+      Ix.Kernel.Consistent X_fin ∧
+      SeedStoredInEnv default blake3PureWords witnessStDefn X_fin witnessAddr1 ∧
+      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned X_fin witnessAddr4 := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
+  let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
+  let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0_1 1, ⟨[witnessCi1]⟩)
+  let ctx0_2 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
+  let ctx1_2 := refreshFinalEnvCaps ctx0_2 1
+  let res2 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx1_2 2, ⟨[witnessCi4, witnessCi1]⟩)
+  have hchk1 : checkDeclTrieFinal claimKernelFuel true [] (ctx0_1, 0, Env.empty) witnessDecl1 =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness1 fk
+  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk1]
+  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
+    rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
+    rw [hloop1]; rfl
+  have hadv1 : advanceAssumedListFinal (ctx0_2, 0, Env.empty) [witnessCi1] =
+      some (ctx1_2, 1, ⟨[witnessCi1]⟩) := rfl
+  have hchk4 : checkDeclTrieFinal claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness4 fk
+  have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk4]
+  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
+    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
+    rw [plan_witnessAssumedAndOwned]
+    unfold execInterleavedFinalLoop; dsimp only
+    rw [hadv1]
+    unfold execInterleavedFinalLoop; dsimp only
+    rw [hloop4]; rfl
+  let execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) :=
+    [(witnessStDefn, [witnessAddr1], res1), (witnessStAssumedAndOwned, [witnessAddr4], res2)]
+  have hSortEq : ∀ (rctx : RootConvCtx) (rootIdx uIdx : Nat) (u : Ix.Kernel.Level),
+      lookupBinderTree rctx.rootTree rootIdx 0 = none →
+      idxLevelLookup rctx.actx.conv.univsTree uIdx = some u →
+      convertRootSlotCtx rctx rootIdx (.sort uIdx) = .okPre (.sort u) := by
+    intro rctx rootIdx uIdx u hnb hu
+    have hfw : wExprDepthFuel = (wExprDepthFuel - 8) + 8 := rfl
+    unfold convertRootSlotCtx
+    rw [hnb, hfw]
+    dsimp only [convPlainSlotFuel, convPlainSlotColdFuel]
+    rw [hu]
+  have hStepAssumed2 : ∀ acc0 acc1 cis,
+      StepPlanRecord default blake3PureWords witnessStAssumedAndOwned (.assumed cis) acc0 acc1 →
+      cis = [witnessCi1] ∨ cis = [] := by
+    intro acc0 acc1 cis hrec
+    cases hrec with
+    | @assumed addr emitted emitted' _ _ _ hmem his hstep _ =>
+      have hOrd : addr = witnessAddr1 ∨ addr = witnessAddr4 := by
+        simpa [witnessStAssumedAndOwned] using hmem
+      rcases hOrd with rfl | rfl
+      · unfold stepAssumedAt buildAssumedSingletonCis at hstep
+        rw [show constTrieLookup witnessStAssumedAndOwned.consts witnessAddr1 =
+          some { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } from rfl] at hstep
+        dsimp only [witnessWConst1] at hstep
+        rw [show keyOfAddrWith default witnessStAssumedAndOwned.modelKeys witnessAddr1 = witnessKey1 from rfl] at hstep
+        cases hidx : indexedFind? acc0.trie 0 witnessKey1 with
+        | some _ =>
+          rw [hidx] at hstep; dsimp only at hstep
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hstep)
+          exact Or.inr rfl
+        | none =>
+          rw [hidx] at hstep; dsimp only at hstep
+          rw [hSortEq _ 0 1 (.succ .zero) rfl rfl] at hstep
+          rw [hSortEq _ 1 0 .zero rfl rfl] at hstep
+          dsimp only [finalizeAssumedExpr, hasLetFO, tryProjRewriteDefn, wProjDefnTarget?] at hstep
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hstep)
+          exact Or.inl rfl
+      · change isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr4 = true at his
+        rw [show isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr4 = false from rfl] at his
+        exact nomatch his
+  have hDag : ExecDagClosed default default Env.empty execs := by
+    intro i
+    rcases i with ⟨val, hv⟩
+    cases val with
+    | zero =>
+      right
+      refine ⟨false, [witnessCi1], [.owned [witnessDecl1] true], plan_witnessDefn, hrun1, rfl,
+        (fun h => nomatch h), ?_, ?_⟩
+      · intro ds effPre hMem d hd stOwn envOwn hBef
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
+        cases hMem
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+        subst hd
+        rcases hBef with ⟨_, rfl⟩ | ⟨j, _, hj0, _, _⟩
+        · rfl
+        · exact nomatch hj0
+      · intro acc0 acc1 cis hrec
+        cases hrec with
+        | @assumed addr _ _ _ _ _ hmem his _ _ =>
+          dsimp only [execs, List.getElem_cons_zero] at hmem his
+          have ha : addr = witnessAddr1 := by simpa [witnessStDefn] using hmem
+          subst ha
+          rw [show isAssumedStepNode blake3PureWords witnessStDefn witnessAddr1 = false from rfl] at his
+          exact nomatch his
+    | succ m =>
+      cases m with
+      | zero =>
+        right
+        refine ⟨false, [witnessCi1, witnessCi4], [.assumed [witnessCi1], .owned [witnessDecl4] true],
+          plan_witnessAssumedAndOwned, hrun2, rfl, (fun h => nomatch h), ?_, ?_⟩
+        · intro ds effPre hMem d hd stOwn envOwn hBef
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
+          rcases hMem with h0 | h1
+          · cases h0
+          · cases h1
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+            subst hd
+            rcases hBef with ⟨_, rfl⟩ | ⟨j, hj, hj1, _, rfl⟩
+            · rfl
+            · dsimp only at hj1
+              have hj0 : j = 0 := by omega
+              subst hj0
+              change (⟨[witnessCi1]⟩ : Env .anon).find? witnessKey4 = none
+              rfl
+        · intro acc0 acc1 cis hrec
+          rcases hStepAssumed2 acc0 acc1 cis hrec with rfl | rfl
+          · refine ⟨?_, ?_, ?_, ?_, ?_⟩
+            · intro c hc
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+              subst hc
+              exact ⟨rfl, fun _ _ _ h => (by cases h; rfl), fun _ _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+            · intro c hc tbl hEq
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+              subst hc; exact nomatch hEq
+            · intro c hc
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+              subst hc
+              exact ⟨witnessStDefn, ⟨[witnessCi1]⟩, Or.inr ⟨0, Nat.zero_lt_succ _, Nat.zero_lt_succ _, rfl, rfl⟩, rfl⟩
+            · intro c hc _ _ hEq
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+              subst hc; exact nomatch hEq
+            · intro _ c hc hName
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+              subst hc
+              rcases hName with h1 | h2
+              · simp [natOpNames, witnessCi1, witnessKey1, ConstantInfo.name, ConstantInfo.toConstantVal] at h1
+              · simp [natDivModNames, witnessCi1, witnessKey1, ConstantInfo.name, ConstantInfo.toConstantVal] at h2
+          · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h),
+                   (fun _ h => nomatch h), (fun _ _ h => nomatch h)⟩
+      | succ m' =>
+        simp only [execs, List.length_cons, List.length_nil] at hv
+        omega
+  have hAgree : CrossEnvKernelEvalAgreeExec default default Env.empty execs := by
+    dsimp only [CrossEnvKernelEvalAgreeExec]
+    intro i b0 planned steps hp acc0 acc1 cis hrec _ ci hci
+    rcases i with ⟨val, hv⟩
+    cases val with
+    | zero =>
+      cases hrec with
+      | @assumed addr _ _ _ _ _ hmem his _ _ =>
+        dsimp only [execs, List.getElem_cons_zero] at hmem his
+        have ha : addr = witnessAddr1 := by simpa [witnessStDefn] using hmem
+        subst ha
+        rw [show isAssumedStepNode blake3PureWords witnessStDefn witnessAddr1 = false from rfl] at his
+        exact nomatch his
+    | succ m =>
+      cases m with
+      | zero =>
+        rcases hStepAssumed2 acc0 acc1 cis hrec with rfl | rfl
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+          subst hci
+          exact Or.inr ⟨witnessStDefn, ⟨[witnessCi1]⟩, witnessCi1,
+            Or.inr ⟨0, Nat.zero_lt_succ _, Nat.zero_lt_succ _, rfl, rfl⟩, rfl, ConstCoherent.refl _⟩
+        · exact nomatch hci
+      | succ m' =>
+        simp only [execs, List.length_cons, List.length_nil] at hv
+        omega
+  obtain ⟨X_fin, hDAG, hOrigFin⟩ :=
+    partitionMove1DAG_of_dagClosed_with_origin auxOwnedByInd_empty basisClosed_empty hDag hAgree
+  have hNoRoleFin : ∀ r : Role, (X_fin.find? (.role r)).isSome = false := by
+    intro r
+    cases hf : X_fin.find? (.role r) with
+    | none => rfl
+    | some _ =>
+      rcases hOrigFin (.role r) (by rw [hf]; rfl) with h0 | ⟨ex, hex, hS⟩
+      · exact nomatch h0
+      · simp only [execs, List.mem_cons, List.not_mem_nil, or_false] at hex
+        rcases hex with rfl | rfl
+        · change ((⟨[witnessCi1]⟩ : Env .anon).find? (.role r)).isSome = true at hS
+          simp [Env.find?, witnessCi1, witnessKey1, ConstantInfo.name, ConstantInfo.toConstantVal] at hS
+        · change ((⟨[witnessCi4, witnessCi1]⟩ : Env .anon).find? (.role r)).isSome = true at hS
+          simp [Env.find?, witnessCi4, witnessCi1, witnessKey4, witnessKey1, ConstantInfo.name, ConstantInfo.toConstantVal] at hS
+  have hPrimOfNoRole : ∀ Y : Env .anon, (∀ r : Role, (Y.find? (.role r)).isSome = false) →
+      ∀ p : PrimEnable, PrimEnableValidND p Y := by
+    intro Y hNR p
+    have hNRE : ∀ r : Role, (Y.eraseThmVals.find? (.role r)).isSome = false := by
+      intro r
+      cases hf : Y.eraseThmVals.find? (.role r) with
+      | none => rfl
+      | some c =>
+        have hY : (Y.find? (.role r)).isSome = true := by
+          rw [Env.find?_eraseThmVals] at hf
+          cases hf0 : Y.find? (.role r) with
+          | none => rw [hf0] at hf; exact nomatch hf
+          | some _ => rfl
+        rw [hNR r] at hY; exact nomatch hY
+    exact ⟨fun _ =>
+      { intNeg := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intNatAbs := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intAdd := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intSub := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intMul := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intEdiv := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intEmod := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intPow := fun _ _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intBmod := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intBdiv := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf },
+      fun _ =>
+      { bitVecToNat := fun _ _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        bitVecUlt := fun _ _ _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf },
+      fun _ =>
+      { charUtf8Size := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        strUtf8ByteSize := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        strBack := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        strToByteArrayEmpty := fun _ hf => by rw [hNRE] at hf; exact nomatch hf
+        strDecEqRefl := fun _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        strAppend := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf }⟩
+  dsimp only [execs] at hDAG
+  cases hDAG with
+  | @cons _ X1 _ _ _ _ _ hStep1 hRest =>
+    cases hRest with
+    | @cons _ _ _ _ _ _ _ hStep2 hNil =>
+      cases hNil with
+      | nil _ =>
+        have hDAG' : PartitionMove1DAG default Env.empty execs X_fin :=
+          .cons hStep1 (.cons hStep2 (.nil X_fin))
+        have hNR0 : ∀ r : Role, ((Env.empty (md := .anon)).find? (.role r)).isSome = false := fun _ => rfl
+        obtain ⟨_, hM1, _, hS1, _, _⟩ :=
+          shardMove1Step_advance Ix.Kernel.VSet.{u} (EnvModelT.empty (V := Ix.Kernel.VSet.{u}))
+            (hPrimOfNoRole Env.empty hNR0) hStep1
+        -- `X1` extends to `X_fin` via `hStep2`? Extract `X1`'s no-role property from `hStep2`'s `EnvExt X1 X_fin`?
+        -- Even simpler: `hStep1` has `allowNativePrims = false`, so `X1` has `EnvExt X1 X_fin` once we check `hNoRoleX1`!
+        have hNoRoleX1 : ∀ r : Role, (X1.find? (.role r)).isSome = false := by
+          intro r
+          cases hf : X1.find? (.role r) with
+          | none => rfl
+          | some c =>
+            -- Every key in `X1` came from `Env.empty` or `res1.2` (`[witnessCi1]`)!
+            have hX1In : (X_fin.find? (.role r)).isSome = true := by
+              have hDeclsMono : ∀ {fuel0 : Nat} {pre0 : Bool} {ev0 : Evidences .anon}
+                  {ctx0 : FinalEnv .anon} {lim0 : Nat} {eL0 Xa Xb : Env .anon}
+                  {ds0 : List (Declaration .anon)},
+                  DeclsMove1Covered fuel0 pre0 ev0 ctx0 lim0 eL0 Xa ds0 Xb →
+                  (Xa.find? (.role r)).isSome = true → (Xb.find? (.role r)).isSome = true := by
+                intro fuel0 pre0 ev0 ctx0 lim0 eL0 Xa Xb ds0 hD
+                induction hD with
+                | nil _ _ _ _ => exact id
+                | consIdemp _ _ _ ihD => exact ihD
+                | @consFresh _ _ _ _ eA eB Xa' _ _ _ _ _ _ ihD =>
+                  intro hA
+                  apply ihD
+                  by_cases hIn : ∃ x ∈ addedSlice eA eB, x.name = .role r
+                  · obtain ⟨x, hx, hxn⟩ := hIn
+                    have hS := env_find?_append_isSome_of_mem (X := Xa') hx
+                    rwa [hxn] at hS
+                  · rw [env_find?_append_eq_right (fun x hx hEq => hIn ⟨x, hx, hEq⟩)]
+                    exact hA
+              have hStepsMono : ∀ {ev0 : Evidences .anon} {ctx0 : FinalEnv .anon} {lim0 : Nat}
+                  {eL0 Xa Xb : Env .anon} {stps : List InterleavedStep},
+                  StepsMove1Covered ev0 ctx0 lim0 eL0 Xa stps Xb →
+                  (Xa.find? (.role r)).isSome = true → (Xb.find? (.role r)).isSome = true := by
+                intro ev0 ctx0 lim0 eL0 Xa Xb stps hC
+                induction hC with
+                | nil _ _ _ _ => exact id
+                | assumed _ _ _ ih => exact ih
+                | owned _ hDs _ ih => exact fun hA => ih (hDeclsMono hDs hA)
+              cases hStep2 with
+              | selfContained _ _ _ _ _ _ _ _ hDs => exact hDeclsMono hDs (by rw [hf]; rfl)
+              | compositional _ _ _ _ _ _ hC => exact hStepsMono hC (by rw [hf]; rfl)
+            rw [hNoRoleFin r] at hX1In; exact nomatch hX1In
+        obtain ⟨hX12, hM2, _, hS2, _, _⟩ :=
+          shardMove1Step_advance Ix.Kernel.VSet.{u} hM1 (hPrimOfNoRole X1 hNoRoleX1) hStep2
+        have hCons2 : Ix.Kernel.Consistent X_fin := by
+          obtain ⟨⟨mp, _⟩, _⟩ := hM2
+          exact fun c hc hty => no_constant_of_False mp c hc hty
+        exact ⟨res1, res2, X_fin, hDAG', hM2, hCons2,
+          (hS1 witnessAddr1 List.mem_cons_self).weaken hX12,
+          hS2 witnessAddr4 List.mem_cons_self⟩
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1Closed_of_verifiedPartition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms partitionMove1Closed_of_verifiedPartition
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms partitionMove1Closed_of_verifiedPartition_canonical
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_of_verifiedPartition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms gluePartition_move1_of_verifiedPartition
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_move1_of_verifiedPartition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiledPartitionCoherence_move1_of_verifiedPartition
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_of_verifiedPartition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms gluePartition_move1_VSet_of_verifiedPartition
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms gluePartition_move1_VSet_canonical
+
+/-- info: 'IxCCAiur.IxVM.PartitionGlue.partitionMove1DAG_of_dagClosed_two_shard_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms partitionMove1DAG_of_dagClosed_two_shard_witness
 
 end IxCCAiur.IxVM.PartitionGlue

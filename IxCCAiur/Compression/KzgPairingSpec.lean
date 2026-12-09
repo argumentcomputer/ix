@@ -4940,7 +4940,7 @@ private theorem ite_circuit_ok {p : Prop} [Decidable p] {t : ParseCircuitList}
   · simp only [hp, ↓reduceIte] at h; exact absurd h (by decide)
 
 private theorem readPackedCircuits_unfold_step (c : CurveParams) (bs : ByteList)
-    (budget n : Nat) (cp r0 r1 r2 r3 r4 r5 r6 r7 nc rc lc : ParseNat)
+    (budget maxLog n : Nat) (cp r0 r1 r2 r3 r4 r5 r6 r7 nc rc lc : ParseNat)
     (ns : ParseNodeList) (rts : ParseFList) (lks : ParseLookupList) (tl : ParseCircuitList)
     (hcp : readU32 bs = cp)
     (hr0 : readU32 cp.rest = r0) (hr1 : readU32 r0.rest = r1)
@@ -4952,22 +4952,26 @@ private theorem readPackedCircuits_unfold_step (c : CurveParams) (bs : ByteList)
       { m0 := r0.val, m1 := r1.val, m2 := r2.val, m3 := r3.val
         m4 := r4.val, m5 := r5.val, m6 := r6.val, m7 := r7.val } nc.val = ns)
     (hrc : readU32 ns.rest = rc)
-    (hrts : readIds rc.rest nc.val rc.val = rts)
+    (hrts : readIds rc.rest (plainPrefixLenNodes ns.nodes 0) rc.val = rts)
     (hlc : readU32 rts.rest = lc)
-    (hlks : readLookups lc.rest nc.val lc.val = lks)
-    (htl : readPackedCircuits c lks.rest budget n = tl) :
-    readPackedCircuits c bs budget (n + 1) =
+    (hlks : readLookups lc.rest (lookupPrefixLenNodes ns.nodes 0) lc.val = lks)
+    (htl : readPackedCircuits c lks.rest budget maxLog n = tl) :
+    readPackedCircuits c bs budget maxLog (n + 1) =
       let sh : CircuitShape :=
         { m0 := r0.val, m1 := r1.val, m2 := r2.val, m3 := r3.val
           m4 := r4.val, m5 := r5.val, m6 := r6.val, m7 := r7.val }
       let fixedZeroOk := (sh.m2 == 0) == (sh.m3 == 0)
-      let fixedHeightOk := sh.m2 == 0 || isSupportedPower sh.m2 1 c.maxLog == 1
+      let fixedHeightOk := sh.m2 == 0 || isSupportedPower sh.m2 1 maxLog == 1
       let grps0 := groupCount lc.val sh.m6
       let grps := if grps0 == 0 then 1 else grps0
+      let (degs, okD) := buildNodeDegs ns.nodes .nil 0
+      let (tdegs, okT) := buildNodeTdegs ns.nodes .nil 0
+      let (userMd, okR) := checkRootsDag rts.vals degs tdegs nc.val (sh.m7 + 1) 0
+      let (lkpMd, okL) := deriveLookupDegWire lks.lookups sh.m6 degs nc.val 1 lc.val
       if cp.ok == 1 && cp.val != 0 &&
           r0.ok == 1 && r1.ok == 1 && r2.ok == 1 && r3.ok == 1 &&
           r4.ok == 1 && r5.ok == 1 && r6.ok == 1 && r7.ok == 1 then
-        if 0 < sh.m6 && sh.m6 < 9 && sh.m1 < budget + 2 &&
+        if 0 < sh.m4 && 0 < sh.m6 && sh.m6 < 9 && sh.m1 < budget + 2 &&
             sh.m7 == quotientDegreeFuel sh.m1 1 32 && fixedZeroOk && fixedHeightOk then
           if nc.ok == 1 then
             if ns.ok == 1 then
@@ -4975,7 +4979,8 @@ private theorem readPackedCircuits_unfold_step (c : CurveParams) (bs : ByteList)
                 if rts.ok == 1 then
                   if lc.ok == 1 then
                     if lks.ok == 1 then
-                      if sh.m5 == grps && sh.m0 == rc.val + grps then
+                      if sh.m5 == grps && sh.m0 == rc.val + grps &&
+                          okD && okT && okR && okL && sh.m1 == max userMd lkpMd then
                         let circ : Circuit :=
                           { shape := sh, nodes := ns.nodes, roots := rts.vals, lookups := lks.lookups
                             mainNext := ns.mainNext, fixedNext := ns.fixedNext }
@@ -4997,10 +5002,10 @@ private theorem readPackedCircuits_unfold_step (c : CurveParams) (bs : ByteList)
   rcases hrts with rfl; rcases hlc with rfl; rcases hlks with rfl; rcases htl with rfl
   rfl
 
-private theorem readPackedCircuits_append (c : CurveParams) (budget : Nat) :
+private theorem readPackedCircuits_append (c : CurveParams) (budget maxLog : Nat) :
     ∀ (n : Nat) {bs extra : ByteList} {r : ParseCircuitList},
-      readPackedCircuits c bs budget n = r → r.ok = 1 →
-      readPackedCircuits c (byteAppend bs extra) budget n =
+      readPackedCircuits c bs budget maxLog n = r → r.ok = 1 →
+      readPackedCircuits c (byteAppend bs extra) budget maxLog n =
         { ok := 1, circuits := r.circuits, rest := byteAppend r.rest extra }
   | 0, _, _, _, hr, _ => by subst hr; rfl
   | n + 1, bs, extra, r, hr, h => by
@@ -5020,11 +5025,11 @@ private theorem readPackedCircuits_append (c : CurveParams) (budget : Nat) :
     generalize hnc : readU32 r7.rest = nc
     generalize hns : readNodes c nc.rest 0 sh nc.val = ns
     generalize hrc : readU32 ns.rest = rc
-    generalize hrts : readIds rc.rest nc.val rc.val = rts
+    generalize hrts : readIds rc.rest (plainPrefixLenNodes ns.nodes 0) rc.val = rts
     generalize hlc : readU32 rts.rest = lc
-    generalize hlks : readLookups lc.rest nc.val lc.val = lks
-    generalize htl : readPackedCircuits c lks.rest budget n = tl
-    have hL := readPackedCircuits_unfold_step c bs budget n cp r0 r1 r2 r3 r4 r5 r6 r7
+    generalize hlks : readLookups lc.rest (lookupPrefixLenNodes ns.nodes 0) lc.val = lks
+    generalize htl : readPackedCircuits c lks.rest budget maxLog n = tl
+    have hL := readPackedCircuits_unfold_step c bs budget maxLog n cp r0 r1 r2 r3 r4 r5 r6 r7
       nc rc lc ns rts lks tl hcp hr0 hr1 hr2 hr3 hr4 hr5 hr6 hr7 hnc hns hrc hrts hlc hlks htl
     rw [hL] at h
     dsimp only at h
@@ -5038,7 +5043,7 @@ private theorem readPackedCircuits_append (c : CurveParams) (budget : Nat) :
     obtain ⟨hlksOk, h⟩ := ite_circuit_ok h
     obtain ⟨hgrps, h⟩ := ite_circuit_ok h
     obtain ⟨htlOk, _⟩ := ite_circuit_ok h
-    have hL_val : readPackedCircuits c bs budget (n + 1) =
+    have hL_val : readPackedCircuits c bs budget maxLog (n + 1) =
         { ok := 1
           circuits := copiesOfCircuit
             { shape := sh, nodes := ns.nodes, roots := rts.vals, lookups := lks.lookups
@@ -5064,11 +5069,11 @@ private theorem readPackedCircuits_append (c : CurveParams) (budget : Nat) :
     have enc := readU32_append (extra := extra) hnc (beq_iff_eq.mp hncOk)
     have ens := readNodes_append c sh nc.val 0 (extra := extra) hns (beq_iff_eq.mp hnsOk)
     have erc := readU32_append (extra := extra) hrc (beq_iff_eq.mp hrcOk)
-    have erts := readIds_append nc.val rc.val (extra := extra) hrts (beq_iff_eq.mp hrtsOk)
+    have erts := readIds_append (plainPrefixLenNodes ns.nodes 0) rc.val (extra := extra) hrts (beq_iff_eq.mp hrtsOk)
     have elc := readU32_append (extra := extra) hlc (beq_iff_eq.mp hlcOk)
-    have elks := readLookups_append nc.val lc.val (extra := extra) hlks (beq_iff_eq.mp hlksOk)
-    have etl := readPackedCircuits_append c budget n (extra := extra) htl (beq_iff_eq.mp htlOk)
-    have hR := readPackedCircuits_unfold_step c (byteAppend bs extra) budget n _ _ _ _ _ _ _ _ _
+    have elks := readLookups_append (lookupPrefixLenNodes ns.nodes 0) lc.val (extra := extra) hlks (beq_iff_eq.mp hlksOk)
+    have etl := readPackedCircuits_append c budget maxLog n (extra := extra) htl (beq_iff_eq.mp htlOk)
+    have hR := readPackedCircuits_unfold_step c (byteAppend bs extra) budget maxLog n _ _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ ecp e0 e1 e2 e3 e4 e5 e6 e7 enc ens erc erts elc elks etl
     rw [hR]
     dsimp only
@@ -5215,7 +5220,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   set gen := readPoint c bg.rest with hgen_def
   set anc := readBytes gen.rest c.anchorByteLen with hanc_def
   set cnt := readU32 anc.rest with hcnt_def
-  set cs := readPackedCircuits c cnt.rest bg.val cnt.val with hcs_def
+  set cs := readPackedCircuits c cnt.rest bg.val ml.val cnt.val with hcs_def
   set fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
   split_ifs at h with hm hhdr hgen hcs hfx
   have hhdr' := hhdr
@@ -5231,7 +5236,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   have egp := readPoint_append (extra := .cons b tail) hgen_def.symm hgp
   have eanc := readBytes_append c.anchorByteLen (extra := .cons b tail) hanc_def.symm hanc
   have ecnt := readU32_append (extra := .cons b tail) hcnt_def.symm hcnt
-  have ecs := readPackedCircuits_append c bg.val cnt.val (extra := .cons b tail) hcs_def.symm (beq_iff_eq.mp hcs)
+  have ecs := readPackedCircuits_append c bg.val ml.val cnt.val (extra := .cons b tail) hcs_def.symm (beq_iff_eq.mp hcs)
   have efx := readPackedFixed_rejects_trailing (b := b) (tail := tail) hfx'.1
   have hcntNeB : (cnt.val != 0) = true := bne_iff_ne.mpr hcntNe
   simp only [em, esd, eml, ebg, hml0, hmlLe, hbgPow, egp, hgenInf, eanc, ecnt, hcntNeB, ecs, efx,
@@ -5725,7 +5730,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
   set gen := readPoint c bg.rest
   set anc := readBytes gen.rest c.anchorByteLen
   set cnt := readU32 anc.rest
-  set cs := readPackedCircuits c cnt.rest bg.val cnt.val
+  set cs := readPackedCircuits c cnt.rest bg.val ml.val cnt.val
   set fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
   split_ifs at h with hm hhdr hgen hcs hfx
   have hhdr' := hhdr
@@ -10920,7 +10925,7 @@ private def blsWitnessAnchorsBL : ByteList := natToLeBytes 192 0x5A3C1E79
 private def blsWitnessAnchorsU8 : List UInt8 := byteListToUInt8List blsWitnessAnchorsBL
 
 private def blsWitnessCircuit : Circuit :=
-  { shape := { m0 := 2, m1 := 2, m2 := 2, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
+  { shape := { m0 := 2, m1 := 1, m2 := 2, m3 := 1, m4 := 1, m5 := 1, m6 := 1, m7 := 1 }
     nodes := .cons (.var 1 0 0) (.cons (.const 42) (.cons (.sub 0 1) .nil))
     roots := .cons 2 .nil
     lookups := .nil

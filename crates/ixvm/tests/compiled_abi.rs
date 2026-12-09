@@ -705,6 +705,9 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
     "ptr_slack": 0u64,
     "rom_depth": 0u64,
     "u32_d": 0u64,
+    "root_address": ixvm::pin::canonical_ixvm_root_address().to_string(),
+    "certified_bindings_allowlist_count": ixvm::pin::CANONICAL_IXVM_ALLOWLIST_COUNT,
+    "certified_bindings_allowlist_blake3": ixvm::pin::canonical_ixvm_allowlist_blake3().to_string(),
     "vectorized": false,
     "vectorized_count": 0,
   });
@@ -987,6 +990,9 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
       "ptr_slack": 0u64,
       "rom_depth": 0u64,
       "u32_d": 0u64,
+      "root_address": ixvm::pin::canonical_ixvm_root_address().to_string(),
+      "certified_bindings_allowlist_count": ixvm::pin::CANONICAL_IXVM_ALLOWLIST_COUNT,
+      "certified_bindings_allowlist_blake3": ixvm::pin::canonical_ixvm_allowlist_blake3().to_string(),
       "vectorized": false,
       "vectorized_count": 0,
     })

@@ -240,7 +240,8 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -341,7 +342,8 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts) (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -4337,7 +4339,7 @@ theorem checkBindingRoleShapesMinFinal_of_FO {ctx : FinalEnv .anon}
     checkBindingRoleShapesMinFinal ctx = true := by
   unfold checkBindingRoleShapesFO at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hRefl, hNat⟩, hBool⟩, hIff⟩, hNonempty⟩, hLoop⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hRefl, hNat⟩, hBool⟩, hIff⟩, hNonempty⟩, hLoop⟩, _⟩ := h
   obtain ⟨hPred, hBin⟩ := checkAllNatOpsStoredOkFO_sound hNat
   have hRoles : bindingRoleCheckRoles.all (checkRoleExactTyFinal ctx) = true := by
     apply List.all_eq_true.mpr
