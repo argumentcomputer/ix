@@ -1,0 +1,98 @@
+{
+  "format": "ixcc/annot-verdicts/1",
+  "description": "Lean-source annotation suite: each source is compiled by ix (the producer command below) into a frozen named closure and equations sidecar, then by `ixcc compile CLOSURE --equations SIDECAR --rc on --exe OUT` at the default certification level. `expect` is the behaviour that should hold; `known_failure` records an entry whose current behaviour differs, with the reason. `tests-annot` fails on an unexpected result and on a known failure that now passes.",
+  "source_root": "fixtures/annotations/src",
+  "producer": {
+    "command": ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--word-equations",
+      "--out", "{ixe}", "--equations-out", "{equations}", "{src}"]
+  },
+  "ixcc": {
+    "command": ["ixcc", "compile", "{ixe}", "--equations", "{equations}", "--rc", "on", "--exe", "{out}"]
+  },
+  "verdicts": [
+    {
+      "id": "A-NR1", "annotation": "@[no_rc]", "source": "NR1/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix refuses the valid source: `ix compile` exits 1 with `mode checking (uncertified) refuses the reading: the reading fails: an annotated constant with no run body is not in the extern set: its modes are promises nothing checks` (the recursive `loop` with a @[unique] parameter; ix-side, frozen with the ix of this tree)"
+    },
+    {
+      "id": "A-NR2", "annotation": "@[no_rc]", "source": "NR2/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR2",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["(#", "@[no_rc]: "] },
+      "known_failure": "refused, but not by the @[no_rc] check: `assert.erased: loop (#3f9b…7c): definition carrying assertions was erased or stubbed before Cfg`; the recursive @[no_rc] `loop` does not reach Cfg as a function of its own, so its assertion is never evaluated"
+    },
+    {
+      "id": "A-NA1", "annotation": "@[no_alloc]", "source": "NA1/Source.lean", "consts": ["entry"],
+      "fixture": "NA1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-NA2", "annotation": "@[no_alloc]", "source": "NA2/Source.lean", "consts": ["entry"],
+      "fixture": "NA2",
+      "expect": { "outcome": "refused", "code": "assert.no_alloc", "message_contains": ["step (#", "@[no_alloc]: "] },
+      "known_failure": "ix refuses the valid source: `mode checking (uncertified) refuses member … 0: revokedUse: a value that may be shared, returned unique: the result` for `step`, whose body is A-NR1's `step` (accepted by ix there under @[no_rc]); ix-side"
+    },
+    {
+      "id": "A-BS1", "annotation": "@[bounded_stack]", "source": "BS1/Source.lean", "consts": ["entry"],
+      "fixture": "BS1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-BS2", "annotation": "@[bounded_stack]", "source": "BS2/Source.lean", "consts": ["entry"],
+      "fixture": "BS2",
+      "expect": { "outcome": "refused", "code": "assert.bounded_stack", "message_contains": ["fib (#", "@[bounded_stack]: "] },
+      "known_failure": "refused, but not by the stack check: `assert.erased: fib (#e9c8…b4): definition carrying assertions was erased or stubbed before Cfg`; the non-tail recursive `fib` does not reach Cfg as a function of its own (the tail-recursive A-BS1 `gcdFuel` does)"
+    },
+    {
+      "id": "A-W1", "annotation": "@[unique] parameter and result", "source": "W1/Source.lean", "consts": ["entry"],
+      "fixture": "W1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-W2", "annotation": "@[unique] parameter", "source": "W2/Source.lean", "consts": ["entry"],
+      "fixture": "W2",
+      "note": "the source of OS-14 (fixtures/ownership/src/OS14/Annotated.lean)",
+      "expect": { "outcome": "refused", "code": "assert.contract.written", "message_contains": ["@[unique]"] }
+    },
+    {
+      "id": "A-WR1", "annotation": "@[unique] parameter of a recursive definition", "source": "WR1/Source.lean", "consts": ["entry"],
+      "fixture": "WR1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix refuses the valid source: `an annotated constant with no run body is not in the extern set: its modes are promises nothing checks` (recursive `accum` with a @[unique] parameter); ix-side"
+    },
+    {
+      "id": "A-WR2", "annotation": "@[unique] parameter of a recursive definition", "source": "WR2/Source.lean", "consts": ["accum"],
+      "fixture": "WR2",
+      "note": "the recursive definition is itself the root, so its @[unique] parameter is the external caller's: refused exactly as A-W2 when the mode survives compilation through the equation body",
+      "expect": { "outcome": "refused", "code": "assert.contract.written", "message_contains": ["accum (#", "@[unique]"] },
+      "known_failure": "ix refuses the source before ixcc sees it, with the same message as A-WR1; ixcc's verdict on the root's written mode is untested here (A-W2 covers the non-recursive case)"
+    },
+    {
+      "id": "A-SH0", "annotation": "@[no_rc] over an unmarked field", "source": "SH0/Source.lean", "consts": ["entry"],
+      "fixture": "SH0",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ixcc refuses the valid program: `assert.no_rc: bumpCell (#c804…3c) @[no_rc]: RC operation reachable in call graph (function 7 is a reference-counting procedure; semantic check: f1: no_rc: dynamic inc of v1 disallowed)`; reading a field of a unique cell incs it"
+    },
+    {
+      "id": "A-SH1", "annotation": "field @[shared]", "source": "SH1/Source.lean", "consts": ["entry"],
+      "fixture": "SH1",
+      "note": "A-SH0 with `item` marked @[shared]: releasing the unique Cell must count down a shared field, which @[no_rc] forbids",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["bumpCell (#", "@[no_rc]: ", "shared field"] },
+      "known_failure": "field modes are not ingested: Fir field kinds are always .shared (IxCC/Fir/Syntax.lean:59, IxCC/Fir/Rep.lean:51), so @[shared] cannot change the verdict (design G3, waits for onechecker C2). Today it is refused with exactly A-SH0's message (`dynamic inc of v1 disallowed`), so the refusal is not evidence that the field mode is read; `expect` asks for a refusal that names the shared field"
+    },
+    {
+      "id": "A-SC1", "annotation": "@[unique] on a `where` helper's binder", "source": "SC1/Source.lean", "consts": ["entry"],
+      "fixture": "SC1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix does not parse a mode on a `where` (let rec) helper's binder: `unexpected token '@['; expected '_' or identifier` at the binder. The mode syntax replaces only the binders of `def`/`abbrev`/`opaque`/`axiom` signatures (Ix/Compile/SourceContract/Syntax.lean); `whereDecls` keeps Lean's own `letRecDecl` binders, so supporting it needs a mode-aware `whereDecls` and per-helper contract registration in Elab.lean"
+    },
+    {
+      "id": "A-SC2", "annotation": "@[unique] on a root-namespace `insert`", "source": "SC2/Source.lean", "consts": ["entry"],
+      "fixture": "SC2",
+      "note": "before declaredConst (Ix/Compile/SourceContract/Elab.lean) the elaborator resolved the declared name as a reference, which is ambiguous against the exported Insert.insert",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ixcc refuses the valid program: `assert.contract.written: insert (#4045…0b) parameter 0 (v0): @[unique] not honoured`, although `insert` is called on a fresh State, as A-W1's `bump` (accepted); unlike A-W1, State has one field"
+    }
+  ]
+}
