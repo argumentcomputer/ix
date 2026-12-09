@@ -1003,7 +1003,7 @@ certificate text, front-end witness, and allocation outcomes. -/
 def produceOptRcWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
     Except Err ProducedOptRc := do
   let cfg := cfg.forInput inp
-  let front ← RcReplay.produceFir cfg inp
+  let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
   finishPlainRcOptCert cfg front withPlan
 
 /-- Produce and replay a plain-RC certified `--opt` certificate from `front`, checking

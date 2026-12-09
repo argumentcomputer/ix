@@ -252,10 +252,11 @@ def ProducedFir.enrichedFir (front : ProducedFir) : Fir.Program :=
 `Src.admit`), `Lam.erase`, `Anf.Pipeline.produce`, the closures step
 (`Recheck.closuresOf`) and `Fir.lowerArr` once (identical to `Fir.lower` on all
 array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
-def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := do
+def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := false) :
+    Except Err ProducedFir := do
   let P := inp.program
   let (table, tableDiags, tableStats) :=
-    Src.Table.build { cfg.table with autoArrays := true } P inp.hints.proposals
+    Src.Table.build { cfg.table with autoArrays := true, nativeArrays } P inp.hints.proposals
   let p0 := { P with table }
   (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
   let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
@@ -759,7 +760,7 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
 `Own.Plain.Program`. -/
 def produceWith (cfg : Config) (input : Recheck.Input) : Except Err Produced := do
   let cfg := cfg.forInput input
-  let front ← produceFir cfg input
+  let front ← produceFir cfg input (nativeArrays := true)
   finishPlainRcCert cfg front
 
 /-- Single-pass contract-aware RC producer, recheck runner, and Ixon v5 `DefAsserts` check. -/
