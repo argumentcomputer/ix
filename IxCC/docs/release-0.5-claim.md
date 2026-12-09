@@ -106,8 +106,9 @@ Tier2 claim exe`. The difference is in the runs they allow:
   (`PlainExeOutcomeT` = `PlainExeOutcome ∨ TrapReported`).
 - Such a run prints nothing beyond a prefix of a rendered answer and never exits 0, so it is one
   of the failing runs `Tier1` already leaves unconstrained (§3). `Tier2` holds on it too.
-- A scalar-route executable never traps. An array-route executable may trap, but a trap is never
-  printed as an answer.
+- A scalar-route executable never traps. An array-route executable may trap, and so may a
+  standard-input executable (`--stdin`): its shape check is the trap-allowing `certOkT`, and
+  `compile` labels it `trap-allowing`. A trap is never printed as an answer.
 
 `Compile.compileCertifiedGrounded_sound` does not cover the array route; on it, only the
 `--embed-cert` / `verify-exe` file theorem applies.

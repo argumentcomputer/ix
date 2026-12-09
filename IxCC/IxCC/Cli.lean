@@ -1827,8 +1827,10 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       let some (target, _) := inp.program.roots.head?
         | failE .declined (Exe.err "exe.cert.root" "ingested program has no root")
       if o.stdin then
+        -- the standard-input shape check is `certOkT`: the source may trap
         let sc ← stepE .declined (Exe.Cert.checkArtifactShapeBytes a)
         let _ ← stepE .declined (Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target text a sc)
+        trapAllowed := true
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
@@ -1842,6 +1844,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
       if o.stdin then
         let _ ← stepE .declined (Exe.Cert.checkArtifactShapeBytes a)
+        trapAllowed := true
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         if a.roots.length == 1 then
