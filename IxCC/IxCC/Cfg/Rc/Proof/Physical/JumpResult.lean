@@ -45,7 +45,7 @@ theorem jump_resultN {natCells : Bool}
     obtain ⟨entry, rest⟩ := pair
     simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
     obtain ⟨vs, ws, eo, resto, ownArgs, sourceArgs, lengths, ownedLookup, params, charged, body⟩ :=
-      Own.Plain.jump_body_refs_with before.owned hΔ h1 h2 h3 found
+      Own.Plain.jump_body_refs_with before.owned hΔ h1 h2 h3 (Own.Plain.checkCode_jmp_dun before.typed) found
     obtain ⟨skeys, hsk, hsr⟩ := before.owned.slotRoots
     have hsnil : skeys = [] := by
       have hr1 : Γ₁.rset = Γ.rset := by

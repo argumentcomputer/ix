@@ -423,9 +423,11 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
       st.privClosed, fun l hl y hy => ?_,
       fun _ _ s hs => by simp [Ctx.enterWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
       entry.after_stack tail hnlex escope.1 vs ws, Own.Plain.StackScope.after escope tscope,
-      fun y hy => (Own.Plain.Ctx.contains_foldl_insert_unit _ _ _).2 (Or.inl hy),
+      fun y hy => Own.Plain.Ctx.enterWith_dunSubUniq hy,
       fun y hy => by
-        simp only [Ctx.isDun, Ctx.enterWith, Own.Plain.contains_interSet, Bool.and_eq_true] at hy
+        simp only [Ctx.isDun, Ctx.enterWith, Own.Plain.zipAnd_nil_right,
+          Own.Plain.Ctx.entryUniqueParams_nil_right, List.foldl_nil, Own.Plain.contains_interSet,
+          Bool.and_eq_true] at hy
         obtain ⟨v, _, hv, _, _, himmU, _⟩ := entry.imm y hy.1
         exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv,
           Own.Plain.DunVal.of_immUniq (himmU hy.2)⟩⟩,

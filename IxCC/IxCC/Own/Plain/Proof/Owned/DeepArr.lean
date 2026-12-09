@@ -1314,28 +1314,6 @@ private theorem bindAll_get_entryUniqueParams_deep {y : Var} :
         bindAll_get_entryUniqueParams_deep (ρ.insert p u) ps us vs hnd' (by simpa using hlen) hm'
       exact ⟨v, hv, List.mem_cons_of_mem u hmem⟩
 
-private theorem entryUniqueParams_zipAnd_sub :
-    ∀ (ps : List Var) (us ds : List Bool) (y : Var),
-      y ∈ Ctx.entryUniqueParams ps (zipAnd us ds) → y ∈ Ctx.entryUniqueParams ps us
-  | [], _, _, _, h => by simp [Ctx.entryUniqueParams] at h
-  | _ :: _, [], _, _, h => by simp [zipAnd, Ctx.entryUniqueParams] at h
-  | _ :: _, _ :: _, [], _, h => by simp [zipAnd, Ctx.entryUniqueParams] at h
-  | p :: ps, u :: us, d :: ds, y, h => by
-    cases u with
-    | false =>
-      simp only [zipAnd, Bool.false_and, Ctx.entryUniqueParams] at h ⊢
-      exact entryUniqueParams_zipAnd_sub ps us ds y h
-    | true =>
-      cases d with
-      | false =>
-        simp only [zipAnd, Bool.and_false, Ctx.entryUniqueParams] at h ⊢
-        exact List.mem_cons_of_mem _ (entryUniqueParams_zipAnd_sub ps us ds y h)
-      | true =>
-        simp only [zipAnd, Bool.and_true, Ctx.entryUniqueParams, List.mem_cons] at h ⊢
-        rcases h with rfl | h'
-        · exact Or.inl rfl
-        · exact Or.inr (entryUniqueParams_zipAnd_sub ps us ds y h')
-
 private theorem takeOwnedUniqueArgs_nil_nil : ∀ (Γ : Ctx) (args : List Arg),
     Γ.takeOwnedUniqueArgs [] [] args = Γ.takeArgs args
   | _, [] => rfl
@@ -1486,9 +1464,10 @@ theorem deep_jump_body {functions : Signatures} {H : Heap nc} {external : Nat �
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
       IsoClosed.empty H, fun _ h => False.elim h,
       fun _ h => False.elim h, .nil _ _ _ _, .nil _,
-      fun y hy => (Ctx.contains_foldl_insert_unit _ _ _).2 (Or.inl hy),
+      fun y hy => Ctx.enterWith_dunSubUniq hy,
       fun y hy => by
-        simp only [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith, contains_interSet,
+        simp only [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith,
+          zipAnd_nil_right, Ctx.entryUniqueParams_nil_right, List.foldl_nil, contains_interSet,
           Bool.and_eq_true] at hy
         obtain ⟨v, _, hv, _, _, himmU, _, _⟩ := entry.imm y hy.1
         exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv, DunVal.of_immUniq (himmU hy.2)⟩⟩

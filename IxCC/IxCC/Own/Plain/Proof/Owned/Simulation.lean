@@ -181,10 +181,10 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (exter
     (huniq : ∀ v, v ∈ selectUniqueVals bs us vs → UniqVal ctors H external (selectOwnedVals bs vs) v strictCtor0)
     (hprivC : IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l)
-    (jUniqs : JUniq := .leaf) (duns : DunSigs := .leaf) (retDun : Bool := false) :
+    (jUniqs : JUniq := .leaf) (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) :
     OwnedState functions H external params (Ctx.entryWith params bs us)
       (Fir.bindAll .leaf params ws) (Own.bindAll .leaf params vs) (selectOwnedVals bs vs)
-      [] .leaf [] [] borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun := by
+      [] .leaf [] [] borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun jDuns := by
   have hn : params.Nodup := by simpa using fresh_nodup_append List.nodup_nil hf
   have htok := Ctx.Tokens.entryWith params bs us hn
   have hroots := envRoots_bindAll_entryOwned (ρ := .leaf) params vs bs hl hn
@@ -303,56 +303,6 @@ theorem entryUnique_zipAnd_sub :
         · exact Or.inl rfl
         · exact Or.inr (entryUnique_zipAnd_sub ps [] us ds y h')
 
-theorem selectUniqueVals_nil_us :
-    ∀ (bs : List Bool) (vs : List RVal), selectUniqueVals bs [] vs = []
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | true :: bs, _ :: vs => selectUniqueVals_nil_us bs vs
-  | false :: bs, _ :: vs => selectUniqueVals_nil_us bs vs
-
-theorem selectUniqueVals_zipAnd :
-    ∀ (bs us ds : List Bool) (vs : List RVal) (v : RVal),
-      v ∈ selectUniqueVals bs (zipAnd us ds) vs →
-      v ∈ selectUniqueVals bs us vs ∧ v ∈ selectUniqueVals bs ds vs
-  | bs, us, ds, [], _, h => by cases bs <;> cases us <;> cases ds <;> simp [selectUniqueVals] at h
-  | true :: bs, [], _, _ :: vs, _, h => by
-    simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | true :: bs, _ :: _, [], _ :: vs, _, h => by
-    simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | true :: bs, _ :: us, _ :: ds, _ :: vs, v, h => by
-    simp only [zipAnd, selectUniqueVals] at h ⊢
-    exact selectUniqueVals_zipAnd bs us ds vs v h
-  | false :: _, [], _, _ :: _, _, h => by simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | false :: _, _ :: _, [], _ :: _, _, h => by simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | false :: bs, u :: us, d :: ds, w :: vs, v, h => by
-    cases u <;> cases d <;> simp only [zipAnd, Bool.and_false, Bool.and_true,
-      selectUniqueVals, List.mem_cons] at h ⊢
-    · exact selectUniqueVals_zipAnd bs us ds vs v h
-    · exact ⟨(selectUniqueVals_zipAnd bs us ds vs v h).1, Or.inr (selectUniqueVals_zipAnd bs us ds vs v h).2⟩
-    · exact ⟨Or.inr (selectUniqueVals_zipAnd bs us ds vs v h).1, (selectUniqueVals_zipAnd bs us ds vs v h).2⟩
-    · rcases h with rfl | h'
-      · exact ⟨Or.inl rfl, Or.inl rfl⟩
-      · exact ⟨Or.inr (selectUniqueVals_zipAnd bs us ds vs v h').1,
-               Or.inr (selectUniqueVals_zipAnd bs us ds vs v h').2⟩
-  | [], [], _, _ :: _, _, h => by simp [zipAnd, selectUniqueVals] at h
-  | [], _ :: _, [], _ :: _, _, h => by simp [zipAnd, selectUniqueVals] at h
-  | [], u :: us, d :: ds, w :: vs, v, h => by
-    cases u <;> cases d <;> simp only [zipAnd, Bool.and_false, Bool.and_true,
-      selectUniqueVals, List.mem_cons] at h ⊢
-    · exact selectUniqueVals_zipAnd [] us ds vs v h
-    · exact ⟨(selectUniqueVals_zipAnd [] us ds vs v h).1, Or.inr (selectUniqueVals_zipAnd [] us ds vs v h).2⟩
-    · exact ⟨Or.inr (selectUniqueVals_zipAnd [] us ds vs v h).1, (selectUniqueVals_zipAnd [] us ds vs v h).2⟩
-    · rcases h with rfl | h'
-      · exact ⟨Or.inl rfl, Or.inl rfl⟩
-      · exact ⟨Or.inr (selectUniqueVals_zipAnd [] us ds vs v h').1,
-               Or.inr (selectUniqueVals_zipAnd [] us ds vs v h').2⟩
-
-
-theorem zipAnd_nil_right : ∀ (us : List Bool), zipAnd us [] = []
-  | [] => rfl
-  | _ :: _ => rfl
-
 /-- A deeply unique entry variable is an owned parameter marked in both masks. -/
 theorem Ctx.isDun_entryWith_mem {ps : List Var} {bs us ds : List Bool} (hn : ps.Nodup) {y : Var}
     (hy : (Ctx.entryWith ps bs us ds).isDun y = true) :
@@ -369,70 +319,6 @@ theorem Ctx.isDun_entryWith_mem {ps : List Var} {bs us ds : List Bool} (hn : ps.
     have hnone := Src.NatMap.get?_ofList_none hk (k := y)
       (by simpa [List.map_map, Function.comp_def] using hm)
     simp [Ctx.isDun, Ctx.entryWith, Ctx.entryDun, Src.NatMap.contains, hnone] at hy
-
-/-- The values at positions `dunArgs` checks come from deeply unique arguments. -/
-theorem Ctx.dunArgs_vals {Γ : Ctx} {ρo : Own.Env} :
-    ∀ {ds bs : List Bool} {args : List Arg} {vs : List RVal},
-      Γ.dunArgs ds bs args = true → Own.evalArgs ρo args = some vs →
-      ∀ v, v ∈ selectUniqueVals bs ds vs → ∃ a, Γ.argDun a = true ∧ Own.evalArg ρo a = some v
-  | _, bs, [], vs, _, hev, v, hv => by
-    have : vs = [] := by simpa [Own.evalArgs] using hev.symm
-    subst this; cases bs <;> simp [selectUniqueVals] at hv
-  | [], bs, _ :: _, vs, _, _, v, hv => by
-    simp [selectUniqueVals_all_false bs [] vs rfl] at hv
-  | d :: ds, bs, a :: as, vs, h, hev, v, hv => by
-    cases ha : Own.evalArg ρo a with
-    | none => simp [Own.evalArgs, ha] at hev
-    | some va =>
-      cases has : Own.evalArgs ρo as with
-      | none => simp [Own.evalArgs, ha, has] at hev
-      | some vs' =>
-        have : va :: vs' = vs := by simpa [Own.evalArgs, ha, has] using hev
-        subst this
-        simp only [Ctx.dunArgs, Bool.and_eq_true] at h
-        obtain ⟨hhead, hrest⟩ := h
-        cases bs with
-        | nil =>
-          cases d with
-          | false =>
-            exact Ctx.dunArgs_vals hrest has v (by simpa [selectUniqueVals] using hv)
-          | true =>
-            rcases List.mem_cons.mp (by simpa [selectUniqueVals] using hv) with rfl | hv'
-            · exact ⟨a, by simpa using hhead, ha⟩
-            · exact Ctx.dunArgs_vals hrest has v hv'
-        | cons b bs =>
-          cases b with
-          | true => exact Ctx.dunArgs_vals hrest has v (by simpa [selectUniqueVals] using hv)
-          | false =>
-            cases d with
-            | false =>
-              exact Ctx.dunArgs_vals hrest has v (by simpa [selectUniqueVals] using hv)
-            | true =>
-              rcases List.mem_cons.mp (by simpa [selectUniqueVals] using hv) with rfl | hv'
-              · exact ⟨a, by simpa using hhead, ha⟩
-              · exact Ctx.dunArgs_vals hrest has v hv'
-
-/-- The value of a deeply unique argument (a `dun` variable or a literal) is deeply unique. -/
-theorem OwnedState.argDun_val {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
-    {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
-    {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
-    {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
-    {duns : DunSigs} {retDun : Bool}
-    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
-    {a : Arg} {v : RVal} (ha : Γ.argDun a = true) (hev : Own.evalArg ρo a = some v) :
-    DunVal ctors H external (owned ++ slotVals) v strictCtor0 := by
-  cases a with
-  | var y =>
-    obtain ⟨u, hu, hdu⟩ := st.dunOk y ha
-    have : u = v := Option.some.inj (hu.symm.trans hev)
-    subst this; exact hdu
-  | lit _ | erased =>
-    simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
-    exact ⟨⟨trivial, fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩,
-      ⟨fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr),
-       fun _ _ _ _ _ _ _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩⟩
 
 /-- A deeply unique value handed to a callee whose caller holds the rest of its roots in the
 callee's `external`: the island's cells other than the root have no root in the caller (their
@@ -478,13 +364,13 @@ theorem ownedState_entryDun_exact (functions : Signatures) (H : Heap nc) (extern
       DunVal ctors H external (selectOwnedVals bs vs) v strictCtor0)
     (hprivC : IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l)
-    (jUniqs : JUniq) (duns : DunSigs) (retDun : Bool) :
+    (jUniqs : JUniq) (duns : DunSigs) (retDun : Bool) (jDuns : JDun := .leaf) :
     OwnedState functions H external params (Ctx.entryWith params bs us ds)
       (Fir.bindAll .leaf params ws) (Own.bindAll .leaf params vs) (selectOwnedVals bs vs)
-      [] .leaf [] [] borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun := by
+      [] .leaf [] [] borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun jDuns := by
   have hn : params.Nodup := by simpa using fresh_nodup_append List.nodup_nil hf
   have st := ownedState_entryFull_exact functions H external params bs us vs ws hd hl hf hb hbrw
-    borrows uniqs retUniq ctors K priv strictCtor0 huniq hprivC hprivArgs jUniqs duns retDun
+    borrows uniqs retUniq ctors K priv strictCtor0 huniq hprivC hprivArgs jUniqs duns retDun jDuns
   obtain ⟨toks, htok, hr⟩ := st.roots
   obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
   exact { st with
@@ -781,13 +667,13 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
     (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc duns)
     (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc duns)
     {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq retDun : Bool}
-    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
+    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {jDuns : JDun}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry} (c : Code)
     (st : OwnedState (signatures F) H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset duns retDun)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset duns retDun jDuns)
     (scope : scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true)
-    (typed : checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun = .ok ()) :
+    (typed : checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun jDuns = .ok ()) :
     ResultRelFull H external priv F.ctors retUniq allowUniqReset retDun (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots) := by
   match c with
@@ -1074,7 +960,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
     rw [Fir.eval_jp, eval_jp]
     exact owned_eval domain pins bodies smaller c' st' (by simpa [stackArities] using hc') htk
   | .jmp j args =>
-    obtain ⟨captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := checkCode_jmp_with typed
+    obtain ⟨hdun, captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := checkCode_jmp_full typed
     have hs : (stackArities Jf).lookup j = some args.length := by
       have : decide ((stackArities Jf).lookup j = some args.length) = true ∧
           args.all (argIn live) = true := by
@@ -1082,7 +968,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       simpa using this.1
     obtain ⟨ef, restf, hl, _⟩ := Fir.lookupJ_of_arity hs
     obtain ⟨vs, ws, eo, resto, hvs, hws, hlen', hlo, hpar, hch, hbody⟩ :=
-      jump_body_with st hΔ h1 h2 h3 hl
+      jump_body_with st hΔ h1 h2 h3 hdun hl
     show ResultRelFull H external priv F.ctors retUniq allowUniqReset retDun (Fir.eval F k ρf Jf (.jmp j args)) _
     rw [Fir.eval_jmp_of F k ρf Jf hl hws, eval_jmp, hlo, hvs]
     simp only [Result.ofOption, Result.bind_ok]
@@ -1224,18 +1110,18 @@ theorem owned_evalAlts (domain : contractProgramDomain F = true) (pins : BoolPin
     (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc duns)
     (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc duns)
     {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq retDun : Bool}
-    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
+    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {jDuns : JDun}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry}
     (x : Var) (vx : RVal) (fields : List RVal) (key : Key.CtorKey)
     (alts : List Alt) (d : Option Code)
     (st : OwnedState (signatures F) H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset duns retDun)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset duns retDun jDuns)
     (hx : x ∈ live) (hvx : ρo.get? x = some vx) (hac : vx.asCtor F.known H = some (key, fields))
     (ha : scopeAlts (signatures F) live (stackArities Jf) (eraseAlts alts) = true)
     (hd : scopeOpt (signatures F) live (stackArities Jf) (eraseOpt d) = true)
-    (typedAlts : checkAlts Δ Γ x alts borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun = .ok ())
-    (typedOpt : checkOpt Δ Γ d borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun = .ok ()) :
+    (typedAlts : checkAlts Δ Γ x alts borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun jDuns = .ok ())
+    (typedOpt : checkOpt Δ Γ d borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc duns retDun jDuns = .ok ()) :
     ResultRelFull H external priv F.ctors retUniq allowUniqReset retDun
       (Fir.evalAlts F k ρf Jf key (eraseAlts alts) (eraseOpt d))
       (evalAlts { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H key alts d slots) := by
@@ -1281,7 +1167,7 @@ theorem owned_refines_of_J {F : Fir.Program} {candidate : Src.NatMap Code}
   intro k
   induction k using Nat.strongRecOn with
   | ind k ih =>
-    intro H external priv retUniq retDun live Γ Δ jUniqs ρf ρo owned slots slotVals lex Jf Jo c st scope typed
+    intro H external priv retUniq retDun live Γ Δ jUniqs jDuns ρf ρo owned slots slotVals lex Jf Jo c st scope typed
     exact owned_eval domain pins bodies ih c st scope typed
 
 /-- **The milestone-1 induction** (generalised to arbitrary `@[borrowed]` and `@[unique]` signatures). -/

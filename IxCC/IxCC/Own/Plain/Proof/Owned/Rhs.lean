@@ -291,10 +291,10 @@ variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live :
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
 
 theorem taken_avoids_localPriv (st : OwnedState functions H external live Γ ρf ρo owned
-    lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
+    lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {Γ₁ : Ctx} {owned₁ taken : List RVal}
     (hwk : Ctx.Weaker Γ₁ Γ)
     (hroots₁ : ∃ toks, Ctx.Tokens Γ₁ toks ∧ EnvRoots ρo toks owned₁)
@@ -356,14 +356,14 @@ bound as an immediate, an owned value or a borrow as the signature says. The hea
 so are the references the tokens hold. The fact that an operand or the result is an immediate is
 the signature's, through the contract. -/
 theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {sig : PrimSig} {args : List Arg} {Γ' : Ctx}
     (hc : primStep Γ sig x args = .ok Γ')
     {vs : List RVal} (hvs : Own.evalArgs ρo args = some vs)
     {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (sound : sig.PureSound ctors vs v) :
     ∃ owned', OwnedState functions H external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v)
-        owned' lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧
+        owned' lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
       SameRefs owned owned' := by
   obtain ⟨Γ₁, _, htake, hread, rfl⟩ := primStep_ok hc
   -- the consumed arguments: immediates, so the tokens taken held no reference
@@ -420,7 +420,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
 mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
 theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (hp : ∀ op args, r ≠ .prim op args)
     (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
@@ -428,7 +428,7 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
   have sameP : PrivPreserved H H priv := PrivPreserved.refl
@@ -730,14 +730,14 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
 array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
 theorem rhs_step_scalar {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (ha : r.isArrPrim = false)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
   have sameP : PrivPreserved H H priv := PrivPreserved.refl
@@ -761,13 +761,13 @@ theorem rhs_step_scalar {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
 /-- An argument binding (a move, immediate copy, or borrowed copy) changes no heap and keeps the
 token count: the bound value's token is the argument's (or vacuous). -/
 theorem arg_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {a : Arg} (hx : x ∉ live)
     {Γ' : Ctx} (hc : bindCtx Γ x (.arg a) borrows uniqs ctors = .ok Γ')
     {w : Fir.Val} (hw : a.eval ρf = some w) :
     ∃ v owned', Own.evalArg ρo a = some v ∧
       OwnedState functions H external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun ∧ SameRefs owned' owned := by
+        lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧ SameRefs owned' owned := by
   cases a with
   | var y =>
     simp only [bindCtx] at hc
