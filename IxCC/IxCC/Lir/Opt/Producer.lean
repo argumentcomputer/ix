@@ -419,8 +419,47 @@ def postLoopStagesT (unchanged : Src.NatSet) (p : Program) : Program × Steps :=
   let (q3, s3) := mergeJumpPassLoopT mergeJumpPassFuel (sameFuncs p q2) q2 #[]
   (q3, s0 ++ s1 ++ s2 ++ s3)
 
+/-! ## Merging validated replacements -/
+
+/-- Within a run of consecutive `.check` steps applied to `p`, replace the steps on each function
+that the run changes more than once by one step from its body before the run to its body after,
+when the inferred plan validates that pair; otherwise keep that function's steps. Returns the
+program after the run and the run's steps. -/
+def mergeCheckRun (p : Program) (run : List Step) : Program × List Step :=
+  let q := run.foldl (init := p) fun q s =>
+    match s with
+    | .check fi pt _ =>
+        match q.funcs[fi]? with
+        | some F => { q with funcs := q.funcs.set! fi (pt.apply F) }
+        | none => q
+    | _ => q
+  let fis := run.filterMap fun | .check fi .. => some fi | _ => none
+  let multi := fis.foldl (init := ([] : List FunId)) fun acc fi =>
+    if !acc.contains fi && fis.count fi ≥ 2 then acc ++ [fi] else acc
+  let merged : List (FunId × Step) := multi.filterMap fun fi =>
+    match p.funcs[fi]?, q.funcs[fi]? with
+    | some F, some G =>
+        let pl := inferFuncPlan F G
+        if checkFuncWithPlan F G pl then (setChecked p fi F G pl).map fun (_, s) => (fi, s) else none
+    | _, _ => none
+  let mergedFis := merged.map (·.1)
+  let kept := run.filter fun | .check fi .. => !mergedFis.contains fi | _ => true
+  (q, kept ++ merged.map (·.2))
+
+/-- Merge the validated replacements of each run of consecutive `.check` steps of trace `t`
+applied to `p` (`mergeCheckRun`). Steps on other functions between them commute with them. -/
+def mergeChecks (p : Program) (t : Trace) : Trace :=
+  let rec go (cur : Program) (run : List Step) (acc : Array Step) : Trace → Array Step
+    | [] => acc ++ (mergeCheckRun cur run.reverse).2
+    | s@(.check ..) :: rest => go cur (s :: run) acc rest
+    | s :: rest =>
+        let (cur', steps) := mergeCheckRun cur run.reverse
+        go ((applyStep cur' s).getD cur') [] ((acc ++ steps).push s) rest
+  (go p [] #[] t).toList
+
 /-- **The traced optimiser**: the stages of `Lir.Opt.run`, returning the optimised program and
-the trace that `replayTrace` checks. -/
+the trace that `replayTrace` checks, with consecutive validated replacements of a function merged
+(`mergeChecks`). -/
 def runTraced (p : Program) : Program × Trace :=
   let (p1, s1) := runLocalT p
   let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1 #[]
@@ -434,6 +473,6 @@ def runTraced (p : Program) : Program × Trace :=
   let (p8, s8) := sinkLoadPassLoopT sinkLoadPassFuel .leaf p7 #[]
   let (p9, s9) := loopStagesT p8
   let (p10, s10) := postLoopStagesT (sameFuncs p8 p9) p9
-  (p10, (s1 ++ s1m ++ s1v ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10).toList)
+  (p10, mergeChecks p (s1 ++ s1m ++ s1v ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10).toList)
 
 end IxCC.Lir.Opt
