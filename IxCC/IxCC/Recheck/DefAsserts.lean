@@ -1105,7 +1105,7 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
   let (rcProcs, allocProcs) := rcProcIds front
   let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
   let uniqSets := Cfg.Rc.DropUniq.collectAll front.fir front.own.bodies front.own.borrows
-    front.own.uniqs
+    front.own.uniqs (Own.Plain.ownSigs front.fir front.own.bodies front.own.borrows front.own.uniqs)
   { cfg := front.cfg.base
     rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions uniqSets
       else front.cfg.actions)

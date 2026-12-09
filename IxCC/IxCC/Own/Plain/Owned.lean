@@ -1180,6 +1180,18 @@ def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
+/-- The signature triple the producer offers the checker: no deep-uniqueness signatures and, for
+every numbered function with a body, the join `@[unique]` masks `effectiveJUniq` selects. The
+checker, `ArrayUniq`/`DropUniq` codegen and the Cfg proofs all read this one value. -/
+def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  { jUniqs := (List.range F.size).foldl (init := .leaf) fun acc f =>
+      match F.fun? f, candidate.get? f with
+      | some fd, some body =>
+        acc.insert f (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
+      | _, _ => acc }
+
 /-- Ownership context extended with deep uniqueness `dun ⊆ uniq`. -/
 structure DeepCtx where
   ctx : Ctx := {}

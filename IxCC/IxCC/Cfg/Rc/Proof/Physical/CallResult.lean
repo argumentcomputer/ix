@@ -344,9 +344,7 @@ theorem call_resultN {natCells : Bool}
       let calleeNative : Lir.Frame := {fn := f, label := offset, pos := 0, env := targetEnv}
       have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
         (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
-        (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
-            natCells)
+        ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)

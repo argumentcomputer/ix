@@ -437,6 +437,28 @@ def BodiesCheckedJ (F : Fir.Program) (candidate : Src.NatMap Code)
       body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset natCells
       duns (duns.getD f ([], false)).2 jDuns = .ok ()
 
+/-- The accepted bodies at the one validated signature triple `sigs`: each function's join masks
+are read from `sigs`, as codegen reads them. -/
+def BodiesCheckedS (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs := {}) : Prop :=
+  ∀ f fd, f < F.size → F.fun? f = some fd → ∃ body, candidate.get? f = some body ∧
+    eraseCode body = fd.body ∧
+    checkCode .leaf
+      (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
+        (sigs.duns.getD f ([], false)).1)
+      body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known (sigs.jUniqs.getD f .leaf)
+      (!mapHasEnsureUnique candidate) natCells sigs.duns (sigs.duns.getD f ([], false)).2
+      (sigs.jDuns.getD f .leaf) = .ok ()
+
+theorem BodiesCheckedS.toJ {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (h : BodiesCheckedS F candidate borrows uniqs nc sigs) :
+    BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc sigs.duns := by
+  intro f fd hf hfd
+  obtain ⟨body, hb, he, ht⟩ := h f fd hf hfd
+  exact ⟨body, _, _, hb, he, ht⟩
+
 /-- The accepted bodies, for the call step (deterministic `effectiveJUniq` & `!mapHasEnsureUnique`). -/
 def BodiesChecked (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Prop :=

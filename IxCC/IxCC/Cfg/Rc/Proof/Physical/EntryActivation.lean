@@ -23,8 +23,7 @@ theorem checked_owned_bodyN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
       checkCode .leaf
         (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
         body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
-        (Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc)
+        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) nc = .ok () ∧
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
@@ -45,8 +44,7 @@ theorem checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
       checkCode .leaf
         (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
         body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
-        (Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) = .ok () ∧
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
@@ -107,8 +105,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
         {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values}
         {fn := f, label := offset, pos := 0, env := targetEnv}
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq source body borrows bs uniqs (uniqs.getD f ([], false))
-          F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc)
+        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) := by
   dsimp only
   obtain ⟨body, range, bodyLookup, erased, typed, fresh, scope⟩ :=
@@ -133,8 +130,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
       (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
       huniq hprivC hprivArgs
-      (jUniqs := Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
-        (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc),
+      (jUniqs := (Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf),
     typed, atEntry, ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       FusedCtorOk.empty.bindAll _ _ compatible⟩,
@@ -209,8 +205,7 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
         {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values}
         {fn := f, label := offset, pos := 0, env := targetEnv}
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq source body borrows bs uniqs (uniqs.getD f ([], false))
-          F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) :=
   entry_activationN checked consuming lowered main sourceLookup den balance hbrw huniq hprivC
     hprivArgs represented compatible arity sourceCallers mem context callers

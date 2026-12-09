@@ -833,8 +833,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
         { fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values }
         { fn := f, label := offset, pos := 0, env := targetEnv }
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq source body borrows bs uniqs (us, retU) F.ctors F.known
-          (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
         (arrUniqSetsOf F bodies borrows uniqs)
         (ArrayUniq.funEntryUniq params bs us)
         (!Own.Plain.mapHasEnsureUnique bodies) := by
@@ -882,8 +881,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
       (borrows.getD f []) (uniqs.getD f ([], false)).1 values logical den (by simpa using arity)
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
       (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
-      (Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
-        (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf),
     typed, atEntry,
     ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
@@ -891,9 +889,11 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     hshape, scope, rfl, ?_, (fun hno => by rw [erased]; exact program_hasToList_fun hno range sourceLookup),
     (fun _ _ h => nomatch h),
     ArrayUniq.UOk.funEntry (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1,
-    ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
+    ArrayUniq.collectProgram_sound F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+      range sourceLookup bodyLookup,
     (fun _ h => nomatch h),
-    ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
+    ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs
+      (Own.Plain.ownSigs F bodies borrows uniqs) range sourceLookup bodyLookup⟩,
     (fun _ h => nomatch h),
     ProjNotIn.entryWith _ _ _ _ _, SlotsNonArr.empty⟩
   intro actualBlock actualBlockLookup
@@ -2283,8 +2283,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs (us, retU) F.ctors F.known
-          (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
         (arrUniqSetsOf F bodies borrows uniqs)
         (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) bs us)
         (!Own.Plain.mapHasEnsureUnique bodies) ∧
@@ -2368,8 +2367,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         (by simpa using arity) fresh balance hbrw borrows uniqs
         (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
         (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
-        (Own.Plain.effectiveJUniq sourceFunction body borrows (borrows.getD source.fn []) uniqs
-          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf),
       typed, entryAt', ⟨frame.lookup, ⟨entryBody, entryMapping, nextCursor⟩, nextWords, nextRaws,
         frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
         frame.compatible.bindAll _ _ compatible⟩, hshape, sourceScope, rfl, ?_,
@@ -2377,9 +2375,11 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
       (fun _ _ h => nomatch h),
       ArrayUniq.UOk.funEntry (sourceFunction.params.map Prod.fst) (borrows.getD source.fn [])
         (uniqs.getD source.fn ([], false)).1,
-      ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
+      ArrayUniq.collectProgram_sound F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+      range sourceLookup bodyLookup,
       (fun _ h => nomatch h),
-      ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
+      ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs
+      (Own.Plain.ownSigs F bodies borrows uniqs) range sourceLookup bodyLookup⟩,
       (fun _ h => nomatch h),
       ProjNotIn.entryWith _ _ _ _ _, SlotsNonArr.empty⟩
     intro consumedTarget foundTarget
@@ -2766,8 +2766,7 @@ theorem arr_call_result
       let calleeNative : Lir.Frame := { fn := f, label := offset, pos := 0, env := targetEnv }
       have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
         (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
-        (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs (us, retU) F.ctors F.known
-          (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
         (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
@@ -3170,8 +3169,7 @@ theorem arr_tail_result
       | succ next' =>
         simp only [Sem.later_succ]
         have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-          (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs (us, retU) F.ctors F.known
-            (!Own.Plain.mapHasEnsureUnique bodies))
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
           (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) bs us)
           (sourceFunction.params.map Prod.fst)
           (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
@@ -3253,8 +3251,7 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-            (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs (us, retU) F.ctors F.known
-              (!Own.Plain.mapHasEnsureUnique bodies))
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
             (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
@@ -3336,8 +3333,7 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body' H addresses external retU priv .leaf []
-            (Own.Plain.effectiveJUniq calleeSource body' borrows bs uniqs (us, retU) F.ctors F.known
-              (!Own.Plain.mapHasEnsureUnique bodies))
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
             (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf

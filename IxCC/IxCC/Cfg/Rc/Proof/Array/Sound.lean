@@ -530,8 +530,7 @@ theorem arr_entry_eval_sim
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
-      (Own.Plain.effectiveJUniq sourceFunction code borrows (borrows.getD root []) uniqs
-        (uniqs.getD root ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
       (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
         (uniqs.getD root ([], false)).1)
       (sourceFunction.params.map Prod.fst)

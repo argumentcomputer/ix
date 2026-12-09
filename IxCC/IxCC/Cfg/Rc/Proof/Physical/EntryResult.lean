@@ -56,9 +56,7 @@ theorem entry_resultN {natCells : Bool}
       (SlotsRel.of_tagged entry represented) compatible arity [] memory context callers
   have body := complete [] code H addresses external (uniqs.getD f ([], false)).2 (fun _ => False)
     .leaf []
-    (Own.Plain.effectiveJUniq sourceFunction code borrows (borrows.getD f []) uniqs
-      (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
-        natCells)
+    ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
     (sourceFunction.params.map Prod.fst)
     (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1) .leaf
     (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)

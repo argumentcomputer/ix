@@ -53,8 +53,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
-          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc)
+        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
@@ -129,8 +128,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
           (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
           (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
           huniq hprivC hprivArgs
-          (jUniqs := Own.Plain.effectiveJUniq sourceFunction body borrows (borrows.getD source.fn []) uniqs
-            (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies) nc),
+          (jUniqs := (Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf),
         typed, entryAt', ⟨frame.lookup, entered, registers, raws,
           frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
           frame.compatible.bindAll _ _ compatible⟩, sourceScope, rfl, ?_⟩
@@ -187,8 +185,7 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs retU priv .leaf []
-        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
-          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost

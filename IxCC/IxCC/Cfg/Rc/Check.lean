@@ -60,9 +60,12 @@ def generate (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (raw : RawLa
     actions := Src.NatMap.ofList (es.map fun e => (e.1, e.2.2))
     raw }
 
+/-- The program gate: the ownership checker at the signature triple `Own.Plain.ownSigs` (recomputed
+from the same inputs by every route that lowers, so codegen reads the triple validated here), and
+the candidate is the program `generate` builds. -/
 def checkProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (candidate : Program)
     (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
-  Own.Plain.checkOwned F bodies borrows uniqs &&
+  Own.Plain.checkOwnedJ F bodies borrows uniqs false (Own.Plain.ownSigs F bodies borrows uniqs false) &&
     match generate F bodies candidate.raw with
     | none => false
     | some expected => programEq expected candidate

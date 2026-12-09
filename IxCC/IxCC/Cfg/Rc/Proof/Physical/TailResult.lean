@@ -136,9 +136,7 @@ theorem tail_resultN {natCells : Bool}
       apply ResultAt.charge trace charged hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
-        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
-          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
-            natCells)
+        ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD source.fn .leaf)
         (sourceFunction.params.map Prod.fst)
         (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
@@ -189,9 +187,7 @@ theorem tail_resultN {natCells : Bool}
       apply ResultAt.charge trace (Nat.le_refl 1) hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
-        (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
-            natCells)
+        ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)

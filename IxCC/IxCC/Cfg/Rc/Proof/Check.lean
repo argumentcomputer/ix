@@ -54,7 +54,7 @@ theorem generate_withRaw {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} 
 theorem checkProgram_parts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {candidate : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (h : checkProgram F bodies candidate borrows uniqs = true) :
-    Own.Plain.checkOwned F bodies borrows uniqs = true ∧
+    Own.Plain.checkOwnedJ F bodies borrows uniqs false (Own.Plain.ownSigs F bodies borrows uniqs false) = true ∧
       generate F bodies candidate.raw = some candidate := by
   simp only [checkProgram, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩

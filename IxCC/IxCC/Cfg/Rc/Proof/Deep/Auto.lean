@@ -69,7 +69,7 @@ theorem checkProgramAuto_of_checkProgram {F : Fir.Program} {bodies : Src.NatMap 
     (h : checkProgram F bodies candidate borrows uniqs = true) :
     checkProgramAuto F bodies candidate borrows uniqs = true := by
   simp only [checkProgram, checkProgramAuto, Bool.and_eq_true] at h ⊢
-  exact ⟨Own.Plain.checkOwnedAuto_of_checkOwned h.1, h.2⟩
+  exact ⟨Own.Plain.checkOwnedAuto_of_checkOwned (Own.Plain.checkOwnedJ_ownSigs.symm.trans h.1), h.2⟩
 
 private theorem codeHasArrPrim_eq : ∀ (c : Fir.Code), Own.Plain.codeHasArrPrim c = c.hasArrPrim
   | .bind _ rhs k => by simp [Own.Plain.codeHasArrPrim, Fir.Code.hasArrPrim, codeHasArrPrim_eq k]
@@ -120,7 +120,7 @@ theorem checkProgramAuto_arr_iff {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     checkProgramAuto F bodies candidate borrows uniqs =
       checkProgram F bodies candidate borrows uniqs := by
   unfold checkProgramAuto checkProgram
-  rw [Own.Plain.checkOwnedAuto_arr_iff ((firHasArrPrim_eq F).trans harr)]
+  rw [Own.Plain.checkOwnedJ_ownSigs, Own.Plain.checkOwnedAuto_arr_iff ((firHasArrPrim_eq F).trans harr)]
   rfl
 
 theorem checkScopedProgramAuto_parts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
@@ -170,7 +170,7 @@ theorem checkScopedProgramAuto_cases {F : Fir.Program} {bodies : Src.NatMap Own.
   rcases Own.Plain.checkOwnedAuto_cases hauto with hsh | ⟨hfree, hdom, hdeep⟩
   · left
     simp only [checkScopedProgram, checkProgram, Bool.and_eq_true]
-    exact ⟨⟨⟨hsh, hgen⟩, hnames⟩, hdense⟩
+    exact ⟨⟨⟨Own.Plain.checkOwnedJ_ownSigs.trans hsh, hgen⟩, hnames⟩, hdense⟩
   · right
     refine ⟨(firHasArrPrim_eq F).symm.trans hfree, ?_⟩
     simp only [checkScopedProgramDeep, checkProgramDeep, Bool.and_eq_true]
@@ -204,7 +204,7 @@ theorem checkScopedProgramAuto_cases_deepFirst {F : Fir.Program}
     rcases Own.Plain.checkOwnedAuto_cases hauto with hsh | ⟨hfree, hdom, hdeep⟩
     · refine ⟨rfl, ?_⟩
       simp only [checkScopedProgram, checkProgram, Bool.and_eq_true]
-      exact ⟨⟨⟨hsh, hgen⟩, hnames⟩, hdense⟩
+      exact ⟨⟨⟨Own.Plain.checkOwnedJ_ownSigs.trans hsh, hgen⟩, hnames⟩, hdense⟩
     · exfalso
       have htrue : useDeepStaticFree F bodies borrows uniqs = true := by
         unfold useDeepStaticFree

@@ -1285,7 +1285,7 @@ theorem rawPublicArrProgram_arrReuseRuntimeFuncs {l : Layout} {funcs : List Lir.
 releases), as `ArrayInline.lowerNative` computes them. -/
 abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) : ArrayUniq.ProgramUniqSets :=
-  DropUniq.collectAll F bodies borrows uniqs
+  DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
 
 theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat}
     {original actual : Cfg.Fun} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
@@ -1800,7 +1800,8 @@ theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
                   | true =>
                     simp only [hal, ↓reduceIte] at accepted
                     cases hca : ArrayNative.consumeAll P (ArrayNative.verifiedArrLayout F)
-                        (DropUniq.collectAll F bodies borrows uniqs) with
+                        (DropUniq.collectAll F bodies borrows uniqs
+                          (Own.Plain.ownSigs F bodies borrows uniqs)) with
                     | error _ => simp [hca] at accepted
                     | ok pairs =>
                       simp only [hca] at accepted
