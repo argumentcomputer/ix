@@ -233,8 +233,8 @@ def verifyExeBytesShapedWith
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeShaped := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.core exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.core exeBytes ev envBytes hints rc limits
   let sc ← shape ev.claim.policy ev.payload.exeKind ev.claim.abiArity ev.payload.shapeBytes
     o.replay.toRecheckArtifact
   pure { verified := o.verified, shapeCert := sc }
@@ -276,8 +276,8 @@ def verifyExeBytesGroundedWith
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeGrounded := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.core exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.core exeBytes ev envBytes hints rc limits
   let a := o.replay.toRecheckArtifact
   let sc ← shape ev.claim.policy ev.payload.exeKind ev.claim.abiArity ev.payload.shapeBytes a
   let cfg := Recheck.Config.forInput { names := ev.payload.rootNames } o.inp
@@ -401,8 +401,8 @@ def verifyExeBytesShapedBytes (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeShaped := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.coreBytes exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   let sc ← checkArtifactShapeBytes ev.payload.shapeBytes o.art
   pure { verified := o.verified, shapeCert := sc }
 
@@ -414,8 +414,8 @@ def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeGrounded := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.coreBytes exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   let sc ← checkArtifactShapeBytes ev.payload.shapeBytes o.art
   let abi ← checkArtifactGroundedBytesRc o.inp ev.claim.policy ev.claim.target rc o.art sc
   pure { verified := o.verified, shapeCert := sc, abi }
@@ -889,7 +889,7 @@ theorem verifyExeBytesShapedWith_refines {exeBytes : ByteArray}
     verifyExeBytes exeBytes extEnv? extEq? limits = .ok vs.verified := by
   unfold verifyExeBytesShapedWith at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, -, h⟩ := except_bind_ok h
   cases h
@@ -920,7 +920,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
     (h : verifyExeBytesShapedWith shape exeBytes extEnv? extEq? limits = .ok vs) :
     vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -942,8 +942,8 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
           IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
             (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -980,7 +980,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
   unfold verifyExeBytesShapedWith at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨⟨verified, rep, inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   cases h
@@ -1000,7 +1000,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
   · have hv := hv01 hm
     simp only at hv
     subst hv
-    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, equations, certText, inp, tc, cl,
+    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, hints, certText, inp, tc, cl,
       rep.toRecheckArtifact, expectedCore,
       hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
       hrel, hass, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain, hMachine⟩
@@ -1015,7 +1015,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       hm02Parts.2.2.2.2.2
     have hroleEq : rt = m02.roleTableAddr := hm02Parts.2.2.1.symm
     rw [hroleEq] at hroleSome hm02Hdr
-    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, equations, certText, inp, tc, cl,
+    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, hints, certText, inp, tc, cl,
       rep.toRecheckArtifact, expectedCore,
       hext,
       .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, hlvEq, rfl, rfl,
@@ -1034,7 +1034,7 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
     (h : verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) :
     vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1056,8 +1056,8 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
           IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
             (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1100,7 +1100,7 @@ theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
     (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
     vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1122,8 +1122,8 @@ theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
           IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
             (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         Src.KernelFront.defaultLimits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1169,7 +1169,7 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
     (h : verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) :
     vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (hints : Src.Hints) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1191,8 +1191,8 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
           IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
             (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1371,7 +1371,7 @@ theorem verifyExeBytesGroundedWith_sound
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1380,8 +1380,8 @@ theorem verifyExeBytesGroundedWith_sound
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1411,7 +1411,7 @@ theorem verifyExeBytesGroundedWith_sound
               v.claim.target = .ok vg.abi)) := by
   unfold verifyExeBytesGroundedWith at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨⟨verified, rep, inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hground, h⟩ := except_bind_ok h
@@ -1447,7 +1447,7 @@ theorem verifyExeBytesGroundedWith_sound
   rw [hkind] at hshape
   dsimp only
   rw [hvc, hvl, hvr, hvs, hvk, hvb]
-  refine ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, rc, inp, tc, cl,
+  refine ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
     rep.toRecheckArtifact, expectedCore, hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape,
     hPlain hkind, ?_⟩
   by_cases hIZ : ev.claim.policy = .immortal ∨ ev.claim.policy = .zeroRc
@@ -1478,7 +1478,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1487,8 +1487,8 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1529,7 +1529,7 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
@@ -1538,8 +1538,8 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1636,7 +1636,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
     vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .bytes ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
-      (equations : Lean.Json) (rc : Recheck.RouteCert) (inp : Recheck.Input)
+      (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (a : Recheck.Artifact) (r0 : Recheck.Root) (ids : Exe.ByteArrayIds)
       (ann : Src.Relevance.Ann) (inpExe : X86.Exe.Input)
       (ce : X86.Exe.Bytes.Certified inpExe),
@@ -1646,8 +1646,8 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       v.coreSize = ce.checked.bytes.size ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
@@ -1662,7 +1662,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
         ids vg.shapeCert v.claim.target = .ok vg.abi := by
   unfold verifyExeBytesGroundedBytes at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, -, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, -, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hgroundRc, h⟩ := except_bind_ok h
@@ -1682,7 +1682,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   rw [hcoreEq] at hext
   dsimp only
   rw [hvc, hvk, hvl, hvr, hvs, hvb]
-  exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, equations, rc, o.inp, o.art,
+  exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
     r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, hing, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
 

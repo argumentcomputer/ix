@@ -503,17 +503,27 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (r
 
 /-- Select the root names for `verifyBytes`: use `cfg.names` when provided, or
 the sidecar root matching `target` when the sidecar lists multiple roots. -/
-def selectTargetRoots (cfg : Recheck.Config) (equations : Lean.Json) (target : Ixon.Address) : List String :=
+def selectTargetRootsH (cfg : Recheck.Config) (hints : Src.Hints) (target : Ixon.Address) :
+    List String :=
   if !cfg.names.isEmpty then cfg.names
   else
-    match Src.Hints.ofK1Json equations with
-    | .ok hints =>
-      if hints.roots[0]?.map (·.1) == some target then []
-      else
-        match hints.roots.find? (·.1 == target) with
-        | some (_, some name) => [name]
-        | _ => []
-    | .error _ => []
+    if hints.roots[0]?.map (·.1) == some target then []
+    else
+      match hints.roots.find? (·.1 == target) with
+      | some (_, some name) => [name]
+      | _ => []
+
+/-- `selectTargetRootsH` on the sidecar's JSON text; text that is not a sidecar selects
+`cfg.names`. -/
+def selectTargetRoots (cfg : Recheck.Config) (equations : Lean.Json) (target : Ixon.Address) : List String :=
+  match Src.Hints.ofK1Json equations with
+  | .ok hints => selectTargetRootsH cfg hints target
+  | .error _ => cfg.names
+
+theorem selectTargetRoots_of_ok {cfg : Recheck.Config} {equations : Lean.Json}
+    {hints : Src.Hints} (h : Src.Hints.ofK1Json equations = .ok hints) (target : Ixon.Address) :
+    selectTargetRoots cfg equations target = selectTargetRootsH cfg hints target := by
+  simp [selectTargetRoots, h]
 
 /-- Verify that the serialized certificate's relevance annotation equals the
 output of the relevance annotator over the kernel's acceptance

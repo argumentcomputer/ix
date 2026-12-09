@@ -33,14 +33,14 @@ plain_exe_tier1Stdout_shaped : Recheck.run cfg P c = .ok a → Exe.build a layou
   groundShapeCheck inp c a sc claim.target = .ok claim.abi →
   Tier1Stdout claim inp.kernel.acc ce.bytes
 
-tier1Check_sound : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp →
+tier1Check_sound : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp →
   Recheck.run cfg P c = .ok a → Exe.build a layout = .ok ⟨inp', ce⟩ →
   tier1Check claim inp c a sc = true →
   ∃ acc : Src.KernelFront.Accepted, Admits claim envBytes acc ∧ Tier1Stdout claim acc ce.bytes
 ```
 
 No source evaluator, no "source goes wrong" and no hypothesis about SrcEval remains: every
-premise is a function the checker runs (`Recheck.ingress`, `Recheck.run`, `Exe.build`,
+premise is a function the checker runs (`Recheck.ingressHints`, `Recheck.run`, `Exe.build`,
 `tier1Check`). What is left of `Tier1` is the shipped-file link (`LoadedFile exe`, `FileTrace
 exe` for the core `ce.bytes`, another lane's) and its second clause (a trace that exits with
 status 0 wrote the whole rendering), both stated in `IxCCCorrect.ComposeExe`.
@@ -279,9 +279,9 @@ theorem GroundOk.target_key {acc : Src.KernelFront.Accepted} {src : Program} {I 
 limits, the certificate checker and the executable writer accepted, and `tier1Check` returned
 `true`, then the kernel admits the committed environment and what the checked core prints agrees
 with the kernel meaning of the claimed address (the first clause of `Tier1`, for `ce.bytes`). -/
-theorem tier1Check_sound {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem tier1Check_sound {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (hin : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (hin : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {a : Recheck.Artifact}
     (h : Recheck.run cfg P c = .ok a)
     {layout : X86.Exe.Layout} {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
@@ -298,7 +298,7 @@ theorem tier1Check_sound {claim : Claim} {envBytes : ByteArray} {equations : Lea
     rw [hgs] at hg
     have habi : abi = claim.abi := of_decide_eq_true hg
     subst habi
-    exact ⟨inp.kernel.acc, admits_of_ingress hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
+    exact ⟨inp.kernel.acc, admits_of_ingressHints hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
       plain_exe_tier1Stdout_shaped h hb hgs⟩
 
 end IxCC.Correct

@@ -31,7 +31,7 @@ and `rc_agrees` on the plain-RC path. Both go through one statement about the so
 | G2, G3, the target's key is root 0's | decided by `groundCheck` (`GroundOk`'s second and third conjuncts) |
 | G4, the application denotes | `Grounded.app_denotes` (`IxCCCorrect.GroundRoot`) |
 | G5, enumeration answers by address | decided by `groundCheck` (`ResultOk`) |
-| G6, `Admits` | `admits_of_ingress` |
+| G6, `Admits` | `admits_of_ingressHints` |
 
 ## G1 is false under `NeverWrong` alone
 
@@ -67,17 +67,17 @@ universe u
 /-! ## G6: `Admits`, from ingress -/
 
 /-- **`Admits` from ingress at the claim's limits**: ingress decodes the bytes and runs the
-kernel's tiered entry over the whole environment (`Recheck.ingress_parts`); the root and the role
+kernel's tiered entry over the whole environment (`Recheck.ingressHints_parts`); the root and the role
 table are compared by the checker. Since the owner-approved restatement, through IxCK's acceptance
 (`admits_of_accept`: the reading of the accepted environment, and its model). -/
-theorem admits_of_ingress {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem admits_of_ingressHints {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (h : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (h : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     (henv : inp.env.root = claim.env)
     (hrole : inp.env.bindingAddress = some claim.roleTable)
     (hkey : keyOf inp.kernel.acc claim.target ≠ none) :
     Admits.{u} claim envBytes inp.kernel.acc := by
-  obtain ⟨hdec, hacc, -⟩ := Recheck.ingress_parts h
+  obtain ⟨hdec, hacc, -⟩ := Recheck.ingressHints_parts h
   exact admits_of_accept ⟨inp.env, hdec, henv, hrole, hacc, hkey⟩
 
 /-! ## G1: the observation bridge, at canonical forms -/

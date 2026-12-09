@@ -98,13 +98,13 @@ seeds of the whole sidecar and the kernel's admitted role table, `Seeds.of`; a r
 over IxCC's consumer budget is refused with code `decode`), IxCC's reading of
 them into the table-free `Src.Program` for the chosen roots with the pinned
 identities of the kernel's admitted role table (`pinsOfTable`), and the program
-read against the kernel's reading (`Reading.build`, code `faithful`). -/
-def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := [])
+read against the kernel's reading (`Reading.build`, code `faithful`). The sidecar is the typed
+`Src.Hints`; `ingress` is the same over its `ixcc/k1-equations/1` JSON text. -/
+def ingressHints (bytes : ByteArray) (sidecar : Src.Hints) (roots : List String := [])
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     Except Err Input := do
   let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
-  let sidecar ← (Src.Hints.ofK1Json equations).mapError fun m => { stage := .ingress, code := "hints", message := m }
   let chosen ← selectRoots sidecar.roots roots
   if chosen.isEmpty then
     throw { stage := .ingress, code := "roots", message := "the sidecar names no root" }
@@ -124,6 +124,17 @@ def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := 
     { stage := .ingress, code := "faithful", message := m }
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+
+/-- The sidecar's JSON text read by `Src.Hints.ofK1Json` (refused with code `hints`). -/
+def hintsOfJson (equations : Lean.Json) : Except Err Src.Hints :=
+  (Src.Hints.ofK1Json equations).mapError fun m => { stage := .ingress, code := "hints", message := m }
+
+/-- `ingressHints` over the sidecar's JSON text (`hintsOfJson`). -/
+def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
+    Except Err Input := do
+  ingressHints bytes (← hintsOfJson equations) roots limits modeCheck
 
 /-- What `produce` found beside the certificate, for reports. -/
 structure Produced where

@@ -1269,7 +1269,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGrounded_sound h
   subst hceEq
@@ -1305,7 +1305,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
       ⟨-, cert, optArt, -, hrun, hto, hgs⟩ | ⟨-, cert, optArt, -, hrun, hto, hgs⟩
   · have hs := groundShapeCheck_sound hgs
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq hs.ground.target_key
+      admits_of_ingressHints.{u} hing henv hroleEq hs.ground.target_key
     have harity : claim.abi.arity = inp'.arity := recheck_arity (claim := claim) hrun hb hs.ground
     have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
       fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
@@ -1323,7 +1323,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
     exact ⟨htier1, tier2_plain_shipped hrun hb hp hchk claim⟩
   · obtain ⟨hok, hc, root, res, hroot, hres, hsr0⟩ := groundShapeCheckRc_sound hgs
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq hok.target_key
+      admits_of_ingressHints.{u} hing henv hroleEq hok.target_key
     have harity : claim.abi.arity = inp'.arity :=
       rc_recheck_arityR (claim := claim) (r := inp.kernel.acc) hrun hto hb (GroundOkR.of_groundOk hok)
     have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
@@ -1353,7 +1353,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
   · subst hto
     have hs := groundShapeCheck_sound hgs
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq hs.ground.target_key
+      admits_of_ingressHints.{u} hing henv hroleEq hs.ground.target_key
     have harity : claim.abi.arity = inp'.arity := by
       obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hs.ground
       exact Opt.abi_arity hrun hb hroot' hparams
@@ -1367,7 +1367,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
   · subst hto
     obtain ⟨hok, hc, root, res, hroot, hres, hsr0⟩ := groundShapeCheckRcFront_sound hgs
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq hok.target_key
+      admits_of_ingressHints.{u} hing henv hroleEq hok.target_key
     have harity : claim.abi.arity = inp'.arity := by
       obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
       exact RcOpt.abi_arity hrun hb hroot' hparams
@@ -1433,7 +1433,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedT_sound h
   subst hceEq
@@ -1478,7 +1478,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
     have hok : GroundOkS.{u} inp.kernel.acc a.src (Lam.Erase.Input.ofProgram a.src a.checked)
         (a.front.view 0) claim.target claim.abi := hokL.toS
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq (hkeyS hok)
+      admits_of_ingressHints.{u} hing henv hroleEq (hkeyS hok)
     have harity : claim.abi.arity = inp'.arity := shipped_recheck_arityS hrun hb hok
     have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
         shapeRootB a.src vg.shapeCert root ns.length res = true := fun ns hns => by
@@ -1503,7 +1503,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         (Lam.Erase.Input.ofProgram rcArt.front.src rcArt.front.checked)
         (rcArt.front.view 0) claim.target claim.abi := hokL.toS
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq (hkeyS hok)
+      admits_of_ingressHints.{u} hing henv hroleEq (hkeyS hok)
     have harity : claim.abi.arity = inp'.arity := shipped_rc_recheck_arityS hrun hto hb hok
     have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
         shapeRootB rcArt.front.src vg.shapeCert root ns.length res = true := fun ns hns => by
@@ -1529,7 +1529,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         (Lam.Erase.Input.ofProgram optArt.front.src optArt.front.checked)
         (optArt.front.view 0) claim.target claim.abi := hokL.toS
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq (hkeyS hok)
+      admits_of_ingressHints.{u} hing henv hroleEq (hkeyS hok)
     have harity : claim.abi.arity = inp'.arity := by
       obtain ⟨-, root', -, hroot', -, -, hparams, -⟩ := hok
       exact Opt.abi_arity hrun hb hroot' hparams
@@ -1558,7 +1558,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         (Lam.Erase.Input.ofProgram optArt.front.src optArt.front.checked)
         (optArt.front.view 0) claim.target claim.abi := hokL.toS
     have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-      admits_of_ingress.{u} hing henv hroleEq (hkeyS hok)
+      admits_of_ingressHints.{u} hing henv hroleEq (hkeyS hok)
     have harity : claim.abi.arity = inp'.arity := by
       obtain ⟨-, root', -, hroot', -, -, hparams, -⟩ := hok
       exact RcOpt.abi_arity hrun hb hroot' hparams
@@ -2271,7 +2271,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, rc, inp, a, r0, ids, ann,
+  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, a, r0, ids, ann,
     inpExe, ce, -, -, -, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, hgs⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
   obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=
@@ -2312,7 +2312,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
   have hroleEq : inp.env.bindingAddress = some claim.roleTable := by
     dsimp only [claim]; rw [hrole]; exact hroleSome
   have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
-    admits_of_ingress.{u} hing henv hroleEq hok.target_key
+    admits_of_ingressHints.{u} hing henv hroleEq hok.target_key
   have hsysConv : claim.abi.sysAllowed = SysAllowedStdin := by
     unfold Abi.sysAllowed; dsimp only [claim]; rw [hconv]
   refine ⟨envBytes, addrs, hconv, hlayShipped, ?_⟩

@@ -509,8 +509,8 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-! ## `IxCCCorrect.Compose` -/
 
-/-- info: 'IxCC.Correct.admits_of_ingress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.admits_of_ingress
+/-- info: 'IxCC.Correct.admits_of_ingressHints' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.admits_of_ingressHints
 
 /-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.obsOf_lit

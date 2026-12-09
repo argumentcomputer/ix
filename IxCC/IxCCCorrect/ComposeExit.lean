@@ -13,7 +13,7 @@ exit_of_outcome : PlainExeOutcome srcEval (fun _ => False) arity result D args �
   ∃ ns v full, … ∧ srcEval ns (some (resultObs result v)) ∧ σ = started D ++ full ∧
     WriteSeq 1 0 (renderPlain result v) true full
 
-tier1Check_sound_core : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp →
+tier1Check_sound_core : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp →
   Recheck.run cfg P c = .ok a → Exe.build a layout = .ok ⟨inp', ce⟩ →
   tier1Check claim inp c a sc = true →
   ∃ acc : Src.KernelFront.Accepted, Admits claim envBytes acc ∧ Tier1Core claim acc ce.bytes
@@ -275,9 +275,9 @@ theorem plain_exe_tier1Core_shaped {cfg : Recheck.Config} {P : Src.Program} {c :
       hout⟩
 
 /-- **The tier-1 check gives `Admits` and both clauses of `Tier1` for the checked core.** -/
-theorem tier1Check_sound_core {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem tier1Check_sound_core {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (hin : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (hin : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {a : Recheck.Artifact}
     (h : Recheck.run cfg P c = .ok a)
     {layout : X86.Exe.Layout} {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
@@ -294,7 +294,7 @@ theorem tier1Check_sound_core {claim : Claim} {envBytes : ByteArray} {equations 
     rw [hgs] at hg
     have habi : abi = claim.abi := of_decide_eq_true hg
     subst habi
-    exact ⟨inp.kernel.acc, admits_of_ingress hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
+    exact ⟨inp.kernel.acc, admits_of_ingressHints hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
       plain_exe_tier1Core_shaped h hb hgs⟩
 
 end IxCC.Correct

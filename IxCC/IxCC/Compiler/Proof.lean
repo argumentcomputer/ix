@@ -752,7 +752,7 @@ end IxCC.Compiler
 
 namespace IxCC.Recheck
 
-/-- **What ingress established** (`Recheck.ingress`): the envelope decoded to
+/-- **What ingress established** (`Recheck.ingressHints`): the envelope decoded to
 `inp.env`; the certified kernel's tiered entry accepted the whole environment
 (`Src.KernelFront.accept`, at the limits ingress ran with, the front end's batch limits
 `defaultLimits` unless a caller raised or lowered them: it ran on exactly the envelope's
@@ -772,6 +772,92 @@ strong model of the logical environment, at IxCC's hash, under the artifact's
 own table and behind its own prelude; it is not the end-to-end statements'
 first premise, which is about the closure of the seeds under the default table
 and the committed prelude. -/
+theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
+    (h : ingressHints bytes rawHints roots limits = .ok inp) :
+    Ixon.V3.decodeAnonymousEnv bytes = .ok inp.env ∧
+    Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
+    Src.KernelFront.AcceptedFrom inp.env limits inp.kernel.acc ∧
+    Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
+      Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
+      inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
+    Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
+    inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
+    ∃ chosen records rawProg,
+      selectRoots rawHints.roots roots = .ok chosen ∧
+      chosen.isEmpty = false ∧
+      Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
+        (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
+      Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
+      inp.program = { rawProg with
+        known := Src.Pinned.known
+          { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } } := by
+  unfold ingressHints at h
+  cases henv : Ixon.V3.decodeAnonymousEnv bytes with
+  | error e => simp [henv, bind, Except.bind, Except.mapError] at h
+  | ok env =>
+    rw [henv] at h
+    simp only [Except.mapError, bind, Except.bind] at h
+    cases hchosen : selectRoots rawHints.roots roots with
+    | error e => rw [hchosen] at h; cases h
+    | ok chosen =>
+      rw [hchosen] at h
+      simp only at h
+      cases hempty : chosen.isEmpty with
+      | true => simp [hempty] at h
+      | false =>
+        rw [hempty] at h
+        simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at h
+        cases hacc : Src.KernelFront.accept env limits with
+        | error e => rw [hacc] at h; cases h
+        | ok acc =>
+          rw [hacc] at h
+          simp only at h
+          cases hmode : Src.KernelFront.defaultModeCheck acc with
+          | error e => rw [hmode] at h; cases h
+          | ok _ =>
+            rw [hmode] at h
+            simp only at h
+            cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
+                (Src.KernelFront.pinsOfTable acc.table)) with
+            | error e => rw [hreach] at h; cases h
+            | ok records =>
+              rw [hreach] at h
+              simp only at h
+              cases hprog : Src.Ingress.readConsts env records (chosen.map (·.1)) with
+              | error e => rw [hprog] at h; cases h
+              | ok rawProg =>
+                rw [hprog] at h
+                simp only at h
+                -- the reading against the kernel's
+                split at h
+                · cases h
+                · rename_i rd0 hb
+                  split at hb
+                  · cases hb
+                  · rename_i rd hrd
+                    injection hb with hb
+                    subst hb
+                    injection h with h
+                    subst h
+                    have hspec := Src.KernelFront.accept_spec hacc
+                    exact ⟨rfl, hacc, hspec.1, hspec.2, hrd, rfl,
+                      chosen, records, rawProg, rfl, hempty, hreach, hprog, rfl⟩
+
+/-- `ingress` is `ingressHints` on the sidecar its JSON text reads as. -/
+theorem ingress_ok {bytes : ByteArray} {equations : Lean.Json}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
+    (h : ingress bytes equations roots limits = .ok inp) :
+    ∃ hints, Src.Hints.ofK1Json equations = .ok hints ∧
+      ingressHints bytes hints roots limits = .ok inp := by
+  unfold ingress hintsOfJson at h
+  cases hh : Src.Hints.ofK1Json equations with
+  | error e => simp [hh, bind, Except.bind, Except.mapError] at h
+  | ok hints =>
+    simp only [hh, Except.mapError, bind, Except.bind] at h
+    exact ⟨hints, rfl, h⟩
+
+/-- `ingressHints_parts` for `ingress`, with the sidecar its JSON text reads as. -/
 theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
     {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
     (h : ingress bytes equations roots limits = .ok inp) :
@@ -793,62 +879,11 @@ theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
       inp.program = { rawProg with
         known := Src.Pinned.known
           { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } } := by
-  unfold ingress at h
-  cases henv : Ixon.V3.decodeAnonymousEnv bytes with
-  | error e => simp [henv, bind, Except.bind, Except.mapError] at h
-  | ok env =>
-    rw [henv] at h
-    simp only [Except.mapError, bind, Except.bind] at h
-    cases hhints : Src.Hints.ofK1Json equations with
-    | error e => rw [hhints] at h; cases h
-    | ok rawHints =>
-      rw [hhints] at h
-      simp only at h
-      cases hchosen : selectRoots rawHints.roots roots with
-      | error e => rw [hchosen] at h; cases h
-      | ok chosen =>
-        rw [hchosen] at h
-        simp only at h
-        cases hempty : chosen.isEmpty with
-        | true => simp [hempty] at h
-        | false =>
-          rw [hempty] at h
-          simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at h
-          cases hacc : Src.KernelFront.accept env limits with
-          | error e => rw [hacc] at h; cases h
-          | ok acc =>
-            rw [hacc] at h
-            simp only at h
-            cases hmode : Src.KernelFront.defaultModeCheck acc with
-            | error e => rw [hmode] at h; cases h
-            | ok _ =>
-              rw [hmode] at h
-              simp only at h
-              cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
-                  (Src.KernelFront.pinsOfTable acc.table)) with
-              | error e => rw [hreach] at h; cases h
-              | ok records =>
-                rw [hreach] at h
-                simp only at h
-                cases hprog : Src.Ingress.readConsts env records (chosen.map (·.1)) with
-                | error e => rw [hprog] at h; cases h
-                | ok rawProg =>
-                  rw [hprog] at h
-                  simp only at h
-                  -- the reading against the kernel's
-                  split at h
-                  · cases h
-                  · rename_i rd0 hb
-                    split at hb
-                    · cases hb
-                    · rename_i rd hrd
-                      injection hb with hb
-                      subst hb
-                      injection h with h
-                      subst h
-                      have hspec := Src.KernelFront.accept_spec hacc
-                      exact ⟨rfl, hacc, hspec.1, hspec.2, hrd, rfl,
-                        rawHints, chosen, records, rawProg, rfl, hchosen, hempty, hreach, hprog, rfl⟩
+  obtain ⟨hints, hh, hi⟩ := ingress_ok h
+  obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, chosen, records, rawProg, hsel, hemp, hreach, hprog,
+    hP⟩ := ingressHints_parts hi
+  exact ⟨hdec, hacc, hfrom, htier, hrd, hfe, hints, chosen, records, rawProg, hh, hsel, hemp,
+    hreach, hprog, hP⟩
 
 /-- Projection from `Recheck.run` to the front-end recheck step `Recheck.front`
 (`Src.Table.ofCert`, then `Src.Recheck.annotation`, which runs `Lazify.run`). -/

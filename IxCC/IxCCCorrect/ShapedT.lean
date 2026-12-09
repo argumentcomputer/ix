@@ -50,12 +50,12 @@ trace of the shipped file satisfies `PlainExeOutcomeT` with an empty escape; eve
 the memory outside the writable segments. -/
 def CorrectTodayShippedNoStuckAt (limits : Ix.Kernel.Admission.Limits)
     (claim : CompileClaim) (exe : ByteArray) : Prop :=
-  ∃ (envBytes : ByteArray) (equations : Lean.Json) (rootNames : List String)
+  ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
     (inp : Recheck.Input)
     (srcEval : List Nat → Option Obs → Prop) (traps stuck : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
-    Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots { names := rootNames } equations claim.target)
+    Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
       limits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
@@ -79,7 +79,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
     (h : IxCC.Exe.Cert.verifyExeBytesShapedT exe extEnv? extEq? limits = .ok vs)
     (hkind : vs.verified.exeKind = .plain) :
     CorrectTodayShippedNoStuckAt limits vs.verified.claim exe := by
-  obtain ⟨-, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, hshape, ⟨r0, hr0, har0⟩,
     hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytesShapedT_sound_at h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -103,7 +103,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
       fun ns hlen ⟨k, hk⟩ => IxCC.Exe.Cert.checkArtifactShapeT_immortal_notStuck hpol hshape ns
         (hlen.trans harityEq) k hk
     rcases hImmRun hpol with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, SourceTraps a.front.source, SourceStuck a.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hns, hco, fun args hargs s₀ hload => ?_⟩
@@ -117,7 +117,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
           hk | ⟨hlen, ns, hparse, hst, -⟩
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hns ns ((parseArgsList_ok_length hparse).trans hlen) hst).elim
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view, SourceTraps optArt.front.source, SourceStuck optArt.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .optReplay hrun, hns, hco, fun args hargs s₀ hload => ?_⟩
@@ -137,7 +137,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
       have hns : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ SourceStuck rcArt.front.source ns :=
         fun ns hlen ⟨k, hk⟩ => IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck hshape hs hc ha
           hcfg ns (hlen.trans harityEq) k hk
-      refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view, SourceTraps rcArt.front.source, SourceStuck rcArt.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .rcReplay hrun, hns, hco, fun args hargs s₀ hload => ?_⟩
@@ -154,7 +154,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
     · have hns : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ SourceStuck rcOptArt.front.source ns :=
         fun ns hlen ⟨k, hk⟩ => IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck hshape rfl rfl rfl
           rfl ns (hlen.trans harityEq) k hk
-      refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view, SourceTraps rcOptArt.front.source, SourceStuck rcOptArt.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .rcOptReplay hrun, hns, hco, fun args hargs s₀ hload => ?_⟩

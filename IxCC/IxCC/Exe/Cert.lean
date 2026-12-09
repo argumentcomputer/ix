@@ -23,7 +23,7 @@ standalone Linux x86-64 executables (`X86.Exe.Cert`):
      (`X86.Exe.Cert.extractTrailer`).
   2. Decodes the canonical `.ix.cert` v1 payload (`Payload.decode`) and
      `CompileClaim` wire bytes (`CompileClaim.ofClaimBytes`).
-  3. Runs full `Recheck.ingress`, `KF-4` pure logical seed-closure checking
+  3. Runs full `Recheck.ingressHints`, `KF-4` pure logical seed-closure checking
      under committed `preludeFor` + committed `defaultBinding` + `N5` mode
      checking (`CompileClaim.checkCertSeedClosure`), canonical relevance
      (`Stage A`), Ixon v5 `Definition.asserts` (`EM-0`), and `Recheck.run` /
@@ -1092,11 +1092,11 @@ def envelope (exeBytes : ByteArray) : Except Err Envelope := do
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
 
-/-- The checker's inputs read from the payload by the text readers: closure bytes, equations
-and the replay certificate (read as the format the payload's route names). Untrusted-facing;
-scheduled for deletion with trailer format 4. -/
+/-- The checker's inputs read from the payload by the text readers: closure bytes, the typed
+equations sidecar (`Recheck.hintsOfJson`) and the replay certificate (read as the format the
+payload's route names). Untrusted-facing; scheduled for deletion with trailer format 4. -/
 def textInputs (ev : Envelope) (extEnv? extEq? : Option ByteArray) :
-    Except Err (ByteArray × Lean.Json × RouteCert) := do
+    Except Err (ByteArray × Src.Hints × RouteCert) := do
   let envBytes ← resolveEnvBytes ev.payload extEnv?
   let eqRaw ← resolveEqBytes ev.payload extEq?
   let certText ← optionToExcept
@@ -1104,7 +1104,8 @@ def textInputs (ev : Envelope) (extEnv? extEq? : Option ByteArray) :
     (String.fromUTF8? ev.payload.certBytes)
   let equations ← parseEquationsJson eqRaw
   let rc ← RouteCert.decodeText ev.payload.route certText
-  pure (envBytes, equations, rc)
+  let hints ← Recheck.hintsOfJson equations
+  pure (envBytes, hints, rc)
 
 /-- What stages S1–S6 return: the summary, the typed replay, the ingressed input and the
 rebuilt core. -/
@@ -1119,7 +1120,7 @@ certificate's route is the one the trailer records, closure ingress, environment
 binding, replay of the typed certificate (`replayRouteCert`: seed closure, canonical relevance,
 the certified replayer, `Definition.asserts` and claim fields), deterministic core rebuild,
 whole-image trailer equality and, for Mode `0x02`, the header binding. -/
-def core (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray) (equations : Lean.Json)
+def core (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray) (hints : Src.Hints)
     (rc : RouteCert)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err CoreOut := do
@@ -1127,8 +1128,8 @@ def core (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray) (equation
     (Exe.err "exe.cert.route" "the replay certificate's route is not the route the trailer records")
   let claim := ev.claim
   let selCfg : Recheck.Config := { names := ev.payload.rootNames }
-  let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-  let inp ← Recheck.ingress envBytes equations roots limits
+  let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+  let inp ← Recheck.ingressHints envBytes hints roots limits
   let cfg := Recheck.Config.forInput selCfg inp
   let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
     (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
@@ -1181,8 +1182,8 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err (VerifiedExe × VerifiedReplay) := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.core exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.core exeBytes ev envBytes hints rc limits
   pure (o.verified, o.replay)
 
 /-- Core deterministic verifier returning both the `VerifiedExe` summary and the
@@ -1405,7 +1406,7 @@ environment and role-table binding, replay of the typed certificate (`replayRout
 with the claim's `ByteArray` root check), the core rebuilt by `Exe.buildBytesFor`, whole-image
 trailer equality and, for Mode `0x02`, the header binding. -/
 def coreBytes (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray)
-    (equations : Lean.Json) (rc : RouteCert)
+    (hints : Src.Hints) (rc : RouteCert)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err CoreBytesOut := do
   let () ← requireBool (ev.payload.exeKind == .bytes)
@@ -1414,8 +1415,8 @@ def coreBytes (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray)
     (Exe.err "exe.cert.route" "the replay certificate's route is not the route the trailer records")
   let claim := ev.claim
   let selCfg : Recheck.Config := { names := ev.payload.rootNames }
-  let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-  let inp ← Recheck.ingress envBytes equations roots limits
+  let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+  let inp ← Recheck.ingressHints envBytes hints roots limits
   let cfg := Recheck.Config.forInput selCfg inp
   let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
     (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
@@ -1466,8 +1467,8 @@ def verifyExeBytesStdin (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExe := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
-  let o ← Check.coreBytes exeBytes ev envBytes equations rc limits
+  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   pure o.verified
 
 /-- Inspect whether an `.ix.cert` (Mode `0x01` or Mode `0x02`) executable's payload has

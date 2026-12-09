@@ -14,7 +14,7 @@ bound variable or a disjunct of the definition, named below.
 | | Where it shows in `CorrectToday` | What `Correct` has instead |
 | --- | --- | --- |
 | W1 | `SourceToday`: the source semantics is IxCC's evaluator on a program made from a certificate, which is quantified existentially | the kernel meaning of `claim.target` (`Agrees`) |
-| W2 | `equations`, `rootNames`: the hint sidecar and the root selection are quantified existentially; the claim binds neither | no such inputs |
+| W2 | `hints`, `rootNames`: the hint sidecar and the root selection are quantified existentially; the claim binds neither | no such inputs |
 | W3 | the `goesWrong` disjunct of `PlainExeOutcome`: where the source evaluator is stuck, traps or returns a value its root's type does not read back, the trace is unconstrained, including its system calls | no such case (`Tier1`, `Tier2`) |
 | W4 | the resource disjuncts of `PlainExeOutcome` (heap, stack, `natOverflow`, and "nothing after confinement"), allowed on every input | `Tier3`: only limits the claim leaves open, and no silent stop |
 | W5 | `core`: the traces are those of the core image from a loader state of the core image; the shipped file is related to it only by `zeroShdr` and the page-tail bytes | the traces of the shipped file (`LoadedFile exe`, `execImage exe`) |
@@ -144,12 +144,12 @@ of **the core image**, from every loader state of the core image, satisfies
 of the module note are the existential binders and the disjuncts of
 `PlainExeOutcome`. -/
 def CorrectToday (claim : CompileClaim) (exe : ByteArray) : Prop :=
-  ∃ (envBytes : ByteArray) (equations : Lean.Json) (rootNames : List String)
+  ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
     (inp : Recheck.Input)
     (srcEval : List Nat → Option Sem.Obs → Prop) (goesWrong : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
-    Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots { names := rootNames } equations claim.target)
+    Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
       Src.KernelFront.defaultLimits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
@@ -176,7 +176,7 @@ theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Optio
     (h : IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
     (hkind : v.exeKind = .plain)
     (hnoBigNat : v.isBigNat = false) : CorrectToday v.claim exe := by
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, -, hcore, hsled, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -185,36 +185,36 @@ theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Optio
   cases hpol : v.claim.policy with
   | immortal =>
     rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .replay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.plain_exe_sound hrun hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .optReplay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.Opt.plain_exe_sound hrun hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
   | zeroRc =>
     rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .replay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.plain_exe_sound hrun hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .optReplay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.Opt.plain_exe_sound hrun hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
   | plainRc =>
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .rcReplay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.Rc.plain_exe_sound hrun hto hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
-    · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
+    · exact ⟨envBytes, hints, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .rcOptReplay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
           IxCC.Exe.Plain.RcOpt.plain_exe_sound hrun hb hargs

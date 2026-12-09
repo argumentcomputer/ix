@@ -401,9 +401,9 @@ theorem plain_exe_tier1_shipped {cfg : Recheck.Config} {P : Src.Program} {c : Re
 /-- **`Tier1 claim envBytes shipped`**: the tier-1 check plus a checked `.ix.cert`
 trailer yields the full public `Tier1` proposition directly on the shipped file
 on disk. -/
-theorem tier1Check_sound_shipped {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem tier1Check_sound_shipped {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (hin : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (hin : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {a : Recheck.Artifact}
     (h : Recheck.run cfg P c = .ok a)
     {layout : X86.Exe.Layout} {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
@@ -421,7 +421,7 @@ theorem tier1Check_sound_shipped {claim : Claim} {envBytes : ByteArray} {equatio
     have habi : abi = claim.abi := of_decide_eq_true hg
     subst habi
     exact ⟨inp.kernel.acc,
-      admits_of_ingress hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
+      admits_of_ingressHints hin henv hrole (groundShapeCheck_sound hgs).ground.target_key,
       plain_exe_tier1_shipped h hb hgs hchk⟩
 
 /-! ## Tier 2 (`SysAllowed ∧ ¬ Unspecified ∧ Kept`) for Plain Executables -/
@@ -604,11 +604,11 @@ theorem tier2_plain_shipped {cfg : Recheck.Config} {P : Src.Program} {c : Rechec
 
 /-- **Combined `LayoutIs ∧ Tier1 ∧ Tier2` directly on the shipped `.ix.cert` file**:
 establishes layout conformance, functional correctness (`Tier1`), and full
-memory/syscall/processor safety (`Tier2`) from `Recheck.ingress`, `Recheck.run`,
+memory/syscall/processor safety (`Tier2`) from `Recheck.ingressHints`, `Recheck.run`,
 `Exe.build`, `tier1Check`, and `checkTrailer`. -/
-theorem correct_tier1_tier2_shipped {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem correct_tier1_tier2_shipped {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (hin : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (hin : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {a : Recheck.Artifact}
     (h : Recheck.run cfg P c = .ok a)
     {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
@@ -643,12 +643,12 @@ theorem correct_tier1_tier2_shipped {claim : Claim} {envBytes : ByteArray} {equa
 about the shipped `.ix.cert` file `exe` (`LoadedFile exe`, `FileTrace exe`,
 `FileRun exe`, `Kept exe`). -/
 def CorrectTodayShipped (claim : CompileClaim) (exe : ByteArray) : Prop :=
-  ∃ (envBytes : ByteArray) (equations : Lean.Json) (rootNames : List String)
+  ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
     (inp : Recheck.Input)
     (srcEval : List Nat → Option Obs → Prop) (goesWrong : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
-    Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots { names := rootNames } equations claim.target)
+    Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
       Src.KernelFront.defaultLimits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
@@ -671,7 +671,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
     (hkind : v.exeKind = .plain)
     (hnoBigNat : v.isBigNat = false) :
     CorrectTodayShipped v.claim exe := by
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, -, -, -, -,
     hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -683,7 +683,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
   cases hpol : v.claim.policy with
   | immortal =>
     rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
@@ -695,7 +695,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -710,7 +710,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inr hgw
   | zeroRc =>
     rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
@@ -722,7 +722,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -737,7 +737,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inr hgw
   | plainRc =>
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
         fun ns => rcArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -750,7 +750,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases Rc.plain_exe_kept hrun hto hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, equations, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
         fun ns => rcOptArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -785,12 +785,12 @@ theorem rcToRecheck_src {rc : Recheck.RcReplay.Artifact}
 escape and `Kept` holds unconditionally on every finite run. -/
 def CorrectTodayShippedNoWrongAt (limits : Ix.Kernel.Admission.Limits)
     (claim : CompileClaim) (exe : ByteArray) : Prop :=
-  ∃ (envBytes : ByteArray) (equations : Lean.Json) (rootNames : List String)
+  ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
     (inp : Recheck.Input)
     (srcEval : List Nat → Option Obs → Prop) (goesWrong : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
-    Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots { names := rootNames } equations claim.target)
+    Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
       limits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
@@ -816,7 +816,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
     (h : IxCC.Exe.Cert.verifyExeBytesShaped exe extEnv? extEq? limits = .ok vs)
     (hkind : vs.verified.exeKind = .plain) :
     CorrectTodayShippedNoWrongAt limits vs.verified.claim exe := by
-  obtain ⟨-, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, hshape, ⟨r0, hr0, har0⟩,
     hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytesShaped_sound_at h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -838,7 +838,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_immortal_notWrong (.inl hpol) hshape ns
         (hlen.trans harityEq)
     rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hnwA, hco, fun args hargs s₀ hload => ?_⟩
@@ -852,7 +852,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
           hk | ⟨hlen, ns, hparse, hgw, -⟩
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hnwA ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -872,7 +872,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_immortal_notWrong (.inr hpol) hshape ns
         (hlen.trans harityEq)
     rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hnwA, hco, fun args hargs s₀ hload => ?_⟩
@@ -886,7 +886,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
           hk | ⟨hlen, ns, hparse, hgw, -⟩
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hnwA ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
-    · refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -908,7 +908,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcArt.front.GoesWrong (0, ns) :=
         fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape hs hc ha hcfg ns
           (hlen.trans harityEq)
-      refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
         fun ns => rcArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -926,7 +926,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
     · have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcOptArt.front.GoesWrong (0, ns) :=
         fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape rfl rfl rfl rfl ns
           (hlen.trans harityEq)
-      refine ⟨envBytes, equations, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
         fun ns => rcOptArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -1036,7 +1036,7 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
             goesWrong c'.state c'.event ∧ DenotesAll t₀ ρ₀ ∧
             started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ) := by
   intro L
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -,
     hImmRun, -, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
@@ -1135,7 +1135,7 @@ theorem machine_shippedNoWrong_of_verifyExeBytesShaped {exe : ByteArray}
             (fileBase + ce.checked.plan.placement.dataOffset) args σ) ∧
         (∀ σ s, FileRun exe s₀ σ s → Kept exe s₀ s) := by
   intro L
-  obtain ⟨-, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, certText, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hchk, hshape, -,
     hImmRun, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytesShaped_sound_at h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind

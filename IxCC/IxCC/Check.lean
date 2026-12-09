@@ -123,12 +123,12 @@ def run (p : Params) (exeBytes : ByteArray)
       "a standard-input executable at the shaped level has no shipped-file theorem \
         (compile it at the grounded level)")
   let ev ← envelope exeBytes
-  let (envBytes, equations, rc) ← textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← textInputs ev extEnv? extEq?
   if isBytes then
-    let o ← coreBytes exeBytes ev envBytes equations rc limits
+    let o ← coreBytes exeBytes ev envBytes hints rc limits
     stageBytes p ev rc o
   else
-    let o ← core exeBytes ev envBytes equations rc limits
+    let o ← core exeBytes ev envBytes hints rc limits
     stage p ev rc o
 
 end IxCC.Check
@@ -235,12 +235,12 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
       (p.exeKind = .bytes → p.trapAllowed = true) ∧ (p.exeKind = .bytes → p.level ≠ .shaped) ∧
-      ∃ (ev : Check.Envelope) (envBytes : ByteArray) (equations : Lean.Json) (rc : RouteCert),
+      ∃ (ev : Check.Envelope) (envBytes : ByteArray) (hints : Src.Hints) (rc : RouteCert),
         Check.envelope exeBytes = .ok ev ∧
-        Check.textInputs ev extEnv? extEq? = .ok (envBytes, equations, rc) ∧
-        (p.exeKind = .bytes → ∃ o, Check.coreBytes exeBytes ev envBytes equations rc limits = .ok o ∧
+        Check.textInputs ev extEnv? extEq? = .ok (envBytes, hints, rc) ∧
+        (p.exeKind = .bytes → ∃ o, Check.coreBytes exeBytes ev envBytes hints rc limits = .ok o ∧
           Check.stageBytes p ev rc o = .ok vc) ∧
-        (p.exeKind ≠ .bytes → ∃ o, Check.core exeBytes ev envBytes equations rc limits = .ok o ∧
+        (p.exeKind ≠ .bytes → ∃ o, Check.core exeBytes ev envBytes hints rc limits = .ok o ∧
           Check.stage p ev rc o = .ok vc) := by
   unfold Check.run at h
   obtain ⟨q, hq, h⟩ := except_bind_ok h
@@ -249,13 +249,13 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
   obtain ⟨_, hu3, h⟩ := except_bind_ok h
   obtain ⟨_, hu4, h⟩ := except_bind_ok h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, equations, rc⟩, hti, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hti, h⟩ := except_bind_ok h
   have hqp := of_decide_eq_true (requireBool_ok hu)
   subst hqp
   have hisa := requireBool_ok hu2
   have hbt := requireBool_ok hu3
   have hbs := requireBool_ok hu4
-  refine ⟨hq, ?_, ?_, ?_, ev, envBytes, equations, rc, hev, hti, ?_, ?_⟩
+  refine ⟨hq, ?_, ?_, ?_, ev, envBytes, hints, rc, hev, hti, ?_, ?_⟩
   · cases hi : q.isa
     · rfl
     · rw [hi] at hisa
@@ -303,7 +303,7 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
       (kind ≠ .bytes → trap = true →
         verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
       (trap = false → verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) := by
-  obtain ⟨-, -, hbt, -, ev, envBytes, equations, rc, hev, hti, hB, hN⟩ := Check.run_ok h
+  obtain ⟨-, -, hbt, -, ev, envBytes, hints, rc, hev, hti, hB, hN⟩ := Check.run_ok h
   by_cases hk : kind = .bytes
   · subst hk
     have ht : trap = true := hbt rfl
@@ -353,7 +353,7 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
       vc.trapAllowed = trap ∧ kind ≠ .bytes ∧
       (trap = true → verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) ∧
       (trap = false → verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) := by
-  obtain ⟨-, -, -, hbs, ev, envBytes, equations, rc, hev, hti, -, hN⟩ := Check.run_ok h
+  obtain ⟨-, -, -, hbs, ev, envBytes, hints, rc, hev, hti, -, hN⟩ := Check.run_ok h
   have hk : kind ≠ .bytes := fun hk => hbs hk rfl
   obtain ⟨o, ho, hs⟩ := hN hk
   unfold Check.stage at hs
@@ -384,7 +384,7 @@ theorem _root_.IxCC.Check.run_replayOnly {trap : Bool} {kind : ExeKind}
       .ok vc) :
     vc.trapAllowed = trap ∧
       verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok vc.verified := by
-  obtain ⟨hq, -, -, -, ev, envBytes, equations, rc, hev, hti, hB, hN⟩ := Check.run_ok h
+  obtain ⟨hq, -, -, -, ev, envBytes, hints, rc, hev, hti, hB, hN⟩ := Check.run_ok h
   have hkind := (trailerParams_spec hq).2.2
   unfold verifyExeBytesAny
   rw [hkind]
@@ -418,7 +418,7 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
     {vc : VerifiedExeCertified}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     vc.enforcedLevel = p.level ∧ vc.trapAllowed = p.trapAllowed := by
-  obtain ⟨-, -, -, -, ev, envBytes, equations, rc, -, -, hB, hN⟩ := Check.run_ok h
+  obtain ⟨-, -, -, -, ev, envBytes, hints, rc, -, -, hB, hN⟩ := Check.run_ok h
   obtain ⟨level, trap, kind, isa⟩ := p
   by_cases hk : kind = .bytes
   · obtain ⟨o, -, hs⟩ := hB hk
