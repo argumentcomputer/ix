@@ -1392,119 +1392,92 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
   let rc ← Recheck.RouteCert.decodeText route certText
   replayRouteCertBytes cfg inp claim rc limits
 
-/-- **`verifyExeBytes` for a standard-input executable** (Mode `0x01` replay OR Mode `0x02`
-replay-backed envelope): requires `payload.exeKind == .bytes`, checks the claim by
-`verifyCertSinglePassBytes` (zero-RC, plain-RC, `--opt`, plain-RC `--opt`), and rebuilds the
-core via `Exe.buildBytesFor`. -/
-def verifyExeBytesStdin (exeBytes : ByteArray)
-    (extEnv? : Option ByteArray := none)
-    (extEq? : Option ByteArray := none)
+end IxCC.Exe.Cert
+
+namespace IxCC.Check
+
+open IxCC.Recheck
+open IxCC.X86.Exe.Cert
+open IxCC.Exe.Cert
+
+/-- What stages S1–S6 return for a standard-input executable: the summary, the replayed
+artifact, the ingressed input and the rebuilt certified core. -/
+structure CoreBytesOut where
+  verified : VerifiedExe
+  art : Recheck.Artifact
+  inp : Recheck.Input
+  exe : (i : X86.Exe.Input) × X86.Exe.Bytes.Certified i
+
+/-- **Stages S1–S6 for a standard-input executable** (`Check.core` at executable kind `bytes`):
+the payload's kind is `bytes`, the certificate's route is the trailer's, closure ingress,
+environment and role-table binding, replay of the typed certificate (`replayRouteCertBytes`,
+with the claim's `ByteArray` root check), the core rebuilt by `Exe.buildBytesFor`, whole-image
+trailer equality and, for Mode `0x02`, the header binding. -/
+def coreBytes (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray)
+    (equations : Lean.Json) (rc : RouteCert)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Err VerifiedExe := do
-  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
-    Exe.err "exe.cert.trailer" e.render
-  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
-    Exe.err "exe.cert.payload" e.render
-  if mode == modeRecheck then do
-    let payload ← (Payload.decode payloadBytes).mapError fun e =>
-      Exe.err "exe.cert.payload" e.render
-    let () ← requireBool (payload.exeKind == .bytes)
-      (Exe.err "exe.cert.kind" "not a standard-input executable")
-    let claim ← optionToExcept
-      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
-      (CompileClaim.ofClaimBytes payload.claimBytes)
-    let envBytes ← resolveEnvBytes payload extEnv?
-    let eqRaw ← resolveEqBytes payload extEq?
-    let certText ← optionToExcept
-      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
-      (String.fromUTF8? payload.certBytes)
-    let equations ← parseEquationsJson eqRaw
-    let selCfg : Recheck.Config := { names := payload.rootNames }
-    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-    let inp ← Recheck.ingress envBytes equations roots limits
-    let cfg := Recheck.Config.forInput selCfg inp
-    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
-      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePassBytes cfg inp claim payload.route certText limits
-    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
-    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
-    let expectedCore := certExe.checked.bytes
-    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
-      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
-    pure {
-      claim
-      exeKind := payload.exeKind
-      layout
-      rootNames := payload.rootNames
-      coreSize := expectedCore.size
-      payloadSize := payloadBytes.size
-      objectSize := a.object.size
-      requiredIsa := requiredIsaOf a.backend.program
-      certMode := modeRecheck
-      certLevel := payload.certLevel
-    }
-  else if mode == modeSuccinct then do
-    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
-      Exe.err "exe.cert.payload" e.render
-    let () ← requireBool (m02.certKind == .soundness)
-      (Exe.err "exe.cert.mode02"
-        "mode 0x02 production certKind is not yet supported (fail closed)")
-    let () ← requireBool m02.proofBytes.isEmpty
-      (Exe.err "exe.cert.mode02"
-        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
-    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
-      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
-    let () ← requireBool (payload.exeKind == .bytes)
-      (Exe.err "exe.cert.kind" "not a standard-input executable")
-    let () ← requireBool (m02.certLevel == payload.certLevel)
-      (Exe.err "exe.cert.level"
-        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
-    let claim ← optionToExcept
-      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
-      (CompileClaim.ofClaimBytes payload.claimBytes)
-    let roleTableAddr ← optionToExcept
-      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
-      claim.roleTable
-    let envBytes ← resolveEnvBytes payload extEnv?
-    let eqRaw ← resolveEqBytes payload extEq?
-    let certText ← optionToExcept
-      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
-      (String.fromUTF8? payload.certBytes)
-    let equations ← parseEquationsJson eqRaw
-    let selCfg : Recheck.Config := { names := payload.rootNames }
-    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-    let inp ← Recheck.ingress envBytes equations roots limits
-    let cfg := Recheck.Config.forInput selCfg inp
-    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
-      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let a ← verifyCertSinglePassBytes cfg inp claim payload.route certText limits
-    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
-    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
-    let expectedCore := certExe.checked.bytes
-    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
-      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    Except Err CoreBytesOut := do
+  let () ← requireBool (ev.payload.exeKind == .bytes)
+    (Exe.err "exe.cert.kind" "not a standard-input executable")
+  let () ← requireBool (decide (rc.route = ev.payload.route))
+    (Exe.err "exe.cert.route" "the replay certificate's route is not the route the trailer records")
+  let claim := ev.claim
+  let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+  let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+  let inp ← Recheck.ingress envBytes equations roots limits
+  let cfg := Recheck.Config.forInput selCfg inp
+  let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+    (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+  let a ← replayRouteCertBytes cfg inp claim rc limits
+  let layout : X86.Exe.Layout := { stack := ev.payload.stack, region := ev.payload.region }
+  let built ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+  let expectedCore := built.2.checked.bytes
+  let () ← requireBool
+    (ev.coreSize == expectedCore.size && checkTrailer expectedCore ev.payloadBytes exeBytes)
+    (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+  let base : VerifiedExe := {
+    claim
+    exeKind := ev.payload.exeKind
+    layout
+    rootNames := ev.payload.rootNames
+    coreSize := expectedCore.size
+    payloadSize := ev.payloadBytes.size
+    objectSize := a.object.size
+    requiredIsa := requiredIsaOf a.backend.program
+    certMode := modeRecheck
+    certLevel := ev.payload.certLevel
+  }
+  match ev.mode02? with
+  | none => pure ⟨base, a, inp, built⟩
+  | some (m02, roleTableAddr) =>
     let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
     let () ← requireBool
       (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
       (Exe.err "exe.cert.mode02"
         "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
-    pure {
-      claim
-      exeKind := payload.exeKind
-      layout
-      rootNames := payload.rootNames
-      coreSize := expectedCore.size
-      payloadSize := payloadBytes.size
-      objectSize := a.object.size
-      requiredIsa := requiredIsaOf a.backend.program
-      certMode := modeSuccinct
-      certLevel := payload.certLevel
-      coreHash? := some m02.coreHash
-      metrics? := some metrics
-      mode02? := some m02
-    }
-  else
-    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+    pure ⟨{ base with certMode := modeSuccinct, coreHash? := some m02.coreHash,
+                      metrics? := some metrics, mode02? := some m02 }, a, inp, built⟩
+
+end IxCC.Check
+
+namespace IxCC.Exe.Cert
+
+open IxCC.Recheck
+open IxCC.X86.Exe.Cert
+
+/-- **`verifyExeBytes` for a standard-input executable** (Mode `0x01` replay OR Mode `0x02`
+replay-backed envelope): `Check.envelope`, the text readers `Check.textInputs`, then
+`Check.coreBytes` (payload kind `bytes`; zero-RC, plain-RC, `--opt`, plain-RC `--opt`; core
+rebuilt by `Exe.buildBytesFor`). -/
+def verifyExeBytesStdin (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExe := do
+  let ev ← Check.envelope exeBytes
+  let (envBytes, equations, rc) ← Check.textInputs ev extEnv? extEq?
+  let o ← Check.coreBytes exeBytes ev envBytes equations rc limits
+  pure o.verified
 
 /-- Inspect whether an `.ix.cert` (Mode `0x01` or Mode `0x02`) executable's payload has
 `exeKind == .bytes`. -/
